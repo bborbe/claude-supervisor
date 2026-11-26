@@ -83,7 +83,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 
 ## The window — the stuck list, measured
 
-Read it for every stuck row: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. Order the list with `drive_stuck_order(rows)` — prod gate first, then closest to closure. `progressing` needs A/B movement.
+Read it for every stuck row: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. Order the list: prod gate first, then closest to closure (fewest open boxes), then sessions blocked. `progressing` needs A/B movement.
 
 ## INLINE — the hard rules
 

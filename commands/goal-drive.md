@@ -83,7 +83,7 @@ that stale bucket.
 
 ⚠️ **A round assumes no context left over from the previous round.** State lives on disk (the tracked-set file, the snapshot, the verdicts cache); re-read what a step needs rather than carrying it forward.
 
-## The window — what moved, measured
+## The window
 
 Every tick, after the readings and before the sweep, take the window per live worker and for the subject:
 
@@ -92,7 +92,7 @@ python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervis
   --session "<sid>" --anchor "<its task file>" --json
 ```
 
-Render one row per live worker (verdict, open boxes, the box that moved), one subject row (boxes moved, tasks opened/closed, cards answered), and one acts row per act taken, naming whether A/B followed on its box. A by-hand gate at exit 0 reports `IDLE subject` and drives.
+Render one row per live worker (verdict, open boxes, the box that moved), one subject row (boxes moved, tasks opened/closed, cards answered), and one acts row per act taken, naming whether A/B followed on its box. Exit 0 prints `FROZEN`; nothing changed reports `IDLE subject` and drives.
 
 ## Arguments
 

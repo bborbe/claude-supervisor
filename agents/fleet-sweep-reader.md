@@ -212,13 +212,13 @@ do not read a slow round as a stuck one.
 ```text
 sessions=<N> · snapshot=written|skipped|UNKNOWN · payload=<path>
 progressing=<n> · stalled=<n> · parked=<n> · parked-on-watcher=<n> · waiting-on-human=<n> · held=<n> · stood-down=<n> · lapsed=<n> · finished=<n> · unclassified=<n>
-
-⚠️ **`progressing` needs A/B movement, not a status change.** For every `progressing` row take the window once: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. A registry `busy <-> idle` flip is activity, never movement.
 pages=<bucket>=<n> · <bucket>=<n> …    — or: UNKNOWN (read failed)
 blocked=<n> · closers=<n> · orphan=<n> · reap=<n> · collision=<n> · unmanaged=<n> · context70=<n> · ledger=<n> · no-card=<n> · routing=<n>
 ```
 
-⚠️ **Every class the render's `CLASSIFICATION` line emits needs a key here, `held` included.** The hand-back is the caller's only view of the bucket set, so a class that appears in the render and is absent here is a bucket the caller cannot see at all — and `held` is the one class the render treats as winning over every other, which makes its absence the most misleading of the set.
+⚠️ **`progressing` needs A/B movement, not a status change.** For every `progressing` row: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. A registry flip is activity, never movement, so a flip with no artifact stays out.
+
+⚠️ **Every class the render's `CLASSIFICATION` line emits needs a key here, `held` included.** The hand-back is the caller's only view of the bucket set, so a class that appears in the render and is absent here is a bucket the caller cannot see at all — and `held` is the one class the render treats as winning over every other, which makes its absence the most misleading of the set., `held` included.** The hand-back is the caller's only view of the bucket set, so a class that appears in the render and is absent here is a bucket the caller cannot see at all — and `held` is the one class the render treats as winning over every other, which makes its absence the most misleading of the set.
 
 ⚠️ **A key whose pass did not run carries `UNKNOWN (pass not run)` in the value's place, never `0`** — the same discipline the render above applies to its own sections, for the same reason. ⚠️ **`payload=` is the path you wrote**, and it is the one value the caller forwards verbatim. Read the contract for the form; it is not restated here.
 
