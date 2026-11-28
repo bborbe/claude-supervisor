@@ -48,6 +48,60 @@ exit other than its own reserved `3` as "the vault-side script is unavailable", 
 this mode answers an unreadable subject with `0` and no stdout rather than a
 failure. The port never invents the caller's `3`.
 
+## Which subjects a pass ticks
+
+A daemon pass ticks two sets, in this order, each subject once:
+
+1. **Configured** — `--sweep-gate-topics`, in the order given. Always ticked.
+2. **Armed** — every subject a live manager has armed a loop for, read fresh on
+   each pass (`ArmedSubjects`, `pkg/sweepgate/armed.go`). On by default;
+   `--sweep-gate-armed-subjects=false` restores the configured list alone.
+
+The tick is a manager loop's only wake source, so a subject outside both sets has
+a loop that never runs while its liveness record keeps reading healthy. Before the
+armed set existed that was every manager armed outside the configured list.
+
+The walk starts from the arm markers, and a subject is armed when all five hold.
+Each is read from a store the arm itself writes (`manager-liveness.py --arm` in
+`bborbe/claude-supervisor`):
+
+| Condition | Read from | Why |
+|---|---|---|
+| an arm marker for branch `goal` or `topic` names a session with a running pid | `<StateDir>/<branch>--<slug>.session` + the session registry | the arm's own evidence; a subject a session merely resolved is not a loop |
+| that session's own registration names a subject with the same branch and slug | `<WorkerManagerDir>/<session>.json` | the marker carries a slug, not a name; a session that has since registered another subject no longer manages this one |
+| the registration's `vault` is the gate's vault | the same record, against `--sweep-gate-vault` | both stores are global to the machine, so another vault's manager would otherwise get a same-named page here ticked and woken as its own |
+| no stand-down marker stands | `<StateDir>/<branch>--<slug>.stopped` | a stand-down is a decision, never a lapse |
+| it resolves to a page of that branch in `--sweep-gate-vault` | `ResolveSubject` | the tick fails open on anything else |
+
+The vault is compared by directory name, case-folded, with a path reduced to its
+last element and the retired names `personal` and `brogrammers` mapped to
+`private-personal` and `seibert-brogrammers`. The mapping is stated, never
+inferred: `personal` is a suffix of two live vaults.
+
+A `.sleeping` marker is deliberately not a filter: the wake command's guard
+refuses a sleeper by reading the instant, and filtering on the file here would
+also drop a sleeper that is due. The `fleet` and `task` tiers are never
+enumerated — neither has a subject page.
+
+**A newly armed subject's first tick is a baseline and wakes nobody.** With no
+stored digest every first tick reads as a change, and the manager has just run
+the round that armed it. Without this rule the pass that first enables armed
+subjects would type one wake prompt per armed manager, back to back. The tick
+still records the digest and writes the table, so the next real change wakes; the
+log line is `WAKE skipped (baseline tick of a newly armed subject)`. A configured
+subject keeps its wake-on-first-tick behaviour.
+
+Every pass logs `sweep-gate subjects: configured=N armed=M added=K [<names>]`,
+including a pass that adds nothing, and a second `withheld=` line naming each
+live arm marker it could not tick and why — no registration, another subject,
+another vault, an unreadable stand-down, no page. A marker whose session is gone
+and a stood-down subject are silent: neither is a finding.
+`GET /api/1.0/sweep/subjects` serves the same union through the same enumeration,
+and the configured list verbatim when the flag is off.
+
+The tick never opens or resumes a session. An armed subject whose manager dies
+drops out at the next pass; reopening it stays with the flagged tick.
+
 ## State files
 
 | Purpose | Path | Notes |
