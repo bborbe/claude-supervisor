@@ -450,10 +450,17 @@ def main(argv: list[str]) -> int:
     # page, not from the caller's convenience.
     # `declaring_topic()` is the cheap reader: it scans topic pages only, never the whole
     # vault, so this adds no index build to a per-tick script.
+    # ⚠️ **A topic page that cannot be read is `cannot-tell`, never "no topic".** An absent
+    # topics folder is a known absence and `declaring_topic()` answers `""` for it; it raises
+    # only when a folder or page exists and the read failed. Reading that as "no topic" would
+    # drop the rung and resume a worker whose live topic manager was merely unreadable.
     try:
         own_topic = _owner().declaring_topic(vault, a.task)
-    except _owner().Unreadable:
-        own_topic = ""
+    except _owner().Unreadable as err:
+        print("cannot-tell")
+        print(f"the task's own topic could not be read ({err}); an undecidable owner read "
+              f"never hands the worker to the fleet leg")
+        return 1
     tier, own, fell = _owner().keeper_detail(
         vault, goals=declared_goals(fm),
         task_topics=[own_topic] if own_topic else [],

@@ -511,6 +511,23 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.assertEqual("jump", lines[0])
         self.assertIn("topic manager", lines[1])
 
+    def test_an_unreadable_topic_page_never_hands_a_goal_less_task_to_the_fleet(self):
+        """A topic page that exists and cannot be read is `cannot-tell`, never "no topic".
+
+        A broken symlink is used because the failure is real under root too, where
+        `chmod 000` denies nothing.
+        """
+        self.page(body=TASK_PAGE.format(sid="sid-1"))  # no `goals:` — a goal-less row
+        (self.vault / "23 Topics").mkdir(parents=True, exist_ok=True)
+        (self.vault / "23 Topics" / "A Topic.md").symlink_to(self.vault / "nowhere.md")
+        self.sessions(sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("own topic could not be read", lines[1])
+        self.assertEqual(2, len(lines))
+
     def test_a_live_goal_manager_stops_the_walk_before_the_topic(self):
         """SC9: with a live goal manager `owner`, no tier above acts — the topic never sees it."""
         self._goal_and_topic("gm-1", "tm-1")
