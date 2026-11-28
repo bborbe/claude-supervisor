@@ -60,6 +60,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 | 4d | Plan undriven boxes | every tick, after row 4b | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-plan-undriven.md` |
 | 5 | Drive | every tick, after the table renders | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-drive.md` |
 | 5b | Parked workers — one lever row each | every tick, after the drive leg returns | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-parked.md` |
+| 5d | Own parks — answer your own workers' routine parks | every tick, after 5b | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
 | 6 | Spawn on the handover | the drive leg returned `To open` / `To resume` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-spawn.md` |
 | 7 | Repair | the `Audit` block carried `repairable` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-repair.md` |
 | 8 | Gate relay | the round has `waiting-on-human` or `waiting-approval` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-gates.md` |
