@@ -41,9 +41,16 @@ type Config struct {
 	Vault string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
-	// Subjects are the subjects the daemon tick covers; empty disables the
-	// daemon tick.
+	// Subjects are the subjects the daemon tick always covers. With Armed unset,
+	// an empty list disables the daemon tick.
 	Subjects []string
+	// Armed adds, on every pass, each subject a live manager has armed a loop
+	// for (ArmedSubjects). Without it a manager armed outside Subjects is never
+	// ticked, and the tick is its loop's only wake source.
+	Armed bool
+	// armed marks a per-subject config the pass derived from an arm rather than
+	// from Subjects; its first tick records a baseline and wakes nobody.
+	armed bool
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

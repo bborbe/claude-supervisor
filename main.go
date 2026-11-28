@@ -163,6 +163,7 @@ type sweepGateFlags struct {
 	topics   *string
 	interval *time.Duration
 	wakeCmd  *string
+	armed    *bool
 }
 
 func registerSweepGateFlags() sweepGateFlags {
@@ -179,6 +180,8 @@ func registerSweepGateFlags() sweepGateFlags {
 			"how often the daemon tick runs; 0 disables it"),
 		wakeCmd: flag.String("sweep-gate-wake-cmd", "",
 			"command run on a verdict change (ExitChange), e.g. 'python3 /path/manager-wake.py'; empty disables the wake"),
+		armed: flag.Bool("sweep-gate-armed-subjects", true,
+			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
 	}
 }
 
@@ -1335,6 +1338,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Vault:    *flags.vault,
 		Subject:  *flags.topic,
 		Subjects: splitSessions(*flags.topics),
+		Armed:    *flags.armed,
 		Interval: interval,
 		WakeCmd:  strings.Fields(*flags.wakeCmd),
 	}
@@ -1369,19 +1373,22 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	}
 }
 
-// startSweepGate runs the daemon's periodic tick over every configured subject.
+// startSweepGate runs the daemon's periodic tick over every configured subject
+// and, unless --sweep-gate-armed-subjects=false, every subject a live manager
+// has armed.
 //
-// An empty vault, an empty subject list or a zero interval disables it, and the
-// disable is announced rather than silent. A stopped runner is named unless the
-// context ended, which is a clean stop.
+// An empty vault or a zero interval disables it, and so does an empty subject
+// list when armed subjects are off — there is then nothing a pass could tick.
+// The disable is announced rather than silent. A stopped runner is named unless
+// the context ended, which is a clean stop.
 func startSweepGate(ctx context.Context, cfg sweepgate.Config) {
-	if cfg.Interval <= 0 || len(cfg.Subjects) == 0 || cfg.Vault == "" {
+	if cfg.Interval <= 0 || cfg.Vault == "" || (len(cfg.Subjects) == 0 && !cfg.Armed) {
 		vaultState := "empty"
 		if cfg.Vault != "" {
 			vaultState = "set"
 		}
-		log.Printf("sweep gate disabled (interval=%s subjects=%d vault=%s)",
-			cfg.Interval, len(cfg.Subjects), vaultState)
+		log.Printf("sweep gate disabled (interval=%s subjects=%d armed=%t vault=%s)",
+			cfg.Interval, len(cfg.Subjects), cfg.Armed, vaultState)
 		return
 	}
 	runner, err := sweepgate.NewTickRunner(cfg)
