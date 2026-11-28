@@ -4,24 +4,6 @@
 
 package pkg
 
-// The tier words a manager's session name carries.
-const (
-	managerTierGoal  = "Goal"
-	managerTierTopic = "Topic"
-)
-
-// ManagerTierWord returns the tier word for an open kind — `Goal` for a goal
-// open, `Topic` for a topic open, and "" for anything else.
-func ManagerTierWord(kind string) string {
-	switch kind {
-	case OpenKindGoal:
-		return managerTierGoal
-	case OpenKindTopic:
-		return managerTierTopic
-	}
-	return ""
-}
-
 // ManagerName builds a manager's session name.
 //
 // A goal manager is `<Subject> Goal Manager` and a topic manager
@@ -33,8 +15,11 @@ func ManagerTierWord(kind string) string {
 // `<Subject> Manager`, which is the form every manager carried before the
 // rename.
 func ManagerName(subject, kind string) string {
-	if word := ManagerTierWord(kind); word != "" {
-		return subject + " " + word + " Manager"
+	switch kind {
+	case OpenKindGoal:
+		return subject + " Goal Manager"
+	case OpenKindTopic:
+		return subject + " Topic Manager"
 	}
 	return subject + " Manager"
 }

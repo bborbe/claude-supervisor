@@ -59,15 +59,19 @@ var _ = ginkgo.Describe("manager names", func() {
 		gomega.Expect(found).To(gomega.BeFalse())
 	})
 
-	ginkgo.DescribeTable("trimManagerSuffix",
-		func(name, expected string) {
-			gomega.Expect(trimManagerSuffix(name)).To(gomega.Equal(expected))
+	ginkgo.DescribeTable("managerSuffixStrippedNames",
+		func(name string, expected []string) {
+			gomega.Expect(managerSuffixStrippedNames(name)).To(gomega.Equal(expected))
 		},
-		ginkgo.Entry("a goal manager", "Build a Thing Goal Manager", "Build a Thing"),
-		ginkgo.Entry("a topic manager", "Build a Thing Topic Manager", "Build a Thing"),
-		ginkgo.Entry("a legacy manager", "Build a Thing Manager", "Build a Thing"),
-		ginkgo.Entry("case-insensitively", "build a thing goal manager", "build a thing"),
-		ginkgo.Entry("a plain subject", "Build a Thing", ""),
+		ginkgo.Entry("a goal manager", "Build a Thing Goal Manager",
+			[]string{"Build a Thing Goal", "Build a Thing"}),
+		ginkgo.Entry("a topic manager", "Build a Thing Topic Manager",
+			[]string{"Build a Thing Topic", "Build a Thing"}),
+		ginkgo.Entry("a legacy manager", "Build a Thing Manager",
+			[]string{"Build a Thing"}),
+		ginkgo.Entry("case-insensitively", "build a thing goal manager",
+			[]string{"build a thing goal", "build a thing"}),
+		ginkgo.Entry("a plain subject", "Build a Thing", nil),
 	)
 
 	ginkgo.DescribeTable("openTabName",

@@ -114,17 +114,6 @@ func managerSuffixStrippedNames(name string) []string {
 	return names
 }
 
-// trimManagerSuffix drops a trailing ` Manager` and, when one is present, the
-// tier word before it. `X Goal Manager` and `X Topic Manager` both reduce to
-// `X`, and the legacy `X Manager` still reduces to `X`.
-func trimManagerSuffix(name string) string {
-	names := managerSuffixStrippedNames(name)
-	if len(names) == 0 {
-		return ""
-	}
-	return names[len(names)-1]
-}
-
 // trimFoldSuffix drops a trailing suffix, case-insensitively, and only when
 // something precedes it — so a name that is the suffix alone is not reduced to
 // the empty string.
