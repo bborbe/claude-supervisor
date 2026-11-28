@@ -121,6 +121,11 @@ class OwnerStub:
     NOT_OWNER = "not-owner"
     OWNER = "owner"
     CANNOT_TELL = "cannot-tell"
+    #: The keeper tiers `route_to_keeper` reads off the resolver, so a stubbed run that
+    #: reaches the routed limb finds the names instead of an `AttributeError`.
+    KEEPER_GOAL = "goal"
+    KEEPER_TOPIC = "topic"
+    KEEPER_FLEET = "fleet"
 
     def __init__(self, verdict="owner", reason="live-armed"):
         self.verdict, self.reason = verdict, reason
@@ -3120,6 +3125,523 @@ class TheReadBoundIsPinnedToTheMeasurement(unittest.TestCase):
         default = gf.endpoint_snapshot.__defaults__
         self.assertIsNotNone(default, "endpoint_snapshot lost its timeout default")
         self.assertEqual(default[1], gf.WHO_NEEDS_ME_TIMEOUT_SECONDS)
+
+
+class _KeeperOwnership:
+    def __init__(self, verdict="owner", session_id="", reason="live-armed"):
+        self.verdict = verdict
+        self.session_id = session_id
+        self.reason = reason
+
+    @property
+    def is_owner(self):
+        return self.verdict == "owner"
+
+    @property
+    def is_cannot_tell(self):
+        return self.verdict == "cannot-tell"
+
+
+class _KeeperScope:
+    """A scope that answers the keeper question — the chain `session-scope.py` exposes."""
+
+    def __init__(self, tier, own):
+        self.tier, self.own = tier, own
+        self.asked = []
+
+    def exclusion(self, session_id, self_id):
+        return False, ""
+
+    def keeper_of(self, session_id):
+        self.asked.append(session_id)
+        return self.tier, self.own
+
+
+class RoutedToTheNearestLiveManager(unittest.TestCase):
+    """SC5 — a routed row goes to its NEAREST LIVE MANAGER, not always the fleet.
+
+    The chain is goal manager → declaring topic → fleet (`docs/fleet-surface.md` § Which
+    manager owns a subject). Two rules ride on it: an orphaned goal worker's gate reaches the
+    topic manager that sits right above its dead goal manager, and a live goal manager is the
+    first answerer — the topic manager drops what its goal manager settles.
+    """
+
+    FLEET = "fleet-live"
+
+    def call(self, me, tier, own, session_id="worker-1", spawner=None, ledger=None):
+        # ⚠️ The gated session must carry a WORKER record, or hop 3b reads it as a manager and
+        # drops the row before the routed limb is ever reached — a false pass for a test whose
+        # subject is the routing.
+        return gf.verdict(session_id, spawner,
+                          ledger or {session_id: {"session_id": session_id,
+                                                  "parent_session": "peer"}},
+                          {"worker-1"}, me, None, _KeeperScope(tier, own), self.FLEET)
+
+    def test_an_orphaned_goal_workers_gate_reaches_the_topic_manager(self):
+        """Goal manager gone, topic `owner` — the topic manager is the keeper, so it EMITs."""
+        call, reason = self.call("tm-1", "topic", _KeeperOwnership(session_id="tm-1"))
+        self.assertEqual(gf.EMIT, call, reason)
+        self.assertEqual("unowned-topic", reason)
+
+    def test_a_live_goal_manager_is_the_first_answerer_and_the_topic_drops_it(self):
+        """Goal-manager-first: while the goal manager owns the row, the topic never sees it."""
+        call, reason = self.call("tm-1", "goal", _KeeperOwnership(session_id="gm-1"))
+        self.assertEqual(gf.DROP, call, reason)
+        self.assertEqual("unowned-goal", reason)
+
+    def test_the_goal_manager_keeps_its_own_workers_gate(self):
+        call, reason = self.call("gm-1", "goal", _KeeperOwnership(session_id="gm-1"))
+        self.assertEqual(gf.EMIT, call, reason)
+
+    def test_a_dead_spawners_row_routed_to_a_keeper_says_so(self):
+        """The `dead-manager` class routes on the same chain, with its own reason."""
+        call, reason = self.call("tm-1", "goal", _KeeperOwnership(session_id="gm-1"),
+                                 session_id="worker-2", spawner="gm-dead",
+                                 ledger={"worker-2": {"session_id": "worker-2",
+                                                      "parent_session": "gm-dead"}})
+        self.assertEqual(gf.DROP, call, reason)
+        self.assertEqual("dead-manager-goal", reason)
+
+    def test_an_undecidable_keeper_falls_back_to_the_fleet_route(self):
+        """`cannot-tell` hands nothing over — the fleet route, never a keeper drop."""
+        call, reason = self.call("tm-1", "goal",
+                                 _KeeperOwnership("cannot-tell", "gm-1", "page-unreadable"))
+        self.assertEqual(gf.DROP, call, reason)
+        self.assertEqual("unowned-fleet", reason)
+
+    def test_a_fleet_keeper_routes_exactly_as_before(self):
+        call, reason = self.call("tm-1", "fleet", None)
+        self.assertEqual(gf.DROP, call, reason)
+        self.assertEqual("unowned-fleet", reason)
+
+    def test_the_counts_line_names_the_keeper_bucket(self):
+        rows = [{"verdict": gf.DROP, "reason": "unowned-topic", "pane": "1",
+                 "session_id": "w", "spawner": None}]
+        self.assertIn("dropped(keeper-routed): 1", gf.counts_line(rows))
+
+    def test_a_rung_that_is_not_an_owner_never_takes_the_row(self):
+        """Only a positive `owner` licenses a drop to that manager.
+
+        The resolver never returns a `not-owner` rung as its answer, so this is the guard
+        for a scope that would: a drop issued on it leaves the gate with a manager that was
+        measured GONE, which is a black hole with a name on it.
+        """
+        call, reason = self.call("tm-1", "goal",
+                                 _KeeperOwnership("not-owner", "gm-1", "session-absent"))
+        self.assertEqual((gf.DROP, "unowned-fleet"), (call, reason))
+        call, reason = self.call(self.FLEET, "goal",
+                                 _KeeperOwnership("not-owner", "gm-1", "session-absent"))
+        self.assertEqual((gf.EMIT, "unowned-fleet"), (call, reason))
+
+    def test_a_tier_with_no_suffix_takes_the_fleet_route(self):
+        """A tier name this file has no bucket for must not mint a reason nothing counts."""
+        call, reason = self.call("tm-1", "task", _KeeperOwnership(session_id="someone"))
+        self.assertEqual((gf.DROP, "unowned-fleet"), (call, reason))
+
+    def test_a_resolver_that_raises_costs_the_row_its_keeper_and_nothing_else(self):
+        """The lookup sits on the wake path: a raise there would kill the arm for every row."""
+
+        class Exploding(_KeeperScope):
+            def keeper_of(self, session_id):
+                raise RuntimeError("the resolver could not read a topic page")
+
+        ledger = {"worker-1": {"session_id": "worker-1", "parent_session": "peer"}}
+        for me, expected in (("tm-1", gf.DROP), (self.FLEET, gf.EMIT)):
+            self.assertEqual(
+                gf.verdict("worker-1", None, ledger, {"worker-1"}, me, None,
+                           Exploding(None, None), self.FLEET),
+                (expected, "unowned-fleet"), me)
+
+    def test_the_keeper_suffixes_are_the_resolvers_own_tier_names(self):
+        """The bucket keys on the suffix, so a renamed tier must not slide out of it."""
+        o = gf._owner()
+        self.assertEqual(gf.KEEPER_SUFFIXES,
+                         ("-" + o.KEEPER_GOAL, "-" + o.KEEPER_TOPIC))
+
+
+class EveryDropLandsInExactlyOneBucket(unittest.TestCase):
+    """The counts line with the keeper bucket added: no row counted twice, none uncounted.
+
+    The buckets are matched three ways — by equality, by the `-fleet` suffix and by the
+    keeper suffixes — and a suffix match is the kind that overlaps silently: `-no-fleet`
+    already ends in `-fleet` and needed its own exclusion. Every reason `verdict()` can hand
+    a DROP is listed here, so a class routed later lands in a bucket or fails this test.
+    """
+
+    #: `{reason: the one bucket it must be counted in}`.
+    DROPS = {
+        "peer-manager": "peer-manager",
+        "peer-manager-own": "peer-manager-own",
+        "claimed": "claimed",
+        gf.NOT_OPEN_REASON: "not-open",
+        "unowned-fleet": "fleet-routed",
+        "dead-manager-fleet": "fleet-routed",
+        "claim-dead-fleet": "fleet-routed",
+        "unowned-no-fleet": "unowned-no-fleet",
+        "unowned-goal": "keeper-routed",
+        "unowned-topic": "keeper-routed",
+        "dead-manager-goal": "keeper-routed",
+        "dead-manager-topic": "keeper-routed",
+        "claim-dead-goal": "keeper-routed",
+        "claim-dead-topic": "keeper-routed",
+    }
+
+    @staticmethod
+    def buckets(line):
+        """`{bucket: count}` for every `dropped(<bucket>): <n>` on the line."""
+        import re
+
+        return {name: int(count)
+                for name, count in re.findall(r"dropped\(([^)]+)\): (\d+)", line)}
+
+    def test_each_reason_is_counted_once_and_in_its_own_bucket(self):
+        for reason, bucket in self.DROPS.items():
+            counts = self.buckets(gf.counts_line([{"verdict": gf.DROP, "reason": reason}]))
+            self.assertEqual({name: n for name, n in counts.items() if n},
+                             {bucket: 1}, reason)
+
+    def test_the_buckets_sum_to_the_dropped_total(self):
+        rows = [{"verdict": gf.DROP, "reason": reason} for reason in self.DROPS]
+        self.assertEqual(sum(self.buckets(gf.counts_line(rows)).values()), len(rows))
+
+    def test_a_keeper_receiving_its_row_is_an_emit_not_a_drop(self):
+        """The topic manager RECEIVING a takeover must not read as a row leaving its feed."""
+        line = gf.counts_line([{"verdict": gf.EMIT, "reason": "unowned-topic"},
+                               {"verdict": gf.EMIT, "reason": "dead-manager-goal"}])
+        self.assertIn("emit: 2", line, line)
+        self.assertIn("dropped(keeper-routed): 0", line, line)
+
+    def test_an_excluded_goal_named_like_a_tier_is_not_a_keeper_drop(self):
+        """`foreign-goal:<goal>` is free text; a goal ending in `-topic` is still an EXCLUDE."""
+        line = gf.counts_line([{"verdict": gf.EXCLUDE,
+                                "reason": "foreign-goal:Split the Sub-topic"}])
+        self.assertIn("dropped(keeper-routed): 0", line, line)
+        self.assertIn("excluded(foreign-goal): 1", line, line)
+
+
+_OWNER_SCRIPT = os.path.join(os.path.dirname(_HERE), "owner.py")
+
+GOAL_MANAGER = "a1a1a1a1-1111-4111-8111-111111111111"
+TOPIC_MANAGER = "b2b2b2b2-2222-4222-8222-222222222222"
+FLEET_MANAGER = "c3c3c3c3-3333-4333-8333-333333333333"
+GOAL_WORKER = "d4d4d4d4-4444-4444-8444-444444444444"
+#: A manager that spawned the worker and is gone — the `dead-manager` class's spawner.
+PREDECESSOR = "e5e5e5e5-5555-4555-8555-555555555555"
+
+KEEPER_GOAL = "A Goal With Its Own Manager"
+KEEPER_TOPIC = "A Topic That Declares The Goal"
+KEEPER_TASK = "A Goal Worker Task"
+
+
+class _KeeperVault(unittest.TestCase):
+    """A real vault, the real `Scope`, the real resolver — only the two probes are stubbed.
+
+    `RoutedToTheNearestLiveManager` drives a fake scope, so it pins `route_to_keeper`'s own
+    branches and nothing below them: not `Scope.keeper_of`, not `owner.keeper_detail`, not
+    the page reads either one takes. The cases built on this fixture go through all of it —
+    a task page stamped with the worker's session and declaring a goal, a goal page stamped
+    with its own manager, and a topic page whose `## Goals` lists that goal.
+
+    ⚠️ **`session_verdict` and `loop_state` are the only two things replaced**, on a private
+    copy of `owner.py` handed to BOTH the filter and `session-scope.py`. They are the two
+    process probes (`session-liveness.py`, `manager-liveness.py`), so an unstubbed run would
+    answer from whatever is armed on the machine running the suite.
+    """
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("owner_for_the_keeper_route",
+                                                      _OWNER_SCRIPT)
+        self.owner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.owner)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        # No registration for any fixture session: `of_session()` then reads the session
+        # probe alone, exactly as it does for a manager whose registration is missing.
+        self.owner.MANAGER_DIR = os.path.join(self._tmp.name, "worker-manager")
+
+        #: What the registry AND the session probe say is running — one set for both, so
+        #: the spawn edge and the resolver never disagree about who is alive.
+        self.live = {GOAL_MANAGER, TOPIC_MANAGER, FLEET_MANAGER, GOAL_WORKER}
+        #: Sessions the probe cannot answer for (`UNKNOWN`) — the `cannot-tell` input.
+        self.undecidable = set()
+        #: `{subject: loop state}` overrides; every other subject reads `OK`.
+        self.loops = {}
+        self.probed = []
+
+        def session_verdict(sid):
+            self.probed.append(sid)
+            if sid in self.undecidable:
+                return "UNKNOWN"
+            return "LIVE" if sid in self.live else "ABSENT"
+
+        self.owner.session_verdict = session_verdict
+        self.owner.loop_state = (
+            lambda subject, branch="goal", vault="": (self.loops.get(subject, "OK"), ""))
+        self.scope_mod = gf._session_scope()
+        for module in (gf, self.scope_mod):
+            self.addCleanup(setattr, module, "_OWNER", module._OWNER)
+            module._OWNER = self.owner
+
+        self.vault = os.path.join(self._tmp.name, "vault")
+        self.page("25 Tasks", KEEPER_TASK,
+                  f"claude_session_id: {GOAL_WORKER}\ngoals:\n    - '[[{KEEPER_GOAL}]]'\n")
+        self.page("24 Goals", KEEPER_GOAL, f"claude_session_id: {GOAL_MANAGER}\n",
+                  f"# Tasks\n\n- [ ] [[{KEEPER_TASK}]] (→ SC1)\n")
+        self.page("23 Topics", KEEPER_TOPIC, f"claude_session_id: {TOPIC_MANAGER}\n",
+                  f"## Goals\n\n- [[{KEEPER_GOAL}]]\n")
+
+    def page(self, folder, name, front, body=""):
+        os.makedirs(os.path.join(self.vault, folder), exist_ok=True)
+        with open(os.path.join(self.vault, folder, name + ".md"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("---\n" + front + "---\n" + body)
+
+    def scope_for(self, me):
+        """The scope exactly as `main()` builds it for `--self me` — never a hand-made one."""
+        return gf.scope_input(me, [self.vault])
+
+    def verdict(self, me, spawner=None, scope=_UNSET, fleet=FLEET_MANAGER, claims=None):
+        """`verdict()` for the goal worker's gate, as the watcher `me` would decide it.
+
+        The worker carries a ledger record, so hop 3b never reads it as a manager — without
+        one the row is dropped as `peer-manager-own` before the routed limb is reached.
+        """
+        ledger = {GOAL_WORKER: {"session_id": GOAL_WORKER, "parent_session": spawner}}
+        return gf.verdict(GOAL_WORKER, spawner, ledger, set(self.live), me, claims,
+                          self.scope_for(me) if scope is _UNSET else scope, fleet)
+
+    def by_tier(self, **kwargs):
+        """`{tier: verdict}` for the same gate read by all three managers on the chain."""
+        return {tier: self.verdict(me, **kwargs)
+                for tier, me in (("goal", GOAL_MANAGER), ("topic", TOPIC_MANAGER),
+                                 ("fleet", FLEET_MANAGER))}
+
+
+class TheKeeperRouteThroughTheRealResolver(_KeeperVault):
+    """SC5 and SC9 at the gate route, with nothing between `verdict()` and the vault mocked."""
+
+    def test_a_live_goal_manager_answers_first_and_no_tier_above_acts(self):
+        """SC5 goal-manager-first, SC9 no double driving — one EMIT, and it is the goal's.
+
+        Both routed classes: a worker nobody spawned (`unowned`) and one whose spawner — an
+        earlier manager of the same goal — is gone (`dead-manager`).
+        """
+        self.assertEqual(self.by_tier(), {
+            "goal": (gf.EMIT, "unowned-goal"),
+            "topic": (gf.DROP, "unowned-goal"),
+            "fleet": (gf.DROP, "unowned-goal"),
+        })
+        self.assertEqual(self.by_tier(spawner=PREDECESSOR), {
+            "goal": (gf.EMIT, "dead-manager-goal"),
+            "topic": (gf.DROP, "dead-manager-goal"),
+            "fleet": (gf.DROP, "dead-manager-goal"),
+        })
+
+    def test_a_worker_the_live_goal_manager_spawned_is_never_seen_above_it(self):
+        """SC9 through the spawn edge: the row never reaches the routed limb at all."""
+        self.assertEqual(self.by_tier(spawner=GOAL_MANAGER), {
+            "goal": (gf.EMIT, "own-worker"),
+            "topic": (gf.DROP, "peer-manager"),
+            "fleet": (gf.DROP, "peer-manager"),
+        })
+
+    def test_an_orphaned_goal_workers_gate_reaches_the_topic_manager(self):
+        """SC5: the goal manager is gone (`not-owner`), the topic reads `owner`.
+
+        The orphan's realistic shape is the first one — the worker's spawner WAS its goal
+        manager, so the spawn edge reads `dead-manager` — and the gate must stop at the topic
+        manager instead of passing it on the way to the fleet.
+        """
+        self.live.discard(GOAL_MANAGER)
+        self.assertEqual(self.verdict(TOPIC_MANAGER, spawner=GOAL_MANAGER),
+                         (gf.EMIT, "dead-manager-topic"))
+        self.assertEqual(self.verdict(FLEET_MANAGER, spawner=GOAL_MANAGER),
+                         (gf.DROP, "dead-manager-topic"))
+        self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.EMIT, "unowned-topic"))
+        self.assertEqual(self.verdict(FLEET_MANAGER), (gf.DROP, "unowned-topic"))
+
+    def test_a_stood_down_goal_manager_hands_an_unspawned_worker_to_the_topic(self):
+        """`not-owner` by a deliberate stop, not by death: the session lingers, the loop is
+        `STOPPED`, and the tier above takes the open worker's gate."""
+        self.loops[KEEPER_GOAL] = "STOPPED"
+        self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.EMIT, "unowned-topic"))
+        self.assertEqual(self.verdict(FLEET_MANAGER), (gf.DROP, "unowned-topic"))
+
+    def test_the_goal_manager_returning_takes_the_row_back(self):
+        """Hand-back: the same gate, read on a fresh scope once the goal manager owns again."""
+        self.live.discard(GOAL_MANAGER)
+        self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.EMIT, "unowned-topic"))
+
+        self.live.add(GOAL_MANAGER)
+        self.assertEqual(self.by_tier(), {
+            "goal": (gf.EMIT, "unowned-goal"),
+            "topic": (gf.DROP, "unowned-goal"),
+            "fleet": (gf.DROP, "unowned-goal"),
+        })
+
+    def test_with_nobody_live_on_the_chain_the_fleet_is_the_keeper(self):
+        self.live -= {GOAL_MANAGER, TOPIC_MANAGER}
+        self.assertEqual(self.verdict(FLEET_MANAGER), (gf.EMIT, "unowned-fleet"))
+        self.assertEqual(self.verdict(FLEET_MANAGER, fleet=None),
+                         (gf.DROP, "unowned-no-fleet"))
+
+    def test_without_a_scope_there_is_no_keeper_to_ask(self):
+        """`--no-scope` skips the vault read: the plain fleet route, live goal manager or not."""
+        self.assertEqual(self.verdict(TOPIC_MANAGER, scope=None), (gf.DROP, "unowned-fleet"))
+        self.assertEqual(self.verdict(FLEET_MANAGER, scope=None), (gf.EMIT, "unowned-fleet"))
+
+    def test_a_dead_claimants_pane_routes_on_the_same_chain(self):
+        """`claim-dead` is the third routed class: it must not pass a live goal manager."""
+        claims = {GOAL_WORKER: PREDECESSOR}
+        self.assertEqual(self.by_tier(claims=claims), {
+            "goal": (gf.EMIT, "claim-dead-goal"),
+            "topic": (gf.DROP, "claim-dead-goal"),
+            "fleet": (gf.DROP, "claim-dead-goal"),
+        })
+
+    def test_a_goal_manager_dying_mid_arm_hands_over_inside_the_keeper_bound(self):
+        """ONE scope for the whole arm, as `poll()` holds it — the takeover must still arrive.
+
+        A keeper answer pinned for the arm fails closed: the dead goal manager stays the
+        keeper, the topic manager keeps dropping to it, and its own watcher died with it.
+        The middle assertion is the residual that is left, and the last one is its bound.
+        """
+        scope = self.scope_for(TOPIC_MANAGER)
+        self.assertEqual(self.verdict(TOPIC_MANAGER, scope=scope), (gf.DROP, "unowned-goal"))
+
+        self.live.discard(GOAL_MANAGER)
+        self.assertEqual(self.verdict(TOPIC_MANAGER, scope=scope), (gf.DROP, "unowned-goal"))
+
+        later = self.scope_mod.time.monotonic() + self.scope_mod.KEEPER_TTL_SECONDS + 1
+        with mock.patch.object(self.scope_mod.time, "monotonic", return_value=later):
+            self.assertEqual(self.verdict(TOPIC_MANAGER, scope=scope),
+                             (gf.EMIT, "unowned-topic"))
+
+
+class AnUndecidableRungHandsNothingOver(_KeeperVault):
+    """SC9, second case: the lower manager reads `cannot-tell`, and no tier takes its row.
+
+    Asserted as a PROPERTY rather than as a list of verdicts: for every reader, every routed
+    class and every fleet state, the verdict with the real scope is the verdict with no scope
+    at all. Nothing the resolver read changed where the row goes, so nothing was handed over
+    — and no reader is left holding a `-goal` / `-topic` reason for a manager nobody measured.
+    """
+
+    FLEETS = (FLEET_MANAGER, None, gf.UNREADABLE)
+
+    def assert_the_scope_changes_nothing(self):
+        for me in (GOAL_MANAGER, TOPIC_MANAGER, FLEET_MANAGER):
+            for spawner in (None, PREDECESSOR):
+                for fleet in self.FLEETS:
+                    with self.subTest(me=me[:8], spawner=spawner, fleet=fleet):
+                        routed = self.verdict(me, spawner=spawner, fleet=fleet)
+                        self.assertEqual(
+                            routed, self.verdict(me, spawner=spawner, fleet=fleet, scope=None))
+                        self.assertFalse(routed[1].endswith(gf.KEEPER_SUFFIXES), routed)
+
+    def test_an_unmeasurable_goal_manager_keeps_the_topic_out(self):
+        """The topic manager is live and declares the goal — and still gets no takeover."""
+        self.undecidable.add(GOAL_MANAGER)
+        self.assert_the_scope_changes_nothing()
+        self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.DROP, "unowned-fleet"))
+        self.assertEqual(self.verdict(FLEET_MANAGER), (gf.EMIT, "unowned-fleet"))
+        # The walk stopped AT the goal rung: the topic above it was never asked.
+        scope = self.scope_for(FLEET_MANAGER)
+        self.probed.clear()
+        scope.keeper_of(GOAL_WORKER)
+        self.assertEqual(self.probed, [GOAL_MANAGER])
+
+    def test_a_goal_page_stamped_by_a_session_with_no_loop_is_the_same_case(self):
+        """`loop-unarmed` — the durable `cannot-tell`, and why the fleet route is kept."""
+        self.loops[KEEPER_GOAL] = "UNARMED"
+        self.assert_the_scope_changes_nothing()
+
+    def test_an_unmeasurable_topic_manager_takes_nothing_either(self):
+        """The goal manager is gone and the walk stops one rung up, at the topic."""
+        self.live.discard(GOAL_MANAGER)
+        self.undecidable.add(TOPIC_MANAGER)
+        self.assert_the_scope_changes_nothing()
+
+
+class TheCliKeepsAnUnresolvedScopeForTheKeeperRoute(_KeeperVault):
+    """`main()` must hand the keeper route a scope even when that scope resolves no page.
+
+    A topic manager's scope never resolves (a topic page is not walked) and neither does the
+    Fleet Manager's (it has no page), so a `main()` that swapped an unresolved scope for
+    `None` sent the two tiers above every goal manager down the scope-less fleet route: the
+    topic manager never received an orphan's gate, and the Fleet Manager emitted a gate a
+    live goal manager was already answering. `verdict()` alone cannot pin that — the swap
+    happened before it was called.
+    """
+
+    PANE = "10"
+
+    def setUp(self):
+        super().setUp()
+        self.state = os.path.join(self._tmp.name, "state")
+        self.registry = os.path.join(self._tmp.name, "registry")
+        self.fleet_dir = os.path.join(self._tmp.name, "fleet")
+        for path in (self.state, self.registry, self.fleet_dir):
+            os.makedirs(path)
+        with open(os.path.join(self.state, "a.events.jsonl"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "open", "item_id": "1", "pane": self.PANE,
+                                     "session_id": GOAL_WORKER}) + "\n")
+        with open(os.path.join(self.fleet_dir, FLEET_MANAGER + ".json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"branch": "fleet", "resolved_at": "2026-01-01T00:00:00+00:00"}, handle)
+
+    def run_filter(self, me):
+        """`(row, stderr)` for the worker's gate, from `main()` run as `--self me`."""
+        for name in os.listdir(self.registry):
+            os.unlink(os.path.join(self.registry, name))
+        for sid in self.live:
+            with open(os.path.join(self.registry, sid + ".json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump({"sessionId": sid}, handle)
+        argv = ["gate-owner-filter.py", "--self", me, "--scope-vault", self.vault,
+                "--state-dir", self.state, "--registry-dir", self.registry,
+                "--claims-file", os.path.join(self._tmp.name, "no-claims.json"),
+                "--feed", "--json"]
+        feed = f"[ {self.PANE}]  3m  ⚙ a goal worker — awaiting-operator\n"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(sys, "stdin", io.StringIO(feed)), \
+             mock.patch.object(gf, "load_ledger",
+                               return_value={GOAL_WORKER: {"session_id": GOAL_WORKER}}), \
+             mock.patch.object(gf, "WORKER_MANAGER_DIR", self.fleet_dir), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = gf.main()
+        self.assertEqual(rc, 0, err.getvalue())
+        rows = json.loads(out.getvalue())
+        self.assertEqual([row["pane"] for row in rows], [self.PANE], rows)
+        return rows[0], err.getvalue()
+
+    def test_the_topic_manager_receives_the_orphans_gate(self):
+        self.live.discard(GOAL_MANAGER)
+        row, err = self.run_filter(TOPIC_MANAGER)
+        # The scope IS unresolved, and says so — the keeper route must not depend on it.
+        self.assertIn("SCOPE  unresolved:", err)
+        self.assertEqual((row["verdict"], row["reason"]), (gf.EMIT, "unowned-topic"))
+        self.assertIn("emit: 1", err)
+
+    def test_the_fleet_manager_does_not_answer_a_live_goal_managers_gate(self):
+        row, err = self.run_filter(FLEET_MANAGER)
+        self.assertIn("SCOPE  unresolved:", err)
+        self.assertEqual((row["verdict"], row["reason"]), (gf.DROP, "unowned-goal"))
+        self.assertIn("dropped(keeper-routed): 1", err)
+        self.assertIn("dropped(fleet-routed): 0", err)
+
+    def test_exactly_one_tier_emits_whoever_is_live(self):
+        """The same gate through `main()` for all three tiers, in both states of the goal
+        manager: one EMIT each time, and it moves from the goal to the topic."""
+        emitters = [me for me in (GOAL_MANAGER, TOPIC_MANAGER, FLEET_MANAGER)
+                    if self.run_filter(me)[0]["verdict"] == gf.EMIT]
+        self.assertEqual(emitters, [GOAL_MANAGER])
+
+        self.live.discard(GOAL_MANAGER)
+        emitters = [me for me in (TOPIC_MANAGER, FLEET_MANAGER)
+                    if self.run_filter(me)[0]["verdict"] == gf.EMIT]
+        self.assertEqual(emitters, [TOPIC_MANAGER])
 
 
 if __name__ == "__main__":

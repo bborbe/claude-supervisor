@@ -52,6 +52,10 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.k = load()
         # The crash-loop card is injected, never left to post a real one to the board.
         self.cards = []
+        # Every CALL to `post_card`, recorded before the no-op guard decides. `cards` cannot
+        # tell "the leg never reached the mint" from "the mint ran and the guard suppressed
+        # it" — both read `[]` — and the first is what a row a lower tier owns must show.
+        self.card_attempts = []
         # The stub mirrors the real guard rather than appending unconditionally: a stub that
         # ignored `card_is_noop` would let a crash-loop test read "one card" while the
         # production path posts nothing — the one thing these assertions exist to catch.
@@ -70,8 +74,12 @@ class WorkerKeepAliveTest(unittest.TestCase):
         # `~/.claude/state/sweep-gate` tree: a test whose verdict depends on whether a real
         # goal happens to be armed asserts nothing about the code.
         self.kp.cadence_state_detail = lambda subject, branch="goal": ("UNARMED", "")
-        # ⚠️ TWO probes, not one: `main()` reads the keep-alive module's, while `of_subject()`
-        # — now behind `goal_owners()` — reads `owner.py`'s own. Routing owner's through the
+        #: `(branch, subject)` → loop state, for a test whose goal and topic must differ.
+        self.loops = {}
+        #: Every session id a liveness probe was asked about, by either module.
+        self.probed = []
+        # ⚠️ TWO probes, not one: `main()` reads the keep-alive module's, while the keeper walk
+        # — `owner.keeper_detail()` — reads `owner.py`'s own. Routing owner's through the
         # keep-alive seams keeps every per-test patch reaching both; a stub on one alone leaves
         # the other hitting this machine's real registry and cadence tree.
         self.op.session_verdict = lambda sid: self.kp.session_verdict(sid)
@@ -81,6 +89,7 @@ class WorkerKeepAliveTest(unittest.TestCase):
 
     def _stub_post_card(self, task, spent, recommend="keep stopped",
                         current="keep stopped"):
+        self.card_attempts.append((task, spent))
         if self.k.card_is_noop(recommend, current):
             return
         self.cards.append((task, spent))
@@ -91,8 +100,49 @@ class WorkerKeepAliveTest(unittest.TestCase):
          self.op.loop_state) = self._orig
 
     def goal_loop(self, state):
-        """Give every goal page this test reads one loop state."""
-        self.kp.cadence_state_detail = lambda subject, branch="goal": (state, "detail")
+        """Give every subject page this test reads one loop state — the default.
+
+        ⚠️ Every subject, not every goal: the keeper walk reads the declaring TOPIC's loop
+        through the same seam, so one state here arms or stops the goal and the topic alike.
+        A test that needs them to differ sets the exception with `loop_of()`.
+        """
+        self.kp.cadence_state_detail = lambda subject, branch="goal": (
+            self.loops.get((branch, subject), state), "detail")
+
+    def loop_of(self, branch, subject, state):
+        """Give ONE subject its own loop state; every other subject keeps `goal_loop()`'s."""
+        self.loops[(branch, subject)] = state
+
+    def sessions(self, **words):
+        """Answer the liveness probe per session id (`gm_1="LIVE"` → `gm-1`); else ABSENT."""
+        table = {sid.replace("_", "-"): word for sid, word in words.items()}
+
+        def verdict(sid):
+            self.probed.append(sid)
+            return table.get(sid, "ABSENT")
+
+        self.kp.session_verdict = verdict
+
+    def run_main(self, argv=()):
+        """`main()` with whatever probes the test installed — `run_it()` replaces them."""
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.k.main(["--vault", str(self.vault), "--task", "A Task", *argv])
+        return rc, out.getvalue().splitlines()
+
+    def assert_untouched(self):
+        """The leg took no action on the row: no ledger, no card, no look at the worker.
+
+        `jump` and `cannot-tell` are words on stdout; this is the state behind them. The
+        resume ledger is the only file this leg writes, the card is its only outward call,
+        and a probe of the worker's own session is the first step of acting on it — a leg
+        that defers to a lower tier has no reason to ask whether the worker is alive.
+        """
+        self.assertEqual([], sorted(os.listdir(self.state)), "a resume ledger was written")
+        self.assertFalse(os.path.exists(self.k.state_path(str(self.vault), "A Task")))
+        self.assertEqual([], self.card_attempts, "the crash-loop card was reached")
+        self.assertEqual([], self.cards)
+        self.assertNotIn("sid-1", self.probed, "the worker's own session was probed")
 
     def page(self, sid="sid-1", body=None):
         (self.vault / "25 Tasks" / "A Task.md").write_text(
@@ -303,7 +353,8 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.page(body=TASK_PAGE.format(sid="sid-1").replace(
             "phase: execution", "phase: execution\ngoals:\n    - '[[A Goal]]'"))
         (self.vault / "24 Goals").mkdir(parents=True)
-        # The manager page is the TOPIC page now; the retired key must still be ignored.
+        # The manager page is the TOPIC page: no goal page exists, so the keeper resolver's
+        # goal rung falls through and the topic rung answers. The retired key must be ignored.
         (self.vault / "23 Topics").mkdir(parents=True)
         (self.vault / "23 Topics" / "A Topic.md").write_text(
             "---\nmanager_session_id: gm-old\nclaude_session_id: gm-new\n---\n"
@@ -316,7 +367,7 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.assertEqual(0, rc)
         lines = out.getvalue().splitlines()
         self.assertEqual("jump", lines[0])
-        self.assertIn("goal manager gm-new is an owner", lines[1])
+        self.assertIn("topic manager gm-new is an owner", lines[1])
 
     def test_a_task_whose_goal_manager_is_dead_is_still_resumed(self):
         self.page(body=TASK_PAGE.format(sid="sid-1").replace(
@@ -334,10 +385,10 @@ class WorkerKeepAliveTest(unittest.TestCase):
     # --- a dangling `goals:` link is reported, not dropped ----------------------
 
     def test_a_dangling_goals_link_is_reported_and_still_resumes(self):
-        """A declared parent whose page does not exist must not vanish from the owners list.
+        """A declared parent whose page does not exist must not vanish from the reason line.
 
-        `goal_owners()` used to `continue` past the unopenable page, so the list came back
-        empty and the leg resumed the row with nothing said. The action is unchanged —
+        The keeper walk records a missing goal page as `not-owner` rather than skipping it, so
+        it reaches the report. The action is unchanged —
         `not-owner` is exactly what licenses the resume — but the reason must reach the
         output, or a broken link is indistinguishable from a row that declares no goal.
 
@@ -377,21 +428,247 @@ class WorkerKeepAliveTest(unittest.TestCase):
             any("not-owner" in line for line in out),
             f"a goal-less row must not report a goal verdict: {out!r}")
 
-    def test_goal_owners_and_of_subject_agree_on_a_dangling_link(self):
+    def test_the_resolver_and_of_subject_agree_on_a_dangling_link(self):
         """The reconciliation: one doctrine, not two.
 
-        `goal_owners()` must answer exactly what `of_subject()` answers for the same page, or
-        the module's known-absence rule holds for only one of its two entry points.
+        The keeper resolver's fell-through entry for a declared goal must carry exactly the
+        verdict `of_subject()` answers for the same page — otherwise the module's known-absence
+        rule holds for the resolver and not for the page read it delegates to.
         """
         fm = TASK_PAGE.format(sid="sid-1").replace(
             "phase: execution", "phase: execution\ngoals:\n    - '[[No Such Goal]]'")
         (self.vault / "24 Goals").mkdir(parents=True)
-        owners = self.k.goal_owners(fm, str(self.vault), "24 Goals")
+        fell = self.k._owner().keeper_detail(
+            str(self.vault), goals=self.k.declared_goals(fm), directory="24 Goals")[2]
         direct = self.k._owner().of_subject(
             str(self.vault), "No Such Goal", "goal", "24 Goals")
-        self.assertEqual(1, len(owners), owners)
-        self.assertEqual(direct.verdict, owners[0].verdict)
-        self.assertEqual(direct.reason, owners[0].reason)
+        self.assertEqual(1, len(fell), fell)
+        self.assertEqual("No Such Goal", fell[0][0])
+        self.assertEqual(direct.verdict, fell[0][1].verdict)
+        self.assertEqual(direct.reason, fell[0][1].reason)
+
+    # --- the nearest-live-manager chain (SC5, SC9) -----------------------------
+
+    def _goal_and_topic(self, goal_sid, topic_sid):
+        self.page(body=TASK_PAGE.format(sid="sid-1").replace(
+            "phase: execution", "phase: execution\ngoals:\n    - '[[A Goal]]'"))
+        (self.vault / "24 Goals").mkdir(parents=True, exist_ok=True)
+        (self.vault / "24 Goals" / "A Goal.md").write_text(
+            "---\nclaude_session_id: %s\n---\n" % goal_sid, encoding="utf-8")
+        (self.vault / "23 Topics").mkdir(parents=True, exist_ok=True)
+        (self.vault / "23 Topics" / "A Topic.md").write_text(
+            "---\nclaude_session_id: %s\n---\n## Goals\n\n- [[A Goal]]\n" % topic_sid,
+            encoding="utf-8")
+
+    def test_a_dead_goal_manager_defers_to_the_live_topic_manager(self):
+        """SC5: goal manager gone, topic `owner` — the fleet leg JUMPS, the topic leg resumes.
+
+        The takeover is the whole point of the chain: without it the row falls straight past
+        the topic manager to the fleet, and the topic round that should resume it never sees it.
+        """
+        self._goal_and_topic("gm-gone", "tm-1")
+        self.kp.session_verdict = lambda sid: "LIVE" if sid == "tm-1" else "ABSENT"
+        self.goal_loop("OK")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.k.main(["--vault", str(self.vault), "--task", "A Task"])
+        self.assertEqual(0, rc)
+        lines = out.getvalue().splitlines()
+        self.assertEqual("jump", lines[0])
+        self.assertIn("topic manager tm-1 is an owner", lines[1])
+        self.assertIn("the topic round resumes it", lines[1])
+
+    def test_both_managers_gone_falls_to_the_fleet_leg(self):
+        """SC5: goal manager and topic both gone — the fleet leg is the last live tier."""
+        self._goal_and_topic("gm-gone", "tm-gone")
+        self.kp.session_verdict = lambda sid: "ABSENT"
+        self.goal_loop("OK")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.k.main(["--vault", str(self.vault), "--task", "A Task"])
+        self.assertEqual(0, rc)
+        self.assertEqual("resume", out.getvalue().splitlines()[0])
+
+    def test_a_goal_less_task_under_a_live_topic_is_kept_by_that_topic(self):
+        """SC5: the last rung is the task's OWN topic, read from the page — never supplied by the test.
+
+        Before this the caller passed `goals=` only, so a goal-less task listed directly under a
+        live topic manager fell past it to the fleet and was resumed there. The unit test for the
+        resolver could not catch that because it handed `task_topics` in itself; this one drives
+        `main()`, so the value has to come from the topic page.
+        """
+        self.page(body=TASK_PAGE.format(sid="sid-1"))  # no `goals:` — a goal-less row
+        (self.vault / "23 Topics").mkdir(parents=True, exist_ok=True)
+        (self.vault / "23 Topics" / "A Topic.md").write_text(
+            "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Task]]\n", encoding="utf-8")
+        self.kp.session_verdict = lambda sid: "LIVE" if sid == "tm-1" else "ABSENT"
+        self.goal_loop("OK")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.k.main(["--vault", str(self.vault), "--task", "A Task"])
+        self.assertEqual(0, rc)
+        lines = out.getvalue().splitlines()
+        self.assertEqual("jump", lines[0])
+        self.assertIn("topic manager", lines[1])
+
+    def test_an_unreadable_topic_page_never_hands_a_goal_less_task_to_the_fleet(self):
+        """A topic page that exists and cannot be read is `cannot-tell`, never "no topic".
+
+        A broken symlink is used because the failure is real under root too, where
+        `chmod 000` denies nothing.
+        """
+        self.page(body=TASK_PAGE.format(sid="sid-1"))  # no `goals:` — a goal-less row
+        (self.vault / "23 Topics").mkdir(parents=True, exist_ok=True)
+        (self.vault / "23 Topics" / "A Topic.md").symlink_to(self.vault / "nowhere.md")
+        self.sessions(sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("own topic could not be read", lines[1])
+        self.assertEqual(2, len(lines))
+
+    def test_a_live_goal_manager_stops_the_walk_before_the_topic(self):
+        """SC9: with a live goal manager `owner`, no tier above acts — the topic never sees it."""
+        self._goal_and_topic("gm-1", "tm-1")
+        self.sessions(gm_1="LIVE", tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(0, rc)
+        self.assertEqual("jump", lines[0])
+        self.assertIn("goal manager gm-1 is an owner", lines[1])
+        # The walk stopped at the goal rung: the topic above was never asked, and the dead
+        # worker this leg would otherwise resume was never looked at.
+        self.assertEqual(["gm-1"], self.probed)
+        self.assert_untouched()
+
+    def test_an_unmeasurable_goal_manager_hands_nothing_up(self):
+        """SC9: `cannot-tell` at a rung stops the walk — the tier above is never asked.
+
+        The goal manager's page exists and records a session the instrument cannot decide. That
+        is not an absent manager, so the topic is never consulted and the fleet never resumes.
+        """
+        self._goal_and_topic("gm-gone", "tm-1")
+        self.sessions(gm_gone="UNKNOWN", tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("goal manager gm-gone", lines[1])
+        self.assertNotIn("topic manager", lines[1])
+        # A LIVE topic manager sits one rung up and is never consulted: `cannot-tell` hands
+        # the row to nobody, so neither the topic nor this leg touches it.
+        self.assertEqual(["gm-gone"], self.probed)
+        self.assert_untouched()
+
+    def test_an_unmeasurable_topic_manager_hands_nothing_to_the_fleet(self):
+        """SC9, one rung up: the goal manager is gone and the TOPIC is the undecidable one."""
+        self._goal_and_topic("gm-gone", "tm-1")
+        self.sessions(tm_1="UNKNOWN", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("topic manager tm-1", lines[1])
+        self.assertIn("handed to nobody", lines[1])
+        self.assert_untouched()
+
+    def test_a_live_topic_manager_keeps_the_row_from_the_fleet_leg(self):
+        """SC9: the topic is the live lower manager — this leg writes nothing for its row."""
+        self._goal_and_topic("gm-gone", "tm-1")
+        self.sessions(tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(0, rc)
+        self.assertEqual("jump", lines[0])
+        self.assert_untouched()
+
+    # --- crash vs close: a stood-down goal manager (SC7) -------------------------
+
+    def test_a_stood_down_goal_manager_hands_its_worker_to_the_live_topic(self):
+        """SC7: STOPPED is a decision — the topic above takes the open worker over.
+
+        Both session words are run. A manager that stood down and kept its tab reads `LIVE`,
+        which is the reading a session-only check called an owner; one whose tab was closed
+        afterwards reads `ABSENT`. Neither is restarted and neither keeps the row.
+        """
+        for word in ("LIVE", "ABSENT"):
+            with self.subTest(goal_session=word):
+                self._goal_and_topic("gm-1", "tm-1")
+                self.probed.clear()
+                self.sessions(gm_1=word, tm_1="LIVE", sid_1="ABSENT")
+                self.goal_loop("OK")
+                self.loop_of("goal", "A Goal", "STOPPED")
+                rc, lines = self.run_main()
+                self.assertEqual(0, rc)
+                self.assertEqual("jump", lines[0])
+                self.assertEqual(2, len(lines), lines)
+                self.assertIn("topic manager tm-1 is an owner (session LIVE, loop OK)", lines[1])
+                self.assertIn("the topic round resumes it", lines[1])
+                # The reason line NAMES the manager that stood down, and why it does not own.
+                self.assertIn("A Goal (goal manager gm-1) → not-owner (loop-stopped: "
+                              f"session {word}, loop STOPPED)", lines[1])
+                self.assertIn("the live topic manager keeps it", lines[1])
+                self.assertNotIn("this leg keeps it", lines[1])
+                self.assert_untouched()
+
+    def test_a_stood_down_goal_manager_with_no_topic_left_resumes_the_worker_only(self):
+        """SC7: STOPPED and nobody above but the fleet — the WORKER is resumed, never the manager.
+
+        The takeover is open workers only. The one instruction this leg may print is
+        `/supervisor:open --task` for the task's own session; the stood-down goal manager
+        appears on the line as the reason the row fell here, and in no instruction.
+        """
+        for name, topic_word, topic_loop in (("topic session gone", "ABSENT", "OK"),
+                                             ("topic stood down too", "LIVE", "STOPPED")):
+            with self.subTest(shape=name):
+                self._goal_and_topic("gm-1", "tm-1")
+                self.sessions(gm_1="LIVE", tm_1=topic_word, sid_1="ABSENT")
+                self.goal_loop("OK")
+                self.loop_of("goal", "A Goal", "STOPPED")
+                self.loop_of("topic", "A Topic", topic_loop)
+                rc, lines = self.run_main()
+                self.assertEqual(0, rc)
+                self.assertEqual("resume", lines[0])
+                self.assertEqual(2, len(lines), lines)
+                self.assertIn("session sid-1 is ABSENT", lines[1])
+                self.assertEqual(1, lines[1].count("/supervisor:open"), lines[1])
+                self.assertIn('/supervisor:open --task "A Task"', lines[1])
+                self.assertNotIn("--goal", lines[1])
+                self.assertNotIn("session gm-1 is ABSENT", lines[1])
+                self.assertIn("A Goal (goal manager gm-1) → not-owner (loop-stopped", lines[1])
+                self.assertIn("this leg keeps it", lines[1])
+
+    def test_a_crashed_goal_manager_reads_differently_from_a_stood_down_one(self):
+        """The control for the two tests above: same pages, loop armed, session gone.
+
+        The row still goes to the live topic — a takeover covers a crash as well as a close —
+        but the reason says `session-absent`, which is the word that lets the manager's own
+        keeper restart it. A leg that reported both as one fact would hide that difference.
+        """
+        self._goal_and_topic("gm-1", "tm-1")
+        self.sessions(tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual("jump", lines[0])
+        self.assertIn("A Goal (goal manager gm-1) → not-owner (session-absent", lines[1])
+        self.assertNotIn("loop-stopped", lines[1])
+
+    def test_the_leg_never_prints_open(self):
+        """SC6: a takeover is open workers only — this leg emits no `open` for any row."""
+        for goal_sid, topic_sid, live in (
+            ("gm-1", "tm-1", "LIVE"),
+            ("gm-gone", "tm-1", "LIVE"),
+            ("gm-gone", "tm-gone", "ABSENT"),
+        ):
+            with self.subTest(goal=goal_sid, topic=topic_sid):
+                self._goal_and_topic(goal_sid, topic_sid)
+                self.kp.session_verdict = lambda sid, live=live: live
+                self.goal_loop("OK")
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.k.main(["--vault", str(self.vault), "--task", "A Task"])
+                self.assertNotIn("open", out.getvalue().splitlines()[0])
 
     def test_an_unopenable_goal_page_is_cannot_tell_and_never_resumes(self):
         """The side effect the delegation buys: an unreadable page is not an absent one.
@@ -485,6 +762,75 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.assertEqual("crash-loop", out[0])
         self.assertIn("WORKER CRASH-LOOP", out[1])
         self.assertEqual([], self.cards)
+
+    def _spent_cap(self):
+        now = 1_800_000_000.0
+        self.seed([now - 60, now - 120, now - 180])
+        return ("--now", str(now))
+
+    def test_a_crash_looping_row_under_a_live_goal_manager_jumps_and_never_reaches_the_card(self):
+        """The mint is unconditional once reached, so what guards it is never reaching it.
+
+        Three resumes with no progress are on record and the worker is dead — the fleet leg's
+        own row would be a `crash-loop`. Under a live goal manager it is that manager's row:
+        `jump`, and `post_card` is not called at all (not "called and suppressed").
+        """
+        self._goal_and_topic("gm-1", "tm-gone")
+        argv = self._spent_cap()
+        self.sessions(gm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main(argv)
+        self.assertEqual(0, rc)
+        self.assertEqual("jump", lines[0])
+        self.assertIn("goal manager gm-1 is an owner", lines[1])
+        self.assertEqual([], self.card_attempts)
+        self.assertEqual([], self.cards)
+
+    def test_a_crash_looping_row_under_a_live_topic_manager_jumps_and_never_reaches_the_card(self):
+        self._goal_and_topic("gm-gone", "tm-1")
+        argv = self._spent_cap()
+        self.sessions(tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main(argv)
+        self.assertEqual(0, rc)
+        self.assertEqual("jump", lines[0])
+        self.assertEqual([], self.card_attempts)
+
+    def test_a_crash_looping_row_under_an_undecidable_manager_never_reaches_the_card(self):
+        self._goal_and_topic("gm-1", "tm-1")
+        argv = self._spent_cap()
+        self.sessions(gm_1="UNKNOWN", tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main(argv)
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertEqual([], self.card_attempts)
+
+    def test_a_crash_looping_row_the_fleet_keeps_does_reach_the_card(self):
+        """The control: with every manager above it gone, the same row IS the fleet's.
+
+        The mint is reached exactly once and the no-op guard then suppresses it — which is
+        what makes the three `[]` readings above mean "not reached" rather than "never fires".
+        """
+        self._goal_and_topic("gm-gone", "tm-gone")
+        argv = self._spent_cap()
+        self.sessions(sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main(argv)
+        self.assertEqual(1, rc)
+        self.assertEqual("crash-loop", lines[0])
+        self.assertEqual([("A Task", 3)], self.card_attempts)
+        self.assertEqual([], self.cards)
+
+    def test_an_unknown_keeper_tier_is_cannot_tell_and_never_resumes(self):
+        """`fleet` licenses the resume by name; a tier word the leg has not learned does not."""
+        self.page()
+        real = self.op.keeper_detail
+        self.addCleanup(lambda: setattr(self.op, "keeper_detail", real))
+        self.op.keeper_detail = lambda *args, **kwargs: ("region", None, [])
+        rc, lines = self.run_it(live="ABSENT")
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
 
     def test_a_goal_page_that_cannot_be_opened_posts_no_card(self):
         # ⚠️ SUPERSEDES #1056 (v0.362.9), which routed this row to the operator on the

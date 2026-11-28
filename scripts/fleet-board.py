@@ -1035,12 +1035,12 @@ def manager_on_chain(goal_titles, index, roles, subjects, managed_by=None, task_
     or unresolvable value is not an error; it falls through to `goals:`.
 
     A worker is parented to a manager whose subject IS one of its declared
-    subjects (`managed_by`, then each goal), and — since the goal tier merged
-    into the topic tier (2026-11-24) — to the **declaring topic manager** of a
-    goal the task declares. With no goal-manager tier, the topic manager that
-    declares the goal is its only manager, so the worker parents to it; a goal in
-    no topic, or a task that declares no goal, still falls to the task's own topic
-    or the root (the fleet manager) as a holding row.
+    subjects (`managed_by`, then each goal), then — since 2026-11-28, when the
+    goal page's own session is an ownership source again — to the goal's
+    **declaring topic manager**, then to the task's own topic. A goal in no topic
+    resolves no declaring-topic rung, so the walk falls through to the task's own
+    topic; with no match on any rung the function returns `None` (the caller
+    decides what an unmanaged row is; this function never invents a fleet parent).
 
     ⚠️ **The goal chain is not the whole order — the task's OWN topic is the last
     rung.** The design says a task with no goal is managed by the nearest existing
@@ -1055,9 +1055,9 @@ def manager_on_chain(goal_titles, index, roles, subjects, managed_by=None, task_
                 continue
             if found[1].lower() == subject.lower():
                 return sid
-    # The goal's DECLARING TOPIC is a rung now the goal tier is gone (2026-11-24): the
-    # topic manager that declares the goal is its only manager, so a worker whose task
-    # declares the goal parents to it rather than falling to the root.
+    # The goal's DECLARING TOPIC is a rung (the goal's own manager is tried above by
+    # subject; when it is gone the topic that declares the goal takes its open workers),
+    # so a worker whose task declares the goal parents to it before the task's own topic.
     for goal in goal_titles:
         for subject in index.topics_of(goal):
             for sid, found in subjects.items():
