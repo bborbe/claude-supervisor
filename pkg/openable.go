@@ -66,6 +66,7 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 	t.mergeOpened(recent)
 	dead := endedSessions(ledger)
 	childLive, childErr := t.childLiveness(ctx)
+	taskLive := t.taskSessionLiveness(ctx)
 	now := t.now()
 	ordered := orderFlaggedRows(rows)
 	out := make([]OpenableEntry, 0, len(ordered))
@@ -83,7 +84,7 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 		}
 		// The same gateRow the tick runs: classify, budget, caps-with-halt, park.
 		reason, action, halt, _ := t.gateRow(
-			ctx, row, recent, dead, childLive, childErr, now, halted, openCount, true,
+			ctx, row, recent, dead, childLive, childErr, now, halted, openCount, true, taskLive,
 		)
 		if halt != "" {
 			halted = halt

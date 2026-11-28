@@ -67,12 +67,6 @@ func (r *recordingWakeRecorder) Record(_ context.Context, record WakeRecord) err
 	return nil
 }
 
-func (r *recordingWakeRecorder) all() []WakeRecord {
-	r.mutex.Lock()
-	defer r.mutex.Unlock()
-	return append([]WakeRecord(nil), r.records...)
-}
-
 var _ = ginkgo.Describe("ParkWake", func() {
 	var (
 		ctx      context.Context

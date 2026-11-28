@@ -259,6 +259,53 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	return out
 }
 
+// taskFields is the page-only enrichment rowForItem applies to a task row.
+//
+// Only a task carries enrichment frontmatter — role, mode, blocked_by,
+// flag_set_by, defer_date, the stand-down marker and the two instants — and only
+// the task endpoint serves it. A goal or topic is its list projection, which is
+// everything the tick reads for those kinds.
+type taskFields struct {
+	role, mode, flagSetBy, cwd, deferDate string
+	blockedBy                             []string
+	stopped                               bool
+	stopDate, flagSetAt                   *time.Time
+	progressHash, progressTail            string
+	met, phase, block                     string
+}
+
+// taskFields reads a task's enrichment from its record endpoint.
+func (s VaultAPIFlaggedRowsSource) taskFields(
+	ctx context.Context,
+	item VaultAPIRow,
+) (taskFields, error) {
+	page, err := s.Client.Page(ctx, "task", item.ID)
+	if err != nil {
+		return taskFields{}, err
+	}
+	progressHash, progressTail, met, phase := pageStallFields(page)
+	return taskFields{
+		role:         frontmatterString(page.Frontmatter, "role"),
+		mode:         frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:          frontmatterString(page.Frontmatter, "cwd"),
+		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
+		stopped:      frontmatterString(page.Frontmatter, "stopped") == "true",
+		stopDate:     frontmatterTime(page.Frontmatter, "stop_date"),
+		flagSetAt:    frontmatterTime(page.Frontmatter, "flag_set_at"),
+		progressHash: progressHash,
+		progressTail: progressTail,
+		met:          met,
+		phase:        phase,
+		// The owner ladder's task branch reads managed_by and goals off this block.
+		block: ownerBlock(
+			frontmatterString(page.Frontmatter, "managed_by"),
+			frontmatterStrings(page.Frontmatter, "goals"),
+		),
+	}, nil
+}
+
 // rowForItem projects one eligible row into the tick's vocabulary.
 //
 // Only a task carries enrichment frontmatter — role, mode, blocked_by,
@@ -283,39 +330,25 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	// because the page-reading source parsed those fields from every page and the
 	// index-backed one read them only for tasks.
 	// The two projections differ, so each kind is read from the one that carries its
-	// fields. `TaskItem` serves neither role, mode, flag_set_by nor blocked_by — a
-	// task's record endpoint does — while GoalItem/TopicItem carry all five on the
-	// list. Reading the wrong side is silent: a missing value looks like an absent
-	// field, so a task loses its provenance refusal and a goal loses its due date.
-	role, mode := item.Role, item.Mode
-	flagSetBy, deferDate, blockedBy := item.FlagSetBy, item.DeferDate, item.BlockedBy
-	var cwd string
-	var block string
-	// Only a task carries the stand-down marker and the two instants; a goal or
-	// topic keeps the zero values.
+	// fields: `TaskItem` serves none of role, mode, flag_set_by or blocked_by (a
+	// task's record endpoint does), while GoalItem/TopicItem carry all five. Reading
+	// the wrong side is silent — a missing value looks like an absent field.
+	role, mode, flagSetBy, deferDate, blockedBy :=
+		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
+	var cwd, block string
 	var stopped bool
 	var stopDate, flagSetAt *time.Time
 	var progressHash, progressTail, met, phase string
 	if kind == "task" {
-		page, err := s.Client.Page(ctx, kind, item.ID)
+		enriched, err := s.taskFields(ctx, item)
 		if err != nil {
 			return FlaggedRow{}, false, err
 		}
-		role = frontmatterString(page.Frontmatter, "role")
-		mode = frontmatterString(page.Frontmatter, "mode")
-		flagSetBy = frontmatterString(page.Frontmatter, "flag_set_by")
-		cwd = frontmatterString(page.Frontmatter, "cwd")
-		deferDate = frontmatterString(page.Frontmatter, "defer_date")
-		blockedBy = frontmatterStrings(page.Frontmatter, "blocked_by")
-		stopped = frontmatterString(page.Frontmatter, "stopped") == "true"
-		stopDate = frontmatterTime(page.Frontmatter, "stop_date")
-		flagSetAt = frontmatterTime(page.Frontmatter, "flag_set_at")
-		progressHash, progressTail, met, phase = pageStallFields(page)
-		// The owner ladder's task branch reads managed_by and goals off this block.
-		block = ownerBlock(
-			frontmatterString(page.Frontmatter, "managed_by"),
-			frontmatterStrings(page.Frontmatter, "goals"),
-		)
+		role, mode, flagSetBy = enriched.role, enriched.mode, enriched.flagSetBy
+		cwd, deferDate, blockedBy = enriched.cwd, enriched.deferDate, enriched.blockedBy
+		stopped, stopDate, flagSetAt = enriched.stopped, enriched.stopDate, enriched.flagSetAt
+		progressHash, progressTail = enriched.progressHash, enriched.progressTail
+		met, phase, block = enriched.met, enriched.phase, enriched.block
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
 
