@@ -457,7 +457,9 @@ def strip_status_glyph(text):
 def live_session_names(sessions):
     """Subjects with a live session, manager names included both raw and stripped.
 
-    A manager is named `<Subject> Manager` (`fleet-board.py`'s `_MANAGER_SUFFIX`), so
+    A manager is named `<Subject> Goal Manager` or `<Subject> Topic Manager` (and
+    `<Subject> Manager` on a session opened before the rename) — `fleet-board.py`'s
+    `manager_name_candidates` strips all three — so
     the subject is what `resolve_owner` matches on — carrying only the raw name would
     never match a goal, and `owner_live` would read `None` on every row. Both forms are
     also carried glyph-stripped, so a `⚙ `-prefixed registry label still matches the

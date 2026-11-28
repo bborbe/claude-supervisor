@@ -218,9 +218,18 @@ def candidate_slugs(liveness, name: str) -> list:
     if not raw:
         return []
     bases = [raw]
-    for suffix in (" Manager", " manager"):
+    for suffix in (
+        " Goal Manager",
+        " Topic Manager",
+        " goal manager",
+        " topic manager",
+        " Manager",
+        " manager",
+    ):
         if raw.endswith(suffix):
-            bases.append(raw[: -len(suffix)].strip())
+            base = raw[: -len(suffix)].strip()
+            if base and base not in bases:
+                bases.append(base)
     out = []
     for base in bases:
         # A name that slugifies to nothing (`!!!`) names no subject; without this
