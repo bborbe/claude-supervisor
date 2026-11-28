@@ -1482,7 +1482,13 @@ func newFlaggedTick(
 		Reopener:   reopener,
 		Caps:       caps,
 		Chain:      pkg.NewRegistryChainProbe(registry),
-		Ledger:     ledger,
+		// The same registry, read once per tick, answers whether a no-session
+		// task row's spawn is still live — so the recently-spawned guard ends
+		// when the spawn it protects is gone instead of holding the row for the
+		// full 90-minute window, and a row is never reopened beside a live
+		// session.
+		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
+		Ledger:       ledger,
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.

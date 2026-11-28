@@ -432,6 +432,12 @@ type FlaggedTick struct {
 	// tasks only, which is the pre-2026-11-19 behaviour and what a test that
 	// predates this field gets.
 	Chain ManagerChainProbe
+	// TaskSessions answers whether a live session is registered under a task
+	// row's name. It is what lets the recently-spawned guard end when the spawn
+	// it protects is gone, instead of holding the row for the whole window.
+	// Nil disables the check — such a row is held exactly as before, which is
+	// what a test that predates this field gets.
+	TaskSessions TaskSessionProbe
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
@@ -1005,6 +1011,7 @@ func (t *FlaggedTick) classify(
 	childErr error,
 	now time.Time,
 	readOnly bool,
+	taskLive taskSessionLiveness,
 ) (string, rowAction, bool) {
 	// The vault-family gate runs FIRST, before provenance, freshness, the park
 	// gate and any registry probe: a row from another family is not this daemon's
@@ -1045,6 +1052,10 @@ func (t *FlaggedTick) classify(
 	if chainSkip {
 		return chainReason, rowSkipped, false
 	}
+	// A row whose spawn record has outlived its session is not held: neither the
+	// in-process map nor the ledger can tell a spawn that is gone from one still
+	// registering, and the live registry can. See taskSpawnEnded.
+	admitStaleSpawn := t.taskSpawnEnded(row, recent, now, fresh, taskLive)
 	// A spawn that never landed is retried once, before the recently-spawned
 	// guard can hold it for the full 90-min window. The retry is REMEMBERED by
 	// the caller only after Reopen actually succeeds: a row parked, or refused by
@@ -1054,7 +1065,7 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: spawn-not-landed row=%s — retrying once", row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
-	if reason, refused, skipped := decision(row, recent, dead, childLive, verdict, now, fresh, retryNotLanded); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1247,6 +1258,7 @@ func (t *FlaggedTick) gateRow(
 	halted string,
 	budgetUsed int,
 	readOnly bool,
+	taskLive taskSessionLiveness,
 ) (reason string, action rowAction, halt string, retryNotLanded bool) {
 	if halted != "" {
 		return halted, rowRefused, "", false
@@ -1254,7 +1266,7 @@ func (t *FlaggedTick) gateRow(
 	if budgetUsed >= maxRowsPerTick {
 		return reasonRowBudget, rowRefused, "", false
 	}
-	r, act, retry := t.classify(ctx, row, recent, dead, childLive, childErr, now, readOnly)
+	r, act, retry := t.classify(ctx, row, recent, dead, childLive, childErr, now, readOnly, taskLive)
 	if act != rowEligible {
 		return r, act, "", retry
 	}
@@ -1297,6 +1309,10 @@ func (t *FlaggedTick) tickFromRows(
 	dead := endedSessions(ledger)
 	// One session-store read per tick: a 50-row batch must not List 50 times.
 	childLive, childErr := t.childLiveness(ctx)
+	// One registry read per tick, for the same reason: it decides whether a
+	// no-session row's spawn is still live, which is what lets the
+	// recently-spawned guard end instead of holding the row for its full window.
+	taskLive := t.taskSessionLiveness(ctx)
 	now := t.now()
 	// halted is the fleet-level refusal that ended this tick's opening pass. It
 	// is a reason string, not a bool, because the rows it leaves behind are still
@@ -1311,7 +1327,7 @@ func (t *FlaggedTick) tickFromRows(
 	for _, row := range ordered {
 		reason, action, halt, retryNotLanded := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted,
-			len(pending)+len(result.Nudged), false,
+			len(pending)+len(result.Nudged), false, taskLive,
 		)
 		if halt != "" {
 			halted = halt
@@ -1790,12 +1806,11 @@ func (t *FlaggedTick) now() time.Time {
 func decision(
 	row FlaggedRow,
 	recent map[string]time.Time,
-	dead map[string]struct{},
-	childLive map[string]bool,
 	verdict livenessVerdict,
 	now time.Time,
 	fresh bool,
 	retryNotLanded bool,
+	admitStaleSpawn bool,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -1837,7 +1852,7 @@ func decision(
 	if fresh {
 		key = labelKey(row.Name)
 	}
-	if !retryNotLanded {
+	if !retryNotLanded && !admitStaleSpawn {
 		if at, ok := recent[key]; ok && now.Sub(at) < recentlySpawnedWindow {
 			return reasonRecentlySpawned, false, true
 		}
