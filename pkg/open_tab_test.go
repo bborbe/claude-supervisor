@@ -94,7 +94,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 	ginkgo.It("AC7 opens a goal create in window 14 with orange and both start commands", func() {
 		tabs := &fakeTabClient{}
 		registry := &fakeRegistry{names: map[string][]string{}}
-		tabs.onSpawn = func() { registry.names["G Manager"] = []string{"sess-g"} }
+		tabs.onSpawn = func() { registry.names["G Goal Manager"] = []string{"sess-g"} }
 		ledger := &fakeLedger{}
 		scripts := openScripts()
 		opener := newOpenTabTestOpener(steppingClock(), tabs, registry, nil, ledger, scripts)
@@ -116,7 +116,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		spawn := tabs.spawned[0]
 		gomega.Expect(spawn.WindowID).NotTo(gomega.BeNil())
 		gomega.Expect(*spawn.WindowID).To(gomega.Equal(14))
-		gomega.Expect(spawn.TabName).To(gomega.Equal("G Manager"))
+		gomega.Expect(spawn.TabName).To(gomega.Equal("G Goal Manager"))
 		gomega.Expect(spawn.Prompt).To(gomega.Equal("/color orange"))
 		gomega.Expect(spawn.Launcher).To(gomega.Equal("/scripts/cc-mgr"))
 		gomega.Expect(spawn.Resume).To(gomega.Equal(""))
@@ -352,7 +352,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 	ginkgo.It("checks the manager cap once for a goal row", func() {
 		tabs := &fakeTabClient{}
 		registry := &fakeRegistry{names: map[string][]string{}}
-		tabs.onSpawn = func() { registry.names["G Manager"] = []string{"sess-g"} }
+		tabs.onSpawn = func() { registry.names["G Goal Manager"] = []string{"sess-g"} }
 		caps := &fakeSpawnCaps{}
 		opener := newOpenTabTestOpener(steppingClock(), tabs, registry, caps, &fakeLedger{}, openScripts())
 
@@ -418,7 +418,7 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 	ginkgo.It("reports an unsent start command as a note and still files the ledger row", func() {
 		tabs := &notReadyTabClient{}
 		registry := &fakeRegistry{names: map[string][]string{}}
-		tabs.onSpawn = func() { registry.names["G Manager"] = []string{"sess-g"} }
+		tabs.onSpawn = func() { registry.names["G Goal Manager"] = []string{"sess-g"} }
 		ledger := &fakeLedger{}
 		opener := newOpenTabTestOpener(
 			steppingClockEvery(30*time.Second), tabs, registry, nil, ledger, openScripts(),
