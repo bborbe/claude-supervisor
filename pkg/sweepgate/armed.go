@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -18,6 +17,14 @@ import (
 // `fleet` has no subject page and `task` is not a manager tier, so neither can be
 // resolved by ResolveSubject and neither is enumerated.
 var armedBranches = map[string]bool{"goal": true, "topic": true}
+
+// retiredVaults maps a vault name a registration may still carry to the vault
+// that replaced it. Stated, never inferred: `personal` is a suffix of two live
+// vaults, so a suffix match would guess.
+var retiredVaults = map[string]string{
+	"personal":    "private-personal",
+	"brogrammers": "seibert-brogrammers",
+}
 
 // ArmedSubjects returns the subjects a LIVE manager has armed a loop for.
 //
@@ -28,69 +35,114 @@ var armedBranches = map[string]bool{"goal": true, "topic": true}
 // healthy. Measured 2026-11-28: six configured subjects, while a goal manager
 // armed outside them (its `.session` marker naming a live session) got no tick.
 //
-// A subject is armed when ALL of these hold, read from the stores the arm itself
-// writes (`manager-liveness.py --arm` in claude-supervisor), never re-derived:
+// The walk starts from the arm markers `manager-liveness.py --arm` writes
+// (claude-supervisor) and a subject is armed when ALL of these hold:
 //
-//   - a `<WorkerManagerDir>/<session>.json` record names it with branch `goal`
-//     or `topic` — the only place the subject's NAME is recorded; the marker
-//     below carries a slug, which cannot be turned back into a name;
-//   - `<StateDir>/<branch>--<slug>.session` exists and names a session the
-//     registry lists with a running pid — the arm's own evidence, so a subject a
-//     session merely resolved (a status read) is not ticked;
+//   - `<StateDir>/<branch>--<slug>.session` exists for branch `goal` or `topic`
+//     and names a session the registry lists with a running pid;
+//   - THAT session's own registration, `<WorkerManagerDir>/<session>.json`,
+//     names a subject with the same branch and the same slug — the marker
+//     carries a slug, which cannot be turned back into a name, and a session
+//     that has since registered another subject no longer manages this one;
+//   - the registration's `vault` is this gate's vault. Both stores are global to
+//     the machine, so without this a manager armed in another vault would get a
+//     same-named page here ticked, and woken, as its own;
 //   - no `<StateDir>/<branch>--<slug>.stopped` marker stands — a stand-down is a
-//     decision, never a lapse, and ticking it would wake a manager that was told
-//     to stop;
-//   - the subject resolves to a page of that same branch in cfg.Vault — the
-//     tick would fail open on anything else, and a subject armed in another
-//     vault belongs to that vault's daemon.
+//     decision, never a lapse;
+//   - the subject resolves to a page of that same branch in cfg.Vault.
 //
 // ⚠️ A `.sleeping` marker is deliberately NOT a filter. The wake command's guard
 // already refuses a sleeper (`skip:sleeping`), and it reads the instant; a filter
 // on the file's existence here would also drop a sleeper whose instant has passed,
 // which is exactly the subject that is due.
 //
-// ⚠️ Every unreadable input reads as "not armed", never as armed: an unreadable
-// registry or marker withholds the subject. The second return names each subject
-// withheld for a reason a reader has to act on, so a quiet pass is
-// distinguishable from a pass that could not read. The configured list is
-// unaffected either way.
+// ⚠️ Every unreadable input reads as "not armed", never as armed. The second
+// return names each live-armed marker that was withheld and why, so a quiet pass
+// is distinguishable from a pass that could not read. A marker whose session is
+// gone is silent: that is the ordinary end of a manager, not a finding. The
+// configured list is unaffected either way.
 func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld []string) {
-	names := armedCandidates(ctx, cfg.WorkerManagerDir)
-	if len(names) == 0 {
+	entries, err := os.ReadDir(cfg.StateDir)
+	if err != nil {
 		return nil, nil
 	}
 	registry, _ := ReadRegistry(ctx, cfg.RegistryDir)
-	keys := make([]string, 0, len(names))
-	for key := range names {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		subject := names[key]
-		branch, _, _ := strings.Cut(key, "--")
-		sessionID, ok := readMarker(filepath.Join(cfg.StateDir, key+".session"))
-		if !ok {
-			continue // never armed: a resolution alone is not a loop
-		}
-		if !registry[sessionID].Alive {
-			continue // the arming session is gone; there is nothing to wake
-		}
-		_, err := os.Stat(filepath.Join(cfg.StateDir, key+".stopped"))
-		if err == nil {
-			continue // stood down
-		}
-		if !os.IsNotExist(err) {
-			withheld = append(withheld, subject+" (stand-down unreadable)")
+	for _, entry := range entries {
+		key, isMarker := strings.CutSuffix(entry.Name(), ".session")
+		branch, slug, hasBranch := strings.Cut(key, "--")
+		if entry.IsDir() || !isMarker || !hasBranch || !armedBranches[branch] {
 			continue
 		}
-		resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
-		if err != nil || resolved != branch {
-			withheld = append(withheld, subject+" (no "+branch+" page in this vault)")
+		sessionID, ok := readMarker(filepath.Join(cfg.StateDir, entry.Name()))
+		if !ok || !registry[sessionID].Alive {
+			continue // never armed, or the arming session is gone
+		}
+		subject, reason := armedSubject(ctx, cfg, sessionID, branch, slug)
+		if reason != "" {
+			withheld = append(withheld, key+" ("+reason+")")
 			continue
 		}
-		subjects = append(subjects, subject)
+		if subject != "" {
+			subjects = append(subjects, subject)
+		}
 	}
 	return subjects, withheld
+}
+
+// armedSubject names the subject one live arm marker stands for, or the reason
+// it is withheld. Both empty means "stood down": a decision, not a finding.
+func armedSubject(
+	ctx context.Context,
+	cfg Config,
+	sessionID, branch, slug string,
+) (subject string, reason string) {
+	registration := filepath.Join(cfg.WorkerManagerDir, sessionID+".json")
+	raw, err := os.ReadFile(registration) //nolint:gosec // the manager state dir plus a registry session id
+	if err != nil {
+		return "", "arming session has no registration"
+	}
+	var record struct {
+		Subject string `json:"subject"`
+		Branch  string `json:"branch"`
+		Vault   string `json:"vault"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return "", "arming session's registration is unreadable"
+	}
+	subject = strings.TrimSpace(record.Subject)
+	recordSlug, err := Slug(ctx, subject)
+	if err != nil || recordSlug != slug ||
+		strings.ToLower(strings.TrimSpace(record.Branch)) != branch {
+		return "", "arming session now registers another subject"
+	}
+	if vaultName(record.Vault) != vaultName(cfg.Vault) {
+		return "", "armed in vault " + vaultName(record.Vault)
+	}
+	_, err = os.Stat(filepath.Join(cfg.StateDir, branch+"--"+slug+".stopped"))
+	if err == nil {
+		return "", ""
+	}
+	if !os.IsNotExist(err) {
+		return "", "stand-down unreadable"
+	}
+	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
+	if err != nil || resolved != branch {
+		return "", "no " + branch + " page in this vault"
+	}
+	return subject, ""
+}
+
+// vaultName folds a vault as a registration or a flag spells it — a bare name, a
+// path, any case, or a retired name — to the live vault's directory name.
+func vaultName(raw string) string {
+	name := strings.ToLower(filepath.Base(strings.TrimRight(strings.TrimSpace(raw), "/")))
+	if name == "." || name == "/" {
+		return "(none)"
+	}
+	if replaced, ok := retiredVaults[name]; ok {
+		return replaced
+	}
+	return name
 }
 
 // TickSubjects returns every subject one pass covers: the configured list first,
@@ -99,6 +151,11 @@ func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld
 // The fold is on the slug, the key every state file is named by, so a subject
 // configured in one case and armed in another is ticked once into one ledger.
 func TickSubjects(ctx context.Context, cfg Config) (subjects []string, withheld []string) {
+	if !cfg.Armed {
+		// Verbatim, duplicates and all: the flag's off position is the rollback,
+		// and a rollback must answer exactly what the configured list says.
+		return cfg.Subjects, nil
+	}
 	seen := map[string]bool{}
 	subjects = make([]string, 0, len(cfg.Subjects))
 	for _, subject := range cfg.Subjects {
@@ -106,9 +163,6 @@ func TickSubjects(ctx context.Context, cfg Config) (subjects []string, withheld 
 			seen[key] = true
 			subjects = append(subjects, subject)
 		}
-	}
-	if !cfg.Armed {
-		return subjects, nil
 	}
 	armed, withheld := ArmedSubjects(ctx, cfg)
 	for _, subject := range armed {
@@ -127,50 +181,6 @@ func foldSubject(ctx context.Context, subject string) string {
 		return slug
 	}
 	return strings.ToLower(strings.TrimSpace(subject))
-}
-
-// armedCandidates maps `<branch>--<slug>` to the subject name recorded for it.
-//
-// Every record counts, live or not: the name is the durable fact, and liveness
-// is decided on the arm marker's session, not on whichever session resolved the
-// subject last. Records are read in directory order, which os.ReadDir sorts, so
-// the name kept for a slug two spellings share is stable from pass to pass.
-func armedCandidates(ctx context.Context, dir string) map[string]string {
-	out := map[string]string{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return out
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		raw, err := os.ReadFile(path) //nolint:gosec // a listing of the manager state dir
-		if err != nil {
-			continue
-		}
-		var record struct {
-			Subject string `json:"subject"`
-			Branch  string `json:"branch"`
-		}
-		if err := json.Unmarshal(raw, &record); err != nil {
-			continue
-		}
-		subject := strings.TrimSpace(record.Subject)
-		branch := strings.ToLower(strings.TrimSpace(record.Branch))
-		if subject == "" || !armedBranches[branch] {
-			continue
-		}
-		slug, err := Slug(ctx, subject)
-		if err != nil {
-			continue
-		}
-		if _, ok := out[branch+"--"+slug]; !ok {
-			out[branch+"--"+slug] = subject
-		}
-	}
-	return out
 }
 
 // readMarker returns a marker file's trimmed content, and whether it has any.

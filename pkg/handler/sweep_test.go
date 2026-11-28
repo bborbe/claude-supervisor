@@ -158,7 +158,7 @@ var _ = Describe("SweepSubjects", func() {
 		Expect(os.WriteFile(cfg.RegistryDir+"/live.json",
 			fmt.Appendf(nil, `{"sessionId":%q,"pid":%d}`, session, os.Getpid()), 0o600)).To(Succeed())
 		Expect(os.WriteFile(cfg.WorkerManagerDir+"/"+session+".json",
-			[]byte(`{"subject":"Parity Goal","branch":"goal"}`), 0o600)).To(Succeed())
+			[]byte(`{"subject":"Parity Goal","branch":"goal","vault":"vault"}`), 0o600)).To(Succeed())
 		Expect(os.WriteFile(dir+"/goal--parity-goal.session", []byte(session), 0o600)).To(Succeed())
 
 		rec := serveSweepSubjects(http.MethodGet, cfg)

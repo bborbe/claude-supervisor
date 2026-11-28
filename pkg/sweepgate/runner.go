@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -98,7 +99,9 @@ func (r *TickRunner) passConfigs(ctx context.Context) []Config {
 			continue
 		}
 		seen[key] = true
-		configs = append(configs, childConfig(r.Base, subject))
+		child := childConfig(r.Base, subject)
+		child.armed = true
+		configs = append(configs, child)
 		added = append(added, subject)
 	}
 	logf("sweep-gate subjects: configured=%d armed=%d added=%d [%s]",
@@ -118,13 +121,27 @@ func (r *TickRunner) tickSubject(ctx context.Context, cfg Config) {
 	logf := r.logfFor(cfg)
 	stderr := newLogWriter(logf, "sweep-gate "+cfg.Subject+": ")
 	reason := "digest differs"
+	baseline := false
 	if statePath, err := StatePath(ctx, cfg, cfg.Subject); err == nil {
 		if _, failReason, _ := LoadStored(ctx, statePath); failReason != "" {
 			reason = failReason
 		}
+		_, statErr := os.Stat(statePath)
+		baseline = cfg.armed && os.IsNotExist(statErr)
 	}
 	if exit := Tick(ctx, cfg, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
 		logf("sweep-gate %s: VERDICT change (%s)", cfg.Subject, reason)
+		if baseline {
+			// A subject's first tick always reads as a change — there is no stored
+			// digest to compare with — and its manager has just run the round that
+			// armed it. Waking on it would type one prompt per newly armed subject
+			// in a single pass: on the pass that first enables armed subjects that
+			// is every armed manager at once. The tick has recorded the digest, so
+			// the next real change wakes.
+			logf("sweep-gate %s: WAKE skipped (baseline tick of a newly armed subject)",
+				cfg.Subject)
+			return
+		}
 		r.wake(ctx, cfg, logf)
 	}
 }

@@ -48,6 +48,9 @@ type Config struct {
 	// for (ArmedSubjects). Without it a manager armed outside Subjects is never
 	// ticked, and the tick is its loop's only wake source.
 	Armed bool
+	// armed marks a per-subject config the pass derived from an arm rather than
+	// from Subjects; its first tick records a baseline and wakes nobody.
+	armed bool
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
