@@ -68,6 +68,10 @@ func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld
 	}
 	registry, _ := ReadRegistry(ctx, cfg.RegistryDir)
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			// A cancelled pass ticks nothing; a partial list would read as complete.
+			return nil, nil
+		}
 		key, isMarker := strings.CutSuffix(entry.Name(), ".session")
 		branch, slug, hasBranch := strings.Cut(key, "--")
 		if entry.IsDir() || !isMarker || !hasBranch || !armedBranches[branch] {

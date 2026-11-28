@@ -147,7 +147,7 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 
 	ginkgo.It("matches the vault by name across a path, a case and a retired name", func() {
 		fixture.cfg.Vault = filepath.Join("..", "..", "testdata", "sweepgate", "vault") + "/"
-		fixture.register(armedLiveSession, "Parity Goal", "goal", "/Users/someone/Obsidian/VAULT")
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "/srv/vaults/VAULT")
 		fixture.arm("goal--parity-goal", armedLiveSession)
 
 		subjects, _ := ArmedSubjects(ctx, fixture.cfg)
@@ -246,6 +246,18 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 
 		gomega.Expect(subjects).To(gomega.BeEmpty())
 		gomega.Expect(withheld).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("answers nothing on a cancelled context, never a partial list", func() {
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		fixture.arm("goal--parity-goal", armedLiveSession)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+
+		subjects, withheld := ArmedSubjects(cancelled, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("reads an unreadable registry as nothing armed", func() {
