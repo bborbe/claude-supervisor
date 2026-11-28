@@ -304,45 +304,20 @@ def read_task(vault: str, dirname: str, task: str):
     return None, None
 
 
-def goal_owners(fm: str, vault: str, goals_dir: str) -> list:
-    """The `Ownership` of every goal this task declares, resolved by `scripts/owner.py`.
+def declared_goals(fm: str) -> list:
+    """The goal names this task's `goals:` declares, in order.
 
-    ⚠️ **This is the mutual exclusion with `agents/goal-drive.md`'s orphan gate, and it is a
-    mechanism rather than a note on purpose.** That gate resumes the same dead-worker
-    population on the goal tier's tick, and both caps record only AFTER a resume the
-    instrument confirms LIVE — so a check-then-act race lets two resumes land before either
-    cap arms. Deferring here means the fleet leg never races at all: a worker whose goal has a
-    live, ARMED manager is that manager's to resume.
-
-    ⚠️ **An owner is a session `LIVE` with its loop `OK` or `STALE` — never a live session
-    alone.** `docs/session-tiers.md` § Keep-alive owns that definition and `scripts/owner.py`
-    implements it; this function only collects the pages.
-
-    Returns every goal's answer rather than the first: `main()` needs to see an owner anywhere
-    in the list before it may defer, and a cannot-tell anywhere in it before it may hand the
-    worker to the fleet leg.
-
-    ⚠️ **Every declared goal gets an entry — a page that cannot be read is NOT skipped.** This
-    function used to `continue` past an unopenable page, so a declared link whose page is
-    missing vanished from the list: the row then looked goal-less and `main()` resumed it with
-    nothing said. Delegating to `of_subject()` keeps ONE doctrine for both entry points —
-    `owner.py` already rules that an established absence is `not-owner` (`test_owner.py`:
-    *"absence that was ESTABLISHED stays not-owner"*) and that an unreadable page is
-    `cannot-tell` — and it upgrades the unreadable case, which used to be dropped into `[]`
-    and so let this leg resume a worker whose goal manager was merely unmeasurable.
+    `goals:` is a YAML list, so `scalar` cannot read it. Scope the scan to that key's own
+    block: a wikilink in ANY other frontmatter field (a `themes:` or a stray `related:`)
+    would otherwise match a page with a live manager and silently skip a dead worker.
     """
-    o = _owner()
-    # `goals:` is a YAML list, so `scalar` cannot read it. Scope the scan to that key's own
-    # block: a wikilink in ANY other frontmatter field (a `themes:` or a stray `related:`)
-    # would otherwise match a page with a live manager and silently skip a dead worker.
     block = re.search(r"^goals:[ \t]*(.*(?:\n[ \t-].*)*)", fm, re.MULTILINE)
     if not block:
         return []
-    return [o.of_subject(vault, name.strip(), "goal", goals_dir)
-            for name in re.findall(r"\[\[([^\]|]+)", block.group(1))]
+    return [name.strip() for name in re.findall(r"\[\[([^\]|]+)", block.group(1))]
 
 
-def _no_owner_note(owners: list) -> str:
+def _no_owner_note(fell: list, outcome: str = "this leg keeps it") -> str:
     """`"; declared goal … → not-owner (…)"` for every goal that resolved no owner, or `""`.
 
     ⚠️ **It is appended to the reason line, never printed as its own line** — callers take
@@ -350,20 +325,26 @@ def _no_owner_note(owners: list) -> str:
     A declared `goals:` link whose page is missing resolves `not-owner` and would otherwise be
     invisible: the row looks goal-less and this leg resumes it with nothing said. `detail`
     names the subject (`no page for <subject> under <branch>` from `owner.py`), so a dangling
-    link stays distinguishable from a stood-down manager (`no-session` with a live registry
-    read).
+    link stays distinguishable from a stood-down manager (`loop-stopped`, with the session id
+    the page still records) and from a crashed one (`session-absent`).
+
+    `fell` is `owner.keeper_detail()`'s own third element — the goals whose manager read
+    `not-owner` — so this note never walks the chain a second time.
+
+    ⚠️ **The closing clause says what became of the row, so the caller supplies it.** The
+    note rides on a `jump` and a `cannot-tell` as well as on a `resume`: a goal manager that
+    stood down under a live topic manager is a `jump` to the topic. Ending that line with
+    "this leg keeps it" said the opposite of the verdict printed above it.
     """
     parts = []
-    for own in owners:
-        if own.is_owner or own.is_cannot_tell:
-            continue
-        parts.append(f"goal manager {own.session_id or '(none recorded)'} → "
+    for goal, own in fell:
+        parts.append(f"{goal} (goal manager {own.session_id or 'none recorded'}) → "
                      f"{own.verdict} ({own.reason}: {own.describe()})"
                      + (f"; {own.detail}" if own.detail else ""))
     if not parts:
         return ""
     return ("; declared goal with no owner: " + " / ".join(parts)
-            + " — no goal manager owns this row, so this leg keeps it")
+            + f" — its own goal manager does not own this row, so {outcome}")
 
 
 def main(argv: list[str]) -> int:
@@ -457,7 +438,34 @@ def main(argv: list[str]) -> int:
         print("no open boxes; the worker has nothing left to drive")
         return 0
 
-    owners = goal_owners(fm, vault, a.goals_dir)
+    # ONE resolver decides the keeper: `owner.keeper_detail()` walks goal manager →
+    # declaring topic → fleet, so this leg defers to whichever tier owns the row rather than
+    # re-deriving the goal tier from the goal pages alone. `owner.keeper_for()` is the
+    # tier-only view of the same walk. `fell` is the goals whose own manager read `not-owner` —
+    # carried on the reason line so a dangling link stays visible.
+    # ⚠️ **The task's OWN topic is the last rung, and it has to be handed in.** Without it a
+    # goal-less task listed directly under a live topic manager falls to the fleet and is
+    # resumed here — the topic manager that sits right above it never sees the row. A unit
+    # test that supplies `task_topics` itself cannot catch that, so the value comes from the
+    # page, not from the caller's convenience.
+    # `declaring_topic()` is the cheap reader: it scans topic pages only, never the whole
+    # vault, so this adds no index build to a per-tick script.
+    try:
+        own_topic = _owner().declaring_topic(vault, a.task)
+    except _owner().Unreadable:
+        own_topic = ""
+    tier, own, fell = _owner().keeper_detail(
+        vault, goals=declared_goals(fm),
+        task_topics=[own_topic] if own_topic else [],
+        directory=a.goals_dir)
+    lower = tier in (_owner().KEEPER_GOAL, _owner().KEEPER_TOPIC)
+    label = "goal manager" if tier == _owner().KEEPER_GOAL else "topic manager"
+    if not lower:
+        outcome = "this leg keeps it"
+    elif own.is_cannot_tell:
+        outcome = f"the walk stopped at an undecidable {label} and the row was handed to nobody"
+    else:
+        outcome = f"the live {label} keeps it"
 
     def say(word: str, why: str) -> None:
         """The verdict on line 1; its reason — with any `not-owner` goal answers appended — on
@@ -472,27 +480,34 @@ def main(argv: list[str]) -> int:
         manager stay distinguishable.
         """
         print(word)
-        print(why + _no_owner_note(owners))
+        print(why + _no_owner_note(fell, outcome))
 
-    # An OWNER anywhere in the task's goals defers the row: that goal's manager runs the round
-    # that resumes it. Checked before the cannot-tell pass, so one resolvable owner is not
-    # masked by another goal whose probe failed.
-    for own in owners:
-        if own.is_owner:
-            say("jump", f"goal manager {own.session_id} is an owner ({own.describe()}); "
-                        f"the goal tier resumes it")
-            return 0
-    # ⚠️ A goal whose ownership could not be decided is NOT "no owner". `not-owner` is what
-    # licenses this leg to resume; answering it on a read that failed is the second writer the
-    # whole keep-alive exists to prevent — here, a fleet resume of a worker whose goal manager
-    # is merely unmeasurable.
-    for own in owners:
+    # ⚠️ **A live LOWER tier defers the row, and that is the no-double-drive rule.** The
+    # goal manager resumes its own workers; when it is gone the topic manager that declares the
+    # goal takes them over, and this fleet leg still does not act. Only the `fleet` answer
+    # licenses a resume here — the same verdict `docs/session-tiers.md` § Keep-alive states.
+    if lower:
+        who = "the goal round" if tier == _owner().KEEPER_GOAL else "the topic round"
+        # ⚠️ A goal whose ownership could not be decided is NOT "no owner". `not-owner` is what
+        # licenses this leg to resume; answering it on a read that failed is the second writer
+        # the whole keep-alive exists to prevent — here, a fleet resume of a worker whose
+        # manager is merely unmeasurable. `keeper_detail` stops the walk at a `cannot-tell`
+        # rung, so the tier above is never asked and this is the only place it surfaces.
         if own.is_cannot_tell:
             say("cannot-tell",
-                f"goal manager {own.session_id or '(none recorded)'} → {own.verdict} "
+                f"{label} {own.session_id or '(none recorded)'} → {own.verdict} "
                 f"({own.reason}: {own.describe()}); an undecidable owner read never hands the "
                 f"worker to the fleet leg")
             return 1
+        say("jump", f"{label} {own.session_id} is an owner ({own.describe()}); "
+                    f"{who} resumes it")
+        return 0
+    if tier != _owner().KEEPER_FLEET:
+        # The licence below is the `fleet` answer by NAME, not "anything that is not a lower
+        # tier": a tier word this leg has not learned must not read as permission to resume.
+        say("cannot-tell", f"the keeper resolver answered an unknown tier {tier!r}; only "
+                           f"`fleet` licenses a resume here")
+        return 1
 
     sid = k.session_id(fm)
     if not sid:
@@ -527,16 +542,18 @@ def main(argv: list[str]) -> int:
             f"⚠️ WORKER CRASH-LOOP: {a.task} — {spent} resumes with no progress; stop resuming")
         # No card reaches the operator: `post_card()` refuses a recommendation that equals the
         # row's current state, and a crash-looping row is already stopped. The `crash-loop:`
-        # row in this leg's hand-back is the channel — a resolvable goal means the goal tier
-        # owns the row even when that goal's manager is dead, and a goal-less row is this
-        # leg's own. The gate stays so that a future recommendation which is a real decision
-        # still reaches the operator for a row no manager can own.
+        # row in this leg's hand-back is the channel — a resolvable goal means a manager owns
+        # the row even when that manager is dead, and a goal-less row is this leg's own.
         #
-        # ⚠️ The question is "did any goal resolve an OWNER", not "is the list empty". Once a
-        # dangling link produces a `not-owner` entry, `not owners` would suppress the card for
-        # a row whose only declared goal has no page — exactly the row no manager can own.
-        if not any(own.is_owner for own in owners):
-            post_card(a.task, spent)
+        # ⚠️ **Reaching this line means the keeper IS the fleet.** The defer branch above
+        # returns for BOTH lower tiers and for both of their verdicts — `owner` is a `jump`,
+        # `cannot-tell` is a `cannot-tell` — so the only way past it is `keeper_detail()`
+        # answering `fleet`: every declared goal's manager and every topic declaring one of
+        # those goals read `not-owner`. So the mint is unconditional here, and the parentage
+        # question that used to gate it (`any owner in the list`) is answered by the resolver.
+        # (This leg hands the resolver the task's `goals:` only; a goal-less task's own topic
+        # is not a rung it walks.)
+        post_card(a.task, spent)
         return 1
     say("resume", f'session {sid} is ABSENT; resume with /supervisor:open --task "{a.task}" '
                   f'— attempt {spent + 1} of {RESUME_CAP}')

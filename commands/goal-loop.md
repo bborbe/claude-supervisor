@@ -47,9 +47,9 @@ Manager-loop — the **narrow / deep** layer.
 
 Rationale and incident history: the Manager Session runbook § Command rationale. This file carries only what a sweep executes.
 
-One goal scope: a goal declared by a topic is driven by that topic manager (no goal-manager tier, 2026-11-24); a goal in no topic by the fleet manager. Step 6 confirms no manager owns the name before arming, and stops.
+One goal scope: a goal declared by a topic is driven by its goal manager, else that topic manager; a topicless goal by its goal manager, else the fleet manager. Step 6 confirms no manager owns the name before arming, and stops.
 
-⚠️ **Never invoke this command from a worker session.** A goal is driven by its declaring topic manager (no goal-manager tier, 2026-11-24). Rule: `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Session roles.
+⚠️ **Never invoke this command from a worker session.** A goal is driven by its goal manager, else by its declaring topic manager. Rule: `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Session roles.
 
 ## The round — the arm owns no step list
 

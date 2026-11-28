@@ -79,17 +79,23 @@ arm or the step file — do not act from memory of a previous round.
 
 ⚠️ **Row 0a — this topic manager's own liveness record — runs here each round, before the drive.** It records the **topic's** cadence, not a goal's; a loop-sourced subject would arm a goal under the topic branch. Rule: `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-liveness.md` — `--branch topic`.
 
-⚠️ **The per-goal keep-alive is retired (2026-11-24).** There is no goal-manager session to
-keep alive or resume. The round's act is the **goal-drive act leg**, dispatched per declared
-goal from `commands/steps/topic-drive-act.md` (router row 5). `topic-keepalive.py --branch
-goal` answers `goal-branch-retired`; never call it, and never record a goal manager's verdict.
+⚠️ **The per-goal keep-alive is retired (2026-11-24); goal OWNERSHIP is not (2026-11-28).**
+`topic-keepalive.py --branch goal` answers `goal-branch-retired`; never call it, and never
+record a goal manager's verdict. A goal manager is kept alive by its own round while it reads
+`owner`. The round's act is the **goal-drive act leg**, dispatched per declared goal from
+`commands/steps/topic-drive-act.md` (router row 5), and the act leg asks
+`scripts/owner.py --keeper` before driving: a goal whose manager is live is **not** driven
+here, and a goal whose manager is gone is driven as a **takeover — open workers only**, with
+new work reported `WAITING` and never opened.
 
 ⚠️ **Drop every goal whose page reads a terminal `status` before driving it** — the goal-drive
 act leg reaps a finished worker; it never re-opens a closed goal.
 
 ## Start — retired with the goal-manager tier
 
-There is no goal-manager session to start (merged into the topic tier 2026-11-24). The topic round drives each declared goal's rows directly — the goal-drive act leg — instead of starting a goal manager and handing off. A goal that no manager owns is a **row**, not a start; `commands/topic-status.md` renders it `—`.
+A goal manager is opened by the wrapper's flagged tick, on an operator flag — never by this
+round, and never by the act leg. A goal that no manager owns is a **row**, not a start;
+`commands/topic-status.md` renders it `—`.
 
 ⚠️ **`topic-spawn.py --rank` and `/supervisor:topic-spawn "<goal>"` are gone.** The script is now the topic ceiling check only (`--topic-open`, `commands/topic-spawn.md`), and there is no goal to start. The per-topic N ranking and the five goal refusals retired with the tier.
 

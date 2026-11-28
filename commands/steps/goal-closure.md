@@ -236,6 +236,40 @@ true.** `commands/goal-drive.md` row 4c runs it on the goal branch; `commands/to
 row 4c runs it on the topic branch. A tier with no router row has no execution whatever its
 arm says — which is why the topic row exists rather than the rule being restated in prose.
 
+## A finished goal reports up, then stands its own session down
+
+When this round's subject goal has closed — `status: completed`, every box ticked — the goal
+manager's LAST act is `scripts/goal-finish-report.py`:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/goal-finish-report.py" --vault "<vault-root>" --goal "<goal>"
+```
+
+Its first five lines are always `report-to:` (`topic`, `fleet` or `cannot-tell`), `session:`,
+`subject:`, `finished:` and `action:` (`report`, `stand-down` or `refused`), in that order.
+On `action: report` (exit 0), **send that one-line finish report to the session id it prints**
+(`SendMessage`), then re-run the same command with `--apply` to write the goal's own stand-down
+marker (`manager-liveness.py --stop --branch goal`), and close the session through
+`/supervisor:close`.
+
+⚠️ **The report goes UP the same chain the takeover comes DOWN.** The target is the nearest live
+manager above the goal — the topic that declares it, else the fleet — never the goal's own
+manager, and never a manager that is `not-owner`. A missing tier is skipped by the one resolver
+(`owner.keeper_above()`), exactly as `keeper_for()` skips it for the rows.
+⚠️ **No stand-down over unfinished work.** The script refuses — exit 1, nothing written — unless
+the page reads `status: completed` with zero open boxes; that refusal is reported verbatim.
+⚠️ **`report-to: cannot-tell` is a refusal, not a target.** When the declaring topic's manager
+cannot be decided — its liveness probe did not answer, its loop is unarmed or sleeping, its
+page would not open — the script prints `report-to: cannot-tell`, `session: -`,
+`action: refused` and exits 1, with and without `--apply`, and writes nothing. Send no report
+and do not stand down: an undecidable manager is neither a live one to report to nor a gone one
+to report past, and standing down would close the only session that knows the goal finished.
+Report the refusal line verbatim and run the command again next round.
+⚠️ **Exit 2 on `--apply` is a stand-down that did not happen** — `manager-liveness.py --stop`
+refused (it does so while this session still has live spawned workers) or failed. The script
+prints `action: refused` with the verb's own reason; the session is NOT stood down, so do not
+close it.
+
 ## What this step must never do
 
 - **No tick without an inline citation** you resolved this tick (Step 0). A tick with

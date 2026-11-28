@@ -99,7 +99,8 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
@@ -152,6 +153,15 @@ _NEXT_HEADING = re.compile(r"^# ", re.M)
 #: read first and the whole page only when the frontmatter does not close inside it — a
 #: truncation loses stamps, and a lost stamp only ever KEEPS a gate (the fail-open direction).
 TASK_HEAD_BYTES = 1200
+
+#: How long one keeper answer is believed, in seconds — see `Scope.keeper_of`. A `Scope` lives
+#: for a whole arm (up to 30 minutes), and "which manager is live" is exactly the fact that is
+#: supposed to change inside one. ⚠️ **This bound is the size of the window in which a gate can
+#: be dropped to a manager that has just died**, so it is kept near the filter's own poll
+#: period rather than near the arm's length; the price is one resolution per distinct goal
+#: list per minute instead of per arm (two probes per rung — measured 2026-11-28 at ~0.2 s for
+#: `session-liveness.py --check` and ~0.1 s for `manager-liveness.py --state`).
+KEEPER_TTL_SECONDS = 60.0
 
 
 def _frontmatter(text):
@@ -321,12 +331,15 @@ class Entry:
     """One page a session id is stamped on.
 
     A value record, not a service: `kind` is `"task"` or `"goal"`, and `goals` is the page's
-    own `goals:` list (a goal page carries its own title).
+    own `goals:` list (a goal page carries its own title). `root` is the vault root the page
+    was read from — the vault whose goal and topic pages a keeper lookup must read first — and
+    `""` when the caller recorded none.
     """
 
     title: str
     kind: str
     goals: list
+    root: str = ""
 
 
 @dataclass
@@ -345,6 +358,17 @@ class Scope:
     self_goals: list
     reason: str
     manager_scope: bool = False
+    #: The vault roots this walk covered, so a keeper lookup can re-read one page by name.
+    roots: list = field(default_factory=list)
+    #: `{vault root: [goal folder names that held a page]}` — what `owner.locate()` is handed
+    #: as its `directory`, so a vault whose goals folder carries a name outside the resolver's
+    #: own probe list is still read.
+    goal_folders: dict = field(default_factory=dict)
+    #: `{goal title, lower-cased: [vault roots holding a page of that name]}`.
+    goal_homes: dict = field(default_factory=dict)
+    #: `{(task root, goals): (expires, (tier, Ownership|None))}` — one keeper answer per
+    #: declared goal list, believed for `KEEPER_TTL_SECONDS` and never for the whole arm.
+    keepers: dict = field(default_factory=dict)
 
     @property
     def resolved(self):
@@ -356,12 +380,104 @@ class Scope:
         """
         return bool(self.own_titles)
 
+    def _attributed(self, session_id):
+        """The ONE page the gated session is stamped on, or `None`.
+
+        The same read `exclusion()` takes, and the same fail-open: no page, or two pages, is
+        unattributed — never a guess.
+        """
+        entries = self.sessions.get(session_id) or []
+        if len({entry.title for entry in entries}) != 1:
+            return None
+        return entries[0]
+
+    def _keeper_roots(self, entry):
+        """The vault roots to ask about `entry`'s goals, the task's own vault first.
+
+        ⚠️ **Only vaults that can answer are asked.** Every root that does not hold the goal
+        page still costs the resolver a loop probe and a read of every topic page, and a walk
+        covers a dozen vaults — so asking them all multiplied the cost by the vault count for
+        an answer only one of them can give. The task's own vault leads because a goal name
+        is not unique across vaults (`load()` merges same-named goal pages for that reason),
+        and the manager of a same-named goal in another vault is not this row's keeper.
+        """
+        roots = [entry.root] if entry.root else []
+        for goal in entry.goals:
+            for root in sorted(self.goal_homes.get(goal.lower(), ())):
+                if root not in roots:
+                    roots.append(root)
+        return roots or list(self.roots)
+
+    def _goal_folder(self, root):
+        """The goals folder to name for `root`, or `""` for the resolver's own probe list.
+
+        Named only when exactly one folder under the root held a goal page. With two the
+        resolver takes ONE directory per call, so naming either would hide the other's pages;
+        its own probe list (`24 Goals`, `23 Goals`, `goals`) is the wider read then.
+        """
+        folders = self.goal_folders.get(root) or []
+        return folders[0] if len(folders) == 1 else ""
+
+    def keeper_of(self, session_id, now=None):
+        """`(tier, Ownership|None)` for the row's goals — the nearest live manager, or `(None, None)`.
+
+        `(None, None)` is "this row cannot be attributed to a goal" (no page, two pages, a
+        page declaring none) and the caller keeps its fleet route. Otherwise the answer is
+        `owner.keeper_detail()`'s own: the tier that keeps the row and the rung that decided
+        it — a `cannot-tell` rung included, which the caller must not read as a keeper.
+
+        ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
+        `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
+        `worker-keepalive.py` hands the resolver the whole list for the same reason: a task
+        whose SECOND goal has a live manager is that manager's row. Passing only `goals[0]`
+        would route that row to the fleet here while the keep-alive defers it to the goal
+        manager — two answers to one question.
+
+        ⚠️ **One answer per goal list per `KEEPER_TTL_SECONDS`, never per arm.** The resolver
+        costs two probes per rung and the filter asks on every row of every poll, so the
+        answer is cached — but a `Scope` lives for a whole arm, and an answer pinned that long
+        fails in the dangerous direction: a goal manager that dies mid-arm stays the cached
+        keeper, every tier above keeps dropping its workers' gates to it, and its own watcher
+        died with it, so the gates wake nobody until the re-arm. That is the opposite of the
+        residual `load()` documents for the vault walk, which only ever KEEPS a gate. The
+        bound makes the takeover reach the topic manager within a minute instead.
+
+        `now` is a monotonic-clock reading, for tests.
+        """
+        entry = self._attributed(session_id)
+        if entry is None or not entry.goals:
+            return None, None
+        now = time.monotonic() if now is None else now
+        key = (entry.root, tuple(entry.goals))
+        cached = self.keepers.get(key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+        o = _owner()
+        answer = (o.KEEPER_FLEET, None)
+        for root in self._keeper_roots(entry):
+            tier, own, _ = o.keeper_detail(
+                root, goals=list(entry.goals), directory=self._goal_folder(root))
+            if tier != o.KEEPER_FLEET:
+                answer = (tier, own)
+                break
+        self.keepers[key] = (now + KEEPER_TTL_SECONDS, answer)
+        return answer
+
     def exclusion(self, session_id, self_id):
         """`(exclude?, reason)` for one gated session.
 
         `reason` is `foreign-goal:<goal>` when the owning page declares one, and
         `owner-unknown` when it declares none. Both are exclusions; neither is a drop from the
         row set — the caller keeps the row and marks it.
+
+        ⚠️ **A takeover reaches the topic manager THROUGH the routed limb, not through here.**
+        A topic page is not walked (§ *A TOPIC manager is unresolved today*), so a topic
+        manager's scope excludes nothing and its rows reach `gate-owner-filter.py`'s
+        `route_to_keeper()`, which asks `keeper_of()` per row — which is why the filter hands
+        an UNRESOLVED scope through instead of discarding it. If topic pages are ever walked,
+        this method must not start excluding a member goal's tasks while that goal's own
+        manager is `not-owner` — the row would be excluded here and never reach the keeper
+        route that hands it to the topic tier.
         """
         if not self.resolved or not session_id or session_id == self_id:
             return False, ""
@@ -499,7 +615,15 @@ def load(self_id, vault_paths=None, ownership=None):
     if not task_pages and not goal_pages:
         return Scope({}, {}, set(), [], "no task or goal page found in any configured vault")
 
+    # ⚠️ **A vault ROOT, derived from the folders this walk already probed.** The keeper lookup
+    # re-reads one page by name through `owner.py`, whose `locate()` joins root + folder name,
+    # and `dirname("…/25 Tasks")` is the root. Deriving it here rather than threading a new
+    # return value through `_vault_dirs()` keeps that function's contract unchanged.
+    roots = sorted({os.path.dirname(d)
+                    for tasks, goals_ in dirs for d in (tasks + goals_)})
+
     sessions, goals, managers, declaring = {}, {}, {}, {}
+    goal_homes, goal_folders = {}, {}
 
     def stamp(session_id, entry):
         bucket = sessions.setdefault(session_id, [])
@@ -512,7 +636,7 @@ def load(self_id, vault_paths=None, ownership=None):
             continue
         title = os.path.splitext(os.path.basename(path))[0]
         declared = _goals(front)
-        entry = Entry(title, "task", declared)
+        entry = Entry(title, "task", declared, os.path.dirname(os.path.dirname(path)))
         for goal in declared:
             declaring.setdefault(goal, set()).add(title)
         match = _CLAUDE_STAMP.search(front)
@@ -531,6 +655,15 @@ def load(self_id, vault_paths=None, ownership=None):
         # direction this module exists to prevent. `declaring` merges and `managers`
         # appends for the same reason; this walk was the one that did not.
         goals.setdefault(title, set()).update(_task_links(text))
+        # WHERE the page lives, for the keeper lookup: which vault to ask, and under which
+        # folder name. Recorded from the pages this walk actually read, so a folder that
+        # exists and holds no goal is never named.
+        folder = os.path.dirname(path)
+        home = os.path.dirname(folder)
+        homes = goal_homes.setdefault(title.lower(), [])
+        if home not in homes:
+            homes.append(home)
+        goal_folders.setdefault(home, set()).add(os.path.basename(folder))
         front = _frontmatter(text)
         if front:
             # `claude_session_id` is the only field a goal page records its manager in.
@@ -580,7 +713,11 @@ def load(self_id, vault_paths=None, ownership=None):
                 f"{self_goals[0] if self_goals else 'a page'} with no tasks"
             )
 
-    return Scope(sessions, goals, own_titles, self_goals, why, manager)
+    return Scope(
+        sessions, goals, own_titles, self_goals, why, manager, roots=roots,
+        goal_folders={root: sorted(names) for root, names in goal_folders.items()},
+        goal_homes=goal_homes,
+    )
 
 
 def main(argv=None):

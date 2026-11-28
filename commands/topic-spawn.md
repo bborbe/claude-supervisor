@@ -10,8 +10,8 @@ allowed-tools:
 ---
 
 The topic tier's spawn-adjacent surface is now **one gate**: the ceiling the wrapper's open
-endpoint runs before a topic create. There is no goal-manager tier to start (merged into the
-topic tier 2026-11-24), so `topic-spawn` no longer starts anything — it answers the topic
+endpoint runs before a topic create. No round starts a goal manager — the wrapper's flagged
+tick opens one, on an operator flag — so `topic-spawn` starts nothing: it answers the topic
 tier's own question, "may a manager be opened for this TOPIC page?".
 
 ⚠️ **This command holds no `spawn_agent` tool, deliberately.** A topic manager is created by

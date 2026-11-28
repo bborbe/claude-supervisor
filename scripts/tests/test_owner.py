@@ -24,7 +24,7 @@ import sys
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 _HERE = pathlib.Path(__file__).resolve().parent
 
@@ -689,50 +689,112 @@ class PageResolutionTest(unittest.TestCase):
         self.assertEqual("owner", o.verdict)
         self.assertEqual("tm-1", o.session_id)
 
-    def test_a_goal_declared_by_a_topic_resolves_to_the_topic_manager(self):
-        """After the goal tier is removed, a goal's manager is the topic that declares it.
+    def _live_only(self, *sessions):
+        """Only these session ids read LIVE; every other stamp is ABSENT."""
+        self.o.session_verdict = lambda sid: "LIVE" if sid in sessions else "ABSENT"
 
-        The goal page's own `claude_session_id` is the OLD goal-manager stamp and must be
-        ignored — the topic page's session is the answer, so a stale goal field cannot keep a
-        dead manager looking live.
+    def test_a_goal_manager_owns_its_goal_directly(self):
+        """The goal page's own manager is an ownership source again (2026-11-28).
+
+        This reverses the retired-stamp rule the 2026-11-24 tier merge introduced: a live goal
+        manager keeps its goal even though a topic also declares it. Without this the partial
+        tree the operator made first-class — a goal manager with no topic above it — cannot
+        exist, because nothing would ever be the goal's owner.
         """
         (self.vault / "23 Topics" / "A Topic.md").write_text(
             "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]] — x\n",
             encoding="utf-8")
-        self.page("A Goal", "claude_session_id: gm-stale\n")
+        self.page("A Goal", "claude_session_id: gm-1\n")
+        o = self.o.of_subject(str(self.vault), "A Goal")
+        self.assertEqual("owner", o.verdict)
+        self.assertEqual("gm-1", o.session_id)
+
+    def test_a_goal_manager_owns_its_goal_with_no_topic_at_all(self):
+        """The partial tree: a goal manager alone, no topic manager, keeps its own row."""
+        self._live_only("gm-1")
+        self.page("A Goal", "claude_session_id: gm-1\n")
+        o = self.o.of_subject(str(self.vault), "A Goal")
+        self.assertEqual("owner", o.verdict)
+        self.assertEqual("gm-1", o.session_id)
+
+    def test_a_goal_falls_to_its_declaring_topic_when_its_manager_is_gone(self):
+        """Takeover: the goal manager is `not-owner`, so the topic that declares it answers."""
+        self._live_only("tm-1")
+        (self.vault / "23 Topics" / "A Topic.md").write_text(
+            "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]] — x\n",
+            encoding="utf-8")
+        self.page("A Goal", "claude_session_id: gm-gone\n")
         o = self.o.of_subject(str(self.vault), "A Goal")
         self.assertEqual("owner", o.verdict)
         self.assertEqual("tm-1", o.session_id)
 
-    def test_a_goal_with_no_declaring_topic_is_never_owned_by_its_retired_stamp(self):
-        """A goal in no topic falls to the fleet manager.
-
-        Its own `claude_session_id` is a RETIRED goal-manager stamp; resolving `owner` from it
-        would point a caller at a session that no longer exists.
-        """
-        self.page("A Goal", "claude_session_id: gm-live-looking\n")
+    def test_a_goal_with_no_topic_and_no_live_manager_falls_to_the_fleet(self):
+        """No goal manager and no topic: the fleet manager is the last live tier above it."""
+        self._live_only()
+        self.page("A Goal", "claude_session_id: gm-gone\n")
         o = self.o.of_subject(str(self.vault), "A Goal")
-        self.assertNotEqual("owner", o.verdict)
         self.assertEqual("not-owner", o.verdict)
-        self.assertEqual("no-declaring-topic", o.reason)
+
+    def _stopped(self, *subjects):
+        """These subjects' loops read STOPPED — a deliberate stand-down; every other is OK."""
+        self.o.loop_state = lambda subject, branch="goal", vault="": (
+            ("STOPPED", "marker present") if subject in subjects else ("OK", ""))
+
+    def test_a_stood_down_goal_manager_with_no_topic_is_not_an_owner(self):
+        """The flip's other half: the SAME goal, its manager's loop STOPPED → `not-owner`.
+
+        The session is still LIVE — a stand-down leaves the conversation open — so this pins
+        that the verdict comes from the loop and never from the stamp alone.
+        """
+        self._live_only("gm-1")
+        self._stopped("A Goal")
+        self.page("A Goal", "claude_session_id: gm-1\n")
+        o = self.o.of_subject(str(self.vault), "A Goal")
+        self.assertEqual("not-owner", o.verdict)
+        self.assertEqual("loop-stopped", o.reason)
+
+    def test_a_stood_down_goal_manager_hands_its_goal_to_the_live_topic(self):
+        """Crash vs close: a deliberate stand-down is not restarted — the topic takes over."""
+        self._live_only("gm-1", "tm-1")
+        self._stopped("A Goal")
+        (self.vault / "23 Topics" / "A Topic.md").write_text(
+            "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]] — x\n",
+            encoding="utf-8")
+        self.page("A Goal", "claude_session_id: gm-1\n")
+        o = self.o.of_subject(str(self.vault), "A Goal")
+        self.assertEqual("owner", o.verdict)
+        self.assertEqual("tm-1", o.session_id)
+
+    def test_an_unmeasurable_goal_manager_is_never_answered_by_the_topic(self):
+        """`cannot-tell` hands nothing over: the live topic above is not consulted."""
+        self.o.session_verdict = lambda sid: "LIVE" if sid == "tm-1" else "UNKNOWN"
+        (self.vault / "23 Topics" / "A Topic.md").write_text(
+            "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]] — x\n",
+            encoding="utf-8")
+        self.page("A Goal", "claude_session_id: gm-1\n")
+        o = self.o.of_subject(str(self.vault), "A Goal")
+        self.assertEqual("cannot-tell", o.verdict)
+        self.assertEqual("gm-1", o.session_id)
 
     def test_declaring_topic_honours_the_topics_dir_override(self):
         """A caller pointing at a non-default topics folder is resolved against that folder."""
+        self._live_only("tm-1")
         (self.vault / "custom-topics").mkdir()
         (self.vault / "custom-topics" / "A Topic.md").write_text(
             "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]]\n", encoding="utf-8")
         self.assertEqual("A Topic",
                          self.o.declaring_topic(str(self.vault), "A Goal", "custom-topics"))
-        self.page("A Goal", "claude_session_id: gm-stale\n")
+        self.page("A Goal", "claude_session_id: gm-gone\n")
         o = self.o.of_subject(str(self.vault), "A Goal", "goal", topics_dir="custom-topics")
         self.assertEqual("owner", o.verdict)
         self.assertEqual("tm-1", o.session_id)
 
     def test_a_goal_caller_passing_the_goals_folder_as_directory_still_resolves(self):
-        """`worker-keepalive.goal_owners` calls `of_subject(goal, "goal", goals_dir)` — the
-        GOALS folder in `directory`. `directory` must keep meaning the subject's folder, and
-        the declaring topic must still resolve from the default topics folder."""
-        self.page("A Goal", "claude_session_id: gm-stale\n")
+        """`worker-keepalive` resolves a goal against its GOALS folder passed as `directory`.
+        `directory` must keep meaning the subject's folder, and the declaring topic must still
+        resolve from the default topics folder."""
+        self._live_only("tm-1")
+        self.page("A Goal", "claude_session_id: gm-gone\n")
         (self.vault / "23 Topics" / "A Topic.md").write_text(
             "---\nclaude_session_id: tm-1\n---\n## Goals\n\n- [[A Goal]]\n", encoding="utf-8")
         o = self.o.of_subject(str(self.vault), "A Goal", "goal",
@@ -754,9 +816,10 @@ class PageResolutionTest(unittest.TestCase):
         self.assertEqual("topic-unreadable", o.reason)
 
     def test_of_subject_on_a_missing_page_is_not_an_owner(self):
+        self._live_only()
         o = self.o.of_subject(str(self.vault), "No Such Goal")
         self.assertEqual("not-owner", o.verdict)
-        self.assertEqual("no-declaring-topic", o.reason)
+        self.assertEqual("no-session", o.reason)
 
     def test_an_unreadable_page_is_cannot_tell_not_not_owner(self):
         """THE INVARIANT THIS MODULE EXISTS FOR, pinned on the live topic branch.
@@ -803,9 +866,154 @@ class PageResolutionTest(unittest.TestCase):
 
     def test_a_genuinely_absent_page_is_not_owner(self):
         # The complement of the two above: absence that was ESTABLISHED stays not-owner.
+        self._live_only()
         o = self.o.of_subject(str(self.vault), "No Such Goal")
         self.assertEqual("not-owner", o.verdict)
-        self.assertEqual("no-declaring-topic", o.reason)
+        self.assertEqual("no-session", o.reason)
+
+
+class KeeperForTest(unittest.TestCase):
+    """`keeper_for` — which TIER keeps a row, the chain in one function.
+
+    `of_subject` cannot answer this: on the goal branch it falls back to the declaring topic, so
+    a caller reading only its verdict cannot tell which rung answered. The keeper resolver reads
+    each rung's own page and returns the tier that owns it, skipping a missing tier entirely.
+    """
+
+    def setUp(self):
+        self.o = load()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.vault = pathlib.Path(self.tmp.name)
+        (self.vault / "24 Goals").mkdir(parents=True)
+        (self.vault / "23 Topics").mkdir(parents=True)
+        self._orig = (self.o.session_verdict, self.o.loop_state)
+        self.addCleanup(self._restore)
+        self.o.loop_state = lambda subject, branch="goal", vault="": ("OK", "")
+        self.o.session_verdict = lambda sid: "ABSENT"
+
+    def _restore(self):
+        self.o.session_verdict, self.o.loop_state = self._orig
+
+    def _live(self, *sessions):
+        self.o.session_verdict = lambda sid: "LIVE" if sid in sessions else "ABSENT"
+
+    def _goal(self, name, session):
+        (self.vault / "24 Goals" / (name + ".md")).write_text(
+            "---\nclaude_session_id: %s\n---\n" % session, encoding="utf-8")
+
+    def _topic(self, name, session, goals):
+        body = "".join("- [[%s]]\n" % g for g in goals)
+        (self.vault / "23 Topics" / (name + ".md")).write_text(
+            "---\nclaude_session_id: %s\n---\n## Goals\n\n%s" % (session, body),
+            encoding="utf-8")
+
+    def keeper(self, **kw):
+        return self.o.keeper_for(str(self.vault), **kw)
+
+    def test_goal_manager_owner_keeps_the_goal(self):
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        self.assertEqual("goal", self.keeper(goals=["A Goal"]))
+
+    def test_goal_manager_alone_with_no_topic_running_keeps_the_goal(self):
+        """The partial tree: the topic declares the goal but its manager is not running."""
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-gone", ["A Goal"])
+        self.assertEqual("goal", self.keeper(goals=["A Goal"]))
+
+    def test_goal_manager_gone_hands_to_the_declaring_topic(self):
+        self._live("tm-1")
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        self.assertEqual("topic", self.keeper(goals=["A Goal"]))
+
+    def test_goal_manager_and_topic_both_gone_falls_to_fleet(self):
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-gone", ["A Goal"])
+        self.assertEqual("fleet", self.keeper(goals=["A Goal"]))
+
+    def test_goal_with_no_topic_and_no_manager_falls_to_fleet(self):
+        self._goal("A Goal", "gm-gone")
+        self.assertEqual("fleet", self.keeper(goals=["A Goal"]))
+
+    def test_goal_manager_returning_takes_the_row_back(self):
+        """Hand-back: once the goal manager reads owner again it beats a live topic."""
+        self._live("gm-1", "tm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        self.assertEqual("goal", self.keeper(goals=["A Goal"]))
+
+    def test_goal_less_task_under_a_live_topic_keeps_the_topic(self):
+        self._live("tm-1")
+        self._topic("A Topic", "tm-1", [])
+        self.assertEqual("topic", self.keeper(task_topics=["A Topic"]))
+
+    def test_goal_less_task_under_a_dead_topic_falls_to_fleet(self):
+        self._topic("A Topic", "tm-gone", [])
+        self.assertEqual("fleet", self.keeper(task_topics=["A Topic"]))
+
+    def test_an_undecidable_goal_manager_stops_the_walk(self):
+        """SC9: `cannot-tell` hands nothing up — the topic is never asked, the fleet never acts."""
+        self.o.session_verdict = lambda sid: "UNKNOWN"
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
+        self.assertEqual("goal", tier)
+        self.assertTrue(own.is_cannot_tell)
+
+    def test_an_undecidable_topic_manager_stops_the_walk(self):
+        self.o.session_verdict = lambda sid: "UNKNOWN" if sid == "tm-1" else "ABSENT"
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
+        self.assertEqual("topic", tier)
+        self.assertTrue(own.is_cannot_tell)
+
+    def test_the_cli_keeper_verb_prints_the_tier(self):
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.o.main(["--keeper", "--vault", str(self.vault), "--goal", "A Goal"])
+        self.assertEqual(0, rc)
+        lines = out.getvalue().splitlines()
+        self.assertEqual("goal", lines[0])
+        self.assertEqual(["goal", "owner", "live-armed", "gm-1"], lines[1].split("\t")[:4])
+
+    def test_the_cli_keeper_verb_names_the_fleet_with_no_rung_detail(self):
+        self._goal("A Goal", "gm-gone")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.o.main(["--keeper", "--vault", str(self.vault), "--goal", "A Goal"])
+        self.assertEqual(0, rc)
+        self.assertEqual(["fleet"], out.getvalue().splitlines())
+
+    def test_the_cli_keeper_verb_says_cannot_tell_instead_of_naming_a_tier(self):
+        """An undecidable rung must not read as `goal` or `topic` on line 1.
+
+        A round acts on line 1. Printing the rung's tier for a `cannot-tell` read would make an
+        unmeasurable goal manager render as a live one, and an unmeasurable topic manager read
+        as a licence for the topic round to take the goal's workers over.
+        """
+        self.o.session_verdict = lambda sid: "UNKNOWN" if sid == "tm-1" else "ABSENT"
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.o.main(["--keeper", "--vault", str(self.vault), "--goal", "A Goal"])
+        self.assertEqual(0, rc)
+        lines = out.getvalue().splitlines()
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertEqual(["topic", "cannot-tell"], lines[1].split("\t")[:2])
+
+    def test_the_cli_keeper_verb_requires_a_vault(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = self.o.main(["--keeper", "--goal", "A Goal"])
+        self.assertEqual(2, rc)
+        self.assertIn("--vault", err.getvalue())
 
 
 class CallerAnchoredTest(unittest.TestCase):
