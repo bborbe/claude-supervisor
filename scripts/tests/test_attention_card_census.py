@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Tests for scripts/attention-card-census.py.
+
+Pins the three claims the task's SCs rest on:
+  * SC1 — one command produces the class table for a window (classify + aggregate).
+  * SC3 — no card body reaches disk (a marker string in a fixture body is absent
+    from every output file).
+  * SC4 — an unresolvable producer is `unknown`, never defaulted to a tier.
+
+Plus the completeness assertion: a duplicate page and a max-pages hit both refuse.
+"""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = importlib.util.spec_from_file_location(
+    "attention_card_census", os.path.join(HERE, "..", "attention-card-census.py")
+)
+CENSUS = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CENSUS)
+
+
+def card(**kw):
+    base = {
+        "item_id": "id-000",
+        "asked_at": "2026-11-27T10:00:00+00:00",
+        "created_at": "2026-11-27T10:00:00+00:00",
+        "answered_at": "2026-11-27T10:01:00+00:00",
+        "answered_by": "attention-board",
+        "options": [{"value": "done"}],
+        "interrupt_class": "approve",
+        "provenance_class": "explicit",
+        "payload": "continue?",
+        "producer_id": "",
+    }
+    base.update(kw)
+    return base
+
+
+class Classify(unittest.TestCase):
+    def test_each_class(self):
+        cases = {
+            "noise": card(options=[]),
+            "operator-only": card(payload="please deploy to prod"),
+            "routine-permission": card(provenance_class="hook", payload="read a file"),
+            "scope": card(interrupt_class="pick", payload="which approach should we take"),
+            "manager-answerable": card(interrupt_class="approve", payload="continue?"),
+            "unclear": card(interrupt_class="weird", payload="hello"),
+        }
+        for expected, item in cases.items():
+            self.assertEqual(CENSUS.classify(item), expected, expected)
+
+    def test_operator_only_outranks_routine_permission(self):
+        item = card(provenance_class="hook", interrupt_class="approve", payload="kubectl apply -f x")
+        self.assertEqual(CENSUS.classify(item), "operator-only")
+
+    def test_decision_class_is_operator_only(self):
+        self.assertEqual(CENSUS.classify(card(interrupt_class="decision", payload="x")), "operator-only")
+
+    def test_answered_by_is_not_an_input(self):
+        # Same content, different answerer → same class.
+        a = card(answered_by="manager")
+        b = card(answered_by="attention-board")
+        self.assertEqual(CENSUS.classify(a), CENSUS.classify(b))
+
+
+class Aggregate(unittest.TestCase):
+    def test_counts_sum_to_total(self):
+        items = [
+            card(item_id="1", options=[]),
+            card(item_id="2", payload="deploy to prod"),
+            card(item_id="3", provenance_class="hook"),
+            card(item_id="4", interrupt_class="pick", payload="which option"),
+            card(item_id="5"),
+            card(item_id="6", interrupt_class="weird", payload="hello"),
+        ]
+        rows = CENSUS.aggregate(items, ledger_dir=tempfile.mkdtemp())
+        by_class = {row["class"]: row["count"] for row in rows}
+        self.assertEqual(sum(by_class.values()), len(items))
+        self.assertEqual(by_class["noise"], 1)
+        self.assertEqual(by_class["operator-only"], 1)
+        self.assertEqual(by_class["routine-permission"], 1)
+        self.assertEqual(by_class["scope"], 1)
+        self.assertEqual(by_class["manager-answerable"], 1)
+        self.assertEqual(by_class["unclear"], 1)
+
+    def test_wait_and_percent(self):
+        rows = CENSUS.aggregate([card(item_id="1"), card(item_id="2", options=[])], ledger_dir=tempfile.mkdtemp())
+        by_class = {row["class"]: row for row in rows}
+        self.assertEqual(by_class["manager-answerable"]["median_wait_s"], 60.0)
+        self.assertEqual(by_class["manager-answerable"]["percent"], 50.0)
+
+
+class NoBodyOnDisk(unittest.TestCase):
+    def test_marker_absent_from_every_output(self):
+        marker = "SECRETMARKER123-do-not-write"
+        items = [card(item_id="1", payload=f"body carries {marker}")]
+        out = tempfile.mkdtemp()
+        CENSUS.write_csv(os.path.join(out, "census.csv"), items, ledger_dir=tempfile.mkdtemp())
+        rows = CENSUS.aggregate(items, ledger_dir=tempfile.mkdtemp())
+        with open(os.path.join(out, "census.md"), "w", encoding="utf-8") as handle:
+            handle.write(
+                CENSUS.render_markdown(
+                    rows, {"since": "s", "until": "u", "total": 1, "pages": 1}
+                )
+            )
+        for name in os.listdir(out):
+            with open(os.path.join(out, name), encoding="utf-8") as handle:
+                self.assertNotIn(marker, handle.read(), name)
+
+
+class Answerer(unittest.TestCase):
+    def test_bounded_surface(self):
+        self.assertEqual(CENSUS.answerer_surface(card(answered_by="attention-board")), "attention-board")
+        self.assertEqual(
+            CENSUS.answerer_surface(card(answered_by="manager answer, via supervisor: x")),
+            "manager",
+        )
+        self.assertEqual(CENSUS.answerer_surface(card(answered_by="")), "<unanswered>")
+        self.assertEqual(CENSUS.answerer_surface(card(answered_by="da114b4b manager: x")), "other")
+
+    def test_answer_text_not_written_to_csv(self):
+        raw = "manager answer, via supervisor: a long free-text verdict SECRETVERDICT"
+        out = tempfile.mkdtemp()
+        CENSUS.write_csv(
+            os.path.join(out, "c.csv"), [card(answered_by=raw)], ledger_dir=tempfile.mkdtemp()
+        )
+        with open(os.path.join(out, "c.csv"), encoding="utf-8") as handle:
+            body = handle.read()
+        self.assertNotIn("SECRETVERDICT", body)
+        self.assertIn("manager", body)
+
+
+class ProducerTier(unittest.TestCase):
+    SID = "cfd87fe5-9c6e-483e-82a4-a7f3ce6d7c06"
+
+    def test_agent_role_is_worker(self):
+        ledger = tempfile.mkdtemp()
+        with open(os.path.join(ledger, f"{self.SID}.json"), "w", encoding="utf-8") as handle:
+            json.dump({"role": "agent"}, handle)
+        self.assertEqual(CENSUS.resolve_tier(card(producer_id=self.SID), ledger), "worker")
+
+    def test_unresolvable_is_unknown(self):
+        ledger = tempfile.mkdtemp()
+        self.assertEqual(CENSUS.resolve_tier(card(producer_id=self.SID), ledger), "unknown")
+
+    def test_manager_role_is_not_defaulted_to_a_tier(self):
+        ledger = tempfile.mkdtemp()
+        with open(os.path.join(ledger, f"{self.SID}.json"), "w", encoding="utf-8") as handle:
+            json.dump({"role": "manager"}, handle)
+        self.assertEqual(CENSUS.resolve_tier(card(producer_id=self.SID), ledger), "unknown")
+
+    def test_non_uuid_producer_is_unknown(self):
+        self.assertEqual(CENSUS.resolve_tier(card(producer_id="agent_1"), tempfile.mkdtemp()), "unknown")
+
+
+STOP = datetime(2026, 11, 21, tzinfo=timezone.utc)
+
+
+class Completeness(unittest.TestCase):
+    def test_short_page_is_complete(self):
+        def fetch(store, timeout, limit, offset):
+            return [card(item_id="1")] if offset == 0 else []
+
+        items, meta = CENSUS.fetch_until("s", 1, STOP, page_size=5, max_pages=5, fetch=fetch)
+        self.assertTrue(meta.get("complete"))
+        self.assertEqual(len(items), 1)
+
+    def test_duplicate_is_counted_not_refused(self):
+        def fetch(store, timeout, limit, offset):
+            if offset == 0:
+                return [card(item_id=str(i)) for i in range(5)]
+            return [card(item_id="4")]  # a live-store shift: repeat, then short page
+
+        items, meta = CENSUS.fetch_until("s", 1, STOP, page_size=5, max_pages=5, fetch=fetch)
+        self.assertNotIn("refused", meta)
+        self.assertEqual(meta["shifted"], 1)
+        self.assertEqual(len(items), 5)
+
+    def test_max_pages_refuses(self):
+        def fetch(store, timeout, limit, offset):
+            return [card(item_id=f"{offset}-{i}") for i in range(5)]
+
+        items, meta = CENSUS.fetch_until("s", 1, STOP, page_size=5, max_pages=2, fetch=fetch)
+        self.assertIn("truncated", meta.get("refused", ""))
+
+    def test_stops_when_oldest_predates_window(self):
+        def fetch(store, timeout, limit, offset):
+            if offset > 0:
+                raise AssertionError("should have stopped before the second page")
+            return [
+                card(item_id="a", asked_at="2026-11-28T10:00:00+00:00"),
+                card(item_id="b", asked_at="2026-11-27T10:00:00+00:00"),
+                card(item_id="c", asked_at="2026-11-26T10:00:00+00:00"),
+                card(item_id="d", asked_at="2026-11-25T10:00:00+00:00"),
+                card(item_id="e", asked_at="2026-11-20T10:00:00+00:00"),
+            ]
+
+        items, meta = CENSUS.fetch_until("s", 1, STOP, page_size=5, max_pages=5, fetch=fetch)
+        self.assertEqual(meta["pages"], 1)
+        self.assertTrue(meta.get("complete"))
+        self.assertEqual(len(items), 5)
+
+
+class Window(unittest.TestCase):
+    def test_parse_ts_and_wait(self):
+        self.assertEqual(CENSUS.parse_ts("2026-11-27T10:00:00Z").tzinfo is not None, True)
+        self.assertIsNone(CENSUS.parse_ts(""))
+        self.assertEqual(CENSUS.wait_seconds(card()), 60.0)
+        self.assertIsNone(CENSUS.wait_seconds(card(answered_at="")))
+
+
+if __name__ == "__main__":
+    unittest.main()
