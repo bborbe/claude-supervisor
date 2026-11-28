@@ -48,6 +48,42 @@ exit other than its own reserved `3` as "the vault-side script is unavailable", 
 this mode answers an unreadable subject with `0` and no stdout rather than a
 failure. The port never invents the caller's `3`.
 
+## Which subjects a pass ticks
+
+A daemon pass ticks two sets, in this order, each subject once:
+
+1. **Configured** — `--sweep-gate-topics`, in the order given. Always ticked.
+2. **Armed** — every subject a live manager has armed a loop for, read fresh on
+   each pass (`ArmedSubjects`, `pkg/sweepgate/armed.go`). On by default;
+   `--sweep-gate-armed-subjects=false` restores the configured list alone.
+
+The tick is a manager loop's only wake source, so a subject outside both sets has
+a loop that never runs while its liveness record keeps reading healthy. Before the
+armed set existed that was every manager armed outside the configured list.
+
+A subject is armed when all four hold. Each is read from a store the arm itself
+writes (`manager-liveness.py --arm` in `bborbe/claude-supervisor`):
+
+| Condition | Read from | Why |
+|---|---|---|
+| a registration names it with branch `goal` or `topic` | `<WorkerManagerDir>/<session>.json` | the only place the subject's name is recorded; the marker below carries a slug |
+| its arm marker names a session with a running pid | `<StateDir>/<branch>--<slug>.session` + the session registry | a subject a session merely resolved is not a loop |
+| no stand-down marker stands | `<StateDir>/<branch>--<slug>.stopped` | a stand-down is a decision, never a lapse |
+| it resolves to a page of that branch in `--sweep-gate-vault` | `ResolveSubject` | the tick fails open on anything else; another vault's subject belongs to that vault's daemon |
+
+A `.sleeping` marker is deliberately not a filter: the wake command's guard
+refuses a sleeper by reading the instant, and filtering on the file here would
+also drop a sleeper that is due. The `fleet` and `task` tiers are never
+enumerated — neither has a subject page.
+
+Every pass logs `sweep-gate subjects: configured=N armed=M added=K [<names>]`,
+including a pass that adds nothing, and a second `withheld=` line naming each
+armed subject it could not tick and why. `GET /api/1.0/sweep/subjects` serves the
+same union through the same enumeration.
+
+The tick never opens or resumes a session. An armed subject whose manager dies
+drops out at the next pass; reopening it stays with the flagged tick.
+
 ## State files
 
 | Purpose | Path | Notes |

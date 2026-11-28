@@ -6,6 +6,7 @@ package handler_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,5 +138,32 @@ var _ = Describe("SweepSubjects", func() {
 		rec := serveSweepSubjects(http.MethodGet, sweepgate.Config{})
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(Equal(`{"subjects":[]}`))
+	})
+
+	It("lists an armed goal after the configured subjects", func() {
+		// The list must name what a pass covers: an armed goal that no flag
+		// configures is ticked, so a consumer has to be able to ask about it.
+		dir := GinkgoT().TempDir()
+		cfg := sweepgate.Config{
+			Vault:            "../../testdata/sweepgate/vault",
+			Subjects:         []string{"Parity Topic"},
+			Armed:            true,
+			StateDir:         dir,
+			WorkerManagerDir: dir + "/worker-manager",
+			RegistryDir:      dir + "/sessions",
+		}
+		const session = "11111111-1111-4111-8111-111111111111"
+		Expect(os.MkdirAll(cfg.WorkerManagerDir, 0o700)).To(Succeed())
+		Expect(os.MkdirAll(cfg.RegistryDir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(cfg.RegistryDir+"/live.json",
+			fmt.Appendf(nil, `{"sessionId":%q,"pid":%d}`, session, os.Getpid()), 0o600)).To(Succeed())
+		Expect(os.WriteFile(cfg.WorkerManagerDir+"/"+session+".json",
+			[]byte(`{"subject":"Parity Goal","branch":"goal"}`), 0o600)).To(Succeed())
+		Expect(os.WriteFile(dir+"/goal--parity-goal.session", []byte(session), 0o600)).To(Succeed())
+
+		rec := serveSweepSubjects(http.MethodGet, cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(Equal(`{"subjects":["Parity Topic","Parity Goal"]}`))
 	})
 })

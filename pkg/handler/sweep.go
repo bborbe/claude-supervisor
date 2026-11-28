@@ -115,20 +115,26 @@ func Sweep(base sweepgate.Config) http.Handler {
 	})
 }
 
-// SweepSubjects serves the subjects the gate is configured to tick.
+// SweepSubjects serves the subjects the gate ticks: the configured list, then
+// every subject a live manager has armed when the config enables that.
 //
 // The per-subject route answers one tracked set at a time, and a consumer that
 // wants the whole fleet has no way to learn which sets exist — so it either
 // guesses names or falls back to deriving the classification itself, which is
 // the defect the per-subject route removes. This is that enumeration.
 //
-// It answers the CONFIGURED list, not the subjects that happen to have fresh
+// It answers the set a pass COVERS, not the subjects that happen to have fresh
 // rows. A consumer needs to know what to ask about; whether each one has a
 // usable cache is the per-subject route's answer to give, and conflating the
 // two would make a subject whose tick is late look unconfigured.
 //
-// An empty list is a real answer: no subject is configured, so the tick is
-// disabled (startSweepGate announces the same condition). It is a 200 because
+// The armed half is read per request through sweepgate.TickSubjects, the same
+// enumeration a pass uses, so the list cannot name a set the tick does not
+// cover. A subject armed since the last pass is listed before its first rows
+// exist; the per-subject route answers that with its own "no cached rows".
+//
+// An empty list is a real answer: nothing is configured and nothing is armed,
+// so a pass ticks nothing (startSweepGate announces the configured half). It is a 200 because
 // the question was answered, not refused.
 func SweepSubjects(base sweepgate.Config) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
@@ -137,7 +143,7 @@ func SweepSubjects(base sweepgate.Config) http.Handler {
 				errors.Errorf(req.Context(), "method %q not allowed", req.Method))
 			return
 		}
-		subjects := base.Subjects
+		subjects, _ := sweepgate.TickSubjects(req.Context(), base)
 		if subjects == nil {
 			subjects = []string{}
 		}
