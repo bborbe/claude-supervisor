@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.381.2
 
 - fix: **a goal-less task's gate routes to its topic manager, not the fleet.** `scripts/session-scope.py` `Scope.keeper_of` short-circuited any row with no `goals:` to `(None, None)` and called `owner.keeper_detail()` without `task_topics`, so a task listed in a topic page's `## Goals` was handed to the Fleet Manager while the topic manager that declares it sat one level up — the gap v0.378.0 named as known-and-not-changed. It now resolves the task's own topic through `owner.declaring_topic` (the same first-link predicate `fleet-board.py` folds into `task_topics`) and walks the full chain — goal → declaring topic → task's own topic → fleet — trying the topic rung only after the goal rungs fall through, so a task with a live goal manager pays no topic read. A page naming neither a goal nor a topic is still `(None, None)` (the caller's fleet route), and an unreadable topics folder skips the rung rather than answering `not-owner`. `gate-owner-filter.py` inherits the fix through `keeper_of` with no change of its own. Tests: `scripts/tests/test_session_scope.py` (goal-less live topic, dead topic → fleet, topic read from the page not the task). Change set: `scripts/session-scope.py`, `scripts/tests/test_session_scope.py`, `CHANGELOG.md`.
 
