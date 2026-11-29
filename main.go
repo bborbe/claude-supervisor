@@ -377,6 +377,18 @@ func serveUntilStopped(
 	drainAndStop(supervisor, server, drainBound, stop)
 }
 
+// permissionTierGuard is the ONE construction of the permission-tier probe.
+//
+// The answer surfaces and the park site's standing-grant release both classify
+// through it, so a change to the runner or the script path cannot reach only
+// one of them — the two-counters defect this repo refuses everywhere else.
+func permissionTierGuard() pkg.PermissionTierGuard {
+	return pkg.PermissionTierGuard{
+		Scripts:              pkg.ExecScriptRunner{},
+		PermissionTierScript: expandHome(pkg.DefaultPermissionTierScript),
+	}
+}
+
 // newSupervisor builds the supervisor together with the one ledger client its
 // turn-end verdicts are written through.
 //
@@ -409,6 +421,12 @@ func newSupervisor(
 			Ledger:            ledger,
 			TaskResolver:      taskResolver,
 			OpenCards:         openCardsFromURL(attentionURL),
+			// The park site's half of the standing-grant pair: a stored grant
+			// releases a call the rules escalate, with no new card. The same
+			// tier guard the answer surfaces use re-classifies the live call, so a
+			// hand-written store file can never release an operator-tier action.
+			StandingGrants: pkg.NewStandingGrantStore(""),
+			TierGuard:      permissionTierGuard(),
 		},
 		// The resume guard needs to know whether a target it does not hold is
 		// nevertheless live. Same registry + heartbeat union the roster renders
@@ -686,10 +704,7 @@ func newMux(
 	// exactly as `answer_permission` does and neither can settle an operator-tier
 	// gate. A daemon that failed to wire it would refuse permission answers rather
 	// than let an unclassified gate through.
-	tierGuard := pkg.PermissionTierGuard{
-		Scripts:              pkg.ExecScriptRunner{},
-		PermissionTierScript: expandHome(pkg.DefaultPermissionTierScript),
-	}
+	tierGuard := permissionTierGuard()
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, tierGuard))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route

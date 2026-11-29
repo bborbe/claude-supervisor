@@ -136,6 +136,41 @@ func (d *PermissionDecider) write(ctx context.Context, record PermissionRecord) 
 	}
 }
 
+// RecordStandingGrant writes the record for a park a stored grant released.
+//
+// It carries the grant's card id: the store file is a local fact anything can
+// write, so the card is the only provenance a reader has that an operator
+// answered it. The row is written only after the answer has landed, exactly as
+// RecordDecided is.
+func (d *PermissionDecider) RecordStandingGrant(
+	ctx context.Context,
+	agentID string,
+	policy PolicyContext,
+	question Question,
+	grant *StandingGrant,
+) {
+	decision := string(ActionAllow)
+	record := PermissionRecord{
+		Agent:       agentID,
+		Label:       policy.Label,
+		RequestID:   question.RequestID,
+		Tool:        question.ToolName,
+		Key:         InputKey(question.Input),
+		MatchedRule: nil,
+		Via:         d.via(),
+		Decision:    &decision,
+		DecidedBy:   DecidedByStandingGrant,
+	}
+	if grant != nil {
+		record.GrantCardID = grant.CardID
+	}
+	if policy.PolicyPath != "" {
+		path := policy.PolicyPath
+		record.Policy = &path
+	}
+	d.write(ctx, record)
+}
+
 // RecordSettled writes the record for a park settled by something other than the
 // policy — a manager answer, a board answer, or the timeout.
 //
