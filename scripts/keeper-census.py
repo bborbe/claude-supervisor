@@ -524,6 +524,20 @@ def prefetch_owners(world):
         list(pool.map(lambda pair: owner(pair[0], pair[1], world), sorted(pairs)))
 
 
+def goal_rung_cannot(world):
+    """`in_progress` goal pages whose OWN rung reads `cannot-tell` — the silently-unowned count.
+
+    ⚠️ **A different population from the header's `cannot-tell=` count.** That one is the
+    per-row state from `keepers_of()`, which for a goal page reads the DECLARING TOPICS (never
+    the goal's own rung) and for a task page reads each declared goal's rung. A goal page whose
+    own manager is SLEEPING or undecidable is invisible there — which is why this count exists:
+    it is the number `worker-keepalive.py` used to leave unowned with no line naming it.
+    """
+    return sum(1 for (kind, name), page in world["by_name"].items()
+               if kind == "goal" and page.get("status") == "in_progress"
+               and owner("goal", name, world)["cannot"])
+
+
 def census(world):
     """Every row the census prints, red ones first, plus the mismatch lines."""
     rows, mismatches, stale = [], [], []
@@ -595,7 +609,7 @@ def _kind_of(tier):
 
 # reporting
 
-def render(rows, mismatches, live_count, leg_state, vault, card=None):
+def render(rows, mismatches, live_count, leg_state, vault, card=None, goal_cannot=0):
     """The round's text block. Its LAST line is the count line, byte-stable — the `card:` line
     and every row sit above it."""
     unkept = sum(1 for r in rows if r["red"] == "unkept")
@@ -605,7 +619,7 @@ def render(rows, mismatches, live_count, leg_state, vault, card=None):
     out = [f"keeper-census: {vault}",
            "  legs: " + " ".join(f"{k}={'yes' if v else 'NO'}" for k, v in leg_state.items())
            + f" · live={live_count} rows={len(rows)} · unrecorded={unrecorded}"
-           + f" · cannot-tell={cannot}"]
+           + f" · cannot-tell={cannot} · goal-rung-cannot={goal_cannot}"]
     dead_printed = dead_hidden = 0
     for row in rows:
         if row["red"]:
@@ -763,7 +777,7 @@ def _main(argv=None):
     # line: the count line is the block's last line, by contract with the goal's criterion.
     item = None if args.no_card else raise_card(rows, now)
     text, unkept, double = render(rows, mismatches, len(live), world["legs"], args.vault,
-                                  card=item)
+                                  card=item, goal_cannot=goal_rung_cannot(world))
     print(text)
     return 1 if (unkept or double) else 0
 

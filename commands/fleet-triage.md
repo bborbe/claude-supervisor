@@ -1,11 +1,14 @@
 ---
-description: One pass over every live Claude Code session — classify each into CLOSED / OPERATOR / EXTERNAL / LIVE-IDLE HEADLESS / STUCK / WORKING, close the finished (headless workers included, via `close-worker.py`), drive everything that is not genuinely blocked on something outside the fleet, post a card for every question that has none, and hand the operator only what only they can release. Ends by re-sweeping and asserting all five green conditions — zero stuck, zero uncarded, zero finished-but-open, zero no-loop, and every live session accounted for.
+description: One pass over every live Claude Code session — classify each into CLOSED / OPERATOR / EXTERNAL / LIVE-IDLE HEADLESS / STUCK / WORKING, close the finished (headless workers included, via `close-worker.py`), drive everything that is not genuinely blocked on something outside the fleet, post a card for every question that has none, and hand the operator only what only they can release. Folds every manager into four lifecycle buckets from the wrapper's census, driving a waiting one before it is ever parked. Ends by re-sweeping and asserting the green set — zero stuck, zero uncarded, zero finished-but-open, zero no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed.
 allowed-tools:
   - Read
   - Skill
   - ListAgents
   - SendMessage
   - mcp__supervisor__agent_status
+  - mcp__supervisor__manager_census
+  - mcp__supervisor__manager_drive
+  - mcp__supervisor__manager_park
   - Bash(python3:*)
   - Bash(wezterm cli list:*)
   - Bash(wezterm cli get-text:*)
@@ -67,6 +70,10 @@ manager stopped because its subject is terminal, or stood down because it has no
 is **correct**, and counting those as failures sends the operator to fix what is already right.
 Step 3.6 owns the three-way split.
 
+**Managers also have a lifecycle, and Step 4m owns it.** The wrapper's `manager_census` folds
+every manager into WORKING / WAIT-OPERATOR / WAIT-EXTERNAL / READY-CLOSE; a waiting one is
+driven before it is ever parked, and a WORKING one is never touched.
+
 This is **not** any of its neighbours:
 
 | Command | Question it answers |
@@ -111,12 +118,13 @@ moving or with a card.
 | 2 | Tier | the sweep's JSON parsed | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-tier.md` |
 | 3 | State | every session in the sweep — derive exactly one state | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-state.md` |
 | 4 | Act | every row whose state is not WORKING, unless `--dry-run` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-act.md` |
+| 4m | Managers | every run — after the act phase; the census always, its actions unless `--dry-run` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-managers.md` |
 | 5 | Render | every run — after the act phase | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-render.md` |
 | 6 | Verify | every run — the last step, always | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-verify.md` |
 | 7 | Rules | not already in this session's context | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-rules.md` |
 
-Steps 0–6 run in order on every pass; step 7 is read once. `--dry-run` changes step 4 to a
-no-op, and it also changes step 6's rendering — the verdict block prints its buckets as
+Steps 0–6 run in order on every pass, `4m` between 4 and 5; step 7 is read once. `--dry-run`
+changes step 4 to a no-op and step 4m to its census alone, and it also changes step 6's rendering — the verdict block prints its buckets as
 *would-be* (`0 (n closable)`), because a dry run has nothing to report as done.
 
 ## INLINE — the hard rules
@@ -140,5 +148,6 @@ the step that owns each.
 - **Every question ends the run carded** — a session classified OPERATOR with no open card is the run's failure, named in Step 6's `uncarded` count.
 - **A card is not a ping** — it carries the question verbatim and a recommended answer; if you cannot state both, the honest output is a STUCK row naming what is missing.
 - **A `STALE` manager reading is arithmetic, not proof of a lapsed loop**, and **`session-liveness.py --check` returning `ABSENT` is not a death verdict** — both are `commands/steps/rules.md` rules; corroborate against a registry pid, a transcript mtime or pane text before either reaches a report or an action.
+- **A manager is closed only by Step 4m** — on READY-CLOSE or a park, after an unblock was tried; a WORKING manager is never touched. A result this step does not name is no action taken.
 - **Never recommend OPENING a manager** — the only subject this fleet opens is one carrying `flag: true` with no loop armed (`commands/steps/rules.md` § No manager-proposal row).
 - **Prove a card does not already exist before posting one** — `ls ~/.claude/state/attention/<session-id>*.open.json`, then **read each matched file's `item_id` and poll that** — `ls` prints paths, not ids.

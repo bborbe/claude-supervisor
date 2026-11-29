@@ -536,10 +536,14 @@ class TestCliRefusals(unittest.TestCase):
         self.tasks = os.path.join(self.vaults, "somevault", "25 Tasks")
         self.attention = os.path.join(self.tmp, "attention")
         self.projects = os.path.join(self.tmp, "projects")
+        self.manager_dir = os.path.join(self.tmp, "worker-manager")
+        self.marker_state = os.path.join(self.tmp, "sweep-gate")
         os.makedirs(self.sessions)
         os.makedirs(self.tasks)
         os.makedirs(self.attention)
         os.makedirs(self.projects)
+        os.makedirs(self.manager_dir)
+        os.makedirs(self.marker_state)
         os.makedirs(self.repo)
         self.vault_config = os.path.join(self.tmp, "vault-config.json")
         with open(self.vault_config, "w", encoding="utf-8") as handle:
@@ -604,6 +608,11 @@ class TestCliRefusals(unittest.TestCase):
         # The live-worker guard reads the heartbeat store too; point it at an empty temp
         # dir so the verdict never depends on the operator's real store.
         env["SUPERVISOR_HEARTBEAT_DIR"] = os.path.join(self.tmp, "heartbeat")
+        # The deliberate-end marker write reads the manager registration and writes into the
+        # liveness state dir. Point both at temp so a close test never stands a real subject
+        # down in the operator's real liveness state dir.
+        env["SUPERVISOR_WORKER_MANAGER_DIR"] = self.manager_dir
+        env["MANAGER_LIVENESS_STATE_DIR"] = self.marker_state
         env.pop("ATTENTION_STORE_TOKEN", None)
         if bin_dir:
             env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
@@ -638,6 +647,29 @@ class TestCliRefusals(unittest.TestCase):
         done = self._run("--dry-run")
         self.assertEqual(done.returncode, 0)
         self.assertIn("would close", done.stdout)
+
+    def test_a_manager_close_writes_the_deliberate_end_marker(self):
+        """SC1: a close writes the `.stopped` stand-down marker at `--stop`'s path and shape.
+
+        Without it a deliberately closed manager reads exactly like a crashed one — both an
+        `ABSENT` session with no marker — so the fleet reopens what the operator ended. The
+        registration is the manager's own subject record, the same source `owner.py` resolves
+        a session's loop from, so the marker is keyed exactly as the resolver reads it.
+        """
+        self._registry(pid=999999, entrypoint="sdk-cli")
+        self._task("t.md", **{"claude_session_id": SID, "status": "completed"})
+        with open(os.path.join(self.manager_dir, f"{SID}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"subject": "Some Goal", "branch": "goal", "vault": "/v"}, fh)
+        done = self._run()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(
+            os.path.exists(os.path.join(self.marker_state, "goal--some-goal.stopped")),
+            done.stdout + done.stderr,
+        )
+        self.assertTrue(
+            os.path.exists(os.path.join(self.marker_state, "goal--some-goal.reset")),
+            done.stdout + done.stderr,
+        )
 
     def test_a_live_worker_blocks_a_manager_close(self):
         """A manager with a live spawned worker refuses, naming the worker.

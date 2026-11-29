@@ -417,6 +417,24 @@ class CensusTest(unittest.TestCase):
         self.assertIn("cannot-tell=1", text)
         self.assertIn("G [UNREADABLE]", text)
 
+    def test_goal_rung_cannot_counts_in_progress_goal_pages_by_their_own_rung(self):
+        """SC4: the count is over each goal page's OWN rung — which `cannot-tell=` never reads.
+
+        Zero: one live, armed goal page. Three: three date-gated (SLEEPING) goal pages. A
+        hardcoded constant cannot satisfy both.
+        """
+        self.write("goal", "G0", sid="g0-sid")
+        self.alive("g0-sid", "gm")
+        self.states[("goal", "G0")] = "OK"
+        _, text = self.run_census("--no-card")
+        self.assertIn("goal-rung-cannot=0", text)
+
+        for i in (1, 2, 3):
+            self.write("goal", f"G{i}", sid=f"g{i}-sid")
+            self.states[("goal", f"G{i}")] = "SLEEPING"
+        _, text = self.run_census("--no-card")
+        self.assertIn("goal-rung-cannot=3", text)
+
     def test_a_live_session_no_page_records_is_unrecorded_not_unkept(self):
         """Outside the tree is reported and named, never counted as a keeper gap."""
         self.alive("stray-sid", "private-personal-xx")
