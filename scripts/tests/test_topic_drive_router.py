@@ -64,12 +64,18 @@ class TheActLegAsksTheChain(unittest.TestCase):
     are: a rule that is not in the file is not a rule the leg can follow.
     """
 
-    def test_the_leg_asks_the_keeper_resolver(self):
+    def test_the_leg_asks_the_takeover_gate(self):
+        """The keeper decision now has one executable home.
+
+        This pin used to assert the doc carried the resolver's four tier words. A behavioural
+        test (`test_takeover_leg.py`) now covers the decision, so the doc's job is narrower: it
+        calls the gate and carries its four answers, never re-deriving the chain itself.
+        """
         text = read(_AGENT)
-        self.assertIn("owner.py", text, "the leg never asks the one resolver")
-        self.assertIn("--keeper", text)
-        for tier in ("`goal`", "`topic`", "`fleet`", "`cannot-tell`"):
-            self.assertIn(tier, text, "the leg does not carry the %s answer" % tier)
+        self.assertIn("takeover-leg.py", text, "the leg never asks the gate")
+        self.assertIn("owner.py --keeper", text, "the gate's resolver is not named")
+        for answer in ("`act`", "`hold`", "`waiting`", "`report`"):
+            self.assertIn(answer, text, "the leg does not carry the %s answer" % answer)
 
     def test_a_live_goal_manager_is_never_driven_here(self):
         """Goal-manager-first: the topic tier does not act on a goal its goal manager owns."""
