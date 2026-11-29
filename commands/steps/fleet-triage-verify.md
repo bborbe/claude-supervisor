@@ -90,6 +90,8 @@ Fleet triage — <YYYY-MM-DD HH:MM>
   ────────────────────────────────────────────────────────
   sessions 28 · accounted for 28 · unclassified 0
   managers 7 · armed 5 · terminal 1 · auto-quiet 1
+  managers 7 · working 4 · wait-operator 1 · wait-external 1 · ready-close 1 · unresolved 0
+  driven 1 · parked 1 · short-wait 0 · harmed 0
   wakes measured 18 · unmeasured 0 · stale misses 0
 
   RESULT: ✅ ALL GOOD — every session is working, closed, or waiting with a named reason.
@@ -117,6 +119,17 @@ the broken read rather than being excused by it. ⚠️ Never count `unverified`
 `NO-LOOP == 0`, and `accounted for == sessions` (every live session landed in exactly one row —
 an unclassified session is a hole in the sweep, not a clean bill).
 
+**The two census lines are Step 4m's, and they can turn the verdict red by themselves.** The
+first is the wrapper's `manager_census` fold, `working + wait-operator + wait-external +
+ready-close + unresolved = managers`; the second annotates what the run did with it. They sit
+beside the `armed` line, which stays — `NO-LOOP` is read from that one. ⚠️ **`unresolved > 0`
+or `harmed > 0` (a manager that was WORKING before the run and is gone, or gained a wake, after
+it) makes the verdict not green**, each offender a failure-list row: `UNRESOLVED — <subject>
+(<sid-prefix>): <reason>` / `HARMED — <subject> (<sid-prefix>): <what changed>`. Both numbers
+are read from `managers-after-<session>.json` and § 3 of
+`commands/steps/fleet-triage-managers.md`, never recalled. A census that failed prints both
+lines as `managers unverified`, and that is not green either.
+
 **`NO-LOOP` counts only § 3.6's two real cases** — a manager with a live, non-terminal subject
 carrying runnable work and no loop, and a subject whose last actionable gate wake missed (a
 `MISS` line from `wake-misses.py`: `NO-MANAGER`, `NO-PANE`, `HEADLESS`, or a failed wake run),
@@ -125,7 +138,8 @@ each subject counted once. Print `wake-misses.py`'s `measured` / `unmeasured` co
 separately on the managers line and never make the verdict red. A run that reports a finished
 goal as "manager without a loop" has replaced one wrong number with another.
 
-When any of the four zero-counters is non-zero, **or `accounted for` ≠ `sessions`**, the same
+When any of the four zero-counters is non-zero, **or `accounted for` ≠ `sessions`, or the census
+lines are not clean**, the same
 block prints with the failure list instead of the green line:
 
 ```
