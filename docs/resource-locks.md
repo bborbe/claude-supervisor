@@ -74,8 +74,13 @@ scripts/resource-lock.py --vault <root> --topic "<topic>" --resource gpu --goal 
 
 ## Release and staleness
 
-A holder releases explicitly when its worker finishes or exits (`--release`). A holder whose
-session is no longer `LIVE` is **stale** and reclaimable: `--check`/`--acquire` read liveness
+A holder releases explicitly when its worker finishes or exits (`--release`). The recorded
+session is the **goal manager's**, not the worker's: the goal holds the lock, and the worker's
+own session is not known at acquire time (the act leg decides the start and hands it to the
+caller that spawns). A live goal manager therefore means a live lock; when the goal manager
+dies, its workers are orphaned and the lock is reclaimable.
+
+A holder whose session is no longer `LIVE` is **stale** and reclaimable: `--check`/`--acquire` read liveness
 through `scripts/owner.py`'s `session_verdict`, the same instrument the ownership resolver uses, so
 the lock and the manager tree cannot disagree about whether a session is alive. A liveness read
 that **fails** is `cannot-tell` — the lock is treated as held and never stolen on a read that did

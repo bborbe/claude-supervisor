@@ -274,6 +274,9 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
         return verdict, holder
     if verdict == WAIT:
         return "held", holder
+    locks, _ = read_locks(vault, topic)
+    if locks and resource in locks and not locks[resource].get("exclusive", True):
+        return "acquired", {}  # a non-exclusive resource documents an order, it takes no lock
     path = lock_path(vault, topic, resource)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     new = {"holder_goal": goal, "holder_session": session,
@@ -294,6 +297,9 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
                 return "held", holder
             if v == CANNOT_TELL:
                 return CANNOT_TELL, holder
+            current = read_holder(vault, topic, resource)
+            if current != holder:
+                continue  # changed under us — re-evaluate the claim next loop
             try:
                 os.unlink(path)
             except FileNotFoundError:
@@ -308,10 +314,14 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
 def release(vault: str, topic: str, resource: str, goal: str) -> tuple:
     """Release the lock if `goal` holds it. `("released"|"not-holder", holder)`."""
     holder = read_holder(vault, topic, resource)
-    if holder and holder.get("holder_goal") == goal:
-        clear_holder(vault, topic, resource)
-        return "released", holder
-    return "not-holder", holder
+    if not holder or holder.get("holder_goal") != goal:
+        return "not-holder", holder
+    # verify identity before unlink so a concurrent re-acquire is not removed
+    current = read_holder(vault, topic, resource)
+    if current != holder:
+        return "not-holder", current
+    clear_holder(vault, topic, resource)
+    return "released", holder
 
 
 def show(vault: str, topic: str) -> tuple:

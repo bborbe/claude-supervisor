@@ -207,6 +207,13 @@ class ResourceLockTest(unittest.TestCase):
         verdict, _ = self.rl.check(self.vault, TOPIC, "gpu", "Goal B")
         self.assertEqual("go", verdict)
 
+    def test_a_non_exclusive_resource_takes_no_lock(self):
+        verdict, holder = self.rl.acquire(self.vault, TOPIC, "render-farm", "Goal A", "sess-a",
+                                          liveness=lambda s: True)
+        self.assertEqual("acquired", verdict)
+        self.assertEqual({}, holder)
+        self.assertEqual({}, self.rl.read_holder(self.vault, TOPIC, "render-farm"))
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []
