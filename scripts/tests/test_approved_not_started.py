@@ -717,10 +717,86 @@ class CohortRead(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(result["unclaimed_moved"], 1)
 
+    def test_duplicates_and_malformed_members_are_reported(self):
+        path = os.path.join(tempfile.mkdtemp(), "cohort.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "rows": [
+                        {"task_identifier": "r1"},
+                        {"task_identifier": "r1"},
+                        {"no_identifier": True},
+                    ]
+                },
+                handle,
+            )
+        result, error = ans.cohort_read([], path, {})
+        self.assertIsNone(error)
+        self.assertEqual(result["cohort"], 1)
+        self.assertEqual(result["malformed"], 1)
+
+    def test_an_absent_row_is_joined_by_its_task_file(self):
+        """The documented cohort carries only `task_identifier`; the join is the file."""
+        root = tempfile.mkdtemp()
+        tasks = os.path.join(root, "25 Tasks")
+        os.makedirs(tasks)
+        task_file(
+            tasks,
+            "Started Row",
+            "approved_at: 2026-10-01T21:00:00+00:00\nstatus: in_progress\n"
+            "phase: execution\ntask_identifier: id-9",
+        )
+        path = os.path.join(root, "cohort.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"rows": [{"task_identifier": "id-9"}]}, handle)
+        result, error = ans.cohort_read(
+            [], path, {"Started Row": {"worker_session_id": "s9"}}, tasks
+        )
+        self.assertIsNone(error)
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["unclaimed_moved"], 0)
+
     def test_unreadable_cohort_is_an_error(self):
         result, error = ans.cohort_read([], "/nonexistent-cohort.json")
         self.assertIsNone(result)
         self.assertIn("cannot read cohort file", error)
+
+
+class CohortCli(unittest.TestCase):
+    """`--cohort` through `main` — the CLI path, not only the helper."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.dir = os.path.join(self.root, "25 Tasks")
+        for path in (
+            self.dir,
+            os.path.join(self.root, "24 Goals"),
+            os.path.join(self.root, "23 Topics"),
+        ):
+            os.makedirs(path, exist_ok=True)
+        task_file(
+            self.dir,
+            "Waiting",
+            "approved_at: 2026-10-01T21:00:00+00:00\nstatus: in_progress\n"
+            "phase: planning\nassignee: bborbe\ntask_identifier: id-1",
+        )
+        self.cohort = os.path.join(self.root, "cohort.json")
+        with open(self.cohort, "w", encoding="utf-8") as handle:
+            json.dump({"count": 1, "rows": [{"task_identifier": "id-1"}]}, handle)
+
+    def test_cohort_cli_emits_the_buckets(self):
+        stdout = io.StringIO()
+        with mock.patch.object(ans, "read_live", return_value=[]), \
+                mock.patch.object(ans, "TASK_CLAIMS", os.path.join(self.root, "none.json")), \
+                contextlib.redirect_stdout(stdout):
+            code = ans.main(
+                ["--tasks-dir", self.dir, "--cohort", self.cohort, "--now", NOW.isoformat()]
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["cohort"], 1)
+        self.assertEqual(payload["remaining"], 1)
+        self.assertEqual(payload["claimed_not_started"], 0)
 
 
 if __name__ == "__main__":
