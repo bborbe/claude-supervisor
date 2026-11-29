@@ -70,7 +70,27 @@ named approval reason (this task adds `awaiting-approval`), select on that token
 
    If the count is `0`, stop here. No card.
 
-5. **Post ONE card.**
+5. **Consume the previous answer before posting.** An answered batch must not be re-asked:
+   store the posted item id against the set key, and on a later round poll it. An `ANSWERED`
+   result means the operator has already decided this exact set — print it and stop the step.
+   ⚠️ **A `poll` here is a READ, never an approval** — it consumes the answer, it does not act
+   on it; opening the row stays `commands/open.md`'s job.
+
+   ```bash
+   STATE_DIR="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-batch"
+   mkdir -p "$STATE_DIR"
+   ITEM_FILE="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16).item"
+   if [ -f "$ITEM_FILE" ] && \
+      python3 "$P/attention-ask.py" poll "$(cat "$ITEM_FILE")" 2>/dev/null | grep -q '^ANSWERED'; then
+     printf 'flagged card: set already answered (%s)\n' "$(cat "$ITEM_FILE")"
+     exit 0
+   fi
+   ```
+
+   ⚠️ **The key is the SET, so an approval that opens a row shrinks the set and mints a new key**
+   — the next round cards whatever is left. A dismissed batch keeps its key and is not re-asked.
+
+6. **Post ONE card.**
 
    ```bash
    TASK_ARGS=()
@@ -78,13 +98,18 @@ named approval reason (this task adds `awaiting-approval`), select on that token
      TASK_ARGS+=(--task "$title")
    done < <(cut -d'|' -f3 /tmp/flagged-approval-rows.txt)
 
-   python3 "$P/attention-ask.py" post-batch \
+   OUT=$(python3 "$P/attention-ask.py" post-batch \
      --producer-kind manager \
      --dedup-key "$KEY" \
      "${TASK_ARGS[@]}" \
      --context 'Flagged rows waiting only on your approval. Approving opens each one; the fleet will not approve them for you.' \
-     --risk routine
+     --risk routine)
+   printf '%s\n' "$OUT"
+   printf '%s\n' "$OUT" | sed -n 's/^ITEM_ID: //p' > "$ITEM_FILE"
    ```
+
+   ⚠️ **Record the item id** — it is what the next round polls in step 5. Without it the batch has
+   no answer to consume and re-posts every round.
 
    ⚠️ **One `--task` per row — it is `action="append"`, not a list argument.** Passing the rows
    joined by newlines as a single `--task` builds one entry containing every name, which breaks
