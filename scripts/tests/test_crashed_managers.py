@@ -102,6 +102,15 @@ class EvaluateTest(unittest.TestCase):
         row = cm.evaluate(self.vault, "goal", "gone-goal")
         self.assertFalse(row["card"], row["reason"])
 
+    def test_a_stood_down_in_progress_goal_is_not_carded(self):
+        """A deliberate stand-down (STOPPED cadence) is never a crash — the goal reads
+        card false with a STOPPED reason, the exact pair the operator E2E checks."""
+        self.kept_goal("Stopped Goal")
+        self.stub("STOPPED", "LIVE")
+        row = cm.evaluate(self.vault, "goal", "stopped-goal")
+        self.assertFalse(row["card"], row["reason"])
+        self.assertIn("STOPPED", row["reason"])
+
     def test_fleet_keeps_reads_the_four_conditions(self):
         """The predicate survives for the census and the ownership resolver; `evaluate` no
         longer consults it, but its contract must not rot."""
