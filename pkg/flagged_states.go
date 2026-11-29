@@ -9,17 +9,10 @@ package pkg
 // They live here rather than in `flagged_tick.go` because `decision` is at its
 // cognitive-complexity budget: the checks are one helper call there, and this
 // file is the single home for what each state means.
-const (
-	// reasonAwaitingApproval marks a row at `phase: todo` — the operator's approval
-	// inbox. `reportable` tests `status` only, so such a row reads `decision: open`
-	// unless this holds it, while `commands/open.md` § P2 refuses it downstream: the
-	// approval is the only thing in its way, and the fleet posts one card for these
-	// rows.
-	reasonAwaitingApproval = "awaiting-approval"
-	// reasonDeferred marks a row whose `defer_date` is in the future. `reportable`
-	// admits it so the census can name it; this holds it rather than opening it.
-	reasonDeferred = "deferred"
-)
+// The held-state tokens are written inline rather than as package constants: the
+// rest of the reason set (`reasonBlocked`, `reasonStopped`, …) is a plain string
+// set compared against `OpenableEntry.Reason`, and a typed enum here would be the
+// only one in the package. Each token's meaning is on the branch that returns it.
 
 // standDownHolds reports whether the operator's stand-down outranks the reopen.
 //
@@ -41,10 +34,16 @@ func standDownHolds(row FlaggedRow) bool {
 // operator's decision to make even if it is also dated forward.
 func heldStateReason(row FlaggedRow) string {
 	if row.Phase == "todo" {
-		return reasonAwaitingApproval
+		// The operator's approval inbox. `reportable` tests `status` only, so such
+		// a row reads `decision: open` unless this holds it, while
+		// `commands/open.md` § P2 refuses it downstream: the approval is the only
+		// thing in its way, and the fleet posts one card for these rows.
+		return "awaiting-approval"
 	}
 	if row.Deferred {
-		return reasonDeferred
+		// A `defer_date` in the future. `reportable` admits it so the census can
+		// name it; this holds it rather than opening it.
+		return "deferred"
 	}
 	return ""
 }
