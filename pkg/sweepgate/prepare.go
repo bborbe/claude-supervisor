@@ -26,30 +26,48 @@ type Prepared struct {
 	ParkSeconds int
 }
 
-// Prepare runs the one pipeline both the tick and the invariant consume.
+// Prepare runs the one pipeline both the tick and the invariant consume: every
+// read is made here, for this one subject.
+func Prepare(ctx context.Context, cfg Config) (Prepared, error) {
+	return PrepareShared(ctx, cfg, nil)
+}
+
+// PrepareShared is Prepare over the subject-independent reads of one pass.
+//
+// A nil shared is Prepare exactly. A non-nil one answers the tracked set, the
+// blocker statuses, the registry, the feed, the hold store and the transcript
+// listing from a SharedReads, so a caller preparing many subjects at one instant
+// scans each vault's `25 Tasks/` once instead of twice per subject. The
+// enrichment below is the same code either way.
 //
 // The order is load-bearing: the digest is built from what the frame renders, so
 // a flag resolved after the digest would move the table without moving the change
 // signal. ApplyBlockedUpstream runs after ApplyStuck exactly as the reference does,
 // with IsWaiting doing the suppression.
-func Prepare(ctx context.Context, cfg Config) (Prepared, error) {
+func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepared, error) {
 	now := cfg.Now.Now().Time()
+	if shared != nil {
+		cfg.transcripts = shared.transcriptIndex(cfg.TranscriptDir)
+		if cfg.Source == nil {
+			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault}
+		}
+	}
 	snapshot, err := snapshotBounded(ctx, cfg)
 	if err != nil {
 		return Prepared{}, err
 	}
 	branch, members, tasks := snapshot.Branch, snapshot.Members, snapshot.Tasks
-	registry, err := ReadRegistry(ctx, cfg.RegistryDir)
+	registry, err := shared.readRegistry(ctx, cfg)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read registry")
 	}
-	feed, err := ReadFeed(ctx, cfg, now)
+	feed, err := shared.readFeed(ctx, cfg, now)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read feed")
 	}
 	// Read once and carry it: every label reader downstream needs the store and
 	// none of them may re-read the file.
-	holds, err := ReadHolds(ctx, cfg.HoldsPath)
+	holds, err := shared.readHolds(ctx, cfg)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read holds")
 	}
@@ -69,7 +87,7 @@ func Prepare(ctx context.Context, cfg Config) (Prepared, error) {
 	}
 	busy := ApplyStuck(tasks, registry, state.BusySince, now)
 
-	statuses, err := blockerStatusesBounded(ctx, cfg)
+	statuses, err := shared.blockerStatuses(ctx, cfg)
 	if err != nil {
 		return Prepared{}, err
 	}

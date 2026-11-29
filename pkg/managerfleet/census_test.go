@@ -1,0 +1,461 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerfleet_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-wrapper/pkg"
+	"github.com/bborbe/claude-wrapper/pkg/managerfleet"
+	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
+)
+
+// deadPID is a pid no process holds, the one pkg's own registry specs use.
+const deadPID = 999999
+
+// testVault is the name the fixture vault is configured under.
+const testVault = "test-vault"
+
+// fixedVaults is a VaultLister over a fixed list, or a fixed failure.
+type fixedVaults struct {
+	vaults []pkg.Vault
+	err    error
+}
+
+func (f fixedVaults) List(context.Context) ([]pkg.Vault, error) {
+	return f.vaults, f.err
+}
+
+// fleet is one temp machine: a session registry, the manager registrations, the
+// sweep gate's state directory and one vault. Every store is a real directory
+// read by the real readers.
+type fleet struct {
+	sessions      string
+	workerManager string
+	state         string
+	vault         string
+	base          sweepgate.Config
+}
+
+func newFleet() *fleet {
+	root := GinkgoT().TempDir()
+	f := &fleet{
+		sessions:      filepath.Join(root, "sessions"),
+		workerManager: filepath.Join(root, "worker-manager"),
+		state:         filepath.Join(root, "sweep-gate"),
+		vault:         filepath.Join(root, "vault"),
+	}
+	for _, dir := range []string{
+		f.sessions, f.workerManager, f.state,
+		filepath.Join(f.vault, "24 Goals"),
+		filepath.Join(f.vault, "23 Topics"),
+		filepath.Join(f.vault, "25 Tasks"),
+	} {
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+	}
+	// Every directory is pinned inside the temp root, and the store URL names a
+	// port nothing listens on, so no spec reads the operator's own state.
+	f.base = sweepgate.Config{
+		StateDir:         f.state,
+		SettledDir:       filepath.Join(root, "settled"),
+		FeedDir:          filepath.Join(root, "attention"),
+		HoldsPath:        filepath.Join(root, "session-holds.json"),
+		PredispatchDir:   filepath.Join(root, "predispatch"),
+		WorkerManagerDir: f.workerManager,
+		RegistryDir:      f.sessions,
+		HeartbeatDir:     filepath.Join(root, "live"),
+		ToolMarkerDir:    filepath.Join(root, "attention"),
+		TranscriptDir:    filepath.Join(root, "projects"),
+		StoreURL:         "http://127.0.0.1:1",
+	}
+	return f
+}
+
+func write(path, content string) {
+	Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+}
+
+// session writes one registry entry. The pid decides whether it is live.
+func (f *fleet) session(sessionID, name string, pid int) {
+	write(filepath.Join(f.sessions, sessionID+".json"),
+		fmt.Sprintf(`{"sessionId":%q,"pid":%d,"name":%q,"status":"idle","cwd":%q}`,
+			sessionID, pid, name, f.vault))
+}
+
+// manager writes a live session and its registration.
+func (f *fleet) manager(sessionID, branch, subject, vault string) {
+	f.session(sessionID, subject+" Manager", os.Getpid())
+	write(filepath.Join(f.workerManager, sessionID+".json"),
+		fmt.Sprintf(`{"subject":%q,"branch":%q,"vault":%q}`, subject, branch, vault))
+}
+
+func (f *fleet) goal(name, status string) {
+	write(filepath.Join(f.vault, "24 Goals", name+".md"),
+		"---\nstatus: "+status+"\n---\nTags:\n")
+}
+
+func (f *fleet) topic(name string, goals ...string) {
+	body := "---\npage_type: topic\nstatus: in_progress\n---\n## Goals\n\n"
+	for _, goal := range goals {
+		body += "- [[" + goal + "]]\n"
+	}
+	write(filepath.Join(f.vault, "23 Topics", name+".md"), body)
+}
+
+// task writes a task page under goal with the given extra frontmatter lines.
+func (f *fleet) task(name, goal, frontmatter string) {
+	write(filepath.Join(f.vault, "25 Tasks", name+".md"),
+		"---\n"+frontmatter+"goals:\n  - \"[["+goal+"]]\"\n---\n# Tasks\n")
+}
+
+func (f *fleet) registry() pkg.SessionRegistry {
+	return pkg.NewSessionRegistry(f.sessions)
+}
+
+func (f *fleet) census() *managerfleet.Census {
+	return f.censusOver(fixedVaults{vaults: []pkg.Vault{{Name: testVault, Path: f.vault}}})
+}
+
+// censusOver builds the census over a given vault list, on the pinned clock.
+func (f *fleet) censusOver(vaults pkg.VaultLister) *managerfleet.Census {
+	return managerfleet.NewCensus(
+		f.registry(),
+		vaults,
+		f.base,
+		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(censusNow)
+		}),
+	)
+}
+
+// rowFor returns the report's row for one session, failing when it has none.
+func rowFor(report managerfleet.Report, sessionID string) managerfleet.Row {
+	for _, row := range report.Managers {
+		if row.SessionID == sessionID {
+			return row
+		}
+	}
+	Fail("the census has no row for session " + sessionID)
+	return managerfleet.Row{}
+}
+
+var _ = Describe("Enumerate", func() {
+	ctx := context.Background()
+
+	It("keeps the live goal and topic managers, sorted by subject", func() {
+		f := newFleet()
+		f.manager("s-goal", "goal", "Zeta Goal", testVault)
+		f.manager("s-topic", "topic", "Alpha Topic", "/somewhere/Test-Vault")
+		// Not census rows: the fleet manager has no subject page, a task
+		// registration is a worker's, and a session with no registration is a tab.
+		f.manager("s-fleet", "fleet", "Fleet", testVault)
+		f.manager("s-task", "task", "Some Task", testVault)
+		f.session("s-worker", "a worker", os.Getpid())
+		// A registered manager whose process is gone is not live.
+		f.session("s-dead", "Dead Goal Manager", deadPID)
+		write(filepath.Join(f.workerManager, "s-dead.json"),
+			`{"subject":"Dead Goal","branch":"goal","vault":"test-vault"}`)
+
+		managers, err := managerfleet.Enumerate(ctx, f.registry(), f.workerManager)
+
+		Expect(err).To(BeNil())
+		Expect(managers).To(Equal([]managerfleet.Manager{
+			{
+				SessionID: "s-topic", Name: "Alpha Topic Manager",
+				Kind: managerfleet.KindTopic, Subject: "Alpha Topic", Vault: testVault,
+			},
+			{
+				SessionID: "s-goal", Name: "Zeta Goal Manager",
+				Kind: managerfleet.KindGoal, Subject: "Zeta Goal", Vault: testVault,
+			},
+		}))
+	})
+
+	It("lists a live session whose registration cannot be parsed, with the reason", func() {
+		// Its tier is unknown, so it cannot be filtered — and dropping it would make
+		// a manager invisible. It is listed and the census refuses to bucket it.
+		f := newFleet()
+		f.session("s-broken", "Broken Manager", os.Getpid())
+		write(filepath.Join(f.workerManager, "s-broken.json"), `{"subject":`)
+
+		managers, err := managerfleet.Enumerate(ctx, f.registry(), f.workerManager)
+
+		Expect(err).To(BeNil())
+		Expect(managers).To(HaveLen(1))
+		Expect(managers[0].SessionID).To(Equal("s-broken"))
+		Expect(managers[0].Unreadable).To(Equal("manager registration is unreadable"))
+		Expect(managers[0].Kind).To(BeEmpty())
+	})
+
+	It("counts a session listed under two registry entries once", func() {
+		f := newFleet()
+		f.manager("s-goal", "goal", "Zeta Goal", testVault)
+		write(filepath.Join(f.sessions, "second-entry.json"),
+			fmt.Sprintf(`{"sessionId":"s-goal","pid":%d,"name":"renamed"}`, os.Getpid()))
+
+		managers, err := managerfleet.Enumerate(ctx, f.registry(), f.workerManager)
+
+		Expect(err).To(BeNil())
+		Expect(managers).To(HaveLen(1))
+	})
+
+	It("errors when the session registry cannot be read", func() {
+		// "No managers" and "could not ask" must differ.
+		f := newFleet()
+		Expect(os.RemoveAll(f.sessions)).To(Succeed())
+
+		_, err := managerfleet.Enumerate(ctx, f.registry(), f.workerManager)
+
+		Expect(err).NotTo(BeNil())
+	})
+})
+
+var _ = Describe("Census", func() {
+	ctx := context.Background()
+
+	It("buckets every live manager from its subject page and tracked tasks", func() {
+		f := newFleet()
+
+		f.goal("Working Goal", "in_progress")
+		f.task("Ready Task", "Working Goal", "status: next\nphase: planning\n")
+		f.task("Done Task", "Working Goal", "status: completed\nphase: done\n")
+		f.manager("s-working", "goal", "Working Goal", testVault)
+
+		f.goal("Review Goal", "in_progress")
+		f.task("Review Task", "Review Goal", "status: in_progress\nphase: human_review\n")
+		f.manager("s-review", "goal", "Review Goal", testVault)
+
+		f.goal("Waiting Goal", "in_progress")
+		f.task("Deferred Task", "Waiting Goal",
+			"status: in_progress\nphase: execution\ndefer_date: \"2099-01-01\"\n")
+		f.task("Blocked Task", "Waiting Goal",
+			"status: next\nphase: planning\nblocked_by: ['[[Deferred Task]]']\n")
+		f.manager("s-waiting", "goal", "Waiting Goal", testVault)
+
+		f.goal("Closed Goal", "completed")
+		f.task("Leftover Task", "Closed Goal", "status: next\nphase: planning\n")
+		f.manager("s-closed", "goal", "Closed Goal", testVault)
+
+		f.goal("Stopped Goal", "in_progress")
+		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
+		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
+		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
+
+		f.topic("Fleet Topic", "Working Goal", "Review Goal")
+		f.manager("s-topic", "topic", "Fleet Topic", testVault)
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		Expect(report.GeneratedAt).To(Equal(censusNow.Format(time.RFC3339)))
+
+		working := rowFor(report, "s-working")
+		Expect(working.Bucket).To(Equal(managerfleet.BucketWorking))
+		Expect(working.Reason).To(Equal("1 runnable task"))
+		Expect(working.Kind).To(Equal("goal"))
+		Expect(working.Name).To(Equal("Working Goal Manager"))
+		Expect(working.Vault).To(Equal(testVault))
+		Expect(working.Counts).To(Equal(managerfleet.Counts{Runnable: 1, Terminal: 1}))
+
+		review := rowFor(report, "s-review")
+		Expect(review.Bucket).To(Equal(managerfleet.BucketWaitOperator))
+		Expect(review.Reason).To(Equal("waits on your review: Review Task"))
+
+		waiting := rowFor(report, "s-waiting")
+		Expect(waiting.Bucket).To(Equal(managerfleet.BucketWaitExternal))
+		Expect(waiting.Reason).To(Equal("all 2 open tasks are deferred, blocked or held"))
+		Expect(waiting.Counts.External).To(Equal(2))
+
+		closed := rowFor(report, "s-closed")
+		Expect(closed.Bucket).To(Equal(managerfleet.BucketReadyClose))
+		Expect(closed.Reason).To(Equal("goal page is completed"))
+
+		stopped := rowFor(report, "s-stopped")
+		Expect(stopped.Bucket).To(Equal(managerfleet.BucketWaitOperator))
+		Expect(stopped.Reason).To(Equal("stood down with 1 runnable task — only you release it"))
+
+		// A topic tracks the tasks of the goals it declares.
+		topic := rowFor(report, "s-topic")
+		Expect(topic.Kind).To(Equal("topic"))
+		Expect(topic.Bucket).To(Equal(managerfleet.BucketWorking))
+		Expect(topic.Counts).To(Equal(managerfleet.Counts{Runnable: 1, Operator: 1, Terminal: 1}))
+
+		subjects := make([]string, 0, len(report.Managers))
+		for _, row := range report.Managers {
+			subjects = append(subjects, row.Subject)
+		}
+		Expect(subjects).To(Equal([]string{
+			"Closed Goal", "Fleet Topic", "Review Goal", "Stopped Goal", "Waiting Goal", "Working Goal",
+		}))
+		Expect(report.Counts).To(Equal(managerfleet.BucketCounts{
+			Working: 2, WaitOperator: 2, WaitExternal: 1, ReadyClose: 1,
+		}))
+	})
+
+	It("counts a task whose blocker is completed as runnable", func() {
+		f := newFleet()
+		f.goal("Unblocked Goal", "in_progress")
+		f.task("Blocker", "Unblocked Goal", "status: completed\nphase: done\n")
+		f.task("Follow-Up", "Unblocked Goal",
+			"status: next\nphase: planning\nblocked_by: ['[[Blocker]]']\n")
+		f.manager("s-unblocked", "goal", "Unblocked Goal", testVault)
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-unblocked")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketWorking))
+		Expect(row.Counts).To(Equal(managerfleet.Counts{Runnable: 1, Terminal: 1}))
+	})
+
+	It("reads a live worker under a subject with nothing runnable as WORKING", func() {
+		f := newFleet()
+		f.goal("Busy Goal", "in_progress")
+		f.task("Held Task", "Busy Goal",
+			"status: hold\nphase: execution\nclaude_session_id: s-worker\n")
+		f.session("s-worker", "a worker", os.Getpid())
+		f.manager("s-busy", "goal", "Busy Goal", testVault)
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-busy")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketWorking))
+		Expect(row.Reason).To(Equal("1 live worker"))
+		Expect(row.Counts).To(Equal(managerfleet.Counts{External: 1, LiveWorkers: 1}))
+	})
+
+	// A parked worker is reported and decides nothing: the same subject with a live
+	// worker is WORKING (above), with a parked one it stays where its tasks put it.
+	It("reports a parked worker without letting it change the bucket", func() {
+		f := newFleet()
+		f.goal("Parked Goal", "in_progress")
+		f.task("Held Task", "Parked Goal",
+			"status: hold\nphase: execution\nclaude_session_id: s-worker\n")
+		// Alive and waiting on input: the registry's own spelling of a parked session.
+		write(filepath.Join(f.sessions, "s-worker.json"),
+			fmt.Sprintf(`{"sessionId":"s-worker","pid":%d,"name":"a worker","status":"waiting"}`,
+				os.Getpid()))
+		f.manager("s-parked", "goal", "Parked Goal", testVault)
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-parked")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketWaitExternal))
+		Expect(row.Reason).To(Equal("the only open task is deferred, blocked or held"))
+		Expect(row.Counts).To(Equal(managerfleet.Counts{External: 1, ParkedWorkers: 1}))
+	})
+
+	DescribeTable("answers UNRESOLVED with the reason, never a guessed bucket",
+		func(arrange func(f *fleet), reason string) {
+			f := newFleet()
+			f.goal("Real Goal", "completed")
+			arrange(f)
+
+			report, err := f.census().Run(ctx)
+
+			Expect(err).To(BeNil())
+			row := rowFor(report, "s-odd")
+			Expect(row.Bucket).To(Equal(managerfleet.BucketUnresolved))
+			Expect(row.Reason).To(ContainSubstring(reason))
+			Expect(report.Counts).To(Equal(managerfleet.BucketCounts{Unresolved: 1}))
+		},
+		Entry("a subject with no page",
+			func(f *fleet) { f.manager("s-odd", "goal", "Ghost Goal", testVault) },
+			`subject does not resolve in vault test-vault: no subject page for "Ghost Goal"`),
+		Entry("a subject registered under the other tier",
+			func(f *fleet) { f.manager("s-odd", "topic", "Real Goal", testVault) },
+			"registered as a topic but the page is a goal"),
+		Entry("a vault that is not configured",
+			func(f *fleet) { f.manager("s-odd", "goal", "Real Goal", "elsewhere") },
+			`vault "elsewhere" is not a configured vault`),
+		// The page says completed, but the tasks cannot be read: the census does not
+		// answer READY-CLOSE from half of its inputs.
+		Entry("a vault whose tasks directory cannot be listed",
+			func(f *fleet) {
+				f.manager("s-odd", "goal", "Real Goal", testVault)
+				Expect(os.RemoveAll(filepath.Join(f.vault, "25 Tasks"))).To(Succeed())
+			},
+			"tasks of vault test-vault could not be read"),
+		Entry("a registration that names no subject",
+			func(f *fleet) { f.manager("s-odd", "goal", "", testVault) },
+			"manager registration names no subject"),
+		Entry("a registration that cannot be parsed",
+			func(f *fleet) {
+				f.session("s-odd", "Broken Manager", os.Getpid())
+				write(filepath.Join(f.workerManager, "s-odd.json"), `{"subject":`)
+			},
+			"manager registration is unreadable"),
+	)
+
+	It("answers UNRESOLVED for every manager when the vaults cannot be listed", func() {
+		f := newFleet()
+		f.goal("Real Goal", "in_progress")
+		f.manager("s-goal", "goal", "Real Goal", testVault)
+		census := f.censusOver(fixedVaults{err: errors.Errorf(ctx, "vault-cli is not installed")})
+
+		report, err := census.Run(ctx)
+
+		Expect(err).To(BeNil())
+		Expect(rowFor(report, "s-goal").Bucket).To(Equal(managerfleet.BucketUnresolved))
+		Expect(rowFor(report, "s-goal").Reason).To(Equal("configured vaults could not be listed"))
+	})
+
+	It("errors, rather than answering an empty fleet, when the registry cannot be read", func() {
+		f := newFleet()
+		Expect(os.RemoveAll(f.sessions)).To(Succeed())
+
+		_, err := f.census().Run(ctx)
+
+		Expect(err).NotTo(BeNil())
+	})
+
+	It("serves the report as the documented JSON shape", func() {
+		f := newFleet()
+		f.goal("Working Goal", "in_progress")
+		f.task("Ready Task", "Working Goal", "status: next\nphase: planning\n")
+		f.manager("s-working", "goal", "Working Goal", testVault)
+
+		body, err := f.census().Serve(ctx)
+
+		Expect(err).To(BeNil())
+		Expect(body).To(MatchJSON(`{
+			"generated_at": "` + censusNow.Format(time.RFC3339) + `",
+			"managers": [{
+				"session_id": "s-working",
+				"name": "Working Goal Manager",
+				"kind": "goal",
+				"subject": "Working Goal",
+				"vault": "test-vault",
+				"bucket": "WORKING",
+				"reason": "1 runnable task",
+				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0}
+			}],
+			"counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
+		}`))
+	})
+
+	It("serves an empty fleet as an empty list, not null", func() {
+		f := newFleet()
+
+		body, err := f.census().Serve(ctx)
+
+		Expect(err).To(BeNil())
+		var decoded map[string]json.RawMessage
+		Expect(json.Unmarshal(body, &decoded)).To(Succeed())
+		Expect(string(decoded["managers"])).To(Equal("[]"))
+	})
+})

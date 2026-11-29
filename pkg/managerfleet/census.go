@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerfleet
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-wrapper/pkg"
+	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
+)
+
+// Row is one manager's census row.
+type Row struct {
+	SessionID string `json:"session_id"`
+	// Name is the name the session registered under — its tab title.
+	Name string `json:"name"`
+	// Kind is `goal` or `topic`; empty only when the registration is unreadable.
+	Kind    string `json:"kind"`
+	Subject string `json:"subject"`
+	// Vault is the registration's vault, folded to the live vault's name.
+	Vault  string `json:"vault"`
+	Bucket Bucket `json:"bucket"`
+	// Reason is one short sentence saying why the row is in its bucket.
+	Reason string `json:"reason"`
+	Counts Counts `json:"counts"`
+}
+
+// BucketCounts is how many managers each bucket holds.
+type BucketCounts struct {
+	Working      int `json:"working"`
+	WaitOperator int `json:"wait_operator"`
+	WaitExternal int `json:"wait_external"`
+	ReadyClose   int `json:"ready_close"`
+	Unresolved   int `json:"unresolved"`
+}
+
+// Report is one census: every live manager, exactly one bucket each.
+type Report struct {
+	// GeneratedAt is the instant the census read the clock, RFC3339.
+	GeneratedAt string `json:"generated_at"`
+	// Managers is sorted by subject, then session id. Never null.
+	Managers []Row        `json:"managers"`
+	Counts   BucketCounts `json:"counts"`
+}
+
+// Census builds the per-manager lifecycle census. It is read-only: it writes no
+// state, wakes no session and closes nothing.
+type Census struct {
+	registry pkg.SessionRegistry
+	vaults   pkg.VaultLister
+	base     sweepgate.Config
+	now      libtime.CurrentDateTimeGetter
+}
+
+// NewCensus creates a Census.
+//
+// registry lists the live sessions and vaults resolves a registration's vault
+// name to its directory. base supplies the state directories the sweep gate
+// reads; an empty one takes the gate's own defaults. Its Vault, Subject and clock
+// are ignored: the vault and subject come from each registration, and the clock
+// is now, read once per census so every row is classified at one instant.
+func NewCensus(
+	registry pkg.SessionRegistry,
+	vaults pkg.VaultLister,
+	base sweepgate.Config,
+	now libtime.CurrentDateTimeGetter,
+) *Census {
+	return &Census{registry: registry, vaults: vaults, base: base, now: now}
+}
+
+// Serve returns the census as the JSON document both faces answer with, so
+// `GET /api/1.0/managers` and the `manager_census` tool cannot drift.
+func (c *Census) Serve(ctx context.Context) ([]byte, error) {
+	report, err := c.Run(ctx)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "run manager census")
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "marshal manager census")
+	}
+	return body, nil
+}
+
+// Run enumerates the live managers and buckets each one.
+//
+// A manager that cannot be read is an UNRESOLVED row, not an error: one bad
+// registration must not hide the rest of the fleet. The error return is for the
+// sources the whole census stands on — the session registry and the state
+// directories — where an empty answer would read as "no managers".
+//
+// One census lists and reads each vault's `25 Tasks/` once, however many
+// managers that vault holds.
+func (c *Census) Run(ctx context.Context) (Report, error) {
+	stamp := c.now.Now()
+	base := c.base
+	base.Now = libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return stamp })
+	cfg, err := base.WithDefaults(ctx)
+	if err != nil {
+		return Report{}, errors.Wrapf(ctx, err, "resolve the census state directories")
+	}
+	managers, err := Enumerate(ctx, c.registry, cfg.WorkerManagerDir)
+	if err != nil {
+		return Report{}, errors.Wrapf(ctx, err, "enumerate live managers")
+	}
+	reader := &subjectReader{
+		cfg:    cfg,
+		now:    stamp.Time(),
+		shared: sweepgate.NewSharedReads(),
+		states: pkg.NewSubjectStateReader(cfg.WorkerManagerDir, cfg.StateDir, cfg.Now),
+	}
+	reader.vaultPaths, reader.vaultsErr = c.vaultPaths(ctx)
+
+	report := Report{
+		GeneratedAt: stamp.Time().Format(time.RFC3339),
+		Managers:    make([]Row, 0, len(managers)),
+	}
+	for _, manager := range managers {
+		if err := ctx.Err(); err != nil {
+			// A partial census would read as complete; refuse it whole.
+			return Report{}, errors.Wrapf(ctx, err, "manager census abandoned")
+		}
+		verdict := BucketFor(reader.input(ctx, manager))
+		report.Managers = append(report.Managers, Row{
+			SessionID: manager.SessionID,
+			Name:      manager.Name,
+			Kind:      manager.Kind,
+			Subject:   manager.Subject,
+			Vault:     manager.Vault,
+			Bucket:    verdict.Bucket,
+			Reason:    verdict.Reason,
+			Counts:    verdict.Counts,
+		})
+		report.Counts.add(verdict.Bucket)
+	}
+	return report, nil
+}
+
+// add counts one row into its bucket.
+func (b *BucketCounts) add(bucket Bucket) {
+	switch bucket {
+	case BucketWorking:
+		b.Working++
+	case BucketWaitOperator:
+		b.WaitOperator++
+	case BucketWaitExternal:
+		b.WaitExternal++
+	case BucketReadyClose:
+		b.ReadyClose++
+	case BucketUnresolved:
+		b.Unresolved++
+	}
+}
+
+// vaultPaths maps every configured vault's lowercased name to its directory —
+// the spelling sweepgate.VaultName folds a registration's vault to.
+func (c *Census) vaultPaths(ctx context.Context) (map[string]string, error) {
+	if c.vaults == nil {
+		return nil, errors.Errorf(ctx, "no vault lister is wired")
+	}
+	vaults, err := c.vaults.List(ctx)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list configured vaults")
+	}
+	paths := make(map[string]string, len(vaults))
+	for _, vault := range vaults {
+		if vault.Name == "" || vault.Path == "" {
+			continue
+		}
+		paths[strings.ToLower(vault.Name)] = vault.Path
+	}
+	return paths, nil
+}
+
+// subjectReader gathers the facts BucketFor reduces, for the managers of one
+// census. It holds the pass's shared reads, so it lives exactly as long as one
+// Run.
+type subjectReader struct {
+	cfg        sweepgate.Config
+	now        time.Time
+	shared     *sweepgate.SharedReads
+	states     pkg.SubjectStateReader
+	vaultPaths map[string]string
+	vaultsErr  error
+}
+
+// input reads one manager's subject into the reduction's input.
+//
+// Every read that fails ends here with Unreadable set and nothing else decided:
+// the subject page's status is not consulted over unreadable tasks, and a missing
+// marker is never inferred from a failed stat.
+func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
+	in := Input{Kind: manager.Kind}
+	unreadable := func(reason string) Input {
+		in.Unreadable = reason
+		return in
+	}
+	if manager.Unreadable != "" {
+		return unreadable(manager.Unreadable)
+	}
+	if manager.Subject == "" {
+		return unreadable("manager registration names no subject")
+	}
+	vault, reason := r.vaultPath(manager.Vault)
+	if reason != "" {
+		return unreadable(reason)
+	}
+	if err := r.shared.CheckTasks(ctx, vault); err != nil {
+		return unreadable("tasks of vault " + manager.Vault + " could not be read")
+	}
+	branch, _, err := sweepgate.ResolveSubject(ctx, vault, manager.Subject)
+	if err != nil {
+		return unreadable("subject does not resolve in vault " + manager.Vault + ": " + err.Error())
+	}
+	if branch != manager.Kind {
+		return unreadable("registered as a " + manager.Kind + " but the page is a " + branch)
+	}
+	status, err := subjectStatus(ctx, vault, manager.Kind, manager.Subject)
+	if err != nil {
+		return unreadable(manager.Kind + " page could not be read")
+	}
+	state, _, err := r.states.State(ctx, manager.SessionID)
+	if err != nil {
+		return unreadable("stand-down marker could not be read")
+	}
+	cfg := r.cfg
+	cfg.Vault, cfg.Subject = vault, manager.Subject
+	prepared, err := sweepgate.PrepareShared(ctx, cfg, r.shared)
+	if err != nil {
+		return unreadable("tracked tasks could not be read: " + err.Error())
+	}
+	in.SubjectStatus = status
+	in.Stopped = state == pkg.SubjectStateStopped
+	in.Tasks = make([]TaskFacts, 0, len(prepared.Tasks))
+	for _, task := range prepared.Tasks {
+		in.Tasks = append(in.Tasks, FactsOf(r.now, prepared.Holds, task))
+	}
+	return in
+}
+
+// vaultPath resolves a folded vault name to its directory, or says why it cannot.
+func (r *subjectReader) vaultPath(name string) (path string, reason string) {
+	if r.vaultsErr != nil {
+		return "", "configured vaults could not be listed"
+	}
+	path, ok := r.vaultPaths[name]
+	if !ok {
+		return "", fmt.Sprintf("vault %q is not a configured vault", name)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", "vault " + name + " has no readable directory"
+	}
+	return path, ""
+}
+
+// subjectStatus reads the subject page's own `status`. A page with no
+// frontmatter or no status reads as the empty status, which no rule matches.
+//
+// The subject has already passed sweepgate.ResolveSubject, which refuses a name
+// that would traverse a path.
+func subjectStatus(ctx context.Context, vault, kind, subject string) (string, error) {
+	folder := "24 Goals"
+	if kind == KindTopic {
+		folder = "23 Topics"
+	}
+	path := filepath.Join(vault, folder, subject+".md")
+	raw, err := os.ReadFile(path) //nolint:gosec // a configured vault plus a subject ResolveSubject validated
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "read subject page %s", path)
+	}
+	frontmatter, ok := sweepgate.SplitFrontmatter(string(raw))
+	if !ok {
+		return "", nil
+	}
+	return strings.Trim(sweepgate.FMScalar(frontmatter, "status"), `'"`), nil
+}

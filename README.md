@@ -66,8 +66,9 @@ codex mcp list          # confirm: transport streamable_http, status enabled
 
 Codex namespaces the tools it exposes as `mcp__<server_name>__<tool_name>`, so
 the nine `/mcp` tools below appear as `mcp__claude_wrapper__spawn_session` and so
-on. The server name is chosen at `mcp add` time, not here. `open_rows` is the
-one row served on `/supervisor/mcp`, the fleet face, rather than on `/mcp`.
+on. The server name is chosen at `mcp add` time, not here. `open_rows` and
+`manager_census` are the two rows served on `/supervisor/mcp`, the fleet face,
+rather than on `/mcp`.
 
 ### Tools
 
@@ -83,6 +84,7 @@ one row served on `/supervisor/mcp`, the fleet face, rather than on `/mcp`.
 | `set_model` | change a running session's model; returns the model that served the next turn |
 | `set_permission_mode` | change a running session's permission mode; returns the mode the child reports |
 | `open_rows` | open task, goal or topic rows by role — served on `/supervisor/mcp`, the fleet face; same rows and verdicts as `POST /api/1.0/open` |
+| `manager_census` | every live goal and topic manager with one lifecycle bucket each; read-only, no arguments — served on `/supervisor/mcp`, the fleet face; same JSON as `GET /api/1.0/managers` |
 
 `send_message` is the one tool that cannot delegate to REST: `POST
 …/message` answers `202 {"status":"sent"}` and carries no answer, so the tool
@@ -196,6 +198,18 @@ empty or unsafe `name`, an empty or unconfigured `vault`, a non-JSON body or a
 body over 1 MiB is refused `400` before anything opens. See
 [docs/open-endpoint.md](docs/open-endpoint.md) for the verdict fields, the
 decision order and the open recipes.
+
+### GET /api/1.0/managers
+
+Lists every live goal and topic manager with exactly one lifecycle bucket each:
+`WORKING`, `WAIT-OPERATOR`, `WAIT-EXTERNAL`, `READY-CLOSE` or `UNRESOLVED`.
+Returns `200` with `{"generated_at": "...", "managers": [...], "counts": {...}}`;
+each row carries `session_id`, `name`, `kind`, `subject`, `vault`, `bucket`,
+`reason` and per-class task `counts`. It takes no parameters and is read-only: it
+wakes, closes and writes nothing. A method other than `GET` is `405`; a session
+registry that cannot be read is `500`, never an empty list. See
+[docs/manager-census.md](docs/manager-census.md) for the bucket rules, the
+task-class table and what the census does not do.
 
 ### POST /api/1.0/sessions/{id}/answer
 

@@ -140,13 +140,52 @@ func registeredSubject(
 	cfg Config,
 	sessionID, sessionCwd, branch, slug string,
 ) (subject string, reason string) {
-	registration := filepath.Join(cfg.WorkerManagerDir, sessionID+".json")
-	raw, err := os.ReadFile(registration) //nolint:gosec // the manager state dir plus a registry session id
-	if os.IsNotExist(err) {
-		return unregisteredSubject(ctx, cfg, sessionCwd, branch, slug)
-	}
+	record, found, err := ReadRegistration(ctx, cfg.WorkerManagerDir, sessionID)
 	if err != nil {
 		return "", "arming session's registration is unreadable"
+	}
+	if !found {
+		return unregisteredSubject(ctx, cfg, sessionCwd, branch, slug)
+	}
+	subject = record.Subject
+	recordSlug, err := Slug(ctx, subject)
+	if err != nil || recordSlug != slug || record.Branch != branch {
+		return "", "arming session now registers another subject"
+	}
+	if vaultName(record.Vault) != vaultName(cfg.Vault) {
+		return "", "armed in vault " + vaultName(record.Vault)
+	}
+	return subject, ""
+}
+
+// Registration is one manager registration, `<WorkerManagerDir>/<session>.json`:
+// the subject a session resolved, the tier it resolved it as, and the vault.
+type Registration struct {
+	// Subject is the page name, trimmed.
+	Subject string
+	// Branch is the tier — goal, topic, fleet or task — lowercased and trimmed.
+	Branch string
+	// Vault is the vault exactly as the record spells it; fold it with VaultName.
+	Vault string
+}
+
+// ReadRegistration reads the registration one session wrote.
+//
+// A session with no record returns found=false and a nil error: a hand-opened
+// tab or a worker has none, and that is not a failure. A record that exists but
+// cannot be read or parsed is an error, never an empty registration — the caller
+// must be able to tell "manages nothing" from "could not ask".
+func ReadRegistration(
+	ctx context.Context,
+	workerManagerDir, sessionID string,
+) (registration Registration, found bool, err error) {
+	path := filepath.Join(workerManagerDir, sessionID+".json")
+	raw, err := os.ReadFile(path) //nolint:gosec // the manager state dir plus a registry session id
+	if os.IsNotExist(err) {
+		return Registration{}, false, nil
+	}
+	if err != nil {
+		return Registration{}, false, errors.Wrapf(ctx, err, "read registration %s", path)
 	}
 	var record struct {
 		Subject string `json:"subject"`
@@ -154,18 +193,13 @@ func registeredSubject(
 		Vault   string `json:"vault"`
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return "", "arming session's registration is unreadable"
+		return Registration{}, false, errors.Wrapf(ctx, err, "parse registration %s", path)
 	}
-	subject = strings.TrimSpace(record.Subject)
-	recordSlug, err := Slug(ctx, subject)
-	if err != nil || recordSlug != slug ||
-		strings.ToLower(strings.TrimSpace(record.Branch)) != branch {
-		return "", "arming session now registers another subject"
-	}
-	if vaultName(record.Vault) != vaultName(cfg.Vault) {
-		return "", "armed in vault " + vaultName(record.Vault)
-	}
-	return subject, ""
+	return Registration{
+		Subject: strings.TrimSpace(record.Subject),
+		Branch:  strings.ToLower(strings.TrimSpace(record.Branch)),
+		Vault:   record.Vault,
+	}, true, nil
 }
 
 // unregisteredSubject names an armed subject whose session wrote no registration.
@@ -275,8 +309,13 @@ func stoodDown(ctx context.Context, stateDir, branch, slug string) (bool, error)
 	return false, nil
 }
 
-// vaultName folds a vault as a registration or a flag spells it — a bare name, a
+// VaultName folds a vault as a registration or a flag spells it — a bare name, a
 // path, any case, or a retired name — to the live vault's directory name.
+func VaultName(raw string) string {
+	return vaultName(raw)
+}
+
+// vaultName is VaultName; the unexported spelling is what this package calls.
 func vaultName(raw string) string {
 	name := strings.ToLower(filepath.Base(strings.TrimRight(strings.TrimSpace(raw), "/")))
 	if name == "." || name == "/" {
