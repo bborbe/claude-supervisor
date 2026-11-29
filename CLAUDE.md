@@ -151,7 +151,7 @@ commands/{jump,who-needs-me}.md                  find and reach a session
 commands/attention-next.md + scripts/attention-answer.py  answer an attention item, route it to the asker
 commands/{fleet-loop,fleet-status}.md            fleet surface — many sessions; the loop's arm and its read-only snapshot
 commands/fleet-drive.md                          fleet surface — the loop's round, dispatched on every wakeup and runnable by hand
-commands/fleet-triage.md + commands/steps/fleet-triage-*.md  one pass over every live session — classify, close, drive, card; the deliverable is all five green conditions: zero stuck, zero uncarded, zero finished-but-open, zero no-loop, and every live session accounted for
+commands/fleet-triage.md + commands/steps/fleet-triage-*.md  one pass over every live session — classify, close, drive, card, fold managers (Step 4m); the deliverable is the green set `fleet-triage-verify.md` § Green requires states
 commands/{topic-loop,topic-status}.md    one TOPIC — the loop's arm and its read-only goal snapshot
 commands/topic-drive.md                  one TOPIC — the loop's round: drive the topic's declared goals directly, start only workers the operator flagged
 commands/topic-spawn.md                  one TOPIC — keep the topic's declared goals driven; holds no spawn tool
