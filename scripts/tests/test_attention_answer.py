@@ -651,15 +651,18 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
             "payload": "Bash: git status"}
     POSTED = {"answered_at": "t", "answered_by": "arm"}
 
-    def _run(self, reports, wait=35.0, poll=1.0, retry_bound=0.0, retry_poll=5.0):
+    def _run(self, reports, wait=35.0, poll=1.0, retry_bound=0.0, retry_poll=5.0,
+             posted=None):
         """Answer `allow` while the store's delivery report walks `reports`.
 
         Each entry is a report dict, or an exception the read raises. The last
         entry repeats, and a fake clock advances one `poll` per read, so the
         bounded wait is exercised without sleeping. `retry_bound` drives the
         failed/held re-poll; the default of 0 keeps every pre-retry test on the
-        immediate bound-exceeded path.
+        immediate bound-exceeded path. `posted` overrides the POST response so a
+        test can pin a parseable `answered_at` for the pre-answer guard.
         """
+        posted = self.POSTED if posted is None else posted
         seq = list(reports)
         reads = []
         timeouts = []
@@ -678,7 +681,7 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(aa, "fetch_item", return_value=self.ITEM), \
-             mock.patch.object(aa, "post_answer", return_value=self.POSTED), \
+             mock.patch.object(aa, "post_answer", return_value=posted), \
              mock.patch.object(aa, "fetch_delivery", side_effect=fetch), \
              mock.patch.object(aa, "_sleep", sleep), \
              mock.patch.object(aa, "_clock", lambda: clock[0]), \
@@ -773,6 +776,53 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
         self.assertIn("ANSWERED: i1", out)
         self.assertIn("DELIVERY: delivered by supervisor:attention-poll", out)
         self.assertEqual(len(reads), 2)
+
+    def test_a_pre_answer_held_is_ignored_and_the_later_delivery_wins(self):
+        # The measured 2026-11-29 shape: the settle arm wrote `held` by
+        # `tier-manager` while the gate was OPEN, the manager answered at
+        # 01:12:52, and the carrier delivered at 01:12:54. Reading the first
+        # terminal report returned the pre-answer `held` as the outcome
+        # (`NOT_DELIVERED: held by tier-manager`, rc 3) two seconds before the
+        # answer actually landed. The guard must skip it and observe `delivered`.
+        posted = {"answered_at": "2026-11-29T01:12:52+00:00", "answered_by": "arm"}
+        rc, out, reads = self._run([
+            {"status": "held", "carrier": "tier-manager",
+             "attempted_at": "2026-11-29T01:12:50+00:00"},
+            {"status": "delivered", "carrier": "supervisor:attention-poll",
+             "attempted_at": "2026-11-29T01:12:54+00:00"},
+        ], posted=posted)
+        self.assertEqual(rc, 0)
+        self.assertIn("ANSWERED: i1", out)
+        self.assertIn("DELIVERY: delivered by supervisor:attention-poll", out)
+        self.assertNotIn("NOT_DELIVERED", out)
+        self.assertNotIn("BOUND_EXCEEDED", out)
+        self.assertGreaterEqual(len(reads), 2)
+
+    def test_only_a_pre_answer_held_within_the_bound_is_unconfirmed(self):
+        # No post-answer report ever arrives: the honest verdict is UNCONFIRMED,
+        # never a false NOT_DELIVERED / BOUND_EXCEEDED naming the settle arm's
+        # pre-answer hold.
+        posted = {"answered_at": "2026-11-29T01:12:52+00:00", "answered_by": "arm"}
+        rc, out, _ = self._run([
+            {"status": "held", "carrier": "tier-manager",
+             "attempted_at": "2026-11-29T01:12:50+00:00"},
+        ], wait=3.0, poll=1.0, posted=posted)
+        self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
+        self.assertNotIn("ANSWERED:", out)
+        self.assertNotIn("NOT_DELIVERED", out)
+        self.assertNotIn("BOUND_EXCEEDED", out)
+        self.assertIn("UNCONFIRMED: only a pre-answer report so far", out)
+
+    def test_a_post_answer_held_still_reports_not_delivered(self):
+        # A hold written AFTER the answer is a real carrier outcome and must
+        # still be reported — the guard skips only pre-answer reports.
+        posted = {"answered_at": "2026-11-29T01:12:52+00:00", "answered_by": "arm"}
+        rc, out, _ = self._run([
+            {"status": "held", "carrier": "tier-manager",
+             "attempted_at": "2026-11-29T01:12:55+00:00"},
+        ], retry_bound=0.0, posted=posted)
+        self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
+        self.assertIn("BOUND_EXCEEDED: held by tier-manager", out)
 
     def test_every_read_is_clamped_to_the_budget_that_is_left(self):
         # The printed bound must be the enforced one: a read allowed its full

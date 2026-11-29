@@ -83,6 +83,7 @@ Run: python3 attention-answer.py next | answer ITEM_ID [--by ARM] [--decision al
 """
 
 import argparse
+import datetime
 import glob
 import http.client
 import json
@@ -351,12 +352,59 @@ def fetch_delivery(item_id, timeout=None):
         return json.load(resp)
 
 
-def wait_for_delivery(item_id):
+def _parse_timestamp(value):
+    """An RFC3339 timestamp as an aware datetime, or None when absent/unparseable.
+
+    ⚠️ A naive value is read as UTC so the comparison against a store-stamped
+    value never raises on a tz-aware/naive mismatch. The store stamps both
+    `answered_at` and `attempted_at`, so in practice both carry an offset.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed
+
+
+def _written_before_answer(report, since):
+    """True when the report predates the answer, so it describes the PRE-answer
+    state (the settle arm's `held`) rather than this answer's delivery.
+
+    ⚠️ This is the whole fix for the `held by tier-manager` false negative: the
+    attention-controller's settle arm writes a `held` attempt while a
+    manager-tier gate is OPEN, and a report read straight after the answer would
+    otherwise be taken as the answer's outcome. Only a report written at or after
+    `answered_at` may decide; an absent `since` or `attempted_at` falls back to
+    the old behaviour (accept any terminal report).
+    """
+    answered = _parse_timestamp(since)
+    if answered is None:
+        return False
+    attempted = _parse_timestamp(report.get("attempted_at"))
+    if attempted is None:
+        return False
+    return attempted < answered
+
+
+def wait_for_delivery(item_id, since=None):
     """Poll the delivery report until it settles or the bound runs out.
 
     Returns (status, carrier, reason). `status` is a terminal report status
     when one was observed; otherwise it is the last non-terminal status read, or
     None when no well-formed report was ever read -- and `reason` says why.
+
+    ⚠️ `since` is the answer's `answered_at`. A terminal report written BEFORE it
+    is skipped, never returned: the settle arm's pre-answer `held` (carrier
+    `tier-manager`) would otherwise be reported as this answer's outcome —
+    `NOT_DELIVERED: held by tier-manager` — before any carrier had a chance to
+    deliver. With `since` set, only a report at or after the answer decides; a
+    window of only pre-answer reports returns None, so the caller prints
+    UNCONFIRMED rather than a false NOT_DELIVERED.
 
     ⚠️ An unreadable report is never read as delivered, nor as failed: like
     `restart-precheck.py`, only a report carrying `status` decides anything.
@@ -378,9 +426,14 @@ def wait_for_delivery(item_id):
             status, reason = None, f"delivery report unreadable ({err})"
         else:
             if isinstance(report, dict) and "status" in report:
-                status, carrier, reason = report.get("status"), report.get("carrier") or "", ""
-                if status in DELIVERY_TERMINAL:
-                    return status, carrier, reason
+                if _written_before_answer(report, since):
+                    # Pre-answer state (the settle arm's `held`): not this
+                    # answer's delivery. Leave the last real status untouched.
+                    reason = "only a pre-answer report so far"
+                else:
+                    status, carrier, reason = report.get("status"), report.get("carrier") or "", ""
+                    if status in DELIVERY_TERMINAL:
+                        return status, carrier, reason
             else:
                 status, reason = None, "delivery report unreadable (no status field)"
         remaining = deadline - _clock()
@@ -779,7 +832,7 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
         else:
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1
-    status, carrier, reason = wait_for_delivery(item_id)
+    status, carrier, reason = wait_for_delivery(item_id, since=answered.get("answered_at"))
     bound_exceeded = False
     if status in ("failed", "held"):
         status, carrier, reason, bound_exceeded = retry_failed_delivery(
@@ -879,7 +932,7 @@ def cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, ou
         return 1
     write_answer_marker(item.get("producer_id", ""),
                         resolved_by if answerer == "manager" else "", answerer)
-    status, carrier, reason = wait_for_delivery(item_id)
+    status, carrier, reason = wait_for_delivery(item_id, since=answered.get("answered_at"))
     bound_exceeded = False
     if status in ("failed", "held"):
         status, carrier, reason, bound_exceeded = retry_failed_delivery(
