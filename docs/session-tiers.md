@@ -293,8 +293,12 @@ manager, so a live topic that merely stopped its round is not a resumer.
 - **Restart is not open.** A restart resumes a session that already has a subject and a
   recorded id, so it decides nothing new and runs automatically; an open creates supervision
   and is the operator's act. The rulings are § The three tiers, rules 1 and 4.
-- **The flag gates an open, never a restart.** An unflagged goal whose manager died is still
-  resumed (rule 2).
+- **The flag gates an open, never a restart.** The design is that a crashed manager is resumed
+  without a flag; today that holds only where a keeper covers the goal. A **topicless** goal is
+  kept by `scripts/topicless-goal-keepalive.py`. A **topic-declared** goal's crashed manager is
+  **not** resumed today — nothing covers it (the `--branch goal` keep-alive is retired,
+  `docs/fleet-surface.md:1238`), so it comes back only when the operator flags the goal for the
+  wrapper's flagged tick. This states what ships today; the automatic path is a follow-up.
 - **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
 
 ## Command → tier
