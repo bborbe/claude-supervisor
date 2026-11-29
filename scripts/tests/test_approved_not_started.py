@@ -689,6 +689,34 @@ class CohortRead(unittest.TestCase):
         self.assertEqual(result["moved"], 0)
         self.assertEqual(result["unclaimed_moved"], 1)
 
+    def test_an_absent_row_with_a_claim_is_moved_not_bypassed(self):
+        """A row that started leaves the live set; its claim still makes it moved."""
+        rows = [{"task_identifier": "r1", "assignee": "bborbe", "claim": None}]
+        path = os.path.join(tempfile.mkdtemp(), "cohort.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "rows": [
+                        {"task_identifier": "r1", "name": "Row One"},
+                        {"task_identifier": "r2", "name": "Row Two"},
+                    ]
+                },
+                handle,
+            )
+        result, error = ans.cohort_read(rows, path, {"Row Two": {"worker_session_id": "s2"}})
+        self.assertIsNone(error)
+        self.assertEqual(result["moved"], 1)
+        self.assertEqual(result["unclaimed_moved"], 0)
+
+    def test_an_absent_row_without_a_claim_is_unclaimed_moved(self):
+        rows = [{"task_identifier": "r1", "assignee": "bborbe", "claim": None}]
+        path = os.path.join(tempfile.mkdtemp(), "cohort.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"rows": [{"task_identifier": "r2", "name": "Row Two"}]}, handle)
+        result, error = ans.cohort_read(rows, path, {})
+        self.assertIsNone(error)
+        self.assertEqual(result["unclaimed_moved"], 1)
+
     def test_unreadable_cohort_is_an_error(self):
         result, error = ans.cohort_read([], "/nonexistent-cohort.json")
         self.assertIsNone(result)

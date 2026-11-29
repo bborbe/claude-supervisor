@@ -17,7 +17,6 @@ import contextlib
 import importlib.util
 import io
 import os
-import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +74,12 @@ class Census(unittest.TestCase):
         result = urc.census(items, START, END, goals={"Goal A"})
         self.assertEqual(result["target"], 1)
         self.assertEqual(result["target_items"][0]["goal"], "Goal A")
+
+    def test_an_empty_goal_set_drops_every_target(self):
+        """An empty set is the filter with no rows, not the absence of a filter."""
+        items = [card("t1", "fleet-propose-manager:Goal A", "2026-11-30T00:00:00Z")]
+        result = urc.census(items, START, END, goals=set())
+        self.assertEqual(result["target"], 0)
 
     def test_window_is_half_open(self):
         items = [

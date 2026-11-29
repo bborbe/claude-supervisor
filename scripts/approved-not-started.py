@@ -193,7 +193,10 @@ def load_claims(tasks_dir):
     return out
 
 
-def cohort_read(rows, cohort_path):
+_UNSET = object()
+
+
+def cohort_read(rows, cohort_path, claims=_UNSET):
     """SC3's cohort read — `(result, error)` over the pinned `task_identifier` set.
 
     Each cohort member lands in exactly one bucket, and the buckets are disjoint by
@@ -214,16 +217,16 @@ def cohort_read(rows, cohort_path):
     members = cohort.get("rows") if isinstance(cohort, dict) else cohort
     if not isinstance(members, list):
         return None, "cohort file %s carries no rows list" % cohort_path
-    ids = [
-        str(item.get("task_identifier"))
-        for item in members
-        if isinstance(item, dict) and item.get("task_identifier")
-    ]
+    members = [item for item in members if isinstance(item, dict)]
+    ids = [str(item.get("task_identifier")) for item in members if item.get("task_identifier")]
+    by_id = {str(item.get("task_identifier")): item for item in members if item.get("task_identifier")}
     live = {}
     for row in rows:
         ident = row.get("task_identifier")
         if ident:
             live[str(ident)] = row
+    if claims is _UNSET:
+        claims = {}
     result = {
         "cohort": len(ids),
         "remaining": 0,
@@ -234,9 +237,14 @@ def cohort_read(rows, cohort_path):
     for ident in ids:
         row = live.get(ident)
         if row is None:
-            result["unclaimed_moved"] += 1
-            continue
-        claim = row.get("claim")
+            # The row is no longer approved-not-started — it started, completed, or
+            # was disposed of. Its claim still decides the bucket: a started row
+            # carries a `worker_session_id`, and reporting it as a bypass would
+            # count a row that did start as one that never did.
+            name = " ".join(str(by_id.get(ident, {}).get("name") or "").split())
+            claim = (claims or {}).get(name) if claims is not None else "unknown"
+        else:
+            claim = row.get("claim")
         if claim == "unknown":
             result["unclaimed_moved"] += 1
             continue
@@ -246,7 +254,7 @@ def cohort_read(rows, cohort_path):
             else:
                 result["claimed_not_started"] += 1
             continue
-        if (row.get("assignee") or "").strip() == "bborbe":
+        if row is not None and (row.get("assignee") or "").strip() == "bborbe":
             result["remaining"] += 1
         else:
             result["unclaimed_moved"] += 1
@@ -374,7 +382,7 @@ def manager_for(goals, managed_by, index, registry, colours, slugs, cache=None):
     return None
 
 
-def collect(tasks_dir, live, now):
+def collect(tasks_dir, live, now, claims=_UNSET):
     """Every approved-not-started row, oldest first.
 
     `live` is never None here — the caller refuses before this runs, so an unreadable
@@ -390,7 +398,8 @@ def collect(tasks_dir, live, now):
     colours = fb.colour_census()
     slugs = fb.loop_slugs()
     manager_cache = {}
-    claims = load_claims(tasks_dir)
+    if claims is _UNSET:
+        claims = load_claims(tasks_dir)
 
     rows = []
     for entry in sorted(os.listdir(tasks_dir)):
@@ -546,10 +555,11 @@ def main(argv=None):
         )
         return 2
 
-    rows = collect(args.tasks_dir, live, now)
+    claims = load_claims(args.tasks_dir)
+    rows = collect(args.tasks_dir, live, now, claims=claims)
 
     if args.cohort:
-        result, error = cohort_read(rows, args.cohort)
+        result, error = cohort_read(rows, args.cohort, claims)
         if error:
             print("❌ %s" % error, file=sys.stderr)
             return 1
@@ -567,7 +577,7 @@ def main(argv=None):
                 "never_started": never,
                 "orphaned": orphaned,
                 "claimed": "unknown"
-                if any(r.get("claim") == "unknown" for r in rows)
+                if claims is None
                 else sum(1 for r in rows if r.get("claim")),
             },
             sys.stdout,

@@ -131,7 +131,6 @@ def census(items, start, end, goals=None, humans=None):
     Disjoint by construction: an excluded card is counted once and never also as a
     target or a control.
     """
-    goals = goals or set()
     humans = humans or set()
     result = {
         "target": 0,
@@ -155,7 +154,11 @@ def census(items, start, end, goals=None, humans=None):
             continue
         if key.startswith(TARGET):
             goal = key[len(TARGET):]
-            if goals and goal not in goals:
+            # ⚠️ `None` means no filter was requested; an EMPTY set means the filter
+            # was requested and the vault holds no approved-not-started rows. Those
+            # are opposite answers — `goals or set()` made the steady state count
+            # every card, the false non-zero SC4's negative read must not report.
+            if goals is not None and goal not in goals:
                 continue
             result["target"] += 1
             result["target_items"].append(
@@ -200,7 +203,7 @@ def main(argv=None):
         )
         return 2
 
-    goals = set()
+    goals = None
     humans = set()
     if args.tasks_dir:
         rows = approved_rows(args.tasks_dir)
