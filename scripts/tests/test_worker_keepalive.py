@@ -561,6 +561,37 @@ class WorkerKeepAliveTest(unittest.TestCase):
         self.assertEqual(["gm-gone"], self.probed)
         self.assert_untouched()
 
+    def test_a_sleeping_goal_manager_is_reported_deliberately_not_running(self):
+        """SC1: SLEEPING is date-gated, not undecidable — the row is not "handed to nobody".
+
+        It is the same `cannot-tell` word (the row is not resumed) but a different reason: the
+        manager re-arms at its instant, so the worker is waiting on its own clock, not orphaned.
+        """
+        self._goal_and_topic("gm-1", "tm-1")
+        self.sessions(gm_1="LIVE", tm_1="LIVE", sid_1="ABSENT")
+        self.kp.cadence_state_detail = lambda subject, branch="goal": (
+            ("SLEEPING", "until 2026-12-01T00:00:00+01:00") if subject == "A Goal"
+            else ("OK", ""))
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("deliberately not running", lines[1])
+        self.assertIn("until 2026-12-01T00:00:00+01:00", lines[1])
+        self.assertNotIn("handed to nobody", lines[1])
+        self.assert_untouched()
+
+    def test_an_undecidable_goal_manager_surfaces_as_a_failed_read(self):
+        """SC2: UNKNOWN is a failed read — reported as undecidable, never as deliberately idle."""
+        self._goal_and_topic("gm-1", "tm-1")
+        self.sessions(gm_1="UNKNOWN", tm_1="LIVE", sid_1="ABSENT")
+        self.goal_loop("OK")
+        rc, lines = self.run_main()
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", lines[0])
+        self.assertIn("undecidable", lines[1])
+        self.assertNotIn("deliberately not running", lines[1])
+        self.assert_untouched()
+
     def test_an_unmeasurable_topic_manager_hands_nothing_to_the_fleet(self):
         """SC9, one rung up: the goal manager is gone and the TOPIC is the undecidable one."""
         self._goal_and_topic("gm-gone", "tm-1")
