@@ -126,6 +126,15 @@ class ClaimWritesTheRecord(Base):
         self.claim()
         self.assertIn("%s/%s" % (VAULT_NAME, TASK), self.raw()["claims"])
 
+    def test_the_ledger_is_written_0600(self):
+        """The repo's state-file convention: 0600 at creation, not a chmod after."""
+        self.claim()
+        self.assertEqual(
+            os.stat(tc.LEDGER).st_mode & 0o777,
+            0o600,
+            "a bare open() would land at the umask (typically 0644)",
+        )
+
     def test_a_name_and_a_path_address_the_same_key(self):
         """A claim written from the path is visible from the bare name, or SC3's
         read (which passes one form) cannot see a claim written from the other."""
@@ -176,6 +185,33 @@ class RollsBackWhenTheVaultWriteFails(Base):
         claims = self.raw()["claims"]
         self.assertIn(self.key(task="Task A"), claims)
         self.assertNotIn(self.key(task="Task B"), claims)
+
+    def test_a_rollback_does_not_delete_a_newer_claim_on_the_same_task(self):
+        """A round that reclaimed the task between our write and our failure keeps it.
+
+        The lock is released before the vault write, so another round can land a
+        claim on the same key in that window. Popping by key alone would delete a
+        live claim that belongs to someone else.
+        """
+
+        def competing_write(vault, task, manager):
+            # A later round claims the task while our assignee write is in flight.
+            # It must succeed on its own, so swap in the benign fake for it only.
+            saved = tc.set_assignee
+            tc.set_assignee = self._ok_assign
+            try:
+                self.claim(manager="Other Manager")
+            finally:
+                tc.set_assignee = saved
+            return 1, "boom"
+
+        tc.set_assignee = competing_write
+        code, _, err = self.claim()
+        self.assertEqual(code, tc.REFUSED)
+        self.assertIn("vault-cli task set exited 1", err)
+        claims = self.raw()["claims"]
+        self.assertIn(self.key(), claims, "the newer claim must survive our rollback")
+        self.assertEqual(claims[self.key()]["manager"], "Other Manager")
 
 
 class Takeover(Base):

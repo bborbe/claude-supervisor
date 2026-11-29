@@ -110,7 +110,12 @@ def _write(data):
     if parent:
         os.makedirs(parent, exist_ok=True)
     tmp = LEDGER + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as handle:
+    # ⚠️ `os.open` with an explicit `0o600`, not a bare `open()`: this is the repo's
+    # state-file convention (`session-identity.py`, `fleet-register.py`), and a bare
+    # `open()` lands at the umask -- typically 0644 -- leaving the file
+    # world-readable for the instant between the write and any later chmod.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=2, sort_keys=True)
         handle.write("\n")
     os.replace(tmp, LEDGER)
@@ -192,6 +197,18 @@ def cmd_claim(args):
         return REFUSED
 
     took_over = None
+    claimed_at = now()
+    written = {
+        "vault": args.vault,
+        "task": args.task,
+        "key": key,
+        "manager": manager,
+        "manager_session_id": _session_id(args),
+        "claimed_at": claimed_at,
+        "goal": args.goal,
+        "round": args.round,
+        "worker_session_id": None,
+    }
     with Locked():
         data = _read()
         entry = data["claims"].get(key)
@@ -199,27 +216,28 @@ def cmd_claim(args):
             entry = None
         if entry and entry.get("manager") and entry.get("manager") != manager:
             took_over = entry.get("manager")
-        data["claims"][key] = {
-            "vault": args.vault,
-            "task": args.task,
-            "key": key,
-            "manager": manager,
-            "manager_session_id": _session_id(args),
-            "claimed_at": now(),
-            "goal": args.goal,
-            "round": args.round,
-            "worker_session_id": (entry or {}).get("worker_session_id"),
-        }
+        written["worker_session_id"] = (entry or {}).get("worker_session_id")
+        # ⚠️ Order is ledger-then-assignee, and the two writes cannot be one atom.
+        # A crash between them leaves a claim whose assignee never moved -- a record
+        # of work that did not happen. The reverse order is worse: an assignee that
+        # moved with no record is what SC3's cohort read counts as a bypass, and no
+        # later run can tell it from a hand-edit. So the ledger goes first, a failed
+        # vault write rolls it back, and a crashed one leaves a claim `release` can
+        # drop and a re-`claim` can rewrite.
+        data["claims"][key] = written
         _write(data)
 
     rc, detail = set_assignee(args.vault, args.task, manager)
     if rc != 0:
         # The vault never moved, so a ledger entry would record work that did not
-        # happen. Roll it back before refusing.
+        # happen. Roll it back -- but only while it is still OUR entry: another
+        # round may have claimed the same task between our write and this failure,
+        # and popping blindly would delete their live claim.
         with Locked():
             data = _read()
-            data["claims"].pop(key, None)
-            _write(data)
+            if data["claims"].get(key) == written:
+                data["claims"].pop(key, None)
+                _write(data)
         print(
             "refused %s: vault-cli task set exited %d: %s" % (key, rc, detail),
             file=sys.stderr,
