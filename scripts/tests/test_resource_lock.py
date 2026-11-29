@@ -241,6 +241,26 @@ class ResourceLockTest(unittest.TestCase):
         _, none, _ = self.rl.resolve_goal(self.vault, "Some Other Goal")
         self.assertEqual([], none)
 
+    def test_multi_resource_acquire_releases_on_partial_failure(self):
+        # a goal on two resources; the second is held, so the first must not leak
+        td = tempfile.TemporaryDirectory()
+        vault2 = td.name
+        os.makedirs(os.path.join(vault2, "23 Topics"))
+        page = ("# Resource Locks\n\n## a\n\n- **Resource:** A\n- **Order:**\n  1. [[Goal X]]\n\n"
+                "## b\n\n- **Resource:** B\n- **Order:**\n  1. [[Goal X]]\n")
+        with open(os.path.join(vault2, "23 Topics", "Two.md"), "w", encoding="utf-8") as fh:
+            fh.write(page)
+        self.rl.write_holder(vault2, "Two", "b",
+                             {"holder_goal": "Goal Y", "holder_session": "s-y",
+                              "resource": "b", "topic": "Two"})
+        try:
+            v, _ = self.rl.acquire_all(vault2, "Two", ["a", "b"], "Goal X", "s-x",
+                                       liveness=lambda s: True)
+            self.assertEqual("held", v)
+            self.assertEqual({}, self.rl.read_holder(vault2, "Two", "a"))
+        finally:
+            td.cleanup()
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []

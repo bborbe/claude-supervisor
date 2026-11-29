@@ -54,11 +54,13 @@ stolen on a read that did not answer.
 """
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
 import re
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 CANNOT_TELL = "cannot-tell"
@@ -81,6 +83,26 @@ def state_dir() -> str:
 def lock_path(vault: str, topic: str, resource: str) -> str:
     return os.path.join(state_dir(), _slug(os.path.basename(os.path.realpath(vault))),
                         _slug(topic), _slug(resource) + ".json")
+
+
+@contextmanager
+def _locked(vault: str, topic: str, resource: str):
+    """Serialize acquire/release for one resource with an exclusive file lock.
+
+    ⚠️ **The check-then-write/unlink is not atomic on its own.** Two processes can both read
+    a stale holder and both unlink-and-claim, granting one lock to two goals. This flock makes
+    the whole critical section exclusive across processes (and across threads, which open
+    independent file descriptions).
+    """
+    path = lock_path(vault, topic, resource) + ".lock"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fh = open(path, "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
 
 
 _OWNER = None
@@ -263,6 +285,12 @@ def check(vault: str, topic: str, resource: str, goal: str, liveness=default_liv
 
 def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
             liveness=default_liveness) -> tuple:
+    with _locked(vault, topic, resource):
+        return _acquire(vault, topic, resource, goal, session, liveness)
+
+
+def _acquire(vault: str, topic: str, resource: str, goal: str, session: str,
+             liveness=default_liveness) -> tuple:
     """Take the lock for `goal`. `("acquired"|"held"|"not-declared"|"cannot-tell", holder)`.
 
     ⚠️ **The claim is atomic.** `check()` decides, then `O_CREAT|O_EXCL` claims the file, so
@@ -323,6 +351,11 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
 
 
 def release(vault: str, topic: str, resource: str, goal: str) -> tuple:
+    with _locked(vault, topic, resource):
+        return _release(vault, topic, resource, goal)
+
+
+def _release(vault: str, topic: str, resource: str, goal: str) -> tuple:
     """Release the lock if `goal` holds it. `("released"|"not-holder", holder)`."""
     holder = read_holder(vault, topic, resource)
     if not holder or holder.get("holder_goal") != goal:
@@ -357,6 +390,21 @@ def show(vault: str, topic: str) -> tuple:
         else:
             lines.append("holder: none")
     return lines, 0
+
+
+def acquire_all(vault: str, topic: str, resources: list, goal: str, session: str,
+                liveness=default_liveness) -> tuple:
+    """Acquire every resource; on a partial failure release what was taken (no leak)."""
+    taken = []
+    for r in resources:
+        v, h = acquire(vault, topic, r, goal, session, liveness)
+        if v == "acquired":
+            taken.append(r)
+            continue
+        for done in taken:
+            release(vault, topic, done, goal)
+        return v, h
+    return "acquired", {}
 
 
 def resolve_goal(vault: str, goal: str) -> tuple:
@@ -433,15 +481,13 @@ def main(argv: list[str]) -> int:
         if not a.session:
             print("resource-lock.py --acquire needs --session", file=sys.stderr)
             return 2
-        results = [(r,) + acquire(a.vault, topic, r, a.goal, a.session) for r in resources]
-        for _, v, h in results:
-            if v == "held":
-                print(f"held\t{h.get('holder_goal', '')}\t{h.get('holder_session', '')}")
-                return 0
-        for _, v, h in results:
-            if v == CANNOT_TELL:
-                print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
-                return 2
+        v, h = acquire_all(a.vault, topic, resources, a.goal, a.session)
+        if v == "held":
+            print(f"held\t{h.get('holder_goal', '')}\t{h.get('holder_session', '')}")
+            return 0
+        if v == CANNOT_TELL:
+            print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
+            return 2
         print("acquired")
         return 0
 
