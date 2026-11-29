@@ -92,15 +92,15 @@ class FailClosed(unittest.TestCase):
 
 class Lexer(unittest.TestCase):
     def test_redirect_ampersand_is_not_a_separator(self):
-        segs, _, _ = tier.lex("make test 2>&1 | tail -3")
+        segs, _, _, _ = tier.lex("make test 2>&1 | tail -3")
         self.assertEqual(segs, ["make test 2>&1", "tail -3"])
 
     def test_quoted_separator_stays_in_segment(self):
-        segs, _, _ = tier.lex('git commit -m "a; b && c"')
+        segs, _, _, _ = tier.lex('git commit -m "a; b && c"')
         self.assertEqual(len(segs), 1)
 
     def test_nested_substitution_collected(self):
-        _, nested, _ = tier.lex('echo "$(git rev-parse HEAD)" `date`')
+        _, nested, _, _ = tier.lex('echo "$(git rev-parse HEAD)" `date`')
         self.assertEqual(nested, ["git rev-parse HEAD", "date"])
 
 
@@ -201,32 +201,37 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self._got(cmd).get("form"), "unverifiable", cmd)
 
-    def test_has_unquoted_herestring_truth_table(self):
+    def test_the_marker_check_is_derived_from_the_lexer(self):
+        # The guard reports what `lex` already parses, rather than re-scanning: three
+        # hand-rolled scans each missed a construct bash treats as significant
+        # (`#` comments, heredoc bodies, `)` as a word start, backtick substitutions).
         cases = [
-            ("a <<< b", True),
-            ("a '<<<' b", False),
-            ('a "<<<" b', False),
-            # `\<` escapes one `<`, leaving `<<` — a HEREDOC, so the scan answers
-            # conservatively (True). Fail-closed is the safe direction here.
-            ("a \\<<< b", True),
-            ("a <<<b", True),
-            ("a '<'<<' b", False),
-            ("plain command", False),
+            ("a <<< b", "operator"),
+            ("a '<<<' b", "manager"),
+            ('a "<<<" b', "manager"),
+            ("a <<<b", "operator"),
+            ("a '<'<<' b", "operator"),
+            ("plain command", "manager"),
         ]
         for cmd, expected in cases:
             with self.subTest(cmd=cmd):
-                self.assertIs(tier.has_unquoted_herestring(cmd), expected, cmd)
+                self.assertEqual(self._got(cmd).get("tier"), expected, cmd)
+
+    def test_a_backtick_comment_does_not_hide_a_later_herestring(self):
+        # Review finding on b5474099: a backtick substitution holding a comment with an
+        # apostrophe desynced the hand-rolled scan. The lexer extracts the substitution
+        # as its own command, so the outer `<<<` is still seen.
+        cmd = "`# don't`\nbash <<< 'git push --force'"
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
 
     def test_a_comment_quote_does_not_hide_a_later_herestring(self):
         # The fail-open this guard must never have: `# don't` leaves an odd quote that
         # would swallow the next line and hide a real here-string.
         cmd = "# don't do this\nbash <<< 'git push --force'"
-        self.assertIs(tier.has_unquoted_herestring(cmd), True)
         self.assertEqual(self._got(cmd).get("form"), "unverifiable")
 
     def test_a_heredoc_body_does_not_hide_a_later_herestring(self):
         cmd = "cat <<EOF\nit's fine\nEOF\nbash <<< 'git push --force'"
-        self.assertIs(tier.has_unquoted_herestring(cmd), True)
         self.assertEqual(self._got(cmd).get("form"), "unverifiable")
 
     def test_a_paren_then_comment_does_not_hide_a_later_herestring(self):
@@ -234,11 +239,10 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
         # starts a comment. Omitting `)` from the word-start set read `#it's` as code, desynced
         # on the apostrophe and swallowed the next line's here-string — fail-open.
         cmd = "(true)#it's\nbash <<< 'git push --force'"
-        self.assertIs(tier.has_unquoted_herestring(cmd), True)
         self.assertEqual(self._got(cmd).get("form"), "unverifiable")
 
     def test_a_comment_without_a_herestring_stays_manager(self):
-        self.assertIs(tier.has_unquoted_herestring("# don't\nls"), False)
+        self.assertEqual(self._got("# don't\nls").get("tier"), "manager")
 
     def test_the_real_multiline_marker_check_reads_manager(self):
         # The command that parked a worker on 2026-11-29: three lines, no heredoc, no comment.
@@ -248,7 +252,6 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
             "awk '/^## /{sec=$0} /x/{print sec}' \"$F\"\n"
             "sed -n '9,20p' \"$F\" | cut -c1-60"
         )
-        self.assertIs(tier.has_unquoted_herestring(cmd), False)
         self.assertEqual(self._got(cmd).get("tier"), "manager")
 
 

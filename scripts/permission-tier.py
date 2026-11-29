@@ -143,6 +143,7 @@ def lex(cmd):
     Raises Unverifiable on any shape it cannot take apart.
     """
     segments, nested, heredocs = [], [], []
+    herestring = False
     buf = []
     pending = []  # (delimiter, strip_tabs, quoted, segment_index) awaiting the next newline
     i, n = 0, len(cmd)
@@ -207,6 +208,10 @@ def lex(cmd):
             at_word_start = False
             continue
         if cmd.startswith("<<<", i):
+            # Only reachable OUTSIDE quotes, so this is a real here-string operator:
+            # the quoted form (`grep '<<<'`) never gets here. Reported to the caller
+            # rather than raised, so `classify_bash` can decide with the same parse.
+            herestring = True
             buf.append("<<< ")
             i += 3
             continue
@@ -246,7 +251,7 @@ def lex(cmd):
     if pending:
         raise Unverifiable(f"unterminated heredoc {pending[0][0]}")
     end_segment()
-    return segments, nested, heredocs
+    return segments, nested, heredocs, herestring
 
 
 # --------------------------------------------------------------------------------------------
@@ -879,75 +884,13 @@ def _reads_program_from_stdin(argv):
     return not operands or "-s" in argv
 
 
-def has_unquoted_herestring(cmd):
-    """True when `cmd` carries a `<<<` operator that the shell would act on.
-
-    ⚠️ A bare `"<<<" in cmd` is a different question, and answering that one
-    parks read-only work: a grep pattern such as
-    `grep -cE '^(<<<<<<<|=======|>>>>>>>)' file` carries those characters
-    inside single quotes, where the shell treats them as literal text and
-    never as a here-string. Only an UNQUOTED `<<<` feeds stdin — which is the
-    form that hides a program from this check (`bash <<< 'git push --force …'`).
-
-    ⚠️ **This scan must never fail OPEN.** Two constructs it does not model can
-    desync a quote state across newlines and hide a genuine here-string on a
-    later line: a `#` comment carrying an odd quote (`# don't`), and a heredoc
-    BODY carrying one. Comments are skipped here; a heredoc makes the scan give
-    up and fall back to the whole-command test, which is the old fail-closed
-    answer. Loosening the guard is only ever correct for a command this scan
-    can actually read.
-    """
-    i, n = 0, len(cmd)
-    quote = ""
-    at_word_start = True
-    while i < n:
-        c = cmd[i]
-        if quote == "'":
-            if c == "'":
-                quote = ""
-            i += 1
-            continue
-        if quote == '"':
-            if c == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if c == '"':
-                quote = ""
-            i += 1
-            continue
-        if c == "\\" and i + 1 < n:
-            i += 2
-            at_word_start = False
-            continue
-        if c in ("'", '"'):
-            quote = c
-            i += 1
-            at_word_start = False
-            continue
-        if c == "#" and at_word_start:
-            j = cmd.find("\n", i)
-            if j < 0:
-                return False  # comment to end of input: nothing after it to hide
-            i = j + 1
-            at_word_start = True
-            continue
-        if cmd.startswith("<<<", i):
-            return True
-        if cmd.startswith("<<", i):
-            # A heredoc: its body is not modelled here, so answer conservatively.
-            return "<<<" in cmd
-        at_word_start = c in " \t\n;&|()"
-        i += 1
-    return False
-
-
 def classify_bash(cmd, depth=0):
     """The first operator form found anywhere in `cmd`, or None. Raises Unverifiable."""
     if depth > 8:
         raise Unverifiable("substitution nesting too deep")
-    if has_unquoted_herestring(cmd):  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
+    segments, nested, heredocs, herestring = lex(cmd)
+    if herestring:  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
         raise Unverifiable("here-string feeds stdin this check cannot see")
-    segments, nested, heredocs = lex(cmd)
     for inner in nested:
         form = classify_bash(inner, depth + 1)
         if form:
