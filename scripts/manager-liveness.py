@@ -1440,6 +1440,31 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     return 0
 
 
+def write_standdown_marker(subject: str, branch: str) -> str:
+    """Write the deliberate-end marker (`.stopped` + `.reset`) for a subject; return the slug.
+
+    The WRITER half of `stop()`, without the caller-liveness guard. `stop()` runs that guard
+    because it is a manager standing ITSELF down, so it must refuse while it still has live
+    spawned workers. A caller that has already established the TARGET's liveness — `close-worker.py`,
+    closing a finished session — must not run it: the guard reads the CALLER's spawned workers,
+    not the target's, so it would refuse on an unrelated count.
+
+    Both callers share this one write so the path and shape cannot drift. `stopped_marker()` and
+    every reader (`owner.py`, `crashed-managers.py`, `open-queue.py`, `adopt-orphans.py`) key on
+    the `<branch>--<base>.stopped` path this produces, so a second writer that re-derived the
+    name would be the silent drift the module's own docstring warns about.
+    """
+    s = slug(subject, branch)
+    write_atomic(path(s, "stopped"), time.strftime("%Y-%m-%dT%H:%M:%S%z") + "\n")
+    # The epoch an arm consumes to start a fresh cadence sample. Written here rather
+    # than derived from the marker's mtime because the marker now OUTLIVES the arm, so
+    # "when did this subject stop" and "has the history been reset" are two different
+    # questions and the second must be answered once, not once per arm.
+    write_atomic(path(s, "reset"), f"{time.time():.0f}\n")
+    migrate_legacy(subject, s)
+    return s
+
+
 def stop(subject: str, branch: str) -> int:
     # Refuse to stand a manager down while it still has live spawned workers: their
     # permission prompts park with it, and only it can release them. The join is the same
@@ -1467,14 +1492,7 @@ def stop(subject: str, branch: str) -> int:
                 "writing the stand-down marker unverified",
                 file=sys.stderr,
             )
-    s = slug(subject, branch)
-    write_atomic(path(s, "stopped"), time.strftime("%Y-%m-%dT%H:%M:%S%z") + "\n")
-    # The epoch an arm consumes to start a fresh cadence sample. Written here rather
-    # than derived from the marker's mtime because the marker now OUTLIVES the arm, so
-    # "when did this subject stop" and "has the history been reset" are two different
-    # questions and the second must be answered once, not once per arm.
-    write_atomic(path(s, "reset"), f"{time.time():.0f}\n")
-    migrate_legacy(subject, s)
+    s = write_standdown_marker(subject, branch)
     print(f"stopped {s}")
     return 0
 
