@@ -55,9 +55,9 @@ MANAGER_SESSION = "fixture-manager-0000"
 WORKER_SESSION = "fixture-worker-0001"
 
 # The topic page the manager's name resolves through — rule 1's name arm. The session
-# registry label carries the ` Manager` suffix the guard strips.
+# registry label carries the tier-qualified ` Topic Manager` suffix the guard strips.
 TOPIC_TITLE = "Sentry Agent"
-MANAGER_NAME = f"{TOPIC_TITLE} Manager"
+MANAGER_NAME = f"{TOPIC_TITLE} Topic Manager"
 
 # The fixture's tracked set. ⚠️ **Both titles are deliberately BARE** — neither carries a
 # manager-owned object noun (`row` / `task` / `page` / `box` / `goal`), because that is

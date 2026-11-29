@@ -58,6 +58,8 @@ Read its result and report a one-line outcome to the human. If it failed or was 
 
 Routine approvals are yours. Escalate to the human when the request is outside the task's stated scope, touches production or credentials, or repeats an approval already denied once.
 
+**A permission you will keep hitting is asked once, standing.** Before a gated action you know you will repeat, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/standing-permission.py" request --key <key> --tool <tool> --input <value>` — one attention card, `yes, standing` or `no`. After `ANSWERED: yes, standing` the grant is stored under `~/.claude/state/standing-permissions/` and `check` releases later hits with no new card. The operator-only class (secret, irreversible delete, production deploy, live trade) is refused and nothing is written. Re-asking per action is a documented deviation; the full rule is `docs/permission-allowlist.md` § Standing grants.
+
 ## Success Criteria
 
 - Every worker reached a terminal status, or is reported with the reason it did not.

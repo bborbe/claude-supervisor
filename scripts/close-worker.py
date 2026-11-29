@@ -291,6 +291,62 @@ def load_sibling(filename):
 #: `defer_date` is an instant, not a date — see `defer-date.py`.
 defer_date = load_sibling("defer-date.py")
 
+# `owner.py` and `manager-liveness.py` are loaded LAZILY, inside the marker write below.
+# `manager-liveness.py` loads THIS file at module level (it reuses `read_live_spawned_workers`
+# for its own stand-down guard), so importing it here at module level would close the cycle.
+_OWNER = None
+_MANAGER_LIVENESS = None
+
+
+def _owner():
+    global _OWNER
+    if _OWNER is None:
+        _OWNER = load_sibling("owner.py")
+    return _OWNER
+
+
+def _manager_liveness():
+    global _MANAGER_LIVENESS
+    if _MANAGER_LIVENESS is None:
+        _MANAGER_LIVENESS = load_sibling("manager-liveness.py")
+    return _MANAGER_LIVENESS
+
+
+def write_deliberate_end_marker(sid):
+    """Record that `sid` was closed ON PURPOSE — the `.stopped` stand-down marker.
+
+    A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
+    keeper and crash detector reads them the same: the fleet can reopen what the operator
+    deliberately ended and burn a start slot against the cap. The readers are already in place —
+    `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, `crashed-managers.py` treats `STOPPED`
+    as a stand-down and never a crash, and `open-queue.py` / `adopt-orphans.py` consult
+    `is_subject_stopped()`. What was missing is the WRITER on the close path.
+
+    The subject and branch come from the manager's own registration — the same source
+    `owner.py`'s `of_session()` resolves a session's loop from — so the marker is keyed exactly
+    as the resolver reads it, never re-derived from a page name.
+
+    Returns the marker slug written, or `None` when the session has no manager registration (a
+    worker) or the registration is unreadable. A worker's close writes nothing: it owns no loop to
+    stand down, and a fabricated marker would suppress a legitimate restart of the task it was
+    working. `None` is also the fail-open answer SC4 requires — no marker is "no deliberate end
+    recorded", so the crashed case stays recoverable.
+    """
+    try:
+        subject, branch, _why = _owner().registration(sid)
+    except Exception as error:  # noqa: BLE001 — a failed lookup must not fail a close that ran
+        print(f"   ⚠️ deliberate-end marker skipped: registration lookup failed ({error})",
+              file=sys.stderr)
+        return None
+    if not subject or not branch:
+        return None
+    try:
+        return _manager_liveness().write_standdown_marker(subject, branch)
+    except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
+        print(f"   ⚠️ deliberate-end marker write failed for {subject!r} ({branch}): {error}",
+              file=sys.stderr)
+        return None
+
 
 def frontmatter(path):
     """The YAML-ish frontmatter as a flat dict, or `{}` when there is none.
@@ -1470,6 +1526,13 @@ def main():
                 f"(pid {pid} → {fresh.get('pid')}); nothing was signalled"
             )
             return 1
+        # ⚠️ **A `--self` close kills this very process**, so its marker must be written BEFORE
+        # the signal — nothing after it runs. It goes here, after the entry re-read guard, so a
+        # refusal (the entry changed) returns before a false stand-down is recorded.
+        if self_close:
+            marker = write_deliberate_end_marker(sid)
+            if marker:
+                print(f"   🛑 deliberate-end marker: {marker}")
         if precheck.pid_is_alive(pid):
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -1484,6 +1547,13 @@ def main():
         # else: it exited during the guards. Fall through — the wait proves it gone and the
         # stale-entry cleanup applies, which is the same outcome a delivered signal produces.
     else:
+        # A `--self` tab close kills this pane, so the marker is written before `tab_kill`
+        # for the same reason as the headless branch. A foreign-target close writes it AFTER
+        # the close is proven, below.
+        if self_close:
+            marker = write_deliberate_end_marker(sid)
+            if marker:
+                print(f"   🛑 deliberate-end marker: {marker}")
         rc = tab_kill(jump, sid, pane)
         if rc != 0:
             return rc
@@ -1506,6 +1576,15 @@ def main():
             print(f"   ℹ️ removed the stale registry entry for dead pid {pid}")
         except OSError as error:
             print(f"   ⚠️ registry entry {path} survived pid {pid} and could not be removed: {error}")
+
+    # A deliberate close is not a crash. The marker is written ONLY once the close has actually
+    # landed (`not alive and not entry_present`), so a failed close never reads as a deliberate
+    # end — that is SC4's fail-open: no marker means "no deliberate end recorded", and the
+    # crashed case stays recoverable.
+    if not alive and not entry_present:
+        marker = write_deliberate_end_marker(sid)
+        if marker:
+            print(f"   🛑 deliberate-end marker: {marker}")
 
     if self_close:
         print("self-close")
