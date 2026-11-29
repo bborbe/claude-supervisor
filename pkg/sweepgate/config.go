@@ -41,9 +41,20 @@ type Config struct {
 	Vault string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
-	// Subjects are the subjects the daemon tick covers; empty disables the
-	// daemon tick.
+	// Subjects are the subjects the daemon tick always covers. With Armed unset,
+	// an empty list disables the daemon tick.
 	Subjects []string
+	// Armed adds, on every pass, each subject a live manager has armed a loop
+	// for (ArmedSubjects). Without it a manager armed outside Subjects is never
+	// ticked, and the tick is its loop's only wake source.
+	Armed bool
+	// newlyArmed marks a per-subject config the pass derived from an arm that the
+	// previous pass did not see. Its tick may be a baseline that wakes nobody —
+	// see TickRunner.baselineTick.
+	newlyArmed bool
+	// transcripts is the pass's one listing of TranscriptDir, set by PrepareShared.
+	// Nil means "glob per session", which is what every unshared caller gets.
+	transcripts transcriptIndex
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
