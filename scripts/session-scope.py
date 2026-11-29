@@ -369,6 +369,19 @@ class Scope:
     #: `{(task root, goals): (expires, (tier, Ownership|None))}` — one keeper answer per
     #: declared goal list, believed for `KEEPER_TTL_SECONDS` and never for the whole arm.
     keepers: dict = field(default_factory=dict)
+    #: The ASKING session's ownership verdict (`owner.of_session`), or `None` when no verdict
+    #: was resolved (a `--no-scope` run, a `--pane` diagnostic, or a caller that supplied none).
+    #:
+    #: ⚠️ **This is a second reading of the same resolver, not a second definition.** It exists
+    #: because `resolved` cannot answer "am I stood down": an unresolved scope is also what a
+    #: worker and a bare session get, and those must keep answering their gates. The gate filter
+    #: reads this to stop a stood-down manager's watcher emitting its own workers' gates — the
+    #: spend the ownership scope exists to remove.
+    self_ownership: object = None
+    #: `{session_id: (expires, stood_down_bool)}` — one peer-ownership answer per session,
+    #: believed for the filter's own bound. Kept here (not module-global) so it lives and dies
+    #: with the arm, and so a test's stub scope never shares a cache with another test's.
+    peer_owners: dict = field(default_factory=dict)
 
     @property
     def resolved(self):
@@ -675,11 +688,15 @@ def load(self_id, vault_paths=None, ownership=None):
                 managers.setdefault(match.group(1), []).append(title)
 
     own_titles, self_goals, why, manager = set(), [], "", False
+    #: The asking session's ownership verdict, carried out on the Scope so a reader can tell
+    #: "stood down" from "never scoped" — `resolved` cannot (see `Scope.self_ownership`).
+    resolved_ownership = ownership
     if self_id in managers:
         stamped = sorted(set(managers[self_id]))
         # THE OWNERSHIP READ — one per `load()`, never per page, and only for the asking
         # session (a task page's stamp names a worker, which is not a manager at all).
         o = ownership if ownership is not None else _owner().of_session(self_id)
+        resolved_ownership = o
         if o.verdict == _owner().NOT_OWNER:
             why = (
                 f"session {self_id[:8]} is stamped as the manager of "
@@ -717,6 +734,7 @@ def load(self_id, vault_paths=None, ownership=None):
         sessions, goals, own_titles, self_goals, why, manager, roots=roots,
         goal_folders={root: sorted(names) for root, names in goal_folders.items()},
         goal_homes=goal_homes,
+        self_ownership=resolved_ownership,
     )
 
 

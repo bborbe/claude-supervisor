@@ -142,6 +142,22 @@ class OwnerStub:
             "describe": lambda self: "session LIVE, loop OK",
         })()
 
+    #: The three entry points `_peer_stood_down` reaches. `registration` answers "no subject",
+    #: which is `cannot-tell` — so a stub-driven run keeps the spawn edge's drop, exactly as a
+    #: real peer with no registration does. Without them the stand-down lookup would raise an
+    #: `AttributeError` on every peer row and the guard in `_resolve_peer_stood_down` would
+    #: answer `False` for a reason the test could not see.
+    def registration(self, sid):
+        return None, None, "stub: no registration"
+
+    def loop_state(self, subject, branch="goal", vault=""):
+        return "OK", ""
+
+    def verdict_of(self, session, loop):
+        if loop in ("OK", "STALE"):
+            return "owner", "stub"
+        return "not-owner", "stub"
+
 # A one-row feed carrying pane 372, in `who-needs-me.py`'s own render. `--pane` filters
 # the feed rather than manufacturing a gate, so every test that names a pane supplies
 # one -- and supplying it explicitly is also what keeps the suite off the live store,
@@ -3284,6 +3300,12 @@ class EveryDropLandsInExactlyOneBucket(unittest.TestCase):
         "dead-manager-topic": "keeper-routed",
         "claim-dead-goal": "keeper-routed",
         "claim-dead-topic": "keeper-routed",
+        # A stood-down manager's rows route on the same chain; the destination decides the
+        # bucket, the reason stays on the row. `-no-fleet` never occurs for this class —
+        # `route_to_fleet` only suppresses on `unowned` — so no third spelling is listed.
+        "stood-down-goal": "keeper-routed",
+        "stood-down-topic": "keeper-routed",
+        "stood-down-fleet": "fleet-routed",
     }
 
     @staticmethod
@@ -3561,6 +3583,106 @@ class AnUndecidableRungHandsNothingOver(_KeeperVault):
         self.live.discard(GOAL_MANAGER)
         self.undecidable.add(TOPIC_MANAGER)
         self.assert_the_scope_changes_nothing()
+
+
+class _StoodDownVault(_KeeperVault):
+    """`_KeeperVault` plus the manager REGISTRATIONS `owner.of_session()` needs.
+
+    `_KeeperVault` leaves `MANAGER_DIR` empty, so `of_session()` answers `cannot-tell` for
+    every fixture session (no subject to read). That is right for the keeper route, whose page
+    reads never go through it — but the stand-down rule asks exactly *"is this LIVE manager's
+    loop still armed"*, and `of_session()` reads the answer from the manager's own registration
+    (`~/.claude/state/worker-manager/<sid>.json`, written when a manager resolves its subject —
+    `manager-wake.py`). These are the records a real goal and topic manager would hold.
+    """
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.owner.MANAGER_DIR, exist_ok=True)
+        for sid, subject, branch in ((GOAL_MANAGER, KEEPER_GOAL, "goal"),
+                                     (TOPIC_MANAGER, KEEPER_TOPIC, "topic")):
+            with open(os.path.join(self.owner.MANAGER_DIR, sid + ".json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump({"subject": subject, "branch": branch}, handle)
+
+
+class AStoodDownManagerAnswersNothing(_StoodDownVault):
+    """SC1–SC3 — a LIVE manager whose loop `STOPPED` must not be handed its workers' gates.
+
+    The defect: `spawner_verdict` and hop 3b decide from the spawn edge and the live registry,
+    both of which answer *"is this session running"* — never *"is it still doing its job"*. A
+    goal manager that ran `/supervisor:stop` keeps its session, so the spawn edge reads it as a
+    live peer and hands it gates it will never answer, while `owner.py` already answers
+    `not-owner` and names the topic manager as the keeper.
+    """
+
+    def test_a_worker_a_stood_down_goal_manager_spawned_goes_to_the_topic(self):
+        """SC2. Goal manager LIVE but `STOPPED`; the topic manager keeps the row, and the
+        goal manager's own watcher emits nothing for it.
+
+        The falsifier is the `goal` line: an EMIT there is the turn the stand-down exists to
+        remove. The `topic` line is the takeover — it must EMIT, or the gate is lost.
+        """
+        self.loops[KEEPER_GOAL] = "STOPPED"
+        self.assertEqual(self.by_tier(spawner=GOAL_MANAGER), {
+            "goal": (gf.DROP, "stood-down-topic"),
+            "topic": (gf.EMIT, "stood-down-topic"),
+            "fleet": (gf.DROP, "stood-down-topic"),
+        })
+
+    def test_a_live_goal_manager_still_answers_its_workers(self):
+        """SC3 control. Same fixture, no stand-down: the fix must suppress nothing real.
+
+        This is the row the filter exists to deliver — the goal manager's own worker — and a
+        fix that dropped every peer row would satisfy SC2 and destroy the filter.
+        """
+        self.assertEqual(self.by_tier(spawner=GOAL_MANAGER), {
+            "goal": (gf.EMIT, "own-worker"),
+            "topic": (gf.DROP, "peer-manager"),
+            "fleet": (gf.DROP, "peer-manager"),
+        })
+
+    def test_a_stood_down_managers_own_gate_routes_one_hop_out(self):
+        """Hop 3b: the gated manager IS the stood-down one, so its own gate leaves too.
+
+        The row lands on the FLEET, not the topic: `keeper_of` attributes a session by its
+        TASK page, and a goal page records its manager in `claude_session_id` — never as a
+        task stamp — so the chain has no goal to walk from. The fleet is still the last live
+        tier above it, which is a better destination than a manager that stood down.
+        """
+        self.loops[KEEPER_GOAL] = "STOPPED"
+        ledger = {GOAL_MANAGER: {"session_id": GOAL_MANAGER, "parent_session": None,
+                                 "role": "manager"}}
+        call, reason = gf.verdict(GOAL_MANAGER, None, ledger, set(self.live),
+                                  TOPIC_MANAGER, None, self.scope_for(TOPIC_MANAGER),
+                                  FLEET_MANAGER)
+        self.assertEqual((gf.DROP, "stood-down-fleet"), (call, reason))
+
+    def test_the_stand_down_verdict_is_the_resolvers(self):
+        """SC1. `_peer_stood_down` must reach `owner.verdict_of` — the one predicate.
+
+        A private copy of "live and armed" here would ignore a patched `verdict_of` and keep
+        dropping; the spy is what proves both paths (this one and the keep-alive's
+        `of_session` / `of_page`) resolve through the same function.
+        """
+        calls = []
+        original = self.owner.verdict_of
+        self.owner.verdict_of = lambda s, loop: (calls.append((s, loop)),
+                                                 original(s, loop))[1]
+        self.loops[KEEPER_GOAL] = "STOPPED"
+        self.assertEqual(self.verdict(TOPIC_MANAGER, spawner=GOAL_MANAGER),
+                         (gf.EMIT, "stood-down-topic"))
+        self.assertIn(("LIVE", "STOPPED"), calls)
+
+    def test_a_cannot_tell_peer_keeps_the_spawn_edge_drop(self):
+        """`cannot-tell` never licenses a hand-off — the drop stands, as before the fix.
+
+        `UNARMED` is the durable `cannot-tell`: the loop could not be read as armed, which is
+        not the same fact as a deliberate stand-down, so the topic manager must not take over.
+        """
+        self.loops[KEEPER_GOAL] = "UNARMED"
+        self.assertEqual(self.verdict(TOPIC_MANAGER, spawner=GOAL_MANAGER),
+                         (gf.DROP, "peer-manager"))
 
 
 class TheCliKeepsAnUnresolvedScopeForTheKeeperRoute(_KeeperVault):
