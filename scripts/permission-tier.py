@@ -936,7 +936,7 @@ def has_unquoted_herestring(cmd):
         if cmd.startswith("<<", i):
             # A heredoc: its body is not modelled here, so answer conservatively.
             return "<<<" in cmd
-        at_word_start = c in " \t\n;&|("
+        at_word_start = c in " \t\n;&|()"
         i += 1
     return False
 

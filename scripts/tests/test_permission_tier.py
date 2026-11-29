@@ -229,6 +229,14 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
         self.assertIs(tier.has_unquoted_herestring(cmd), True)
         self.assertEqual(self._got(cmd).get("form"), "unverifiable")
 
+    def test_a_paren_then_comment_does_not_hide_a_later_herestring(self):
+        # Review finding on 912196d5: `)` is a separator to bash and to `lex`, so `#` after it
+        # starts a comment. Omitting `)` from the word-start set read `#it's` as code, desynced
+        # on the apostrophe and swallowed the next line's here-string — fail-open.
+        cmd = "(true)#it's\nbash <<< 'git push --force'"
+        self.assertIs(tier.has_unquoted_herestring(cmd), True)
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
     def test_a_comment_without_a_herestring_stays_manager(self):
         self.assertIs(tier.has_unquoted_herestring("# don't\nls"), False)
 
