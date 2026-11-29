@@ -370,7 +370,8 @@ not armed is correct behaviour, and reporting them all as "manager without a loo
 operator to fix things that are already right.
 
 Check every manager — the fleet manager (`--branch fleet`) and every topic manager
-(`--branch topic`). The goal-manager tier is retired.
+(`--branch topic`). Goal managers exist and own their goals' workers (2026-11-28); they are
+resolved per goal by the takeover gate, not enumerated by a branch probe here.
 
 ⚠️ **Check the name with the script before it reaches the shell — and single-quote the check,
 which is the opposite of how the query below is quoted.** The subject is a vault page name:
