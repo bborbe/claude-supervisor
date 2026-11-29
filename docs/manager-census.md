@@ -280,13 +280,19 @@ Notes on the checks:
   marker is read for every row, a stood-down one included, so a subject that is stopped *and*
   date-gated asleep answers `skip:sleeping`, and a sleep marker that exists and cannot be read
   answers `refused:subject-state-unreadable` with the cause in `detail` — nothing is typed into
-  a subject the drive could not classify. The fleet wake is unchanged.
-- **One drive at a time.** The driver holds a lock from the ledger read to the ledger write, and
-  reads the ledger under it, so two concurrent requests for one manager type the line once: the
-  second answers `skip:already-driven`.
+  a subject the drive could not classify. A row that is not stood down fails closed one check
+  earlier: the census reads the same marker, cannot, and the row is `UNRESOLVED`
+  (`refused:unresolved`). The fleet wake is unchanged.
+- **One drive at a time.** The driver holds one slot from the census read to the ledger write,
+  so two concurrent requests for one manager type the line once: the second reads the row and
+  the ledger as they are when its turn comes, and answers `skip:already-driven`. A request
+  whose context ends while it is queued stops waiting and is an error (`500`), with nothing
+  typed.
 - **A disconnect after the line is typed changes nothing.** The send and the ledger write run
-  detached from the request's cancellation, bounded by the send's own composer and confirm
-  deadlines, so a client that goes away mid-send cannot leave a typed line unrecorded.
+  detached from the request's cancellation, so a client that goes away mid-send cannot leave a
+  typed line unrecorded. They are bounded by their own deadline instead (45 s): a send that
+  does not finish in it is an unverified send — `refused:unverified-send`, no ledger record —
+  so one hung terminal command cannot hold the slot for good.
 - **A machine wait does not refuse.** A waiting manager's resting screen *is* a machine wait, so
   the guard is asked with that allowed. An operator ask, a modal, a spinner and typed text in
   the composer still refuse — a `WAIT-OPERATOR` manager whose last closer asks the operator

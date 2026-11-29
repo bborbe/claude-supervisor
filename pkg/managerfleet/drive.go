@@ -20,6 +20,11 @@ import (
 // DefaultDriveLine is the line a drive types when the daemon configures none.
 const DefaultDriveLine = "/unblock"
 
+// DefaultDriveSendTimeout bounds one send and its ledger write when the Driver
+// configures no bound: longer than a send's own composer and confirm deadlines,
+// short enough that one hung terminal command does not hold the drive for good.
+const DefaultDriveSendTimeout = 45 * time.Second
+
 // The results a drive can answer with, beside a pane-guard verdict, which is
 // returned verbatim (`skip:spinner`, `skip:operator-ask`, `error:unreadable`, …).
 const (
@@ -143,9 +148,38 @@ type Driver struct {
 	// Now stamps the ledger record.
 	Now libtime.CurrentDateTimeGetter
 
-	// mu is held from the ledger read to the ledger write, so two concurrent
-	// requests for one manager cannot both read "not driven" and both type.
-	mu sync.Mutex
+	// SendTimeout bounds the send and the ledger write together. Zero means
+	// DefaultDriveSendTimeout.
+	SendTimeout time.Duration
+
+	// slot is the one-drive-at-a-time lock, held from the census read to the
+	// ledger write, so two concurrent requests for one manager cannot both read
+	// "not driven" and both type. It is a channel and not a mutex so a queued
+	// request can give up when its own context ends.
+	slot     chan struct{}
+	slotOnce sync.Once
+}
+
+// acquire takes the drive slot, or gives up when ctx ends first.
+func (d *Driver) acquire(ctx context.Context) error {
+	d.slotOnce.Do(func() { d.slot = make(chan struct{}, 1) })
+	select {
+	case d.slot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return errors.Wrapf(ctx, ctx.Err(), "wait for the drive in progress")
+	}
+}
+
+func (d *Driver) release() {
+	<-d.slot
+}
+
+func (d *Driver) sendTimeout() time.Duration {
+	if d.SendTimeout <= 0 {
+		return DefaultDriveSendTimeout
+	}
+	return d.SendTimeout
 }
 
 // Serve decodes a `{"session_id": "…"}` request, drives that manager and returns
@@ -183,8 +217,22 @@ func (d *Driver) Serve(ctx context.Context, body []byte) ([]byte, error) {
 // reads the pane as idle. Only then is the line typed, and only a verified send is
 // recorded.
 //
-// The error return is for a census that could not run at all.
+// One drive runs at a time. The slot is taken before the census is read, so a
+// request that queued behind another acts on the row as it is when its turn comes,
+// not as it was when it arrived; a queued request whose context ends stops waiting.
+//
+// The error return is for a census that could not run at all, or a request that
+// ended while it was queued.
 func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, error) {
+	if err := d.acquire(ctx); err != nil {
+		return DriveResult{}, errors.Wrapf(ctx, err, "queue drive of %s", sessionID)
+	}
+	defer d.release()
+	return d.drive(ctx, sessionID)
+}
+
+// drive is Drive with the slot held.
+func (d *Driver) drive(ctx context.Context, sessionID string) (DriveResult, error) {
 	report, err := d.Census.Run(ctx)
 	if err != nil {
 		return DriveResult{}, errors.Wrapf(ctx, err, "run manager census")
@@ -211,10 +259,6 @@ func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, erro
 	if err != nil {
 		return DriveResult{}, errors.Wrapf(ctx, err, "resolve the drive ledger")
 	}
-	// Held across read-ledger → send → write-ledger. The ledger is read under the
-	// lock, so a request that waited here sees the record the one before it wrote.
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	record, recorded, err := ReadDriveRecord(ctx, ledger)
 	if err != nil {
 		result.Result, result.Detail = DriveRefusedLedgerUnreadable, err.Error()
@@ -230,30 +274,44 @@ func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, erro
 		result.Result, result.Detail = outcome, detail
 		return result, nil
 	}
+	result.Result, result.Detail = d.send(ctx, paneID, ledger, row, result.Detail)
+	return result, nil
+}
+
+// send types the line into an idle pane and records a verified send.
+//
+// From the first keystroke on, the request's cancellation no longer applies: a
+// client that disconnects after the line was typed must not stop the confirm or
+// the ledger write, or the next call would type the line again. The detached
+// context carries its own deadline instead, because every step of a send is a
+// terminal command that would otherwise be free to hang with the slot held, and
+// every later drive would queue behind it until the daemon restarted.
+func (d *Driver) send(
+	ctx context.Context,
+	paneID, ledger string,
+	row Row,
+	detail string,
+) (string, string) {
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.sendTimeout())
+	defer cancel()
 	line := d.line()
-	// From the first keystroke on, the request's cancellation no longer applies: a
-	// client that disconnects after the line was typed must not stop the confirm
-	// or the ledger write, or the next call would type the line again. The send
-	// stays bounded by its own composer and confirm deadlines.
-	sendCtx := context.WithoutCancel(ctx)
 	if err := d.Pane.Send(sendCtx, paneID, line); err != nil {
-		// Not recorded: an unverified send may not have landed, and recording it
-		// would leave the manager undriven in a state the ledger calls driven.
-		result.Result, result.Detail = DriveRefusedUnverifiedSend, err.Error()
-		return result, nil
+		// Not recorded: an unverified send — a timed-out one included — may not have
+		// landed, and recording it would leave the manager undriven in a state the
+		// ledger calls driven.
+		return DriveRefusedUnverifiedSend, err.Error()
 	}
-	result.Result = DriveDelivered
 	if err := WriteDriveRecord(sendCtx, ledger, DriveRecord{
 		StateKey:  row.StateKey,
 		DrivenAt:  d.Now.Now().Time().Format(time.RFC3339),
-		SessionID: sessionID,
+		SessionID: row.SessionID,
 		Line:      line,
 	}); err != nil {
 		// The line was typed; say so, and say the record is missing so the caller
 		// knows the next call would type it again.
-		result.Detail = "delivered, but the drive ledger was not written: " + err.Error()
+		return DriveDelivered, "delivered, but the drive ledger was not written: " + err.Error()
 	}
-	return result, nil
+	return DriveDelivered, detail
 }
 
 // admit refuses a row the drive must not act on, or returns "" to let it through.

@@ -42,6 +42,9 @@ type fakePane struct {
 	screen  string
 	textErr error
 	sendErr error
+	// hang makes a send block until its context is done, as a hung terminal
+	// command does.
+	hang bool
 	// sendDelay holds a send open, so a concurrent drive has time to overlap it.
 	sendDelay time.Duration
 	// onSend runs inside a send, before the line is recorded as typed.
@@ -65,6 +68,10 @@ func (p *fakePane) Text(context.Context, string) (string, error) {
 func (p *fakePane) Send(ctx context.Context, _ string, line string) error {
 	if p.sendErr != nil {
 		return p.sendErr
+	}
+	if p.hang {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 	time.Sleep(p.sendDelay)
 	if p.onSend != nil {
@@ -309,6 +316,91 @@ var _ = Describe("Driver", func() {
 		Expect(pane.sent).To(BeEmpty())
 		_, statErr := os.Stat(f.ledgerPath("goal", "Stopped Goal"))
 		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// A row that is not stood down fails closed one check earlier: the census reads
+	// the same marker, cannot, and reports the row UNRESOLVED. Only a stood-down row
+	// gets past the census with its sleep unread, which is what the drive's own
+	// read (`refused:subject-state-unreadable`) is for.
+	It("refuses a subject that is not stood down when its sleep marker cannot be read", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		Expect(os.Mkdir(filepath.Join(f.state, "goal--waiting-goal.sleeping"), 0o700)).To(Succeed())
+		pane := &fakePane{pane: "42", screen: idleScreen}
+
+		result, err := f.driver(pane).Drive(ctx, "s-wait")
+
+		Expect(err).To(BeNil())
+		Expect(result.Bucket).To(Equal(managerfleet.BucketUnresolved))
+		Expect(result.Result).To(Equal(managerfleet.DriveRefusedUnresolved))
+		Expect(result.Detail).To(ContainSubstring("read sleep marker"))
+		Expect(pane.sent).To(BeEmpty())
+		_, statErr := os.Stat(f.ledgerPath("goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// A send detached from the request still ends: a hung terminal command must
+	// not hold the drive for good. A timed-out send is an unverified one.
+	It("gives up a send that hangs and writes no ledger record", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		pane := &fakePane{pane: "42", screen: idleScreen, hang: true}
+		driver := f.driver(pane)
+		driver.SendTimeout = 50 * time.Millisecond
+		done := make(chan managerfleet.DriveResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			result, err := driver.Drive(ctx, "s-wait")
+			Expect(err).To(BeNil())
+			done <- result
+		}()
+
+		var result managerfleet.DriveResult
+		Eventually(done, 5*time.Second).Should(Receive(&result))
+
+		Expect(result.Result).To(Equal(managerfleet.DriveRefusedUnverifiedSend))
+		Expect(result.Detail).To(ContainSubstring("deadline exceeded"))
+		_, statErr := os.Stat(f.ledgerPath("goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+
+		// The drive is free again: the next call is not parked behind the hung one.
+		pane.hang = false
+		retried, err := driver.Drive(ctx, "s-wait")
+		Expect(err).To(BeNil())
+		Expect(retried.Result).To(Equal(managerfleet.DriveDelivered))
+	})
+
+	// A request queued behind a drive in progress stops waiting when its own
+	// context ends, and types nothing.
+	It("stops queueing when the queued request is cancelled", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		started := make(chan struct{})
+		finish := make(chan struct{})
+		pane := &fakePane{pane: "42", screen: idleScreen, onSend: func() {
+			close(started)
+			<-finish
+		}}
+		driver := f.driver(pane)
+		first := make(chan managerfleet.DriveResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			result, err := driver.Drive(ctx, "s-wait")
+			Expect(err).To(BeNil())
+			first <- result
+		}()
+		Eventually(started, 5*time.Second).Should(BeClosed())
+		queuedCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+
+		_, err := driver.Drive(queuedCtx, "s-wait")
+
+		Expect(stderrors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		close(finish)
+		var result managerfleet.DriveResult
+		Eventually(first, 5*time.Second).Should(Receive(&result))
+		Expect(result.Result).To(Equal(managerfleet.DriveDelivered))
+		Expect(pane.sent).To(Equal([]string{"/unblock"}))
 	})
 
 	// Two requests for one manager: the second reads the ledger only after the
