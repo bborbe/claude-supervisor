@@ -239,16 +239,64 @@ class ReleaseAndList(Base):
         self.assertIn(MANAGER, out)
 
 
-class SurvivesACorruptLedger(Base):
-    def test_a_corrupt_ledger_reads_empty_and_a_claim_survives(self):
+class RefusesAnUnreadableLedger(Base):
+    """An unreadable ledger is UNKNOWN, never "no claims".
+
+    Reading a corrupt file as empty would report "no claims" for a ledger that may
+    hold a live claim, and a `claim` on top of it would overwrite the file -- the
+    claim silently disappearing is the exact failure SC3's cohort read exists to
+    catch. Every verb refuses (exit 2) and writes nothing.
+    """
+
+    def _corrupt(self, text="{not json"):
         with open(tc.LEDGER, "w", encoding="utf-8") as handle:
-            handle.write("{not json")
+            handle.write(text)
+
+    def _bytes(self):
+        with open(tc.LEDGER, encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_list_refuses_and_does_not_report_no_claims(self):
+        self._corrupt()
+        code, out, err = self._run(["list"])
+        self.assertEqual(code, tc.REFUSED)
+        self.assertNotIn("no claims", out)
+        self.assertIn("cannot read", err)
+        self.assertEqual(self._bytes(), "{not json", "a read must not rewrite the ledger")
+
+    def test_claim_refuses_and_leaves_the_corrupt_file_and_assignee_alone(self):
+        self._corrupt()
+        code, _, err = self.claim()
+        self.assertEqual(code, tc.REFUSED)
+        self.assertIn("cannot read", err)
+        self.assertEqual(self._bytes(), "{not json")
+        self.assertEqual(self.assign_calls, [], "the assignee must not move on a refusal")
+
+    def test_start_and_release_refuse(self):
+        self._corrupt()
+        for argv in (
+            ["start", "--vault", VAULT, "--task", TASK, "--worker-session-id", "w-1"],
+            ["release", "--vault", VAULT, "--task", TASK],
+        ):
+            code, _, err = self._run(argv)
+            self.assertEqual(code, tc.REFUSED, argv)
+            self.assertIn("cannot read", err)
+        self.assertEqual(self._bytes(), "{not json")
+
+    def test_a_wrong_shape_ledger_refuses(self):
+        """Parses as JSON but is not a claims map -- equally unreadable."""
+        self._corrupt('{"version": 1}')
+        code, out, err = self._run(["list"])
+        self.assertEqual(code, tc.REFUSED)
+        self.assertNotIn("no claims", out)
+        self.assertIn("not a claims map", err)
+
+    def test_an_absent_ledger_is_empty_not_unreadable(self):
+        """The positive control: no file is genuinely "nothing claimed yet"."""
+        self.assertFalse(os.path.exists(tc.LEDGER))
         code, out, _ = self._run(["list"])
         self.assertEqual(code, 0)
         self.assertIn("no claims", out)
-        code, _, _ = self.claim()
-        self.assertEqual(code, 0)
-        self.assertEqual(self.raw()["claims"][self.key()]["manager"], MANAGER)
 
 
 if __name__ == "__main__":

@@ -81,14 +81,27 @@ def claim_key(vault, task):
     return "%s/%s" % (vault_key(vault), " ".join((task or "").split()))
 
 
+class LedgerReadError(Exception):
+    """The ledger exists but is not a claims map -- UNKNOWN, never "no claims".
+
+    An absent file is the empty ledger: nothing has been claimed yet. A file that
+    exists and cannot be parsed (or parses to the wrong shape) is a broken
+    instrument, and reading it as empty is how a live claim silently disappears --
+    the caller would report "no claims" for a ledger it could not read. Every verb
+    refuses instead (exit 2), matching the contract above.
+    """
+
+
 def _read():
     try:
         with open(LEDGER, encoding="utf-8") as handle:
             data = json.load(handle)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {"version": 1, "claims": {}}
+    except (OSError, ValueError) as exc:
+        raise LedgerReadError("cannot read %s: %s" % (LEDGER, exc))
     if not isinstance(data, dict) or not isinstance(data.get("claims"), dict):
-        return {"version": 1, "claims": {}}
+        raise LedgerReadError("%s is not a claims map" % LEDGER)
     return data
 
 
@@ -313,7 +326,11 @@ def main(argv=None):
     p_list.set_defaults(func=cmd_list)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except LedgerReadError as exc:
+        print("refused: %s (UNKNOWN, not empty)" % exc, file=sys.stderr)
+        return REFUSED
 
 
 if __name__ == "__main__":
