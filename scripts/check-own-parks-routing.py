@@ -35,6 +35,12 @@ STEPS = REPO / "commands" / "steps"
 OWN_PARKS = STEPS / "own-parks.md"
 WORKER_CHANNELS = STEPS / "worker-channels.md"
 WRANGLER = REPO / "agents" / "goal-wrangler.md"
+#: The goal and topic rounds must carry the same 5d row. A headless worker's park waits for the
+#: session that spawned it, so a goal or topic manager with no own-parks row leaves its own
+#: workers' parks to the 15-minute timeout — the fleet round cannot reach them.
+GOAL_DRIVE = REPO / "commands" / "goal-drive.md"
+TOPIC_DRIVE = REPO / "commands" / "topic-drive.md"
+OWN_PARKS_ROW = "commands/steps/own-parks.md"
 
 #: The summary token. A plain substring, so reflowing the surrounding prose leaves it intact;
 #: rewording it is a deliberate act, and the failure is the reminder that both sides move together.
@@ -126,6 +132,14 @@ def main() -> int:
         "A routed park nobody answered must escalate on the second tick. Without it a broken "
         "answer path is indistinguishable from a slow worker.",
     )
+    for router in (GOAL_DRIVE, TOPIC_DRIVE):
+        require(
+            router,
+            OWN_PARKS_ROW,
+            failures,
+            "Every manager tier answers its own workers' parks. Without the 5d row only the "
+            "fleet round does, and a goal or topic manager's worker waits for the timeout.",
+        )
 
     if failures:
         print(f"own-parks-routing FAILED: {len(failures)} problem(s)", file=sys.stderr)

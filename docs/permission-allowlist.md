@@ -384,4 +384,26 @@ show    [--key <key>]
   is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
   belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
 
+## A tab worker's permission gate — the decided path (2026-11-29)
+
+**Decision: it reaches a manager, through the attention store and the `PermissionRequest` hook. It does not stay with the operator.**
+
+The hook is declared in `hooks/hooks.json`, and its own description states the path:
+
+> `PermissionRequest`: carry an attention-store answer into a live permission prompt, so a manager can relay the operator's decision without the operator opening the worker's tab. The command is the Go `attention-controller-permission-answer-hook` binary … which holds ONE stream subscription instead of the 2 s poll the retired script ran — an operator's answer reaches the gate on the store's write.
+
+The command is:
+
+```
+if [ -x "$HOME/.local/bin/attention-controller-permission-answer-hook" ]; then exec "$HOME/.local/bin/attention-controller-permission-answer-hook"; fi; echo 'permission-answer-hook: not installed — allowing the prompt to reach the operator' >&2; exit 0
+```
+
+Three facts follow, and each is quoted from source rather than assumed:
+
+1. **A tab worker's prompt is a live prompt, and the hook runs on it.** The hook is `PermissionRequest`-matched, so it fires for a tab worker exactly as for a headless one — the tab is where the prompt is rendered, not a different gate type.
+2. **The answer is carried from the store, not from the pane.** `attention-controller-permission-answer-hook` streams the store and hands the stored answer to the waiting prompt, so the party that writes the store record is the party that answers — no keystroke in the worker's pane is required.
+3. **A manager may write that record only within its tier.** `scripts/attention-answer.py`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
+
+**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `attention-answer.py answer <item_id> --decision allow|deny`, not through a board button.
+
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.
