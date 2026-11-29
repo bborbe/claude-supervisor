@@ -30,6 +30,15 @@ STATUS_PENDING = "pending"
 STATUS_ACCEPTED = "accepted"
 STATUS_NONE = "none"
 STATUS_UNRESOLVABLE = "unresolvable"
+# The post path needs two facts the old single `unresolvable` collapsed:
+#   * NO_TASK     — the scan ran and found no task for this session. A producer
+#                   that genuinely has no task (a script, a cron job) lands here
+#                   and may post; refusing it would be a fleet-wide card outage.
+#   * SCAN_FAILED — the scan could not run (unreadable vault, no task directory).
+#                   A task-bearing producer whose lookup failed lands here and
+#                   must be refused: we do not know whether a decision is pending.
+STATUS_NO_TASK = "no-task"
+STATUS_SCAN_FAILED = "scan-failed"
 
 _DEFAULT_ROOT = os.path.expanduser("~/Documents/Obsidian")
 
@@ -201,19 +210,27 @@ def resolve(task_path, root=None):
 def resolve_for_session(session_id, root=None):
     """Resolve the decision state for the task owned by `session_id`.
 
-    The post path's entry point. A session with no resolvable task is
-    `unresolvable`, not `none`: the caller must refuse rather than post a card
-    it could not check (F1 — failure is refusal, never allow).
+    The post path's entry point. Distinguishes the two cases the old single
+    `unresolvable` collapsed:
+
+      * `no-task`     — the scan ran and matched nothing. A producer with no
+                        task at all (script, cron) lands here and may post.
+      * `scan-failed` — the scan could not run. A task-bearing producer whose
+                        lookup failed lands here and must be refused, because we
+                        do not know whether a decision is pending.
+
+    Collapsing them either silences the gate for every card (allow on both) or
+    refuses every card in the fleet (refuse on both). Neither is acceptable.
     """
     root = root or _DEFAULT_ROOT
     try:
         found = find_task_by_session(session_id, root)
     except RuntimeError as err:
-        return {"status": STATUS_UNRESOLVABLE, "task": None, "record": None,
+        return {"status": STATUS_SCAN_FAILED, "task": None, "record": None,
                 "reason": str(err)}
     if not found:
-        return {"status": STATUS_UNRESOLVABLE, "task": None, "record": None,
-                "reason": f"no in-progress task for session {session_id}"}
+        return {"status": STATUS_NO_TASK, "task": None, "record": None,
+                "reason": f"no task matches session {session_id}"}
     path, _, _ = found
     return resolve(path, root)
 

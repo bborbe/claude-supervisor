@@ -120,6 +120,25 @@ class Resolve(Fixture):
         self.assertEqual(tdr.resolve(task, self.root)["status"], "pending")
 
 
+class ResolveForSession(Fixture):
+    def test_unknown_session_is_no_task_not_scan_failed(self):
+        # The scan ran and matched nothing: a producer with no task may post.
+        self.task_file(front="task_identifier: uuid-1")
+        self.assertEqual(tdr.resolve_for_session("nobody", self.root)["status"],
+                         "no-task")
+
+    def test_unreadable_root_is_scan_failed_not_no_task(self):
+        # The scan could not run: we do not know whether a decision is pending,
+        # so the caller must refuse rather than allow.
+        result = tdr.resolve_for_session("anyone", "/nonexistent-root")
+        self.assertEqual(result["status"], "scan-failed")
+
+    def test_matching_session_resolves_through_to_pending(self):
+        self.task_file(front="claude_session_id: s1\nstatus: in_progress\ntask_identifier: u")
+        self.record(front="related_task: '[[A Task]]'")
+        self.assertEqual(tdr.resolve_for_session("s1", self.root)["status"], "pending")
+
+
 class IncompleteScan(unittest.TestCase):
     def test_no_task_dirs_is_unresolvable(self):
         root = tempfile.mkdtemp()
