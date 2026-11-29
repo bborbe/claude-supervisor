@@ -194,17 +194,26 @@ DEFAULT_ANSWERED_BY = "supervisor:gate-answerer"
 #: a false hit costs one card the operator was going to see anyway.
 PICK_DENY = (
     ("prod/deploy", r"\bprod(uction)?\b|-prod\b|\bdeploy|make (apply|buca)|nuke-deploy|\brollout\b"),
-    ("merge/release", r"\bmerg(e|es|ed|ing)\b|\brelease|\btag\b|\bpublish"),
+    ("merge/release", r"\bmerg(e|es|ed|ing)\b|\brelease"),
     ("delete", r"\bdelet|\brm -|\bdrop\b|\bpurge|\bwipe|\bdestroy"),
     ("force-push", r"force[- ]?push|--force|reset --hard"),
     ("secrets", r"secret|credential|password|\btokens?\b|api[- ]?key|teamvault|keychain|\.env\b"),
     ("live-trade", r"\btrad(e|es|ing)\b|live account|\bbroker"),
     ("tdr", r"\bTDR\b|40 Decisions"),
     ("approve", r"\bapprov"),
-    ("push", r"\bpush"),
-    ("outbound", r"\bcomment|\be-?mail|\bpost(s|ed|ing)?\b|\brepl(y|ies|ied)\b|\bsend"),
     ("runtime", r"kubectl|launchctl|\brestart|\bkill"),
+)
+
+#: Classes that are the operator's only when an OPTION LABEL offers the action. A payload
+#: that merely mentions one of these words is answerable — the 96 % pick-rate evidence
+#: (972 of 1,014 picks where the operator took the recommendation) is why. Before this
+#: split, `push`, `post`, `send`, `complete`, `tag` and `comment` anywhere in a payload sent
+#: a harmless pick to the operator. A label that OFFERS the action ("push to origin",
+#: "complete the task") still escalates: the operator is being asked to do it, not read it.
+PICK_DENY_OPTION = (
+    ("outbound", r"\bcomment|\be-?mail|\bpost(s|ed|ing)?\b|\brepl(y|ies|ied)\b|\bsend|\bpush"),
     ("disposition", r"\babort|\bcomplet(e|es|ed|ing)\b|\bhold\b|\bdefer"),
+    ("release", r"\btag\b|\bpublish"),
 )
 
 #: How much of a pick's payload and context the verdict line carries.
@@ -505,6 +514,19 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     question = row.get("question")
     if not isinstance(question, dict) or not question.get("request_id"):
         return done(SKIP, "wrapper holds no parked question for %s" % producer[:8])
+    if question.get("kind") == "question":
+        # An AskUserQuestion park. Until 2026-11-29 this fell into the escalate branch below,
+        # so only the fleet round could answer it and its 15-minute cycle lost to the worker's
+        # ~11-minute question timeout. It is now judged under the pick rules: one question,
+        # one recommended option, no operator-only class. `answer_argv` emits `deny` + the
+        # label, which is the shape `commands/goal-answer.md` states for a question.
+        out["kind"] = "question"
+        if not PICK_ANSWERING_ENABLED:
+            return done(SKIP, PICK_DISABLED_WHY)
+        out["expect"] = question_hash(question)
+        if answering and expect != out["expect"]:
+            return done(SKIP, "expect mismatch: the parked call changed since it was judged")
+        return decide_question(question, item, out, done, why, task_files, producer)
     if question.get("kind") != "permission":
         return done(ESCALATE, "wrapper park is a %s, not a permission" % (question.get("kind") or "typeless"))
     out["tool"] = question.get("tool_name")
@@ -588,13 +610,31 @@ def recommended_option(item):
     return flagged[0] if len(flagged) == 1 else None
 
 
-def pick_deny_class(texts):
-    """The first `PICK_DENY` class any text names, or None."""
+def pick_deny_class(texts, patterns=PICK_DENY):
+    """The first class in `patterns` any text names, or None."""
     joined = "\n".join(t for t in texts if isinstance(t, str))
-    for name, pattern in PICK_DENY:
+    for name, pattern in patterns:
         if re.search(pattern, joined, re.IGNORECASE):
             return name
     return None
+
+
+def pick_deny_refusal(texts, labels):
+    """Why a pick/question is operator-only, or "" when it is answerable.
+
+    Two passes, because the classes differ in WHERE they bind. `PICK_DENY` binds over the
+    payload and the context as well as the labels — an action named in the brief is the
+    operator's wherever it appears. `PICK_DENY_OPTION` binds over the LABELS only: a payload
+    that mentions `push` is prose, while an option offering `push` is the operator being
+    asked to do it.
+    """
+    hit = pick_deny_class(list(texts) + list(labels))
+    if hit:
+        return "touches an operator-only class: %s" % hit
+    hit = pick_deny_class(labels, PICK_DENY_OPTION)
+    if hit:
+        return "offers an operator-only action: %s" % hit
+    return ""
 
 
 def decide_pick(item, out, done, own_why, task_files, producer):
@@ -606,9 +646,66 @@ def decide_pick(item, out, done, own_why, task_files, producer):
     if choice is None:
         return done(ESCALATE, "no single recommended option")
     out["recommended"] = choice
-    hit = pick_deny_class([item.get("payload"), item.get("context")] + labels)
+    hit = pick_deny_refusal([item.get("payload"), item.get("context")], labels)
     if hit:
-        return done(ESCALATE, "pick touches an operator-only class: %s" % hit)
+        return done(ESCALATE, "pick %s" % hit)
+    if task_files is None:
+        return done(ESCALATE, "brief unreadable: vault pages could not be walked")
+    if len(task_files) != 1:
+        return done(ESCALATE, "brief unreadable: %d vault pages stamp %s" % (len(task_files), producer[:8]))
+    out["task_file"] = str(task_files[0])
+    return done(ANSWERABLE, "%s; one recommended option, no operator-only class" % own_why)
+
+
+def question_options(question):
+    """`[(label, recommended)]` from an AskUserQuestion park's first question.
+
+    The park carries the tool's own input shape — `{questions: [{question, header,
+    multiSelect, options: [{label, description}]}]}` — not a store card's `options` list,
+    so the pick rules' `option_labels` cannot read it.
+    """
+    inp = question.get("input")
+    qs = inp.get("questions") if isinstance(inp, dict) else None
+    first = qs[0] if isinstance(qs, list) and qs and isinstance(qs[0], dict) else {}
+    opts = first.get("options") if isinstance(first.get("options"), list) else []
+    pairs = []
+    for opt in opts:
+        if not isinstance(opt, dict):
+            continue
+        label = str(opt.get("label") or "").strip()
+        if label:
+            pairs.append((label, opt.get("recommended") is True))
+    return pairs
+
+
+def decide_question(question, item, out, done, own_why, task_files, producer):
+    """An AskUserQuestion park, judged under the pick rules.
+
+    The answer shape is `deny` + the chosen label, never `allow`: `allow` would let the tool
+    run in a tty-less session and wait ~11 minutes (`commands/goal-answer.md`). Anything
+    that is not one question with one recommended option is the operator's, and so is any
+    question whose text or options name an operator-only class.
+    """
+    inp = question.get("input")
+    qs = inp.get("questions") if isinstance(inp, dict) else None
+    if not isinstance(qs, list) or len(qs) != 1 or not isinstance(qs[0], dict):
+        return done(ESCALATE, "question park holds %s questions — exactly one is answerable"
+                    % (len(qs) if isinstance(qs, list) else 0))
+    if qs[0].get("multiSelect"):
+        return done(ESCALATE, "multi-select question — no single answer")
+    pairs = question_options(question)
+    labels = [label for label, _ in pairs]
+    out["options"] = labels
+    out["payload"] = str(qs[0].get("question") or "")[:PICK_TEXT_CAP]
+    out["context"] = str(item.get("payload") or "")[:PICK_TEXT_CAP]
+    flagged = [label for label, rec in pairs if rec] or \
+              [label for label in labels if "(recommended" in label.lower()]
+    if len(flagged) != 1:
+        return done(ESCALATE, "question carries %d recommended options" % len(flagged))
+    out["recommended"] = flagged[0]
+    hit = pick_deny_refusal([out["payload"], out["context"]], labels)
+    if hit:
+        return done(ESCALATE, "question %s" % hit)
     if task_files is None:
         return done(ESCALATE, "brief unreadable: vault pages could not be walked")
     if len(task_files) != 1:
@@ -625,6 +722,12 @@ def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
             verdict["item_id"], "--by", by]
     if verdict.get("kind") == "permission":
         return base + ["--decision", "allow"]
+    if verdict.get("kind") == "question" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
+        # `deny` + the label, never `allow`: `allow` lets the tool run in a tty-less session
+        # and wait ~11 minutes before the worker exits unanswered (`commands/goal-answer.md`).
+        return base + ["--decision", "deny",
+                       "--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
+                       "--answerer", "manager"]
     if verdict.get("kind") == "pick" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
         return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
                        "--answerer", "manager"]
