@@ -595,7 +595,20 @@ def _whole_tree_read(name, rest):
     if name in _GLOB_READERS:
         for x in operands:
             m = re.search(r"[*?\[]", x)
-            if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
+            if not m:
+                continue
+            d = os.path.dirname(x[:m.start()] + "x")
+            if not d:
+                # A bare glob has no directory component, so it expands in the CWD, which the
+                # caller's rubric confines. For grep that operand is usually its PATTERN — a regex
+                # class like `down[^.]*hold` is not a path — and the old `/` fallback read it as a
+                # whole-tree read of home, parking a read-only extract operator-tier `secret`
+                # (measured 2026-11-29). A pattern cannot name a broad dir without a `/`, so grep
+                # skips the fallback; the other readers keep it, unchanged.
+                if name in _GREPS:
+                    continue
+                d = "/"
+            if _BROAD_DIR.match(d):
                 return True
     return False
 
