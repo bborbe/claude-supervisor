@@ -48,10 +48,34 @@ func NewSubjectStateReader(
 	return &subjectStateReader{workerManagerDir: workerManagerDir, stateDir: stateDir, now: now}
 }
 
+// NewSubjectSleepStateReader creates a reader that ignores the stand-down and
+// answers the date-gated sleep alone: `SLEEPING` or the empty string, never
+// `STOPPED`.
+//
+// It is for the one caller that admits a stood-down subject — the manager drive.
+// NewSubjectStateReader returns `STOPPED` before it reads the sleep marker, so a
+// caller that sets the stand-down aside would never learn the subject is also
+// asleep, nor that its sleep marker cannot be read.
+func NewSubjectSleepStateReader(
+	workerManagerDir string,
+	stateDir string,
+	now libtime.CurrentDateTimeGetter,
+) SubjectStateReader {
+	return &subjectStateReader{
+		workerManagerDir: workerManagerDir,
+		stateDir:         stateDir,
+		now:              now,
+		ignoreStandDown:  true,
+	}
+}
+
 type subjectStateReader struct {
 	workerManagerDir string
 	stateDir         string
 	now              libtime.CurrentDateTimeGetter
+	// ignoreStandDown skips the stand-down marker, so the sleep marker is read for
+	// a stood-down subject too.
+	ignoreStandDown bool
 }
 
 // workerManagerRecord is the part of a worker-manager record this reader needs.
@@ -98,12 +122,14 @@ func (r *subjectStateReader) State(
 	// A stand-down outranks a sleep. It is a deliberate retirement the keeper
 	// already refuses to restart, so the pusher must not wake it — reading the
 	// marker here keeps both mechanisms on one source instead of two.
-	marker, err := readStoppedMarker(ctx, stateDir, record.Branch, baseSlug(record.Subject))
-	if err != nil {
-		return "", true, err
-	}
-	if marker != "" {
-		return SubjectStateStopped, true, nil
+	if !r.ignoreStandDown {
+		marker, err := readStoppedMarker(ctx, stateDir, record.Branch, baseSlug(record.Subject))
+		if err != nil {
+			return "", true, err
+		}
+		if marker != "" {
+			return SubjectStateStopped, true, nil
+		}
 	}
 	until, ok, err := readSleepMarker(ctx, stateDir, slug)
 	if err != nil {

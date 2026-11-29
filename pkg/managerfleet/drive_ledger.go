@@ -83,6 +83,12 @@ func WriteDriveRecord(ctx context.Context, path string, record DriveRecord) erro
 		_ = tmp.Close()
 		return errors.Wrapf(ctx, err, "write drive ledger temp file")
 	}
+	// Flushed before the rename: a rename of unsynced bytes can survive a crash as
+	// an empty record, which reads as an unreadable ledger.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return errors.Wrapf(ctx, err, "sync drive ledger temp file")
+	}
 	if err := tmp.Close(); err != nil {
 		return errors.Wrapf(ctx, err, "close drive ledger temp file")
 	}

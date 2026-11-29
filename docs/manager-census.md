@@ -256,8 +256,9 @@ The checks run in this order. The first that answers ends the call with nothing 
 | 5 | the drive ledger can be read | `refused:drive-ledger-unreadable` |
 | 6 | the ledger does not hold the current `state_key` | `skip:already-driven` |
 | 7 | the session's pid joins to a pane | `refused:pane-join-failed` (the join failed) · `skip:no-pane` (headless, or the pane is gone) |
-| 8 | the pane guard reads the pane as idle | the guard's verdict, verbatim: `skip:spinner`, `skip:operator-ask`, `skip:modal-select`, `skip:modal-cancel`, `skip:option-list`, `skip:composer-not-empty`, `skip:no-composer`, `skip:unclassified`, `skip:sleeping`, `skip:state-unreadable`, `error:unreadable` |
-| 9 | the send is verified on the screen | `refused:unverified-send` |
+| 8 | the subject's sleep marker can be read | `refused:subject-state-unreadable` |
+| 9 | the pane guard reads the pane as idle | the guard's verdict, verbatim: `skip:spinner`, `skip:operator-ask`, `skip:modal-select`, `skip:modal-cancel`, `skip:option-list`, `skip:composer-not-empty`, `skip:no-composer`, `skip:unclassified`, `skip:sleeping`, `error:unreadable` |
+| 10 | the send is verified on the screen | `refused:unverified-send` |
 | — | all passed | `delivered` |
 
 `detail` is the row's `reason`, or the error behind a refusal. A skip or a refusal is an answer,
@@ -275,8 +276,17 @@ Notes on the checks:
 - **A stood-down subject is admitted, here only.** Every other wake refuses a subject with a
   stand-down marker (`skip:stopped`). A stand-down over runnable work is a `WAIT-OPERATOR` row,
   and the drive is how its manager says what the operator has to release, so the drive does not
-  hand the stopped state to the pane guard. A sleeping subject and an unreadable state still
-  refuse. The fleet wake is unchanged.
+  hand the stopped state to the pane guard. Only the stand-down is set aside: the `.sleeping`
+  marker is read for every row, a stood-down one included, so a subject that is stopped *and*
+  date-gated asleep answers `skip:sleeping`, and a sleep marker that exists and cannot be read
+  answers `refused:subject-state-unreadable` with the cause in `detail` — nothing is typed into
+  a subject the drive could not classify. The fleet wake is unchanged.
+- **One drive at a time.** The driver holds a lock from the ledger read to the ledger write, and
+  reads the ledger under it, so two concurrent requests for one manager type the line once: the
+  second answers `skip:already-driven`.
+- **A disconnect after the line is typed changes nothing.** The send and the ledger write run
+  detached from the request's cancellation, bounded by the send's own composer and confirm
+  deadlines, so a client that goes away mid-send cannot leave a typed line unrecorded.
 - **A machine wait does not refuse.** A waiting manager's resting screen *is* a machine wait, so
   the guard is asked with that allowed. An operator ask, a modal, a spinner and typed text in
   the composer still refuse — a `WAIT-OPERATOR` manager whose last closer asks the operator
@@ -297,7 +307,8 @@ per-subject files:
 - It is written **only after the send was verified**. An unverified send may not have landed;
   recording it would leave the manager undriven in a state the ledger calls driven. The next
   call tries again.
-- It is replaced through a temp file and a rename, so a crash cannot leave half a record.
+- It is replaced through a temp file, synced, and a rename, so a crash cannot leave half a
+  record.
 - It holds the last driven state only. A manager that moves to a new state and back to an old
   one is driven again: it is in a state the ledger no longer holds.
 - A record that exists and cannot be parsed refuses the drive. The census, which only reports,
