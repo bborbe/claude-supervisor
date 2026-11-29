@@ -164,6 +164,58 @@ class QuotedBraces(unittest.TestCase):
         self.assertEqual(self._got("echo $'{a,b}'").get("form"), "unverifiable")
 
 
+class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
+    """A `<<<` inside quotes is literal text, and parking on it blocks read-only work.
+
+    Measured 2026-11-29: `grep -cE '^(<<<<<<<|=======|>>>>>>>)'` — the changelog
+    conflict-marker check every shipping run performs — was rated `operator` /
+    `unverifiable`, because the guard was a bare `"<<<" in cmd` over the whole
+    command. A worker parked on it and the gate-answerer had to leave the card for
+    the operator. The guard now asks the lexical question instead, and the genuine
+    here-string keeps its fail-closed verdict.
+    """
+
+    def _got(self, cmd):
+        return tier.tier_for("Bash", {"command": cmd}, ENTRIES, {"runnerConfigClean": True})
+
+    def test_quoted_marker_patterns_read_manager(self):
+        for cmd in (
+            "grep -cE '^(<<<<<<<|=======|>>>>>>>)' f.md",
+            "grep -cE '<<<<<<<' f.md",
+            "grep -cE '<<<' f.md",
+            'grep -cE "<<" f.md',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._got(cmd).get("tier"), "manager", cmd)
+
+    def test_quoted_filename_operand_reads_manager(self):
+        # The only addressable form of such a filename: quoting it is what makes it a word.
+        self.assertEqual(self._got("grep -cE x './a<<<b.md'").get("tier"), "manager")
+
+    def test_unquoted_marker_stays_unverifiable(self):
+        # Not a filename: the shell parses this `<<<` as a here-string, so the input is unseen.
+        self.assertEqual(self._got("grep -cE x ./a<<<b.md").get("form"), "unverifiable")
+
+    def test_genuine_here_strings_stay_unverifiable(self):
+        for cmd in ("bash <<< 'git push --force'", "grep x <<< 'text'", 'cat <<<"$x"'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._got(cmd).get("form"), "unverifiable", cmd)
+
+    def test_has_unquoted_herestring_truth_table(self):
+        cases = [
+            ("a <<< b", True),
+            ("a '<<<' b", False),
+            ('a "<<<" b', False),
+            ("a \\<<< b", False),
+            ("a <<<b", True),
+            ("a '<'<<' b", False),
+            ("plain command", False),
+        ]
+        for cmd, expected in cases:
+            with self.subTest(cmd=cmd):
+                self.assertIs(tier.has_unquoted_herestring(cmd), expected, cmd)
+
+
 class RemainingUnverifiableCauses(unittest.TestCase):
     """One control per cause that is NOT the brace expansion fixed in v0.349.1.
 

@@ -879,11 +879,51 @@ def _reads_program_from_stdin(argv):
     return not operands or "-s" in argv
 
 
+def has_unquoted_herestring(cmd):
+    """True when `cmd` carries a `<<<` operator that the shell would act on.
+
+    ⚠️ A bare `"<<<" in cmd` is a different question, and answering that one
+    parks read-only work: a grep pattern such as
+    `grep -cE '^(<<<<<<<|=======|>>>>>>>)' file` carries those characters
+    inside single quotes, where the shell treats them as literal text and
+    never as a here-string. Only an UNQUOTED `<<<` feeds stdin — which is the
+    form that hides a program from this check (`bash <<< 'git push --force …'`).
+    """
+    i, n = 0, len(cmd)
+    quote = ""
+    while i < n:
+        c = cmd[i]
+        if quote == "'":
+            if c == "'":
+                quote = ""
+            i += 1
+            continue
+        if quote == '"':
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == '"':
+                quote = ""
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if c in ("'", '"'):
+            quote = c
+            i += 1
+            continue
+        if cmd.startswith("<<<", i):
+            return True
+        i += 1
+    return False
+
+
 def classify_bash(cmd, depth=0):
     """The first operator form found anywhere in `cmd`, or None. Raises Unverifiable."""
     if depth > 8:
         raise Unverifiable("substitution nesting too deep")
-    if "<<<" in cmd:  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
+    if has_unquoted_herestring(cmd):  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
         raise Unverifiable("here-string feeds stdin this check cannot see")
     segments, nested, heredocs = lex(cmd)
     for inner in nested:
