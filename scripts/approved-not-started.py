@@ -95,6 +95,12 @@ FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
 
+# The task-claim ledger, written only by `scripts/task-claim.py`. An absent file is the
+# empty ledger; one that exists and will not parse is UNKNOWN, never "no claims".
+TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.expanduser(
+    "~/.claude/state/task-claims.json"
+)
+
 
 
 def _load(name, filename):
@@ -153,6 +159,149 @@ def parse_iso(value):
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def load_claims(tasks_dir):
+    """The claim ledger for this vault, keyed by task name, or `None` when unreadable.
+
+    `None` is the third state (`docs/pane-reads.md`): an absent file is the empty
+    ledger, but a file that exists and will not parse is UNKNOWN — never "no claims",
+    because a live claim read as absent is exactly the bypass SC3's cohort read exists
+    to catch. Entries are filtered to this vault by basename, so a same-titled task in
+    another vault's ledger can never answer for this one.
+    """
+    try:
+        with open(TASK_CLAIMS, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    claims = data.get("claims") if isinstance(data, dict) else None
+    if not isinstance(claims, dict):
+        return None
+    vault = os.path.basename(os.path.dirname(os.path.abspath(tasks_dir)))
+    out = {}
+    for entry in claims.values():
+        if not isinstance(entry, dict):
+            continue
+        if os.path.basename(str(entry.get("vault") or "")) != vault:
+            continue
+        task = " ".join(str(entry.get("task") or "").split())
+        if task:
+            out[task] = entry
+    return out
+
+
+_UNSET = object()
+
+
+def identifiers_by_name(tasks_dir):
+    """`{task_identifier: task name}` over every task file, started or not.
+
+    The pinned cohort carries `task_identifier` only, so an absent-from-the-live-set
+    member — one that started, and therefore left the approved-not-started set — has
+    no `name` to join its claim by. The task file still exists on disk and still
+    carries the identifier; this map is that join, so a started row is never
+    misclassified as a bypass.
+    """
+    out = {}
+    try:
+        entries = os.listdir(tasks_dir)
+    except OSError:
+        return out
+    for entry in entries:
+        if not entry.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(tasks_dir, entry), encoding="utf-8") as handle:
+                block = frontmatter(handle.read())
+        except OSError:
+            continue
+        ident = field(block, "task_identifier")
+        if ident:
+            out[str(ident)] = entry[:-3]
+    return out
+
+
+def cohort_read(rows, cohort_path, claims=_UNSET, tasks_dir=None):
+    """SC3's cohort read — `(result, error)` over the pinned `task_identifier` set.
+
+    Each cohort member lands in exactly one bucket, and the buckets are disjoint by
+    construction so no row can be counted twice:
+
+      * `remaining` — still approved-not-started, `assignee: bborbe`, no claim.
+      * `claimed_not_started` — a claim record whose `worker_session_id` is empty.
+      * `moved` — a claim record with a `worker_session_id` (started).
+      * `unclaimed_moved` — not in the live set, off `bborbe` with no claim, or a
+        claim column that could not be read. It is reported, never folded into
+        `moved`: SC3 says a row moved off `bborbe` without a record does not count.
+    """
+    try:
+        with open(cohort_path, encoding="utf-8") as handle:
+            cohort = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return None, "cannot read cohort file %s: %s" % (cohort_path, exc)
+    members = cohort.get("rows") if isinstance(cohort, dict) else cohort
+    if not isinstance(members, list):
+        return None, "cohort file %s carries no rows list" % cohort_path
+    members = [item for item in members if isinstance(item, dict)]
+    malformed = sum(1 for item in members if not item.get("task_identifier"))
+    ids = []
+    seen = set()
+    for item in members:
+        ident = item.get("task_identifier")
+        if not ident:
+            continue
+        ident = str(ident)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        ids.append(ident)
+    by_id = {str(item.get("task_identifier")): item for item in members if item.get("task_identifier")}
+    names = identifiers_by_name(tasks_dir) if tasks_dir else {}
+    live = {}
+    for row in rows:
+        ident = row.get("task_identifier")
+        if ident:
+            live[str(ident)] = row
+    if claims is _UNSET:
+        claims = {}
+    result = {
+        "cohort": len(ids),
+        "malformed": malformed,
+        "remaining": 0,
+        "moved": 0,
+        "claimed_not_started": 0,
+        "unclaimed_moved": 0,
+    }
+    for ident in ids:
+        row = live.get(ident)
+        if row is None:
+            # The row is no longer approved-not-started — it started, completed, or
+            # was disposed of. Its claim still decides the bucket: a started row
+            # carries a `worker_session_id`, and reporting it as a bypass would
+            # count a row that did start as one that never did.
+            name = " ".join(
+                str(by_id.get(ident, {}).get("name") or names.get(ident) or "").split()
+            )
+            claim = (claims or {}).get(name) if claims is not None else "unknown"
+        else:
+            claim = row.get("claim")
+        if claim == "unknown":
+            result["unclaimed_moved"] += 1
+            continue
+        if claim:
+            if (claim.get("worker_session_id") or "").strip():
+                result["moved"] += 1
+            else:
+                result["claimed_not_started"] += 1
+            continue
+        if row is not None and (row.get("assignee") or "").strip() == "bborbe":
+            result["remaining"] += 1
+        else:
+            result["unclaimed_moved"] += 1
+    return result, None
 
 
 def format_age(seconds):
@@ -276,7 +425,7 @@ def manager_for(goals, managed_by, index, registry, colours, slugs, cache=None):
     return None
 
 
-def collect(tasks_dir, live, now):
+def collect(tasks_dir, live, now, claims=_UNSET):
     """Every approved-not-started row, oldest first.
 
     `live` is never None here — the caller refuses before this runs, so an unreadable
@@ -292,6 +441,8 @@ def collect(tasks_dir, live, now):
     colours = fb.colour_census()
     slugs = fb.loop_slugs()
     manager_cache = {}
+    if claims is _UNSET:
+        claims = load_claims(tasks_dir)
 
     rows = []
     for entry in sorted(os.listdir(tasks_dir)):
@@ -333,6 +484,12 @@ def collect(tasks_dir, live, now):
                                        index, registry, colours, slugs,
                                        manager_cache),
                 "class": ORPHANED if sid else NEVER_STARTED,
+                "assignee": field(block, "assignee"),
+                "role": field(block, "role"),
+                "task_identifier": field(block, "task_identifier"),
+                "goals": list_field(block, "goals"),
+                "manager_at_approval": field(block, "manager_at_approval"),
+                "claim": "unknown" if claims is None else claims.get(entry[:-3]),
             }
         )
     rows.sort(key=lambda r: r["age_seconds"], reverse=True)
@@ -404,6 +561,12 @@ def main(argv=None):
     )
     parser.add_argument("--now", default=None, help="ISO-8601 'now' for tests")
     parser.add_argument("--json", action="store_true", help="emit the rows as JSON")
+    parser.add_argument(
+        "--cohort",
+        default=None,
+        help="read the pinned cohort file by task_identifier (SC3) and emit "
+        "remaining / moved / claimed_not_started",
+    )
     args = parser.parse_args(argv)
 
     if not os.path.isdir(args.tasks_dir):
@@ -436,7 +599,17 @@ def main(argv=None):
         )
         return 2
 
-    rows = collect(args.tasks_dir, live, now)
+    claims = load_claims(args.tasks_dir)
+    rows = collect(args.tasks_dir, live, now, claims=claims)
+
+    if args.cohort:
+        result, error = cohort_read(rows, args.cohort, claims, args.tasks_dir)
+        if error:
+            print("❌ %s" % error, file=sys.stderr)
+            return 1
+        json.dump(result, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
 
     if args.json:
         never, orphaned = split(rows)
@@ -447,6 +620,9 @@ def main(argv=None):
                 "count": len(rows),
                 "never_started": never,
                 "orphaned": orphaned,
+                "claimed": "unknown"
+                if claims is None
+                else sum(1 for r in rows if r.get("claim")),
             },
             sys.stdout,
             indent=2,
