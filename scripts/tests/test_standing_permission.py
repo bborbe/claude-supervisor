@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Tests for scripts/standing-permission.py.
+
+The store is a local file anything can write, so the reader's job is to trust
+none of it. Every test below is a shape a hand-written or stale entry can take,
+plus the guard that keeps the operator-only class out of a standing grant.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "standing-permission.py"
+TIER = Path(__file__).resolve().parents[1] / "permission-tier.py"
+
+
+def run(*args, store: Path):
+    env = dict(os.environ, STANDING_PERMISSION_DIR=str(store))
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def write_entry(store: Path, name: str, body: str) -> Path:
+    store.mkdir(parents=True, exist_ok=True)
+    path = store / f"{name}.json"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+class StandingPermissionTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_check_without_entry_is_not_granted(self):
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(1, out.returncode)
+        self.assertIn("NOT-GRANTED", out.stdout)
+
+    def test_request_of_an_operator_only_form_writes_nothing(self):
+        out = run(
+            "request", "--key", "bad", "--tool", "Bash", "--input", "cat ~/.netrc",
+            store=self.store,
+        )
+        self.assertEqual(2, out.returncode)
+        self.assertIn("operator-only form: secret", out.stdout)
+        self.assertEqual([], list(self.store.glob("*.json")))
+
+    def test_check_honours_a_valid_entry(self):
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps({"key": "execute-goal", "card_id": "a" * 32, "granted_at": "now"}),
+        )
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(0, out.returncode)
+        self.assertIn("GRANTED", out.stdout)
+
+    def test_check_ignores_a_key_that_disagrees_with_the_filename(self):
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps({"key": "other", "card_id": "a" * 32}),
+        )
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(1, out.returncode)
+        self.assertIn("NOT-GRANTED", out.stdout)
+
+    def test_check_ignores_unreadable_json(self):
+        write_entry(self.store, "execute-goal", "{not json")
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(1, out.returncode)
+
+    def test_check_ignores_an_entry_without_a_card_id(self):
+        write_entry(self.store, "execute-goal", json.dumps({"key": "execute-goal"}))
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(1, out.returncode)
+
+    def test_check_refuses_a_stored_grant_for_an_operator_only_call(self):
+        write_entry(
+            self.store,
+            "secret-read",
+            json.dumps({"key": "secret-read", "card_id": "b" * 32}),
+        )
+        out = run(
+            "check", "--key", "secret-read", "--tool", "Bash", "--input", "cat ~/.netrc",
+            store=self.store,
+        )
+        self.assertEqual(1, out.returncode)
+        self.assertIn("operator-only form: secret", out.stdout)
+
+    def test_grant_is_key_scoped(self):
+        write_entry(
+            self.store,
+            "plan-goal",
+            json.dumps({"key": "plan-goal", "card_id": "d" * 32}),
+        )
+        out = run("check", "--key", "execute-goal", store=self.store)
+        self.assertEqual(1, out.returncode)
+        self.assertIn("NOT-GRANTED", out.stdout)
+
+    def test_grant_is_call_scoped(self):
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps(
+                {
+                    "key": "execute-goal",
+                    "tool": "Skill",
+                    "input": '{"skill":"vault-cli:execute-goal"}',
+                    "card_id": "e" * 32,
+                }
+            ),
+        )
+        out = run(
+            "check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi",
+            store=self.store,
+        )
+        self.assertEqual(1, out.returncode)
+        self.assertIn("not this call", out.stdout)
+        self.assertTrue((self.store / "execute-goal.json").exists())
+
+    def test_grant_matches_the_call_it_was_asked_for(self):
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps(
+                {
+                    "key": "execute-goal",
+                    "tool": "Skill",
+                    "input": '{"skill":"vault-cli:execute-goal"}',
+                    "card_id": "f" * 32,
+                }
+            ),
+        )
+        out = run(
+            "check", "--key", "execute-goal", "--tool", "Skill",
+            "--input", '{"skill":"vault-cli:execute-goal"}',
+            store=self.store,
+        )
+        self.assertEqual(0, out.returncode)
+        self.assertIn("GRANTED", out.stdout)
+
+    def test_revoke_removes_the_entry(self):
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps({"key": "execute-goal", "card_id": "c" * 32}),
+        )
+        out = run("revoke", "--key", "execute-goal", store=self.store)
+        self.assertEqual(0, out.returncode)
+        self.assertFalse((self.store / "execute-goal.json").exists())
+
+    def test_show_reports_none_on_an_empty_store(self):
+        out = run("show", store=self.store)
+        self.assertEqual(0, out.returncode)
+        self.assertIn("NONE", out.stdout)
+
+    def test_invalid_key_is_refused(self):
+        out = run("check", "--key", "../escape", store=self.store)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("REFUSED", out.stdout)
+
+
+class ClassifierPremiseTest(unittest.TestCase):
+    """The grant's eligibility rests on the classifier's own verdict."""
+
+    def test_execute_goal_is_a_manager_tier_call(self):
+        out = subprocess.run(
+            [sys.executable, str(TIER), "--tool", "Skill",
+             "--input", '{"skill":"vault-cli:execute-goal"}'],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(0, out.returncode)
+        self.assertEqual("manager", json.loads(out.stdout)["tier"])
+
+
+if __name__ == "__main__":
+    unittest.main()
