@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.385.0
 
 - feat: **the two SC3/SC4 reads are one command each.** `scripts/approved-not-started.py` now joins the task-claim ledger and reports `assignee`, `role`, `task_identifier`, `goals` and `claim` per row plus a `claimed` count, and gains `--cohort <file>` (SC3): the pinned `task_identifier` cohort read into disjoint `remaining` / `moved` / `claimed_not_started` / `unclaimed_moved` buckets, where a row moved off `bborbe` without a claim and an unreadable ledger both land in `unclaimed_moved` — never in `moved`. An unreadable ledger is `claim: "unknown"`, never "no claims". New `scripts/unmanaged-row-cards.py --from --to --json` (SC4) counts `fleet-propose-manager:<goal>` and `fleet-approve-manager:<goal>` cards by `created_at` in the attention store, scoped — via a mandatory `--tasks-dir` — to goals holding a row approved at/after the window start with an empty `manager_at_approval` (the gate-bypass population), with the `role: human` exclusion reported; an unreadable store is `unknown` and exits 2. Change set: `scripts/approved-not-started.py`, `scripts/unmanaged-row-cards.py` (new), `scripts/tests/test_approved_not_started.py`, `scripts/tests/test_unmanaged_row_cards.py` (new), `CHANGELOG.md`.
 ## v0.384.3
