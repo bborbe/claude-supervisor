@@ -583,6 +583,17 @@ _GREP_LONG_VALUE = frozenset({
 })
 
 
+def _is_regex_pattern(token):
+    """True when a pattern-position token carries literal text, so it is a regex, not a glob.
+
+    ⚠️ Quotes are gone by here (`shlex` strips them), so a quoted pattern and an unquoted shell
+    glob look identical. Fail closed: a token with NO alphanumeric character (`*`, `.*`,
+    `[[:space:]]`) is a shell glob that expands in the cwd — probe it as a path — while only a
+    token carrying literal text (`down[^.]*hold`) is treated as a pattern and left unprobed.
+    """
+    return any(ch.isalnum() for ch in token)
+
+
 def _grep_path_operands(rest):
     """grep's PATH operands, with the operand it treats as its PATTERN removed.
 
@@ -608,7 +619,7 @@ def _grep_path_operands(rest):
                 if not eq:
                     val = rest[i + 1] if i + 1 < len(rest) else ""
                     i += 1
-                if name in ("--file", "--exclude-from") or "/" in val:
+                if name in ("--file", "--exclude-from") or "/" in val or not _is_regex_pattern(val):
                     paths.append(val)
             elif not eq and name in _GREP_LONG_VALUE:
                 i += 1  # this option's value (a count, or a filename pattern) is not a read
@@ -625,18 +636,19 @@ def _grep_path_operands(rest):
                         i += 1
                     if ch in ("e", "f"):
                         explicit = True
-                        # -f is always a file; an -e value is a path glob only when it names one
-                        if ch == "f" or "/" in val:
+                        # -f is always a file; an -e value is a path glob when it names one or is
+                        # a bare shell glob (no literal text), so it stays probed
+                        if ch == "f" or "/" in val or not _is_regex_pattern(val):
                             paths.append(val)
                     break
             i += 1
             continue
         paths.append(x)
         i += 1
-    if not explicit and paths and "/" not in paths[0]:
-        # The first positional is the pattern — but only a BARE one (no `/`) is not a path. A
-        # pattern-position token with a directory component is a glob the shell expands BEFORE grep
-        # runs (`grep ~/* x` becomes `grep <home files...> x`), so it stays probed.
+    if not explicit and paths and "/" not in paths[0] and _is_regex_pattern(paths[0]):
+        # The first positional is the pattern only when it carries literal text and no `/`. A bare
+        # shell glob (`grep *`, `grep .*`) is popped only if it is NOT a glob — otherwise the shell
+        # expands it in the cwd and it must stay probed (fail closed on the cwd read).
         paths.pop(0)
     return paths
 
