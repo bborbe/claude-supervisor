@@ -297,7 +297,12 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
                     write_holder(vault, topic, resource, holder)
                 return "acquired", holder
             if not holder:
-                continue  # vanished between open and read — retry the claim
+                # a file exists (FileExistsError) yet reads as no holder → corrupt; drop it
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+                continue
             v = _held_verdict(holder, liveness)
             if v == WAIT:
                 return "held", holder
@@ -354,59 +359,98 @@ def show(vault: str, topic: str) -> tuple:
     return lines, 0
 
 
+def resolve_goal(vault: str, goal: str) -> tuple:
+    """`(topic, [resource_slugs], reason)` — the resources `goal` is declared on.
+
+    The goal manager holds only its goal and the vault; this resolves the declaring topic
+    through `owner.declaring_topic` and the resources whose `Order` names the goal, so the
+    drive leg needs neither `--topic` nor `--resource`.
+    """
+    try:
+        topic = _owner().declaring_topic(vault, goal)
+    except Exception as err:
+        return "", [], f"declaring topic unreadable: {err}"
+    if not topic:
+        return "", [], f"no topic declares {goal!r}"
+    locks, reason = read_locks(vault, topic)
+    if locks is None:
+        return topic, [], reason
+    want = goal.strip().lower()
+    resources = [slug for slug, lock in locks.items()
+                 if any(g.strip().lower() == want for g in lock.get("order", []))]
+    return topic, resources, ""
+
+
+def _targets(vault: str, topic: str, resource: str, goal: str) -> tuple:
+    """`(topic, [resource_slugs], reason)` — an explicit resource, or resolved from the goal."""
+    if topic and resource:
+        return topic, [_slug(resource)], ""
+    if not goal:
+        return topic or "", [], "need --topic and --resource, or --goal"
+    return resolve_goal(vault, goal)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", required=True, help="the vault ROOT path")
-    ap.add_argument("--topic", required=True, help="the topic page name")
-    ap.add_argument("--resource", help="the resource slug from the topic page")
-    ap.add_argument("--goal", help="the goal claiming the resource")
+    ap.add_argument("--topic", help="the topic page name (optional with --goal)")
+    ap.add_argument("--resource", help="the resource slug (optional with --goal)")
+    ap.add_argument("--goal", help="the goal claiming the resource; resolves topic+resource")
     ap.add_argument("--session", help="the claiming goal manager's session id")
     ap.add_argument("--show", action="store_true", help="render the declared resources and holders")
-    ap.add_argument("--check", action="store_true", help="may --goal take --resource now?")
-    ap.add_argument("--acquire", action="store_true", help="take --resource for --goal")
-    ap.add_argument("--release", action="store_true", help="release --resource held by --goal")
+    ap.add_argument("--check", action="store_true", help="may --goal take the resource now?")
+    ap.add_argument("--acquire", action="store_true", help="take the resource for --goal")
+    ap.add_argument("--release", action="store_true", help="release the resource held by --goal")
     a = ap.parse_args(argv)
 
     if a.show or not (a.check or a.acquire or a.release):
+        if not a.topic:
+            print("resource-lock.py --show needs --topic", file=sys.stderr)
+            return 2
         lines, code = show(a.vault, a.topic)
         print("\n".join(lines))
         return code
 
-    if not a.resource or not a.goal:
-        print("resource-lock.py needs --resource and --goal for check/acquire/release",
-              file=sys.stderr)
-        return 2
+    topic, resources, reason = _targets(a.vault, a.topic, a.resource, a.goal)
+    if not resources:
+        print(f"{CANNOT_TELL}\t{reason}" if reason else NOT_DECLARED)
+        return 2 if reason else 0
 
     if a.check:
-        verdict, holder = check(a.vault, a.topic, a.resource, a.goal)
-        if verdict == WAIT and holder.get("holder_goal"):
-            print(f"{verdict}\t{holder['holder_goal']}\t{holder.get('holder_session', '')}")
-        elif verdict == CANNOT_TELL:
-            print(f"{verdict}\t{holder.get('reason', '')}")
-            return 2
-        else:
-            print(verdict)
+        results = [(r,) + check(a.vault, topic, r, a.goal) for r in resources]
+        for _, v, h in results:
+            if v == WAIT:
+                print(f"{WAIT}\t{h.get('holder_goal', '')}\t{h.get('holder_session', '')}")
+                return 0
+        for _, v, h in results:
+            if v == CANNOT_TELL:
+                print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
+                return 2
+        print(GO)
         return 0
 
     if a.acquire:
         if not a.session:
             print("resource-lock.py --acquire needs --session", file=sys.stderr)
             return 2
-        verdict, holder = acquire(a.vault, a.topic, a.resource, a.goal, a.session)
-        if verdict == "held" and holder.get("holder_goal"):
-            print(f"held\t{holder['holder_goal']}\t{holder.get('holder_session', '')}")
-        elif verdict == CANNOT_TELL:
-            print(f"{verdict}\t{holder.get('reason', '')}")
-            return 2
-        else:
-            print(verdict)
+        results = [(r,) + acquire(a.vault, topic, r, a.goal, a.session) for r in resources]
+        for _, v, h in results:
+            if v == "held":
+                print(f"held\t{h.get('holder_goal', '')}\t{h.get('holder_session', '')}")
+                return 0
+        for _, v, h in results:
+            if v == CANNOT_TELL:
+                print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
+                return 2
+        print("acquired")
         return 0
 
-    verdict, holder = release(a.vault, a.topic, a.resource, a.goal)
-    if verdict == "not-holder" and holder.get("holder_goal"):
-        print(f"not-holder\t{holder['holder_goal']}")
-    else:
-        print(verdict)
+    results = [(r,) + release(a.vault, topic, r, a.goal) for r in resources]
+    for _, v, h in results:
+        if v == "not-holder":
+            print(f"not-holder\t{h.get('holder_goal', '')}")
+            return 0
+    print("released")
     return 0
 
 

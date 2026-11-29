@@ -226,6 +226,21 @@ class ResourceLockTest(unittest.TestCase):
                               liveness=lambda s: s == "sess-new")
         self.assertEqual("wait", v2)
 
+    def test_resolve_goal_finds_the_declared_resource(self):
+        class FakeOwner:
+            def declaring_topic(self, vault, goal):
+                return TOPIC
+
+        self.rl._OWNER = FakeOwner()
+        topic, resources, reason = self.rl.resolve_goal(
+            self.vault, "Elin Carries a VYRMA-Style Music Video")
+        self.assertEqual(TOPIC, topic)
+        self.assertEqual(["gpu"], resources)
+        self.assertEqual("", reason)
+        # a goal in no Order list resolves to no resource
+        _, none, _ = self.rl.resolve_goal(self.vault, "Some Other Goal")
+        self.assertEqual([], none)
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []
