@@ -120,6 +120,7 @@ class AnswerGateTest(unittest.TestCase):
              mock.patch.object(aa, "post_answer", side_effect=post) as posted, \
              mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
              mock.patch.object(aa, "ATTENTION_STATE_DIR", tempfile.mkdtemp()), \
+             mock.patch.object(aa, "DELIVERY_RETRY_BOUND_SECONDS", 0.0), \
              mock.patch.object(aa, "_sleep", lambda _s: None):
             rc = aa.cmd_answer("i1", "arm", self.REG, out=out, decision=decision)
         return rc, out.getvalue(), posted
@@ -335,6 +336,7 @@ class PermissionTierGateTest(unittest.TestCase):
              mock.patch.object(aa, "fetch_delivery",
                                return_value={"status": "delivered", "carrier": "c"}), \
              mock.patch.object(aa, "ATTENTION_STATE_DIR", tempfile.mkdtemp()), \
+             mock.patch.object(aa, "DELIVERY_RETRY_BOUND_SECONDS", 0.0), \
              mock.patch.object(aa, "_sleep", lambda _s: None):
             rc = aa.cmd_answer("i1", by, self.REG, out=out, decision=decision)
         return rc, out.getvalue(), posted
@@ -422,6 +424,7 @@ class AnswerContentTest(unittest.TestCase):
              mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
              mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"), \
              mock.patch.object(aa, "picks_enabled", return_value=enabled), \
+             mock.patch.object(aa, "DELIVERY_RETRY_BOUND_SECONDS", 0.0), \
              mock.patch.object(aa, "_sleep", lambda _s: None):
             rc = aa.cmd_answer("i1", by, self.REG, out=out, answer_text="go", answerer=answerer)
         return rc, out.getvalue(), posted, state
@@ -474,7 +477,7 @@ class AnswerContentTest(unittest.TestCase):
     def test_undelivered_content_exits_3(self):
         rc, out, _, _ = self._run(status="failed")
         self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
-        self.assertIn("NOT_DELIVERED", out)
+        self.assertIn("BOUND_EXCEEDED", out)
 
     def test_lost_race_never_delivers(self):
         err = urllib.error.HTTPError("u", 409, "conflict", {}, None)
@@ -648,12 +651,14 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
             "payload": "Bash: git status"}
     POSTED = {"answered_at": "t", "answered_by": "arm"}
 
-    def _run(self, reports, wait=35.0, poll=1.0):
+    def _run(self, reports, wait=35.0, poll=1.0, retry_bound=0.0, retry_poll=5.0):
         """Answer `allow` while the store's delivery report walks `reports`.
 
         Each entry is a report dict, or an exception the read raises. The last
         entry repeats, and a fake clock advances one `poll` per read, so the
-        bounded wait is exercised without sleeping.
+        bounded wait is exercised without sleeping. `retry_bound` drives the
+        failed/held re-poll; the default of 0 keeps every pre-retry test on the
+        immediate bound-exceeded path.
         """
         seq = list(reports)
         reads = []
@@ -678,7 +683,9 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
              mock.patch.object(aa, "_sleep", sleep), \
              mock.patch.object(aa, "_clock", lambda: clock[0]), \
              mock.patch.object(aa, "DELIVERY_WAIT_SECONDS", wait), \
-             mock.patch.object(aa, "DELIVERY_POLL_SECONDS", poll):
+             mock.patch.object(aa, "DELIVERY_POLL_SECONDS", poll), \
+             mock.patch.object(aa, "DELIVERY_RETRY_BOUND_SECONDS", retry_bound), \
+             mock.patch.object(aa, "DELIVERY_RETRY_POLL_SECONDS", retry_poll):
             rc = aa.cmd_answer("i1", "arm", [], out=out, decision="allow")
         self.timeouts = timeouts
         return rc, out.getvalue(), reads
@@ -704,18 +711,39 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
 
     def test_failed_attempt_is_not_answered(self):
         # The bdc2f1ed shape: a poller owned the item and the wrapper held no
-        # question, so it recorded `failed`.
-        rc, out, _ = self._run([{"status": "failed", "carrier": "supervisor:attention-poll"}])
+        # question, so it recorded `failed`. With the retry bound at zero the
+        # re-poll is skipped and the refusal is reported as bound-exceeded.
+        rc, out, _ = self._run([{"status": "failed", "carrier": "supervisor:attention-poll"}],
+                               retry_bound=0.0)
         self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
         self.assertNotIn("ANSWERED:", out)
         self.assertIn("RECORDED: i1", out)
-        self.assertIn("NOT_DELIVERED: failed by supervisor:attention-poll", out)
+        self.assertIn("BOUND_EXCEEDED: failed by supervisor:attention-poll", out)
 
     def test_held_attempt_is_not_answered(self):
-        rc, out, _ = self._run([{"status": "held", "carrier": "supervisor:attention-poll"}])
+        rc, out, _ = self._run([{"status": "held", "carrier": "supervisor:attention-poll"}],
+                               retry_bound=0.0)
         self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
         self.assertNotIn("ANSWERED:", out)
-        self.assertIn("NOT_DELIVERED: held by supervisor:attention-poll", out)
+        self.assertIn("BOUND_EXCEEDED: held by supervisor:attention-poll", out)
+
+    def test_a_failed_report_that_later_delivers_is_answered(self):
+        # A later carrier can upgrade a failed write to delivered; the retry is
+        # what lets the arm observe it instead of reporting an open failure.
+        rc, out, _ = self._run([
+            {"status": "failed", "carrier": "supervisor:attention-poll"},
+            {"status": "delivered", "carrier": "supervisor:attention-poll"},
+        ], retry_bound=300.0, retry_poll=5.0)
+        self.assertEqual(rc, 0)
+        self.assertIn("ANSWERED: i1", out)
+        self.assertIn("DELIVERY: delivered by supervisor:attention-poll", out)
+
+    def test_a_failed_report_that_never_delivers_is_bound_exceeded(self):
+        rc, out, _ = self._run([{"status": "failed", "carrier": "supervisor:attention-poll"}],
+                               retry_bound=300.0, retry_poll=5.0)
+        self.assertEqual(rc, aa.EXIT_NOT_DELIVERED)
+        self.assertNotIn("ANSWERED:", out)
+        self.assertIn("BOUND_EXCEEDED: failed by supervisor:attention-poll after 300s", out)
 
     def test_no_attempt_within_the_bound_is_a_failure_not_a_success(self):
         # ⚠️ The third state must never read as success: a wait that times out
@@ -767,7 +795,7 @@ class PermissionDeliveryTruthTest(unittest.TestCase):
         delivered_lines = {line.split(":", 1)[0] for line in delivered.splitlines()}
         failed_lines = {line.split(":", 1)[0] for line in failed.splitlines()}
         self.assertIn("ANSWERED", delivered_lines - failed_lines)
-        self.assertIn("NOT_DELIVERED", failed_lines - delivered_lines)
+        self.assertIn("BOUND_EXCEEDED", failed_lines - delivered_lines)
 
     def test_default_wait_outlasts_the_idle_poll_interval(self):
         # server/attention-poll.mjs reads at idleIntervalMs = 30000 when nothing
