@@ -30,9 +30,11 @@ own workspace is never a manager's to route); the same read reports it as `exclu
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -61,9 +63,16 @@ def parse_iso(value):
 
 
 def fetch_items(store=STORE, token=TOKEN, timeout=10.0):
-    """The store's items, or None when the read failed — UNKNOWN, never `[]`."""
+    """The store's items, or None when the read failed — UNKNOWN, never `[]`.
+
+    ⚠️ The bearer token travels only to the configured store's own origin. A
+    `--store-url` pointing somewhere else is honoured for the read but never handed
+    the credential, so a mistyped or hostile URL cannot harvest it.
+    """
     request = urllib.request.Request(store + "/api/1.0/attention")
-    if token:
+    configured = urllib.parse.urlparse(STORE)
+    target = urllib.parse.urlparse(store)
+    if token and (target.scheme, target.netloc) == (configured.scheme, configured.netloc):
         request.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -80,8 +89,9 @@ def approved_rows(tasks_dir):
             [sys.executable, APPROVED, "--tasks-dir", tasks_dir, "--json"],
             capture_output=True,
             text=True,
+            timeout=120,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
         return None
@@ -91,10 +101,24 @@ def approved_rows(tasks_dir):
         return None
 
 
-def goal_names(rows):
-    """The goal titles the approved-not-started rows name, wikilink brackets stripped."""
+def goal_names(rows, since=None):
+    """Goals holding a GATE-BYPASSED row, wikilink brackets stripped.
+
+    SC4's negative is scoped to a goal holding at least one row that was approved at
+    or after `since` **and** carries no `manager_at_approval` — that row is the gate
+    bypass the card would be asking the operator to dispatch. A goal whose rows all
+    carry a manager is not in the population, so its legitimate card must not count
+    against the criterion. `since=None` disables the approval cutoff (the plain
+    "which goals hold rows" read).
+    """
     out = set()
     for row in rows or []:
+        if since is not None:
+            approved = parse_iso(row.get("approved_at"))
+            if approved is None or approved < since:
+                continue
+        if (row.get("manager_at_approval") or "").strip():
+            continue
         for goal in row.get("goals") or []:
             name = str(goal).strip().strip("[]").strip()
             if name:
@@ -148,7 +172,13 @@ def census(items, start, end, goals=None, humans=None):
             continue
         key = item.get("dedup_key") or ""
         text = " ".join(str(item.get(f) or "") for f in ("payload", "context"))
-        if any(name and name in text for name in humans):
+        # ⚠️ Whole-word, never a bare substring: a row named `Ann` must not exclude a
+        # card that mentions `Announcement`, or the exclusion silently swallows the
+        # target cards SC4's negative read is counting.
+        if any(
+            name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text)
+            for name in humans
+        ):
             result["excluded"] += 1
             result["excluded_items"].append(item.get("item_id"))
             continue
@@ -215,7 +245,7 @@ def main(argv=None):
                 file=sys.stderr,
             )
             return 2
-        goals = goal_names(rows)
+        goals = goal_names(rows, start)
         humans = human_rows(args.tasks_dir)
 
     result = census(items, start, end, goals, humans)

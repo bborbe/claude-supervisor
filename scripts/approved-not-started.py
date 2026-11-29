@@ -196,7 +196,35 @@ def load_claims(tasks_dir):
 _UNSET = object()
 
 
-def cohort_read(rows, cohort_path, claims=_UNSET):
+def identifiers_by_name(tasks_dir):
+    """`{task_identifier: task name}` over every task file, started or not.
+
+    The pinned cohort carries `task_identifier` only, so an absent-from-the-live-set
+    member — one that started, and therefore left the approved-not-started set — has
+    no `name` to join its claim by. The task file still exists on disk and still
+    carries the identifier; this map is that join, so a started row is never
+    misclassified as a bypass.
+    """
+    out = {}
+    try:
+        entries = os.listdir(tasks_dir)
+    except OSError:
+        return out
+    for entry in entries:
+        if not entry.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(tasks_dir, entry), encoding="utf-8") as handle:
+                block = frontmatter(handle.read())
+        except OSError:
+            continue
+        ident = field(block, "task_identifier")
+        if ident:
+            out[str(ident)] = entry[:-3]
+    return out
+
+
+def cohort_read(rows, cohort_path, claims=_UNSET, tasks_dir=None):
     """SC3's cohort read — `(result, error)` over the pinned `task_identifier` set.
 
     Each cohort member lands in exactly one bucket, and the buckets are disjoint by
@@ -218,8 +246,20 @@ def cohort_read(rows, cohort_path, claims=_UNSET):
     if not isinstance(members, list):
         return None, "cohort file %s carries no rows list" % cohort_path
     members = [item for item in members if isinstance(item, dict)]
-    ids = [str(item.get("task_identifier")) for item in members if item.get("task_identifier")]
+    malformed = sum(1 for item in members if not item.get("task_identifier"))
+    ids = []
+    seen = set()
+    for item in members:
+        ident = item.get("task_identifier")
+        if not ident:
+            continue
+        ident = str(ident)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        ids.append(ident)
     by_id = {str(item.get("task_identifier")): item for item in members if item.get("task_identifier")}
+    names = identifiers_by_name(tasks_dir) if tasks_dir else {}
     live = {}
     for row in rows:
         ident = row.get("task_identifier")
@@ -229,6 +269,7 @@ def cohort_read(rows, cohort_path, claims=_UNSET):
         claims = {}
     result = {
         "cohort": len(ids),
+        "malformed": malformed,
         "remaining": 0,
         "moved": 0,
         "claimed_not_started": 0,
@@ -241,7 +282,9 @@ def cohort_read(rows, cohort_path, claims=_UNSET):
             # was disposed of. Its claim still decides the bucket: a started row
             # carries a `worker_session_id`, and reporting it as a bypass would
             # count a row that did start as one that never did.
-            name = " ".join(str(by_id.get(ident, {}).get("name") or "").split())
+            name = " ".join(
+                str(by_id.get(ident, {}).get("name") or names.get(ident) or "").split()
+            )
             claim = (claims or {}).get(name) if claims is not None else "unknown"
         else:
             claim = row.get("claim")
@@ -445,6 +488,7 @@ def collect(tasks_dir, live, now, claims=_UNSET):
                 "role": field(block, "role"),
                 "task_identifier": field(block, "task_identifier"),
                 "goals": list_field(block, "goals"),
+                "manager_at_approval": field(block, "manager_at_approval"),
                 "claim": "unknown" if claims is None else claims.get(entry[:-3]),
             }
         )
@@ -559,7 +603,7 @@ def main(argv=None):
     rows = collect(args.tasks_dir, live, now, claims=claims)
 
     if args.cohort:
-        result, error = cohort_read(rows, args.cohort, claims)
+        result, error = cohort_read(rows, args.cohort, claims, args.tasks_dir)
         if error:
             print("❌ %s" % error, file=sys.stderr)
             return 1

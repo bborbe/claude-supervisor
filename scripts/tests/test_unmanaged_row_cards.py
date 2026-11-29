@@ -70,10 +70,27 @@ class Census(unittest.TestCase):
         items = [
             card("t1", "fleet-propose-manager:Goal A", "2026-11-30T00:00:00Z"),
             card("t2", "fleet-propose-manager:Goal B", "2026-11-30T00:00:00Z"),
+            card("c1", "fleet-approve-manager:Goal B", "2026-11-30T00:00:00Z"),
         ]
         result = urc.census(items, START, END, goals={"Goal A"})
         self.assertEqual(result["target"], 1)
         self.assertEqual(result["target_items"][0]["goal"], "Goal A")
+        # The control class is never scoped by the target goal filter.
+        self.assertEqual(result["control"], 1)
+
+    def test_a_human_name_is_matched_whole_word_only(self):
+        """`Ann` must not exclude a card that mentions `Announcement`."""
+        items = [
+            card(
+                "t1",
+                "fleet-propose-manager:Goal A",
+                "2026-11-30T00:00:00Z",
+                payload="Announcement for Goal A",
+            )
+        ]
+        result = urc.census(items, START, END, humans={"Ann"})
+        self.assertEqual(result["excluded"], 0)
+        self.assertEqual(result["target"], 1)
 
     def test_an_empty_goal_set_drops_every_target(self):
         """An empty set is the filter with no rows, not the absence of a filter."""
@@ -95,6 +112,18 @@ class GoalNames(unittest.TestCase):
     def test_wikilink_brackets_are_stripped(self):
         rows = [{"goals": ["[[Goal A]]", "Goal B"]}]
         self.assertEqual(urc.goal_names(rows), {"Goal A", "Goal B"})
+
+    def test_only_gate_bypassed_rows_name_their_goal(self):
+        """A row with a manager is not the bypass population SC4 counts."""
+        rows = [
+            {"goals": ["[[Bypassed]]"], "approved_at": "2026-11-30T00:00:00Z",
+             "manager_at_approval": ""},
+            {"goals": ["[[Gated]]"], "approved_at": "2026-11-30T00:00:00Z",
+             "manager_at_approval": "Some Manager"},
+            {"goals": ["[[Old]]"], "approved_at": "2026-11-01T00:00:00Z",
+             "manager_at_approval": ""},
+        ]
+        self.assertEqual(urc.goal_names(rows, START), {"Bypassed"})
 
 
 class UnreadableStore(unittest.TestCase):
