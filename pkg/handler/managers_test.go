@@ -132,7 +132,10 @@ var _ = Describe("Managers", func() {
 				"reason": "1 runnable task",
 				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0},
 				"state_key": "` + key + `",
-				"driven": false
+				"driven": false,
+				"wake": "",
+				"park_count": 0,
+				"subject_defer_date": ""
 			}],
 			"counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
 		}`))

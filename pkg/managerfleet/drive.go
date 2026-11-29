@@ -25,6 +25,15 @@ const DefaultDriveLine = "/unblock"
 // short enough that one hung terminal command does not hold the drive for good.
 const DefaultDriveSendTimeout = 45 * time.Second
 
+// DefaultDriveTimeout bounds everything a drive does BEFORE the send, with the
+// slot held: the census, the pid lookup, the pane join and the screen read. Each
+// is a file walk or a terminal command, and without a bound of its own a hung one
+// holds the slot for as long as the request lives — and a request with no deadline
+// lives for good. A census is seconds; 90 s is far past a healthy pass and well
+// short of "until the daemon restarts". The send has its own bound and is not cut
+// by this one.
+const DefaultDriveTimeout = 90 * time.Second
+
 // The results a drive can answer with, beside a pane-guard verdict, which is
 // returned verbatim (`skip:spinner`, `skip:operator-ask`, `error:unreadable`, …).
 const (
@@ -151,28 +160,42 @@ type Driver struct {
 	// SendTimeout bounds the send and the ledger write together. Zero means
 	// DefaultDriveSendTimeout.
 	SendTimeout time.Duration
+	// Timeout bounds the steps before the send, with the slot held. Zero means
+	// DefaultDriveTimeout.
+	Timeout time.Duration
 
-	// slot is the one-drive-at-a-time lock, held from the census read to the
-	// ledger write, so two concurrent requests for one manager cannot both read
-	// "not driven" and both type. It is a channel and not a mutex so a queued
-	// request can give up when its own context ends.
+	// slot is the one-at-a-time lock, held from the census read to the ledger
+	// write, so two concurrent requests for one manager cannot both read "not
+	// driven" and both type. It is a channel and not a mutex so a queued request
+	// can give up when its own context ends.
+	//
+	// The park takes the SAME slot (Parker.Driver): one drive or one park runs at a
+	// time per daemon, so a park never closes a manager a drive is typing into, and
+	// a drive never types into one a park is closing.
 	slot     chan struct{}
 	slotOnce sync.Once
 }
 
-// acquire takes the drive slot, or gives up when ctx ends first.
+// acquire takes the slot, or gives up when ctx ends first.
 func (d *Driver) acquire(ctx context.Context) error {
 	d.slotOnce.Do(func() { d.slot = make(chan struct{}, 1) })
 	select {
 	case d.slot <- struct{}{}:
 		return nil
 	case <-ctx.Done():
-		return errors.Wrapf(ctx, ctx.Err(), "wait for the drive in progress")
+		return errors.Wrapf(ctx, ctx.Err(), "wait for the drive or park in progress")
 	}
 }
 
 func (d *Driver) release() {
 	<-d.slot
+}
+
+func (d *Driver) timeout() time.Duration {
+	if d.Timeout <= 0 {
+		return DefaultDriveTimeout
+	}
+	return d.Timeout
 }
 
 func (d *Driver) sendTimeout() time.Duration {
@@ -228,7 +251,11 @@ func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, erro
 		return DriveResult{}, errors.Wrapf(ctx, err, "queue drive of %s", sessionID)
 	}
 	defer d.release()
-	return d.drive(ctx, sessionID)
+	// The bound starts once the slot is held: it limits the work, not the wait for
+	// a turn. The send detaches from it and runs under its own (see send).
+	bounded, cancel := context.WithTimeout(ctx, d.timeout())
+	defer cancel()
+	return d.drive(bounded, sessionID)
 }
 
 // drive is Drive with the slot held.

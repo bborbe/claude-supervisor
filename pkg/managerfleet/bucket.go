@@ -195,6 +195,10 @@ type Input struct {
 	Stopped bool
 	// Tasks are the subject's tracked tasks.
 	Tasks []TaskFacts
+	// SubjectDeferDate and SubjectFlagged are the subject page's own `defer_date`
+	// and operator flag. No rule reads them; the census carries them to the park.
+	SubjectDeferDate string
+	SubjectFlagged   bool
 }
 
 // Verdict is one manager's bucket, the sentence that explains it, and the tally

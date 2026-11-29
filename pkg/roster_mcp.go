@@ -52,6 +52,7 @@ const (
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
 	ToolManagerCensus          ToolName = "manager_census"
 	ToolManagerDrive           ToolName = "manager_drive"
+	ToolManagerPark            ToolName = "manager_park"
 )
 
 // RosterToolNames is every tool the roster face exposes, in listing order.
@@ -79,6 +80,7 @@ func RosterToolNames() []ToolName {
 		ToolFleetSlashCommand,
 		ToolManagerCensus,
 		ToolManagerDrive,
+		ToolManagerPark,
 	}
 }
 
@@ -182,6 +184,10 @@ type RosterToolServer struct {
 	// value POST /api/1.0/managers/drive serves. Nil means manager_drive refuses
 	// with "manager_drive is not wired".
 	Drive ManagerDriver
+	// Park is the manager park this face serves as manager_park — the same value
+	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
+	// "manager_park is not wired".
+	Park ManagerParker
 	// Scripts runs claude-supervisor's answer-path probe before a headless
 	// spawn_agent creates a child. A headless worker's permission gates park with
 	// the session that spawned it and no other session can release them, so a
@@ -383,6 +389,8 @@ func (s *RosterToolServer) invoke(
 		return s.managerCensus(ctx)
 	case ToolManagerDrive:
 		return s.managerDrive(ctx, args)
+	case ToolManagerPark:
+		return s.managerPark(ctx, args)
 	default:
 		return "", errors.Errorf(ctx, "unknown tool %q", name)
 	}
@@ -1767,6 +1775,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
+	definitions = append(definitions, managerParkToolDefinition())
 	definitions = append(definitions, modeToolDefinitions()...)
 	return append(definitions, openToolDefinitions()...)
 }

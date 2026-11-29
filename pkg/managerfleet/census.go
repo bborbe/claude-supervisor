@@ -45,6 +45,28 @@ type Row struct {
 	// the bucket and its reason already say it. A consumer in this process that
 	// must tell the deliberate stop from another wait reads it here.
 	Stopped bool `json:"-"`
+	// Wake is the instant a park of this manager would defer its subject to when
+	// the request names none (see DefaultWake), RFC3339. Empty unless the row is in
+	// a wait bucket.
+	Wake string `json:"wake"`
+	// ParkCount is how many times in a row this manager was parked in its current
+	// state. Zero when it never was, when its state has moved since, and when the
+	// park ledger cannot be read.
+	ParkCount int `json:"park_count"`
+	// SubjectDeferDateWire is the subject page's own `defer_date` — what the page
+	// says NOW, where Wake is only what a park WOULD write. RFC3339 when the value
+	// parses (a bare date is local midnight), the value as written when it does
+	// not, and empty when the page carries none and for an UNRESOLVED row.
+	SubjectDeferDateWire string `json:"subject_defer_date"`
+	// Open is the subject's non-terminal tracked tasks — the waits. Not on the
+	// wire; the park reads them to date the wake and to word its card.
+	Open []TaskFacts `json:"-"`
+	// SubjectDeferDate is the subject page's own `defer_date`, as written. Not on
+	// the wire; it is what a refused park restores.
+	SubjectDeferDate string `json:"-"`
+	// SubjectFlagged reports the operator's flag on the subject page. Not on the
+	// wire; it decides whether anything reopens a parked manager.
+	SubjectFlagged bool `json:"-"`
 }
 
 // BucketCounts is how many managers each bucket holds.
@@ -161,6 +183,18 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			row.Stopped = input.Stopped
 			row.StateKey = StateKey(verdict.Bucket, input.Tasks)
 			row.Driven = driven(ctx, cfg.StateDir, row)
+			row.Open = openTasks(input.Tasks)
+			row.SubjectDeferDate = input.SubjectDeferDate
+			row.SubjectDeferDateWire = input.SubjectDeferDate
+			if instant, ok := deferInstant(input.SubjectDeferDate); ok {
+				row.SubjectDeferDateWire = instant.Format(time.RFC3339)
+			}
+			row.SubjectFlagged = input.SubjectFlagged
+			row.ParkCount = parkCount(ctx, cfg.StateDir, row)
+			if isWaitBucket(verdict.Bucket) {
+				wake, _, _ := parkWake(stamp.Time(), row, nil)
+				row.Wake = wake.Format(time.RFC3339)
+			}
 		}
 		report.Managers = append(report.Managers, row)
 		report.Counts.add(verdict.Bucket)
@@ -272,7 +306,7 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	if branch != manager.Kind {
 		return unreadable("registered as a " + manager.Kind + " but the page is a " + branch)
 	}
-	status, err := subjectStatus(ctx, vault, manager.Kind, manager.Subject)
+	page, err := subjectPage(ctx, vault, manager.Kind, manager.Subject)
 	if err != nil {
 		return unreadable(manager.Kind + " page could not be read: " + err.Error())
 	}
@@ -286,7 +320,9 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	if err != nil {
 		return unreadable("tracked tasks could not be read: " + err.Error())
 	}
-	in.SubjectStatus = status
+	in.SubjectStatus = strings.Trim(page.Status, `'"`)
+	in.SubjectDeferDate = page.DeferDate
+	in.SubjectFlagged = page.OperatorFlagged
 	in.Stopped = state == pkg.SubjectStateStopped
 	in.Tasks = make([]TaskFacts, 0, len(prepared.Tasks))
 	for _, task := range prepared.Tasks {
@@ -311,12 +347,13 @@ func (r *subjectReader) vaultPath(name string) (path string, reason string) {
 	return path, ""
 }
 
-// subjectStatus reads the subject page's own `status`. A page with no
-// frontmatter or no status reads as the empty status, which no rule matches.
+// subjectPage reads the subject page's own frontmatter through the sweep gate's
+// page parser: its `status`, its `defer_date` and the operator's flag. A page with
+// no frontmatter reads as the zero page — the empty status, which no rule matches.
 //
 // The subject has already passed sweepgate.ResolveSubject, which refuses a name
 // that would traverse a path.
-func subjectStatus(ctx context.Context, vault, kind, subject string) (string, error) {
+func subjectPage(ctx context.Context, vault, kind, subject string) (sweepgate.Task, error) {
 	folder := "24 Goals"
 	if kind == KindTopic {
 		folder = "23 Topics"
@@ -324,11 +361,24 @@ func subjectStatus(ctx context.Context, vault, kind, subject string) (string, er
 	path := filepath.Join(vault, folder, subject+".md")
 	raw, err := os.ReadFile(path) //nolint:gosec // a configured vault plus a subject ResolveSubject validated
 	if err != nil {
-		return "", errors.Wrapf(ctx, err, "read subject page %s", path)
+		return sweepgate.Task{}, errors.Wrapf(ctx, err, "read subject page %s", path)
 	}
-	frontmatter, ok := sweepgate.SplitFrontmatter(string(raw))
-	if !ok {
-		return "", nil
+	page, _ := sweepgate.ParseTask(subject, string(raw), time.Time{})
+	return page, nil
+}
+
+// openTasks returns the non-terminal tasks, in the order given.
+func openTasks(tasks []TaskFacts) []TaskFacts {
+	open := make([]TaskFacts, 0, len(tasks))
+	for _, task := range tasks {
+		if task.Class != ClassTerminal {
+			open = append(open, task)
+		}
 	}
-	return strings.Trim(sweepgate.FMScalar(frontmatter, "status"), `'"`), nil
+	return open
+}
+
+// isWaitBucket reports the two buckets a manager waits in.
+func isWaitBucket(bucket Bucket) bool {
+	return bucket == BucketWaitOperator || bucket == BucketWaitExternal
 }

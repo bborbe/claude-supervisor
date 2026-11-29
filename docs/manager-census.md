@@ -7,9 +7,13 @@ sentence that explains it, and the task counts it was decided from.
 The census reads. It writes no state, wakes no session, types into no pane and closes nothing.
 The code is `pkg/managerfleet`; both faces serve the same value, so they return the same JSON.
 
-One action is built on it: `POST /api/1.0/managers/drive` types one line into a waiting
-manager's pane, once per state. It is a separate route with its own section,
-[The unblock drive](#the-unblock-drive); the census itself stays read-only.
+Two actions are built on it, each a separate route with its own section; the census itself
+stays read-only:
+
+- `POST /api/1.0/managers/drive` types one line into a waiting manager's pane, once per state
+  — [The unblock drive](#the-unblock-drive);
+- `POST /api/1.0/managers/park` defers a driven, still-waiting manager's subject and closes its
+  session — [The park](#the-park).
 
 ## Which sessions are rows
 
@@ -44,7 +48,10 @@ error.
       "reason": "1 live worker, 2 runnable tasks",
       "counts": {"runnable": 2, "operator": 0, "external": 1, "terminal": 4, "live_workers": 1, "parked_workers": 0},
       "state_key": "9f2c…64 hex characters",
-      "driven": false
+      "driven": false,
+      "wake": "",
+      "park_count": 0,
+      "subject_defer_date": ""
     }
   ],
   "counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
@@ -65,6 +72,9 @@ error.
 | `counts` (row) | the manager's tracked tasks per class — `runnable`, `operator`, `external`, `terminal` — plus `live_workers` and `parked_workers` |
 | `state_key` | the name of the state the manager is in — see [State key](#state-key); empty for an `UNRESOLVED` row |
 | `driven` | `true` when the drive ledger holds this `state_key`: the manager was already driven in exactly this state. `false` for an `UNRESOLVED` row and when the ledger cannot be read |
+| `wake` | the instant a park would park the subject until when the request names none — the subject's own future `defer_date` when it has one, else the capped default — see [The wake](#the-wake), RFC3339; empty unless the row is in a wait bucket |
+| `subject_defer_date` | the subject page's own `defer_date` as it stands now — RFC3339 when the value parses (a bare date is local midnight), the value as written when it does not, empty when the page carries none and for an `UNRESOLVED` row. `wake` is what a park *would* write; this is what the page *does* say, so a subject that gained no defer date reads empty here whatever `wake` shows |
+| `park_count` | how many times in a row the manager was parked in its **current** state; `0` when it never was, when its state has moved since, and when the park ledger cannot be read |
 | `counts` (top) | how many managers each bucket holds |
 
 Errors use the `{"error": {"code", "message"}}` shape. A method other than `GET` is `405`. A
@@ -293,6 +303,13 @@ Notes on the checks:
   typed line unrecorded. They are bounded by their own deadline instead (45 s): a send that
   does not finish in it is an unverified send — `refused:unverified-send`, no ledger record —
   so one hung terminal command cannot hold the slot for good.
+- **The steps before the send are bounded too.** The census, the pid lookup, the pane join and
+  the screen read run with the slot held, under one bound of their own (90 s,
+  `DefaultDriveTimeout`) that starts when the slot is taken — it limits the work, not the wait
+  for a turn. A census cut by it is an error (`500`); a screen read cut by it is an unread
+  screen, `error:unreadable`. Either way nothing is typed and the slot is freed. The send
+  detaches from this bound and runs under its own.
+- **The slot is shared with the park.** One drive or one park runs at a time per daemon.
 - **A machine wait does not refuse.** A waiting manager's resting screen *is* a machine wait, so
   the guard is asked with that allowed. An operator ask, a modal, a spinner and typed text in
   the composer still refuse — a `WAIT-OPERATOR` manager whose last closer asks the operator
@@ -322,12 +339,210 @@ per-subject files:
 - If the line was typed and the record could not be written, the result is still `delivered`,
   and `detail` says the record is missing — the next call would type the line again.
 
+## The park
+
+`POST /api/1.0/managers/park` and the MCP tool `manager_park` close **one** waiting manager
+until its wait can have ended: the subject page is deferred to a wake instant, and the manager's
+session is closed. A manager that was driven, still waits, and has every worker closed holds a
+session open to do nothing. The code is `managerfleet.Parker`.
+
+Request: `{"session_id": "<the manager's session id>", "wake": "<RFC3339, optional>"}`.
+
+Response, `200` for every well-formed request:
+
+```json
+{
+  "session_id": "11111111-1111-4111-8111-111111111111",
+  "subject": "Ship It",
+  "kind": "goal",
+  "bucket": "WAIT-EXTERNAL",
+  "state_key": "9f2c…64 hex characters",
+  "result": "parked",
+  "detail": "deferred to the earliest date its waits name",
+  "wake": "2026-12-05T00:00:00+01:00",
+  "park_count": 1,
+  "card_requested": false,
+  "reopen_path": "flagged tick, once the defer date passes"
+}
+```
+
+The checks run in this order. The first that answers ends the call with nothing written.
+
+| # | Check | `result` when it ends the call |
+|---|---|---|
+| 1 | the session has a census row | `refused:unknown-session` |
+| 2 | the row's vault is in this daemon's vault family | `refused:other-family` |
+| 3 | the row is resolved | `refused:unresolved` |
+| 4 | the bucket is `WAIT-OPERATOR` or `WAIT-EXTERNAL` | `skip:not-wait-bucket` |
+| 5 | it is not the stood-down row (a stand-down marker over runnable work) | `skip:deliberate-stop` |
+| 6 | the drive ledger holds the current `state_key` | `skip:not-driven` · `refused:ledger-unreadable` |
+| 7 | `live_workers + parked_workers == 0` | `skip:live-workers` |
+| 8 | the wake is at least 60 minutes away (a requested wake more than 7 days ahead was already a `400`) | `skip:short-wait` |
+| 9 | the session's pid joins to a pane, its sleep marker can be read, and the pane guard reads the pane as idle | `skip:no-pane` · `refused:pane-join-failed` · `refused:subject-state-unreadable` · the guard's verdict, verbatim (`skip:operator-ask`, `skip:spinner`, `skip:sleeping`, …) |
+| 10 | the park ledger can be read | `refused:ledger-unreadable` |
+| 11 | the pending record and the subject's `defer_date` are written (skipped when the subject keeps its own future date) | `refused:pending-record-failed` · `refused:defer-failed` |
+| 12 | `close-worker.py` closes the session | `refused:<its reason token>` · `refused:close-worker-error` · `refused:close-worker-unrunnable`, each with `; restore-failed` appended when the restore failed too |
+| — | all passed | `parked` |
+
+Notes on the checks:
+
+- **Driven first.** A manager is parked only in a state it was already driven in: it was asked
+  whether the wait still holds, and it is still waiting. A manager the drive left alone —
+  because its screen asks the operator, say — is `skip:not-driven` and stays open. That is
+  intended.
+- **An open question is not idle.** The pane guard is the drive's, asked the same way. A manager
+  whose last closer asks the operator answers `skip:operator-ask`: it is waiting on the operator
+  with a question on screen, and closing it would take the question away.
+- **A sleeping subject is already date-gated.** `skip:sleeping`, and nothing changes.
+- **A live worker never reaches check 7.** A live worker makes the manager `WORKING`, which
+  check 4 ends. Check 7 is what a *parked* worker reaches: it changes no bucket and is still a
+  session, and a manager is closed only when all its workers are.
+- **The family rule** is the drive's: `pkg.RefuseForeignVault` against the daemon's own vault. It is
+  **inactive when the daemon names no vault of its own** (neither `--vault` nor
+  `--sweep-gate-vault`): such a daemon parks a manager of any family.
+- **One drive or one park at a time.** The park takes the drive's slot before it reads the
+  census, so it acts on the row as it is when its turn comes, a park never closes a manager a
+  drive is typing into, and a drive never types into one a park is closing. A request whose
+  context ends while it is queued is an error (`500`), with nothing written.
+- **The whole park is bounded** (5 min, `DefaultParkTimeout`), from the moment the slot is
+  taken. It is larger than the drive's bound because it contains the close: `close-worker.py`
+  alone is allowed three minutes. A close cut by the bound is
+  `refused:close-worker-unrunnable`, and the restore then runs under a bound of its own (30 s)
+  rather than the one that just passed.
+- **A disconnect after the checks changes nothing.** From the defer on, the park runs detached
+  from the request's cancellation: a client that goes away cannot leave the subject deferred
+  with its manager open.
+
+### The wake
+
+In this order:
+
+1. **A date the subject already carries.** A subject page whose own `defer_date` is still in
+   the future keeps it. The park never overwrites or shortens a date somebody set: that date is
+   the wake, whatever the request or the waits say, no defer is written, and a refused close has
+   nothing to restore. `detail` says the date was kept. The 60-minute floor applies to it too
+   (`skip:short-wait`); the 7-day cap does not, because capping would shorten it.
+2. **The request's `wake`**, when it names one. A wake more than **7 days** ahead
+   (`MaxParkWait`) is a malformed request: `400`.
+3. Otherwise, when **every** open task is dated — carries a `defer_date` still in the future —
+   the **earliest** of those instants, used exactly as written: no margin is added and none
+   taken. A bare date is local midnight, the start of the day the task comes back on. A date
+   further out than 7 days parks until **now + 7 d** instead.
+4. Otherwise — one open task undated, a date already past or unreadable, or no open task at all
+   — nothing says when the wait ends, and the wake is **now + 4 h**.
+
+`DefaultWake` is the pure function behind 3 and 4, and `parkWake` the one behind all four; the
+census reports `parkWake`'s answer for a request that names no wake as `wake` on every wait row.
+
+### Defer, close, restore
+
+1. The subject's own `defer_date` is read (by the census, in the same call).
+2. A **pending record** is written — see [The pending record](#the-pending-record).
+3. The subject is deferred to the wake through `vault-cli --vault <vault> <kind> defer --
+   <subject> <RFC3339>`, the argv `pkg.VaultCLIDeferWriter` uses for the parked-row gate plus a
+   `--`, so a title beginning with a dash is read as a name. The defer comes **before the
+   close** because `close-worker.py` refuses a goal or topic manager whose page is neither
+   terminal nor deferred to a future date: the date is what makes the close legal.
+   - A defer that **reports failure** is not proof that nothing was written — a vault-cli killed
+     by the deadline may have written first. The date is read back
+     (`<kind> get -- <subject> defer_date`). Unchanged: `refused:defer-failed`, nothing to undo.
+     Changed, or unreadable: the restore below runs, and the result is `refused:defer-failed`,
+     with `; restore-failed` when that fails.
+   - Steps 2 and 3 are skipped for a subject that keeps its own date (wake rule 1).
+4. The session is closed by claude-supervisor's `close-worker.py`, unchanged:
+   `python3 <close-worker-script> <session-id>` (`--close-worker-script`, default the deployed
+   marketplace clone), bounded at three minutes. **The exit code is the authority.** Exit `0`
+   is a close, whatever was printed. Any other exit is a refusal, and the **first line of its
+   stdout** — the script's stable reason token (`task-not-terminal`, `busy-target`,
+   `gate-held`, `held-session`, `dirty-worktree`, …) — is returned verbatim as
+   `refused:<token>`, with the sentence after it as `detail`. A non-zero exit that printed the
+   close outcome `unanchored-closed` is still a refusal under that token, and `detail` says the
+   exit code contradicted it. A failure that printed no bare token is
+   `refused:close-worker-error`; a script that could not run or did not finish is
+   `refused:close-worker-unrunnable`.
+5. On any refusal the subject's `defer_date` is restored. A previous date **still in the
+   future** is written back exactly as the page wrote it (`<kind> defer -- <subject>
+   <previous>`). A previous date that has **passed**, or none, is restored by **clearing** the
+   field (`<kind> clear -- <subject> defer_date`): vault-cli refuses to defer to a past date,
+   and an expired date is what a previously parked subject carries.
+6. **If the restore fails too**, the result is `refused:<token>; restore-failed` and `detail`
+   begins `RESTORE FAILED`: the subject is deferred with its manager still open, which hides the
+   row from every tick until the date passes. It names the subject, the date and both errors,
+   and the pending record is kept so the restore is tried again.
+
+**A successful close also stands the subject down.** `close-worker.py` writes the subject's
+`.stopped` stand-down marker when it closes a manager, so a parked subject carries one. Whether
+the manager the flagged tick reopens after the wake re-arms over that marker is verified live;
+nothing in this code checks or guarantees it.
+
+### The pending record
+
+`<state dir>/<kind>--<slug>.park-pending.json` —
+`{session_id, previous_defer_date, wake, started_at, kind, subject, vault}` — is written
+**before** the defer and removed once the park is **settled**: the session closed, or the
+previous date put back. It covers the window between the park's two writes: a daemon that dies
+after the defer and before the close leaves a subject deferred with its manager open, and
+nothing else records that it happened.
+
+It is reconciled in two places — at the start of every park call for that subject (after the
+family check, so a refused request touches nothing), and once at daemon start (bounded at 60 s,
+on the daemon's slot, logging only).
+
+The state directory is global to the machine while the slot is one daemon's, and a record says
+little by itself. So a record is **acted on only when all of these hold**; anything less leaves
+the page alone:
+
+| The record… | Otherwise |
+|---|---|
+| is of this daemon's vault family (`RefuseForeignVault` on its `vault`) | **left untouched** — it is another daemon's, which may be between its defer and its close |
+| is older than one park can run (`started_at` + the park's bound, 5 min) | **left untouched** — a park may be in flight |
+| names a manager session that is still live | **dropped** — the close succeeded and only the record was left |
+| names a `wake` still in the future | **dropped**, page untouched — nothing is left to undo |
+| matches the page: the page's `defer_date`, read now, is exactly that `wake` | **dropped**, page untouched — the date is one somebody set since, not this park's |
+
+When all hold, the park deferred the subject and never closed its manager: the previous date is
+restored by rule 5, the record is removed, and it is reported — in `detail` on the park call,
+which then goes on to answer as any other, and as a log line at start.
+
+The last two rows are what keep the reconcile from undoing a park that worked. The flagged tick
+resumes a parked manager under the **same session id**, so a correctly parked-and-resumed
+subject whose record was not removed looks live too; its wake has passed, so the record is
+dropped and the page is not written.
+
+A record whose restore fails, or whose page cannot be read, is kept and tried again at the next
+of those two moments. A park that cannot write the record does nothing else:
+`refused:pending-record-failed`. A park that completed and cannot remove its record tries the
+removal once more and then says so in `detail`; the park stands.
+
+`reopen_path` says what brings a parked manager back: `flagged tick, once the defer date passes`
+for a subject carrying the operator's flag, and `none (unflagged)` for one that does not. An
+unflagged subject is parked all the same — no tick selects it, so nothing reopens it by itself.
+
+### The park ledger and the card
+
+`<state dir>/<kind>--<slug>.park.json`, one record per subject, beside the drive ledger:
+
+```json
+{"state_key": "9f2c…", "count": 2, "parked_at": "2026-11-29T12:00:00+01:00", "wake": "2026-11-29T16:00:00+01:00", "session_id": "1111…"}
+```
+
+`count` is the number of **consecutive** parks on an unchanged `state_key`; a park in another
+state restarts it at one. The record is written after a successful close, atomically.
+
+The **third** consecutive park posts one card to the operator's attention board
+(`card_requested: true`): the manager was reopened twice and found the same wait, so the wait
+is the operator's to look at. It is posted with claude-supervisor's `attention-ask.py`
+(`--attention-ask-script`) as an `ack` — it reports and asks nothing, so it needs no session
+alive to answer to — and names the subject, the count, the wake and each open task's wait. The
+card is posted on the third park only; the fourth and later post none. A ledger or card that
+could not be written does not undo the park — the session is closed — and `detail` says so.
+
 ## What the census does not do
 
 - It does not wake, drive, park or close a manager, and it does not open or resume a session.
-  The drive is a separate route; `GET /api/1.0/managers` types nothing.
+  The drive and the park are separate routes; `GET /api/1.0/managers` types and closes nothing.
 - It does not write a state file, a card or a ledger row. It reads the drive ledger to report
-  `driven`.
+  `driven` and the park ledger to report `park_count`.
 - It does not report managers that are not live. A subject whose manager has exited has no row.
 - It does not report a date-gated sleep. A `.sleeping` marker is not read; a sleeping manager is
   bucketed by its tasks.
