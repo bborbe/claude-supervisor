@@ -227,15 +227,19 @@ Both are interval jobs inside the `claude-wrapper` daemon (`pkg/fleet_pusher.go`
 live in this repo were retired with it. `docs/fleet-pusher.md` records the flags, the log lines and
 the rollback.
 
-## Changelog fold guard
+## Changelog fragments
 
-The fold is guarded twice. `.github/workflows/changelog-unreleased-fold.yml` runs on every pull request and **predicts** it: it computes the merge with `git merge-tree --write-tree` and fails when a pending `## Unreleased` bullet would land under an already-released heading. `.github/workflows/changelog-fold.yml` runs on every push to master and **detects** it in the real merged tree: it fails when a bullet sits under a released section whose tag does not contain its merge.
+Every PR that changes source adds `changelog.d/<slug>.md` and does **not** edit `CHANGELOG.md`. A shared `## Unreleased` block put every PR on the same lines, so every merge re-conflicted every open PR and every release re-conflicted them again. Format, ordering and lifecycle: `changelog.d/README.md`.
 
-The precheck is the one that saves the mail. Between 2026-10-30 and 10-31 the post-merge guard was red for 91 consecutive master runs — 91 detections, not 91 prevented, one failure mail each. Run the precheck locally before pushing: `CHANGELOG_ROOT=$PWD CHANGELOG_BASE_REF=origin/master bash <path-to-bborbe-coding>/scripts/check-changelog-unreleased-fold.sh`.
+The fold is post-merge. `.github/workflows/changelog-fold.yml` runs on the push to master, concatenates the pending fragments into `## Unreleased` in filename-sort order (`scripts/changelog-fold.py`), and deletes them. The release cut then promotes `## Unreleased` exactly as before, so neither the release watcher nor the release agent knows fragments exist. Run it locally with `make changelog-fold`; `make check-changelog-fragments` reports whether one is owed.
+
+**Accepted race:** a release poll landing between the merge and the fold commit defers that entry to the next release. It is never lost. Do not "fix" it by extending the watcher.
+
+**Fold guard.** The guard job in `.github/workflows/changelog-fold.yml` runs on every push to master and fails when a bullet sits under a released section whose tag does not contain its merge. The PR-time precheck and its pre-push hook were retired with the fragments change: no PR edits `## Unreleased` any more, so the guard's three preconditions (branch topmost heading `## Unreleased`, base topmost a released `## vX.Y.Z`, a pending bullet the base lacks) can never hold. The guard now reads the assembled output.
 
 **A red run on master blocks the next merge.** Owner: the maintainer. Trigger: a `changelog-fold` workflow run concluding `failure` on master. Repair it in the next PR, or in a PR of its own, before merging anything else — an always-red guard cannot distinguish a new fold from a standing backlog, which is how three folds in a row (#398, #405, #406) were each found by hand while the guard sat red and unread.
 
-The repair direction is decided by the TAG, never by the guard's placement advice alone: `git tag --contains <merge-sha>` names the earliest release carrying the work, and the bullet moves into that `## vX.Y.Z` section. Run the guard locally before pushing: `CHANGELOG_ROOT=$PWD bash <path-to-bborbe-coding>/scripts/check-changelog-fold.sh`.
+The repair direction is decided by the TAG, never by the guard's placement advice alone: `git tag --contains <merge-sha>` names the earliest release carrying the work, and the bullet moves into that `## vX.Y.Z` section.
 
 ## Status
 

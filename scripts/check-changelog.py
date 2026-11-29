@@ -39,11 +39,42 @@ def unreleased_files():
     return [f.strip() for f in changed.splitlines() if f.strip() and f.strip() != "CHANGELOG.md"]
 
 
-text = (pathlib.Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text()
+FRAGMENT_DIR = "changelog.d"
+IGNORED_FRAGMENTS = {"README.md"}
+
+
+def fragment_paths(root):
+    """Pending per-PR fragments, in fold order. A fragment is the entry a PR
+    contributes; the post-merge fold promotes it into `## Unreleased`, so while one
+    is pending the tree is legitimately unreleased without an `## Unreleased` block."""
+    d = root / FRAGMENT_DIR
+    if not d.is_dir():
+        return []
+    return sorted((p for p in d.glob("*.md") if p.name not in IGNORED_FRAGMENTS),
+                  key=lambda p: p.name)
+
+
+root = pathlib.Path(__file__).resolve().parent.parent
+text = (root / "CHANGELOG.md").read_text()
 
 if not text.startswith("# Changelog\n"):
     print("CHANGELOG.md must start with the '# Changelog' preamble", file=sys.stderr)
     sys.exit(1)
+
+frags = fragment_paths(root)
+if frags:
+    entries = [line.rstrip() for p in frags for line in p.read_text().splitlines()
+               if line.startswith("- ")]
+    if not entries:
+        print("changelog.d/ carries fragments with no '- ' entry: "
+              + ", ".join(p.name for p in frags), file=sys.stderr)
+        sys.exit(1)
+    bad = [e for e in entries if not e[2:].startswith(PREFIXES)]
+    if bad:
+        print("fragments without a conventional prefix: " + "; ".join(bad), file=sys.stderr)
+        sys.exit(1)
+    print(f"  changelog ok: {len(entries)} fragment entr(ies) across {len(frags)} file(s)")
+    sys.exit(0)
 
 released = re.findall(r"^## v\d+\.\d+\.\d+$", text, re.M)
 heading = re.search(r"^## Unreleased$", text, re.M)

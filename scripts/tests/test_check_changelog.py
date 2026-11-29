@@ -73,6 +73,35 @@ class CheckChangelogTest(unittest.TestCase):
         self.assertIn("differ from the newest tag", result.stderr)
         self.assertIn("server/thing.mjs", result.stderr)
 
+    def test_pending_fragment_passes_without_unreleased_section(self):
+        """A per-PR fragment is the entry; the fold promotes it post-merge, so a
+        tree carrying one is legitimately unreleased with no `## Unreleased`."""
+        self.write("CHANGELOG.md", RELEASED)
+        self.commit("init")
+        self.git("tag", "v1.0.0")
+        self.write("changelog.d/feat-thing.md", "- feat: a new thing\n")
+        self.write("server/thing.mjs", "export const x = 1;\n")
+        self.commit("code with a fragment")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("fragment entr", result.stdout)
+
+    def test_fragment_without_conventional_prefix_fails(self):
+        self.write("CHANGELOG.md", RELEASED)
+        self.write("changelog.d/bad.md", "- no prefix\n")
+        self.commit("init")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("conventional prefix", result.stderr)
+
+    def test_readme_in_fragment_dir_is_not_an_entry(self):
+        self.write("CHANGELOG.md", RELEASED)
+        self.write("changelog.d/README.md", "# how to write a fragment\n")
+        self.commit("init")
+        self.git("tag", "v1.0.0")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_released_tree_with_only_changelog_repaired_passes(self):
         """Repairing a released section's text after the cut leaves CHANGELOG.md
         differing from the tag while nothing is unreleased. Not a fold."""

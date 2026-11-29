@@ -14,25 +14,16 @@ check-changelog:
 check-changelog-size:
 	@python3 scripts/changelog-archive.py --check
 
-# The changelog fold, caught BEFORE the push. The same script runs in CI as a
-# warning (`changelog-unreleased-fold-guard.yml`), but a blocking CI check must
-# fail the run, and a failed run mails the operator — and this repo cuts a release
-# on every merge, so a branch folds within minutes of going stale and the check
-# fires on nearly every push (measured 2026-11-02: 15 folds, 15 mails in 29 h).
-#
-# ⚠️ It hangs off a PRE-PUSH HOOK, not off `precommit`. The guard reads the
-# CHANGELOG from a COMMIT (`git show <ref>:CHANGELOG.md`), so at `precommit` time
-# it evaluates the previous commit — the one thing that cannot fold. Only after
-# the commit does `HEAD` carry the bullet under test. `make hooks` installs it
-# (`core.hooksPath`), once per clone; every worktree of that clone then gets it.
-hooks:
-	@git config core.hooksPath scripts/hooks
-	@echo "core.hooksPath = $$(git config core.hooksPath) — pre-push fold guard installed"
+# Fold the pending per-PR fragments into `## Unreleased`. The post-merge job runs this
+# on master; run it locally after a merge that landed fragments without the job, or to
+# preview what the next release section will carry.
+changelog-fold:
+	@python3 scripts/changelog-fold.py --root $(CURDIR) --write
 
-# Manual form, for when the hook is not installed. Runs against the committed HEAD.
-check-changelog-unreleased-fold:
-	@CHANGELOG_ROOT=$(CURDIR) CHANGELOG_BASE_REF=origin/master \
-	  bash "$${FOLD_GUARD:-$$HOME/.claude/plugins/marketplaces/coding/scripts/check-changelog-unreleased-fold.sh}"
+# Non-zero while a fold is owed. `check-changelog` already accepts pending fragments,
+# so this is for a post-merge assertion, not a pre-push gate.
+check-changelog-fragments:
+	@python3 scripts/changelog-fold.py --root $(CURDIR) --check
 
 # Rotate the oldest released sections into CHANGELOG-archive.md. Idempotent — a second run
 # reports `nothing to archive`. Both byte limits live in scripts/changelog-archive.py.
@@ -224,4 +215,4 @@ test: check check-server-deps
 # inside `server/` works too.
 precommit: check-versions check-changelog check-changelog-size check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-manager-allowlist check check-server-deps test precommit check-wrote-nothing
+.PHONY: default check-versions check-changelog check-changelog-size changelog-fold check-changelog-fragments changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-manager-allowlist check check-server-deps test precommit check-wrote-nothing
