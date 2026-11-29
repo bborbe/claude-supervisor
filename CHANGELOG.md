@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.73.0
 
 - feat: **a manager's session name carries its tier — `<Subject> Goal Manager` for a goal and `<Subject> Topic Manager` for a topic — so the operator reads the tier from the tab bar, the registry, a fleet table and a gate card without opening the page.** `Fleet Manager` is unchanged. New `pkg/manager_name.go` owns `ManagerName` (the mint) and `ManagerNameCandidates` (the new name, the other tier's name, then the legacy bare `<Subject> Manager`); `openTabName` mints through it, and both lookups that resolve a live manager by name — `open_decision.go`'s `decideManagerBranch` (via the new `liveEntryByManagerName`) and `manager_chain.go`'s chain probe — try every candidate, so a manager opened before the rename is still found, resumed and jumped to instead of duplicated. `manager_kind.go`'s `managerSuffixStrippedNames` drops a trailing ` Manager`, ` Goal Manager` or ` Topic Manager` and keeps the intermediate bare form, because a subject's own title may end in `Goal` or `Topic` (`Some Topic Manager` must still resolve the `Some Topic` page). Transition rule: a live manager keeps its name until it stops; a resume or restart re-mints the new form. Change set: `pkg/manager_name.go` (new), `pkg/manager_name_test.go` (new), `pkg/open_tab.go`, `pkg/open_decision.go`, `pkg/manager_chain.go`, `pkg/manager_kind.go`, `pkg/open_tab_test.go`, `pkg/open_replay_test.go`, `pkg/flagged_tick_test.go`, `CHANGELOG.md`.
 ## v0.72.0
