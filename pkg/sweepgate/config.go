@@ -52,6 +52,9 @@ type Config struct {
 	// previous pass did not see. Its tick may be a baseline that wakes nobody —
 	// see TickRunner.baselineTick.
 	newlyArmed bool
+	// transcripts is the pass's one listing of TranscriptDir, set by PrepareShared.
+	// Nil means "glob per session", which is what every unshared caller gets.
+	transcripts transcriptIndex
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

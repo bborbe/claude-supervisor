@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-wrapper/pkg"
 	"github.com/bborbe/claude-wrapper/pkg/a2a"
 	"github.com/bborbe/claude-wrapper/pkg/handler"
+	"github.com/bborbe/claude-wrapper/pkg/managerfleet"
 	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
@@ -717,6 +718,9 @@ func newMux(
 	// guessing names or deriving the classification itself. Registered on the
 	// longer path, so the per-subject route above keeps answering `/api/1.0/sweep`.
 	mux.Handle("/api/1.0/sweep/subjects", handler.SweepSubjects(sweepCfg))
+	// Every live goal and topic manager with exactly one lifecycle bucket each;
+	// contract: docs/manager-census.md. Read-only.
+	mux.Handle("/api/1.0/managers", handler.Managers(newManagerCensus(registry)))
 	// The client-facing MCP face: Codex → wrapper, over streamable HTTP on this
 	// same listener. Not to be confused with --mcp-stdio, which is child-facing
 	// (the wrapper giving its own child a permission tool) and runs in a
@@ -943,6 +947,8 @@ func newRosterServer(
 		// The same lock set the REST and /mcp faces take, so a mode change refuses
 		// with `running a sequence` instead of queuing on this face only.
 		Locks: locks,
+		// The same census GET /api/1.0/managers serves, as the manager_census tool.
+		Census: newManagerCensus(registry),
 		// The append-only switch history; without it every reply says `recorded: false`.
 		PermissionModeLog: pkg.NewPermissionModeLog("", now),
 		// Answer-path guard on the live spawn path: spawn_agent refuses a headless
@@ -1364,6 +1370,18 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	}
 	resolved.Interval = interval
 	return resolved
+}
+
+// newManagerCensus builds the per-manager lifecycle census that
+// GET /api/1.0/managers and the manager_census tool both serve.
+//
+// It reads the sweep gate's state directories through the gate's own defaults and
+// holds nothing between calls, so each face takes its own value and the two still
+// answer identically. Contract: docs/manager-census.md.
+func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	return managerfleet.NewCensus(
+		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+	)
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.

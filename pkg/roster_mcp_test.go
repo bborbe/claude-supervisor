@@ -102,7 +102,7 @@ var _ = ginkgo.Describe("RosterToolServer", func() {
 		gomega.Expect(body.Result.Content[0].Text).To(gomega.ContainSubstring("missing_session_header"))
 	})
 
-	ginkgo.It("lists exactly the fourteen roster tools", func() {
+	ginkgo.It("lists exactly the fifteen roster tools", func() {
 		recorder := postRPC(
 			rosterForServer(),
 			`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
@@ -127,8 +127,22 @@ var _ = ginkgo.Describe("RosterToolServer", func() {
 			"spawn_agent", "send_agent_message", "set_agent_permission_mode",
 			"answer_permission", "await_permission", "pending_permissions",
 			"read_push_config", "run_slash_command", "open_rows", "reload_fleet",
-			"fleet_slash_command",
+			"fleet_slash_command", "manager_census",
 		))
+	})
+
+	ginkgo.It("refuses manager_census by name when no census is wired", func() {
+		// Read-only, so it needs no session header — and a daemon that did not wire
+		// the census refuses the tool rather than answering an empty fleet.
+		recorder := postRPC(
+			rosterForServer(),
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+
+				`{"name":"manager_census","arguments":{}}}`,
+			"",
+		)
+		gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+		gomega.Expect(recorder.Body.String()).To(gomega.ContainSubstring(`"isError":true`))
+		gomega.Expect(recorder.Body.String()).To(gomega.ContainSubstring("manager_census is not wired"))
 	})
 
 	ginkgo.It("requires rows in the open_rows schema", func() {

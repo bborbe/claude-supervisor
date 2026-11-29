@@ -94,10 +94,20 @@ func Bucket(now time.Time, holds map[string]Hold, t Task) (string, string) {
 	if held, ok := HeldLabel(now, holds, t.Session); ok {
 		return held, key
 	}
-	if !deferOverlayExempt[key] && IsDeferred(now, t) {
+	if DeferredOverlay(now, t, key) {
 		return "⏸️ deferred", key
 	}
 	return label, key
+}
+
+// DeferredOverlay reports whether Bucket's deferred overlay applies to a row
+// whose bucket key is key: a future defer_date on a row with no definitive
+// disposition.
+//
+// It is exported so a consumer that needs the overlay as a FACT reads Bucket's own
+// rule rather than matching the rendered label or copying the exempt set.
+func DeferredOverlay(now time.Time, t Task, key string) bool {
+	return !deferOverlayExempt[key] && IsDeferred(now, t)
 }
 
 // Classify is the ordinary bucket precedence, before the overlays.

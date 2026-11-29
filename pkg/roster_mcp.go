@@ -50,6 +50,7 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolManagerCensus          ToolName = "manager_census"
 )
 
 // RosterToolNames is every tool the roster face exposes, in listing order.
@@ -75,6 +76,7 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolManagerCensus,
 	}
 }
 
@@ -170,6 +172,10 @@ type RosterToolServer struct {
 	// pkg.OpenSurface POST /api/1.0/open calls, so the two surfaces cannot
 	// drift. Nil means open_rows refuses with "open_rows is not wired".
 	Open *OpenSurface
+	// Census is the per-manager lifecycle census this face serves as
+	// manager_census — the same value GET /api/1.0/managers serves. Nil means
+	// manager_census refuses with "manager_census is not wired".
+	Census ManagerCensus
 	// Scripts runs claude-supervisor's answer-path probe before a headless
 	// spawn_agent creates a child. A headless worker's permission gates park with
 	// the session that spawned it and no other session can release them, so a
@@ -367,6 +373,8 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolManagerCensus:
+		return s.managerCensus(ctx)
 	default:
 		return "", errors.Errorf(ctx, "unknown tool %q", name)
 	}
@@ -1749,6 +1757,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, runSlashCommandToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, modeToolDefinitions()...)
 	return append(definitions, openToolDefinitions()...)
 }
