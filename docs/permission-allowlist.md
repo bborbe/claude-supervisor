@@ -383,6 +383,10 @@ show    [--key <key>]
   loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
   is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
   belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
+- ⚠️ **Known gap:** the provenance binding is card-id → answer, not card-id → key, so an
+  entry citing *another* real answered standing card still passes `check`. Closing it
+  needs a store lookup by `dedup_key`, which the item endpoint does not serve for closed
+  cards.
 
 ## A tab worker's permission gate — the decided path (2026-11-29)
 

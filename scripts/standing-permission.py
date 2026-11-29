@@ -50,6 +50,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -156,10 +157,21 @@ def write_grant(key: str, grant: dict) -> None:
     """
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     path = grant_path(key)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(grant, indent=2) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    # A unique temp name, not `<key>.tmp`: two keys differing only after a dot
+    # (`a` and `a.b`) would otherwise share one temp path, and a concurrent
+    # writer would publish the other's grant.
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=STATE_DIR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(grant, indent=2) + "\n")
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def poll_once(item_id: str) -> tuple[str, str]:
@@ -348,6 +360,11 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_revoke(args: argparse.Namespace) -> int:
+    # The key is a path segment: `../../settings` would resolve outside the
+    # store and delete an unrelated file. Validated here for the same reason
+    # `request` and `check` validate it.
+    if not KEY_RE.match(args.key):
+        return fail(f"REFUSED: {args.key!r} is not a valid permission key.")
     path = grant_path(args.key)
     try:
         path.unlink()
@@ -359,6 +376,8 @@ def cmd_revoke(args: argparse.Namespace) -> int:
 
 
 def cmd_show(args: argparse.Namespace) -> int:
+    if args.key and not KEY_RE.match(args.key):
+        return fail(f"REFUSED: {args.key!r} is not a valid permission key.")
     keys = [args.key] if args.key else sorted(p.stem for p in STATE_DIR.glob("*.json"))
     found = False
     for key in keys:

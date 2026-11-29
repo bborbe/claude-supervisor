@@ -251,6 +251,17 @@ class StandingPermissionTest(unittest.TestCase):
         self.assertIn("(existing)", out.stdout)
         self.assertNotIn("POSTED", out.stdout)
 
+    def test_revoke_refuses_a_traversing_key(self):
+        """`revoke --key ../../settings` must not resolve outside the store."""
+        out = run("revoke", "--key", "../../settings", store=self.store)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("REFUSED", out.stdout)
+
+    def test_show_refuses_a_traversing_key(self):
+        out = run("show", "--key", "../../settings", store=self.store)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("REFUSED", out.stdout)
+
     def test_revoke_removes_the_entry(self):
         write_entry(
             self.store,
