@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.74.0
 
 - feat: **the park site reads a stored standing permission before it parks a call, so a grant the operator already gave releases a non-operator-tier park with no new card.** `pkg/standing_grant.go` (new) scans `~/.claude/state/standing-permissions/<key>.json` — the store `claude-supervisor`'s `scripts/standing-permission.py` writes — for a grant whose `tool` and `input` match the live call, then re-runs `permission-tier.py` on that live call and releases only a non-`operator` tier; an operator-tier verdict, an unwired guard, and every unusable store file (unreadable body, unknown key shape, `key` disagreeing with the filename, missing `card_id`/`tool`/`input`) fail closed and park as today. The release is answered in-process by `applyPolicy` and recorded as `decided_by: standing-grant` with the grant's `card_id` in the new `grant_card_id` field. `SupervisorPolicy` gains `StandingGrants` and `TierGuard`, wired once in `main.go` through the new `permissionTierGuard()` so the answer surfaces and the park site cannot classify through different probes. Contract and fail-closed rules: `docs/standing-grants.md`. Change set: `pkg/standing_grant.go` (new), `pkg/standing_grant_test.go` (new), `pkg/supervisor.go`, `pkg/policy_decider.go`, `pkg/permissions_log.go`, `main.go`, `docs/standing-grants.md` (new), `CHANGELOG.md`.
 
