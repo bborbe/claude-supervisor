@@ -45,9 +45,11 @@ _DECISION_HEADING = re.compile(r"(?m)^#\s+Decision\s*$")
 _DEFAULT_ROOT = os.path.expanduser("~/Documents/Obsidian")
 
 # Task directory names are per-vault configured, not fixed: private-personal and
-# the seibert vaults use 24/25, while private-starcitizen and private-family use
-# 23/24. Both pairs are scanned; a vault with neither is an incomplete scan.
-TASK_DIR_PAIRS = (("25 Tasks",), ("24 Tasks",), ("23 Tasks",))
+# the seibert vaults use 24/25, private-starcitizen and private-family use 23/24,
+# and the agent runtimes use a lowercase `tasks/`. All are scanned; a vault with
+# none is an incomplete scan. Omitting a layout silently resolves that vault's
+# sessions to `no-task`, which ALLOWS the very cards this gate exists to refuse.
+TASK_DIR_PAIRS = (("25 Tasks",), ("24 Tasks",), ("23 Tasks",), ("tasks",), ("Tasks",))
 
 
 def split_frontmatter(text):
