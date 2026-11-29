@@ -1,0 +1,84 @@
+[
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Progressing",
+    "expected_state": "not-absent",
+    "expected_decision": "held",
+    "note": "in_progress + execution with a live session must be held, never reopened. The census token for a live task is not-absent: decision() returns it at flagged_tick.go:1847 before the Branch==jump check that yields already-live, and the vault-API source never sets BranchInput.Pane, so a task row can never read already-live. Corrected 2026-11-29 after the first oracle run."
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Waiting Approval",
+    "expected_state": "awaiting-approval",
+    "expected_decision": "held",
+    "note": "phase todo is the operator approval inbox, held before liveness"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Deferred",
+    "expected_state": "deferred",
+    "expected_decision": "held",
+    "note": "a future defer_date holds the row and is reported, not dropped"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Blocked",
+    "expected_state": "blocked",
+    "expected_decision": "held",
+    "note": "an open blocker keeps the row blocked"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Admissible",
+    "expected_state": "open",
+    "expected_decision": "open",
+    "note": "a planning task with no session is openable"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "task",
+    "name": "Task Dead Park",
+    "expected_state": "open",
+    "expected_decision": "open",
+    "expected_dead_park": true,
+    "note": "an expired defer_date is a dead park, still openable"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "goal",
+    "name": "Goal Progressing",
+    "expected_state": "already-live",
+    "expected_decision": "held",
+    "note": "a live manager session covers the goal, held already-live through the chain probe"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "goal",
+    "name": "Goal No Manager",
+    "expected_state": "open",
+    "expected_decision": "open",
+    "note": "a goal with no live manager chain is openable"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "goal",
+    "name": "Goal Stood Down",
+    "expected_state": "open",
+    "expected_decision": "open",
+    "known_gap": "the stood-down goal reads open, so the tick would reopen a deliberately stopped manager. HTTPVaultAPIClient.Page refuses every non-task kind (vaultapi_client.go:199-208), so stopped / stop_date / flag_set_at are never parsed for a goal or topic and standDownHolds (flagged_states.go:23) is always false. Closing this needs vault-api to serve those fields; when it does, promote this entry to held/stopped.",
+    "note": "stop_date newer than flag_set_at should stand the goal down — currently unreadable"
+  },
+  {
+    "vault": "fixture-tasks",
+    "kind": "topic",
+    "name": "Topic Idle Drained",
+    "expected_state": "unreachable",
+    "known_gap": "progressStalledHold returns early for every non-task kind (flagged_tick.go:1121), so a topic can never report progress-stalled and the census cannot distinguish a working manager from an idle one. The page is not flagged, so it is not eligible and must not appear in the census.",
+    "note": "manager idle on a drained subject has no token for topics"
+  }
+]
