@@ -54,7 +54,7 @@ class DeliberateEndSeamTest(unittest.TestCase):
         os.makedirs(self.state)
         os.makedirs(self.manager_dir)
         # Fresh modules per test so `STATE_DIR` / `MANAGER_DIR` are this test's, never the
-        # operator's real state — a stray marker in `~/.claude/state/sweep-gate` would stand a
+        # operator's real state — a stray marker in the real liveness state dir would stand a
         # real subject down.
         self.ml = _load("manager-liveness.py")
         self.ml.STATE_DIR = self.state

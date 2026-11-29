@@ -610,7 +610,7 @@ class TestCliRefusals(unittest.TestCase):
         env["SUPERVISOR_HEARTBEAT_DIR"] = os.path.join(self.tmp, "heartbeat")
         # The deliberate-end marker write reads the manager registration and writes into the
         # liveness state dir. Point both at temp so a close test never stands a real subject
-        # down in the operator's `~/.claude/state/sweep-gate`.
+        # down in the operator's real liveness state dir.
         env["SUPERVISOR_WORKER_MANAGER_DIR"] = self.manager_dir
         env["MANAGER_LIVENESS_STATE_DIR"] = self.marker_state
         env.pop("ATTENTION_STORE_TOKEN", None)
