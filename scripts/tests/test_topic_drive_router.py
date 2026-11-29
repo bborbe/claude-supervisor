@@ -64,12 +64,20 @@ class TheActLegAsksTheChain(unittest.TestCase):
     are: a rule that is not in the file is not a rule the leg can follow.
     """
 
-    def test_the_leg_asks_the_keeper_resolver(self):
+    def test_the_leg_asks_the_takeover_gate(self):
+        """The keeper decision has one executable home; the doc never calls the resolver itself.
+
+        The 2026-11-29 review found three competing `scripts/owner.py --keeper` instructions
+        that bypassed the gate's cannot-tell guard. The gate is the single source now, and
+        `test_takeover_leg.py::TheDocsInvocationRuns` runs the block rather than grepping it.
+        """
         text = read(_AGENT)
-        self.assertIn("owner.py", text, "the leg never asks the one resolver")
-        self.assertIn("--keeper", text)
-        for tier in ("`goal`", "`topic`", "`fleet`", "`cannot-tell`"):
-            self.assertIn(tier, text, "the leg does not carry the %s answer" % tier)
+        self.assertIn("takeover-leg.py", text, "the leg never asks the gate")
+        self.assertNotIn("`scripts/owner.py --keeper`", text,
+                         "the leg still instructs a direct resolver call")
+        self.assertIn("keeper_detail", text, "the gate's resolver is not named")
+        for answer in ("`act`", "`hold`", "`waiting`", "`report`"):
+            self.assertIn(answer, text, "the leg does not carry the %s answer" % answer)
 
     def test_a_live_goal_manager_is_never_driven_here(self):
         """Goal-manager-first: the topic tier does not act on a goal its goal manager owns."""
