@@ -50,7 +50,8 @@ error.
       "state_key": "9f2c…64 hex characters",
       "driven": false,
       "wake": "",
-      "park_count": 0
+      "park_count": 0,
+      "subject_defer_date": ""
     }
   ],
   "counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
@@ -72,6 +73,7 @@ error.
 | `state_key` | the name of the state the manager is in — see [State key](#state-key); empty for an `UNRESOLVED` row |
 | `driven` | `true` when the drive ledger holds this `state_key`: the manager was already driven in exactly this state. `false` for an `UNRESOLVED` row and when the ledger cannot be read |
 | `wake` | the instant a park would defer the subject to when the request names none — see [The wake](#the-wake), RFC3339; empty unless the row is in a wait bucket |
+| `subject_defer_date` | the subject page's own `defer_date` as it stands now — RFC3339 when the value parses (a bare date is local midnight), the value as written when it does not, empty when the page carries none and for an `UNRESOLVED` row. `wake` is what a park *would* write; this is what the page *does* say, so a subject that gained no defer date reads empty here whatever `wake` shows |
 | `park_count` | how many times in a row the manager was parked in its **current** state; `0` when it never was, when its state has moved since, and when the park ledger cannot be read |
 | `counts` (top) | how many managers each bucket holds |
 
@@ -301,6 +303,13 @@ Notes on the checks:
   typed line unrecorded. They are bounded by their own deadline instead (45 s): a send that
   does not finish in it is an unverified send — `refused:unverified-send`, no ledger record —
   so one hung terminal command cannot hold the slot for good.
+- **The steps before the send are bounded too.** The census, the pid lookup, the pane join and
+  the screen read run with the slot held, under one bound of their own (90 s,
+  `DefaultDriveTimeout`) that starts when the slot is taken — it limits the work, not the wait
+  for a turn. A census cut by it is an error (`500`); a screen read cut by it is an unread
+  screen, `error:unreadable`. Either way nothing is typed and the slot is freed. The send
+  detaches from this bound and runs under its own.
+- **The slot is shared with the park.** One drive or one park runs at a time per daemon.
 - **A machine wait does not refuse.** A waiting manager's resting screen *is* a machine wait, so
   the guard is asked with that allowed. An operator ask, a modal, a spinner and typed text in
   the composer still refuse — a `WAIT-OPERATOR` manager whose last closer asks the operator
@@ -369,7 +378,7 @@ The checks run in this order. The first that answers ends the call with nothing 
 | 6 | the drive ledger holds the current `state_key` | `skip:not-driven` · `refused:ledger-unreadable` |
 | 7 | `live_workers + parked_workers == 0` | `skip:live-workers` |
 | 8 | the wake is at least 60 minutes away | `skip:short-wait` |
-| 9 | the session's pid joins to a pane, and the pane guard reads it as idle | `skip:no-pane` · `refused:pane-join-failed` · the guard's verdict, verbatim (`skip:operator-ask`, `skip:spinner`, `skip:sleeping`, …) |
+| 9 | the session's pid joins to a pane, its sleep marker can be read, and the pane guard reads the pane as idle | `skip:no-pane` · `refused:pane-join-failed` · `refused:subject-state-unreadable` · the guard's verdict, verbatim (`skip:operator-ask`, `skip:spinner`, `skip:sleeping`, …) |
 | 10 | the park ledger can be read | `refused:ledger-unreadable` |
 | 11 | the subject's `defer_date` is written | `refused:defer-failed` |
 | 12 | `close-worker.py` closes the session | `refused:<its reason token>` · `refused:close-worker-error` · `refused:close-worker-unrunnable`, each with `; restore-failed` appended when the restore failed too |
@@ -389,6 +398,18 @@ Notes on the checks:
   check 4 ends. Check 7 is what a *parked* worker reaches: it changes no bucket and is still a
   session, and a manager is closed only when all its workers are.
 - **The family rule** is the drive's: `pkg.RefuseForeignVault` against the daemon's own vault.
+- **One drive or one park at a time.** The park takes the drive's slot before it reads the
+  census, so it acts on the row as it is when its turn comes, a park never closes a manager a
+  drive is typing into, and a drive never types into one a park is closing. A request whose
+  context ends while it is queued is an error (`500`), with nothing written.
+- **The whole park is bounded** (5 min, `DefaultParkTimeout`), from the moment the slot is
+  taken. It is larger than the drive's bound because it contains the close: `close-worker.py`
+  alone is allowed three minutes. A close cut by the bound is
+  `refused:close-worker-unrunnable`, and the restore then runs under a bound of its own (30 s)
+  rather than the one that just passed.
+- **A disconnect after the checks changes nothing.** From the defer on, the park runs detached
+  from the request's cancellation: a client that goes away cannot leave the subject deferred
+  with its manager open.
 
 ### The wake
 

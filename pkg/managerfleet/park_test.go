@@ -25,6 +25,8 @@ type fakeDeferrer struct {
 	restoreErr error
 	deferred   []time.Time
 	restored   []string
+	// restoreCtxErrs is the state of the context each restore was handed.
+	restoreCtxErrs []error
 }
 
 func (d *fakeDeferrer) Defer(_ context.Context, _ managerfleet.Row, wake time.Time) error {
@@ -35,8 +37,9 @@ func (d *fakeDeferrer) Defer(_ context.Context, _ managerfleet.Row, wake time.Ti
 	return nil
 }
 
-func (d *fakeDeferrer) Restore(_ context.Context, _ managerfleet.Row, previous string) error {
+func (d *fakeDeferrer) Restore(ctx context.Context, _ managerfleet.Row, previous string) error {
 	d.restored = append(d.restored, previous)
+	d.restoreCtxErrs = append(d.restoreCtxErrs, ctx.Err())
 	return d.restoreErr
 }
 
@@ -93,21 +96,17 @@ func newParkRig(f *fleet) *parkRig {
 		cards:  &fakeCards{},
 	}
 	rig.parker = &managerfleet.Parker{
-		Census:   f.census(),
-		Registry: f.registry(),
-		Pane:     rig.pane,
-		OwnVault: pkg.DaemonVault{Name: testVault},
-		Defer:    rig.defers,
-		Closer:   rig.closer,
-		Cards:    rig.cards,
-		Now:      pinnedClock(),
+		Driver: f.driver(rig.pane),
+		Defer:  rig.defers,
+		Closer: rig.closer,
+		Cards:  rig.cards,
 	}
 	return rig
 }
 
 // drive drives the manager in its current state, so the park finds it driven.
 func (r *parkRig) drive(sessionID string) {
-	result, err := r.f.driver(r.pane).Drive(context.Background(), sessionID)
+	result, err := r.parker.Driver.Drive(context.Background(), sessionID)
 	Expect(err).To(BeNil())
 	Expect(result.Result).To(Equal(managerfleet.DriveDelivered))
 }
@@ -510,7 +509,7 @@ var _ = Describe("Parker", func() {
 		f.waitingGoal("s-wait", "Waiting Goal")
 		rig := newParkRig(f)
 		rig.drive("s-wait")
-		rig.parker.OwnVault = pkg.DaemonVault{Name: "other-personal"}
+		rig.parker.Driver.OwnVault = pkg.DaemonVault{Name: "other-personal"}
 
 		Expect(rig.park("s-wait", nil).Result).To(Equal(managerfleet.ParkRefusedOtherFamily))
 		rig.untouched()
@@ -779,5 +778,195 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 		Expect(err).NotTo(BeNil())
 		Expect(err.Error()).To(ContainSubstring("REFUSED: no store"))
+	})
+})
+
+// hangingPane is a terminal whose screen read never returns on its own: it waits
+// for its context, as a hung `wezterm cli get-text` would.
+type hangingPane struct {
+	*fakePane
+}
+
+func (p hangingPane) Text(ctx context.Context, _ string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// hangingCloser is a close-worker.py that never finishes on its own. entered is
+// closed when the close starts; release lets it finish as a clean close.
+type hangingCloser struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *hangingCloser) Close(ctx context.Context, _ string) (string, string, error) {
+	close(c.entered)
+	select {
+	case <-c.release:
+		return "", "", nil
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
+}
+
+var _ = Describe("the bounds on a drive and a park", func() {
+	ctx := context.Background()
+
+	// The steps before the send run with the slot held. A hung one must end by
+	// itself, or every later drive and park queues behind it for good.
+	It("cuts a drive whose screen read hangs, and frees the slot", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		pane := &fakePane{pane: "42", screen: idleScreen}
+		driver := f.driver(pane)
+		driver.Pane = hangingPane{pane}
+		driver.Timeout = 300 * time.Millisecond
+
+		started := time.Now()
+		result, err := driver.Drive(ctx, "s-wait")
+
+		Expect(err).To(BeNil())
+		Expect(time.Since(started)).To(BeNumerically("<", 10*time.Second))
+		// The read was cut, so the screen is unread: the guard refuses, nothing is typed.
+		Expect(result.Result).To(Equal(pkg.VerdictErrorUnreadable))
+		Expect(pane.sent).To(BeEmpty())
+
+		// The slot is free again: the same driver drives once the terminal answers.
+		driver.Pane = pane
+		retried, err := driver.Drive(ctx, "s-wait")
+		Expect(err).To(BeNil())
+		Expect(retried.Result).To(Equal(managerfleet.DriveDelivered))
+	})
+
+	It("refuses a drive whose bound has already passed before the census", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		pane := &fakePane{pane: "42", screen: idleScreen}
+		driver := f.driver(pane)
+		driver.Timeout = time.Nanosecond
+
+		_, err := driver.Drive(ctx, "s-wait")
+
+		Expect(err).NotTo(BeNil())
+		Expect(pane.sent).To(BeEmpty())
+	})
+
+	// A park contains the close, which is allowed minutes. Past the park's own bound
+	// the close is cut, and the restore — on a context of its own — still runs.
+	It("cuts a park whose close hangs, and still restores the defer_date", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		rig.parker.Closer = &hangingCloser{entered: make(chan struct{}), release: make(chan struct{})}
+		rig.parker.Timeout = 300 * time.Millisecond
+
+		started := time.Now()
+		result := rig.park("s-wait", nil)
+
+		Expect(time.Since(started)).To(BeNumerically("<", 10*time.Second))
+		Expect(result.Result).To(Equal(managerfleet.ParkRefusedCloseUnrunnable))
+		Expect(result.Detail).To(ContainSubstring("deadline exceeded"))
+		Expect(rig.defers.deferred).To(HaveLen(1))
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+		// The restore was not handed the deadline that had just passed.
+		Expect(rig.defers.restoreCtxErrs).To(Equal([]error{nil}))
+	})
+
+	// One drive or one park at a time: a drive must not type into a manager a park
+	// is closing.
+	It("holds a drive out while a park is in progress, on the one shared slot", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		closer := &hangingCloser{entered: make(chan struct{}), release: make(chan struct{})}
+		rig.parker.Closer = closer
+		parked := make(chan managerfleet.ParkResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			parked <- rig.park("s-wait", nil)
+		}()
+		Eventually(closer.entered, 10*time.Second).Should(BeClosed())
+
+		queued, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		_, err := rig.parker.Driver.Drive(queued, "s-wait")
+
+		Expect(err).NotTo(BeNil())
+		Expect(err.Error()).To(ContainSubstring("in progress"))
+		Expect(rig.pane.sent).To(HaveLen(1))
+
+		close(closer.release)
+		var result managerfleet.ParkResult
+		Eventually(parked, 10*time.Second).Should(Receive(&result))
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+	})
+
+	// A client that goes away after the subject was deferred must not leave it
+	// deferred with its manager open: the close and the record still happen.
+	It("finishes a park whose request was cancelled after the checks", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		closer := &hangingCloser{entered: make(chan struct{}), release: make(chan struct{})}
+		rig.parker.Closer = closer
+		request, cancel := context.WithCancel(ctx)
+		parked := make(chan managerfleet.ParkResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			result, err := rig.parker.Park(request, "s-wait", nil)
+			Expect(err).To(BeNil())
+			parked <- result
+		}()
+		Eventually(closer.entered, 10*time.Second).Should(BeClosed())
+
+		cancel()
+		Consistently(parked, 200*time.Millisecond).ShouldNot(Receive())
+		close(closer.release)
+
+		var result managerfleet.ParkResult
+		Eventually(parked, 10*time.Second).Should(Receive(&result))
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+		Expect(rig.defers.restored).To(BeEmpty())
+	})
+})
+
+var _ = Describe("the census row's subject_defer_date", func() {
+	ctx := context.Background()
+
+	DescribeTable("is the subject page's own defer_date, as RFC3339 when it parses",
+		func(frontmatter string, expected string) {
+			f := newFleet()
+			f.waitingGoal("s-wait", "Waiting Goal")
+			write(filepath.Join(f.vault, "24 Goals", "Waiting Goal.md"),
+				"---\nstatus: in_progress\n"+frontmatter+"---\n")
+
+			report, err := f.census().Run(ctx)
+
+			Expect(err).To(BeNil())
+			Expect(rowFor(report, "s-wait").SubjectDeferDateWire).To(Equal(expected))
+		},
+		Entry("empty when the page carries none", "", ""),
+		Entry("a bare date as local midnight", "defer_date: \"2026-12-24\"\n",
+			time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local).Format(time.RFC3339)),
+		Entry("an instant as written", "defer_date: 2026-12-24T16:00:00+01:00\n",
+			"2026-12-24T16:00:00+01:00"),
+		Entry("an unreadable value as written", "defer_date: next week\n", "next week"),
+	)
+
+	It("is empty for an UNRESOLVED row and independent of the wake", func() {
+		f := newFleet()
+		f.manager("s-ghost", "goal", "Ghost Goal", testVault)
+		f.waitingGoal("s-wait", "Waiting Goal")
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		Expect(rowFor(report, "s-ghost").SubjectDeferDateWire).To(BeEmpty())
+		// A wait row shows the wake a park WOULD write while its page has no date.
+		Expect(rowFor(report, "s-wait").Wake).NotTo(BeEmpty())
+		Expect(rowFor(report, "s-wait").SubjectDeferDateWire).To(BeEmpty())
 	})
 })

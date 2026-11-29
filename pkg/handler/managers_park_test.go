@@ -51,14 +51,16 @@ func newManagersParker() (*managerfleet.Parker, *parkEffects) {
 	census, sessions := newManagersCensus()
 	effects := &parkEffects{}
 	return &managerfleet.Parker{
-		Census:   census,
-		Registry: pkg.NewSessionRegistry(sessions),
-		Pane:     &drivePane{},
-		Defer:    effects,
-		Closer:   effects,
-		Now: libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
-			return libtime.DateTime(managersNow)
-		}),
+		Driver: &managerfleet.Driver{
+			Census:   census,
+			Registry: pkg.NewSessionRegistry(sessions),
+			Pane:     &drivePane{},
+			Now: libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+				return libtime.DateTime(managersNow)
+			}),
+		},
+		Defer:  effects,
+		Closer: effects,
 	}, effects
 }
 

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
-	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-wrapper/pkg"
 )
@@ -142,22 +141,42 @@ type ParkResult struct {
 // subject when the date passes. Nothing is decided here that the census has not
 // already read, and the close itself is close-worker.py's, behind its own guards.
 type Parker struct {
-	// Census reads the manager's row.
-	Census *Census
-	// Registry resolves the manager's pid.
-	Registry pkg.SessionRegistry
-	// Pane finds and reads the manager's pane. The park types nothing.
-	Pane Pane
-	// OwnVault is the vault family this daemon serves; another family is refused.
-	OwnVault pkg.DaemonVault
+	// Driver is the daemon's drive. The park reads the manager's row through its
+	// census, resolves the pane through its registry and Pane (it types nothing),
+	// applies its vault-family rule and its clock — and takes its SLOT, so one
+	// drive or one park runs at a time per daemon.
+	Driver *Driver
 	// Defer writes and restores the subject's defer_date.
 	Defer SubjectDeferrer
 	// Closer closes the manager session.
 	Closer SessionCloser
 	// Cards posts the repeated-park card. Nil skips the card and says so.
 	Cards CardPoster
-	// Now is the clock the wake is measured from.
-	Now libtime.CurrentDateTimeGetter
+	// Timeout bounds one park with the slot held. Zero means DefaultParkTimeout.
+	Timeout time.Duration
+}
+
+const (
+	// DefaultParkTimeout bounds one whole park with the slot held. It is far
+	// larger than the drive's bound because a park contains the close:
+	// close-worker.py alone is allowed CloseWorkerTimeout (3 min) for its guards
+	// and its wait for the pid to leave, and around it sit a census, the pane
+	// read, two vault-cli writes and the card post. Five minutes covers a slow
+	// healthy park; past it something is hung, and every later drive and park is
+	// queued behind it.
+	DefaultParkTimeout = 5 * time.Minute
+	// ParkRestoreTimeout bounds the restore of the previous defer_date. It is its
+	// own bound, detached from the park's: the restore is what runs when the close
+	// did not happen — a timed-out close included — and it must not inherit a
+	// deadline that has already passed.
+	ParkRestoreTimeout = 30 * time.Second
+)
+
+func (p *Parker) timeout() time.Duration {
+	if p.Timeout <= 0 {
+		return DefaultParkTimeout
+	}
+	return p.Timeout
 }
 
 // Serve decodes a `{"session_id": "…", "wake": "<RFC3339, optional>"}` request,
@@ -207,14 +226,31 @@ func (p *Parker) Serve(ctx context.Context, body []byte) ([]byte, error) {
 // Then, in order: the subject is deferred to the wake, and the session is closed.
 // A refused close puts the previous defer_date back.
 //
-// The error return is for a census that could not run at all.
+// One drive or one park runs at a time: the park takes the drive's slot before it
+// reads the census, so it acts on the row as it is when its turn comes, and a
+// queued request whose context ends stops waiting. The whole park is bounded by
+// Timeout once the slot is held.
+//
+// The error return is for a census that could not run at all, or a request that
+// ended while it was queued.
 func (p *Parker) Park(ctx context.Context, sessionID string, wake *time.Time) (ParkResult, error) {
-	report, err := p.Census.Run(ctx)
+	if err := p.Driver.acquire(ctx); err != nil {
+		return ParkResult{}, errors.Wrapf(ctx, err, "queue park of %s", sessionID)
+	}
+	defer p.Driver.release()
+	bounded, cancel := context.WithTimeout(ctx, p.timeout())
+	defer cancel()
+	return p.park(bounded, sessionID, wake)
+}
+
+// park is Park with the slot held and the bound applied.
+func (p *Parker) park(ctx context.Context, sessionID string, wake *time.Time) (ParkResult, error) {
+	report, err := p.Driver.Census.Run(ctx)
 	if err != nil {
 		return ParkResult{}, errors.Wrapf(ctx, err, "run manager census")
 	}
-	now := p.Now.Now()
-	cfg, err := p.Census.config(ctx, now)
+	now := p.Driver.Now.Now()
+	cfg, err := p.Driver.Census.config(ctx, now)
 	if err != nil {
 		return ParkResult{}, errors.Wrapf(ctx, err, "configure the park")
 	}
@@ -243,13 +279,24 @@ func (p *Parker) Park(ctx context.Context, sessionID string, wake *time.Time) (P
 		result.Detail = "the wake is less than " + MinParkWait.String() + " away"
 		return result, nil
 	}
-	driver := &Driver{Census: p.Census, Registry: p.Registry, Pane: p.Pane, Now: p.Now}
-	_, outcome, detail := driver.idlePane(ctx, cfg.WorkerManagerDir, cfg.StateDir, row)
+	// The drive's own guard call: the same pane join, the same stood-down and
+	// sleep-marker read, the same verdicts.
+	_, outcome, detail := p.Driver.idlePane(ctx, cfg.WorkerManagerDir, cfg.StateDir, row)
 	if outcome != "" {
 		result.Result, result.Detail = outcome, detail
 		return result, nil
 	}
-	p.execute(ctx, cfg.StateDir, row, target, now.Time(), wakeDetail(wake != nil, dated), &result)
+	// From the first write on, the request's cancellation no longer applies: a
+	// client that disconnects after the subject was deferred must not stop the
+	// close or the restore, or the subject stays deferred with its manager open.
+	// The park's deadline still does, so a hung close cannot hold the slot.
+	work := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		work, cancel = context.WithDeadline(work, deadline)
+		defer cancel()
+	}
+	p.execute(work, cfg.StateDir, row, target, now.Time(), wakeDetail(wake != nil, dated), &result)
 	return result, nil
 }
 
@@ -290,7 +337,7 @@ func (p *Parker) execute(
 // admit ends a park the row itself rules out, or returns "" to let it through.
 func (p *Parker) admit(ctx context.Context, stateDir string, row Row) (outcome string, detail string) {
 	if row.Vault != "" {
-		if err := pkg.RefuseForeignVault(ctx, p.OwnVault, row.Vault, ""); err != nil {
+		if err := pkg.RefuseForeignVault(ctx, p.Driver.OwnVault, row.Vault, ""); err != nil {
 			return ParkRefusedOtherFamily, err.Error()
 		}
 	}
@@ -363,7 +410,9 @@ func (p *Parker) deferAndClose(
 		return "", ""
 	}
 	refusal = "refused:" + token
-	if err := p.Defer.Restore(ctx, row, row.SubjectDeferDate); err != nil {
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ParkRestoreTimeout)
+	defer cancel()
+	if err := p.Defer.Restore(restoreCtx, row, row.SubjectDeferDate); err != nil {
 		// Loud on purpose: the subject is now deferred with its manager still open,
 		// which hides the row from every tick until the date passes.
 		return refusal + ParkRestoreFailedSuffix, fmt.Sprintf(

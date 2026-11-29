@@ -53,6 +53,11 @@ type Row struct {
 	// state. Zero when it never was, when its state has moved since, and when the
 	// park ledger cannot be read.
 	ParkCount int `json:"park_count"`
+	// SubjectDeferDateWire is the subject page's own `defer_date` — what the page
+	// says NOW, where Wake is only what a park WOULD write. RFC3339 when the value
+	// parses (a bare date is local midnight), the value as written when it does
+	// not, and empty when the page carries none and for an UNRESOLVED row.
+	SubjectDeferDateWire string `json:"subject_defer_date"`
 	// Open is the subject's non-terminal tracked tasks — the waits. Not on the
 	// wire; the park reads them to date the wake and to word its card.
 	Open []TaskFacts `json:"-"`
@@ -180,6 +185,10 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			row.Driven = driven(ctx, cfg.StateDir, row)
 			row.Open = openTasks(input.Tasks)
 			row.SubjectDeferDate = input.SubjectDeferDate
+			row.SubjectDeferDateWire = input.SubjectDeferDate
+			if instant, ok := deferInstant(input.SubjectDeferDate); ok {
+				row.SubjectDeferDateWire = instant.Format(time.RFC3339)
+			}
 			row.SubjectFlagged = input.SubjectFlagged
 			row.ParkCount = parkCount(ctx, cfg.StateDir, row)
 			if isWaitBucket(verdict.Bucket) {

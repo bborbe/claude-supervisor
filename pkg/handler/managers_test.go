@@ -134,7 +134,8 @@ var _ = Describe("Managers", func() {
 				"state_key": "` + key + `",
 				"driven": false,
 				"wake": "",
-				"park_count": 0
+				"park_count": 0,
+				"subject_defer_date": ""
 			}],
 			"counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
 		}`))

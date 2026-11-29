@@ -1427,15 +1427,12 @@ func mountManagerDrive(
 	rosterServer.Drive = driver
 	mux.Handle("/api/1.0/managers/drive", handler.ManagersDrive(driver))
 
-	// The park shares the drive's census, registry, pane and family rule: it parks
-	// only what the drive has already asked. POST /api/1.0/managers/park and the
+	// The park shares the drive's census, registry, pane, family rule and SLOT: it
+	// parks only what the drive has already asked, and never while a drive runs. POST /api/1.0/managers/park and the
 	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
 	parker := &managerfleet.Parker{
-		Census:   driver.Census,
-		Registry: registry,
-		Pane:     driver.Pane,
-		OwnVault: ownVault,
-		Defer:    managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
+		Driver: driver,
+		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
 		Closer: managerfleet.NewScriptCloser(
 			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
 			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
@@ -1443,7 +1440,6 @@ func mountManagerDrive(
 		Cards: managerfleet.NewScriptCardPoster(
 			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
 		),
-		Now: now,
 	}
 	rosterServer.Park = parker
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
