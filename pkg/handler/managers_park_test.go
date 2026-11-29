@@ -40,6 +40,10 @@ func (e *parkEffects) Restore(context.Context, managerfleet.Row, string) error {
 	return nil
 }
 
+func (e *parkEffects) Read(context.Context, managerfleet.Row) (string, error) {
+	return "", nil
+}
+
 func (e *parkEffects) Close(context.Context, string) (string, string, error) {
 	e.closed++
 	return "", "", nil
@@ -100,6 +104,8 @@ var _ = Describe("ManagersPark", func() {
 		},
 		Entry("not JSON", `nope`),
 		Entry("no session id", `{}`),
+		Entry("a wake more than seven days ahead",
+			`{"session_id":"`+managersSession+`","wake":"2027-01-01T00:00:00Z"}`),
 		Entry("a wake that is not RFC3339",
 			`{"session_id":"`+managersSession+`","wake":"2099-01-01"}`),
 	)

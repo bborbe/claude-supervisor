@@ -233,7 +233,7 @@ It defers the subject page to the wake and closes the manager's session with
 claude-supervisor's `close-worker.py` (`--close-worker-script`). It parks only a
 `WAIT-OPERATOR` or `WAIT-EXTERNAL` manager that is not the stood-down row, whose
 current `state_key` was already driven, with no live or parked worker, an idle
-pane, and a wake at least 60 minutes away. Without `wake` the wake is the
+pane, and a wake at least 60 minutes away. A `wake` more than 7 days ahead is `400`, and a subject that already carries a future `defer_date` keeps it. Without `wake` the wake is the
 earliest date the waits name when every wait is dated, else now + 4 h. Returns
 `200` with `{"session_id", "subject", "kind", "bucket", "state_key", "result",
 "detail", "wake", "park_count", "card_requested", "reopen_path"}`, where `result`

@@ -23,24 +23,53 @@ import (
 type fakeDeferrer struct {
 	deferErr   error
 	restoreErr error
-	deferred   []time.Time
-	restored   []string
+	readErr    error
+	// deferWritesAnyway makes a failing Defer write the date first, as a vault-cli
+	// killed by its deadline after the write does.
+	deferWritesAnyway bool
+	// refusePast makes Restore refuse a date that is not in the future, as
+	// `vault-cli … defer` does ("cannot defer to past date").
+	refusePast bool
+	// page is the subject's defer_date as the fake vault holds it.
+	page     string
+	deferred []time.Time
+	restored []string
+	reads    int
 	// restoreCtxErrs is the state of the context each restore was handed.
 	restoreCtxErrs []error
 }
 
 func (d *fakeDeferrer) Defer(_ context.Context, _ managerfleet.Row, wake time.Time) error {
 	if d.deferErr != nil {
+		if d.deferWritesAnyway {
+			d.page = wake.Format(time.RFC3339)
+		}
 		return d.deferErr
 	}
 	d.deferred = append(d.deferred, wake)
+	d.page = wake.Format(time.RFC3339)
 	return nil
 }
 
 func (d *fakeDeferrer) Restore(ctx context.Context, _ managerfleet.Row, previous string) error {
 	d.restored = append(d.restored, previous)
 	d.restoreCtxErrs = append(d.restoreCtxErrs, ctx.Err())
-	return d.restoreErr
+	if d.restoreErr != nil {
+		return d.restoreErr
+	}
+	if d.refusePast && previous != "" {
+		day, err := time.ParseInLocation("2006-01-02", previous, time.Local)
+		if err == nil && !day.After(censusNow) {
+			return stderrors.New("cannot defer to past date")
+		}
+	}
+	d.page = previous
+	return nil
+}
+
+func (d *fakeDeferrer) Read(context.Context, managerfleet.Row) (string, error) {
+	d.reads++
+	return d.page, d.readErr
 }
 
 // fakeCloser is close-worker.py: it closes, refuses with a token, or cannot run.
@@ -139,9 +168,12 @@ func (f *fleet) parkLedger(kind, subject string) string {
 	return path
 }
 
-// farDate is the waiting goal's defer_date, read as the page wrote it: a bare
-// date, so local midnight.
-var farDate = time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local)
+// farDate is the wake of the waiting goal: its one task is deferred to 2099, far
+// past the cap, so a park defers it for the longest a park may.
+var farDate = censusNow.Add(managerfleet.MaxParkWait)
+
+// farDetail is the detail of a park cut to the cap.
+const farDetail = "the earliest date its waits name is more than 168h0m0s away; deferred for 168h0m0s"
 
 var _ = Describe("Parker", func() {
 	ctx := context.Background()
@@ -159,7 +191,7 @@ var _ = Describe("Parker", func() {
 		Expect(result.Wake).To(Equal(farDate.Format(time.RFC3339)))
 		Expect(result.ParkCount).To(Equal(1))
 		Expect(result.CardRequested).To(BeFalse())
-		Expect(result.Detail).To(Equal("deferred to the earliest date its waits name"))
+		Expect(result.Detail).To(Equal(farDetail))
 		// The fixture's subject carries no operator flag: parked all the same, and
 		// the result says nothing will reopen it.
 		Expect(result.ReopenPath).To(Equal(managerfleet.ReopenPathNone))
@@ -379,19 +411,24 @@ var _ = Describe("Parker", func() {
 			Expect(result.ParkCount).To(Equal(0))
 		})
 
-		It("restores the previous defer_date exactly as the page wrote it", func() {
+		// A subject parked before carries a defer_date that has since passed, and
+		// vault-cli refuses to defer to a past date. Re-writing it would end every
+		// refused re-park in `restore-failed`; an expired date is restored by clearing.
+		It("restores an expired previous defer_date by clearing it", func() {
 			f := newFleet()
 			f.waitingGoal("s-wait", "Waiting Goal")
 			write(filepath.Join(f.vault, "24 Goals", "Waiting Goal.md"),
 				"---\nstatus: in_progress\ndefer_date: \"2026-11-01\"\n---\n")
 			rig := newParkRig(f)
+			rig.defers.refusePast = true
 			rig.drive("s-wait")
 			rig.closer.refusal = "busy-target"
 
 			result := rig.park("s-wait", nil)
 
 			Expect(result.Result).To(Equal("refused:busy-target"))
-			Expect(rig.defers.restored).To(Equal([]string{"2026-11-01"}))
+			Expect(rig.defers.restored).To(Equal([]string{""}))
+			Expect(rig.defers.page).To(BeEmpty())
 		})
 
 		// The worst outcome: deferred, and still open. It must not read like an
@@ -648,12 +685,13 @@ func (s *fakeScripts) RunScriptWithStdin(
 // fakeCommands is a CommandRunner that records every argv.
 type fakeCommands struct {
 	err  error
+	out  []byte
 	runs [][]string
 }
 
 func (c *fakeCommands) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	c.runs = append(c.runs, append([]string{name}, args...))
-	return nil, c.err
+	return c.out, c.err
 }
 
 var _ = Describe("the park's script and vault-cli adapters", func() {
@@ -690,6 +728,13 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 				Stdout:   "task-not-terminal\n❌ task-not-terminal: the goal page is in_progress\n",
 			},
 			"task-not-terminal", "❌ task-not-terminal: the goal page is in_progress"),
+		// The exit code is the authority: a close token over a non-zero exit is a
+		// refusal, reported verbatim, with the contradiction spelled out.
+		Entry("exit 1 after printing the close outcome is NOT a close",
+			pkg.ScriptResult{ExitCode: 1, Stdout: "unanchored-closed\n❌ error: pid 7 still alive\n"},
+			"unanchored-closed",
+			`close-worker.py printed the close outcome "unanchored-closed" and then exited 1; `+
+				"the exit code decides, so the session is treated as NOT closed: ❌ error: pid 7 still alive"),
 		Entry("exit 1 with only a token",
 			pkg.ScriptResult{ExitCode: 1, Stdout: "busy-target\n"}, "busy-target", "busy-target"),
 		// An operational error is printed as a sentence, with no token to pass on.
@@ -721,7 +766,7 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 
 		Expect(err).To(BeNil())
 		Expect(commands.runs).To(Equal([][]string{{
-			"vault-cli", "--vault", "test-vault", "goal", "defer", "Waiting Goal",
+			"vault-cli", "--vault", "test-vault", "goal", "defer", "--", "Waiting Goal",
 			"2099-01-15T16:30:00Z",
 		}}))
 	})
@@ -736,8 +781,20 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 		Expect(deferrer.Restore(ctx, topic, "")).To(Succeed())
 
 		Expect(commands.runs).To(Equal([][]string{
-			{"vault-cli", "--vault", "test-vault", "goal", "defer", "Waiting Goal", "2026-11-01"},
-			{"vault-cli", "--vault", "test-vault", "topic", "clear", "Some Topic", "defer_date"},
+			{"vault-cli", "--vault", "test-vault", "goal", "defer", "--", "Waiting Goal", "2026-11-01"},
+			{"vault-cli", "--vault", "test-vault", "topic", "clear", "--", "Some Topic", "defer_date"},
+		}))
+	})
+
+	It("reads the subject's defer_date, trimmed, with the subject after a `--`", func() {
+		commands := &fakeCommands{out: []byte("2026-12-24T00:00:00Z\n")}
+
+		value, err := managerfleet.NewVaultCLIDeferrer(commands).Read(ctx, row)
+
+		Expect(err).To(BeNil())
+		Expect(value).To(Equal("2026-12-24T00:00:00Z"))
+		Expect(commands.runs).To(Equal([][]string{
+			{"vault-cli", "--vault", "test-vault", "goal", "get", "--", "Waiting Goal", "defer_date"},
 		}))
 	})
 
@@ -968,5 +1025,289 @@ var _ = Describe("the census row's subject_defer_date", func() {
 		// A wait row shows the wake a park WOULD write while its page has no date.
 		Expect(rowFor(report, "s-wait").Wake).NotTo(BeEmpty())
 		Expect(rowFor(report, "s-wait").SubjectDeferDateWire).To(BeEmpty())
+	})
+})
+
+var _ = Describe("a park of a subject that already carries a defer date", func() {
+	// futureGoal is the waiting goal with its own page deferred to date.
+	futureGoal := func(date string) *parkRig {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		write(filepath.Join(f.vault, "24 Goals", "Waiting Goal.md"),
+			"---\nstatus: in_progress\ndefer_date: "+date+"\n---\n")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		return rig
+	}
+
+	// Never overwrite or shorten a date somebody set: it is the wake, whatever the
+	// request says, and it is further out than the cap would allow a new one.
+	It("keeps the date, writes none, and parks until it", func() {
+		rig := futureGoal("2099-06-01")
+		requested := censusNow.Add(2 * time.Hour)
+
+		result := rig.park("s-wait", &requested)
+
+		existing := time.Date(2099, 6, 1, 0, 0, 0, 0, time.Local)
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+		Expect(result.Wake).To(Equal(existing.Format(time.RFC3339)))
+		Expect(result.Detail).To(Equal("kept the subject's existing defer date 2099-06-01"))
+		Expect(rig.defers.deferred).To(BeEmpty())
+		Expect(rig.closer.closed).To(Equal([]string{"s-wait"}))
+		// No write, so no pending record was ever needed.
+		_, statErr := os.Stat(pendingPath(rig.f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	It("has nothing to restore when the close is refused", func() {
+		rig := futureGoal("2099-06-01")
+		rig.closer.refusal = "busy-target"
+		rig.closer.detail = "mid-turn"
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal("refused:busy-target"))
+		Expect(result.Detail).To(ContainSubstring("nothing to restore"))
+		Expect(rig.defers.deferred).To(BeEmpty())
+		Expect(rig.defers.restored).To(BeEmpty())
+	})
+
+	It("applies the 60-minute floor to the kept date too", func() {
+		rig := futureGoal(censusNow.Add(30 * time.Minute).Format(time.RFC3339))
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkSkipShortWait))
+		rig.untouched()
+	})
+})
+
+var _ = Describe("the park's wake", func() {
+	ctx := context.Background()
+
+	It("is the earliest date the waits name when it is inside the cap", func() {
+		f := newFleet()
+		f.goal("Near Goal", "in_progress")
+		f.task("Near Task", "Near Goal",
+			"status: in_progress\nphase: execution\ndefer_date: \"2026-12-02\"\n")
+		f.manager("s-near", "goal", "Near Goal", testVault)
+		rig := newParkRig(f)
+		rig.drive("s-near")
+
+		result := rig.park("s-near", nil)
+
+		near := time.Date(2026, 12, 2, 0, 0, 0, 0, time.Local)
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+		Expect(result.Wake).To(Equal(near.Format(time.RFC3339)))
+		Expect(result.Detail).To(Equal("deferred to the earliest date its waits name"))
+	})
+
+	It("refuses a requested wake more than seven days ahead as malformed", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		inside := censusNow.Add(managerfleet.MaxParkWait).Format(time.RFC3339)
+		outside := censusNow.Add(managerfleet.MaxParkWait + time.Minute).Format(time.RFC3339)
+
+		_, err := rig.parker.Serve(ctx, []byte(`{"session_id":"s-wait","wake":"`+outside+`"}`))
+		Expect(stderrors.Is(err, pkg.ErrInvalidManagerRequest)).To(BeTrue())
+		rig.untouched()
+
+		body, err := rig.parker.Serve(ctx, []byte(`{"session_id":"s-wait","wake":"`+inside+`"}`))
+		Expect(err).To(BeNil())
+		Expect(string(body)).To(ContainSubstring(`"result":"parked"`))
+	})
+})
+
+var _ = Describe("a defer that reports failure", func() {
+	failingRig := func() *parkRig {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		rig.defers.deferErr = stderrors.New("signal: killed")
+		return rig
+	}
+
+	It("reads the date back and undoes nothing when it did not change", func() {
+		rig := failingRig()
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkRefusedDeferFailed))
+		Expect(rig.defers.reads).To(Equal(1))
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.closer.closed).To(BeEmpty())
+		_, statErr := os.Stat(pendingPath(rig.f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// vault-cli killed by the deadline AFTER it wrote: the failure is real and so is
+	// the date on the page.
+	It("restores when the date was written all the same", func() {
+		rig := failingRig()
+		rig.defers.deferWritesAnyway = true
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkRefusedDeferFailed))
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+		Expect(rig.defers.page).To(BeEmpty())
+		Expect(rig.closer.closed).To(BeEmpty())
+	})
+
+	It("restores when the date cannot be read back", func() {
+		rig := failingRig()
+		rig.defers.readErr = stderrors.New("vault-cli exited 1")
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkRefusedDeferFailed))
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+	})
+
+	It("is loud, and keeps the pending record, when that restore fails", func() {
+		rig := failingRig()
+		rig.defers.deferWritesAnyway = true
+		rig.defers.restoreErr = stderrors.New("vault-cli exited 1")
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal("refused:defer-failed; restore-failed"))
+		Expect(result.Detail).To(HavePrefix("RESTORE FAILED"))
+		_, statErr := os.Stat(pendingPath(rig.f, "goal", "Waiting Goal"))
+		Expect(statErr).To(BeNil())
+	})
+})
+
+func pendingPath(f *fleet, kind, subject string) string {
+	path, err := managerfleet.ParkPendingPath(context.Background(), f.state, kind, subject)
+	Expect(err).To(BeNil())
+	return path
+}
+
+// statCloser is a close-worker.py that looks for a file at the moment it runs.
+type statCloser struct {
+	path    string
+	present bool
+}
+
+func (c *statCloser) Close(context.Context, string) (string, string, error) {
+	_, err := os.Stat(c.path)
+	c.present = err == nil
+	return "", "", nil
+}
+
+var _ = Describe("the pending park record", func() {
+	ctx := context.Background()
+
+	It("exists across the close and is removed once the park is settled", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		closer := &statCloser{path: pendingPath(f, "goal", "Waiting Goal")}
+		rig.parker.Closer = closer
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+		Expect(closer.present).To(BeTrue())
+		_, statErr := os.Stat(closer.path)
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	It("is removed after a refused close whose restore succeeded", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		rig.closer.refusal = "busy-target"
+
+		rig.park("s-wait", nil)
+
+		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// pending writes the record a park that died between its two writes leaves.
+	pending := func(f *fleet, sessionID string) {
+		write(pendingPath(f, "goal", "Waiting Goal"), fmt.Sprintf(
+			`{"session_id":%q,"previous_defer_date":"","wake":"2026-12-01T00:00:00Z",`+
+				`"started_at":"2026-11-29T11:00:00Z","kind":"goal","subject":"Waiting Goal",`+
+				`"vault":"test-vault"}`, sessionID))
+	}
+
+	// The manager session is still live: the earlier park never closed it, so the
+	// subject is deferred with its manager open. The next park call undoes that
+	// first and says so.
+	It("is reconciled by the next park of the subject when its session is still live", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		pending(f, "s-wait")
+
+		result := rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+		Expect(result.Detail).To(ContainSubstring("never closed session s-wait"))
+		Expect(result.Detail).To(ContainSubstring("its defer_date was put back"))
+		// The call then answers as any other: this manager was not driven.
+		Expect(result.Result).To(Equal(managerfleet.ParkSkipNotDriven))
+		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// The session is gone: the close succeeded and only the record was left behind.
+	It("is just removed when its session is gone", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		pending(f, "s-closed-long-ago")
+
+		result := rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(result.Detail).NotTo(ContainSubstring("never closed"))
+		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	It("is reconciled once at daemon start, logging what it did", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		pending(f, "s-wait")
+		lines := []string{}
+
+		rig.parker.ReconcilePending(ctx, func(format string, args ...any) {
+			lines = append(lines, fmt.Sprintf(format, args...))
+		})
+
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+		Expect(lines).To(HaveLen(1))
+		Expect(lines[0]).To(ContainSubstring("goal--waiting-goal.park-pending.json"))
+		Expect(lines[0]).To(ContainSubstring("never closed session s-wait"))
+		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	It("keeps the record at daemon start when the restore fails", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.defers.restoreErr = stderrors.New("vault-cli exited 1")
+		pending(f, "s-wait")
+		lines := []string{}
+
+		rig.parker.ReconcilePending(ctx, func(format string, args ...any) {
+			lines = append(lines, fmt.Sprintf(format, args...))
+		})
+
+		Expect(lines).To(HaveLen(1))
+		Expect(lines[0]).To(ContainSubstring("record kept"))
+		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		Expect(statErr).To(BeNil())
 	})
 })

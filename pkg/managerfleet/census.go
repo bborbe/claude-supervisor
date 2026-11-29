@@ -192,7 +192,7 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			row.SubjectFlagged = input.SubjectFlagged
 			row.ParkCount = parkCount(ctx, cfg.StateDir, row)
 			if isWaitBucket(verdict.Bucket) {
-				wake, _ := DefaultWake(stamp.Time(), row.Open)
+				wake, _, _ := parkWake(stamp.Time(), row, nil)
 				row.Wake = wake.Format(time.RFC3339)
 			}
 		}

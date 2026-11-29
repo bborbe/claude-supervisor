@@ -23,6 +23,11 @@ const (
 	MinParkWait = 60 * time.Minute
 	// UndatedParkWait is how long a park lasts when the waits name no date.
 	UndatedParkWait = 4 * time.Hour
+	// MaxParkWait is the longest a park may defer a subject. A request naming a
+	// later wake is malformed; a wake computed from the waits is cut to it. A
+	// manager closed for longer than a week on the strength of one census is not
+	// a wait any more — it is a decision nobody made.
+	MaxParkWait = 7 * 24 * time.Hour
 	// ParkCardCount is the consecutive park on one unchanged state that posts the
 	// operator card: the manager was reopened twice and found the same wait.
 	ParkCardCount = 3
@@ -63,6 +68,10 @@ const (
 	// ParkRefusedDeferFailed is a subject whose defer_date could not be written.
 	// Nothing was closed.
 	ParkRefusedDeferFailed = "refused:defer-failed"
+	// ParkRefusedPendingFailed is a pending park record that could not be written.
+	// Nothing was deferred and nothing was closed: without the record, a crash
+	// between the two could not be undone.
+	ParkRefusedPendingFailed = "refused:pending-record-failed"
 	// ParkRefusedCloseUnrunnable is a close-worker.py that could not be run or did
 	// not finish. The defer is restored.
 	ParkRefusedCloseUnrunnable = "refused:close-worker-unrunnable"
@@ -86,6 +95,8 @@ type SubjectDeferrer interface {
 	// Restore puts back the previous defer_date exactly as it was written, and
 	// clears the field when previous is empty.
 	Restore(ctx context.Context, row Row, previous string) error
+	// Read returns the subject's defer_date as it stands now, "" when it has none.
+	Read(ctx context.Context, row Row) (string, error)
 }
 
 // SessionCloser closes one finished session behind its own guards.
@@ -202,6 +213,10 @@ func (p *Parker) Serve(ctx context.Context, body []byte) ([]byte, error) {
 			return nil, errors.Wrapf(ctx, pkg.ErrInvalidManagerRequest,
 				"wake %q is not an RFC3339 instant", raw)
 		}
+		if limit := p.Driver.Now.Now().Time().Add(MaxParkWait); parsed.After(limit) {
+			return nil, errors.Wrapf(ctx, pkg.ErrInvalidManagerRequest,
+				"wake %q is more than %s ahead", raw, MaxParkWait)
+		}
 		wake = &parsed
 	}
 	result, err := p.Park(ctx, sessionID, wake)
@@ -244,7 +259,11 @@ func (p *Parker) Park(ctx context.Context, sessionID string, wake *time.Time) (P
 }
 
 // park is Park with the slot held and the bound applied.
-func (p *Parker) park(ctx context.Context, sessionID string, wake *time.Time) (ParkResult, error) {
+func (p *Parker) park(
+	ctx context.Context,
+	sessionID string,
+	wake *time.Time,
+) (result ParkResult, err error) {
 	report, err := p.Driver.Census.Run(ctx)
 	if err != nil {
 		return ParkResult{}, errors.Wrapf(ctx, err, "run manager census")
@@ -254,7 +273,7 @@ func (p *Parker) park(ctx context.Context, sessionID string, wake *time.Time) (P
 	if err != nil {
 		return ParkResult{}, errors.Wrapf(ctx, err, "configure the park")
 	}
-	result := ParkResult{SessionID: sessionID}
+	result = ParkResult{SessionID: sessionID}
 	row, found := rowOf(report, sessionID)
 	if !found {
 		result.Result = ParkRefusedUnknownSession
@@ -265,14 +284,16 @@ func (p *Parker) park(ctx context.Context, sessionID string, wake *time.Time) (P
 	result.Bucket, result.StateKey = row.Bucket, row.StateKey
 	result.ParkCount = row.ParkCount
 	result.Detail = row.Reason
+	// An earlier park of this subject that never completed is settled first, and
+	// whatever this call then answers says so.
+	if note := p.reconcileRow(ctx, cfg.StateDir, &row, now.Time()); note != "" {
+		defer func() { result.Detail += "; " + note }()
+	}
 	if outcome, detail := p.admit(ctx, cfg.StateDir, row); outcome != "" {
 		result.Result, result.Detail = outcome, detail
 		return result, nil
 	}
-	target, dated := DefaultWake(now.Time(), row.Open)
-	if wake != nil {
-		target = *wake
-	}
+	target, source, kept := parkWake(now.Time(), row, wake)
 	result.Wake = target.Format(time.RFC3339)
 	if target.Before(now.Time().Add(MinParkWait)) {
 		result.Result = ParkSkipShortWait
@@ -296,8 +317,71 @@ func (p *Parker) park(ctx context.Context, sessionID string, wake *time.Time) (P
 		work, cancel = context.WithDeadline(work, deadline)
 		defer cancel()
 	}
-	p.execute(work, cfg.StateDir, row, target, now.Time(), wakeDetail(wake != nil, dated), &result)
+	p.execute(work, cfg.StateDir, row, parkPlan{
+		wake: target, now: now.Time(), kept: kept, detail: source,
+	}, &result)
 	return result, nil
+}
+
+// parkPlan is what the checks decided, handed to the park itself.
+type parkPlan struct {
+	// wake is the instant the subject is, or already was, deferred to.
+	wake time.Time
+	now  time.Time
+	// kept reports that the subject already carries a future defer_date, which is
+	// left as it is: the park writes no date and has none to restore.
+	kept bool
+	// detail says where the wake came from.
+	detail string
+}
+
+// parkWake decides the wake of one park and says where it came from.
+//
+// A subject page that ALREADY carries a future defer_date keeps it: the park never
+// overwrites or shortens a date somebody set, so that date is the wake, whatever
+// the request or the waits say, and kept is true. Otherwise the wake is the
+// request's, else DefaultWake — and a computed wake further out than MaxParkWait
+// is cut to it (a request's was already refused past it).
+func parkWake(now time.Time, row Row, requested *time.Time) (wake time.Time, source string, kept bool) {
+	if existing, ok := deferInstant(row.SubjectDeferDate); ok && existing.After(now) {
+		return existing, "kept the subject's existing defer date " + row.SubjectDeferDate, true
+	}
+	if requested != nil {
+		return *requested, "deferred to the wake the request named", false
+	}
+	wake, dated := DefaultWake(now, row.Open)
+	if limit := now.Add(MaxParkWait); wake.After(limit) {
+		return limit, "the earliest date its waits name is more than " + MaxParkWait.String() +
+			" away; deferred for " + MaxParkWait.String(), false
+	}
+	if dated {
+		return wake, "deferred to the earliest date its waits name", false
+	}
+	return wake, "its waits name no date; deferred for " + UndatedParkWait.String(), false
+}
+
+// reconcileRow settles a pending park record of the row's subject, and returns
+// the sentence to add to this call's detail, "" when there is none.
+//
+// When the reconcile put the subject's defer_date back, the row — read by the
+// census before that — is corrected to match, so the checks that follow decide
+// from the page as it now is.
+func (p *Parker) reconcileRow(ctx context.Context, stateDir string, row *Row, now time.Time) string {
+	if row.Kind == "" || row.Subject == "" {
+		return ""
+	}
+	path, err := ParkPendingPath(ctx, stateDir, row.Kind, row.Subject)
+	if err != nil {
+		return ""
+	}
+	note, restored, restoredTo, err := p.reconcilePending(ctx, path, now)
+	if restored {
+		row.SubjectDeferDate = restoredTo
+	}
+	if err != nil {
+		return "a pending park record of this subject could not be settled: " + err.Error()
+	}
+	return note
 }
 
 // execute is the park itself, once every check has passed: read the park ledger,
@@ -306,9 +390,7 @@ func (p *Parker) execute(
 	ctx context.Context,
 	stateDir string,
 	row Row,
-	target time.Time,
-	now time.Time,
-	parkedDetail string,
+	plan parkPlan,
 	result *ParkResult,
 ) {
 	previous, recorded, err := p.parkRecord(ctx, stateDir, row)
@@ -316,7 +398,7 @@ func (p *Parker) execute(
 		result.Result, result.Detail = ParkRefusedLedgerUnreadable, err.Error()
 		return
 	}
-	if refusal, detail := p.deferAndClose(ctx, row, target); refusal != "" {
+	if refusal, detail := p.deferAndClose(ctx, stateDir, row, plan); refusal != "" {
 		result.Result, result.Detail = refusal, detail
 		return
 	}
@@ -325,9 +407,9 @@ func (p *Parker) execute(
 	if !row.SubjectFlagged {
 		result.ReopenPath = ReopenPathNone
 	}
-	result.Detail = parkedDetail
+	result.Detail = plan.detail
 	next := NextParkRecord(previous, recorded, row.StateKey)
-	next.ParkedAt = now.Format(time.RFC3339)
+	next.ParkedAt = plan.now.Format(time.RFC3339)
 	next.Wake = result.Wake
 	next.SessionID = row.SessionID
 	result.ParkCount = next.Count
@@ -391,36 +473,132 @@ func (p *Parker) parkRecord(
 // deferAndClose defers the subject and closes the session, restoring the previous
 // defer_date when the close does not happen. It returns "" when the manager is
 // parked.
+//
+// A subject that keeps its own future defer_date (plan.kept) is not written at
+// all: there is nothing to record as pending and nothing to restore.
 func (p *Parker) deferAndClose(
 	ctx context.Context,
+	stateDir string,
 	row Row,
-	wake time.Time,
+	plan parkPlan,
 ) (refusal string, detail string) {
-	// The defer comes FIRST: close-worker.py refuses a goal or topic manager whose
-	// page is neither terminal nor deferred to a future date, so the date is what
-	// makes the close legal.
-	if err := p.Defer.Defer(ctx, row, wake); err != nil {
-		return ParkRefusedDeferFailed, err.Error()
+	pending := ""
+	if !plan.kept {
+		var failure string
+		if pending, failure, detail = p.deferSubject(ctx, stateDir, row, plan); failure != "" {
+			return failure, detail
+		}
 	}
 	token, sentence, err := p.Closer.Close(ctx, row.SessionID)
 	if err != nil {
 		token, sentence = strings.TrimPrefix(ParkRefusedCloseUnrunnable, "refused:"), err.Error()
 	}
 	if token == "" {
+		// Settled: the session is closed. A record that cannot be removed is settled
+		// by the next reconcile, which finds its session gone.
+		if pending != "" {
+			_ = removePending(ctx, pending)
+		}
 		return "", ""
 	}
 	refusal = "refused:" + token
-	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ParkRestoreTimeout)
+	if plan.kept {
+		return refusal, sentence + " (the subject's own defer date was kept, so there is nothing to restore)"
+	}
+	return p.undoDefer(ctx, row, plan, pending, refusal, sentence)
+}
+
+// deferSubject writes the pending record and then the subject's defer_date. It
+// returns the pending record's path, or the refusal that ends the park.
+//
+// The defer comes before the close because close-worker.py refuses a goal or topic
+// manager whose page is neither terminal nor deferred to a future date: the date
+// is what makes the close legal. The pending record comes before the defer because
+// it is the only trace of a park that dies between the two.
+func (p *Parker) deferSubject(
+	ctx context.Context,
+	stateDir string,
+	row Row,
+	plan parkPlan,
+) (pending string, refusal string, detail string) {
+	pending, err := ParkPendingPath(ctx, stateDir, row.Kind, row.Subject)
+	if err == nil {
+		err = writeLedger(ctx, pending, ParkPending{
+			SessionID:         row.SessionID,
+			PreviousDeferDate: row.SubjectDeferDate,
+			Wake:              plan.wake.Format(time.RFC3339),
+			StartedAt:         plan.now.Format(time.RFC3339),
+			Kind:              row.Kind,
+			Subject:           row.Subject,
+			Vault:             row.Vault,
+		})
+	}
+	if err != nil {
+		return "", ParkRefusedPendingFailed, err.Error()
+	}
+	if err := p.Defer.Defer(ctx, row, plan.wake); err != nil {
+		refusal, detail = p.afterDeferError(ctx, row, plan, pending, err)
+		return "", refusal, detail
+	}
+	return pending, "", ""
+}
+
+// afterDeferError settles a defer that reported failure.
+//
+// A failed write is not proof that nothing was written: a vault-cli killed by the
+// deadline may have written the date first. So the subject's defer_date is read
+// back. Unchanged, the park ends with nothing to undo. Changed — or unreadable,
+// which cannot be told from changed — the previous date is restored.
+func (p *Parker) afterDeferError(
+	ctx context.Context,
+	row Row,
+	plan parkPlan,
+	pending string,
+	deferErr error,
+) (refusal string, detail string) {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ParkRestoreTimeout)
 	defer cancel()
-	if err := p.Defer.Restore(restoreCtx, row, row.SubjectDeferDate); err != nil {
+	current, readErr := p.Defer.Read(readCtx, row)
+	if readErr == nil && sameDeferDate(current, row.SubjectDeferDate) {
+		_ = removePending(ctx, pending)
+		return ParkRefusedDeferFailed, deferErr.Error()
+	}
+	return p.undoDefer(ctx, row, plan, pending, ParkRefusedDeferFailed, deferErr.Error())
+}
+
+// undoDefer restores the subject's previous defer_date after a park that did not
+// close, and removes the pending record once it has.
+func (p *Parker) undoDefer(
+	ctx context.Context,
+	row Row,
+	plan parkPlan,
+	pending string,
+	refusal string,
+	sentence string,
+) (string, string) {
+	if err := p.restore(ctx, row, row.SubjectDeferDate, plan.now); err != nil {
 		// Loud on purpose: the subject is now deferred with its manager still open,
-		// which hides the row from every tick until the date passes.
+		// which hides the row from every tick until the date passes. The pending
+		// record is KEPT, so the next park of this subject, or the next daemon start,
+		// tries the restore again.
 		return refusal + ParkRestoreFailedSuffix, fmt.Sprintf(
 			"RESTORE FAILED — %s %q is still deferred to %s and its manager was NOT closed; "+
-				"previous defer_date was %q; restore error: %v; close refusal: %s",
-			row.Kind, row.Subject, wake.Format(time.RFC3339), row.SubjectDeferDate, err, sentence)
+				"previous defer_date was %q; restore error: %v; refusal: %s",
+			row.Kind, row.Subject, plan.wake.Format(time.RFC3339), row.SubjectDeferDate, err, sentence)
 	}
+	_ = removePending(ctx, pending)
 	return refusal, sentence
+}
+
+// sameDeferDate reports whether two defer_date values name the same instant, or
+// are the same text when either does not parse.
+func sameDeferDate(left, right string) bool {
+	leftInstant, leftOK := deferInstant(left)
+	rightInstant, rightOK := deferInstant(right)
+	if leftOK && rightOK {
+		return leftInstant.Equal(rightInstant)
+	}
+	return strings.Trim(strings.TrimSpace(left), `'"`) == strings.Trim(strings.TrimSpace(right), `'"`)
 }
 
 // record writes the park ledger and, on the ParkCardCount-th consecutive park,
@@ -462,18 +640,6 @@ func (p *Parker) record(
 		return
 	}
 	result.CardRequested = true
-}
-
-// wakeDetail says where the wake came from.
-func wakeDetail(requested bool, dated bool) string {
-	switch {
-	case requested:
-		return "deferred to the wake the request named"
-	case dated:
-		return "deferred to the earliest date its waits name"
-	default:
-		return "its waits name no date; deferred for " + UndatedParkWait.String()
-	}
 }
 
 // DefaultWake is the wake a park uses when the request names none.

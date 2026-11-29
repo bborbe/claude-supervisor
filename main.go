@@ -1443,6 +1443,10 @@ func mountManagerDrive(
 	}
 	rosterServer.Park = parker
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
+	// Once at start: a park the previous daemon died in the middle of left a subject
+	// deferred with its manager still open. Bounded, and it only logs; off the
+	// start path so a slow vault-cli cannot delay the listener.
+	go parker.ReconcilePending(context.Background(), log.Printf)
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.
