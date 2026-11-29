@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- docs: **`commands/attention-next.md` and `agents/gate-answerer.md` name the new `BOUND_EXCEEDED` line.** A manager reading the answer output now knows a failed/held report that re-polled to its bound is a terminal refusal — still parked, not answered — rather than the open-ended `NOT_DELIVERED`.
 - fix: **`attention-answer.py` re-polls a failed/held delivery before reporting it, so a late carrier delivery is observed instead of reported as an open failure.** A failed/held report is re-polled for up to 300 s — the store's `AttentionDeliveryBound` / `AttentionDeliveryRetryBackoff` value, not a new interval — and if it never settles the arm prints `BOUND_EXCEEDED` (a recorded terminal reason) instead of `NOT_DELIVERED`. Tests: failed-then-delivered is answered; failed-throughout is bound-exceeded; the existing failed/held cases pin the immediate path with the retry bound at zero.
 
 ## v0.384.2
