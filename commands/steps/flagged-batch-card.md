@@ -1,0 +1,83 @@
+---
+# Read by the router, never invoked — without this key Claude Code
+# registers this file as /<plugin>:steps:<name>.
+user-invocable: false
+---
+
+# Flagged batch card
+
+When: every tick — after the readings
+
+One card per round for the flagged rows whose only missing action is the operator's approval.
+Never approves.
+
+⚠️ **Never approve.** No `vault-cli task approve`, no `approved_at` / `approved_by` write, no
+`/supervisor:open` on a `phase: todo` row. The card asks; the operator's answer is the approval. A
+`poll` here would make the fleet an approver, which is the boundary this step exists to hold.
+
+⚠️ **This step reads the wrapper's census, not the vault.** `GET /api/1.0/openable`
+(`pkg/openable.go`) runs the flagged tick's own decision, so the card cannot drift from the
+classifier. A second reader of the flag/approval predicate would.
+
+⚠️ **The approval population is `decision == "open"` AND `phase == "todo"`, read from the
+payload's own `phase` field.** The tick would open such a row, but `commands/open.md` § P2
+(approval) refuses it downstream, so the approval is the only thing in its way. Once the wrapper emits a
+named approval reason (this task adds `awaiting-approval`), select on that token instead; the
+`phase` form is the same population until it ships.
+
+1. **Read the census.**
+
+   ```bash
+   WRAPPER="${SUPERVISOR_WRAPPER_URL:-http://127.0.0.1:18090}"
+   curl -fsS "$WRAPPER/api/1.0/openable" -o /tmp/flagged-openable.json
+   ```
+
+   ⚠️ **An empty body or a non-zero exit means the wrapper is down.** Print
+   `flagged card: census unreadable` and post nothing — a card built from an unreadable census
+   names rows nobody checked.
+
+2. **Select the approval rows.**
+
+   ```bash
+   jq -r '.rows[] | select(.decision=="open" and .phase=="todo") | "\(.vault)|\(.kind)|\(.name)"' \
+     /tmp/flagged-openable.json | sort -u > /tmp/flagged-approval-rows.txt
+   ```
+
+   ⚠️ **`jq`, never a Python one-liner** — the fleet side stays script-free. ⚠️ **A `held` row is
+   not this card's**: its wait is named by its own `reason` and `waiting_on`, and carding it would
+   put a question the fleet already answered in front of the operator.
+
+3. **Dedup by the set, not the row.** The key is a hash of the sorted row list, so an unchanged
+   set re-posts nothing and one new row changes the key exactly once.
+
+   ```bash
+   KEY="flagged-approval-batch:$(shasum -a 256 /tmp/flagged-approval-rows.txt | cut -c1-16)"
+   ```
+
+   ⚠️ **A per-row key cannot express a batch** — one card carries one dedup key, so the set is the
+   unit. A row already in an open batch produces no second card.
+
+4. **Print the count before posting** — the round's own line, so a quiet round and a failed read
+   never render the same.
+
+   ```bash
+   printf 'flagged card: %s approval row(s)\n' "$(wc -l < /tmp/flagged-approval-rows.txt | tr -d ' ')"
+   ```
+
+   If the count is `0`, stop here. No card.
+
+5. **Post ONE card.**
+
+   ```bash
+   python3 "$P/attention-ask.py" post-batch \
+     --producer-kind manager \
+     --dedup-key "$KEY" \
+     --task "$(cut -d'|' -f3 /tmp/flagged-approval-rows.txt | sed 's/^/- /' | paste -sd'\n' -)" \
+     --context 'Flagged rows waiting only on your approval. Approving opens each one; the fleet will not approve them for you.' \
+     --risk routine
+   ```
+
+   ⚠️ **Name every row in its own words** — `cut -f3` keeps the page title; never summarise a
+   name away. ⚠️ **`--producer-kind manager`, and no `--liveness-ref` override** — the batch is the
+   fleet's own ask, not a relay of a worker's question, so the default `owner:<this session>` is
+   correct.
