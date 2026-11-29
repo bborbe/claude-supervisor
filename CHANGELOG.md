@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.77.1
 
 - fix: **the park-wake record now resolves an absolute path, so a wake record can no longer vanish under launchd.** `-state-dir` defaults to `""` and the launchd job passes no flag, so `filepath.Join(stateDir, "park-wake", "wakes.jsonl")` produced a **relative** path; the daemon's cwd is `/`, `MkdirAll("/park-wake")` failed, and `record()` swallowed the error. Measured 2026-11-28 on v0.71.0: a held park produced no record and no log line. **The wake itself still sends — `Wake` writes the turn before it records, so a broken recorder cannot stop it**; what was lost was the evidence, which made SC3's "wake observed firing" unobservable rather than failed. `pkg.ParkWakeRecordPath` resolves the default (`~/.claude/state/claude-wrapper/park-wake/wakes.jsonl`), `FileWakeRecorder` refuses a non-absolute path and logs it, and `record()` logs every write failure instead of discarding it. Change set: `pkg/park_wake.go`, `pkg/park_wake_test.go`, `main.go`, `CHANGELOG.md`.
 
