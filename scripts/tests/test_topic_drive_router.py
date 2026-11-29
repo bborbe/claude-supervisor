@@ -65,15 +65,17 @@ class TheActLegAsksTheChain(unittest.TestCase):
     """
 
     def test_the_leg_asks_the_takeover_gate(self):
-        """The keeper decision now has one executable home.
+        """The keeper decision has one executable home; the doc never calls the resolver itself.
 
-        This pin used to assert the doc carried the resolver's four tier words. A behavioural
-        test (`test_takeover_leg.py`) now covers the decision, so the doc's job is narrower: it
-        calls the gate and carries its four answers, never re-deriving the chain itself.
+        The 2026-11-29 review found three competing `scripts/owner.py --keeper` instructions
+        that bypassed the gate's cannot-tell guard. The gate is the single source now, and
+        `test_takeover_leg.py::TheDocsInvocationRuns` runs the block rather than grepping it.
         """
         text = read(_AGENT)
         self.assertIn("takeover-leg.py", text, "the leg never asks the gate")
-        self.assertIn("owner.py --keeper", text, "the gate's resolver is not named")
+        self.assertNotIn("`scripts/owner.py --keeper`", text,
+                         "the leg still instructs a direct resolver call")
+        self.assertIn("keeper_detail", text, "the gate's resolver is not named")
         for answer in ("`act`", "`hold`", "`waiting`", "`report`"):
             self.assertIn(answer, text, "the leg does not carry the %s answer" % answer)
 

@@ -14,6 +14,8 @@ import importlib.util
 import io
 import os
 import pathlib
+import re
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -265,6 +267,63 @@ class TheAgentDocsCallTheGate(unittest.TestCase):
         text = read(_ROOT / "agents" / "goal-drive.md")
         self.assertIn("takeover-leg.py", text)
         self.assertIn("hold", text)
+
+
+class TheDocsInvocationRuns(unittest.TestCase):
+    """The docs' commands are EXECUTED, not merely grepped.
+
+    The 2026-11-29 review found `agents/goal-drive.md` calling a repo-relative,
+    non-executable `scripts/takeover-leg.py` with no interpreter: a substring pin passed while
+    the call always errored and the doc's `hold` fallback made the goal manager inert. These
+    tests extract each doc's fenced block, substitute the placeholders, and run it against a
+    fixture vault.
+    """
+
+    def _block(self, doc):
+        text = read(_ROOT / "agents" / doc)
+        blocks = re.findall(r"```bash\n(.*?)```", text, re.S)
+        matches = [b for b in blocks if "takeover-leg.py" in b]
+        self.assertEqual(1, len(matches), "expected exactly one gate block in %s" % doc)
+        return matches[0]
+
+    def _run(self, doc, tier, action):
+        block = self._block(doc)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        vault = pathlib.Path(tmp.name)
+        (vault / "24 Goals").mkdir(parents=True)
+        (vault / "23 Topics").mkdir(parents=True)
+        # A goal page with no recorded session: the resolver answers `fleet`, which is a
+        # valid decision. The point is that the documented command RUNS.
+        (vault / "24 Goals" / "A Goal.md").write_text(
+            "---\nclaude_session_id:\n---\n", encoding="utf-8")
+        state = pathlib.Path(tmp.name) / "state"
+        state.mkdir()
+        cmd = block
+        cmd = cmd.replace(
+            "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}",
+            str(_ROOT))
+        cmd = cmd.replace("${CLAUDE_PLUGIN_ROOT}", str(_ROOT))
+        cmd = cmd.replace('"<vault-root>"', '"%s"' % vault)
+        cmd = cmd.replace('"<vault>"', '"%s"' % vault)
+        cmd = cmd.replace("<this leg's tier>", tier)
+        cmd = cmd.replace("<nudge|reap|open>", action)
+        cmd = cmd.replace("<reap|nudge>", action)
+        cmd = cmd.replace('"<goal>"', '"A Goal"')
+        env = dict(os.environ, SUPERVISOR_WORKER_MANAGER_DIR=str(state),
+                   WORKER_MANAGER_STATE_DIR=str(state))
+        proc = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                              cwd=str(_ROOT), env=env, timeout=60)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        first = (proc.stdout.splitlines() or [""])[0].split("\t")[0]
+        self.assertIn(first, ("act", "hold", "waiting", "report"),
+                      "unexpected decision %r from %s" % (first, doc))
+
+    def test_the_goal_leg_block_runs(self):
+        self._run("goal-drive.md", "goal", "reap")
+
+    def test_the_topic_leg_block_runs(self):
+        self._run("topic-drive.md", "topic", "nudge")
 
 
 if __name__ == "__main__":

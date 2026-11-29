@@ -46,10 +46,16 @@ You are the agent half of a command+agent pair, and the precedent is `supervisor
 <process>
 
 ⚠️ **The takeover gate is the first read of every row.** Before step 1 reaps or step 2 nudges
-any row, run `scripts/takeover-leg.py --tier <this leg's tier> --action <reap|nudge> --vault
-<vault> --goal <goal>` and act only on `act`; `hold` and `report` mean do nothing on that row —
-report it instead. Absent or error → `hold`: an unresolved owner is never permission to act.
-The script's docstring is the rule's one home.
+any row, run the gate — `python3` and the plugin path, never a repo-relative call:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+  --vault "<vault>" --tier <this leg's tier> --action <reap|nudge> --goal "<goal>"
+```
+
+Act only on `act`; `hold` and `report` mean do nothing on that row — report it instead. Absent
+or error → `hold`: an unresolved owner is never permission to act. The script's docstring is
+the rule's one home.
 
 1. **Reap first — always, before anything else in this file**
 
