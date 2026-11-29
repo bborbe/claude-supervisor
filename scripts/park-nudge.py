@@ -209,8 +209,9 @@ def liveness_module():
 def candidate_slugs(liveness, name: str) -> list:
     """Every manager slug this session NAME could belong to.
 
-    A goal manager's session name is `<subject> Manager` (`/supervisor:open` names it
-    so), and its state slug is `<branch>--<base slug of subject>`. Both spellings are
+    A goal manager's session name is `<subject> Goal Manager` (and `<subject> Manager`
+    on a session opened before the rename), and its state slug is
+    `<branch>--<base slug of subject>`. Both spellings are
     tried, against every branch, because the row carries no branch — the tier is a
     property of the subject, and a subject may be a goal, a topic or the fleet.
     """
