@@ -28,10 +28,12 @@ rule, so read it there rather than re-deriving it here. Act on line 1, never on 
 
 - **`act`** — this tier is the keeper. Perform the action: keep the row alive, nudge it, answer
   its gate, reap the finished ones.
-- **`hold`** — a live lower manager owns the row, or the read is unresolved. **Do not drive it.**
-  Report the goal as `Kept by goal manager` and move on.
-- **`waiting`** — an `open` on a taken-over subject. Report `WAITING`; **Open no new worker for
-  that goal**, and never open one here.
+- **`hold`** — **Do not drive it.** Field 3 names the cause: a live lower manager
+  (`owned by the goal manager`) → report `Kept by goal manager`; an unresolved read
+  (`cannot-tell (…)`) → report `Unverified: <field 3>`. **Never render an unresolved read as a
+  live owner.**
+- **`waiting`** — an `open`; this gate never authorises one. Report `WAITING`.
+  **Open no new worker** for that goal here; leave opening to `/supervisor:open`.
 - **`report`** — a higher tier owns the row. Report the goal and leave its rows to that tier.
 
 ⚠️ **If the script is absent or errors, `hold`** — an unresolved owner is never permission to act.

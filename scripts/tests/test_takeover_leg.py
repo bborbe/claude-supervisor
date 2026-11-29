@@ -136,16 +136,49 @@ class NoSpawnTest(GateFixture):
         decision, keeper, reason, rc = self.gate(action="open")
         self.assertEqual("waiting", decision)
         self.assertEqual("topic", keeper)
-        self.assertIn("open workers only", reason)
+        self.assertIn("never opens a worker", reason)
         self.assertEqual(0, rc)
 
-    def test_a_goal_manager_may_open_its_own_worker(self):
-        """The other half of SC5: only the goal manager opens, and it is not a takeover."""
+    def test_the_gate_never_authorises_an_open(self):
+        """SC5 across every asking tier: opening is `/supervisor:open`'s question.
+
+        The canonical opener rule is contested in `docs/session-tiers.md` (its tier table says
+        a goal manager opens none of its own, its takeover paragraph says only a goal manager
+        opens them), so this gate refuses the question for `goal`, `topic` and `fleet` alike.
+        """
+        for tier in ("goal", "topic", "fleet"):
+            decision, keeper, reason, rc = self.gate(tier=tier, action="open")
+            self.assertEqual("waiting", decision, tier)
+            self.assertIn("never opens", reason)
+            self.assertEqual(0, rc)
+
+    def test_a_goal_tier_may_nudge_its_own_row(self):
+        """The same gate for a goal manager's own round: keeper goal + asking goal → act."""
         self._live("gm-1")
         self._goal("A Goal", "gm-1")
-        decision, keeper, _reason, rc = self.gate(tier="goal", action="open")
+        decision, keeper, _reason, rc = self.gate(tier="goal", action="nudge")
         self.assertEqual("act", decision)
         self.assertEqual("goal", keeper)
+        self.assertEqual(0, rc)
+
+    def test_a_fleet_tier_may_nudge_a_fleet_owned_row(self):
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-gone", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(tier="fleet", action="nudge")
+        self.assertEqual("act", decision)
+        self.assertEqual("fleet", keeper)
+        self.assertEqual(0, rc)
+
+    def test_a_goal_less_task_under_a_live_topic_is_the_topics(self):
+        self._live("tm-1")
+        self._topic("A Topic", "tm-1", [])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.g.main(["--vault", str(self.vault), "--tier", "topic",
+                              "--action", "nudge", "--task-topic", "A Topic"])
+        fields = out.getvalue().splitlines()[0].split("\t")
+        self.assertEqual("act", fields[0])
+        self.assertEqual("topic", fields[1])
         self.assertEqual(0, rc)
 
 
@@ -166,6 +199,23 @@ class FailClosedTest(GateFixture):
         decision, _keeper, reason, rc = self.gate(vault=False)
         self.assertEqual("hold", decision)
         self.assertIn("--vault", reason)
+        self.assertEqual(2, rc)
+
+    def test_a_vault_path_that_does_not_exist_holds(self):
+        """A typo'd root resolves no page and would otherwise read as `fleet` → `act`."""
+        decision, _keeper, reason, rc = self.gate(vault="/tmp/does-not-exist-xyz")
+        self.assertEqual("hold", decision)
+        self.assertIn("vault not found", reason)
+        self.assertEqual(2, rc)
+
+    def test_a_resolver_that_will_not_load_holds(self):
+        """The module-level import failure: `owner = None` must still answer `hold`."""
+        orig = self.g.owner
+        self.g.owner = None
+        self.addCleanup(setattr, self.g, "owner", orig)
+        decision, _keeper, reason, rc = self.gate(action="nudge")
+        self.assertEqual("hold", decision)
+        self.assertIn("resolver unavailable", reason)
         self.assertEqual(2, rc)
 
     def test_a_resolver_error_holds(self):
