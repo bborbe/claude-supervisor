@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.383.1
 
 - fix: **the claim-on-slot wiring names its single home, carries `goal=` to the caller, and cites the round token.** `commands/steps/goal-spawn.md` points at `docs/fleet-surface.md` § Spawn a worker item 11 instead of restating the claim's invocation and refusal semantics, and states the claim before the spawn it precedes; `agents/goal-spawn-reader.md` carries the row's `goal` (its first `goals:` link) in the `open:` hand-back and payload so the caller can claim against it; item 11's `--round` now cites the `round=` token `manager-receipt.py --start` printed — the repo's single home for the round id (`commands/steps/round-dispatch.md`) — never a timestamp. Change set: `commands/steps/goal-spawn.md`, `agents/goal-spawn-reader.md`, `docs/fleet-surface.md`, `CHANGELOG.md`.
 
