@@ -1140,6 +1140,18 @@ class RegistryProbe(unittest.TestCase):
         self.assertIn("A Goal", names)
         self.assertIn("A Goal Manager", names)
 
+    def test_a_tier_qualified_manager_name_matches_its_subject(self):
+        # Without the tier strip this reduced to `Some Goal Goal` and the subject
+        # `Some Goal` never appeared, so a live goal manager read absent and the
+        # row opened a second one.
+        names = fr.live_session_names({"s": "⚙ Some Goal Goal Manager"})
+        self.assertIn("Some Goal", names)
+        self.assertIn("Some Goal Goal Manager", names)
+
+    def test_a_topic_named_subject_keeps_its_intermediate_form(self):
+        names = fr.live_session_names({"s": "Some Topic Topic Manager"})
+        self.assertIn("Some Topic", names)
+
     def test_an_unreadable_registry_withholds_open_manager(self):
         ctx = {"topic_map": {}, "subjects": {}, "no_liveness": False,
                "managers": None, "liveness_cache": {}}
