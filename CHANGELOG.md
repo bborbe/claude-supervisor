@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.385.1
 
 - fix: **a terminal delivery report written BEFORE the answer is ignored, so the settle arm's pre-answer `held` is no longer reported as the answer's outcome.** `attention-answer.py`'s `wait_for_delivery` now takes the answer's `answered_at` and skips a `delivered`/`failed`/`held` report whose `attempted_at` predates it; only a report at or after the answer decides, and a window of only pre-answer reports is `UNCONFIRMED`, never a false `NOT_DELIVERED`. Measured 2026-11-29: a manager-tier gate's settle arm wrote `held` by `tier-manager` while the gate was open, the manager answered at 01:12:52, and the carrier delivered at 01:12:54 — the arm read the pre-answer `held` and exited 3 (`NOT_DELIVERED: held by tier-manager`) two seconds before delivery. Tests: a pre-answer `held` then `delivered` is answered; only a pre-answer `held` is `UNCONFIRMED`; a post-answer `held` still reports.
 
