@@ -159,6 +159,9 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(tabs.spawned).To(gomega.HaveLen(1))
+		// SC3: a resume re-mints the tier-qualified name, so a manager opened
+		// before the rename comes back under the new form.
+		gomega.Expect(tabs.spawned[0].TabName).To(gomega.Equal("G Goal Manager"))
 		gomega.Expect(tabs.spawned[0].Resume).To(gomega.Equal(id))
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{
 			`/vault-cli:work-on-goal "G"`,
