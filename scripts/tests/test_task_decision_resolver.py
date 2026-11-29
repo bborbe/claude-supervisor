@@ -127,11 +127,11 @@ class ResolveForSession(Fixture):
         self.assertEqual(tdr.resolve_for_session("nobody", self.root)["status"],
                          "no-task")
 
-    def test_unreadable_root_is_scan_failed_not_no_task(self):
-        # The scan could not run: we do not know whether a decision is pending,
-        # so the caller must refuse rather than allow.
+    def test_absent_root_is_no_task_not_scan_failed(self):
+        # A host with no vault at all (CI, a fresh box) has no tasks. Refusing
+        # here would block every card on that host — the fleet-wide outage.
         result = tdr.resolve_for_session("anyone", "/nonexistent-root")
-        self.assertEqual(result["status"], "scan-failed")
+        self.assertEqual(result["status"], "no-task")
 
     def test_matching_session_resolves_through_to_pending(self):
         self.task_file(front="claude_session_id: s1\nstatus: in_progress\ntask_identifier: u")

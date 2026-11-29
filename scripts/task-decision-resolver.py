@@ -226,6 +226,14 @@ def resolve_for_session(session_id, root=None):
     try:
         found = find_task_by_session(session_id, root)
     except RuntimeError as err:
+        # A machine with no vault root at all has no tasks — that is `no-task`,
+        # not a failed scan. Only a root that exists but cannot be read is
+        # `scan-failed`. Without this split the gate refuses every card on any
+        # host without ~/Documents/Obsidian (CI, a fresh box), which is the
+        # fleet-wide outage in a different costume.
+        if not os.path.isdir(root):
+            return {"status": STATUS_NO_TASK, "task": None, "record": None,
+                    "reason": f"no vault root at {root}"}
         return {"status": STATUS_SCAN_FAILED, "task": None, "record": None,
                 "reason": str(err)}
     if not found:
