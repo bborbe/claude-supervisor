@@ -3592,8 +3592,8 @@ class _StoodDownVault(_KeeperVault):
     every fixture session (no subject to read). That is right for the keeper route, whose page
     reads never go through it — but the stand-down rule asks exactly *"is this LIVE manager's
     loop still armed"*, and `of_session()` reads the answer from the manager's own registration
-    (`~/.claude/state/worker-manager/<sid>.json`, written when a manager resolves its subject —
-    `manager-wake.py`). These are the records a real goal and topic manager would hold.
+    — the per-session record `manager-wake.py` documents as written when a manager resolves its
+    subject. These are the records a real goal and topic manager would hold.
     """
 
     def setUp(self):
