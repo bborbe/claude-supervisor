@@ -131,7 +131,13 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			// A partial census would read as complete; refuse it whole.
 			return Report{}, errors.Wrapf(ctx, err, "manager census abandoned")
 		}
-		verdict := BucketFor(reader.input(ctx, manager))
+		input := reader.input(ctx, manager)
+		if err := ctx.Err(); err != nil {
+			// A cancel during this manager's reads fails them, and the failure
+			// would read as an UNRESOLVED row. It is the census that was cut short.
+			return Report{}, errors.Wrapf(ctx, err, "manager census abandoned")
+		}
+		verdict := BucketFor(input)
 		report.Managers = append(report.Managers, Row{
 			SessionID: manager.SessionID,
 			Name:      manager.Name,
@@ -217,7 +223,7 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 		return unreadable(reason)
 	}
 	if err := r.shared.CheckTasks(ctx, vault); err != nil {
-		return unreadable("tasks of vault " + manager.Vault + " could not be read")
+		return unreadable("tasks of vault " + manager.Vault + " could not be read: " + err.Error())
 	}
 	branch, _, err := sweepgate.ResolveSubject(ctx, vault, manager.Subject)
 	if err != nil {
@@ -228,11 +234,11 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	}
 	status, err := subjectStatus(ctx, vault, manager.Kind, manager.Subject)
 	if err != nil {
-		return unreadable(manager.Kind + " page could not be read")
+		return unreadable(manager.Kind + " page could not be read: " + err.Error())
 	}
 	state, _, err := r.states.State(ctx, manager.SessionID)
 	if err != nil {
-		return unreadable("stand-down marker could not be read")
+		return unreadable("stand-down marker could not be read: " + err.Error())
 	}
 	cfg := r.cfg
 	cfg.Vault, cfg.Subject = vault, manager.Subject

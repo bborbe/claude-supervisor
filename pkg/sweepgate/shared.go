@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -102,7 +103,7 @@ func (s *SharedReads) TaskScans() int {
 func (s *SharedReads) CheckTasks(ctx context.Context, vault string) error {
 	scan, err := s.vaultTasks(ctx, vault)
 	if err != nil {
-		return err
+		return errors.Wrapf(ctx, err, "scan tasks of %s", vault)
 	}
 	return scan.listErr
 }
@@ -130,7 +131,7 @@ func (s *SharedReads) vaultTasks(ctx context.Context, vault string) (*vaultTasks
 	s.taskScans++
 	scan, err := scanVaultTasks(ctx, vault)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrapf(ctx, err, "scan vault %s", vault)
 	}
 	s.vaults[vault] = scan
 	return scan, nil
@@ -168,10 +169,9 @@ func scanVaultTasks(ctx context.Context, vault string) (*vaultTasks, error) {
 
 // tracked returns the members' tracked set, by ResolveTracked's admission rule.
 //
-// The rows are copies: the enrichment passes write flags onto the tasks they are
-// handed, and each subject must get its own. The slices a Task carries are shared
-// with the scan, which is safe because enrichment replaces them and never writes
-// into them.
+// The rows are copies, slices included: the enrichment passes write onto the
+// tasks they are handed, and a caller may too, so each subject gets rows that
+// share nothing with the scan or with another subject's.
 func (v *vaultTasks) tracked(members []string) []Task {
 	memberSet := make(map[string]bool, len(members))
 	for _, member := range members {
@@ -180,6 +180,10 @@ func (v *vaultTasks) tracked(members []string) []Task {
 	tracked := make([]Task, 0)
 	for _, task := range v.tasks {
 		if admits(memberSet, task) {
+			task.SessionIDs = slices.Clone(task.SessionIDs)
+			task.Goals = slices.Clone(task.Goals)
+			task.BlockedBy = slices.Clone(task.BlockedBy)
+			task.BlockedByUnmet = slices.Clone(task.BlockedByUnmet)
 			tracked = append(tracked, task)
 		}
 	}

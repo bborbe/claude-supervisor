@@ -423,6 +423,21 @@ var _ = Describe("Census", func() {
 		Expect(err).NotTo(BeNil())
 	})
 
+	// A cancelled census is refused whole: a cut-short pass must never hand back
+	// rows, least of all rows that read UNRESOLVED because their reads were cancelled.
+	It("errors, rather than answering a partial fleet, when the context is cancelled", func() {
+		f := newFleet()
+		f.goal("Real Goal", "in_progress")
+		f.manager("s-goal", "goal", "Real Goal", testVault)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+
+		report, err := f.census().Run(cancelled)
+
+		Expect(err).NotTo(BeNil())
+		Expect(report.Managers).To(BeEmpty())
+	})
+
 	It("serves the report as the documented JSON shape", func() {
 		f := newFleet()
 		f.goal("Working Goal", "in_progress")

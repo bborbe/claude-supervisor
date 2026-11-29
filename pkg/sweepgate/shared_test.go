@@ -68,6 +68,36 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 		gomega.Expect(second.Tasks).To(gomega.Equal(plain.Tasks))
 	})
 
+	ginkgo.It("shares no slice between two subjects' rows", func() {
+		// The topic and its goal track the same pages. Writing INTO a slice of one
+		// subject's row must not reach the other subject's row for the same page.
+		reads := NewSharedReads()
+		topic, err := PrepareShared(ctx, prepareConfig(), reads)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		tampered := 0
+		for i := range topic.Tasks {
+			for j := range topic.Tasks[i].Goals {
+				topic.Tasks[i].Goals[j] = "tampered"
+				tampered++
+			}
+			for j := range topic.Tasks[i].BlockedBy {
+				topic.Tasks[i].BlockedBy[j] = "tampered"
+				tampered++
+			}
+		}
+		gomega.Expect(tampered).To(gomega.BeNumerically(">", 0))
+
+		goalCfg := prepareConfig()
+		goalCfg.Subject = "Parity Goal"
+		goal, err := PrepareShared(ctx, goalCfg, reads)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		plain, err := Prepare(ctx, goalCfg)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(goal.Tasks).NotTo(gomega.BeEmpty())
+		gomega.Expect(goal.Tasks).To(gomega.Equal(plain.Tasks))
+	})
+
 	ginkgo.It("still errors when the subject cannot resolve", func() {
 		cfg := prepareConfig()
 		cfg.Subject = "Missing Subject"
