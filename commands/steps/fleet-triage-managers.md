@@ -18,7 +18,7 @@ this step reads it, acts on it once, and reads it again.
 - **Unblock before close** — a waiting manager is driven first; a park is only ever the second visit, because a manager closed over a wait nobody tried to clear just moves the wait.
 - **A wait under 60 minutes keeps the manager running** (`skip:short-wait`) — closing and reopening costs more than the wait.
 - **Close only when every worker of the subject is gone** (`skip:live-workers` on a park, `close-worker.py`'s own `live-workers` refusal on a close) — a closed manager over a live worker leaves that worker unmanaged.
-- **The wake is a `defer_date` on the subject page** — a known time is used as written, otherwise now + 4 h; the page outlives the session, a timer inside it does not.
+- **The wake is a `defer_date` on the subject page** — a future date the subject already carries is never overwritten and becomes the wake; otherwise a known time is used as written, otherwise now + 4 h. A requested wake more than 7 days out is refused (HTTP `400`). The page outlives the session, a timer inside it does not.
 - **A stood-down manager over runnable work is WAIT-OPERATOR and is never parked** (`skip:deliberate-stop`) — the stand-down was a decision, and only its author reverses it.
 - **Triage never opens a manager and never raises the spawn cap.**
 - **Never drive or park the `Fleet Manager` or a `Fleet Pusher`** — they are not census rows; a row carrying either name is a census defect: skip it and print it red.
@@ -116,8 +116,12 @@ One visit per manager, exactly one call, and `--dry-run` makes none of them. **B
 close, drive or park call**, append its row — the row is written even if the call then fails:
 
 ```bash
-echo '<session-id> <close|drive|park>' >> ~/.claude/state/fleet-triage/managers-actions-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.log
+echo '<session-id> <close|drive|park>' >> ~/.claude/state/fleet-triage/managers-actions-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.log && echo LOGGED || echo LOG-FAILED
 ```
+
+⚠️ **Only `LOGGED` releases the call.** On `LOG-FAILED` — or anything else — print `LOG-FAILED`
+for the row, **do not send the call**, and the run's assertion is `harmed unverified` (§ 3): an
+action the log cannot show is one § 3 cannot attribute.
 
 | Bucket | Rule | Action |
 |---|---|---|
@@ -186,22 +190,27 @@ send no `close-worker.py` after it. Everything else left the manager open:
 - `skip:short-wait`, `skip:deliberate-stop`, `skip:live-workers`, `skip:not-driven`,
   `skip:not-wait-bucket`, `skip:no-pane`, `skip:sleeping`, `skip:operator-ask`, and the pane
   guard's other `skip:*` verdicts verbatim;
-- `refused:other-family`, `refused:unknown-session`, `refused:unresolved`,
-  `refused:pane-join-failed`, `refused:ledger-unreadable`, `refused:defer-failed`,
-  `refused:close-worker-error`, `refused:close-worker-unrunnable`, and `refused:<token>` — the
-  `close-worker.py` reason token, verbatim.
+- nothing deferred, nothing closed: `refused:other-family`, `refused:unknown-session`,
+  `refused:unresolved`, `refused:pane-join-failed`, `refused:subject-state-unreadable`,
+  `refused:ledger-unreadable`, `refused:pending-record-failed`, `refused:defer-failed`;
+- the close refused and the date was put back: `refused:close-worker-error`,
+  `refused:close-worker-unrunnable`, and `refused:<token>` — the `close-worker.py` reason
+  token, verbatim.
 
-⚠️ **`refused:<token>; restore-failed` is RED and gets its own finding.** The defer was written,
-the close refused, and putting the old date back failed too — so the subject is **deferred while
-its manager is still open**, hidden from every tick until the date passes. Print
+⚠️ **ANY token ending `; restore-failed` is RED and gets its own finding** — whatever precedes
+it (`refused:<close-worker token>; restore-failed`, `refused:defer-failed; restore-failed`, …).
+Putting the old date back failed, so the subject may be **deferred while its manager is still
+open**, hidden from every tick until the date passes. Print
 `RESTORE-FAILED — <subject> (<sid-prefix>): <token> · <detail>` and count it in `restore-failed`,
-which makes the verdict not green. Repair nothing from here; the operator decides the page.
+which makes the verdict not green. A plain `refused:defer-failed` — no suffix — is benign: nothing
+was written. Repair nothing from here; the operator decides the page.
 
 ⚠️ **A client-side timeout on a park is an UNKNOWN OUTCOME, never "not parked".** The REST block
 waits 240 s because the park's close may run three minutes. If the call still ends without a
 `result` (`unknown outcome …`, or the tool call itself timed out), the park may have landed:
-re-read the census before reporting, and report what that read shows — row gone or
-`subject_defer_date` future → it parked; row unchanged → `unknown outcome`, verbatim.
+re-read the census before reporting. **It parked only when the row is gone from that read.** A
+row still present is `unknown outcome`, reported verbatim and not counted as parked — a future
+`subject_defer_date` proves nothing, because a subject that already carried one keeps it.
 
 ### Any other answer is NO ACTION TAKEN
 
@@ -223,12 +232,16 @@ The same hard stop applies: a failed after-census leaves the step **unverified**
 ```bash
 python3 - ~/.claude/state/fleet-triage/managers-before-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json ~/.claude/state/fleet-triage/managers-after-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.json ~/.claude/state/fleet-triage/managers-actions-${CLAUDE_CODE_SESSION_ID:-$CLAUDE_PID}.log <<'PY'
 import datetime,json,sys
-b,a=(json.load(open(p))["managers"] for p in sys.argv[1:3])
-acted={l.split()[0]:l.split()[1] for l in open(sys.argv[3]) if l.strip() and not l.startswith("#")}
+def unverified(why): print("harmed unverified — "+why); sys.exit(0)
+try:
+    b,a=(json.load(open(p))["managers"] for p in sys.argv[1:3])
+    acted=dict(l.split()[:2] for l in open(sys.argv[3]) if l.strip() and not l.startswith("#"))
+except Exception as exc: unverified("a snapshot or the action log is missing or unreadable: %r"%(exc,))
 now=datetime.datetime.now(datetime.timezone.utc)
 def future(v):
     if not v: return False
-    t=datetime.datetime.fromisoformat(v.replace("Z","+00:00"))
+    try: t=datetime.datetime.fromisoformat(str(v).replace("Z","+00:00"))
+    except ValueError: unverified("subject_defer_date %r is not a date"%(v,))
     return (t if t.tzinfo else t.astimezone())>now
 after={r["session_id"]:r for r in a}; bad=gone=0
 if not any("subject_defer_date" in r for r in b+a):
@@ -256,6 +269,11 @@ not harmed and not red.** Absence does not mean this run closed it: the manager 
 finished and exited, its registration may be gone, or it may no longer be a goal/topic row.
 Print the line and say so; a `mcp__supervisor__agent_status` read of the id is added only as a
 description of the row, never as a verdict.
+
+⚠️ **`harmed unverified` is NOT green.** The block never crashes: a missing or unreadable
+snapshot or action log, or a `subject_defer_date` that is not a date (the daemon returns an
+unparseable one as written), prints `harmed unverified — <why>` instead of a count. So does a
+`LOG-FAILED` in § 2, whatever this block printed. Step 6 treats it as red, never as `harmed 0`.
 
 ⚠️ **Any `HARMED` line is a red finding, printed as one** — this step's first rule is that a
 WORKING manager is never touched. Step 6 carries the count; never drop it because the manager

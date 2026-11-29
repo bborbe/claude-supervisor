@@ -122,7 +122,8 @@ here instead of repeating a count:
 - `accounted for == sessions` (every live session landed in exactly one row — an unclassified
   session is a hole in the sweep, not a clean bill);
 - **the managers census verified** — both Step 4m reads parsed; `managers unverified` is not green;
-- `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines.
+- `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines —
+  `harmed unverified` is not `harmed 0`.
 
 **The two census lines are Step 4m's.** The first is the wrapper's `manager_census` fold,
 `working + wait-operator + wait-external + ready-close + unresolved = managers`; the second
