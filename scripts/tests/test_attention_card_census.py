@@ -47,17 +47,25 @@ class Classify(unittest.TestCase):
         cases = {
             "noise": card(options=[]),
             "operator-only": card(payload="please deploy to prod"),
-            "routine-permission": card(provenance_class="hook", payload="read a file"),
+            "routine-permission": card(payload="Bash: ls -l"),
             "scope": card(interrupt_class="pick", payload="which approach should we take"),
             "manager-answerable": card(interrupt_class="approve", payload="continue?"),
-            "unclear": card(interrupt_class="weird", payload="hello"),
+            "unclear": card(interrupt_class="weird", options=[], payload="pick — x"),
         }
         for expected, item in cases.items():
             self.assertEqual(CENSUS.classify(item), expected, expected)
 
-    def test_operator_only_outranks_routine_permission(self):
-        item = card(provenance_class="hook", interrupt_class="approve", payload="kubectl apply -f x")
-        self.assertEqual(CENSUS.classify(item), "operator-only")
+    def test_tool_prompt_outranks_irreversible_verb(self):
+        # A permission prompt describes a command; it is a routine permission even
+        # when the command is destructive. The decision's owner is not the verb's.
+        self.assertEqual(CENSUS.classify(card(payload="Bash: rm -rf /tmp/x")), "routine-permission")
+
+    def test_run_it_option_is_a_permission(self):
+        item = card(interrupt_class="approve", payload="git commit", options=[{"value": "run it"}])
+        self.assertEqual(CENSUS.classify(item), "routine-permission")
+
+    def test_you_run_is_operator_only(self):
+        self.assertEqual(CENSUS.classify(card(payload="you run: /goal clear")), "operator-only")
 
     def test_decision_class_is_operator_only(self):
         self.assertEqual(CENSUS.classify(card(interrupt_class="decision", payload="x")), "operator-only")
@@ -74,10 +82,10 @@ class Aggregate(unittest.TestCase):
         items = [
             card(item_id="1", options=[]),
             card(item_id="2", payload="deploy to prod"),
-            card(item_id="3", provenance_class="hook"),
+            card(item_id="3", payload="Bash: ls"),
             card(item_id="4", interrupt_class="pick", payload="which option"),
             card(item_id="5"),
-            card(item_id="6", interrupt_class="weird", payload="hello"),
+            card(item_id="6", interrupt_class="weird", options=[], payload="pick — x"),
         ]
         rows = CENSUS.aggregate(items, ledger_dir=tempfile.mkdtemp())
         by_class = {row["class"]: row["count"] for row in rows}

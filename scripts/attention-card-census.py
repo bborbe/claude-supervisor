@@ -16,18 +16,21 @@ answerer split trivially correlated with the class.
 
 ## The six classes — decision procedure, first match wins
 
-| class | matched when |
+| class | matched when (first match wins) |
 |---|---|
-| `noise` | the card carries no answerable option (`options` empty) — informational/status |
-| `operator-only` | `interrupt_class == decision`, or the text names an irreversible / production / secret / trade verb |
-| `routine-permission` | a hook-generated card that carries options (`provenance_class == hook`) — a permission-style prompt |
-| `scope` | a `pick` whose text names a scope or plan choice |
-| `manager-answerable` | any remaining approve / pick / routine card with options — a routine yes/no a manager answers under policy |
+| `operator-only` | `interrupt_class == decision`, a `you run:` hand-over, or production / registry / secret / trade / live-restart text |
+| `routine-permission` | a tool-permission prompt (`Bash:` / `Write(` / `Edit(` / `Monitor:` …), or an approve card whose option is `run it` |
+| `noise` | no `options` and no choice listed in the payload — informational/status |
+| `scope` | text names a scope or plan choice |
+| `manager-answerable` | any other answerable card — a routine yes/no a manager answers under policy |
 | `unclear` | none of the above |
 
 The scope versus manager-answerable boundary is the weak one and the confusion
-table names it. `operator-only` is checked before `routine-permission` on purpose:
-a hook permission prompt for `kubectl apply` is operator-only, not routine.
+table names it. `routine-permission` is checked before the irreversible-verb rule
+on purpose: a permission prompt describes a *command*, not the decision's owner —
+`Bash: rm -rf …` is a routine tool permission, while "deploy this to prod" is an
+operator decision. Classification reads the payload **and the option labels**,
+because the intent usually lives in the option, not the body.
 
 ## Completeness
 
@@ -85,17 +88,25 @@ CLASSES = (
 
 # A verb that makes a card operator-only regardless of its interrupt class.
 IRREVERSIBLE = re.compile(
-    r"\b(push|merge|deploy|release|tag|prod|production|secret|credential|"
-    r"trade|delete|rm|kubectl|apply|buca|rotate|force[- ]push|drop|"
-    r"wipe|destroy)\b",
+    r"(\bnukeprod\b|\bprod\b|\bproduction\b|--admin|docker\s+push|docker\.io|"
+    r"\bregistry\b|\bsecret\b|\bcredential\b|\btrade\b|force[- ]push|\bdelete\b|"
+    r"rm\s+-|\bwipe\b|\bdestroy\b|\blaunchd\b|\breboot\b|make\s+apply|"
+    r"restart\s+(the\s+)?(live\s+)?(controller|board))",
     re.IGNORECASE,
 )
-# A scope or plan choice the operator owns.
+# A genuine scope or plan choice. Deliberately NOT `plan`/`spec` alone — every
+# "add it to the plan" card carries those words and is a routine yes/no.
 SCOPE = re.compile(
-    r"\b(scope|plan|approach|proposal|spec|which\s+(option|one|of)|"
-    r"proceed\s+with|start\s+subtask)\b",
+    r"\b(scope|re-scope|approach|proposal|which\s+(option|one|of)|"
+    r"proceed\s+with)\b",
     re.IGNORECASE,
 )
+# A tool-permission prompt — a hook or auto-mode card asking to run a tool.
+TOOL_PREFIXES = (
+    "Bash:", "Write(", "Edit(", "MultiEdit(", "WebFetch", "NotebookEdit(", "Monitor:",
+)
+# A payload that itself lists a choice even when the card carries no `options`.
+PICKISH = re.compile(r"^(pick\s*[—-]|approve\s*[:—]|review\s*[:—])", re.IGNORECASE)
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -191,22 +202,48 @@ def payload_text(item):
         return str(payload)
 
 
+def classify_text(item):
+    """Payload + option labels/descriptions, for matching only. Never written."""
+    parts = [payload_text(item)]
+    for opt in item.get("options") or []:
+        if isinstance(opt, dict):
+            parts.append(str(opt.get("label", "")))
+            parts.append(str(opt.get("description", "")))
+    return " ".join(parts)
+
+
 def classify(item):
     """One of CLASSES. Content and type only — never `answered_by`."""
     options = item.get("options") or []
     interrupt = str(item.get("interrupt_class") or "").lower()
-    provenance = str(item.get("provenance_class") or "").lower()
-    text = payload_text(item)
+    stripped = payload_text(item).lstrip()
+    text = classify_text(item)
 
-    if not options:
-        return "noise"
-    if interrupt == "decision" or IRREVERSIBLE.search(text):
+    # 1. A `decision` card or an explicit `you run:` hand-over is the operator's.
+    if interrupt == "decision":
         return "operator-only"
-    if provenance == "hook":
+    if stripped.lower().startswith("you run:"):
+        return "operator-only"
+    # 2. A tool-permission prompt is a routine permission even with no `options`,
+    #    and is checked BEFORE the irreversible-verb rule: the verb inside a
+    #    permission prompt describes the command, not the decision's owner.
+    if stripped.startswith(TOOL_PREFIXES):
         return "routine-permission"
-    if interrupt == "pick" and SCOPE.search(text):
+    # 3. Production / registry / secrets / live restarts are the operator's.
+    if IRREVERSIBLE.search(text):
+        return "operator-only"
+    if interrupt == "approve" and any(
+        str((o or {}).get("value", "")).strip().lower() == "run it" for o in options
+    ):
+        return "routine-permission"
+    # 4. Nothing to answer and no choice listed in the payload -> noise.
+    if not options and not PICKISH.match(stripped):
+        return "noise"
+    # 5. A genuine scope/plan choice.
+    if SCOPE.search(text):
         return "scope"
-    if interrupt in ("approve", "pick", "routine"):
+    # 6. Everything else answerable is a manager's routine call.
+    if interrupt in ("approve", "pick", "routine", "ack") or options:
         return "manager-answerable"
     return "unclear"
 
