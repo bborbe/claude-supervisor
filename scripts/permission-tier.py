@@ -888,9 +888,18 @@ def has_unquoted_herestring(cmd):
     inside single quotes, where the shell treats them as literal text and
     never as a here-string. Only an UNQUOTED `<<<` feeds stdin — which is the
     form that hides a program from this check (`bash <<< 'git push --force …'`).
+
+    ⚠️ **This scan must never fail OPEN.** Two constructs it does not model can
+    desync a quote state across newlines and hide a genuine here-string on a
+    later line: a `#` comment carrying an odd quote (`# don't`), and a heredoc
+    BODY carrying one. Comments are skipped here; a heredoc makes the scan give
+    up and fall back to the whole-command test, which is the old fail-closed
+    answer. Loosening the guard is only ever correct for a command this scan
+    can actually read.
     """
     i, n = 0, len(cmd)
     quote = ""
+    at_word_start = True
     while i < n:
         c = cmd[i]
         if quote == "'":
@@ -908,13 +917,26 @@ def has_unquoted_herestring(cmd):
             continue
         if c == "\\" and i + 1 < n:
             i += 2
+            at_word_start = False
             continue
         if c in ("'", '"'):
             quote = c
             i += 1
+            at_word_start = False
+            continue
+        if c == "#" and at_word_start:
+            j = cmd.find("\n", i)
+            if j < 0:
+                return False  # comment to end of input: nothing after it to hide
+            i = j + 1
+            at_word_start = True
             continue
         if cmd.startswith("<<<", i):
             return True
+        if cmd.startswith("<<", i):
+            # A heredoc: its body is not modelled here, so answer conservatively.
+            return "<<<" in cmd
+        at_word_start = c in " \t\n;&|("
         i += 1
     return False
 

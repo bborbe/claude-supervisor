@@ -206,7 +206,9 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
             ("a <<< b", True),
             ("a '<<<' b", False),
             ('a "<<<" b', False),
-            ("a \\<<< b", False),
+            # `\<` escapes one `<`, leaving `<<` — a HEREDOC, so the scan answers
+            # conservatively (True). Fail-closed is the safe direction here.
+            ("a \\<<< b", True),
             ("a <<<b", True),
             ("a '<'<<' b", False),
             ("plain command", False),
@@ -214,6 +216,32 @@ class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
         for cmd, expected in cases:
             with self.subTest(cmd=cmd):
                 self.assertIs(tier.has_unquoted_herestring(cmd), expected, cmd)
+
+    def test_a_comment_quote_does_not_hide_a_later_herestring(self):
+        # The fail-open this guard must never have: `# don't` leaves an odd quote that
+        # would swallow the next line and hide a real here-string.
+        cmd = "# don't do this\nbash <<< 'git push --force'"
+        self.assertIs(tier.has_unquoted_herestring(cmd), True)
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_heredoc_body_does_not_hide_a_later_herestring(self):
+        cmd = "cat <<EOF\nit's fine\nEOF\nbash <<< 'git push --force'"
+        self.assertIs(tier.has_unquoted_herestring(cmd), True)
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_comment_without_a_herestring_stays_manager(self):
+        self.assertIs(tier.has_unquoted_herestring("# don't\nls"), False)
+
+    def test_the_real_multiline_marker_check_reads_manager(self):
+        # The command that parked a worker on 2026-11-29: three lines, no heredoc, no comment.
+        cmd = (
+            "F=/tmp/CHANGELOG.md\n"
+            "echo \"markers: $(grep -cE '^(<<<<<<<|=======|>>>>>>>)' \"$F\")\"\n"
+            "awk '/^## /{sec=$0} /x/{print sec}' \"$F\"\n"
+            "sed -n '9,20p' \"$F\" | cut -c1-60"
+        )
+        self.assertIs(tier.has_unquoted_herestring(cmd), False)
+        self.assertEqual(self._got(cmd).get("tier"), "manager")
 
 
 class RemainingUnverifiableCauses(unittest.TestCase):
