@@ -181,7 +181,7 @@ path step 6 wrote:
 
 ```text
 rows=<n> · open=<n> · resume=<n> · held=<n> · refused=<n> · truncated=<n> · workers=<n>|unknown · target=<n>|unknown · cap=open|soft|unknown · payload=<path>
-open: <task> · role=<role> · mode=<headless|interactive> · mode_source=<role|role-corrected> · target=<value>|— · task=<task>|— · shipping=<true>|— · vault=<path> · cwd=<path> · prompt=<command>
+open: <task> · goal=<goal> · role=<role> · mode=<headless|interactive> · mode_source=<role|role-corrected> · target=<value>|— · task=<task>|— · shipping=<true>|— · vault=<path> · cwd=<path> · prompt=<command>
 resume: <task> · id=<session id> · mode=<headless|interactive> · cwd=<path>
 held: <task> · <gate> (<the value that held it>)
 refused: <task> · <gate> (<reason>)
@@ -205,9 +205,9 @@ that fit, add `truncated=<n>`, and leave every row in the payload; the caller re
 from `payload=` and nothing else. A batch small enough to fit is never truncated, which is the
 normal case — the drive leg's `To open` set is bounded by the target.
 
-**Payload** — the full per-row decision, including the frontmatter fields each gate read and the
-disqualifier text. The caller opens it when a row's shape needs explaining; it never rides the
-hand-back.
+**Payload** — the full per-row decision, including the frontmatter fields each gate read, the row's
+`goal` (the task's first `goals:` link — the caller's claim needs it), and the disqualifier text.
+The caller opens it when a row's shape needs explaining; it never rides the hand-back.
 </output_format>
 
 <success_criteria>
@@ -215,6 +215,7 @@ hand-back.
   counts sum to `rows`.
 - No row was re-scored, re-held on readiness grounds, or spawned.
 - Every gate line names the gate **and the value that held it**; no bare `held`.
-- Every `open:`/`resume:` line carries a complete call shape, including a `cwd` on a resume.
+- Every `open:`/`resume:` line carries a complete call shape, including a `cwd` on a resume and
+  the row's `goal` on an `open:` (the caller claims against it before the spawn).
 - The payload was written atomically, and the hand-back is ≤ 1 KB.
 </success_criteria>
