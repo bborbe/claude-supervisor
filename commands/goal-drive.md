@@ -60,6 +60,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 | 4d | Plan undriven boxes | every tick, after row 4b | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-plan-undriven.md` |
 | 5 | Drive | every tick, after the table renders | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-drive.md` |
 | 5b | Parked workers — one lever row each | every tick, after the drive leg returns | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-parked.md` |
+| 5d | Own parks | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
 | 6 | Spawn on the handover | the drive leg returned `To open` / `To resume` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-spawn.md` |
 | 7 | Repair | the `Audit` block carried `repairable` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-repair.md` |
 | 8 | Gate relay | the round has `waiting-on-human` or `waiting-approval` rows | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-gates.md` |
@@ -89,7 +90,7 @@ that stale bucket.
   - `/goal-drive "Sample Task"` → explicit subject
   - `/goal-drive` (bare) → resolve the subject from § Subject resolution in the arm, which points at `${CLAUDE_PLUGIN_ROOT}/docs/subject-resolution.md` — the same rule `/goal-loop` and `/goal-status` use, so a manager session's bare drive acts on the subject it is already watching.
   - ⚠️ **A topic subject's round is `commands/topic-drive.md`** — this command no longer grants the wakeup tools.
-- **`--interval <N>m`** is carried on the wake prompt, not set by this command. The goal loop arms no wakeup: the detached sweep gate types the round prompt with this interval on an actionable change, and `/supervisor:goal-loop` § step 3 no longer arms a `ScheduleWakeup`. ⚠️ **This command arms nothing either** — step 12 re-arms only the three `Monitor` channels that expire mid-tick. ⚠️ **Row 0a reads it too** — it passes the clamped seconds to `manager-liveness.py --arm`, which requires `--interval > 0`.
+- **`--interval <N>m`** is carried on the wake prompt, not set by this command. The goal loop arms no wakeup: the detached sweep gate types the round prompt with this interval on a change, and `/supervisor:goal-loop` § step 3 no longer arms a `ScheduleWakeup`. ⚠️ **This command arms nothing** — step 12 re-arms only the `Monitor` channels that expire mid-tick. ⚠️ **Row 0a reads it too** — it passes the clamped seconds to `manager-liveness.py --arm` (`--interval > 0`).
 
 ## Pre-dispatch gate — by-hand rounds only
 

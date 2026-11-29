@@ -603,7 +603,8 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
         return 0
     mech = item.get("answer_mechanism")
     if mech == "permission":
-        return cmd_answer_permission(item, answered_by, resolved_by, decision, out)
+        return cmd_answer_permission(item, answered_by, resolved_by, decision, out,
+                                     answer_text=answer_text, answerer=answerer)
     if mech != "message":
         print(f"REFUSED: {item_id} is {mech}-class; it asks nothing, so there is nothing to route", file=out)
         return 2
@@ -691,7 +692,8 @@ def permission_tier_refusal(item, answered_by):
     return ""
 
 
-def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdout):
+def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdout,
+                          answer_text="", answerer=""):
     """Answer a permission-class item with a verdict, and report whether it landed.
 
     The delivery is the spawning supervisor server polling the store, so this
@@ -733,7 +735,10 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
     if resolved_by is None:
         resolved_by = resolved_session_id()
     try:
-        answered = post_answer(item_id, answered_by, resolved_by, decision)
+        # `answer` only when a text was given: a plain permission verdict keeps the exact
+        # call shape it had before (and the schema stores no empty answer field).
+        extra = {"answer": {"kind": "text", "value": answer_text}} if answer_text else {}
+        answered = post_answer(item_id, answered_by, resolved_by, decision, **extra)
     except urllib.error.HTTPError as err:
         if err.code == 409:
             print(answer_conflict_line(item_id, err, "deliver"), file=out)
