@@ -1042,7 +1042,8 @@ def is_manager(rec, registry):
     """True when this session is a manager — by the registry's own name.
 
     The registry's name is the session's current name (it is rewritten on rename),
-    and the fleet names managers `<Topic> Manager` / `Fleet Manager`. A record that
+    and the fleet names managers `<Subject> Goal Manager` / `<Subject> Topic Manager`
+    (legacy `<Subject> Manager` still accepted) / `Fleet Manager`. A record that
     carries its own `role` is honoured too, since that is the field the sibling's
     `_cap_blocked()` reads. Anything else is not a manager: a wrong name here would
     send a question to a worker, which is the one leg of this command that touches
