@@ -182,7 +182,9 @@ class VerdictTableTest(unittest.TestCase):
         start = [i for i, ln in enumerate(lines) if ln.startswith("- **`cannot-tell`**")]
         self.assertEqual(1, len(start), "docs § Owner: expected one `cannot-tell` bullet")
         bullet = " ".join(lines[start[0]:start[0] + 5])
-        want = {s for s, v in self.EXPECTED.items() if v == "cannot-tell"}
+        # `EXITED` is documented separately, because its verdict is the session's: an `ABSENT`
+        # session is `not-owner` before the loop is consulted.
+        want = {s for s, v in self.EXPECTED.items() if v == "cannot-tell"} - {"EXITED"}
         self.assertEqual(want, loop_states_in(bullet, self.o.LOOP_STATES))
 
     def test_the_docstring_owner_statements_match_the_resolver(self):

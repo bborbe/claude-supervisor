@@ -5,8 +5,9 @@
 
 > **Owner:** a manager owns a subject only when its session reads `LIVE` **and** its loop reads
 > `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`. A loop reading `STOPPED` is **not** an owner; a loop
-> reading `SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH` or `EXITED`, or a probe that cannot
-> answer, is **cannot-tell** — never `not-owner`.
+> reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is
+> **cannot-tell** — never `not-owner`. `EXITED` adds no verdict of its own: an `ABSENT` session is
+> `not-owner` first.
 
 This module is that sentence as code, and the only place in the tree that decides it. Before it,
 four scripts each answered "who owns this" from their own combination of a page's
@@ -29,7 +30,8 @@ no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowe
   owner         the session is `LIVE` and its loop is `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE` — it runs the round
   not-owner     a definite answer: nothing owns this subject right now
   cannot-tell   the probe could not decide, **or** the loop says the manager is deliberately not
-                running or gone (`SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH`, `EXITED`)
+                running or unreadable (`SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH`); `EXITED`
+                adds no verdict of its own — an `ABSENT` session is `not-owner` first
 
 ⚠️ **`cannot-tell` never collapses into `not-owner`.** `not-owner` is what licenses a caller to
 hand the subject to another keeper — the fleet leg resuming a worker, a manager being resumed or

@@ -229,7 +229,8 @@ are kept alive; they are just not kept by a session.
 **Owner:** a manager owns a subject only when its session reads `LIVE` and its loop reads `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`.
 `WORKING` (no round, but the transcript moved), `IDLE` (armed, no round and no work) and `LAPSED` (the arm file past the hard cap while the transcript still moves) still hold the subject, so no second writer is opened for them — a lapsed manager is demonstrably alive, so a second writer onto it is the hazard, not the fix.
 A loop reading `STOPPED` is **not** an owner: the session may still run, but the round that would keep its workers alive is exactly what stopped.
-A loop reading `SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH` or `EXITED`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
+A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
+`EXITED` carries no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
 The session is read with `scripts/session-liveness.py --check`, the loop with
 `scripts/manager-liveness.py --state`.
 
@@ -247,11 +248,13 @@ never a second ownership verdict from the raw facts:
   session `ABSENT`, or no session recorded on the page. This is the only answer that licenses a
   caller to hand the subject to another keeper.
 - **`cannot-tell`** — an unreadable probe, a loop record on another tier (`WRONG-BRANCH`), **and**
-  the loop states that mean "deliberately not running" or "the session is gone while the arm
-  record is fresh": `SLEEPING` (date-gated), `UNARMED` (nothing ever armed it), `INVALID` (a
-  record that cannot be read) and `EXITED` (the session the arm record names is gone). Never read
-  as `not-owner`: handing a subject on during a failed read is how a second writer lands on a
-  live one.
+  the loop states that mean "deliberately not running": `SLEEPING` (date-gated), `UNARMED`
+  (nothing ever armed it) and `INVALID` (a record that cannot be read). Never read as
+  `not-owner`: handing a subject on during a failed read is how a second writer lands on a live
+  one.
+
+`EXITED` adds no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is
+consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
 
 ### Adopt or close
 
