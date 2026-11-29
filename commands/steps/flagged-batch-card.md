@@ -19,11 +19,12 @@ Never approves.
 (`pkg/openable.go`) runs the flagged tick's own decision, so the card cannot drift from the
 classifier. A second reader of the flag/approval predicate would.
 
-⚠️ **The approval population is `decision == "open"` AND `phase == "todo"`, read from the
-payload's own `phase` field.** The tick would open such a row, but `commands/open.md` § P2
-(approval) refuses it downstream, so the approval is the only thing in its way. Once the wrapper emits a
-named approval reason (this task adds `awaiting-approval`), select on that token instead; the
-`phase` form is the same population until it ships.
+⚠️ **The approval population is the wrapper's `reason: awaiting-approval` token**, with
+`decision == "open"` AND `phase == "todo"` kept as the fallback for a wrapper older than v0.78.0.
+The tick would open such a row, but `commands/open.md` § P2 (approval) refuses it downstream, so
+the approval is the only thing in its way. The token shipped in claude-wrapper v0.78.0
+(`pkg/flagged_states.go`), so the token is the primary selector and the `phase` form only covers
+an older daemon.
 
 1. **Read the census.**
 
@@ -39,13 +40,21 @@ named approval reason (this task adds `awaiting-approval`), select on that token
 2. **Select the approval rows.**
 
    ```bash
-   jq -r '.rows[] | select(.decision=="open" and .phase=="todo") | "\(.vault)|\(.kind)|\(.name)"' \
+   jq -r '.rows[]
+     | select(.reason=="awaiting-approval" or (.decision=="open" and .phase=="todo"))
+     | "\(.vault)|\(.kind)|\(.name)"' \
      /tmp/flagged-openable.json | sort -u > /tmp/flagged-approval-rows.txt
    ```
 
+   ⚠️ **The wrapper's own token is the primary selector.** Since claude-wrapper v0.78.0 the census
+   reports a `phase: todo` row as `held` + `reason: awaiting-approval` (`pkg/flagged_states.go`),
+   so a selection on `decision == "open"` alone selects **nothing** — measured 2026-11-29: 49 census
+   rows, 1 `awaiting-approval`, 0 open-with-`phase: todo`. The `or` arm keeps an older wrapper
+   working, where such a row still reads `open`.
    ⚠️ **`jq`, never a Python one-liner** — the fleet side stays script-free. ⚠️ **A `held` row is
-   not this card's**: its wait is named by its own `reason` and `waiting_on`, and carding it would
-   put a question the fleet already answered in front of the operator.
+   not this card's unless its reason is `awaiting-approval`** — every other hold is named by its own
+   `reason` and `waiting_on`, and carding it would put a question the fleet already answered in
+   front of the operator.
 
 3. **Dedup by the set, not the row.** The key is a hash of the sorted row list, so an unchanged
    set re-posts nothing and one new row changes the key exactly once.
