@@ -1231,22 +1231,39 @@ var _ = Describe("the pending park record", func() {
 		Expect(os.IsNotExist(statErr)).To(BeTrue())
 	})
 
+	// pendingWake is the wake the interrupted park wrote; pendingStart is well
+	// before the pinned clock, so the record is older than any park can run.
+	const (
+		pendingWake  = "2026-12-01T00:00:00Z"
+		pendingStart = "2026-11-28T00:00:00Z"
+	)
+
 	// pending writes the record a park that died between its two writes leaves.
-	pending := func(f *fleet, sessionID string) {
+	pending := func(f *fleet, sessionID, vault, wake, started string) {
 		write(pendingPath(f, "goal", "Waiting Goal"), fmt.Sprintf(
-			`{"session_id":%q,"previous_defer_date":"","wake":"2026-12-01T00:00:00Z",`+
-				`"started_at":"2026-11-29T11:00:00Z","kind":"goal","subject":"Waiting Goal",`+
-				`"vault":"test-vault"}`, sessionID))
+			`{"session_id":%q,"previous_defer_date":"","wake":%q,"started_at":%q,`+
+				`"kind":"goal","subject":"Waiting Goal","vault":%q}`,
+			sessionID, wake, started, vault))
 	}
 
-	// The manager session is still live: the earlier park never closed it, so the
-	// subject is deferred with its manager open. The next park call undoes that
-	// first and says so.
-	It("is reconciled by the next park of the subject when its session is still live", func() {
+	// interrupted is the case the record exists for: an old record of this family,
+	// its manager still live, and the page still carrying exactly the wake it wrote.
+	interrupted := func() *parkRig {
 		f := newFleet()
 		f.waitingGoal("s-wait", "Waiting Goal")
 		rig := newParkRig(f)
-		pending(f, "s-wait")
+		rig.defers.page = pendingWake
+		pending(f, "s-wait", testVault, pendingWake, pendingStart)
+		return rig
+	}
+
+	recordExists := func(f *fleet) bool {
+		_, err := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
+		return err == nil
+	}
+
+	It("is reconciled by the next park of the subject: the date is put back and it says so", func() {
+		rig := interrupted()
 
 		result := rig.park("s-wait", nil)
 
@@ -1255,30 +1272,111 @@ var _ = Describe("the pending park record", func() {
 		Expect(result.Detail).To(ContainSubstring("its defer_date was put back"))
 		// The call then answers as any other: this manager was not driven.
 		Expect(result.Result).To(Equal(managerfleet.ParkSkipNotDriven))
-		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
+		Expect(recordExists(rig.f)).To(BeFalse())
 	})
 
 	// The session is gone: the close succeeded and only the record was left behind.
 	It("is just removed when its session is gone", func() {
-		f := newFleet()
-		f.waitingGoal("s-wait", "Waiting Goal")
-		rig := newParkRig(f)
-		pending(f, "s-closed-long-ago")
+		rig := interrupted()
+		pending(rig.f, "s-closed-long-ago", testVault, pendingWake, pendingStart)
 
 		result := rig.park("s-wait", nil)
 
 		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.defers.reads).To(Equal(0))
 		Expect(result.Detail).NotTo(ContainSubstring("never closed"))
-		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
+		Expect(recordExists(rig.f)).To(BeFalse())
+	})
+
+	// A date that is not the wake this park wrote is one somebody set since. It is
+	// not this park's to undo.
+	DescribeTable("is dropped, with no write, when the page is not this park's to undo",
+		func(page string) {
+			rig := interrupted()
+			rig.defers.page = page
+
+			result := rig.park("s-wait", nil)
+
+			Expect(rig.defers.restored).To(BeEmpty())
+			Expect(rig.defers.page).To(Equal(page))
+			Expect(result.Detail).NotTo(ContainSubstring("put back"))
+			Expect(recordExists(rig.f)).To(BeFalse())
+		},
+		Entry("the operator set another date", "2026-12-24"),
+		Entry("the date was cleared", ""),
+	)
+
+	// The tick resumes a parked manager under the SAME session id. A correctly
+	// parked and resumed subject whose record removal failed therefore looks live —
+	// but its wake has passed, and clearing its page would undo nothing real.
+	It("is dropped, with no write, for a parked-then-resumed session whose wake has passed", func() {
+		rig := interrupted()
+		passed := censusNow.Add(-time.Hour).Format(time.RFC3339)
+		rig.defers.page = passed
+		pending(rig.f, "s-wait", testVault, passed, pendingStart)
+
+		rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.defers.page).To(Equal(passed))
+		Expect(recordExists(rig.f)).To(BeFalse())
+	})
+
+	// The state directory is the machine's; the slot is one daemon's. Another
+	// family's record may be a park that daemon is in the middle of.
+	It("is left untouched when it is another vault family's", func() {
+		rig := interrupted()
+		pending(rig.f, "s-wait", "other-personal", pendingWake, pendingStart)
+		lines := []string{}
+
+		rig.parker.ReconcilePending(ctx, func(format string, args ...any) {
+			lines = append(lines, fmt.Sprintf(format, args...))
+		})
+		rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.defers.reads).To(Equal(0))
+		Expect(recordExists(rig.f)).To(BeTrue())
+		Expect(lines).To(HaveLen(1))
+		Expect(lines[0]).To(ContainSubstring("left untouched"))
+	})
+
+	// Younger than one park can run: a park may be between its defer and its close.
+	It("is left untouched while it is young enough to be a park in flight", func() {
+		rig := interrupted()
+		pending(rig.f, "s-wait", testVault, pendingWake,
+			censusNow.Add(-time.Minute).Format(time.RFC3339))
+
+		rig.parker.ReconcilePending(ctx, func(string, ...any) {})
+		rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.defers.reads).To(Equal(0))
+		Expect(recordExists(rig.f)).To(BeTrue())
+
+		// Past the park's bound it is no longer in flight.
+		rig.parker.Timeout = 30 * time.Second
+		rig.parker.ReconcilePending(ctx, func(string, ...any) {})
+		Expect(rig.defers.restored).To(Equal([]string{""}))
+		Expect(recordExists(rig.f)).To(BeFalse())
+	})
+
+	// A request for another family's manager is refused before anything of that
+	// vault is read or written — the pending record included.
+	It("is not reconciled by a park request the family rule refuses", func() {
+		rig := interrupted()
+		rig.parker.Driver.OwnVault = pkg.DaemonVault{Name: "other-personal"}
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkRefusedOtherFamily))
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(rig.defers.reads).To(Equal(0))
+		Expect(recordExists(rig.f)).To(BeTrue())
 	})
 
 	It("is reconciled once at daemon start, logging what it did", func() {
-		f := newFleet()
-		f.waitingGoal("s-wait", "Waiting Goal")
-		rig := newParkRig(f)
-		pending(f, "s-wait")
+		rig := interrupted()
 		lines := []string{}
 
 		rig.parker.ReconcilePending(ctx, func(format string, args ...any) {
@@ -1289,16 +1387,12 @@ var _ = Describe("the pending park record", func() {
 		Expect(lines).To(HaveLen(1))
 		Expect(lines[0]).To(ContainSubstring("goal--waiting-goal.park-pending.json"))
 		Expect(lines[0]).To(ContainSubstring("never closed session s-wait"))
-		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
-		Expect(os.IsNotExist(statErr)).To(BeTrue())
+		Expect(recordExists(rig.f)).To(BeFalse())
 	})
 
 	It("keeps the record at daemon start when the restore fails", func() {
-		f := newFleet()
-		f.waitingGoal("s-wait", "Waiting Goal")
-		rig := newParkRig(f)
+		rig := interrupted()
 		rig.defers.restoreErr = stderrors.New("vault-cli exited 1")
-		pending(f, "s-wait")
 		lines := []string{}
 
 		rig.parker.ReconcilePending(ctx, func(format string, args ...any) {
@@ -1307,7 +1401,44 @@ var _ = Describe("the pending park record", func() {
 
 		Expect(lines).To(HaveLen(1))
 		Expect(lines[0]).To(ContainSubstring("record kept"))
-		_, statErr := os.Stat(pendingPath(f, "goal", "Waiting Goal"))
-		Expect(statErr).To(BeNil())
+		Expect(recordExists(rig.f)).To(BeTrue())
+	})
+
+	It("keeps the record when the page cannot be read", func() {
+		rig := interrupted()
+		rig.defers.readErr = stderrors.New("vault-cli exited 1")
+
+		result := rig.park("s-wait", nil)
+
+		Expect(rig.defers.restored).To(BeEmpty())
+		Expect(result.Detail).To(ContainSubstring("could not be settled"))
+		Expect(recordExists(rig.f)).To(BeTrue())
+	})
+
+	// A park that completed must not be silent about a record it left behind.
+	It("says so when a successful park cannot remove its record", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		rig := newParkRig(f)
+		rig.drive("s-wait")
+		rig.parker.Closer = &jammingCloser{path: pendingPath(f, "goal", "Waiting Goal")}
+
+		result := rig.park("s-wait", nil)
+
+		Expect(result.Result).To(Equal(managerfleet.ParkParked))
+		Expect(result.Detail).To(ContainSubstring(
+			"the pending park record could not be removed after two attempts"))
 	})
 })
+
+// jammingCloser is a close-worker.py that closes, and leaves the pending record's
+// path as a non-empty directory, so the record cannot be removed.
+type jammingCloser struct {
+	path string
+}
+
+func (c *jammingCloser) Close(context.Context, string) (string, string, error) {
+	Expect(os.Remove(c.path)).To(Succeed())
+	Expect(os.MkdirAll(filepath.Join(c.path, "jam"), 0o700)).To(Succeed())
+	return "", "", nil
+}

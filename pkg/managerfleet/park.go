@@ -284,7 +284,14 @@ func (p *Parker) park(
 	result.Bucket, result.StateKey = row.Bucket, row.StateKey
 	result.ParkCount = row.ParkCount
 	result.Detail = row.Reason
-	// An earlier park of this subject that never completed is settled first, and
+	// The family check comes before anything that could write: a request for
+	// another family's manager must not touch that family's vault, not even to
+	// settle a pending record.
+	if outcome, detail := p.refuseFamily(ctx, row); outcome != "" {
+		result.Result, result.Detail = outcome, detail
+		return result, nil
+	}
+	// An earlier park of this subject that never completed is settled next, and
 	// whatever this call then answers says so.
 	if note := p.reconcileRow(ctx, cfg.StateDir, &row, now.Time()); note != "" {
 		defer func() { result.Detail += "; " + note }()
@@ -374,14 +381,14 @@ func (p *Parker) reconcileRow(ctx context.Context, stateDir string, row *Row, no
 	if err != nil {
 		return ""
 	}
-	note, restored, restoredTo, err := p.reconcilePending(ctx, path, now)
-	if restored {
-		row.SubjectDeferDate = restoredTo
+	outcome, _, err := p.reconcilePending(ctx, path, now)
+	if outcome.restored {
+		row.SubjectDeferDate = outcome.restoredTo
 	}
 	if err != nil {
 		return "a pending park record of this subject could not be settled: " + err.Error()
 	}
-	return note
+	return outcome.note
 }
 
 // execute is the park itself, once every check has passed: read the park ledger,
@@ -398,8 +405,9 @@ func (p *Parker) execute(
 		result.Result, result.Detail = ParkRefusedLedgerUnreadable, err.Error()
 		return
 	}
-	if refusal, detail := p.deferAndClose(ctx, stateDir, row, plan); refusal != "" {
-		result.Result, result.Detail = refusal, detail
+	refusal, leftover := p.deferAndClose(ctx, stateDir, row, plan)
+	if refusal != "" {
+		result.Result, result.Detail = refusal, leftover
 		return
 	}
 	result.Result = ParkParked
@@ -408,6 +416,9 @@ func (p *Parker) execute(
 		result.ReopenPath = ReopenPathNone
 	}
 	result.Detail = plan.detail
+	if leftover != "" {
+		result.Detail += "; " + leftover
+	}
 	next := NextParkRecord(previous, recorded, row.StateKey)
 	next.ParkedAt = plan.now.Format(time.RFC3339)
 	next.Wake = result.Wake
@@ -416,13 +427,20 @@ func (p *Parker) execute(
 	p.record(ctx, stateDir, row, next, result)
 }
 
+// refuseFamily refuses a manager of a vault family this daemon does not serve — the
+// drive's rule, applied before the park reads or writes anything of the subject.
+func (p *Parker) refuseFamily(ctx context.Context, row Row) (outcome string, detail string) {
+	if row.Vault == "" {
+		return "", ""
+	}
+	if err := pkg.RefuseForeignVault(ctx, p.Driver.OwnVault, row.Vault, ""); err != nil {
+		return ParkRefusedOtherFamily, err.Error()
+	}
+	return "", ""
+}
+
 // admit ends a park the row itself rules out, or returns "" to let it through.
 func (p *Parker) admit(ctx context.Context, stateDir string, row Row) (outcome string, detail string) {
-	if row.Vault != "" {
-		if err := pkg.RefuseForeignVault(ctx, p.Driver.OwnVault, row.Vault, ""); err != nil {
-			return ParkRefusedOtherFamily, err.Error()
-		}
-	}
 	switch {
 	case row.Bucket == BucketUnresolved:
 		return ParkRefusedUnresolved, row.Reason
@@ -497,7 +515,13 @@ func (p *Parker) deferAndClose(
 		// Settled: the session is closed. A record that cannot be removed is settled
 		// by the next reconcile, which finds its session gone.
 		if pending != "" {
-			_ = removePending(ctx, pending)
+			if err := removePendingTwice(ctx, pending); err != nil {
+				// Parked all the same. Said out loud because the record now outlives
+				// its park: the reconcile drops it once it is old enough, and until
+				// then it is the one trace of a park that did complete.
+				return "", "the pending park record could not be removed after two attempts: " +
+					err.Error()
+			}
 		}
 		return "", ""
 	}

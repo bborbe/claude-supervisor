@@ -484,17 +484,35 @@ previous date put back. It covers the window between the park's two writes: a da
 after the defer and before the close leaves a subject deferred with its manager open, and
 nothing else records that it happened.
 
-It is reconciled in two places — at the start of every park call for that subject, and once at
-daemon start (bounded at 60 s, on the shared slot, logging only):
+It is reconciled in two places — at the start of every park call for that subject (after the
+family check, so a refused request touches nothing), and once at daemon start (bounded at 60 s,
+on the daemon's slot, logging only).
 
-- the record's manager session is **still live** → the park never completed. The previous date
-  is restored by rule 5, the record is removed, and it is reported: in `detail` on the park
-  call, which then goes on to answer as any other, and as a log line at start;
-- the record's session is **gone** → the close succeeded and only the record was left. It is
-  removed.
+The state directory is global to the machine while the slot is one daemon's, and a record says
+little by itself. So a record is **acted on only when all of these hold**; anything less leaves
+the page alone:
 
-A record whose restore fails is kept and tried again at the next of those two moments. A park
-that cannot write the record does nothing else: `refused:pending-record-failed`.
+| The record… | Otherwise |
+|---|---|
+| is of this daemon's vault family (`RefuseForeignVault` on its `vault`) | **left untouched** — it is another daemon's, which may be between its defer and its close |
+| is older than one park can run (`started_at` + the park's bound, 5 min) | **left untouched** — a park may be in flight |
+| names a manager session that is still live | **dropped** — the close succeeded and only the record was left |
+| names a `wake` still in the future | **dropped**, page untouched — nothing is left to undo |
+| matches the page: the page's `defer_date`, read now, is exactly that `wake` | **dropped**, page untouched — the date is one somebody set since, not this park's |
+
+When all hold, the park deferred the subject and never closed its manager: the previous date is
+restored by rule 5, the record is removed, and it is reported — in `detail` on the park call,
+which then goes on to answer as any other, and as a log line at start.
+
+The last two rows are what keep the reconcile from undoing a park that worked. The flagged tick
+resumes a parked manager under the **same session id**, so a correctly parked-and-resumed
+subject whose record was not removed looks live too; its wake has passed, so the record is
+dropped and the page is not written.
+
+A record whose restore fails, or whose page cannot be read, is kept and tried again at the next
+of those two moments. A park that cannot write the record does nothing else:
+`refused:pending-record-failed`. A park that completed and cannot remove its record tries the
+removal once more and then says so in `detail`; the park stands.
 
 `reopen_path` says what brings a parked manager back: `flagged tick, once the defer date passes`
 for a subject carrying the operator's flag, and `none (unflagged)` for one that does not. An

@@ -13,6 +13,7 @@ import (
 
 	"github.com/bborbe/errors"
 
+	"github.com/bborbe/claude-wrapper/pkg"
 	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
@@ -64,6 +65,15 @@ func removePending(ctx context.Context, path string) error {
 	return nil
 }
 
+// removePendingTwice removes a pending record, trying once more when the first
+// attempt fails.
+func removePendingTwice(ctx context.Context, path string) error {
+	if err := removePending(ctx, path); err == nil {
+		return nil
+	}
+	return removePending(ctx, path)
+}
+
 // restoreValue is the defer_date a restore writes back.
 //
 // Only a previous date still in the FUTURE is re-written. A previous date that
@@ -89,60 +99,140 @@ func (p *Parker) restore(ctx context.Context, row Row, previous string, now time
 	return nil
 }
 
-// reconcilePending settles one pending record and says what it did, "" when there
-// was nothing to say.
+// pendingOutcome is what one reconcile did.
+type pendingOutcome struct {
+	// action is one line for a log: what was done with the record, and why.
+	action string
+	// note is the sentence a park call adds to its detail. Set only when the
+	// subject's defer_date was put back.
+	note string
+	// restored reports that the subject's defer_date was put back — to restoredTo,
+	// "" meaning cleared — so a caller holding a row read before the reconcile
+	// knows that row's date is stale and what it is now.
+	restored   bool
+	restoredTo string
+}
+
+// reconcilePending settles one pending record. found is false when there is none.
 //
-// A record whose manager session is STILL LIVE is a park that never completed:
-// the subject was deferred and the session was not closed. The previous date is
-// put back and the record removed. A record whose session is gone is a park whose
-// close succeeded and whose record was not removed: only the record goes.
+// The state directory is global to the machine while the slot is one daemon's, and
+// a record says very little by itself, so a record is only ever ACTED on when
+// every one of these holds; anything less leaves the page alone:
 //
-// restored reports that the subject's defer_date was put back — to restoredTo, ""
-// meaning cleared — so a caller holding a row read before the reconcile knows that
-// row's date is stale and what it is now.
+//   - the record's vault is of this daemon's family. A foreign record is another
+//     daemon's, which may be between its defer and its close right now: untouched.
+//   - the record is older than one park can run (started_at + the park's bound).
+//     A younger one is a park in flight: untouched.
+//   - the record's manager session is still live. A session that is gone is a
+//     park whose close succeeded and whose record was not removed: dropped.
+//   - the page's defer_date, read NOW, is exactly the wake the record wrote, and
+//     that wake is still in the future. Then the park deferred the subject and
+//     never closed its manager, and the previous date is put back.
+//
+// A live session over any other page is NOT that case. The tick resumes a parked
+// manager under the same session id, so a correctly parked-and-resumed subject
+// whose record removal failed looks live too — its wake has passed. And a date
+// that differs from the wake is one somebody set since. Both: the record is
+// dropped and nothing is written.
 func (p *Parker) reconcilePending(
 	ctx context.Context,
 	path string,
 	now time.Time,
-) (note string, restored bool, restoredTo string, err error) {
+) (outcome pendingOutcome, found bool, err error) {
 	pending, found, err := readLedger[ParkPending](ctx, path)
 	if err != nil {
-		return "", false, "", errors.Wrapf(ctx, err, "read pending park record")
+		return pendingOutcome{}, false, errors.Wrapf(ctx, err, "read pending park record")
 	}
 	if !found {
-		return "", false, "", nil
+		return pendingOutcome{}, false, nil
 	}
-	live, err := p.Driver.Registry.Live(ctx)
+	if err := pkg.RefuseForeignVault(ctx, p.Driver.OwnVault, pending.Vault, ""); err != nil {
+		return pendingOutcome{
+			action: "left untouched: vault " + pending.Vault + " is another daemon's family",
+		}, true, nil
+	}
+	if started, parseErr := time.Parse(time.RFC3339, pending.StartedAt); parseErr == nil &&
+		started.Add(p.timeout()).After(now) {
+		return pendingOutcome{
+			action: "left untouched: started " + pending.StartedAt + ", a park may still be in flight",
+		}, true, nil
+	}
+	live, err := p.sessionLive(ctx, pending.SessionID)
 	if err != nil {
-		return "", false, "", errors.Wrapf(ctx, err, "read live sessions")
+		return pendingOutcome{}, true, err
 	}
-	stillOpen := false
-	for _, entry := range live {
-		if entry.SessionID == pending.SessionID {
-			stillOpen = true
-			break
-		}
-	}
-	if !stillOpen {
-		if err := removePending(ctx, path); err != nil {
-			return "", false, "", err
-		}
-		return "", false, "", nil
+	if !live {
+		return p.dropPending(ctx, path, "its session is gone, so the close succeeded")
 	}
 	row := Row{
 		SessionID: pending.SessionID, Kind: pending.Kind,
 		Subject: pending.Subject, Vault: pending.Vault,
 	}
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ParkRestoreTimeout)
+	defer cancel()
+	page, err := p.Defer.Read(readCtx, row)
+	if err != nil {
+		return pendingOutcome{}, true, errors.Wrapf(ctx, err,
+			"read defer_date of %s %q", row.Kind, row.Subject)
+	}
+	wake, wakeOK := deferInstant(pending.Wake)
+	if !wakeOK || !wake.After(now) {
+		return p.dropPending(ctx, path,
+			"its wake "+pending.Wake+" has passed, so nothing is left to undo")
+	}
+	if !sameDeferDate(page, pending.Wake) {
+		return p.dropPending(ctx, path,
+			"the page's defer_date is "+quoteOrNone(page)+", not the wake "+pending.Wake+
+				" this park wrote, so it is not this park's to undo")
+	}
 	if err := p.restore(ctx, row, pending.PreviousDeferDate, now); err != nil {
-		return "", false, "", err
+		return pendingOutcome{}, true, err
 	}
-	restoredTo = restoreValue(pending.PreviousDeferDate, now)
-	if err := removePending(ctx, path); err != nil {
-		return "", true, restoredTo, err
-	}
-	return "an earlier park of this subject, started " + pending.StartedAt +
+	outcome = pendingOutcome{
+		note: "an earlier park of this subject, started " + pending.StartedAt +
 			", never closed session " + pending.SessionID + "; its defer_date was put back",
-		true, restoredTo, nil
+		restored:   true,
+		restoredTo: restoreValue(pending.PreviousDeferDate, now),
+	}
+	outcome.action = outcome.note
+	if err := removePending(ctx, path); err != nil {
+		return outcome, true, err
+	}
+	return outcome, true, nil
+}
+
+// dropPending removes a record that calls for no write, and says why.
+func (p *Parker) dropPending(
+	ctx context.Context,
+	path string,
+	why string,
+) (pendingOutcome, bool, error) {
+	if err := removePending(ctx, path); err != nil {
+		return pendingOutcome{}, true, err
+	}
+	return pendingOutcome{action: "record dropped, page untouched: " + why}, true, nil
+}
+
+// sessionLive reports whether a session id is in the registry with a running pid.
+func (p *Parker) sessionLive(ctx context.Context, sessionID string) (bool, error) {
+	live, err := p.Driver.Registry.Live(ctx)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "read live sessions")
+	}
+	for _, entry := range live {
+		if entry.SessionID == sessionID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// quoteOrNone renders a defer_date for a log line.
+func quoteOrNone(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "empty"
+	}
+	return value
 }
 
 // ReconcilePending settles every pending park record in the state directory. A
@@ -151,7 +241,7 @@ func (p *Parker) reconcilePending(
 //
 // It only logs. A record it cannot settle is left for the next park of that
 // subject, which reconciles it again. It takes the slot, so it never runs beside a
-// drive or a park, and it is bounded by ParkReconcileTimeout.
+// drive or a park of THIS daemon, and it is bounded by ParkReconcileTimeout.
 func (p *Parker) ReconcilePending(ctx context.Context, logf func(format string, args ...any)) {
 	if err := p.Driver.acquire(ctx); err != nil {
 		logf("manager park reconcile skipped: %v", err)
@@ -179,14 +269,12 @@ func (p *Parker) ReconcilePending(ctx context.Context, logf func(format string, 
 			continue
 		}
 		path := filepath.Join(cfg.StateDir, entry.Name())
-		note, _, _, err := p.reconcilePending(ctx, path, now.Time())
+		outcome, found, err := p.reconcilePending(ctx, path, now.Time())
 		switch {
 		case err != nil:
 			logf("manager park reconcile of %s failed, record kept: %v", entry.Name(), err)
-		case note != "":
-			logf("manager park reconcile of %s: %s", entry.Name(), note)
-		default:
-			logf("manager park reconcile of %s: its session is gone, record removed", entry.Name())
+		case found:
+			logf("manager park reconcile of %s: %s", entry.Name(), outcome.action)
 		}
 	}
 }
