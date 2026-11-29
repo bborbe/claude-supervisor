@@ -408,10 +408,28 @@ ROOT_NAME = "Fleet Manager"
 # by the `Managers` role in `~/.cache/wezterm-role-map.json`.
 MANAGER_COLOUR = "orange"
 
-# `<X> Manager` is allowed to name page `<X>`; fleet-board.py's `manager_subject`
-# strips it before the page lookup, and it is what makes `Sentry Agent Manager`
-# resolve to the topic `Sentry Agent`.
+# `<X> Goal Manager` / `<X> Topic Manager` / the legacy `<X> Manager` is allowed to
+# name page `<X>`; fleet-board.py's `manager_name_candidates` strips all three before
+# the page lookup, and it is what makes `Sentry Agent Topic Manager` resolve to the
+# topic `Sentry Agent`.
 _MANAGER_SUFFIX = re.compile(r"\s+manager$", re.IGNORECASE)
+_TIER_MANAGER_SUFFIX = re.compile(r"\s+(goal|topic)\s+manager$", re.IGNORECASE)
+
+
+def manager_name_forms(name):
+    """The name, plus every subject title it may reduce to.
+
+    Both the bare strip and the tier strip are returned: a subject's own title may
+    end in `Goal` or `Topic`, so `Some Topic Manager` reduces to `Some Topic` (the
+    subject) as well as to `Some` (the tier rule's lossy reading). Mirrors
+    `fleet-board.py`'s `manager_name_candidates`.
+    """
+    name = name or ""
+    out = [name]
+    for form in (_MANAGER_SUFFIX.sub("", name), _TIER_MANAGER_SUFFIX.sub("", name)):
+        if form != name and form not in out:
+            out.append(form)
+    return out
 
 # The colour read's bounds. Measured 2026-10-16: a 256 KB tail window resolves the
 # last `agent-color` record for all 18 live sessions, and the 8 MB cap bounds the
@@ -644,13 +662,13 @@ def manager_subject(name, topics, goals):
     """`('topic'|'goal', title)` when `name` names a page, else `None`.
 
     ⚠️ **Four candidates, not one, and the suffix strip is the load-bearing half.** A
-    manager session is named `<Subject> Manager` (measured 2026-10-16: every live
-    manager that resolves by name does so through the strip), and a spawned label may
-    additionally carry the `⚙ ` decoration, so the raw name, the normalized name, and
-    the ` Manager`-suffixed form of each are all tried. A raw equality test misses both.
+    manager session is named `<Subject> Goal Manager` / `<Subject> Topic Manager` (the
+    legacy `<Subject> Manager` still resolves), and a spawned label may additionally
+    carry the `⚙ ` decoration, so the raw name, the normalized name, and every
+    suffix-stripped form of each are all tried. A raw equality test misses both.
     """
     for candidate in (name, norm_session_name(name)):
-        for form in (candidate, _MANAGER_SUFFIX.sub("", candidate or "")):
+        for form in manager_name_forms(candidate):
             key = (form or "").strip().lower()
             if not key:
                 continue

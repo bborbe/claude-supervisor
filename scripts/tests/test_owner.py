@@ -1060,6 +1060,55 @@ class KeeperForTest(unittest.TestCase):
         self.assertEqual("goal", tier)
         self.assertTrue(own.is_cannot_tell)
 
+    def test_a_wrong_branch_goal_manager_hands_the_row_to_the_declaring_topic(self):
+        """SC3: WRONG-BRANCH proves THIS tier is not the keeper, so the walk continues."""
+        self.o.loop_state = lambda subject, branch="goal", vault="": (
+            ("WRONG-BRANCH", "") if subject == "A Goal" else ("OK", ""))
+        self._live("gm-1", "tm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
+        self.assertEqual("topic", tier)
+        self.assertFalse(own.is_cannot_tell)
+
+    def test_an_unarmed_goal_manager_hands_the_row_to_the_declaring_topic(self):
+        """SC3: UNARMED proves no keeper is running, so the walk continues (operator ruling)."""
+        self.o.loop_state = lambda subject, branch="goal", vault="": (
+            ("UNARMED", "") if subject == "A Goal" else ("OK", ""))
+        self._live("gm-1", "tm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
+        self.assertEqual("topic", tier)
+        self.assertFalse(own.is_cannot_tell)
+
+    def test_a_sleeping_goal_manager_still_stops_the_walk(self):
+        """SC3: SLEEPING is deliberately not running — it re-arms itself, so no handover."""
+        self.o.loop_state = lambda subject, branch="goal", vault="": ("SLEEPING", "")
+        self._live("tm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
+        self.assertEqual("goal", tier)
+        self.assertEqual("loop-sleeping", own.reason)
+
+    def test_every_cannot_tell_reason_is_assigned_to_a_bucket(self):
+        """SC3: a new cannot-tell reason cannot land undecided.
+
+        The literal vocabulary is read from the source, so a reason added there without a
+        bucket fails here rather than shipping as a silently-unowned row.
+        """
+        import re
+        src = (_HERE.parent / "owner.py").read_text(encoding="utf-8")
+        reasons = set(re.findall(r'CANNOT_TELL, "([^"]+)"', src))
+        self.assertTrue(reasons, "no CANNOT_TELL reasons found — the regex is blind")
+        stops = {"loop-sleeping", "loop-invalid", "loop-unreadable",
+                 "page-unreadable", "topic-unreadable", "session-undecidable", "loop-unread",
+                 "page records no session"}
+        for reason in reasons:
+            self.assertTrue(reason in self.o.HANDS_UP or reason in stops,
+                            f"{reason!r} is in no bucket")
+
     def test_an_undecidable_topic_manager_stops_the_walk(self):
         self.o.session_verdict = lambda sid: "UNKNOWN" if sid == "tm-1" else "ABSENT"
         self._goal("A Goal", "gm-gone")

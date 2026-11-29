@@ -353,6 +353,41 @@ tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, 
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
 
+## Standing grants — asking once for a permission you will keep hitting
+
+A session that hits the same gate repeatedly pays one operator answer per hit. A
+**standing grant** collapses that to one answer: `scripts/standing-permission.py request`
+posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
+grant at `~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming half.
+
+```
+request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
+check   --key <key> --tool <tool> --input <value>
+revoke  --key <key>
+show    [--key <key>]
+```
+
+- **The guard is `scripts/permission-tier.py`, never a second classifier.** `request`
+  refuses any action that classifies `operator` and writes nothing; `check` re-runs the
+  classifier on the LIVE call, so a hand-written or stale store file cannot release an
+  operator-only action. An unreadable entry, a filename/key disagreement or a missing
+  `card_id` all read as no grant.
+- **A `no`, an unanswered card, a decline or an unattributable answer writes nothing** and
+  leaves the gate exactly as it was. Only `ANSWERED:` with the standing option releases.
+- **The store is outside the vault on purpose.** A grant in task frontmatter would be
+  auto-committed and pushed with no review; `~/.claude/state/` is a local fact that
+  survives the session. It is also not a `~/.claude/settings*.json` write, which the
+  `permission-grant` form makes operator-only by itself.
+- **Re-asking per action instead of asking once is a documented deviation.** This section is the rule's single home; `commands/goal-loop.md` § Manager contract, `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md` point here.
+- **One consumer today:** `docs/subject-resolution.md` § The phase precondition lets a
+  loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
+  is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
+  belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
+- ⚠️ **Known gap:** the provenance binding is card-id → answer, not card-id → key, so an
+  entry citing *another* real answered standing card still passes `check`. Closing it
+  needs a store lookup by `dedup_key`, which the item endpoint does not serve for closed
+  cards.
+
 ## A tab worker's permission gate — the decided path (2026-11-29)
 
 **Decision: it reaches a manager, through the attention store and the `PermissionRequest` hook. It does not stay with the operator.**

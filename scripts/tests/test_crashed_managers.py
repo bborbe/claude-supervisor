@@ -64,32 +64,52 @@ class EvaluateTest(unittest.TestCase):
               f"---\nclaude_session_id: {sid}\npage_type: goal\nstatus: {status}\n"
               f"phase: {phase}\n---\n\n# Impact\n")
 
-    # --- the goal branch is retired: reported, never carded -------------------
+    # --- the goal branch is revived (2026-11-28): an in_progress goal is carded ---------
 
-    def test_a_goal_record_is_never_carded(self):
-        """The goal-manager tier is merged into the topic tier: a LIVE-but-lapsed goal record
-        is reported for the census but never carded — a card would resurrect the retired tier."""
+    def test_a_live_lapsed_in_progress_goal_is_carded(self):
+        """Revived 2026-11-28 (PR #1122): a LIVE-but-lapsed goal manager is uncovered and is
+        carded, exactly like a topic — the retirement that suppressed it is gone."""
         self.kept_goal("Topicless Goal")
         self.stub("STALE", "LIVE")
         row = cm.evaluate(self.vault, "goal", "topicless-goal")
-        self.assertFalse(row["card"], row["reason"])
-        self.assertIn("merged into the topic tier", row["reason"])
+        self.assertTrue(row["card"], row["reason"])
 
-    def test_a_goal_record_is_never_carded_even_when_nothing_covers_it(self):
+    def test_a_goal_with_no_status_is_not_carded(self):
+        """A goal page with no status has no running manager to keep, so it is reported, never
+        carded — even when nothing covers it."""
         self.goal("Lonely Goal")
         self.stub("STALE", "LIVE")
         row = cm.evaluate(self.vault, "goal", "lonely-goal")
         self.assertFalse(row["card"], row["reason"])
-        self.assertIn("never carded", row["reason"])
+        self.assertIn("status", row["reason"])
 
-    def test_a_goal_record_is_never_carded_whatever_its_phase_or_status(self):
-        for name, phase, status in (("Todo Goal", "todo", "in_progress"),
+    def test_a_non_in_progress_goal_is_not_carded(self):
+        """Only an in_progress goal has a manager to keep; todo/backlog goals are reported,
+        never carded, whatever their phase."""
+        for name, phase, status in (("Todo Goal", "todo", "todo"),
                                     ("Backlog Goal", "execution", "backlog")):
             with self.subTest(name=name):
                 self.kept_goal(name, phase=phase, status=status)
                 self.stub("STALE", "LIVE")
                 row = cm.evaluate(self.vault, "goal", name.lower().replace(" ", "-"))
                 self.assertFalse(row["card"], row["reason"])
+
+    def test_a_live_in_progress_goal_whose_session_is_absent_is_not_carded(self):
+        """An in_progress goal whose manager session is gone is an abandoned record, not a
+        live-but-lapsed manager — the card is for a LIVE session whose loop lapsed."""
+        self.kept_goal("Gone Goal")
+        self.stub("STALE", "ABSENT")
+        row = cm.evaluate(self.vault, "goal", "gone-goal")
+        self.assertFalse(row["card"], row["reason"])
+
+    def test_a_stood_down_in_progress_goal_is_not_carded(self):
+        """A deliberate stand-down (STOPPED cadence) is never a crash — the goal reads
+        card false with a STOPPED reason, the exact pair the operator E2E checks."""
+        self.kept_goal("Stopped Goal")
+        self.stub("STOPPED", "LIVE")
+        row = cm.evaluate(self.vault, "goal", "stopped-goal")
+        self.assertFalse(row["card"], row["reason"])
+        self.assertIn("STOPPED", row["reason"])
 
     def test_fleet_keeps_reads_the_four_conditions(self):
         """The predicate survives for the census and the ownership resolver; `evaluate` no
@@ -104,7 +124,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertFalse(cm.fleet_keeps(self.vault, "Missing Page"))
 
     # --- `declares()`: the topic→goal membership predicate --------------------
-    # `evaluate` no longer consults it (the goal branch is retired), but `declaring_topics`
+    # `evaluate` does not consult it (goal status gates carding), but `declaring_topics`
     # and the ownership resolver still do, so its link semantics are pinned directly.
 
     def test_alias_and_heading_link_forms_declare(self):
@@ -563,7 +583,7 @@ class SessionStateTest(unittest.TestCase):
 
 
 class CoverageTest(unittest.TestCase):
-    """The goal branch is retired (reported, never carded) and reads fail closed."""
+    """The goal branch is revived (an in_progress live-lapsed goal is carded) and reads fail closed."""
 
     def setUp(self):
         cm._MEMO.clear()
@@ -580,19 +600,20 @@ class CoverageTest(unittest.TestCase):
         self.addCleanup(lambda: (setattr(cm, "cadence_state", orig_cadence),
                                  setattr(cm, "session_state", orig_session)))
 
-    def test_a_goal_record_is_never_carded_regardless_of_topic_declarations(self):
-        """Retired: whether or not a topic declares it, a goal record yields no card — the
-        declaring topic's manager drives its rows, and no goal manager exists to restart."""
+    def test_an_in_progress_goal_is_carded_regardless_of_topic_declarations(self):
+        """Revived 2026-11-28: a live-but-lapsed in_progress goal manager is carded whether or
+        not a topic declares it — a declaring topic's manager drives the goal's rows, not its
+        manager's loop, so it does not cover a lapsed goal manager."""
         write(os.path.join(self.goals, "Orphan Goal.md"),
-              "---\nclaude_session_id: aaaa1111-0000-0000-0000-000000000000\n---\n")
+              "---\nclaude_session_id: aaaa1111-0000-0000-0000-000000000000\n"
+              "status: in_progress\n---\n")
         write(os.path.join(self.topics, "A Topic.md"),
               "---\nclaude_session_id: bbbb2222-0000-0000-0000-000000000000\n---\n\n"
-              "## Goals\n\n- [[Some Other Goal]]\n")
+              "## Goals\n\n- [[Orphan Goal]]\n")
         cm.cadence_state = lambda n, b: "STALE"
         cm.session_state = lambda s: "LIVE"
         row = cm.evaluate(self.vault, "goal", "orphan-goal")
-        self.assertFalse(row["card"], row["reason"])
-        self.assertIn("merged into the topic tier", row["reason"])
+        self.assertTrue(row["card"], row["reason"])
 
     def test_a_goal_mentioned_only_under_non_goals_is_not_declared(self):
         text = ("## Scope\n\n## Goals\n\n- [[In Scope Goal]]\n\n"
