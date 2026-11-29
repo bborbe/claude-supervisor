@@ -19,6 +19,7 @@ import io
 import os
 import pathlib
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 
@@ -180,6 +181,50 @@ class ResourceLockTest(unittest.TestCase):
 
         verdict, _ = self.rl.check(self.vault, TOPIC, "gpu", "Goal B", liveness=boom)
         self.assertEqual("cannot-tell", verdict)
+
+    def test_an_unknown_liveness_is_cannot_tell_not_stale(self):
+        # The blocking defect: default_liveness must NOT map UNKNOWN to "stale".
+        class FakeOwner:
+            def session_verdict(self, sid):
+                return "UNKNOWN"
+
+        self.rl._OWNER = FakeOwner()
+        self.rl.write_holder(self.vault, TOPIC, "gpu",
+                             {"holder_goal": "Goal A", "holder_session": "sess-a",
+                              "resource": "gpu", "topic": TOPIC})
+        verdict, _ = self.rl.check(self.vault, TOPIC, "gpu", "Goal B")
+        self.assertEqual("cannot-tell", verdict)
+
+    def test_an_absent_liveness_is_stale_and_reclaimable(self):
+        class FakeOwner:
+            def session_verdict(self, sid):
+                return "ABSENT"
+
+        self.rl._OWNER = FakeOwner()
+        self.rl.write_holder(self.vault, TOPIC, "gpu",
+                             {"holder_goal": "Goal A", "holder_session": "sess-a",
+                              "resource": "gpu", "topic": TOPIC})
+        verdict, _ = self.rl.check(self.vault, TOPIC, "gpu", "Goal B")
+        self.assertEqual("go", verdict)
+
+    def test_concurrent_acquire_lets_exactly_one_win(self):
+        # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
+        results = []
+        barrier = threading.Barrier(2)
+
+        def worker(goal, sid):
+            barrier.wait()
+            v, _ = self.rl.acquire(self.vault, TOPIC, "gpu", goal, sid,
+                                   liveness=lambda s: True)
+            results.append(v)
+
+        threads = [threading.Thread(target=worker, args=("Goal A", "sess-a")),
+                   threading.Thread(target=worker, args=("Goal B", "sess-b"))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(1, results.count("acquired"), results)
 
     def test_the_holder_may_re_check_itself(self):
         self.rl.acquire(self.vault, TOPIC, "gpu", "Goal A", "sess-a",

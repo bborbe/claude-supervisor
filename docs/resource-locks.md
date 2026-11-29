@@ -36,7 +36,8 @@ Add one section to the topic page:
 - `**Resource:**` is the human label `show` prints.
 - `**Exclusive:** yes` makes it a mutex. `no` documents an order without taking a lock (the default
   for a declared resource is `yes`).
-- `**Order:**` lists the goals in priority order. A goal is identified by its wikilink basename.
+- `**Order:**` lists the goals in priority order — **advisory**, rendered by `show`; the
+  `Exclusive` lock is what is enforced. A goal is identified by its wikilink basename.
 
 A page with the section but no `## ` block declares nothing.
 

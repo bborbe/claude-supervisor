@@ -103,13 +103,24 @@ def _owner():
 
 
 def default_liveness(session_id: str) -> bool:
-    """True when `session_id` is `LIVE`. A read that fails answers True (never steal a lock)."""
+    """True when `LIVE`, False when `ABSENT`, and RAISES when the probe cannot decide.
+
+    ⚠️ **`UNKNOWN` / `AMBIGUOUS` / `MALFORMED` raise, never `False`.** A probe that cannot
+    answer is not a dead holder: mapping it to "not live" would treat a live holder as stale
+    and steal the lock exactly when the instrument is down — the collision this module exists
+    to prevent. `_held_verdict` turns the raise into `cannot-tell`.
+    """
     if not session_id:
         return False
     try:
-        return _owner().session_verdict(session_id) == "LIVE"
-    except Exception:
+        verdict = _owner().session_verdict(session_id)
+    except Exception as err:
+        raise RuntimeError(f"liveness probe failed: {err}") from err
+    if verdict == "LIVE":
         return True
+    if verdict == "ABSENT":
+        return False
+    raise RuntimeError(f"liveness undecidable: {verdict}")
 
 
 def topic_page_path(vault: str, topic: str) -> str:
@@ -207,7 +218,7 @@ def read_holder(vault: str, topic: str, resource: str) -> dict:
 def write_holder(vault: str, topic: str, resource: str, holder: dict) -> None:
     path = lock_path(vault, topic, resource)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(holder, fh, indent=2, sort_keys=True)
     os.replace(tmp, path)
@@ -252,17 +263,46 @@ def check(vault: str, topic: str, resource: str, goal: str, liveness=default_liv
 
 def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
             liveness=default_liveness) -> tuple:
-    """Take the lock for `goal`. `("acquired"|"held"|"not-declared"|"cannot-tell", holder)`."""
+    """Take the lock for `goal`. `("acquired"|"held"|"not-declared"|"cannot-tell", holder)`.
+
+    ⚠️ **The claim is atomic.** `check()` decides, then `O_CREAT|O_EXCL` claims the file, so
+    two managers that both read a free lock cannot both win: the loser gets `FileExistsError`,
+    re-reads, and sees the winner's holder. A stale holder is removed and retried once.
+    """
     verdict, holder = check(vault, topic, resource, goal, liveness)
     if verdict in (NOT_DECLARED, CANNOT_TELL):
         return verdict, holder
     if verdict == WAIT:
         return "held", holder
+    path = lock_path(vault, topic, resource)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     new = {"holder_goal": goal, "holder_session": session,
            "resource": resource, "topic": topic,
            "acquired_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    write_holder(vault, topic, resource, new)
-    return "acquired", new
+    payload = json.dumps(new, indent=2, sort_keys=True)
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            holder = read_holder(vault, topic, resource)
+            if holder and holder.get("holder_goal") == goal:
+                return "acquired", holder
+            if not holder:
+                continue  # vanished between open and read — retry the claim
+            v = _held_verdict(holder, liveness)
+            if v == WAIT:
+                return "held", holder
+            if v == CANNOT_TELL:
+                return CANNOT_TELL, holder
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        return "acquired", new
+    return "held", read_holder(vault, topic, resource)
 
 
 def release(vault: str, topic: str, resource: str, goal: str) -> tuple:
