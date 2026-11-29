@@ -289,6 +289,12 @@ def acquire(vault: str, topic: str, resource: str, goal: str, session: str,
         except FileExistsError:
             holder = read_holder(vault, topic, resource)
             if holder and holder.get("holder_goal") == goal:
+                # same goal re-acquiring: refresh the session so a restarted goal manager is
+                # the holder. Without this the old (dead) session id stays and a rival steals it.
+                if holder.get("holder_session") != session:
+                    holder = dict(holder, holder_session=session,
+                                  acquired_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                    write_holder(vault, topic, resource, holder)
                 return "acquired", holder
             if not holder:
                 continue  # vanished between open and read — retry the claim

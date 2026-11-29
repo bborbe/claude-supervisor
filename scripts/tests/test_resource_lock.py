@@ -214,6 +214,18 @@ class ResourceLockTest(unittest.TestCase):
         self.assertEqual({}, holder)
         self.assertEqual({}, self.rl.read_holder(self.vault, TOPIC, "render-farm"))
 
+    def test_a_restarted_goal_refreshes_the_holder_session(self):
+        self.rl.acquire(self.vault, TOPIC, "gpu", "Goal A", "sess-old",
+                        liveness=lambda s: True)
+        v, holder = self.rl.acquire(self.vault, TOPIC, "gpu", "Goal A", "sess-new",
+                                    liveness=lambda s: True)
+        self.assertEqual("acquired", v)
+        self.assertEqual("sess-new", holder["holder_session"])
+        # a rival now sees it held under the new session, not stale under the old one
+        v2, _ = self.rl.check(self.vault, TOPIC, "gpu", "Goal B",
+                              liveness=lambda s: s == "sess-new")
+        self.assertEqual("wait", v2)
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []
