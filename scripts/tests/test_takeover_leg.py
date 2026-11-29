@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""The takeover gate's behaviour — `scripts/takeover-leg.py`.
+
+This is the behavioural half of the parent task's SC6/SC9 that had none: the nudge and reap
+legs are prose in `agents/goal-drive.md`, so nothing failed when a prompt kept the sentence
+and dropped the call. `scripts/takeover-leg.py` is that call, and these tests drive it against
+a fixture vault rather than asserting its strings.
+
+The fixture pair is the one the parent's criteria name: a goal whose own manager reads `owner`
+(the lower tier owns it — the takeover must hold) and a goal whose manager is gone under a
+live topic manager (the takeover acts). `cannot-tell` and every error path must answer `hold`.
+"""
+import importlib.util
+import io
+import os
+import pathlib
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+_HERE = pathlib.Path(__file__).resolve().parent
+_ROOT = _HERE.parent.parent
+
+
+def load():
+    spec = importlib.util.spec_from_file_location(
+        "takeover_leg", str(_HERE.parent / "takeover-leg.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+class GateFixture(unittest.TestCase):
+    """A temp vault and an injected resolver — never a fabricated session id."""
+
+    def setUp(self):
+        self.g = load()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.vault = pathlib.Path(self.tmp.name)
+        (self.vault / "24 Goals").mkdir(parents=True)
+        (self.vault / "23 Topics").mkdir(parents=True)
+        self._orig = (self.g.owner.session_verdict, self.g.owner.loop_state)
+        self.addCleanup(self._restore)
+        self.g.owner.loop_state = lambda subject, branch="goal", vault="": ("OK", "")
+        self.g.owner.session_verdict = lambda sid: "ABSENT"
+
+    def _restore(self):
+        self.g.owner.session_verdict, self.g.owner.loop_state = self._orig
+
+    def _live(self, *sessions):
+        self.g.owner.session_verdict = lambda sid: "LIVE" if sid in sessions else "ABSENT"
+
+    def _goal(self, name, session):
+        (self.vault / "24 Goals" / (name + ".md")).write_text(
+            "---\nclaude_session_id: %s\n---\n" % session, encoding="utf-8")
+
+    def _topic(self, name, session, goals):
+        body = "".join("- [[%s]]\n" % g for g in goals)
+        (self.vault / "23 Topics" / (name + ".md")).write_text(
+            "---\nclaude_session_id: %s\n---\n## Goals\n\n%s" % (session, body),
+            encoding="utf-8")
+
+    def gate(self, tier="topic", action="nudge", goal="A Goal", vault=None):
+        """Run the CLI and return `(decision, keeper, reason, exit_code)`."""
+        out = io.StringIO()
+        argv = ["--tier", tier, "--action", action, "--goal", goal]
+        if vault is not False:
+            argv += ["--vault", str(vault or self.vault)]
+        with redirect_stdout(out):
+            rc = self.g.main(argv)
+        fields = out.getvalue().splitlines()[0].split("\t")
+        while len(fields) < 3:
+            fields.append("")
+        return fields[0], fields[1], fields[2], rc
+
+
+class NudgeTest(GateFixture):
+    """SC1/SC2 — the takeover's nudge leg acts only on a row no lower manager owns."""
+
+    def test_sc1_a_live_goal_manager_holds_the_nudge(self):
+        """SC1 — with a live lower manager reading owner, the takeover does not nudge."""
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(action="nudge")
+        self.assertEqual("hold", decision)
+        self.assertEqual("goal", keeper)
+        self.assertEqual(0, rc)
+
+    def test_sc2_a_taken_over_goal_is_nudged_by_the_topic(self):
+        """SC2 — with the goal manager gone, the topic tier nudges the row."""
+        self._live("tm-1")
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(action="nudge")
+        self.assertEqual("act", decision)
+        self.assertEqual("topic", keeper)
+        self.assertEqual(0, rc)
+
+
+class ReapTest(GateFixture):
+    """SC3/SC4 — the same gate on the reap leg."""
+
+    def test_sc3_a_live_goal_manager_holds_the_reap(self):
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(action="reap")
+        self.assertEqual("hold", decision)
+        self.assertEqual("goal", keeper)
+        self.assertEqual(0, rc)
+
+    def test_sc4_a_taken_over_goal_is_reaped_by_the_topic(self):
+        self._live("tm-1")
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(action="reap")
+        self.assertEqual("act", decision)
+        self.assertEqual("topic", keeper)
+        self.assertEqual(0, rc)
+
+
+class NoSpawnTest(GateFixture):
+    """SC5 — a takeover is open workers only."""
+
+    def test_sc5_a_takeover_never_opens_a_worker(self):
+        self._live("tm-1")
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, keeper, reason, rc = self.gate(action="open")
+        self.assertEqual("waiting", decision)
+        self.assertEqual("topic", keeper)
+        self.assertIn("open workers only", reason)
+        self.assertEqual(0, rc)
+
+    def test_a_goal_manager_may_open_its_own_worker(self):
+        """The other half of SC5: only the goal manager opens, and it is not a takeover."""
+        self._live("gm-1")
+        self._goal("A Goal", "gm-1")
+        decision, keeper, _reason, rc = self.gate(tier="goal", action="open")
+        self.assertEqual("act", decision)
+        self.assertEqual("goal", keeper)
+        self.assertEqual(0, rc)
+
+
+class FailClosedTest(GateFixture):
+    """Every unresolved path answers `hold`, never `act`."""
+
+    def test_a_cannot_tell_owner_holds(self):
+        """SC9's second half — an undecidable lower manager hands nothing over."""
+        self.g.owner.session_verdict = lambda sid: "UNKNOWN"
+        self._goal("A Goal", "gm-1")
+        self._topic("A Topic", "tm-1", ["A Goal"])
+        decision, _keeper, reason, rc = self.gate(action="nudge")
+        self.assertEqual("hold", decision)
+        self.assertIn("cannot-tell", reason)
+        self.assertEqual(0, rc)
+
+    def test_a_missing_vault_holds(self):
+        decision, _keeper, reason, rc = self.gate(vault=False)
+        self.assertEqual("hold", decision)
+        self.assertIn("--vault", reason)
+        self.assertEqual(2, rc)
+
+    def test_a_resolver_error_holds(self):
+        """A crashed resolver must not read as an `act`."""
+        def boom(*_a, **_k):
+            raise RuntimeError("probe exploded")
+        self.g.owner.keeper_detail = boom
+        decision, _keeper, reason, rc = self.gate(action="nudge")
+        self.assertEqual("hold", decision)
+        self.assertIn("resolver error", reason)
+        self.assertEqual(2, rc)
+
+    def test_a_missing_subject_holds(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = self.g.main(["--vault", str(self.vault), "--tier", "topic"])
+        self.assertEqual("hold", out.getvalue().splitlines()[0].split("\t")[0])
+        self.assertEqual(2, rc)
+
+
+class ReportTest(GateFixture):
+    """A higher tier owns the row — leave it to that tier."""
+
+    def test_a_fleet_owned_row_is_reported_not_driven(self):
+        self._goal("A Goal", "gm-gone")
+        self._topic("A Topic", "tm-gone", ["A Goal"])
+        decision, keeper, _reason, rc = self.gate(tier="topic", action="nudge")
+        self.assertEqual("report", decision)
+        self.assertEqual("fleet", keeper)
+        self.assertEqual(0, rc)
+
+
+class TheAgentDocsCallTheGate(unittest.TestCase):
+    """The rule's one home is the script; the docs ask it rather than restating it.
+
+    ⚠️ This is a wiring pin, not the behaviour test — the behaviour is the classes above.
+    Its job is to catch a doc that drops the call, and its fallback clause (`hold`) is what
+    keeps an absent or broken script from reading as permission to act.
+    """
+
+    def test_the_topic_leg_calls_the_gate(self):
+        text = read(_ROOT / "agents" / "topic-drive.md")
+        self.assertIn("takeover-leg.py", text)
+        self.assertIn("hold", text)
+
+    def test_the_goal_leg_calls_the_gate(self):
+        text = read(_ROOT / "agents" / "goal-drive.md")
+        self.assertIn("takeover-leg.py", text)
+        self.assertIn("hold", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

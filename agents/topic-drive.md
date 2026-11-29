@@ -13,27 +13,28 @@ it holds the declared goal set, each goal's status/phase/SC tally, and each goal
 You take that and you **drive** — for each declared goal, run the goal-drive act leg over that
 goal's task rows.
 
-⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before driving a goal, ask the
-chain — it is ONE resolver, and you ask it rather than deciding yourself:
+⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before acting on any row of a
+declared goal, ask the takeover gate — it composes the one resolver
+(`scripts/owner.py --keeper`) and is the single home of the takeover rule:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/owner.py" --keeper --vault "<vault-root>" --goal "<goal>"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/takeover-leg.py" \
+  --vault "<vault-root>" --tier topic --action <nudge|reap|open> --goal "<goal>"
 ```
 
-The first line is `goal`, `topic`, `fleet` or `cannot-tell` (`docs/session-tiers.md` § The
-nearest-live-manager chain); the second, when present, names the rung that answered and its
-session. Act on line 1, never on a page's `claude_session_id` alone:
+Line 1 is `act`, `hold`, `waiting` or `report`; `scripts/takeover-leg.py`'s docstring is the
+rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
+`claude_session_id` alone:
 
-- **`goal`** — a live goal manager owns this goal. **Do not drive it.** It decides first, and
-  this tier sees only what it cannot settle. Report the goal as `Kept by goal manager` and move
-  on.
-- **`topic`** — the goal manager is gone, so **you take over its OPEN workers only**: keep them
-  alive, nudge them, answer their gates, reap the finished ones. **Open no new worker for that
-  goal** — new work on a goal whose manager is gone is reported `WAITING`, never opened. When
-  the goal manager reads `owner` again the rows go back to it and you stop acting.
-- **`fleet`** — neither the goal manager nor a declaring topic is live. Report the goal and
-  leave its rows to the fleet round; do not drive them here.
-- **`cannot-tell`** — an undecidable read hands nothing over. Report it and act on nothing.
+- **`act`** — this tier is the keeper. Perform the action: keep the row alive, nudge it, answer
+  its gate, reap the finished ones.
+- **`hold`** — a live lower manager owns the row, or the read is unresolved. **Do not drive it.**
+  Report the goal as `Kept by goal manager` and move on.
+- **`waiting`** — an `open` on a taken-over subject. Report `WAITING`; **Open no new worker for
+  that goal**, and never open one here.
+- **`report`** — a higher tier owns the row. Report the goal and leave its rows to that tier.
+
+⚠️ **If the script is absent or errors, `hold`** — an unresolved owner is never permission to act.
 
 ⚠️ **You decide; the caller acts.** You hold no spawn tool and no `SendMessage`. Every resume
 or start you need is a line you return for the caller to execute through `/supervisor:open`. A
