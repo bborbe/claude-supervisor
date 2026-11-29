@@ -135,6 +135,31 @@ TASK_TITLE_NO_BINDING = "worker — bound by neither a stamped title nor a task 
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 _LIST_ITEM = re.compile(r"^\s*-\s")
 _MANAGER_SUFFIX = re.compile(r"\s+manager$", re.IGNORECASE)
+# A manager's name carries its tier before ` Manager` (`<Title> Goal Manager`,
+# `<Title> Topic Manager`). Stripping only ` Manager` would leave `<Title> Goal`,
+# which matches no page.
+_TIER_MANAGER_SUFFIX = re.compile(r"\s+(goal|topic)\s+manager$", re.IGNORECASE)
+
+
+def manager_name_candidates(name):
+    """Every subject title a manager session name may reduce to.
+
+    `X Goal Manager` and `X Topic Manager` reduce to `X`, and the legacy
+    `X Manager` reduces to `X` too — a manager opened before the rename is
+    still live under the bare form. BOTH the bare and the tier-stripped form
+    are returned, because a subject's own title may end in `Goal` or `Topic`
+    and the tier rule then reads it lossily (`Some Topic Manager` reduces to
+    both `Some Topic` and `Some`).
+    """
+    name = name or ""
+    out = [name]
+    bare = _MANAGER_SUFFIX.sub("", name)
+    if bare != name and bare not in out:
+        out.append(bare)
+    tier = _TIER_MANAGER_SUFFIX.sub("", name)
+    if tier != name and tier not in out:
+        out.append(tier)
+    return out
 
 
 def slug(text):
@@ -554,7 +579,7 @@ def manager_subject(name, index, slugs):
             for title in table:
                 if subject_slug(title, branch) in slugs and slug(title) == slug(name):
                     return index.subject(title)
-    for candidate in (name, _MANAGER_SUFFIX.sub("", name or "")):
+    for candidate in manager_name_candidates(name):
         found = index.subject(candidate)
         if found:
             return found
@@ -566,7 +591,7 @@ def manager_subject(name, index, slugs):
     # tier's N-slot count read zero and the round would start a second manager.
     # ⚠️ Exactly ONE hit across BOTH tables, so an ambiguous prefix stays `None`
     # rather than becoming a confident guess.
-    keys = {_norm_session_name(name), _norm_session_name(_MANAGER_SUFFIX.sub("", name or ""))}
+    keys = {_norm_session_name(c) for c in manager_name_candidates(name)}
     hits = []
     for kind, table in (("goal", index.goals), ("topic", index.topics)):
         normalized = {_norm_session_name(title): title for title in table.values()}
