@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Tests for the deliberate-end marker `/supervisor:close` writes.
+
+A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
+keeper and crash detector reads them the same — the fleet can reopen what the operator
+deliberately ended and burn a start slot against the cap. `close-worker.py` now writes the same
+`.stopped` stand-down marker `manager-liveness.py --stop` writes, and `owner.py` already reads
+it. These tests pin the four properties the fix must hold:
+
+  * SC2 — the resolver reads what the writer wrote: a manager closed through the close path
+    resolves `not-owner / loop-stopped`, not `session-absent`.
+  * SC3 — the crash still reads as a crash: the same fixture with NO marker resolves
+    `session-absent`, so the marker does not swallow legitimate recovery.
+  * SC4 — a missing marker fails open (no deliberate end recorded, still recoverable), and an
+    unreadable marker keeps the module's documented fail-closed policy (treated as a stand-down).
+
+SC1 (close writes the marker) is asserted through the whole CLI in `test_close_worker.py`
+(`test_a_manager_close_writes_the_deliberate_end_marker`), where the close harness already
+lives; this file exercises the writer→resolver seam at the module boundary.
+
+Run: python3 -m unittest discover -s scripts/tests -v
+"""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SCRIPTS = os.path.dirname(_HERE)
+
+SID = "abababab-7777-4777-8777-777777777777"
+SUBJECT = "Some Goal"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), os.path.join(_SCRIPTS, name)
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class DeliberateEndSeamTest(unittest.TestCase):
+    """The writer (`close-worker.py`) and the resolver (`owner.py`) share one marker path."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="deliberate-end-")
+        self.state = os.path.join(self.tmp, "sweep-gate")
+        self.manager_dir = os.path.join(self.tmp, "worker-manager")
+        os.makedirs(self.state)
+        os.makedirs(self.manager_dir)
+        # Fresh modules per test so `STATE_DIR` / `MANAGER_DIR` are this test's, never the
+        # operator's real state — a stray marker in `~/.claude/state/sweep-gate` would stand a
+        # real subject down.
+        self.ml = _load("manager-liveness.py")
+        self.ml.STATE_DIR = self.state
+        self.own = _load("owner.py")
+        self.own.MANAGER_DIR = self.manager_dir
+        self.cw = _load("close-worker.py")
+        self.cw._MANAGER_LIVENESS = self.ml
+        self.cw._OWNER = self.own
+        # `loop_state` spawns `manager-liveness.py --state`; the child reads the state dir from
+        # the environment, not from this process's module globals.
+        patcher = mock.patch.dict(
+            os.environ, {"MANAGER_LIVENESS_STATE_DIR": self.state}, clear=False
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def register(self, sid=SID, subject=SUBJECT, branch="goal"):
+        with open(os.path.join(self.manager_dir, f"{sid}.json"), "w", encoding="utf-8") as fh:
+            json.dump({"subject": subject, "branch": branch, "vault": "/v"}, fh)
+
+    # ---- SC2 — the resolver reads what the writer wrote --------------------------------
+
+    def test_a_closed_manager_resolves_not_owner_loop_stopped(self):
+        self.register()
+        slug = self.cw.write_deliberate_end_marker(SID)
+        self.assertEqual(slug, "goal--some-goal")
+        # The session is gone: that is what a close leaves behind.
+        self.own.session_verdict = lambda sid: "ABSENT"
+        o = self.own.of_session(SID)
+        self.assertEqual("not-owner", o.verdict)
+        self.assertEqual("loop-stopped", o.reason)
+
+    # ---- SC3 — the crash still reads as a crash ---------------------------------------
+
+    def test_the_crash_still_resolves_as_session_absent(self):
+        self.register()
+        # No marker written: the same fixture, crashed instead of closed.
+        self.own.session_verdict = lambda sid: "ABSENT"
+        o = self.own.of_session(SID)
+        self.assertEqual("not-owner", o.verdict)
+        self.assertEqual("session-absent", o.reason)
+        self.assertNotEqual("loop-stopped", o.reason)
+
+    # ---- SC4 — missing marker fails open; unreadable marker fails closed ---------------
+
+    def test_a_missing_marker_is_no_deliberate_end(self):
+        # No registration -> the close writes nothing, and the resolver reads "no marker".
+        self.assertIsNone(self.cw.write_deliberate_end_marker("no-such-session"))
+        self.assertIsNone(self.ml.stopped_marker(SUBJECT, "goal"))
+        self.assertFalse(self.ml.is_subject_stopped(SUBJECT, "goal"))
+
+    def test_an_unreadable_marker_is_still_a_deliberate_end(self):
+        # Existence, not readability, is the load-bearing fact: an unreadable marker keeps the
+        # module's fail-closed policy and is never woken.
+        path = os.path.join(self.state, "goal--some-goal.stopped")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("garbage")
+        os.chmod(path, 0o000)
+        self.addCleanup(os.chmod, path, 0o600)
+        self.assertTrue(self.ml.is_subject_stopped(SUBJECT, "goal"))
+
+
+if __name__ == "__main__":
+    unittest.main()
