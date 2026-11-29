@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -18,6 +19,11 @@ import (
 
 // DefaultDriveLine is the line a drive types when the daemon configures none.
 const DefaultDriveLine = "/unblock"
+
+// DefaultDriveSendTimeout bounds one send and its ledger write when the Driver
+// configures no bound: longer than a send's own composer and confirm deadlines,
+// short enough that one hung terminal command does not hold the drive for good.
+const DefaultDriveSendTimeout = 45 * time.Second
 
 // The results a drive can answer with, beside a pane-guard verdict, which is
 // returned verbatim (`skip:spinner`, `skip:operator-ask`, `error:unreadable`, …).
@@ -42,6 +48,9 @@ const (
 	DriveRefusedLedgerUnreadable = "refused:drive-ledger-unreadable"
 	// DriveRefusedPaneUnreadable is a failed pid → pane join.
 	DriveRefusedPaneUnreadable = "refused:pane-join-failed"
+	// DriveRefusedSubjectStateUnreadable is a subject whose sleep marker could not
+	// be read: whether it is date-gated asleep is unknown, so nothing is typed.
+	DriveRefusedSubjectStateUnreadable = "refused:subject-state-unreadable"
 	// DriveRefusedUnverifiedSend is a send whose submit was never confirmed. No
 	// ledger record is written, so the next call tries again.
 	DriveRefusedUnverifiedSend = "refused:unverified-send"
@@ -138,6 +147,39 @@ type Driver struct {
 	Line string
 	// Now stamps the ledger record.
 	Now libtime.CurrentDateTimeGetter
+
+	// SendTimeout bounds the send and the ledger write together. Zero means
+	// DefaultDriveSendTimeout.
+	SendTimeout time.Duration
+
+	// slot is the one-drive-at-a-time lock, held from the census read to the
+	// ledger write, so two concurrent requests for one manager cannot both read
+	// "not driven" and both type. It is a channel and not a mutex so a queued
+	// request can give up when its own context ends.
+	slot     chan struct{}
+	slotOnce sync.Once
+}
+
+// acquire takes the drive slot, or gives up when ctx ends first.
+func (d *Driver) acquire(ctx context.Context) error {
+	d.slotOnce.Do(func() { d.slot = make(chan struct{}, 1) })
+	select {
+	case d.slot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return errors.Wrapf(ctx, ctx.Err(), "wait for the drive in progress")
+	}
+}
+
+func (d *Driver) release() {
+	<-d.slot
+}
+
+func (d *Driver) sendTimeout() time.Duration {
+	if d.SendTimeout <= 0 {
+		return DefaultDriveSendTimeout
+	}
+	return d.SendTimeout
 }
 
 // Serve decodes a `{"session_id": "…"}` request, drives that manager and returns
@@ -171,11 +213,26 @@ func (d *Driver) Serve(ctx context.Context, body []byte) ([]byte, error) {
 // The checks run in this order, and the first that answers ends the call with
 // nothing typed: the session has a census row; the row is of this daemon's vault
 // family; the row is resolved; its bucket is a wait bucket; its state was not
-// already driven; it has a pane; the pane guard reads the pane as idle. Only then
-// is the line typed, and only a verified send is recorded.
+// already driven; it has a pane; its sleep marker can be read; the pane guard
+// reads the pane as idle. Only then is the line typed, and only a verified send is
+// recorded.
 //
-// The error return is for a census that could not run at all.
+// One drive runs at a time. The slot is taken before the census is read, so a
+// request that queued behind another acts on the row as it is when its turn comes,
+// not as it was when it arrived; a queued request whose context ends stops waiting.
+//
+// The error return is for a census that could not run at all, or a request that
+// ended while it was queued.
 func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, error) {
+	if err := d.acquire(ctx); err != nil {
+		return DriveResult{}, errors.Wrapf(ctx, err, "queue drive of %s", sessionID)
+	}
+	defer d.release()
+	return d.drive(ctx, sessionID)
+}
+
+// drive is Drive with the slot held.
+func (d *Driver) drive(ctx context.Context, sessionID string) (DriveResult, error) {
 	report, err := d.Census.Run(ctx)
 	if err != nil {
 		return DriveResult{}, errors.Wrapf(ctx, err, "run manager census")
@@ -217,25 +274,44 @@ func (d *Driver) Drive(ctx context.Context, sessionID string) (DriveResult, erro
 		result.Result, result.Detail = outcome, detail
 		return result, nil
 	}
+	result.Result, result.Detail = d.send(ctx, paneID, ledger, row, result.Detail)
+	return result, nil
+}
+
+// send types the line into an idle pane and records a verified send.
+//
+// From the first keystroke on, the request's cancellation no longer applies: a
+// client that disconnects after the line was typed must not stop the confirm or
+// the ledger write, or the next call would type the line again. The detached
+// context carries its own deadline instead, because every step of a send is a
+// terminal command that would otherwise be free to hang with the slot held, and
+// every later drive would queue behind it until the daemon restarted.
+func (d *Driver) send(
+	ctx context.Context,
+	paneID, ledger string,
+	row Row,
+	detail string,
+) (string, string) {
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.sendTimeout())
+	defer cancel()
 	line := d.line()
-	if err := d.Pane.Send(ctx, paneID, line); err != nil {
-		// Not recorded: an unverified send may not have landed, and recording it
-		// would leave the manager undriven in a state the ledger calls driven.
-		result.Result, result.Detail = DriveRefusedUnverifiedSend, err.Error()
-		return result, nil
+	if err := d.Pane.Send(sendCtx, paneID, line); err != nil {
+		// Not recorded: an unverified send — a timed-out one included — may not have
+		// landed, and recording it would leave the manager undriven in a state the
+		// ledger calls driven.
+		return DriveRefusedUnverifiedSend, err.Error()
 	}
-	result.Result = DriveDelivered
-	if err := WriteDriveRecord(ctx, ledger, DriveRecord{
+	if err := WriteDriveRecord(sendCtx, ledger, DriveRecord{
 		StateKey:  row.StateKey,
 		DrivenAt:  d.Now.Now().Time().Format(time.RFC3339),
-		SessionID: sessionID,
+		SessionID: row.SessionID,
 		Line:      line,
 	}); err != nil {
 		// The line was typed; say so, and say the record is missing so the caller
 		// knows the next call would type it again.
-		result.Detail = "delivered, but the drive ledger was not written: " + err.Error()
+		return DriveDelivered, "delivered, but the drive ledger was not written: " + err.Error()
 	}
-	return result, nil
+	return DriveDelivered, detail
 }
 
 // admit refuses a row the drive must not act on, or returns "" to let it through.
@@ -283,7 +359,11 @@ func (d *Driver) idlePane(
 	// A machine wait is this manager's resting state, so it is allowed: the drive
 	// exists to prompt a manager that is waiting. An operator ask, a modal, a
 	// spinner and typed text in the composer still refuse.
-	verdict := pkg.PaneGuardVerdict(screen, true, d.subjectState(ctx, workerManagerDir, stateDir, row))
+	state, err := d.subjectState(ctx, workerManagerDir, stateDir, row)
+	if err != nil {
+		return "", DriveRefusedSubjectStateUnreadable, err.Error()
+	}
+	verdict := pkg.PaneGuardVerdict(screen, true, state)
 	if !pkg.IsWakeVerdict(verdict) {
 		return "", verdict, "the pane guard refused pane " + paneID
 	}
@@ -296,29 +376,27 @@ func (d *Driver) idlePane(
 // stopped subject for every other wake (`skip:stopped`), because waking it costs a
 // turn on a session told to stand still. The drive is the exception by design: a
 // stand-down over runnable work is a WAIT-OPERATOR row, and the drive is how its
-// manager gets to say what the operator has to release. A sleeping subject and an
-// unreadable state still refuse.
+// manager gets to say what the operator has to release.
+//
+// Only the stand-down is set aside. The sleep marker is read for every row, a
+// stood-down one included: a subject that is stopped AND date-gated asleep is
+// asleep (`skip:sleeping`), and a sleep marker that cannot be read is an error, so
+// the drive fails closed instead of typing into a subject it could not classify.
 func (d *Driver) subjectState(
 	ctx context.Context,
 	workerManagerDir, stateDir string,
 	row Row,
-) string {
-	if row.Stopped {
-		return ""
-	}
-	state, resolved, err := pkg.NewSubjectStateReader(workerManagerDir, stateDir, d.Now).
+) (string, error) {
+	state, resolved, err := pkg.NewSubjectSleepStateReader(workerManagerDir, stateDir, d.Now).
 		State(ctx, row.SessionID)
 	if err != nil {
 		if resolved {
-			return pkg.SubjectStateUnreadable
+			return "", errors.Wrapf(ctx, err, "read subject state of %s", row.Subject)
 		}
-		return ""
+		// No subject resolved: the screen decides, as it does for every wake.
+		return "", nil
 	}
-	if state == pkg.SubjectStateStopped {
-		// Stood down since the census read it: admitted all the same.
-		return ""
-	}
-	return state
+	return state, nil
 }
 
 // pid returns the running pid of a live session.

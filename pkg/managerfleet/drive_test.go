@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -41,7 +42,19 @@ type fakePane struct {
 	screen  string
 	textErr error
 	sendErr error
-	sent    []string
+	// hang makes a send block until its context is done, as a hung terminal
+	// command does.
+	hang bool
+	// sendDelay holds a send open, so a concurrent drive has time to overlap it.
+	sendDelay time.Duration
+	// onSend runs inside a send, before the line is recorded as typed.
+	onSend func()
+	// sendCtxErr is the state of the context the last send was handed, read after
+	// onSend ran.
+	sendCtxErr error
+
+	mu   sync.Mutex
+	sent []string
 }
 
 func (p *fakePane) PaneFor(context.Context, int) (string, error) {
@@ -52,10 +65,21 @@ func (p *fakePane) Text(context.Context, string) (string, error) {
 	return p.screen, p.textErr
 }
 
-func (p *fakePane) Send(_ context.Context, _ string, line string) error {
+func (p *fakePane) Send(ctx context.Context, _ string, line string) error {
 	if p.sendErr != nil {
 		return p.sendErr
 	}
+	if p.hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	time.Sleep(p.sendDelay)
+	if p.onSend != nil {
+		p.onSend()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sendCtxErr = ctx.Err()
 	p.sent = append(p.sent, line)
 	return nil
 }
@@ -248,6 +272,183 @@ var _ = Describe("Driver", func() {
 		Expect(err).To(BeNil())
 		Expect(result.Result).To(Equal(pkg.VerdictSkipSleeping))
 		Expect(pane.sent).To(BeEmpty())
+	})
+
+	// The stand-down is admitted, the sleep is not: a subject that is both is
+	// asleep. The sleep marker is read for a stood-down row too.
+	It("refuses a stood-down subject that is also date-gated asleep", func() {
+		f := newFleet()
+		f.goal("Stopped Goal", "in_progress")
+		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
+		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
+		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
+		write(filepath.Join(f.state, "goal--stopped-goal.sleeping"),
+			censusNow.Add(time.Hour).Format(time.RFC3339))
+		pane := &fakePane{pane: "42", screen: idleScreen}
+
+		result, err := f.driver(pane).Drive(ctx, "s-stopped")
+
+		Expect(err).To(BeNil())
+		Expect(result.Bucket).To(Equal(managerfleet.BucketWaitOperator))
+		Expect(result.Result).To(Equal(pkg.VerdictSkipSleeping))
+		Expect(pane.sent).To(BeEmpty())
+		_, statErr := os.Stat(f.ledgerPath("goal", "Stopped Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// A sleep marker that cannot be read leaves the sleep unknown, so the drive
+	// fails closed and names the cause.
+	It("refuses a stood-down subject whose sleep marker cannot be read", func() {
+		f := newFleet()
+		f.goal("Stopped Goal", "in_progress")
+		f.task("Stopped Task", "Stopped Goal", "status: next\nphase: planning\n")
+		f.manager("s-stopped", "goal", "Stopped Goal", testVault)
+		write(filepath.Join(f.state, "goal--stopped-goal.stopped"), "")
+		// A directory where the marker file belongs: it exists and cannot be read.
+		Expect(os.Mkdir(filepath.Join(f.state, "goal--stopped-goal.sleeping"), 0o700)).To(Succeed())
+		pane := &fakePane{pane: "42", screen: idleScreen}
+
+		result, err := f.driver(pane).Drive(ctx, "s-stopped")
+
+		Expect(err).To(BeNil())
+		Expect(result.Result).To(Equal(managerfleet.DriveRefusedSubjectStateUnreadable))
+		Expect(result.Detail).To(ContainSubstring("read sleep marker"))
+		Expect(pane.sent).To(BeEmpty())
+		_, statErr := os.Stat(f.ledgerPath("goal", "Stopped Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// A row that is not stood down fails closed one check earlier: the census reads
+	// the same marker, cannot, and reports the row UNRESOLVED. Only a stood-down row
+	// gets past the census with its sleep unread, which is what the drive's own
+	// read (`refused:subject-state-unreadable`) is for.
+	It("refuses a subject that is not stood down when its sleep marker cannot be read", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		Expect(os.Mkdir(filepath.Join(f.state, "goal--waiting-goal.sleeping"), 0o700)).To(Succeed())
+		pane := &fakePane{pane: "42", screen: idleScreen}
+
+		result, err := f.driver(pane).Drive(ctx, "s-wait")
+
+		Expect(err).To(BeNil())
+		Expect(result.Bucket).To(Equal(managerfleet.BucketUnresolved))
+		Expect(result.Result).To(Equal(managerfleet.DriveRefusedUnresolved))
+		Expect(result.Detail).To(ContainSubstring("read sleep marker"))
+		Expect(pane.sent).To(BeEmpty())
+		_, statErr := os.Stat(f.ledgerPath("goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+	})
+
+	// A send detached from the request still ends: a hung terminal command must
+	// not hold the drive for good. A timed-out send is an unverified one.
+	It("gives up a send that hangs and writes no ledger record", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		pane := &fakePane{pane: "42", screen: idleScreen, hang: true}
+		driver := f.driver(pane)
+		driver.SendTimeout = 50 * time.Millisecond
+		done := make(chan managerfleet.DriveResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			result, err := driver.Drive(ctx, "s-wait")
+			Expect(err).To(BeNil())
+			done <- result
+		}()
+
+		var result managerfleet.DriveResult
+		Eventually(done, 5*time.Second).Should(Receive(&result))
+
+		Expect(result.Result).To(Equal(managerfleet.DriveRefusedUnverifiedSend))
+		Expect(result.Detail).To(ContainSubstring("deadline exceeded"))
+		_, statErr := os.Stat(f.ledgerPath("goal", "Waiting Goal"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+
+		// The drive is free again: the next call is not parked behind the hung one.
+		pane.hang = false
+		retried, err := driver.Drive(ctx, "s-wait")
+		Expect(err).To(BeNil())
+		Expect(retried.Result).To(Equal(managerfleet.DriveDelivered))
+	})
+
+	// A request queued behind a drive in progress stops waiting when its own
+	// context ends, and types nothing.
+	It("stops queueing when the queued request is cancelled", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		started := make(chan struct{})
+		finish := make(chan struct{})
+		pane := &fakePane{pane: "42", screen: idleScreen, onSend: func() {
+			close(started)
+			<-finish
+		}}
+		driver := f.driver(pane)
+		first := make(chan managerfleet.DriveResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			result, err := driver.Drive(ctx, "s-wait")
+			Expect(err).To(BeNil())
+			first <- result
+		}()
+		Eventually(started, 5*time.Second).Should(BeClosed())
+		queuedCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+
+		_, err := driver.Drive(queuedCtx, "s-wait")
+
+		Expect(stderrors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		close(finish)
+		var result managerfleet.DriveResult
+		Eventually(first, 5*time.Second).Should(Receive(&result))
+		Expect(result.Result).To(Equal(managerfleet.DriveDelivered))
+		Expect(pane.sent).To(Equal([]string{"/unblock"}))
+	})
+
+	// Two requests for one manager: the second reads the ledger only after the
+	// first wrote it, so the line is typed once.
+	It("types once when two drives of the same manager run concurrently", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		pane := &fakePane{pane: "42", screen: idleScreen, sendDelay: 100 * time.Millisecond}
+		driver := f.driver(pane)
+		results := make([]managerfleet.DriveResult, 2)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Add(1)
+			go func() {
+				defer GinkgoRecover()
+				defer wg.Done()
+				results[i], errs[i] = driver.Drive(ctx, "s-wait")
+			}()
+		}
+		wg.Wait()
+
+		Expect(errs[0]).To(BeNil())
+		Expect(errs[1]).To(BeNil())
+		Expect(pane.sent).To(Equal([]string{"/unblock"}))
+		Expect([]string{results[0].Result, results[1].Result}).To(ConsistOf(
+			managerfleet.DriveDelivered, managerfleet.DriveSkipAlreadyDriven))
+	})
+
+	// A client that disconnects once the line is typed must not stop the confirm
+	// or the ledger write: an unrecorded send is typed again by the next call.
+	It("records a send whose request was cancelled after the line was typed", func() {
+		f := newFleet()
+		f.waitingGoal("s-wait", "Waiting Goal")
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		pane := &fakePane{pane: "42", screen: idleScreen, onSend: cancel}
+
+		result, err := f.driver(pane).Drive(requestCtx, "s-wait")
+
+		Expect(err).To(BeNil())
+		Expect(requestCtx.Err()).NotTo(BeNil())
+		Expect(pane.sendCtxErr).To(BeNil())
+		Expect(result.Result).To(Equal(managerfleet.DriveDelivered))
+		Expect(result.Detail).NotTo(ContainSubstring("ledger was not written"))
+		_, found, err := managerfleet.ReadDriveRecord(ctx, f.ledgerPath("goal", "Waiting Goal"))
+		Expect(err).To(BeNil())
+		Expect(found).To(BeTrue())
 	})
 
 	DescribeTable("returns the pane guard's verdict verbatim and types nothing",

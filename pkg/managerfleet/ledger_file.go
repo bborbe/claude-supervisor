@@ -57,6 +57,12 @@ func writeLedger(ctx context.Context, path string, record any) error {
 		_ = tmp.Close()
 		return errors.Wrapf(ctx, err, "write ledger temp file")
 	}
+	// Flushed before the rename: a rename of unsynced bytes can survive a crash as
+	// an empty record, which reads as an unreadable ledger.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return errors.Wrapf(ctx, err, "sync ledger temp file")
+	}
 	if err := tmp.Close(); err != nil {
 		return errors.Wrapf(ctx, err, "close ledger temp file")
 	}

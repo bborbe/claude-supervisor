@@ -49,7 +49,8 @@ func managerDriveToolDefinition() any {
 			"its current state_key was not driven before; the pane guard must read its pane "+
 			"as idle. Returns `result`: `delivered`, a `skip:` token (`not-wait-bucket`, "+
 			"`already-driven`, `no-pane`, or the pane guard's verdict) or a `refused:` token "+
-			"(`unknown-session`, `unresolved`, `other-family`, `unverified-send`). The line "+
+			"(`unknown-session`, `unresolved`, `other-family`, `drive-ledger-unreadable`, "+
+			"`pane-join-failed`, `subject-state-unreadable`, `unverified-send`). The line "+
 			"typed is the daemon's configuration and cannot be passed. Same JSON as "+
 			"`POST /api/1.0/managers/drive`.",
 		map[string]any{
