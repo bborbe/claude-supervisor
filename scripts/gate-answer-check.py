@@ -75,8 +75,17 @@ carried end to end — the store's answer route already accepts `request_id`; `b
 compare it with the park's before it settles.
 
 Usage:
-  gate-answer-check.py --self <this session id> --item <store-item-id> [--item …]
-  gate-answer-check.py --self <this session id> --item <store-item-id> --answer --expect <hash>
+  gate-answer-check.py --self <this session id> --item <store-item-id> [--item …] [--dry]
+  gate-answer-check.py --self <this session id> --item <store-item-id> --answer --expect <hash> [--by <provenance>]
+
+`--dry` classifies without recording a ledger entry. A pre-answer `Monitor` needs exactly that:
+`--item` books every `answerable`/`escalate` card as `checked`, and a booked card is `skip` for
+this manager's lifetime — so a Monitor that probed every open card would starve the `manager`-tier
+cards the dispatched gate-answerer must answer. Probe with `--dry`, then check-then-answer only
+the rows it read `answerable` + `tier: allowlist`.
+
+`--by` names the answering path the store records, and must stay under `supervisor:` — a manager
+never answers in the operator's name.
 
 Exit: 0 when every item got a verdict line · 2 on a usage error or an identity refusal · with
 `--answer`: `attention-answer.py`'s own exit, or 4 when nothing was answered (the re-check, the
@@ -173,22 +182,38 @@ COMMAND_CAP = 2000
 #: (`docs/fleet-surface.md` § The two prefixes are not interchangeable).
 MANAGER_PREFIX = "Manager answer, via supervisor:"
 
+#: Who the store records as the answerer. A pre-answer `Monitor` is NOT the gate-answerer
+#: sub-agent, and the provenance must say which path settled the card — the pre-answer
+#: criterion reads `answered_by` back out of the store, so a hardcoded value would make every
+#: row look like the sub-agent answered it. Every value stays under the `supervisor:` namespace:
+#: a manager never answers in the operator's name.
+DEFAULT_ANSWERED_BY = "supervisor:gate-answerer"
+
 #: A pick touching any of these is the operator's, whatever its recommendation. Matched
 #: case-insensitively over the payload, the context and every option label — fail closed:
 #: a false hit costs one card the operator was going to see anyway.
 PICK_DENY = (
     ("prod/deploy", r"\bprod(uction)?\b|-prod\b|\bdeploy|make (apply|buca)|nuke-deploy|\brollout\b"),
-    ("merge/release", r"\bmerg(e|es|ed|ing)\b|\brelease|\btag\b|\bpublish"),
+    ("merge/release", r"\bmerg(e|es|ed|ing)\b|\brelease"),
     ("delete", r"\bdelet|\brm -|\bdrop\b|\bpurge|\bwipe|\bdestroy"),
     ("force-push", r"force[- ]?push|--force|reset --hard"),
     ("secrets", r"secret|credential|password|\btokens?\b|api[- ]?key|teamvault|keychain|\.env\b"),
     ("live-trade", r"\btrad(e|es|ing)\b|live account|\bbroker"),
     ("tdr", r"\bTDR\b|40 Decisions"),
     ("approve", r"\bapprov"),
-    ("push", r"\bpush"),
-    ("outbound", r"\bcomment|\be-?mail|\bpost(s|ed|ing)?\b|\brepl(y|ies|ied)\b|\bsend"),
     ("runtime", r"kubectl|launchctl|\brestart|\bkill"),
+)
+
+#: Classes that are the operator's only when an OPTION LABEL offers the action. A payload
+#: that merely mentions one of these words is answerable — the 96 % pick-rate evidence
+#: (972 of 1,014 picks where the operator took the recommendation) is why. Before this
+#: split, `push`, `post`, `send`, `complete`, `tag` and `comment` anywhere in a payload sent
+#: a harmless pick to the operator. A label that OFFERS the action ("push to origin",
+#: "complete the task") still escalates: the operator is being asked to do it, not read it.
+PICK_DENY_OPTION = (
+    ("outbound", r"\bcomment|\be-?mail|\bpost(s|ed|ing)?\b|\brepl(y|ies|ied)\b|\bsend|\bpush"),
     ("disposition", r"\babort|\bcomplet(e|es|ed|ing)\b|\bhold\b|\bdefer"),
+    ("release", r"\btag\b|\bpublish"),
 )
 
 #: How much of a pick's payload and context the verdict line carries.
@@ -398,7 +423,7 @@ def _role_human(session_id, ledger):
 
 def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
            tier_mod, allowlist, own_mod, scope=None, seen=None, answering=False, expect=None,
-           is_human=None, live=None):
+           is_human=None, live=None, max_tier="operator"):
     """One verdict dict. Every input that could not be read arrives as `None`.
 
     `item` is the store record, `None` when unreadable, or `{}` when absent (404).
@@ -489,6 +514,19 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     question = row.get("question")
     if not isinstance(question, dict) or not question.get("request_id"):
         return done(SKIP, "wrapper holds no parked question for %s" % producer[:8])
+    if question.get("kind") == "question":
+        # An AskUserQuestion park. Until 2026-11-29 this fell into the escalate branch below,
+        # so only the fleet round could answer it and its 15-minute cycle lost to the worker's
+        # ~11-minute question timeout. It is now judged under the pick rules: one question,
+        # one recommended option, no operator-only class. `answer_argv` emits `deny` + the
+        # label, which is the shape `commands/goal-answer.md` states for a question.
+        out["kind"] = "question"
+        if not PICK_ANSWERING_ENABLED:
+            return done(SKIP, PICK_DISABLED_WHY)
+        out["expect"] = question_hash(question)
+        if answering and expect != out["expect"]:
+            return done(SKIP, "expect mismatch: the parked call changed since it was judged")
+        return decide_question(question, item, out, done, why, task_files, producer)
     if question.get("kind") != "permission":
         return done(ESCALATE, "wrapper park is a %s, not a permission" % (question.get("kind") or "typeless"))
     out["tool"] = question.get("tool_name")
@@ -515,6 +553,15 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
         return done(ESCALATE, "operator tier: %s" % reading.get("reason"))
     if reading.get("tier") not in ("allowlist", "manager"):
         return done(ESCALATE, "unknown tier %r reads as operator" % reading.get("tier"))
+    # A caller that may only settle the mechanical tier states that ceiling here, so the
+    # invariant is enforced at EVERY acting step rather than only at its own probe. The tier
+    # is read from the parked call AND the card payload, and the `expect` hash covers only the
+    # call — so a payload edit between probe and answer can raise the tier while the hash still
+    # matches. SKIP is the right verdict: it books nothing, so the card stays available to the
+    # gate-answerer that is allowed to apply the rubric.
+    if _RANK.get(reading.get("tier"), 3) > _RANK.get(max_tier, 3):
+        return done(SKIP, "tier %r is above this path's ceiling %r — left for the gate-answerer"
+                    % (reading.get("tier"), max_tier))
     if out["command_truncated"]:
         return done(ESCALATE, "%s input truncated at %d chars — not judgeable in full" % (out["tool"], COMMAND_CAP))
     outside = write_target_refusal(out["tool"], inp, out["cwd"])
@@ -563,13 +610,31 @@ def recommended_option(item):
     return flagged[0] if len(flagged) == 1 else None
 
 
-def pick_deny_class(texts):
-    """The first `PICK_DENY` class any text names, or None."""
+def pick_deny_class(texts, patterns=PICK_DENY):
+    """The first class in `patterns` any text names, or None."""
     joined = "\n".join(t for t in texts if isinstance(t, str))
-    for name, pattern in PICK_DENY:
+    for name, pattern in patterns:
         if re.search(pattern, joined, re.IGNORECASE):
             return name
     return None
+
+
+def pick_deny_refusal(texts, labels):
+    """Why a pick/question is operator-only, or "" when it is answerable.
+
+    Two passes, because the classes differ in WHERE they bind. `PICK_DENY` binds over the
+    payload and the context as well as the labels — an action named in the brief is the
+    operator's wherever it appears. `PICK_DENY_OPTION` binds over the LABELS only: a payload
+    that mentions `push` is prose, while an option offering `push` is the operator being
+    asked to do it.
+    """
+    hit = pick_deny_class(list(texts) + list(labels))
+    if hit:
+        return "touches an operator-only class: %s" % hit
+    hit = pick_deny_class(labels, PICK_DENY_OPTION)
+    if hit:
+        return "offers an operator-only action: %s" % hit
+    return ""
 
 
 def decide_pick(item, out, done, own_why, task_files, producer):
@@ -581,9 +646,9 @@ def decide_pick(item, out, done, own_why, task_files, producer):
     if choice is None:
         return done(ESCALATE, "no single recommended option")
     out["recommended"] = choice
-    hit = pick_deny_class([item.get("payload"), item.get("context")] + labels)
+    hit = pick_deny_refusal([item.get("payload"), item.get("context")], labels)
     if hit:
-        return done(ESCALATE, "pick touches an operator-only class: %s" % hit)
+        return done(ESCALATE, "pick %s" % hit)
     if task_files is None:
         return done(ESCALATE, "brief unreadable: vault pages could not be walked")
     if len(task_files) != 1:
@@ -592,14 +657,77 @@ def decide_pick(item, out, done, own_why, task_files, producer):
     return done(ANSWERABLE, "%s; one recommended option, no operator-only class" % own_why)
 
 
-def answer_argv(verdict):
+def question_options(question):
+    """`[(label, recommended)]` from an AskUserQuestion park's first question.
+
+    The park carries the tool's own input shape — `{questions: [{question, header,
+    multiSelect, options: [{label, description}]}]}` — not a store card's `options` list,
+    so the pick rules' `option_labels` cannot read it.
+    """
+    inp = question.get("input")
+    qs = inp.get("questions") if isinstance(inp, dict) else None
+    first = qs[0] if isinstance(qs, list) and qs and isinstance(qs[0], dict) else {}
+    opts = first.get("options") if isinstance(first.get("options"), list) else []
+    pairs = []
+    for opt in opts:
+        if not isinstance(opt, dict):
+            continue
+        label = str(opt.get("label") or "").strip()
+        if label:
+            pairs.append((label, opt.get("recommended") is True))
+    return pairs
+
+
+def decide_question(question, item, out, done, own_why, task_files, producer):
+    """An AskUserQuestion park, judged under the pick rules.
+
+    The answer shape is `deny` + the chosen label, never `allow`: `allow` would let the tool
+    run in a tty-less session and wait ~11 minutes (`commands/goal-answer.md`). Anything
+    that is not one question with one recommended option is the operator's, and so is any
+    question whose text or options name an operator-only class.
+    """
+    inp = question.get("input")
+    qs = inp.get("questions") if isinstance(inp, dict) else None
+    if not isinstance(qs, list) or len(qs) != 1 or not isinstance(qs[0], dict):
+        return done(ESCALATE, "question park holds %s questions — exactly one is answerable"
+                    % (len(qs) if isinstance(qs, list) else 0))
+    if qs[0].get("multiSelect"):
+        return done(ESCALATE, "multi-select question — no single answer")
+    pairs = question_options(question)
+    labels = [label for label, _ in pairs]
+    out["options"] = labels
+    out["payload"] = str(qs[0].get("question") or "")[:PICK_TEXT_CAP]
+    out["context"] = str(item.get("payload") or "")[:PICK_TEXT_CAP]
+    flagged = [label for label, rec in pairs if rec] or \
+              [label for label in labels if "(recommended" in label.lower()]
+    if len(flagged) != 1:
+        return done(ESCALATE, "question carries %d recommended options" % len(flagged))
+    out["recommended"] = flagged[0]
+    hit = pick_deny_refusal([out["payload"], out["context"]], labels)
+    if hit:
+        return done(ESCALATE, "question %s" % hit)
+    if task_files is None:
+        return done(ESCALATE, "brief unreadable: vault pages could not be walked")
+    if len(task_files) != 1:
+        return done(ESCALATE, "brief unreadable: %d vault pages stamp %s" % (len(task_files), producer[:8]))
+    out["task_file"] = str(task_files[0])
+    return done(ANSWERABLE, "%s; one recommended option, no operator-only class" % own_why)
+
+
+def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
     """`attention-answer.py` argv for an `answerable` verdict, or None for anything else."""
     if verdict.get("verdict") != ANSWERABLE:
         return None
     base = [sys.executable, os.path.join(_HERE, "attention-answer.py"), "answer",
-            verdict["item_id"], "--by", "supervisor:gate-answerer"]
+            verdict["item_id"], "--by", by]
     if verdict.get("kind") == "permission":
         return base + ["--decision", "allow"]
+    if verdict.get("kind") == "question" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
+        # `deny` + the label, never `allow`: `allow` lets the tool run in a tty-less session
+        # and wait ~11 minutes before the worker exits unanswered (`commands/goal-answer.md`).
+        return base + ["--decision", "deny",
+                       "--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
+                       "--answerer", "manager"]
     if verdict.get("kind") == "pick" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
         return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
                        "--answerer", "manager"]
@@ -690,6 +818,17 @@ class Ledger:
         fields["at"] = time.time()
         self.items[item_id] = fields
 
+    def forget(self, item_id):
+        """Drop one entry, returning the card to every other answerer.
+
+        A booked card is `skip` for this manager's lifetime, so a path that books a card and
+        then fails to answer it would strand that gate permanently — the dispatched
+        gate-answerer would read `skip` and never look again. Releasing is the only repair.
+        """
+        if self.items is None:
+            return
+        self.items.pop(item_id, None)
+
     def save(self):
         if self.items is None:
             return
@@ -756,7 +895,21 @@ def main(argv=None):
                         help="re-check ONE item and, only when answerable, answer it")
     parser.add_argument("--expect", default="",
                         help="with --answer: the `expect` hash the check printed")
+    parser.add_argument("--dry", action="store_true",
+                        help="classify WITHOUT recording a ledger entry — the pre-answer probe")
+    parser.add_argument("--by", default=DEFAULT_ANSWERED_BY,
+                        help="with --answer: the provenance the store records (must be supervisor:*)")
+    parser.add_argument("--max-tier", dest="max_tier", default="operator",
+                        choices=("allowlist", "manager", "operator"),
+                        help="refuse (without booking) any card above this tier — a caller that "
+                             "may only settle the mechanical tier passes `allowlist`")
+    parser.add_argument("--release", action="store_true",
+                        help="drop this item's ledger entry, returning the card to other answerers")
     args = parser.parse_args(argv)
+    if not args.by.startswith("supervisor:"):
+        parser.error("--by must start with 'supervisor:' — a manager never answers in the operator's name")
+    if args.release and len(args.item) != 1:
+        parser.error("--release takes exactly one --item")
     if not args.self_id or not args.item:
         parser.error("pass --self <this session id> and at least one --item")
     if args.answer and (len(args.item) != 1 or not args.expect):
@@ -765,6 +918,15 @@ def main(argv=None):
     if refusal:
         print("REFUSED: %s" % refusal)
         return 2
+
+    if args.release:
+        item_id = args.item[0].strip()
+        if item_id.startswith("hst:"):
+            item_id = item_id[len("hst:"):]
+        with Ledger(ledger_path(self_id)) as book:
+            book.forget(item_id)
+        print(json.dumps({"item_id": item_id, "released": True}))
+        return 0
 
     inputs = load_inputs(self_id)
     index = inputs["index"]
@@ -782,14 +944,15 @@ def main(argv=None):
                              inputs["allowlist"], inputs["own_mod"],
                              scope=inputs.get("scope"), seen=seen,
                              answering=args.answer, expect=args.expect or None,
-                             is_human=inputs["is_human"], live=inputs.get("live"))
+                             is_human=inputs["is_human"], live=inputs.get("live"),
+                             max_tier=args.max_tier)
             print(json.dumps(verdict))
             if not args.answer:
-                if verdict["verdict"] in (ANSWERABLE, ESCALATE):
+                if verdict["verdict"] in (ANSWERABLE, ESCALATE) and not args.dry:
                     book.record(item_id, state="checked", verdict=verdict["verdict"],
                                 expect=verdict["expect"], why=verdict["why"])
                 continue
-            argv_ = answer_argv(verdict)
+            argv_ = answer_argv(verdict, by=args.by)
             if argv_ is None:
                 print("NOT_ANSWERED: re-check reads %s — %s" % (verdict["verdict"], verdict["why"]))
                 return 4

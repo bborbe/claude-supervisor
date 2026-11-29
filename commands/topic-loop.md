@@ -2,7 +2,7 @@
 # No `name:` field, deliberately — a command takes its name from its filename. The
 # frontmatter rule for `commands/*.md` (`agent-cmd/command-frontmatter`) requires
 # `description`, `allowed-tools` and `argument-hint` and nothing else.
-description: Arm the TOPIC manager loop — drive the goals this topic declares directly (no goal-manager tier), keep their workers alive, print the goal table (default 15 min, `--interval`). The arm is invoked ONCE; every wakeup runs /supervisor:topic-drive. Drives goals, never workers.
+description: Arm the TOPIC manager loop — drive the goals this topic declares, skipping any a live goal manager owns, keep their workers alive, print the goal table (default 15 min, `--interval`). The arm is invoked ONCE; every wakeup runs /supervisor:topic-drive. Drives goals, never workers.
 allowed-tools:
   - Task
   - Read
@@ -40,11 +40,12 @@ argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask.py post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
 
 Topic-loop — the **topic tier's arm**. It owns ONE topic's declared goal set and drives each goal
-directly (there is no goal-manager tier, merged 2026-11-24). It manages **each goal's rows, and
+unless a live goal manager owns it (a goal manager owns its own goal's workers; the topic tier
+takes over only their open workers when that manager is gone). It manages **each goal's rows, and
 the workers it opens**.
 
 ⚠️ **The loop drives each declared goal; opening a worker is a separate right.** The operator's
-hierarchy (2026-10-23, goal tier merged into the topic tier 2026-11-24) puts the fleet manager at
+hierarchy (2026-10-23, goal tier an ownership source again 2026-11-28) puts the fleet manager at
 the top of everything, and a topic manager managing each goal it declares **and** the workers it
 opens (`docs/session-tiers.md` § The three tiers). A worker is opened on demand with
 `/supervisor:open --task`, never swept here.
@@ -178,9 +179,11 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
   then report them as a table line. The modal is reserved for operator-only decisions
   (`phase: todo` approval, a production-touching or irreversible action, a TDR), and even
   those reach the operator as an attention-board card carrying a `--dedup-key`.
-- **Each declared goal is driven directly — there is no goal-manager session to start.** The
-  topic round runs the goal-drive act leg for every goal it declares; `commands/topic-drive.md`
-  § Start is the round's own statement of that, and this line must not drift from it.
+- **Each declared goal is driven by its keeper, never started here.** The topic round asks
+  `scripts/owner.py --keeper` per goal: a goal whose manager reads `owner` is that manager's
+  and is not driven here; a goal whose manager is gone is driven as an open-workers-only
+  takeover; no round starts a goal manager. `commands/topic-drive.md` § Start is the round's
+  own statement of that, and this line must not drift from it.
 - **Anchored, always.** No work is delegated or spawned without a goal anchoring it.
   Read-only manager business (sweep, table, TTS) needs no anchor.
 

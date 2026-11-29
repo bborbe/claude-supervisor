@@ -25,9 +25,25 @@ Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.
 
 ## The three tiers
 
-The tiers form a **tree**, and the operator's hierarchy (2026-10-23, amended 2026-10-30; goal tier merged into the topic tier 2026-11-24) names what each level may open: **the fleet manager is top of everything** — it opens topic managers, and a **worker** only when no lower-tier manager owns that subject; **a topic manager opens workers** and drives each goal it declares directly (there is no goal-manager tier); **a worker opens nothing**. A tier opens a lower one through `/supervisor:open`, never by a bare spawn.
+The tiers form a **tree**, and the operator's hierarchy (2026-10-23, amended 2026-10-30, and
+2026-11-28 when the goal tier became an ownership source again) names what each level may open:
+**the fleet manager is top of everything** — it opens topic managers, and a **worker** only when
+no lower-tier manager owns that subject; **a topic manager opens workers**; **a goal manager
+owns the workers of its own goal and opens none of them**; **a worker opens nothing**. A tier
+opens a lower one through `/supervisor:open`, never by a bare spawn.
 
-⚠️ **The worker half of the ownership condition still binds after the goal tier merged into the topic tier.** A worker is opened directly by the fleet manager only when no topic manager owns its subject — a goal's declaring topic is its owner, which is the fallback `docs/fleet-surface.md` § Which manager owns a subject states. Do not read the tier merge as licensing the fleet tier to open a worker under a live topic manager.
+⚠️ **Ownership and opening are different questions, and only ownership changed on 2026-11-28.**
+A goal manager IS the owner of its goal's rows — `scripts/owner.py`'s `of_subject(branch="goal")`
+reads the goal page's own session first, then the declaring topic, then the fleet — so a goal
+manager running with no topic manager above it keeps its workers (the partial tree). **How a goal
+manager gets opened is unchanged:** the wrapper's flagged tick, on an operator flag, exactly as
+before. Nothing in this section licenses a round to open one.
+
+⚠️ **The worker half of the ownership condition still binds.** A worker is opened directly by
+the fleet manager only when no lower-tier manager owns its subject — a goal's own manager
+first, then its declaring topic, which is the chain `docs/fleet-surface.md` § Which manager owns
+a subject states. Do not read this as licensing the fleet tier to open a worker under a live
+topic or goal manager.
 
 ⚠️ **Restart is not open, and that distinction is what makes the tree coherent** (operator
 ruling 2026-10-30). A restart resumes a session that already has a subject and a recorded id;
@@ -71,7 +87,8 @@ unmanaged goals"*). No other tier restores that behaviour under another name.
 ⚠️ **The fleet tier opens no flagged goal or topic, and that is rule 4, not a retreat from
 rule 2.** The round once opened every flagged goal and topic with no live manager; that leg was
 retired, so a flagged goal or topic is now opened only by the tier that owns it — the topic
-manager drives a flagged goal directly (there is no goal manager to start), declining `phase:
+manager drives a flagged goal's rows unless a live goal manager owns it (no round starts a goal
+manager), declining `phase:
 todo` (the operator's approval inbox, reported `WAITING`). The fleet tier opens nothing itself: the wrapper's
 flagged tick opens flagged rows, so a flagged goal or topic reaches the fleet round as a row to
 report, never as an open.
@@ -96,17 +113,88 @@ parked class needs its own marker, never this field.
 |---|---|---|---|
 | **Fleet manager** | every topic manager, and every goal with no topic | a topic manager (on the operator's initiative), a **worker** directly when no lower-tier manager owns it — the round opens no goal or topic | the fleet has no unmanaged subject and no gate it owns is outstanding |
 | **Topic manager** | ONE topic's declared goal set and the workers it opens | a **worker** | every goal in its declared set is terminal, or its workers are all driven |
+| **Goal manager** | the workers of ONE goal | **nothing** — a goal manager owns its goal's rows and never opens a worker for them; new work on the goal is reported WAITING | every task of its goal is terminal, or its workers are all driven |
 | **Worker** | ONE anchored task | nothing — a worker never opens a session | its anchored task is terminal, or it reports the gate that stops it |
+
+### Manager session names carry their tier
+
+A manager's session name is `<Subject> Goal Manager` for a goal and `<Subject> Topic Manager`
+for a topic, minted by the wrapper's open endpoint (`ManagerName` in `bborbe/claude-wrapper`
+`pkg/manager_name.go`), so the tier is readable from the tab bar, the session registry, a fleet
+table and a gate card without opening the page. `Fleet Manager` is the one fixed name.
+
+**Transition rule — a live manager keeps its name.** Every lookup accepts the legacy bare
+`<Subject> Manager` as well as both tier-qualified forms, so a manager opened before the rename
+is still found, resumed and jumped to rather than duplicated. A resumed or restarted manager is
+re-minted under the new name; nothing is renamed in place while running. The consumers that
+strip the suffix (`fleet-board.py`'s `manager_name_candidates`, `park-nudge.py`) try all three
+forms.
+
+### Capability matrix
+
+**Who manages whom, as one table.** The operator sits above every row (see the paragraph
+below the chain).
+
+| Tier | Can manage |
+|---|---|
+| Fleet manager | topics, goals, tasks |
+| Topic manager | goals, tasks |
+| Goal manager | tasks |
+| Worker (task) | nothing |
+
+### The nearest-live-manager chain
+
+**Every row is managed by its nearest live manager above it**, and a tier that is missing is
+skipped — the chain is walked, not assumed:
+
+- a **task with a goal** → the goal's manager; else the goal's declaring topic manager; else
+  the fleet manager;
+- a **task with no goal, listed under a topic** → that topic's manager; else the fleet manager;
+- a **goal** → its topic's manager; else the fleet manager;
+- a **topic** → the fleet manager.
+
+"Live" is `scripts/owner.py`'s verdict, never a page's `claude_session_id` alone: **live** means
+`owner` (§ Owner below), **gone** means `not-owner`, and **`cannot-tell` hands nothing over** —
+the walk stops at that rung. `scripts/owner.py`'s `keeper_for()` is the one implementation; a
+keeper, a filter and a round ask it rather than re-deriving the chain.
+
+**Takeover is open workers only.** When a manager goes `not-owner` the next live tier keeps its
+still-open rows alive, nudges them, answers their gates and reaps the finished ones — and opens
+**no new worker** for that subject. New work on a goal whose manager is gone is reported
+`WAITING`; only a goal manager opens its goal's workers. When the lower manager reads `owner`
+again the rows go back to it, and a tier never acts on a row whose nearest lower manager reads
+`owner`, so no row is driven twice.
+
+**A crashed manager is restarted; a deliberately closed one is not.** A loop reading `STOPPED`
+(`manager-liveness.py --stop` wrote `<slug>.stopped`) is a decision: the tier above takes over
+its open workers and never resumes it. An `ABSENT` session is restarted, as it always was.
+
+⚠️ **The operator is above the fleet manager.** The chain does not stop at the fleet: the
+operator is its top, and **the attention board is the operator's inbox**. A question goes first
+to the nearest live manager, who answers it when policy allows; only operator-only decisions
+(approvals, irreversible or production-touching actions, scope calls) become cards. The session
+that needs the operator posts its own card directly to the board and tells its manager it is
+waiting — no hop-by-hop relay, and no manager posts on another session's behalf.
 
 ⚠️ **The tree starts at whatever level exists.** Not every piece of work needs a goal or a
 topic: a worker whose task has no goal is managed by the nearest existing ancestor — its
 topic's manager if the task sits directly under a topic, otherwise the fleet manager. A goal
-with no topic is managed by the fleet manager. `docs/fleet-surface.md` § Which manager owns a
-subject is the canonical statement of that fallback.
+with no topic is managed by its own manager when one is live, and by the fleet manager when
+none is. `docs/fleet-surface.md` § Which manager owns a subject is the canonical statement of
+that fallback.
 
-⚠️ **A worker whose task declares a goal is parented to that goal's declaring topic manager.** With no goal-manager tier, the topic manager that declares the goal is its only manager, so the worker parents to it; a goal in no topic falls to the fleet manager (the root) as a holding row. A goal-less task listed directly under a topic parents to that topic, and a task whose `managed_by` names a topic parents there too.
+⚠️ **A worker whose task declares a goal is parented to that goal's manager first.** A live
+goal manager owns the worker; when it is `not-owner` the declaring topic manager takes over
+(§ The nearest-live-manager chain), and only a goal with no live manager and no live declaring
+topic reaches the fleet manager. A goal-less task listed directly under a topic parents to that
+topic, and a task whose `managed_by` names a topic parents there too.
 
-⚠️ **`topic-*` commands hold no `spawn_agent` tool.** With the goal-manager tier removed, the topic manager drives each declared goal's rows itself and starts only **workers**, through `/supervisor:open --task`, whose resume and spawn branches already carry the hold check, the liveness guard and the spawn-recipe rules. Handing the topic tier its own spawn tool would create a second, unaudited route to a session — the exact failure `commands/open.md` § Step 2C exists to prevent.
+⚠️ **`topic-*` commands hold no `spawn_agent` tool.** The topic manager drives each declared
+goal's rows through the goal-drive act leg and starts only **workers**, through
+`/supervisor:open --task`, whose resume and spawn branches already carry the hold check, the
+liveness guard and the spawn-recipe rules. Handing the topic tier its own spawn tool would
+create a second, unaudited route to a session — the exact failure `commands/open.md` § Step 2C
+exists to prevent.
 
 ## Keep-alive
 
@@ -129,8 +217,8 @@ subject — two sessions on one subject are a double writer.
 |---|---|---|---|---|
 | **Fleet manager** | the operator | **the operator** | `scripts/fleet-keepalive.py` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
 | **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | `scripts/topic-keepalive.py --branch topic`, for every topic page `scripts/topic-candidates.py` selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
-| **Goal** | its declaring topic's manager | its **declaring topic manager's round**; otherwise the **wrapper's flagged tick**, when the goal is operator-flagged and eligible | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper | the goal tier is merged into the topic tier (2026-11-24), so a goal page's `claude_session_id` is a manager the flagged tick opens, never a goal round; an agent-set flag opens nothing (`scripts/flag_provenance.py`) |
-| **Worker** — task with a goal | its declaring topic's manager, or the fleet manager when the goal has no topic | its **declaring topic manager's round**; otherwise the **fleet round** | `agents/goal-drive.md` auto-resume gate, run inside the topic round; the fallback is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the topic tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row the topic tier owns, so the two never resume one row |
+| **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) and, for a goal no topic declares, `scripts/topicless-goal-keepalive.py` | `scripts/topicless-goal-keepalive.py` answers `jump` / `resume` / `leave` / `absent` for a topicless goal, and refuses a goal a topic declares with `not-topicless`; `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
+| **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `scripts/worker-keepalive.py` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
 | **Background sub-agent** | its worker | **no keeper, by decision 2026-11-08** | — | it dies with its parent session, so a worker never parks a wait on one |
 
@@ -177,6 +265,17 @@ never a second ownership verdict from the raw facts:
   that cannot be read). Never read as `not-owner`: handing a subject on during a failed read is
   how a second writer lands on a live one.
 
+**A `cannot-tell` hands nothing over on a failed read — but two of its causes prove no keeper is
+running, and those continue the walk.** The keeper chain (goal manager → declaring topic →
+fleet) stops at a `cannot-tell` rung for every failed read and for `SLEEPING`. It continues for
+`UNARMED` (nothing has ever armed it) and `WRONG-BRANCH` (the record lives on another tier):
+both are definite facts, not failed probes, so handing the row up cannot land a second writer on
+a live manager. `SLEEPING` is deliberately not running and re-arms at its instant, so its
+workers are **reported as deliberately not running and are not handed up** — a row waiting on
+its own clock is not an orphan, and handing it up would risk a second writer when the goal
+wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
+`goal-rung-cannot` count is the number of `in_progress` goal pages this affects.
+
 ### Adopt or close
 
 **A session no tier keeps is adopted or closed.** The tier above takes it on as a keeper, or
@@ -221,7 +320,7 @@ manager, so a live topic that merely stopped its round is not a resumer.
   and is the operator's act. The rulings are § The three tiers, rules 1 and 4.
 - **The flag gates an open, never a restart.** An unflagged goal whose manager died is still
   resumed (rule 2).
-- **The per-topic N start cap is retired with the goal tier.** There is no goal-manager session to start, so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies; the topic manager drives each declared goal directly, and no keep-alive verdict reads N.
+- **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
 
 ## Command → tier
 
@@ -323,8 +422,9 @@ output — the fleet table.
 ## The manager boundary
 
 - **A manager is never started in a worker session.** ⚠️ **Starting a *topic* manager is the
-  operator's decision — the fleet manager performs the open. There is no goal-manager session
-  to start: the tier is merged into the topic tier (2026-11-24)** —
+  operator's decision — the fleet manager performs the open. A goal manager is opened by the
+  wrapper's flagged tick, on an operator flag, and by nothing else (2026-11-28: the goal tier
+  is an ownership source again, but nothing in this tree opens one)** —
   `docs/fleet-surface.md` § Session roles is the canonical statement.
 - **A manager does not execute a worker's task.** It spawns, drives, answers and reaps
   workers; the task's work happens in the worker's own session.
@@ -348,4 +448,4 @@ output — the fleet table.
   waits on the round's approve card; a wide-reach row gets a `### Decision:` block and a
   talk-through. Every other `phase: todo` row stays the operator's —
   `docs/fleet-surface.md` § Approval provenance owns the boundary.
-- **The topic manager drives each declared goal directly — there is no goal-manager session to start.** A goal declared by a topic is driven by that topic manager; a goal in no topic falls to the fleet manager. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) is retired with the goal tier, as is the flag-gates-the-open rule it enforced — there is no open to gate.
+- **No tier starts a goal manager.** It is opened by the wrapper's flagged tick, on an operator flag. The topic manager drives each declared goal's rows through the goal-drive act leg — skipping any goal whose manager reads `owner` (§ The nearest-live-manager chain), and taking over only the OPEN workers of a goal whose manager is gone. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) is retired, as is the flag-gates-the-open rule it enforced — there is no open to gate.

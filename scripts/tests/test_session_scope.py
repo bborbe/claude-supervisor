@@ -11,6 +11,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 """
 
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -503,6 +504,261 @@ class VaultDirs(unittest.TestCase):
         self.assertEqual(reason, "")
         self.assertEqual(len(dirs), 1)
         self.assertTrue(dirs[0][0][0].endswith("25 Tasks"), dirs[0][0])
+
+
+_OWNER_SCRIPT = os.path.join(os.path.dirname(_HERE), "owner.py")
+
+GOAL_MANAGER = "a1a1a1a1-1111-4111-8111-111111111111"
+OTHER_GOAL_MANAGER = "a2a2a2a2-1111-4111-8111-111111111111"
+TOPIC_MANAGER = "b2b2b2b2-2222-4222-8222-222222222222"
+GOAL_WORKER = "d4d4d4d4-4444-4444-8444-444444444444"
+
+
+class KeeperOf(unittest.TestCase):
+    """`Scope.keeper_of` — the gate filter's question to the ONE keeper resolver.
+
+    Driven through the real `owner.py` over real pages; only its two process probes
+    (`session_verdict`, `loop_state`) are replaced, because they read this machine. What is
+    pinned here is everything this module adds on the way to the resolver: WHICH goals it
+    hands over, WHICH vault it asks and under which folder name, and HOW LONG it believes
+    the answer. A wrong choice in any of the three is silent — the row reads `not-owner` and
+    slides to the fleet, or stays with a manager that is gone.
+    """
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("owner_for_keeper_of", _OWNER_SCRIPT)
+        self.owner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.owner)
+        self.live = {GOAL_MANAGER, OTHER_GOAL_MANAGER, TOPIC_MANAGER}
+        self.undecidable = set()
+        self.sessions_probed, self.vaults_probed = [], []
+
+        def session_verdict(sid):
+            self.sessions_probed.append(sid)
+            if sid in self.undecidable:
+                return "UNKNOWN"
+            return "LIVE" if sid in self.live else "ABSENT"
+
+        def loop_state(subject, branch="goal", vault=""):
+            self.vaults_probed.append(vault)
+            return "OK", ""
+
+        self.owner.session_verdict = session_verdict
+        self.owner.loop_state = loop_state
+        self.addCleanup(setattr, ss, "_OWNER", ss._OWNER)
+        ss._OWNER = self.owner
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def root(self, name):
+        return os.path.join(self._tmp.name, name)
+
+    def page(self, vault, folder, name, front, body=""):
+        os.makedirs(os.path.join(self.root(vault), folder), exist_ok=True)
+        with open(os.path.join(self.root(vault), folder, name + ".md"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("---\n" + front + "---\n" + body)
+
+    def task(self, vault, goals, folder="25 Tasks", name="A Worker Task",
+             session=GOAL_WORKER):
+        declared = "".join(f"    - '[[{goal}]]'\n" for goal in goals)
+        self.page(vault, folder, name,
+                  f"claude_session_id: {session}\n" + ("goals:\n" + declared if goals else ""))
+
+    def goal(self, vault, name, manager, folder="24 Goals"):
+        self.page(vault, folder, name, f"claude_session_id: {manager}\n")
+
+    def topic(self, vault, name, manager, goals):
+        self.page(vault, "23 Topics", name, f"claude_session_id: {manager}\n",
+                  "## Goals\n\n" + "".join(f"- [[{goal}]]\n" for goal in goals))
+
+    def scope(self, *vaults):
+        """A scope for a reader with no page of its own — a topic or fleet manager's."""
+        return ss.load(ME, [self.root(vault) for vault in vaults])
+
+    def keeper(self, scope, session=GOAL_WORKER, **kwargs):
+        tier, own = scope.keeper_of(session, **kwargs)
+        return tier, (own.session_id if own is not None else None)
+
+    def test_load_records_where_each_page_lives(self):
+        self.task("vault", ["A Goal"])
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        scope = self.scope("vault")
+        self.assertEqual(scope.sessions[GOAL_WORKER][0].root, self.root("vault"))
+        self.assertEqual(scope.goal_homes, {"a goal": [self.root("vault")]})
+        self.assertEqual(scope.goal_folders, {self.root("vault"): ["24 Goals"]})
+
+    def test_an_unresolved_scope_still_answers(self):
+        """The two tiers above a goal manager never resolve a scope, and they are the ones
+        that must ask — so the lookup must not depend on `resolved`."""
+        self.task("vault", ["A Goal"])
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        scope = self.scope("vault")
+        self.assertFalse(scope.resolved)
+        self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))
+
+    def test_the_declaring_topic_keeps_a_goal_whose_manager_is_gone(self):
+        self.live.discard(GOAL_MANAGER)
+        self.task("vault", ["A Goal"])
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["A Goal"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("topic", TOPIC_MANAGER))
+
+    def test_every_declared_goal_is_handed_over_in_order(self):
+        """A task's SECOND goal has the live manager, and that manager keeps the row.
+
+        A topic manager that declares the FIRST goal is live too, so the two readings differ:
+        the whole list answers `goal`, and `goals[0]` alone would walk up to the topic. The
+        answer is also compared with the call `worker-keepalive.py` makes for the same task
+        — the keep-alive and the gate route must not disagree about one row.
+        """
+        self.live.discard(GOAL_MANAGER)
+        self.task("vault", ["First Goal", "Second Goal"])
+        self.goal("vault", "First Goal", GOAL_MANAGER)
+        self.goal("vault", "Second Goal", OTHER_GOAL_MANAGER)
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["First Goal"])
+        scope = self.scope("vault")
+        self.assertEqual(self.keeper(scope), ("goal", OTHER_GOAL_MANAGER))
+        tier, own, _ = self.owner.keeper_detail(
+            self.root("vault"), goals=["First Goal", "Second Goal"], directory="24 Goals")
+        self.assertEqual(self.keeper(scope), (tier, own.session_id))
+
+    def test_a_vault_on_the_older_folder_names_resolves(self):
+        """`24 Tasks` / `23 Goals` — the pre-2026-09-13 layout several vaults still carry."""
+        self.task("vault", ["A Goal"], folder="24 Tasks")
+        self.goal("vault", "A Goal", GOAL_MANAGER, folder="23 Goals")
+        scope = self.scope("vault")
+        self.assertEqual(scope.goal_folders, {self.root("vault"): ["23 Goals"]})
+        self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))
+
+    def test_a_configured_goals_folder_outside_the_probe_names_is_still_read(self):
+        """`vault-cli` may name the folder anything; the resolver's own list has three names.
+
+        Without the folder handed over, `owner.locate()` misses the page, the goal reads
+        `not-owner`, and a row with a live goal manager slides silently to the fleet.
+        """
+        self.task("vault", ["A Goal"], folder="Aufgaben")
+        self.goal("vault", "A Goal", GOAL_MANAGER, folder="Ziele")
+        config = [{"path": self.root("vault"), "tasks_dir": "Aufgaben", "goals_dir": "Ziele"}]
+        with mock.patch.object(ss.subprocess, "run", return_value=mock.Mock(
+                returncode=0, stdout=json.dumps(config))):
+            scope = ss.load(ME)
+        self.assertEqual(scope.goal_folders, {self.root("vault"): ["Ziele"]})
+        self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))
+        # The control: the same vault through the resolver's own probe list finds no page.
+        self.assertEqual(self.owner.keeper_for(self.root("vault"), goals=["A Goal"]), "fleet")
+
+    def test_a_same_named_goal_in_another_vault_is_not_this_rows_keeper(self):
+        """Goal names repeat across vaults; the row belongs to the manager in ITS vault.
+
+        `a-vault` sorts first and its same-named goal has a live manager, so a lookup that
+        asked every vault in order would hand this row to a manager of another vault's goal.
+        """
+        self.goal("a-vault", "A Goal", OTHER_GOAL_MANAGER)
+        self.live.discard(GOAL_MANAGER)
+        self.task("b-vault", ["A Goal"])
+        self.goal("b-vault", "A Goal", GOAL_MANAGER)
+        self.topic("b-vault", "A Topic", TOPIC_MANAGER, ["A Goal"])
+        self.assertEqual(self.keeper(self.scope("a-vault", "b-vault")),
+                         ("topic", TOPIC_MANAGER))
+
+    def test_a_goal_page_kept_in_another_vault_is_still_found(self):
+        """The task's own vault has no page for the goal, so the vault that does is asked."""
+        self.goal("a-vault", "A Goal", GOAL_MANAGER)
+        self.task("b-vault", ["A Goal"])
+        self.assertEqual(self.keeper(self.scope("a-vault", "b-vault")),
+                         ("goal", GOAL_MANAGER))
+
+    def test_only_a_vault_that_can_answer_is_asked(self):
+        """Three vaults walked, one holds the goal: one vault's worth of probes, not three."""
+        self.task("b-vault", ["A Goal"])
+        self.goal("b-vault", "A Goal", GOAL_MANAGER)
+        self.task("a-vault", [], name="Unrelated", session=OTHER_GOAL_MANAGER)
+        self.task("c-vault", [], name="Unrelated Too", session=TOPIC_MANAGER)
+        scope = self.scope("a-vault", "b-vault", "c-vault")
+        self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))
+        self.assertEqual(set(self.vaults_probed), {self.root("b-vault")})
+
+    def test_an_answer_is_believed_for_the_bound_and_no_longer(self):
+        """The goal manager dies mid-arm: cached until the bound, re-read at it.
+
+        The middle read is the residual this cache leaves — a drop to a manager that is
+        already gone — and the last one is what bounds it. An answer kept for the life of
+        the scope would never reach the third state at all.
+        """
+        self.task("vault", ["A Goal"])
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["A Goal"])
+        scope = self.scope("vault")
+        self.assertEqual(self.keeper(scope, now=1000.0), ("goal", GOAL_MANAGER))
+
+        self.live.discard(GOAL_MANAGER)
+        self.sessions_probed.clear()
+        inside = 1000.0 + ss.KEEPER_TTL_SECONDS - 0.5
+        self.assertEqual(self.keeper(scope, now=inside), ("goal", GOAL_MANAGER))
+        self.assertEqual(self.sessions_probed, [], "a cached answer must not re-probe")
+
+        self.assertEqual(self.keeper(scope, now=1000.0 + ss.KEEPER_TTL_SECONDS),
+                         ("topic", TOPIC_MANAGER))
+        # And back: the returning goal manager takes the row at the next expiry.
+        self.live.add(GOAL_MANAGER)
+        self.assertEqual(self.keeper(scope, now=1000.0 + 2 * ss.KEEPER_TTL_SECONDS),
+                         ("goal", GOAL_MANAGER))
+
+    def test_an_undecidable_goal_manager_is_returned_as_its_rung_not_as_a_keeper(self):
+        """`cannot-tell` stops the walk: the live topic above it is never asked."""
+        self.undecidable.add(GOAL_MANAGER)
+        self.task("vault", ["A Goal"])
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["A Goal"])
+        tier, own = self.scope("vault").keeper_of(GOAL_WORKER)
+        self.assertEqual(tier, "goal")
+        self.assertTrue(own.is_cannot_tell)
+        self.assertFalse(own.is_owner)
+        self.assertEqual(self.sessions_probed, [GOAL_MANAGER])
+
+    def test_a_row_that_cannot_be_attributed_asks_nobody(self):
+        """No page, two pages, or a page declaring no goal: `(None, None)`, and no probe."""
+        self.task("vault", [], name="No Goal Task", session=GOAL_WORKER)
+        self.task("vault", ["A Goal"], name="First Page", session=OTHER_GOAL_MANAGER)
+        self.task("vault", ["A Goal"], name="Second Page", session=OTHER_GOAL_MANAGER)
+        self.goal("vault", "A Goal", GOAL_MANAGER)
+        scope = self.scope("vault")
+        for session in (GOAL_WORKER, OTHER_GOAL_MANAGER, FOREIGN_SESSION):
+            self.assertEqual(scope.keeper_of(session), (None, None), session)
+        self.assertEqual(self.sessions_probed, [])
+        self.assertEqual(self.vaults_probed, [])
+
+    def test_a_goal_less_task_under_a_live_topic_keeps_that_topic(self):
+        """The task's own topic is the rung between its goals and the fleet.
+
+        A task carrying no `goals:` but listed in a topic page's `## Goals` belongs to that
+        topic's manager — the nearest-ancestor case `docs/session-tiers.md` states. Before
+        this rung the row fell to the fleet manager while the topic manager that declares it
+        sat one level up.
+        """
+        self.task("vault", [], name="Goal-less Task")
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("topic", TOPIC_MANAGER))
+
+    def test_a_goal_less_task_under_a_dead_topic_falls_to_the_fleet(self):
+        """The topic is attributed but unkept: the row reaches the fleet, never a guess."""
+        self.live.discard(TOPIC_MANAGER)
+        self.task("vault", [], name="Goal-less Task")
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("fleet", None))
+
+    def test_the_topic_comes_from_the_topic_page_not_the_task(self):
+        """Only the topic page's `## Goals` supplies the rung — the task names no topic.
+
+        A fixture that stubbed the topic onto the task would pass while the real page read
+        stayed broken, so the same task is resolved twice: unattributed before the topic page
+        exists, and kept by the topic after it is written.
+        """
+        self.task("vault", [], name="Goal-less Task")
+        self.assertEqual(self.keeper(self.scope("vault")), (None, None))
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("topic", TOPIC_MANAGER))
 
 
 class Cli(unittest.TestCase):

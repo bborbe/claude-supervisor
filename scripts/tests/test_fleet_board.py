@@ -500,6 +500,40 @@ class TestGroupingRules(unittest.TestCase):
             self.assertEqual(g.role_of(sid), "manager", sid)
 
 
+class TestManagerNameCandidates(unittest.TestCase):
+    """A manager's name may carry its tier; the subject must still be recoverable.
+
+    The legacy bare form is kept because a manager opened before the rename is
+    still live under it — a resolver that knew only the new form would report the
+    row unowned and open a duplicate.
+    """
+
+    def test_legacy_bare_form(self):
+        # `Some Goal Manager` is ambiguous by construction: the legacy reading is
+        # subject `Some Goal`, the tier reading is subject `Some`. Both are tried.
+        self.assertEqual(
+            fb.manager_name_candidates("Some Goal Manager"),
+            ["Some Goal Manager", "Some Goal", "Some"],
+        )
+
+    def test_goal_form(self):
+        self.assertEqual(
+            fb.manager_name_candidates("Some Goal Goal Manager"),
+            ["Some Goal Goal Manager", "Some Goal Goal", "Some Goal"],
+        )
+
+    def test_topic_form_keeps_the_intermediate_title(self):
+        # A subject whose own title ends in `Topic` must resolve through the
+        # intermediate form: the tier rule alone reads `Some Topic Manager` as
+        # `Some`, which matches no page.
+        candidates = fb.manager_name_candidates("Some Topic Manager")
+        self.assertIn("Some Topic", candidates)
+        self.assertIn("Some", candidates)
+
+    def test_plain_name_is_unchanged(self):
+        self.assertEqual(fb.manager_name_candidates("Some Subject"), ["Some Subject"])
+
+
 class TestManagerSubject(unittest.TestCase):
     """The two sources, in order — and the one signal that is banned."""
 

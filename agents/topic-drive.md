@@ -1,6 +1,6 @@
 ---
 name: topic-drive
-description: Perform the TOPIC sweep's act leg for ONE topic — drive each declared goal's rows directly (the goal-drive act leg the goal round ran), now that the goal-manager tier is merged into the topic tier. Dispatched by /supervisor:topic-drive (operator, by hand) and by /supervisor:topic-loop (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
+description: Perform the TOPIC sweep's act leg for ONE topic — drive each declared goal's rows directly (the goal-drive act leg the goal round ran), skipping any goal whose own manager reads `owner` (a goal manager owns its goal's workers; the topic tier takes over only its open workers when that manager is gone). Dispatched by /supervisor:topic-drive (operator, by hand) and by /supervisor:topic-loop (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
 model: sonnet
 tools: Read, Bash, Task
 allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(date:*), Bash(wezterm cli list:*)
@@ -13,12 +13,30 @@ it holds the declared goal set, each goal's status/phase/SC tally, and each goal
 You take that and you **drive** — for each declared goal, run the goal-drive act leg over that
 goal's task rows.
 
-⚠️ **The goal-manager tier is merged into the topic tier (2026-11-24).** There is no
-goal-manager session to keep alive or to start. The topic manager drives each declared goal's
-rows **directly**, by dispatching `agents/goal-drive.md` — the same act leg the goal round ran
-(reap, nudge, resume a goal's workers under its own rules). `topic-keepalive.py --branch goal`
-is **retired** (it answers `goal-branch-retired`); `topic-spawn.py` no longer starts a goal
-manager.
+⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before acting on any row of a
+declared goal, ask the takeover gate — it composes `owner.py`'s `keeper_detail()` and is the
+single home of the takeover rule. Never call the resolver directly:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+  --vault "<vault-root>" --tier topic --action <nudge|reap|open> --goal "<goal>"
+```
+
+Line 1 is `act`, `hold`, `waiting` or `report`; `scripts/takeover-leg.py`'s docstring is the
+rule, so read it there rather than re-deriving it here. Act on line 1, never on a page's
+`claude_session_id` alone:
+
+- **`act`** — this tier is the keeper. Perform the action: keep the row alive, nudge it, answer
+  its gate, reap the finished ones.
+- **`hold`** — **Do not drive it.** Field 3 names the cause: a live lower manager
+  (`owned by the goal manager`) → report `Kept by goal manager`; an unresolved read
+  (`cannot-tell (…)`) → report `Unverified: <field 3>`. **Never render an unresolved read as a
+  live owner.**
+- **`waiting`** — an `open`; this gate never authorises one. Report `WAITING`.
+  **Open no new worker** for that goal here; leave opening to `/supervisor:open`.
+- **`report`** — a higher tier owns the row. Report the goal and leave its rows to that tier.
+
+⚠️ **If the script is absent or errors, `hold`** — an unresolved owner is never permission to act.
 
 ⚠️ **You decide; the caller acts.** You hold no spawn tool and no `SendMessage`. Every resume
 or start you need is a line you return for the caller to execute through `/supervisor:open`. A
@@ -29,8 +47,11 @@ spawn-recipe rules — the exact failure this split exists to stop.
 <constraints>
 - ALWAYS take the rows from **this tick's** classification. A recalled row is
   indistinguishable from a computed one at the point of use.
-- ALWAYS drive a goal through `agents/goal-drive.md` — never by calling a goal-manager keeper
-  (`topic-keepalive.py --branch goal` is retired) and never by acting on a worker yourself.
+- ALWAYS ask the takeover gate (`takeover-leg.py`) before driving a declared goal, and act on
+  its answer.
+  The goal manager is the first answerer while it reads `owner`; this tier is the second.
+- ALWAYS drive a goal through `agents/goal-drive.md` — never by acting on a worker yourself.
+- NEVER open a worker for a goal whose manager is gone — a takeover is open workers only.
 - NEVER act on a goal the caller did not declare. Membership is declared, not widened.
 - NEVER decide an operator gate. A blocked goal is surfaced by the caller.
 </constraints>
@@ -43,8 +64,11 @@ a sub-agent. A topic manager that takes that work into its own session stops swe
 goals, and the same starvation that stalled the fleet round for 2h30m on 2026-10-30 applies one
 tier down. The sweep is the product; everything else is delegated.
 
-1. **Run the goal round's sweep → drive for each declared goal.** There is no goal-manager
-   session, so this agent runs the goal round's legs per goal:
+1. **Run the goal round's sweep → drive for each declared goal — for the goals this tier keeps.**
+   For each declared goal, resolve the keeper first (the takeover gate, above). A
+   goal whose keeper is `goal` is **not driven here**; a goal whose keeper is `fleet` or whose
+   read is `cannot-tell` is reported, not driven. For a goal whose keeper is `topic` — this
+   tier — run the goal round's legs:
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
      and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
@@ -70,8 +94,12 @@ tier down. The sweep is the product; everything else is delegated.
    and classification has no population and drives nothing (the round-6 finding).
 
    ⚠️ **`topic-keepalive.py --branch goal` is retired.** It answers `goal-branch-retired`; do
-   not call it, and do not keep a goal manager alive — there is none. The goal's rows are
-   driven by `agents/goal-drive.md`, not by a goal-manager keeper.
+   not call it. A goal manager is kept alive by its OWN round while it reads `owner`, and by
+   `scripts/topicless-goal-keepalive.py` when no topic declares it — never by this tier.
+
+   ⚠️ **A takeover is open workers only.** The goal-drive leg reaps a finished worker, nudges a
+   stuck one, answers a gate and resumes a dead one — it opens nothing. When the goal's manager
+   is gone, new work on that goal is a `WAITING` row for the caller to report, never an `open`.
 
    ⚠️ **You never touch a worker yourself** — `agents/goal-drive.md` does, under its own rules.
    You dispatch it; you do not reap, nudge, message or resume a worker row in this session.
@@ -115,6 +143,12 @@ To open
 Not resumed
   <goal> — <worker> — <why>
   none
+Kept by goal manager
+  <goal> — live goal manager owns it; this tier did not act
+  none
+Waiting
+  <goal> — new work waits for a goal manager; no worker was opened
+  none
 Escalated
   <goal> — <why>
   none
@@ -128,10 +162,13 @@ Unverified
 </output_format>
 
 <success_criteria>
-- Every declared goal was driven through `agents/goal-drive.md`.
+- The keeper was resolved for every declared goal (the takeover gate), and only a
+  goal reading `topic` was driven here.
+- Every goal this tier keeps was driven through `agents/goal-drive.md`.
 - No goal-manager keeper was called (`topic-keepalive.py --branch goal` is retired), and no goal
   manager was started.
 - No worker was reaped, nudged, messaged or resumed by THIS agent — that is goal-drive.md's act.
+- No worker was opened for a goal whose manager is gone; new work is reported `WAITING`.
 - Every unverified row is reported as unverified, never as dead.
 - Nothing was spawned or resumed by this agent.
 </success_criteria>

@@ -57,5 +57,47 @@ class TopicRoundDispatchesItsActLeg(unittest.TestCase):
                          "the router still invokes the retired per-goal keeper")
 
 
+class TheActLegAsksTheChain(unittest.TestCase):
+    """SC5/SC6 — the act leg asks ONE resolver, and a takeover is open workers only.
+
+    The leg is prose an agent executes, so its rules are pinned the same way the dispatch rows
+    are: a rule that is not in the file is not a rule the leg can follow.
+    """
+
+    def test_the_leg_asks_the_takeover_gate(self):
+        """The keeper decision has one executable home; the doc never calls the resolver itself.
+
+        The 2026-11-29 review found three competing `scripts/owner.py --keeper` instructions
+        that bypassed the gate's cannot-tell guard. The gate is the single source now, and
+        `test_takeover_leg.py::TheDocsInvocationRuns` runs the block rather than grepping it.
+        """
+        text = read(_AGENT)
+        self.assertIn("takeover-leg.py", text, "the leg never asks the gate")
+        self.assertNotIn("`scripts/owner.py --keeper`", text,
+                         "the leg still instructs a direct resolver call")
+        self.assertIn("keeper_detail", text, "the gate's resolver is not named")
+        for answer in ("`act`", "`hold`", "`waiting`", "`report`"):
+            self.assertIn(answer, text, "the leg does not carry the %s answer" % answer)
+
+    def test_a_live_goal_manager_is_never_driven_here(self):
+        """Goal-manager-first: the topic tier does not act on a goal its goal manager owns."""
+        text = read(_AGENT)
+        self.assertIn("Do not drive it", text)
+        self.assertIn("Kept by goal manager", text)
+
+    def test_a_takeover_opens_no_new_worker(self):
+        text = read(_AGENT)
+        self.assertIn("Open no new worker", text)
+        self.assertIn("WAITING", text)
+        # The takeover still acts on what is already open — reap, nudge, answer, resume.
+        self.assertIn("reap the finished ones", text)
+
+    def test_the_report_carries_the_takeover_rows(self):
+        """A takeover row and a waiting row must be renderable, not merely described."""
+        text = read(_AGENT)
+        self.assertIn("Waiting\n", text)
+        self.assertIn("Kept by goal manager\n", text)
+
+
 if __name__ == "__main__":
     unittest.main()

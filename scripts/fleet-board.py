@@ -135,6 +135,31 @@ TASK_TITLE_NO_BINDING = "worker — bound by neither a stamped title nor a task 
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)")
 _LIST_ITEM = re.compile(r"^\s*-\s")
 _MANAGER_SUFFIX = re.compile(r"\s+manager$", re.IGNORECASE)
+# A manager's name carries its tier before ` Manager` (`<Title> Goal Manager`,
+# `<Title> Topic Manager`). Stripping only ` Manager` would leave `<Title> Goal`,
+# which matches no page.
+_TIER_MANAGER_SUFFIX = re.compile(r"\s+(goal|topic)\s+manager$", re.IGNORECASE)
+
+
+def manager_name_candidates(name):
+    """Every subject title a manager session name may reduce to.
+
+    `X Goal Manager` and `X Topic Manager` reduce to `X`, and the legacy
+    `X Manager` reduces to `X` too — a manager opened before the rename is
+    still live under the bare form. BOTH the bare and the tier-stripped form
+    are returned, because a subject's own title may end in `Goal` or `Topic`
+    and the tier rule then reads it lossily (`Some Topic Manager` reduces to
+    both `Some Topic` and `Some`).
+    """
+    name = name or ""
+    out = [name]
+    bare = _MANAGER_SUFFIX.sub("", name)
+    if bare != name and bare not in out:
+        out.append(bare)
+    tier = _TIER_MANAGER_SUFFIX.sub("", name)
+    if tier != name and tier not in out:
+        out.append(tier)
+    return out
 
 
 def slug(text):
@@ -554,7 +579,7 @@ def manager_subject(name, index, slugs):
             for title in table:
                 if subject_slug(title, branch) in slugs and slug(title) == slug(name):
                     return index.subject(title)
-    for candidate in (name, _MANAGER_SUFFIX.sub("", name or "")):
+    for candidate in manager_name_candidates(name):
         found = index.subject(candidate)
         if found:
             return found
@@ -566,7 +591,7 @@ def manager_subject(name, index, slugs):
     # tier's N-slot count read zero and the round would start a second manager.
     # ⚠️ Exactly ONE hit across BOTH tables, so an ambiguous prefix stays `None`
     # rather than becoming a confident guess.
-    keys = {_norm_session_name(name), _norm_session_name(_MANAGER_SUFFIX.sub("", name or ""))}
+    keys = {_norm_session_name(c) for c in manager_name_candidates(name)}
     hits = []
     for kind, table in (("goal", index.goals), ("topic", index.topics)):
         normalized = {_norm_session_name(title): title for title in table.values()}
@@ -1035,12 +1060,12 @@ def manager_on_chain(goal_titles, index, roles, subjects, managed_by=None, task_
     or unresolvable value is not an error; it falls through to `goals:`.
 
     A worker is parented to a manager whose subject IS one of its declared
-    subjects (`managed_by`, then each goal), and — since the goal tier merged
-    into the topic tier (2026-11-24) — to the **declaring topic manager** of a
-    goal the task declares. With no goal-manager tier, the topic manager that
-    declares the goal is its only manager, so the worker parents to it; a goal in
-    no topic, or a task that declares no goal, still falls to the task's own topic
-    or the root (the fleet manager) as a holding row.
+    subjects (`managed_by`, then each goal), then — since 2026-11-28, when the
+    goal page's own session is an ownership source again — to the goal's
+    **declaring topic manager**, then to the task's own topic. A goal in no topic
+    resolves no declaring-topic rung, so the walk falls through to the task's own
+    topic; with no match on any rung the function returns `None` (the caller
+    decides what an unmanaged row is; this function never invents a fleet parent).
 
     ⚠️ **The goal chain is not the whole order — the task's OWN topic is the last
     rung.** The design says a task with no goal is managed by the nearest existing
@@ -1055,9 +1080,9 @@ def manager_on_chain(goal_titles, index, roles, subjects, managed_by=None, task_
                 continue
             if found[1].lower() == subject.lower():
                 return sid
-    # The goal's DECLARING TOPIC is a rung now the goal tier is gone (2026-11-24): the
-    # topic manager that declares the goal is its only manager, so a worker whose task
-    # declares the goal parents to it rather than falling to the root.
+    # The goal's DECLARING TOPIC is a rung (the goal's own manager is tried above by
+    # subject; when it is gone the topic that declares the goal takes its open workers),
+    # so a worker whose task declares the goal parents to it before the task's own topic.
     for goal in goal_titles:
         for subject in index.topics_of(goal):
             for sid, found in subjects.items():

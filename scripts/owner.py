@@ -80,11 +80,17 @@ its own `--self` and never per poll — a caller on a hot path must cache, not r
 
     owner.py --session <id> [--subject <name> --branch goal|topic|fleet|task]
     owner.py --subject <name> --branch goal [--vault <path>] [--dir <dir>] [--topics-dir <dir>]
+    owner.py --keeper --vault <path> [--goal <name>]... [--task-topic <name>]...
 
 Prints `<verdict>\\t<reason>\\t<session>\\t<loop>\\t<detail>` and exits 0 for every verdict it
 can answer — the verdict IS the answer, and a non-zero exit would make `not-owner` read as a
 failure to every `if` that wraps it. Exit 2 means the arguments did not resolve to anything
 readable.
+
+`--keeper` prints the tier that keeps the row on line 1 — `goal`, `topic`, `fleet`, or
+`cannot-tell` when the rung that stopped the walk could not be measured — and, for every answer
+but `fleet`, `<rung>\\t<verdict>\\t<reason>\\t<session id>\\t<loop>` on line 2. A caller acts on
+line 1 alone; line 2 is what it reports.
 """
 import argparse
 import json
@@ -583,8 +589,8 @@ def declaring_topic(vault: str, goal: str, topics_dir: str = "") -> str:
 
     ⚠️ **Honours a `topics_dir` override** — the topics folder only. `directory` is the
     SUBJECT's folder (a caller resolving a goal passes the goals folder there), so the two are
-    separate parameters: conflating them made `worker-keepalive.goal_owners` resolve the goal
-    page from the topics folder.
+    separate parameters: conflating them made a keeper resolve the goal page from the topics
+    folder.
 
     ⚠️ **Raises `Unreadable` on an unreadable folder or page**, rather than answering "no topic
     declares it". A fail-open here would make `of_subject` resolve the goal against its own
@@ -613,6 +619,158 @@ def declaring_topic(vault: str, goal: str, topics_dir: str = "") -> str:
     return ""
 
 
+def _goal_fallback(vault: str, goal: str, own: Ownership, topics_dir: str) -> Ownership:
+    """The goal's own answer, or the declaring topic's when the goal has no live manager.
+
+    The walk is goal manager → declaring topic → fleet, and it stops at the first live tier.
+    A goal manager that owns keeps the goal even when no topic manager is running at all —
+    that is the partial tree the operator made first-class (2026-11-28), and it is why the
+    goal page is read before the topic rather than after it.
+
+    ⚠️ **`cannot-tell` falls through only when its cause proves no keeper is running** — see
+    `HANDS_UP`. Every other `cannot-tell` is an unmeasurable or deliberately-not-running
+    manager, and walking up would hand the subject to a second keeper over a manager that may
+    be live, which is the double writer this module exists to withhold.
+    """
+    if own.is_owner:
+        return own
+    if own.is_cannot_tell and own.reason not in HANDS_UP:
+        return own
+    try:
+        topic = declaring_topic(vault, goal, topics_dir)
+    except Unreadable as err:
+        return Ownership(CANNOT_TELL, "topic-unreadable", NONE, own.loop, "", str(err))
+    if topic:
+        return of_subject(vault, topic, "topic", directory=topics_dir)
+    # No topic declares it: the goal page's own `not-owner` stands, and the fleet manager takes
+    # the row as the last live tier above it.
+    return own
+
+
+KEEPER_GOAL = "goal"
+KEEPER_TOPIC = "topic"
+KEEPER_FLEET = "fleet"
+
+#: `cannot-tell` reasons whose CAUSE proves no keeper is running, so the walk may continue to
+#: the next rung instead of stopping. `loop-unarmed` — nothing has ever armed the loop — and
+#: `loop-wrong-branch` — the record lives on another tier — are both definite facts, not failed
+#: reads, so handing up cannot land a second writer on a live manager. (Operator ruling
+#: 2026-11-29: an unarmed goal manager is a hole, not a keeper; the tier above takes its open
+#: workers.)
+#:
+#: Everything else keeps the walk stopped. `loop-sleeping` is deliberately not running and will
+#: re-arm at its instant, so handing its workers up risks a second writer when it wakes; the
+#: failed reads (`loop-invalid`, `loop-unreadable`, `page-unreadable`, `topic-unreadable`,
+#: `session-undecidable`, `loop-unread`, `page records no session`) are the case the
+#: "never hand over on a failed read" rule exists for.
+HANDS_UP = ("loop-unarmed", "loop-wrong-branch")
+
+
+def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ownership:
+    """The subject's OWN page verdict — no fallback walk.
+
+    `of_subject(branch="goal")` answers with the declaring topic when the goal's own manager
+    does not own, so it cannot tell a caller WHICH rung answered. The keeper resolver needs
+    that distinction, so it reads the page directly and walks the rungs itself.
+
+    ⚠️ **A missing page is still an `Ownership`, never `None`.** `of_subject` answers a missing
+    page with `verdict_of(NONE, loop)` — `not-owner` when the loop is readable — and a keeper
+    walk must record that rung so the caller can NAME the dangling link it walked past. A
+    `None` here would make a declared parent whose page is missing vanish from the report,
+    which is the defect `worker-keepalive.py` was fixed for when it dropped unopenable pages.
+    """
+    path, why = locate(vault, subject, branch, directory)
+    if why or not path:
+        loop, detail = loop_state(subject, branch, vault)
+        verdict, reason = verdict_of(NONE, loop)
+        return Ownership(verdict, reason, NONE, loop, "",
+                         why or detail or f"no page for {subject} under {branch}")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError):
+        return Ownership(CANNOT_TELL, "page-unreadable", NONE, NONE, "", str(path))
+    return of_page(frontmatter(text), subject, branch, vault)
+
+
+def keeper_detail(vault: str, goals=(), task_topics=(), directory: str = "",
+                  topics_dir: str = "") -> tuple:
+    """`(tier, Ownership|None, fell_through)` — which tier keeps a row, and how it got there.
+
+    The chain, in the order `docs/fleet-surface.md` § Which manager owns a subject states:
+    a goal's own manager first, then the topic that declares it, then the task's own topic,
+    then the fleet manager as the root. A tier that is missing is skipped, so a goal manager
+    running with no topic manager at all keeps its own row.
+
+    `own` is the rung that DECIDED the answer — the goal's own page, the declaring topic's
+    page, or the task's topic's page — and `None` only when the fleet is the answer.
+    `fell_through` is `[(goal, Ownership)]` for every goal whose own manager read `not-owner`
+    or a `cannot-tell` that hands up (`HANDS_UP`), in declaration order, so a caller can name
+    the dangling link, the stood-down manager or the never-armed one in its report without
+    walking the chain a second time.
+
+    ⚠️ **`cannot-tell` STOPS the walk at its rung — except for `HANDS_UP`.** An unmeasurable or
+    deliberately-not-running manager is not an absent one, and answering the next tier would put
+    a second keeper on a row that may already have one. Only a cause that proves no keeper is
+    running (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
+    """
+    fell = []
+    for goal in goals:
+        own = _page_ownership(vault, goal, "goal", directory)
+        if own.is_owner or (own.is_cannot_tell and own.reason not in HANDS_UP):
+            return KEEPER_GOAL, own, fell
+        fell.append((goal, own))
+    for goal in goals:
+        try:
+            topic = declaring_topic(vault, goal, topics_dir)
+        except Unreadable as err:
+            own = Ownership(CANNOT_TELL, "topic-unreadable", NONE, NONE, "", str(err))
+            return KEEPER_TOPIC, own, fell
+        if not topic:
+            continue
+        own = _page_ownership(vault, topic, "topic", topics_dir)
+        if own.is_owner or own.is_cannot_tell:
+            return KEEPER_TOPIC, own, fell
+    for topic in task_topics:
+        own = _page_ownership(vault, topic, "topic", topics_dir)
+        if own.is_owner or own.is_cannot_tell:
+            return KEEPER_TOPIC, own, fell
+    return KEEPER_FLEET, None, fell
+
+
+def keeper_for(vault: str, goals=(), task_topics=(), directory: str = "",
+               topics_dir: str = "") -> str:
+    """Which tier keeps this row — `goal`, `topic` or `fleet`. See `keeper_detail()`.
+
+    ⚠️ **The tier alone cannot say whether its rung was measurable.** A `cannot-tell` rung
+    answers its own tier here, which is the safe reading for every tier ABOVE it (they do not
+    act) and the wrong one for a caller that would act AS that tier. Such a caller reads
+    `keeper_detail()` and checks the rung's `is_cannot_tell`, as the `--keeper` verb does.
+    """
+    return keeper_detail(vault, goals, task_topics, directory, topics_dir)[0]
+
+
+def keeper_above(vault: str, goal: str, topics_dir: str = "") -> tuple:
+    """`(tier, Ownership|None)` for the manager ABOVE a goal — its topic, else the fleet.
+
+    The goal's OWN manager is deliberately excluded: this answers *"who does a finished goal
+    manager report to"*, and a report to itself is no report at all. So the walk starts one
+    rung up — the topic that declares the goal when that manager is live, otherwise the fleet.
+
+    ⚠️ A `cannot-tell` topic is returned as the answer rather than skipped: an undecidable read
+    must not silently become "report to the fleet" when a live topic manager may exist.
+    """
+    try:
+        topic = declaring_topic(vault, goal, topics_dir)
+    except Unreadable as err:
+        return KEEPER_TOPIC, Ownership(CANNOT_TELL, "topic-unreadable", NONE, NONE, "", str(err))
+    if topic:
+        own = _page_ownership(vault, topic, "topic", topics_dir)
+        if own.is_owner or own.is_cannot_tell:
+            return KEEPER_TOPIC, own
+    return KEEPER_FLEET, None
+
+
 def of_subject(vault: str, subject: str, branch: str = "goal", directory: str = "",
                topics_dir: str = "") -> Ownership:
     """Resolve a subject named by the caller, reading its page and its loop.
@@ -624,24 +782,12 @@ def of_subject(vault: str, subject: str, branch: str = "goal", directory: str = 
     session is `not-owner` (`no-session`), and only a folder that is genuinely absent is a known
     absence.
     """
-    # A goal is owned by the topic manager that declares it (the goal tier is removed).
-    # Resolve the declaring topic and answer as that topic; a goal in no topic keeps its own
-    # resolution below, so this is backward-compatible when no topic declares it.
-    if branch == "goal":
-        try:
-            topic = declaring_topic(vault, subject, topics_dir)
-        except Unreadable as err:
-            loop, detail = loop_state(subject, branch, vault)
-            return Ownership(CANNOT_TELL, "topic-unreadable", NONE, loop, "", str(err))
-        if topic:
-            return of_subject(vault, topic, "topic", directory=topics_dir)
-        # ⚠️ **No topic declares it, and the goal page's `claude_session_id` is a RETIRED
-        # goal-manager stamp.** Resolving `owner` from it would point a caller at a session
-        # that no longer exists (the goal tier is merged into the topic tier). The goal falls
-        # to the fleet manager, so answer `not-owner` — never `owner` on the retired stamp.
-        loop, _ = loop_state(subject, branch, vault)
-        return Ownership(NOT_OWNER, "no-declaring-topic", NONE, loop, "",
-                         f"{subject}: no topic declares this goal; the fleet manager takes it")
+    # ⚠️ **The goal page is resolved FIRST, and it IS an ownership source.** A goal manager
+    # owns its goal's workers directly (operator, 2026-11-28, card 159d5d58) — that is what
+    # lets a goal manager run with no topic manager above it at all, and it reverses the rule
+    # the 2026-11-24 tier merge introduced, under which a goal page's session was a retired
+    # stamp that never owned anything. Only a goal whose own manager answers `not-owner` walks
+    # up to the declaring topic; see `_goal_fallback`.
     path, why = locate(vault, subject, branch, directory)
     if why:
         loop, detail = loop_state(subject, branch, vault)
@@ -649,8 +795,11 @@ def of_subject(vault: str, subject: str, branch: str = "goal", directory: str = 
     if not path:
         loop, detail = loop_state(subject, branch, vault)
         verdict, reason = verdict_of(NONE, loop)
-        return Ownership(verdict, reason, NONE, loop, "",
-                         detail or f"no page for {subject} under {branch}")
+        own = Ownership(verdict, reason, NONE, loop, "",
+                        detail or f"no page for {subject} under {branch}")
+        if branch == "goal":
+            return _goal_fallback(vault, subject, own, topics_dir)
+        return own
     # ⚠️ **A page that exists but cannot be READ is a failed probe, not a crash and not an
     # absence.** `locate()` only proves a directory entry matched; the read that follows can
     # still fail on permissions, a symlink to nowhere, or a page that is not UTF-8. Letting
@@ -663,7 +812,10 @@ def of_subject(vault: str, subject: str, branch: str = "goal", directory: str = 
         loop, detail = loop_state(subject, branch, vault)
         return Ownership(CANNOT_TELL, "page-unreadable", NONE, loop, "",
                          f"{path} is unreadable ({err})")
-    return of_page(frontmatter(text), subject, branch, vault)
+    own = of_page(frontmatter(text), subject, branch, vault)
+    if branch == "goal":
+        return _goal_fallback(vault, subject, own, topics_dir)
+    return own
 
 
 def main(argv: list[str]) -> int:
@@ -674,7 +826,30 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--vault", help="the vault ROOT path, to read the subject's page")
     ap.add_argument("--dir", help="override the subject directory")
     ap.add_argument("--topics-dir", help="override the topics directory (goal→declaring-topic resolution)")
+    ap.add_argument("--keeper", action="store_true",
+                    help="print the tier that KEEPS the row (goal|topic|fleet), not an Ownership")
+    ap.add_argument("--goal", action="append", default=[],
+                    help="a goal the row declares; repeatable, tried in order (--keeper)")
+    ap.add_argument("--task-topic", action="append", default=[],
+                    help="a topic the row sits under with no goal; repeatable (--keeper)")
     a = ap.parse_args(argv)
+
+    # ⚠️ **`--keeper` is its own mode, before every Ownership branch.** It answers a different
+    # question — WHICH TIER keeps the row — and its one caller is a round deciding whether it
+    # may act. Folding it into the verdict flags would make `--subject` mean two things.
+    if a.keeper:
+        if not a.vault:
+            print("owner.py --keeper needs --vault", file=sys.stderr)
+            return 2
+        tier, own, _ = keeper_detail(
+            a.vault, a.goal, a.task_topic, a.dir or "", a.topics_dir or "")
+        # ⚠️ **Line 1 is what a round acts on, so an unmeasurable rung never prints its tier.**
+        # `goal` for an undecidable goal manager would render it as a live one, and `topic` for
+        # an undecidable topic manager would license the topic round to take the workers over.
+        print(CANNOT_TELL if own is not None and own.is_cannot_tell else tier)
+        if own is not None:
+            print("\t".join((tier, own.verdict, own.reason, own.session_id or NONE, own.loop)))
+        return 0
 
     # ⚠️ **Dispatch on PRESENCE, never on truthiness.** `--session ""` is what a spawned child
     # gets when `CLAUDE_CODE_SESSION_ID` is unset, and truthiness sent it to `of_subject()` —

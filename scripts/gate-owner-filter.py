@@ -463,6 +463,11 @@ UNOWNED_FLEET = UNOWNED + FLEET_SUFFIX
 #: suppressed rather than emitted to every manager, and the counts line buckets it under
 #: `dropped(unowned-no-fleet)` so the fail-open case is never silent.
 NO_FLEET_SUFFIX = "-no-fleet"
+#: Appended to a routed reason when the row goes to a goal or topic manager instead of the
+#: fleet — the nearest live manager's own tier (`docs/fleet-surface.md` § Which manager owns a
+#: subject). A suffix rather than a new reason so the class (`unowned`, `dead-manager`) stays
+#: readable beside where it went.
+KEEPER_SUFFIXES = ("-goal", "-topic")
 #: The fail-open spelling of `unowned`; the bucket the live verification quotes.
 UNOWNED_NO_FLEET = UNOWNED + NO_FLEET_SUFFIX
 
@@ -659,6 +664,64 @@ def route_to_fleet(self_id, fleet, reason):
 def route_unowned(self_id, fleet):
     """The `unowned` class, routed. Kept as its own name because SC2 quotes it."""
     return route_to_fleet(self_id, fleet, UNOWNED)
+
+
+def route_to_keeper(self_id, scope, session_id, fleet, reason):
+    """`(verdict, reason)` for a routed row — to its NEAREST LIVE MANAGER, not always the fleet.
+
+    `docs/fleet-surface.md` § Which manager owns a subject is the chain: a goal's own manager,
+    else the topic that declares the goal, else the task's topic, else the Fleet Manager. A
+    worker's gate belongs to whichever of those is running, so a goal manager that is gone no
+    longer sends its workers' gates past the topic manager that sits right above it.
+
+    ⚠️ **This is also the goal-manager-first rule** (operator, 2026-11-28): while a goal
+    manager owns its goal it is the first answerer of its workers' gates, and the topic
+    manager drops them with a `-goal` reason (bucket `dropped(keeper-routed)`) — it sees only
+    what the goal manager cannot settle.
+
+    ⚠️ **Every undecidable input takes the FLEET route, byte-identical to a run with no scope
+    at all** — no scope, no goal on the row's page, a resolver that raised, and a `cannot-tell`
+    rung. A `-goal` / `-topic` verdict is issued only when the resolver names a manager that
+    reads `owner`, so a drop to a keeper is always a drop to a manager that was measured live.
+
+    ⚠️ **`cannot-tell` hands nothing over, and the fleet route is what "nothing" means here.**
+    The resolver stops its walk at an unmeasurable rung, so the tier above that rung is never
+    asked and never receives the row as a takeover — a topic manager reading a `cannot-tell`
+    goal manager gets no `-topic` verdict. The row keeps the destination it had before this
+    resolver existed, which is the Fleet Manager. The stricter reading — hold the row at the
+    stopped rung and drop it everywhere else — was rejected on purpose: a rung is
+    `cannot-tell` for durable reasons too (a goal page stamped by a live session that never
+    armed a loop reads `loop-unarmed` for as long as that stays true), and dropping the row
+    for every reader but a manager nobody could measure is the black hole `route_to_fleet`'s
+    fail-open limb exists to prevent. With a live Fleet Manager that is still ONE answerer:
+    the stopped rung's own watcher takes this same route and drops to the fleet too.
+    """
+    keeper_of = getattr(scope, "keeper_of", None) if scope is not None else None
+    if keeper_of is None or not self_id:
+        # No scope (a `--no-scope` run) or no reader to route for (a `--pane` diagnostic):
+        # fall back to the fleet route, which emits in both cases — and skips the lookup.
+        return route_to_fleet(self_id, fleet, reason)
+    try:
+        tier, own = keeper_of(session_id)
+    except Exception:  # noqa: BLE001 — see below
+        # ⚠️ Wide on purpose, for the reason `log_emissions` is: this call sits on the wake
+        # path, and the resolver behind it reads vault pages and spawns two probes per rung.
+        # A raise here would kill the arm for every row, where the fleet route costs this one
+        # row its keeper and nothing else.
+        return route_to_fleet(self_id, fleet, reason)
+    if tier is None or own is None or not own.is_owner:
+        # The row is unattributed, the fleet IS the keeper, or the rung that stopped the walk
+        # is `cannot-tell`. ⚠️ Tested as "not an owner" rather than as "is cannot-tell": only
+        # a positive `owner` licenses dropping a gate to that manager.
+        return route_to_fleet(self_id, fleet, reason)
+    if tier not in (_owner().KEEPER_GOAL, _owner().KEEPER_TOPIC):
+        # A tier this file has no suffix — and so no counts bucket — for.
+        return route_to_fleet(self_id, fleet, reason)
+    routed = f"{reason}-{tier}"
+    if self_id == own.session_id:
+        # This watcher IS the nearest live manager: the row is its own to answer.
+        return EMIT, routed
+    return DROP, routed
 
 
 def log_items(state_dir=STATE):
@@ -935,9 +998,10 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
     # reason the claim block does.
     adopted_by_self = bool(claims and self_id and claims.get(session_id) == self_id)
 
-    # THE DURABLE INPUT. `scope` is `None` when the vault could not be read, when `--no-scope`
-    # was passed, or when this manager has no page of its own -- and every one of those leaves
-    # the filter exactly as it was. It reaches only panes the two branches above did not claim:
+    # THE DURABLE INPUT. `scope` is `None` when `--no-scope` was passed, and UNRESOLVED when
+    # the vault could not be read or this manager has no page of its own -- and every one of
+    # those excludes nothing here (`Scope.exclusion` answers "not foreign" for an unresolved
+    # scope). It reaches only panes the two branches above did not claim:
     # never one this watcher spawned (`own-worker`) and never its own session (`self`). For a
     # positively-foreign pane it SUPERSEDES the spawn edge's verdict, reason included -- the
     # pane leaves the feed either way, but it leaves named instead of mislabelled.
@@ -1002,13 +1066,17 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
             if holder not in live:
                 # THE THIRD SIBLING of `unowned` and `dead-manager`, and the same defect:
                 # the manager that CLAIMED this pane is gone, so nobody can act on it and
-                # the old rule handed it to every manager. Routed like its siblings.
-                return route_to_fleet(self_id, fleet, CLAIM_DEAD)
+                # the old rule handed it to every manager. Routed like its siblings — which
+                # means to the nearest live manager, or a worker whose claimant died would
+                # go past its own live goal manager to the fleet.
+                return route_to_keeper(self_id, scope, session_id, fleet, CLAIM_DEAD)
             return DROP, "claimed"
     # Nothing above resolved this pane, so the routed limb decides — LAST, for the reason
-    # in the comment above hop 3b.
+    # in the comment above hop 3b. ⚠️ **It routes to the NEAREST LIVE MANAGER, not blindly to
+    # the fleet** (`route_to_keeper`): a goal's own manager, else its declaring topic, else
+    # the task's topic, else the fleet. `keeper_for` is the one resolver that answers it.
     if reason in (UNOWNED, DEAD_MANAGER):
-        return route_to_fleet(self_id, fleet, reason)
+        return route_to_keeper(self_id, scope, session_id, fleet, reason)
     return call, reason
 
 
@@ -1393,6 +1461,11 @@ def counts_line(rows):
     # and is named for the `unowned` class the live verification feeds. Excluded from
     # `dropped(fleet-routed)` because `unowned-no-fleet` also ends in `-fleet`.
     dropped_no_fleet = [r for r in dropped if r["reason"].endswith(NO_FLEET_SUFFIX)]
+    # ⚠️ **A row routed to its nearest live manager is its own bucket.** `route_to_keeper`
+    # suffixes the reason with the tier that owns the row (`-goal` / `-topic`), which is a
+    # different destination from the fleet and must not read as one — the same reason
+    # `excluded(...)` is never folded into `dropped(...)`.
+    dropped_keeper = [r for r in dropped if r["reason"].endswith(KEEPER_SUFFIXES)]
     dropped_fleet = [
         r for r in dropped
         if r["reason"].endswith(FLEET_SUFFIX)
@@ -1409,6 +1482,7 @@ def counts_line(rows):
         f"dropped(claimed): {len(dropped_claimed)}  "
         f"dropped(not-open): {len(dropped_not_open)}  "
         f"dropped(fleet-routed): {len(dropped_fleet)}  "
+        f"dropped(keeper-routed): {len(dropped_keeper)}  "
         f"dropped(unowned-no-fleet): {len(dropped_no_fleet)}  "
         f"excluded(foreign-goal): {len(excluded_goal)}  "
         f"excluded(owner-unknown): {len(excluded_unknown)}  "
@@ -1686,7 +1760,11 @@ def poll(args, items, scope=None):
     gate. ⚠️ It is also the input that can EXCLUDE, so the staleness has a second face worth
     naming: a page whose `goals:` moved mid-arm keeps its old owner until the re-arm. Both
     faces resolve on the same bound, and neither can silence a pane that was never
-    attributed at all.
+    attributed at all. ⚠️ **The keeper answers behind `route_to_keeper` are NOT part of that
+    arm-time read.** "Which manager is live" is one of the inputs this loop exists to re-read,
+    and a stale answer there fails closed — a gate dropped to a goal manager that died
+    mid-arm wakes nobody. `Scope.keeper_of` therefore bounds each answer's age itself
+    (`session-scope.py`'s `KEEPER_TTL_SECONDS`) instead of pinning it for the arm.
 
     ⚠️ **A `LIVENESS` line goes to stderr on EVERY poll, and it is the point of
     the loop rather than decoration.** A change-detector is silent when nothing
@@ -1919,17 +1997,25 @@ def main():
     # healthy — the same shape `STATE unwritable` exists for. The `SCOPE` line is written
     # once per process, never per poll, so it does not turn the stderr heartbeat into a
     # notification stream.
+    #
+    # ⚠️ **An unresolved scope is announced and then KEPT, never replaced by `None`.** It
+    # excludes nothing by its own guard (`Scope.exclusion` answers "not foreign" whenever the
+    # asking session has no page), but it still carries the vault's session → page index, and
+    # that index is the keeper route's only input. The two managers whose scope never resolves
+    # are exactly the two tiers ABOVE a goal manager — a topic page is not walked and the fleet
+    # has no page — so discarding it here sent both down the scope-less fleet route: the topic
+    # manager never received an orphaned goal worker's gate, and the Fleet Manager kept
+    # emitting a gate that a live goal manager was already answering.
     scope = None
     if not args.no_scope:
         scope = scope_input(args.self_id, args.scope_vault or None)
         if not scope.resolved:
             print(
                 f"SCOPE  unresolved: {scope.reason} — no row is excluded by the scope; "
-                f"every gate emits exactly as before, except a `role: human` row, which "
-                f"is excluded by the role rule and not by this input",
+                f"a row nobody owns still routes to its nearest live manager, and a "
+                f"`role: human` row is excluded by the role rule and not by this input",
                 file=sys.stderr,
             )
-            scope = None
 
     # ⚠️ Guard on the SOURCE, never on the derived row set. An empty `panes`
     # means one of two different things, and only one of them is an operator
