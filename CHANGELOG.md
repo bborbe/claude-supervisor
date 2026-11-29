@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.381.0
 
 - fix: **`/supervisor:close` writes the deliberate-end marker, so a manager the operator closed no longer reads as a crash.** A closed manager and a crashed one both ended as an `ABSENT` session with no marker, so `owner.py` could not tell them apart and the fleet could reopen what the operator deliberately ended, burning a start slot against the cap. `scripts/manager-liveness.py` extracts the writer half of `--stop` as `write_standdown_marker()` (the `.stopped` + `.reset` pair, path and shape unchanged, `stop()` now calls it), and `scripts/close-worker.py` calls it after a close is proven — and, for a `--self` close, before the signal, since nothing after it runs. The subject/branch come from the manager's own registration, the same source `owner.py`'s `of_session()` reads, so the marker is keyed exactly as the resolver reads it; a session with no registration (a worker) writes nothing. The readers were already in place: `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, `crashed-managers.py` never cards a stand-down, and `open-queue.py` / `adopt-orphans.py` consult `is_subject_stopped()`. A missing marker still fails open (no deliberate end recorded, so the crash stays recoverable) and an unreadable one keeps the module's fail-closed policy. Tests: `scripts/tests/test_close_deliberate_end_marker.py` (new — writer→resolver seam, crash control, missing/unreadable marker) and `scripts/tests/test_close_worker.py` (the close CLI writes the marker).
 
