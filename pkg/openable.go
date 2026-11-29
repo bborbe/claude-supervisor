@@ -39,6 +39,10 @@ type OpenableEntry struct {
 	// WaitingOn says what a held row waits on. Omitted when the row is open or
 	// when the tick knows nothing beyond the reason token.
 	WaitingOn *OpenableWaitingOn `json:"waiting_on,omitempty"`
+	// DeadPark marks an `in_progress` row whose `defer_date` has already passed.
+	// The tick still opens it — that IS the drive action — so this is a NAME for
+	// the census, not a hold; `decision` stays "open".
+	DeadPark bool `json:"dead_park,omitempty"`
 }
 
 // Openable answers, for every row the tick would consider this cycle, whether it
@@ -104,6 +108,7 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 			Reason:    reason,
 			Phase:     row.Phase,
 			FlagSetBy: row.FlagSetBy,
+			DeadPark:  row.DeadPark,
 		}
 		if decision == OpenableDecisionHeld {
 			entry.WaitingOn = t.waitingOn(ctx, row, reason, recent, now)

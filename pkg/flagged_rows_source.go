@@ -98,6 +98,16 @@ type FlaggedRow struct {
 	// none, and this field is what makes that a checked invariant rather than an
 	// assumption about the query.
 	DeferDate string `json:"-"`
+	// Deferred reports a `defer_date` in the future, computed by the source with
+	// the same `sweepgate.IsDeferred` rule `admissible` uses. It is carried so the
+	// census can NAME the row (`reason: deferred`) instead of dropping it; the tick
+	// still holds it. The exec source never sets it — its rows arrive pre-filtered
+	// by the Python predicate.
+	Deferred bool `json:"-"`
+	// DeadPark reports an `in_progress` row whose `defer_date` has passed. The tick
+	// still opens it — that IS the drive action — so the flag exists only so the
+	// census can name the state.
+	DeadPark bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.
