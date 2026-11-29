@@ -116,6 +116,20 @@ parked class needs its own marker, never this field.
 | **Goal manager** | the workers of ONE goal | **nothing** — a goal manager owns its goal's rows and never opens a worker for them; new work on the goal is reported WAITING | every task of its goal is terminal, or its workers are all driven |
 | **Worker** | ONE anchored task | nothing — a worker never opens a session | its anchored task is terminal, or it reports the gate that stops it |
 
+### Manager session names carry their tier
+
+A manager's session name is `<Subject> Goal Manager` for a goal and `<Subject> Topic Manager`
+for a topic, minted by the wrapper's open endpoint (`ManagerName` in `bborbe/claude-wrapper`
+`pkg/manager_name.go`), so the tier is readable from the tab bar, the session registry, a fleet
+table and a gate card without opening the page. `Fleet Manager` is the one fixed name.
+
+**Transition rule — a live manager keeps its name.** Every lookup accepts the legacy bare
+`<Subject> Manager` as well as both tier-qualified forms, so a manager opened before the rename
+is still found, resumed and jumped to rather than duplicated. A resumed or restarted manager is
+re-minted under the new name; nothing is renamed in place while running. The consumers that
+strip the suffix (`fleet-board.py`'s `manager_name_candidates`, `park-nudge.py`) try all three
+forms.
+
 ### Capability matrix
 
 **Who manages whom, as one table.** The operator sits above every row (see the paragraph
@@ -250,6 +264,17 @@ never a second ownership verdict from the raw facts:
   running": `SLEEPING` (date-gated), `UNARMED` (nothing ever armed it) and `INVALID` (a record
   that cannot be read). Never read as `not-owner`: handing a subject on during a failed read is
   how a second writer lands on a live one.
+
+**A `cannot-tell` hands nothing over on a failed read — but two of its causes prove no keeper is
+running, and those continue the walk.** The keeper chain (goal manager → declaring topic →
+fleet) stops at a `cannot-tell` rung for every failed read and for `SLEEPING`. It continues for
+`UNARMED` (nothing has ever armed it) and `WRONG-BRANCH` (the record lives on another tier):
+both are definite facts, not failed probes, so handing the row up cannot land a second writer on
+a live manager. `SLEEPING` is deliberately not running and re-arms at its instant, so its
+workers are **reported as deliberately not running and are not handed up** — a row waiting on
+its own clock is not an orphan, and handing it up would risk a second writer when the goal
+wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
+`goal-rung-cannot` count is the number of `in_progress` goal pages this affects.
 
 ### Adopt or close
 

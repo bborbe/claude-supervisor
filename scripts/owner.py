@@ -627,11 +627,14 @@ def _goal_fallback(vault: str, goal: str, own: Ownership, topics_dir: str) -> Ow
     that is the partial tree the operator made first-class (2026-11-28), and it is why the
     goal page is read before the topic rather than after it.
 
-    ⚠️ **`cannot-tell` never falls through.** An unmeasurable goal manager is not an absent
-    one; walking up would hand the subject to a second keeper over a manager that may be live,
-    which is the double writer this module exists to withhold.
+    ⚠️ **`cannot-tell` falls through only when its cause proves no keeper is running** — see
+    `HANDS_UP`. Every other `cannot-tell` is an unmeasurable or deliberately-not-running
+    manager, and walking up would hand the subject to a second keeper over a manager that may
+    be live, which is the double writer this module exists to withhold.
     """
-    if own.is_owner or own.is_cannot_tell:
+    if own.is_owner:
+        return own
+    if own.is_cannot_tell and own.reason not in HANDS_UP:
         return own
     try:
         topic = declaring_topic(vault, goal, topics_dir)
@@ -647,6 +650,20 @@ def _goal_fallback(vault: str, goal: str, own: Ownership, topics_dir: str) -> Ow
 KEEPER_GOAL = "goal"
 KEEPER_TOPIC = "topic"
 KEEPER_FLEET = "fleet"
+
+#: `cannot-tell` reasons whose CAUSE proves no keeper is running, so the walk may continue to
+#: the next rung instead of stopping. `loop-unarmed` — nothing has ever armed the loop — and
+#: `loop-wrong-branch` — the record lives on another tier — are both definite facts, not failed
+#: reads, so handing up cannot land a second writer on a live manager. (Operator ruling
+#: 2026-11-29: an unarmed goal manager is a hole, not a keeper; the tier above takes its open
+#: workers.)
+#:
+#: Everything else keeps the walk stopped. `loop-sleeping` is deliberately not running and will
+#: re-arm at its instant, so handing its workers up risks a second writer when it wakes; the
+#: failed reads (`loop-invalid`, `loop-unreadable`, `page-unreadable`, `topic-unreadable`,
+#: `session-undecidable`, `loop-unread`, `page records no session`) are the case the
+#: "never hand over on a failed read" rule exists for.
+HANDS_UP = ("loop-unarmed", "loop-wrong-branch")
 
 
 def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ownership:
@@ -687,18 +704,20 @@ def keeper_detail(vault: str, goals=(), task_topics=(), directory: str = "",
 
     `own` is the rung that DECIDED the answer — the goal's own page, the declaring topic's
     page, or the task's topic's page — and `None` only when the fleet is the answer.
-    `fell_through` is `[(goal, Ownership)]` for every goal whose own manager read `not-owner`,
-    in declaration order, so a caller can name the dangling link or the stood-down manager in
-    its report without walking the chain a second time.
+    `fell_through` is `[(goal, Ownership)]` for every goal whose own manager read `not-owner`
+    or a `cannot-tell` that hands up (`HANDS_UP`), in declaration order, so a caller can name
+    the dangling link, the stood-down manager or the never-armed one in its report without
+    walking the chain a second time.
 
-    ⚠️ **`cannot-tell` STOPS the walk at its rung** instead of handing the row up. An
-    unmeasurable manager is not an absent one, and answering the next tier would put a second
-    keeper on a row that may already have one.
+    ⚠️ **`cannot-tell` STOPS the walk at its rung — except for `HANDS_UP`.** An unmeasurable or
+    deliberately-not-running manager is not an absent one, and answering the next tier would put
+    a second keeper on a row that may already have one. Only a cause that proves no keeper is
+    running (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
     """
     fell = []
     for goal in goals:
         own = _page_ownership(vault, goal, "goal", directory)
-        if own.is_owner or own.is_cannot_tell:
+        if own.is_owner or (own.is_cannot_tell and own.reason not in HANDS_UP):
             return KEEPER_GOAL, own, fell
         fell.append((goal, own))
     for goal in goals:
