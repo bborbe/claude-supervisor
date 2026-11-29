@@ -329,7 +329,8 @@ def _no_owner_note(fell: list, outcome: str = "this leg keeps it") -> str:
     the page still records) and from a crashed one (`session-absent`).
 
     `fell` is `owner.keeper_detail()`'s own third element — the goals whose manager read
-    `not-owner` — so this note never walks the chain a second time.
+    `not-owner`, or a `cannot-tell` whose cause handed the row up (`owner.HANDS_UP`) — so this
+    note never walks the chain a second time.
 
     ⚠️ **The closing clause says what became of the row, so the caller supplies it.** The
     note rides on a `jump` and a `cannot-tell` as well as on a `resume`: a goal manager that
@@ -470,7 +471,13 @@ def main(argv: list[str]) -> int:
     if not lower:
         outcome = "this leg keeps it"
     elif own.is_cannot_tell:
-        outcome = f"the walk stopped at an undecidable {label} and the row was handed to nobody"
+        # A SLEEPING goal manager is a definite fact — date-gated, re-arming at its instant —
+        # not an undecidable read, so its row is not "handed to nobody": it is waiting on its
+        # own clock. The other `cannot-tell` causes are failed reads and stay undecidable.
+        if own.reason == "loop-sleeping":
+            outcome = f"the {label} is deliberately not running and re-arms at its instant"
+        else:
+            outcome = f"the walk stopped at an undecidable {label} and the row was handed to nobody"
     else:
         outcome = f"the live {label} keeps it"
 
@@ -499,12 +506,23 @@ def main(argv: list[str]) -> int:
         # licenses this leg to resume; answering it on a read that failed is the second writer
         # the whole keep-alive exists to prevent — here, a fleet resume of a worker whose
         # manager is merely unmeasurable. `keeper_detail` stops the walk at a `cannot-tell`
-        # rung, so the tier above is never asked and this is the only place it surfaces.
+        # rung (except a cause that proves no keeper is running, `owner.HANDS_UP`), so the
+        # tier above is never asked and this is the only place it surfaces.
         if own.is_cannot_tell:
-            say("cannot-tell",
-                f"{label} {own.session_id or '(none recorded)'} → {own.verdict} "
-                f"({own.reason}: {own.describe()}); an undecidable owner read never hands the "
-                f"worker to the fleet leg")
+            # A SLEEPING goal manager is a definite fact, not a failed read: it is date-gated
+            # and re-arms at its instant, so its workers are deliberately not running now.
+            # Report that, rather than the generic "undecidable … handed to nobody" — the row
+            # is not orphaned, it is waiting on its own clock.
+            if own.reason == "loop-sleeping":
+                say("cannot-tell",
+                    f"{label} {own.session_id or '(none recorded)'} is deliberately not running "
+                    f"({own.reason}: {own.detail or 'date-gated'}); its instant re-arms it — "
+                    f"not handed to the fleet leg")
+            else:
+                say("cannot-tell",
+                    f"{label} {own.session_id or '(none recorded)'} → {own.verdict} "
+                    f"({own.reason}: {own.describe()}); an undecidable owner read never hands the "
+                    f"worker to the fleet leg")
             return 1
         say("jump", f"{label} {own.session_id} is an owner ({own.describe()}); "
                     f"{who} resumes it")

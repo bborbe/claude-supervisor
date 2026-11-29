@@ -265,6 +265,17 @@ never a second ownership verdict from the raw facts:
   that cannot be read). Never read as `not-owner`: handing a subject on during a failed read is
   how a second writer lands on a live one.
 
+**A `cannot-tell` hands nothing over on a failed read — but two of its causes prove no keeper is
+running, and those continue the walk.** The keeper chain (goal manager → declaring topic →
+fleet) stops at a `cannot-tell` rung for every failed read and for `SLEEPING`. It continues for
+`UNARMED` (nothing has ever armed it) and `WRONG-BRANCH` (the record lives on another tier):
+both are definite facts, not failed probes, so handing the row up cannot land a second writer on
+a live manager. `SLEEPING` is deliberately not running and re-arms at its instant, so its
+workers are **reported as deliberately not running and are not handed up** — a row waiting on
+its own clock is not an orphan, and handing it up would risk a second writer when the goal
+wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
+`goal-rung-cannot` count is the number of `in_progress` goal pages this affects.
+
 ### Adopt or close
 
 **A session no tier keeps is adopted or closed.** The tier above takes it on as a keeper, or
