@@ -19,14 +19,23 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 _HERE = pathlib.Path(__file__).resolve().parent
+
+_STATE_TOKEN = re.compile(r"`([A-Z][A-Z-]*)`")
+
+
+def loop_states_in(text, known):
+    """The loop states a prose line names, filtered to `known` (session words like `LIVE` drop out)."""
+    return {tok for tok in _STATE_TOKEN.findall(text) if tok in known}
 
 
 def load():
@@ -47,8 +56,10 @@ class VerdictTableTest(unittest.TestCase):
         # old while a live gate watches — so the manager still HOLDS the subject (a second
         # writer must not be created for it); it is merely producing nothing.
         # `WORKING` — no round inside the limit, but the transcript moved — is mid-turn on
-        # the subject, so it holds it too.
-        for loop in ("OK", "WORKING", "IDLE", "STALE"):
+        # the subject, so it holds it too. `LAPSED` — the arm file is past the hard cap while
+        # the transcript still moves — is an owner for the stronger reason: the session is
+        # demonstrably alive, so a second writer onto it is the hazard.
+        for loop in ("OK", "WORKING", "LAPSED", "IDLE", "STALE"):
             self.assertEqual(("owner", "live-armed"),
                              self.o.verdict_of("LIVE", loop), loop)
 
@@ -94,16 +105,100 @@ class VerdictTableTest(unittest.TestCase):
 
     def test_no_state_other_than_live_and_armed_earns_owner(self):
         # The exhaustive statement of the definition: over every (session, loop) pair the two
-        # probes can produce, `owner` appears exactly for LIVE x {OK, WORKING, IDLE, STALE} and nowhere
-        # else. `IDLE` is in that set because the record's work signal makes "armed and
-        # gate-watched but producing nothing" a manager that still holds its subject.
+        # probes can produce, `owner` appears exactly for LIVE x {OK, WORKING, LAPSED, IDLE,
+        # STALE} and nowhere else. `IDLE` is in that set because the record's work signal makes
+        # "armed and gate-watched but producing nothing" a manager that still holds its subject;
+        # `LAPSED` is in it because a past-cap arm file beside a moving transcript is a live
+        # session, not a dead one.
         sessions = ("LIVE", "ABSENT", "UNKNOWN", "AMBIGUOUS", "MALFORMED", "NONE")
-        loops = ("OK", "WORKING", "IDLE", "STALE", "STOPPED", "SLEEPING", "UNARMED", "INVALID",
-                 "UNREADABLE", "NONE")
+        loops = ("OK", "WORKING", "LAPSED", "IDLE", "STALE", "STOPPED", "SLEEPING", "UNARMED",
+                 "INVALID", "UNREADABLE", "WRONG-BRANCH", "EXITED", "NONE")
         owners = {(s, l) for s in sessions for l in loops
                   if self.o.verdict_of(s, l)[0] == "owner"}
-        self.assertEqual({("LIVE", "OK"), ("LIVE", "WORKING"), ("LIVE", "IDLE"), ("LIVE", "STALE")},
+        self.assertEqual({("LIVE", "OK"), ("LIVE", "WORKING"), ("LIVE", "LAPSED"),
+                          ("LIVE", "IDLE"), ("LIVE", "STALE")},
                          owners)
+
+    # The expected verdict for a LIVE session, one row per `LOOP_STATES` member. A state added
+    # without a row here makes `_table` raise a KeyError, which is the drift guard: a new state
+    # cannot slip in untested.
+    LIVE_SET = {"OK", "WORKING", "LAPSED", "IDLE", "STALE"}
+    EXPECTED = {
+        "OK": "owner",
+        "WORKING": "owner",
+        "LAPSED": "owner",
+        "IDLE": "owner",
+        "STALE": "owner",
+        "STOPPED": "not-owner",
+        "SLEEPING": "cannot-tell",
+        "UNARMED": "cannot-tell",
+        "INVALID": "cannot-tell",
+        "WRONG-BRANCH": "cannot-tell",
+        "EXITED": "cannot-tell",
+    }
+
+    def _table(self):
+        missing = set(self.o.LOOP_STATES) - set(self.EXPECTED)
+        if missing:
+            raise KeyError(sorted(missing))
+        return {s: self.EXPECTED[s] for s in self.o.LOOP_STATES}
+
+    def test_every_loop_state_has_a_verdict(self):
+        # SC1: every `LOOP_STATES` member resolves, and the verdict is the named one.
+        table = self._table()
+        self.assertEqual(set(self.o.LOOP_STATES), set(table))
+        for loop, verdict in table.items():
+            self.assertEqual(verdict, self.o.verdict_of("LIVE", loop)[0], loop)
+
+    def test_a_state_added_without_a_verdict_fails(self):
+        # SC3: the table is built from the production constant, so a twelfth state with no row
+        # fails here rather than passing untested.
+        fake = tuple(self.o.LOOP_STATES) + ("BRAND-NEW",)
+        with mock.patch.object(self.o, "LOOP_STATES", fake):
+            with self.assertRaises(KeyError):
+                self._table()
+
+    def test_an_exited_loop_beside_a_gone_session_is_not_an_owner(self):
+        # `EXITED` means the conversation is gone. The session verdict outranks it: `ABSENT` is a
+        # definite `not-owner` (the only answer that licenses a resume), never the `cannot-tell`
+        # a LIVE+EXITED pair falls through to.
+        self.assertEqual(("not-owner", "session-absent"),
+                         self.o.verdict_of("ABSENT", "EXITED"))
+
+    def test_the_doc_owner_statements_match_the_resolver(self):
+        # SC1: `docs/session-tiers.md` § Owner states the owner set twice; both must agree.
+        doc = (_HERE.parent.parent / "docs" / "session-tiers.md").read_text(encoding="utf-8")
+        lines = doc.splitlines()
+        sentence = [ln for ln in lines if ln.startswith("**Owner:**")]
+        self.assertEqual(1, len(sentence), "docs § Owner: expected one **Owner:** sentence")
+        self.assertEqual(self.LIVE_SET, loop_states_in(sentence[0], self.o.LOOP_STATES))
+        bullet = [ln for ln in lines if ln.startswith("- **`owner`**")]
+        self.assertEqual(1, len(bullet), "docs § Owner: expected one `owner` bullet")
+        self.assertEqual(self.LIVE_SET, loop_states_in(bullet[0], self.o.LOOP_STATES))
+
+    def test_the_doc_cannot_tell_states_match_the_resolver(self):
+        doc = (_HERE.parent.parent / "docs" / "session-tiers.md").read_text(encoding="utf-8")
+        lines = doc.splitlines()
+        start = [i for i, ln in enumerate(lines) if ln.startswith("- **`cannot-tell`**")]
+        self.assertEqual(1, len(start), "docs § Owner: expected one `cannot-tell` bullet")
+        bullet = " ".join(lines[start[0]:start[0] + 5])
+        want = {s for s, v in self.EXPECTED.items() if v == "cannot-tell"}
+        self.assertEqual(want, loop_states_in(bullet, self.o.LOOP_STATES))
+
+    def test_the_docstring_owner_statements_match_the_resolver(self):
+        # SC1: `owner.py`'s own docstring states the owner set twice (the blockquote and the
+        # `## Three answers` table) and once in its priority table; all three must agree.
+        lines = (self.o.__doc__ or "").splitlines()
+        quote = " ".join(ln[2:] for ln in lines if ln.startswith("> "))
+        head = quote.split("A loop reading")[0]
+        self.assertEqual(self.LIVE_SET, loop_states_in(head, self.o.LOOP_STATES))
+        three = [ln for ln in lines if ln.strip().startswith("owner ")]
+        self.assertEqual(1, len(three), "owner.py docstring: expected one `owner` line")
+        self.assertEqual(self.LIVE_SET, loop_states_in(three[0], self.o.LOOP_STATES))
+        table = [ln for ln in lines if "live-armed" in ln and "the definition" in ln]
+        self.assertEqual(1, len(table), "owner.py docstring: expected one priority-table owner row")
+        tokens = set(table[0].replace("/", " ").replace(",", " ").split())
+        self.assertEqual(self.LIVE_SET, tokens & set(self.o.LOOP_STATES))
 
 
 class PageAndSessionTest(unittest.TestCase):

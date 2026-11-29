@@ -4,8 +4,9 @@
 `docs/session-tiers.md` § Keep-alive states the definition in prose:
 
 > **Owner:** a manager owns a subject only when its session reads `LIVE` **and** its loop reads
-> `OK` or `STALE`. A loop reading `STOPPED`, `SLEEPING`, `UNARMED` or `INVALID`, or a probe that
-> cannot answer, is **not** an owner.
+> `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`. A loop reading `STOPPED` is **not** an owner; a loop
+> reading `SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH` or `EXITED`, or a probe that cannot
+> answer, is **cannot-tell** — never `not-owner`.
 
 This module is that sentence as code, and the only place in the tree that decides it. Before it,
 four scripts each answered "who owns this" from their own combination of a page's
@@ -25,10 +26,10 @@ no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowe
 
 ## Three answers, and the third is not a synonym for the second
 
-  owner         the session is `LIVE` and its loop is `OK` or `STALE` — it runs the round
+  owner         the session is `LIVE` and its loop is `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE` — it runs the round
   not-owner     a definite answer: nothing owns this subject right now
   cannot-tell   the probe could not decide, **or** the loop says the manager is deliberately not
-                running (`SLEEPING`, `UNARMED`, `INVALID`)
+                running or gone (`SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH`, `EXITED`)
 
 ⚠️ **`cannot-tell` never collapses into `not-owner`.** `not-owner` is what licenses a caller to
 hand the subject to another keeper — the fleet leg resuming a worker, a manager being resumed or
@@ -49,7 +50,7 @@ failed probe and never treats it as fine).
   loop UNREADABLE                cannot-tell  loop-unreadable      the loop probe itself failed
   loop UNARMED                   cannot-tell  loop-unarmed          nothing has ever armed it
   loop WRONG-BRANCH              cannot-tell  loop-wrong-branch     the record lives on another tier
-  session LIVE, loop OK/STALE    owner        live-armed           the definition
+  session LIVE, loop OK/WORKING/LAPSED/IDLE/STALE  owner  live-armed  the definition
   session LIVE, loop not read    cannot-tell  loop-unread          a caller that named no subject
 ```
 

@@ -226,11 +226,11 @@ are kept alive; they are just not kept by a session.
 
 ### Owner
 
-**Owner:** a manager owns a subject only when its session reads `LIVE` and its loop reads `OK`, `WORKING`, `IDLE` or `STALE`.
-`WORKING` (no round, but the transcript moved) and `IDLE` (armed, no round and no work) still hold the subject, so no second writer is opened for them.
-A loop reading `STOPPED`, `SLEEPING`, `UNARMED` or `INVALID`, or a probe that cannot answer,
-is **not** an owner: the session may still run, but nothing runs the round that would keep its
-workers alive. The session is read with `scripts/session-liveness.py --check`, the loop with
+**Owner:** a manager owns a subject only when its session reads `LIVE` and its loop reads `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`.
+`WORKING` (no round, but the transcript moved), `IDLE` (armed, no round and no work) and `LAPSED` (the arm file past the hard cap while the transcript still moves) still hold the subject, so no second writer is opened for them — a lapsed manager is demonstrably alive, so a second writer onto it is the hazard, not the fix.
+A loop reading `STOPPED` is **not** an owner: the session may still run, but the round that would keep its workers alive is exactly what stopped.
+A loop reading `SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH` or `EXITED`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
+The session is read with `scripts/session-liveness.py --check`, the loop with
 `scripts/manager-liveness.py --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
@@ -242,14 +242,16 @@ was deferred to a goal round that had stopped, and nothing kept it. The resolver
 three words — `owner`, `not-owner`, `cannot-tell` — and a caller chooses its ACTION from those,
 never a second ownership verdict from the raw facts:
 
-- **`owner`** — session `LIVE` **and** loop `OK`, `WORKING`, `IDLE` or `STALE`.
+- **`owner`** — session `LIVE` **and** loop `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`.
 - **`not-owner`** — loop `STOPPED` (a deliberate stand-down, whatever the session reads),
   session `ABSENT`, or no session recorded on the page. This is the only answer that licenses a
   caller to hand the subject to another keeper.
-- **`cannot-tell`** — an unreadable probe, **and** the loop states that mean "deliberately not
-  running": `SLEEPING` (date-gated), `UNARMED` (nothing ever armed it) and `INVALID` (a record
-  that cannot be read). Never read as `not-owner`: handing a subject on during a failed read is
-  how a second writer lands on a live one.
+- **`cannot-tell`** — an unreadable probe, a loop record on another tier (`WRONG-BRANCH`), **and**
+  the loop states that mean "deliberately not running" or "the session is gone while the arm
+  record is fresh": `SLEEPING` (date-gated), `UNARMED` (nothing ever armed it), `INVALID` (a
+  record that cannot be read) and `EXITED` (the session the arm record names is gone). Never read
+  as `not-owner`: handing a subject on during a failed read is how a second writer lands on a
+  live one.
 
 ### Adopt or close
 
