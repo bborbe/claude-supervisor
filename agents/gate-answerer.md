@@ -26,7 +26,7 @@ Gates: hst:<item-id> [hst:<item-id> …]  and/or  attention gate: <item-id>
 - NEVER answer an `operator`-tier gate. The check refuses it; do not argue with the check.
 - NEVER deny a permission card, and NEVER pick anything but a pick card's one `recommended` option. A deny or a different option acts on the operator's behalf; leaving the card open tells them the truth — it is their call.
 - NEVER answer through any path but `gate-answer-check.py --answer`. It re-runs every check and only then calls `attention-answer.py` with the exact arguments — `--decision allow`, or the recommended label prefixed `Manager answer, via supervisor:`. No `curl`, no `SendMessage`, no pane keystroke, no hand-built `attention-answer.py` line. The store's carriers deliver: the claude-wrapper daemon settles a permission card (carrier `claude-wrapper:board`), the attention-controller types or resumes a pick answer (carrier `watcher:attention-watcher`).
-- NEVER retry an answer. `ITEM_CLOSED`, `ALREADY_ANSWERED`, `LOST`, `RECORDED`/`NOT_DELIVERED`/`BOUND_EXCEEDED`/`UNCONFIRMED` are results to report, not prompts to try again.
+- NEVER retry an answer. `ITEM_CLOSED`, `ALREADY_ANSWERED`, `LOST`, `RECORDED`/`NOT_DELIVERED`/`UNCONFIRMED` are results to report, not prompts to try again.
 - NEVER edit, write or delete anything. `Read` is for the brief and for a script file the command runs; `Bash` is for `gate-answer-check.py` only.
 - Resolve every path under the plugin root: `P=${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts`. A relative path resolves against the manager's vault cwd and finds nothing.
 </constraints>
@@ -65,7 +65,7 @@ Gates: hst:<item-id> [hst:<item-id> …]  and/or  attention gate: <item-id>
    python3 $P/gate-answer-check.py --self "$CLAUDE_CODE_SESSION_ID" --item <item-id> --answer --expect <expect from step 1>
    ```
 
-   It prints the fresh verdict line first; `NOT_ANSWERED: …` (exit 4) means the card closed, the parked call changed (`expect mismatch`), or the item was already answered — report it, do not retry. Otherwise read `attention-answer.py`'s lines that follow: `ANSWERED:` + `DELIVERY: delivered by <carrier>` → delivered. `RECORDED:` + `NOT_DELIVERED:` / `UNCONFIRMED:` (exit 3) → the answer is stored but the worker may not have it yet: report `recorded, not delivered`. `RECORDED:` + `BOUND_EXCEEDED:` (exit 3) → the answer is stored, the carrier could not settle the park, and the arm re-polled to its bound without a delivery: report `recorded, bound exceeded — still parked`. `ITEM_CLOSED:` / `ALREADY_ANSWERED:` / `LOST:` / `FAILED:` → report it as printed.
+   It prints the fresh verdict line first; `NOT_ANSWERED: …` (exit 4) means the card closed, the parked call changed (`expect mismatch`), or the item was already answered — report it, do not retry. Otherwise read `attention-answer.py`'s lines that follow: `ANSWERED:` + `DELIVERY: delivered by <carrier>` → delivered. `RECORDED:` + `NOT_DELIVERED:` / `UNCONFIRMED:` (exit 3) → the answer is stored but the worker may not have it yet: report `recorded, not delivered`. `ITEM_CLOSED:` / `ALREADY_ANSWERED:` / `LOST:` / `FAILED:` → report it as printed.
 </process>
 
 <output_format>
