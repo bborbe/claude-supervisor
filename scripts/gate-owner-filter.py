@@ -240,6 +240,33 @@ excluded(role-human): N` line on
 stderr — which is what makes an empty result legible as "nothing to filter" rather
 than "the filter is broken". `excluded` is a separate family from `dropped` on
 purpose: see § GOAL SCOPE.
+
+## STOOD DOWN — a live manager whose round stopped
+
+Every hop above decides from the spawn edge and the live registry, and both
+answer *"is this session running"* — never *"is it still doing its job"*. A
+manager that ran `/supervisor:stop` keeps its session (`commands/stop.md`: the
+stand-down disarms the round, it does not close the session), so the spawn edge
+still reads it as a live peer manager and hands it gates it will never answer,
+while `scripts/owner.py` — the one ownership definition — already answers
+`not-owner` (`loop-stopped`) and names the topic manager as the keeper.
+
+Three sites read `not-owner` and route on the keeper chain instead of emitting or
+dropping to the stood-down manager:
+
+  * `own-worker` — the stood-down watcher's own workers' gates. It is no longer
+    a manager, so the row leaves for its keeper rather than costing the
+    stood-down manager a turn.
+  * `peer-manager` — a peer watcher must not hand a worker's gate to a manager
+    that stood down; the row goes to the topic manager that keeps it.
+  * `peer-manager-own` — the gated manager's own gate, one hop out.
+
+The verdict is the resolver's, never this file's: `_peer_stood_down` asks
+`owner.registration` / `owner.loop_state` and combines them with
+`owner.verdict_of`, and `_self_stood_down` reads the verdict `scope_input`
+already resolved. ⚠️ **Only a definite `not-owner` re-routes.** `owner` keeps
+the drop, and `cannot-tell` keeps it too — an unmeasurable peer is not an absent
+one, and routing on it would move a gate off a manager that may be answering.
 """
 
 import argparse
@@ -470,6 +497,17 @@ NO_FLEET_SUFFIX = "-no-fleet"
 KEEPER_SUFFIXES = ("-goal", "-topic")
 #: The fail-open spelling of `unowned`; the bucket the live verification quotes.
 UNOWNED_NO_FLEET = UNOWNED + NO_FLEET_SUFFIX
+#: A LIVE manager the resolver says owns nothing — a deliberate stand-down (`loop STOPPED`) or
+#: a session whose loop it cannot read as armed. It is NOT `dead-manager`: the session is
+#: running, so the spawn edge reads it as a peer and hands it gates it will never answer.
+#: The two sites that must not do that are the spawn edge (`peer-manager`) and the gated
+#: manager's own gate (`peer-manager-own`); both route on the keeper chain instead.
+STOOD_DOWN = "stood-down"
+#: How long one peer-ownership answer is believed. Mirrors `session-scope.py`'s
+#: `KEEPER_TTL_SECONDS`: a `Scope` lives for a whole arm and "is this peer still armed" is a
+#: fact that changes inside it, so the answer is bounded rather than pinned. The price is one
+#: files-only read per distinct peer per minute.
+PEER_OWNER_TTL_SECONDS = 60.0
 
 
 class _Unreadable:
@@ -544,17 +582,18 @@ def scope_input(self_id, vault_paths=None):
     ⚠️ **`cannot-tell` does NOT drop the scope.** Only a definite `not-owner` does; an
     unreadable probe leaves the filter exactly as it was, which is the direction every hop in
     this file fails.
+
+    ⚠️ **A `not-owner` is handed to `load()`, not short-circuited to an empty Scope.** `load()`
+    already drops the stamp into its unresolved branch for that verdict (so the watcher still
+    excludes nothing), and it KEEPS the vault's session → page index. That index is the keeper
+    route's only input: discarding it here made a stood-down manager's own workers' gates route
+    to the fleet instead of to the topic manager that keeps them, and duplicated the topic
+    manager's emit. The verdict rides out on `Scope.self_ownership` so `verdict()` can tell a
+    stood-down watcher from a merely unscoped one.
     """
     if not self_id:
         return _session_scope().load(None, vault_paths)
-    ownership = _owner().of_session(self_id)
-    if ownership.verdict == _owner().NOT_OWNER:
-        return _session_scope().Scope(
-            {}, {}, set(), [],
-            f"session {self_id[:8]} is stamped as a manager but is not an owner "
-            f"({ownership.reason}: {ownership.describe()})",
-        )
-    return _session_scope().load(self_id, vault_paths, ownership)
+    return _session_scope().load(self_id, vault_paths, _owner().of_session(self_id))
 
 
 def _session_scope():
@@ -722,6 +761,67 @@ def route_to_keeper(self_id, scope, session_id, fleet, reason):
         # This watcher IS the nearest live manager: the row is its own to answer.
         return EMIT, routed
     return DROP, routed
+
+
+def _self_stood_down(scope):
+    """Is THIS watcher a manager the resolver says owns nothing?
+
+    ⚠️ **`resolved` cannot answer this, which is why the verdict rides on the Scope.** An
+    unresolved scope is what a worker, a bare session and a `--pane` diagnostic all get, and
+    every one of them must keep answering its gates. Only a resolved `not-owner` — the verdict
+    `owner.py` hands a stood-down manager — makes this true. A `cannot-tell` is `False` here:
+    an unreadable probe must not silence a watcher, which is the direction every hop fails.
+    """
+    own = getattr(scope, "self_ownership", None) if scope is not None else None
+    return own is not None and own.verdict == _owner().NOT_OWNER
+
+
+def _resolve_peer_stood_down(session_id):
+    """`True` when the resolver says this LIVE manager owns nothing — the ONE predicate.
+
+    ⚠️ **This asks `owner.py`; it does not decide anything itself.** The session's liveness is
+    already established (`live`), so only its LOOP is in question — and `verdict_of` is the one
+    place the two signals are combined (`owner.py`'s module docstring). A private copy here is
+    exactly what `docs/session-tiers.md` § Keep-alive and `owner.py` exist to forbid.
+
+    Files-only and bounded: `registration()` is one JSON read and `loop_state()` one
+    `manager-liveness.py --state` (no HTTP probe). A peer with no registration answers
+    `False` — no subject to read is `cannot-tell`, and `cannot-tell` never licenses a hand-off,
+    so the spawn edge's drop stands. Any raise answers `False` for the same reason: this sits
+    on the wake path, and a crash there would cost the arm every row.
+    """
+    o = _owner()
+    try:
+        subject, branch, _why = o.registration(session_id)
+        if not subject:
+            return False
+        loop, _detail = o.loop_state(subject, branch)
+        verdict, _reason = o.verdict_of("LIVE", loop)
+    except Exception:  # noqa: BLE001 — see the docstring
+        return False
+    return verdict == o.NOT_OWNER
+
+
+def _peer_stood_down(session_id, scope):
+    """`_resolve_peer_stood_down`, memoised on the Scope for `PEER_OWNER_TTL_SECONDS`.
+
+    ⚠️ **`scope is None` is `False`, not a lookup.** `--no-scope` is the operator's explicit
+    opt-out of the vault reads; honouring it here would make a diagnostic run route rows the
+    caller asked not to have scoped. A stub scope with no `peer_owners` dict simply skips the
+    cache — the answer is still the resolver's.
+    """
+    if not session_id or scope is None:
+        return False
+    cache = getattr(scope, "peer_owners", None)
+    now = time.monotonic()
+    if cache is not None:
+        hit = cache.get(session_id)
+        if hit is not None and now < hit[0]:
+            return hit[1]
+    stood = _resolve_peer_stood_down(session_id)
+    if cache is not None:
+        cache[session_id] = (now + PEER_OWNER_TTL_SECONDS, stood)
+    return stood
 
 
 def log_items(state_dir=STATE):
@@ -986,6 +1086,15 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
         # peer spawner nor a peer's claim may silence them. The PREDECESSOR
         # warning above records a measured incident of a manager silently losing
         # its own workers; this keeps that from returning through either door.
+        #
+        # ⚠️ **A STOOD-DOWN watcher answers nothing.** Its session is still live (the
+        # stand-down disarms the round, not the session), so the spawn edge reads it as
+        # `own-worker` and it spends a full turn on gates the round that stopped no longer
+        # serves. The resolver already names the keeper above it, so route the row there
+        # instead — the topic manager's own watcher then takes it (`_peer_stood_down` below
+        # stops THAT watcher handing it straight back).
+        if _self_stood_down(scope):
+            return route_to_keeper(self_id, scope, session_id, fleet, STOOD_DOWN)
         return EMIT, "own-worker"
 
     # A pane this watcher ADOPTED is one it EXISTS to see, and the claim block below
@@ -1012,6 +1121,14 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
 
     call, reason = spawner_verdict(spawner, ledger, live)
     if call == DROP:
+        # ⚠️ **"LIVE" is not "running its round".** `spawner_verdict` drops `peer-manager` on
+        # the spawn edge alone, so a goal manager that stood down but kept its session reads
+        # as a peer and is handed gates it will never answer — while the resolver already
+        # names the topic manager as the keeper. Only a definite `not-owner` re-routes here;
+        # `owner` and `cannot-tell` keep the resolved drop (an unmeasurable peer is not an
+        # absent one, and the drop is the precise answer for it).
+        if _peer_stood_down(spawner, scope):
+            return route_to_keeper(self_id, scope, session_id, fleet, STOOD_DOWN)
         return call, reason
     # ⚠️ The routed limb is applied LAST, after hop 3b and after the claim block, and the
     # placement is load-bearing rather than tidy. An earlier cut returned the routed drop
@@ -1050,6 +1167,10 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
         # nobody. An unreadable registry (`live is None`) falls through for the
         # same fail-open reason every other hop takes it.
         if live is not None and session_id in live:
+            # The same stand-down case one hop out: the gated manager is live but owns
+            # nothing, so its own gate belongs to the keeper above it, not to every peer.
+            if _peer_stood_down(session_id, scope):
+                return route_to_keeper(self_id, scope, session_id, fleet, STOOD_DOWN)
             return DROP, "peer-manager-own"
 
     # The spawner path emits, so the claim can only ADD a drop. Its fail-open
