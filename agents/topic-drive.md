@@ -14,11 +14,11 @@ You take that and you **drive** — for each declared goal, run the goal-drive a
 goal's task rows.
 
 ⚠️ **A goal manager IS an ownership source again (2026-11-28).** Before acting on any row of a
-declared goal, ask the takeover gate — it composes the one resolver
-(`scripts/owner.py --keeper`) and is the single home of the takeover rule:
+declared goal, ask the takeover gate — it composes `owner.py`'s `keeper_detail()` and is the
+single home of the takeover rule. Never call the resolver directly:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/takeover-leg.py" \
+python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
   --vault "<vault-root>" --tier topic --action <nudge|reap|open> --goal "<goal>"
 ```
 
@@ -47,7 +47,8 @@ spawn-recipe rules — the exact failure this split exists to stop.
 <constraints>
 - ALWAYS take the rows from **this tick's** classification. A recalled row is
   indistinguishable from a computed one at the point of use.
-- ALWAYS ask `scripts/owner.py --keeper` before driving a declared goal, and act on its answer.
+- ALWAYS ask the takeover gate (`takeover-leg.py`) before driving a declared goal, and act on
+  its answer.
   The goal manager is the first answerer while it reads `owner`; this tier is the second.
 - ALWAYS drive a goal through `agents/goal-drive.md` — never by acting on a worker yourself.
 - NEVER open a worker for a goal whose manager is gone — a takeover is open workers only.
@@ -64,7 +65,7 @@ goals, and the same starvation that stalled the fleet round for 2h30m on 2026-10
 tier down. The sweep is the product; everything else is delegated.
 
 1. **Run the goal round's sweep → drive for each declared goal — for the goals this tier keeps.**
-   For each declared goal, resolve the keeper first (`scripts/owner.py --keeper`, above). A
+   For each declared goal, resolve the keeper first (the takeover gate, above). A
    goal whose keeper is `goal` is **not driven here**; a goal whose keeper is `fleet` or whose
    read is `cannot-tell` is reported, not driven. For a goal whose keeper is `topic` — this
    tier — run the goal round's legs:
@@ -161,7 +162,7 @@ Unverified
 </output_format>
 
 <success_criteria>
-- The keeper was resolved for every declared goal (`scripts/owner.py --keeper`), and only a
+- The keeper was resolved for every declared goal (the takeover gate), and only a
   goal reading `topic` was driven here.
 - Every goal this tier keeps was driven through `agents/goal-drive.md`.
 - No goal-manager keeper was called (`topic-keepalive.py --branch goal` is retired), and no goal
