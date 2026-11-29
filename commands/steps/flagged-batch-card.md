@@ -55,7 +55,11 @@ named approval reason (this task adds `awaiting-approval`), select on that token
    ```
 
    ⚠️ **A per-row key cannot express a batch** — one card carries one dedup key, so the set is the
-   unit. A row already in an open batch produces no second card.
+   unit. A row already in an **open** batch produces no second card.
+   ⚠️ **Suppression is open-scoped** (`attention-card-lookup.py:6-8`): the key suppresses a second
+   card only while the batch is open. Once the operator answers, the same key writes a new row —
+   which is correct here: an approved row leaves the census, so the set shrinks and the next round
+   posts a new key; a dismissed batch re-asks, because the ask was never answered.
 
 4. **Print the count before posting** — the round's own line, so a quiet round and a failed read
    never render the same.
@@ -69,14 +73,22 @@ named approval reason (this task adds `awaiting-approval`), select on that token
 5. **Post ONE card.**
 
    ```bash
+   TASK_ARGS=()
+   while IFS= read -r title; do
+     TASK_ARGS+=(--task "$title")
+   done < <(cut -d'|' -f3 /tmp/flagged-approval-rows.txt)
+
    python3 "$P/attention-ask.py" post-batch \
      --producer-kind manager \
      --dedup-key "$KEY" \
-     --task "$(cut -d'|' -f3 /tmp/flagged-approval-rows.txt | sed 's/^/- /' | paste -sd'\n' -)" \
+     "${TASK_ARGS[@]}" \
      --context 'Flagged rows waiting only on your approval. Approving opens each one; the fleet will not approve them for you.' \
      --risk routine
    ```
 
+   ⚠️ **One `--task` per row — it is `action="append"`, not a list argument.** Passing the rows
+   joined by newlines as a single `--task` builds one entry containing every name, which breaks
+   `post-batch`'s count and numbering; the loop above is the contract (`attention-ask.py:1531`).
    ⚠️ **Name every row in its own words** — `cut -f3` keeps the page title; never summarise a
    name away. ⚠️ **`--producer-kind manager`, and no `--liveness-ref` override** — the batch is the
    fleet's own ask, not a relay of a worker's question, so the default `owner:<this session>` is
