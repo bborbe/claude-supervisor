@@ -40,6 +40,8 @@ STATUS_UNRESOLVABLE = "unresolvable"
 STATUS_NO_TASK = "no-task"
 STATUS_SCAN_FAILED = "scan-failed"
 
+_DECISION_HEADING = re.compile(r"(?m)^#\s+Decision\s*$")
+
 _DEFAULT_ROOT = os.path.expanduser("~/Documents/Obsidian")
 
 # Task directory names are per-vault configured, not fixed: private-personal and
@@ -162,10 +164,16 @@ def resolve(task_path, root=None):
         return {"status": STATUS_UNRESOLVABLE, "task": task_path, "record": None,
                 "reason": f"cannot read task: {err}"}
 
-    front, _ = split_frontmatter(text)
+    front, body = split_frontmatter(text)
     task_name = os.path.splitext(os.path.basename(task_path))[0]
     task_id = str(front.get("task_identifier", "")).strip()
     required = str(front.get("required_decision", "")).strip()
+
+    # The other two marks SC1 names. A task carrying either waits on a decision
+    # even when no record exists yet — the incident this gate targets had no
+    # record at all, so reading records alone would miss exactly that case.
+    flagged = str(front.get("wide_reach_decision", "")).strip().lower() == "pending"
+    block = bool(_DECISION_HEADING.search(body))
 
     try:
         title_unique = _title_occurrences(task_name, root) == 1
@@ -190,8 +198,14 @@ def resolve(task_path, root=None):
         if not named:
             return {"status": STATUS_UNRESOLVABLE, "task": task_path, "record": required,
                     "reason": f"required_decision {required!r} names no existing record"}
+        # The named record is the ONLY one that can mark this task accepted; an
+        # unrelated acked record must not satisfy the gate.
+        candidates = named
 
     if not candidates:
+        if flagged or block:
+            return {"status": STATUS_PENDING, "task": task_path, "record": None,
+                    "reason": "task carries a decision mark with no record"}
         return {"status": STATUS_NONE, "task": task_path, "record": None, "reason": ""}
 
     # A record counts as accepted only when acked_revision matches the current

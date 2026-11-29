@@ -601,15 +601,16 @@ def wide_reach_refusal(options, producer_id):
     fail-open hole the whole change exists to close. A resolver that cannot
     load is treated as `scan-failed` for the same reason.
     """
+    # A card with no options asks nothing — it is the announcement route the
+    # refusal message below tells the operator to post. Refusing it too would
+    # leave no legal way to announce a pending decision, so this precedes every
+    # failure path including an unavailable resolver.
+    if not options:
+        return None
     guard = wide_reach_guard()
     if guard is None:
         return ("the wide-reach decision resolver is unavailable, so this card "
                 "cannot be checked. Re-run with --force if the card is deliberate.")
-    # A card with no options asks nothing — it is the announcement route the
-    # refusal message below tells the operator to post. Refusing it too would
-    # leave no legal way to announce a pending decision.
-    if not options:
-        return None
     try:
         result = guard.resolve_for_session(producer_id)
     except Exception as err:
