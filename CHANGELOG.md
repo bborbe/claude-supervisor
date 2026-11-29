@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.384.1
 
 - fix: **a live-but-lapsed goal manager is carded again, and the docs stop claiming a crashed topic-declared goal is auto-resumed.** The 2026-11-24 goal-tier retirement left `scripts/crashed-managers.py` treating `branch == goal` as retired, so an uncovered live-but-lapsed goal manager produced no card; the tier was revived 2026-11-28 (PR #1122), so an `in_progress` goal is now evaluated and carded exactly like a topic (a `todo`/`backlog` goal has no manager to keep, so it is reported, never carded). `docs/session-tiers.md:296` is corrected from the false "an unflagged goal whose manager died is still resumed" to the shipped behaviour: a topicless goal is kept by `topicless-goal-keepalive.py`, while a topic-declared goal's crashed manager is not resumed today (the automatic path is a follow-up). Tests: `scripts/tests/test_crashed_managers.py`.
 
