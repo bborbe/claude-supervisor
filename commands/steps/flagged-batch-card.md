@@ -81,14 +81,22 @@ named approval reason (this task adds `awaiting-approval`), select on that token
    mkdir -p "$STATE_DIR"
    ITEM_FILE="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16).item"
    if [ -f "$ITEM_FILE" ] && \
-      python3 "$P/attention-ask.py" poll "$(cat "$ITEM_FILE")" 2>/dev/null | grep -q '^ANSWERED'; then
+      python3 "$P/attention-ask.py" poll "$(cat "$ITEM_FILE")" 2>/dev/null | grep -q '^ANSWERED:'; then
      printf 'flagged card: set already answered (%s)\n' "$(cat "$ITEM_FILE")"
      exit 0
    fi
    ```
 
+   ⚠️ **Match `^ANSWERED:` with the colon.** `poll` prints `ANSWERED_BY:` / `ANSWERED_CLIENT:` /
+   `ANSWERED_AT:` lines under an accepted answer, so a bare `^ANSWERED` also matches them — but
+   more importantly the loose form reads a `DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED:` result
+   as an answer and silently never re-asks. Only the `ANSWERED:` terminal releases the gate
+   (`scripts/attention-ask.py` lines 17–26); every other terminal leaves it un-released.
+
    ⚠️ **The key is the SET, so an approval that opens a row shrinks the set and mints a new key**
-   — the next round cards whatever is left. A dismissed batch keeps its key and is not re-asked.
+   — the next round cards whatever is left. A dismissed or declined batch keeps its key and
+   **is re-asked** on the next round: a dismissal is not an answer, so the gate stays open and
+   the open-scoped dedup no longer suppresses it.
 
 6. **Post ONE card.**
 
