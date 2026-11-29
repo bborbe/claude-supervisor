@@ -43,12 +43,14 @@ var retiredVaults = map[string]string{
 //   - THAT session's own registration, `<WorkerManagerDir>/<session>.json`,
 //     names a subject with the same branch and the same slug — the marker
 //     carries a slug, which cannot be turned back into a name, and a session
-//     that has since registered another subject no longer manages this one;
+//     that has since registered another subject no longer manages this one.
+//     A session with no registration at all is named from the vault instead —
+//     see unregisteredSubject;
 //   - the registration's `vault` is this gate's vault. Both stores are global to
 //     the machine, so without this a manager armed in another vault would get a
 //     same-named page here ticked, and woken, as its own;
-//   - no `<StateDir>/<branch>--<slug>.stopped` marker stands — a stand-down is a
-//     decision, never a lapse;
+//   - no stand-down marker stands, in either spelling (stoodDown) — a
+//     stand-down is a decision, never a lapse;
 //   - the subject resolves to a page of that same branch in cfg.Vault.
 //
 // ⚠️ A `.sleeping` marker is deliberately NOT a filter. The wake command's guard
@@ -57,14 +59,22 @@ var retiredVaults = map[string]string{
 // which is exactly the subject that is due.
 //
 // ⚠️ Every unreadable input reads as "not armed", never as armed. The second
-// return names each live-armed marker that was withheld and why, so a quiet pass
-// is distinguishable from a pass that could not read. A marker whose session is
+// return names each live-armed marker that was withheld and why — and an
+// unreadable session registry — so a quiet pass is distinguishable from a pass
+// that could not read. A marker whose session is
 // gone is silent: that is the ordinary end of a manager, not a finding. The
 // configured list is unaffected either way.
 func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld []string) {
 	entries, err := os.ReadDir(cfg.StateDir)
 	if err != nil {
 		return nil, nil
+	}
+	if _, err := os.ReadDir(cfg.RegistryDir); err != nil {
+		// ReadRegistry answers an unreadable directory with an empty map, which
+		// would read below as "every arming session is gone" and log `armed=0` —
+		// the same line as a machine with no managers. It is a failed read, so it
+		// is named: nothing is armed and the pass says why.
+		return nil, []string{"session registry unreadable (" + cfg.RegistryDir + ")"}
 	}
 	registry, _ := ReadRegistry(ctx, cfg.RegistryDir)
 	for _, entry := range entries {
@@ -81,7 +91,7 @@ func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld
 		if !ok || !registry[sessionID].Alive {
 			continue // never armed, or the arming session is gone
 		}
-		subject, reason := armedSubject(ctx, cfg, sessionID, branch, slug)
+		subject, reason := armedSubject(ctx, cfg, sessionID, registry[sessionID].Cwd, branch, slug)
 		if reason != "" {
 			withheld = append(withheld, key+" ("+reason+")")
 			continue
@@ -98,12 +108,43 @@ func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld
 func armedSubject(
 	ctx context.Context,
 	cfg Config,
-	sessionID, branch, slug string,
+	sessionID, sessionCwd, branch, slug string,
+) (subject string, reason string) {
+	subject, reason = registeredSubject(ctx, cfg, sessionID, sessionCwd, branch, slug)
+	if reason != "" {
+		return "", reason
+	}
+	stopped, err := stoodDown(cfg.StateDir, branch, slug)
+	if err != nil {
+		return "", "stand-down unreadable"
+	}
+	if stopped {
+		return "", ""
+	}
+	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
+	if err != nil || resolved != branch {
+		return "", "no " + branch + " page in this vault"
+	}
+	return subject, ""
+}
+
+// registeredSubject names the subject the arming session manages, bound to this
+// gate's vault, or the reason it cannot be named.
+//
+// The session's own registration is the source when it exists. When it does not,
+// the name comes from the vault itself — see unregisteredSubject.
+func registeredSubject(
+	ctx context.Context,
+	cfg Config,
+	sessionID, sessionCwd, branch, slug string,
 ) (subject string, reason string) {
 	registration := filepath.Join(cfg.WorkerManagerDir, sessionID+".json")
 	raw, err := os.ReadFile(registration) //nolint:gosec // the manager state dir plus a registry session id
+	if os.IsNotExist(err) {
+		return unregisteredSubject(ctx, cfg, sessionCwd, branch, slug)
+	}
 	if err != nil {
-		return "", "arming session has no registration"
+		return "", "arming session's registration is unreadable"
 	}
 	var record struct {
 		Subject string `json:"subject"`
@@ -122,18 +163,110 @@ func armedSubject(
 	if vaultName(record.Vault) != vaultName(cfg.Vault) {
 		return "", "armed in vault " + vaultName(record.Vault)
 	}
-	_, err = os.Stat(filepath.Join(cfg.StateDir, branch+"--"+slug+".stopped"))
-	if err == nil {
-		return "", ""
-	}
-	if !os.IsNotExist(err) {
-		return "", "stand-down unreadable"
-	}
-	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
-	if err != nil || resolved != branch {
-		return "", "no " + branch + " page in this vault"
-	}
 	return subject, ""
+}
+
+// unregisteredSubject names an armed subject whose session wrote no registration.
+//
+// An arm writes the marker; the registration is written by a separate step, a
+// subject resolution, and a manager that armed without one has a loop the wake
+// command resolves (it reads the marker) and the gate used to withhold. Measured
+// 2026-11-29: a live goal manager armed this way was the one subject the first
+// deployed pass named `arming session has no registration` and did not tick.
+//
+// Both facts the registration carried are recovered from sources that cannot be
+// another vault's:
+//
+//   - the VAULT from the session's own working directory, which must be this
+//     gate's vault or inside it. A session running anywhere else is withheld —
+//     the marker store is global to the machine, so without a binding a manager
+//     of another vault would get a same-named page here ticked as its own;
+//   - the NAME from this vault's own page folder: the one page of the branch
+//     whose name slugs to the marker's slug. Two such pages is a refusal.
+func unregisteredSubject(
+	ctx context.Context,
+	cfg Config,
+	sessionCwd, branch, slug string,
+) (subject string, reason string) {
+	if !insideVault(cfg.Vault, sessionCwd) {
+		return "", "arming session has no registration and does not run in this vault"
+	}
+	folder := "24 Goals"
+	if branch == "topic" {
+		folder = "23 Topics"
+	}
+	entries, err := os.ReadDir(filepath.Join(cfg.Vault, folder))
+	if err != nil {
+		return "", "arming session has no registration and " + folder + " is unreadable"
+	}
+	matches := 0
+	for _, entry := range entries {
+		name, isPage := strings.CutSuffix(entry.Name(), ".md")
+		if entry.IsDir() || !isPage {
+			continue
+		}
+		if pageSlug, err := Slug(ctx, name); err == nil && pageSlug == slug {
+			subject = name
+			matches++
+		}
+	}
+	switch matches {
+	case 1:
+		return subject, ""
+	case 0:
+		return "", "no " + branch + " page in this vault"
+	default:
+		return "", "arming session has no registration and several pages share its slug"
+	}
+}
+
+// insideVault reports whether dir is the vault directory or lies inside it.
+// Both sides are made absolute and symlink-resolved where they can be; an empty
+// or unresolvable directory is outside.
+func insideVault(vault, dir string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(vault) == "" {
+		return false
+	}
+	root, rootErr := canonicalDir(vault)
+	inner, innerErr := canonicalDir(dir)
+	if rootErr != nil || innerErr != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, inner)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// canonicalDir is the absolute, symlink-resolved form of a directory.
+func canonicalDir(dir string) (string, error) {
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
+}
+
+// stoodDown reports whether a stand-down marker stands for the subject.
+//
+// Two spellings count, as they do for `manager-liveness.py`: the branch-keyed
+// `<branch>--<slug>.stopped`, and the legacy `<slug>.stopped` written before
+// records carried their branch. A legacy marker left unmigrated is still a
+// decision to stop; reading only the new name would tick, and wake, a manager
+// that was told to stand down. Any error other than "not found" is returned, so
+// the caller withholds rather than treating an unreadable marker as absent.
+func stoodDown(stateDir, branch, slug string) (bool, error) {
+	for _, name := range []string{branch + "--" + slug + ".stopped", slug + ".stopped"} {
+		_, err := os.Stat(filepath.Join(stateDir, name))
+		if err == nil {
+			return true, nil
+		}
+		if !os.IsNotExist(err) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // vaultName folds a vault as a registration or a flag spells it — a bare name, a

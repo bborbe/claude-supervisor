@@ -63,6 +63,13 @@ func (f *armedFixture) alive(session string) {
 		fmt.Sprintf(`{"sessionId":%q,"pid":%d,"status":"idle"}`, session, os.Getpid()))
 }
 
+// aliveIn lists a session in the registry under this process's pid, running in
+// the given working directory.
+func (f *armedFixture) aliveIn(session, cwd string) {
+	f.write(f.cfg.RegistryDir, session+".json",
+		fmt.Sprintf(`{"sessionId":%q,"pid":%d,"status":"idle","cwd":%q}`, session, os.Getpid(), cwd))
+}
+
 // arm writes the `.session` marker `manager-liveness.py --arm` writes.
 func (f *armedFixture) arm(key, session string) {
 	f.write(f.cfg.StateDir, key+".session", session+"\n")
@@ -159,16 +166,79 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 		gomega.Expect(vaultName("")).To(gomega.Equal("(none)"))
 	})
 
-	ginkgo.It("withholds a marker whose session has no registration of its own", func() {
-		fixture.alive(armedDeadSession)
-		fixture.register(armedDeadSession, "Parity Goal", "goal", "vault")
-		fixture.arm("goal--parity-goal", armedLiveSession)
+	ginkgo.It("names an unregistered arming session's subject from the vault's own page", func() {
+		// The arm wrote the marker; no resolution ever wrote a registration. The
+		// session runs inside this vault, and the vault has exactly one goal page
+		// that slugs to the marker.
+		vault, err := filepath.Abs(fixture.cfg.Vault)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		fixture.aliveIn(armedDeadSession, filepath.Join(vault, "24 Goals"))
+		fixture.arm("goal--parity-goal", armedDeadSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Goal"}))
+		gomega.Expect(withheld).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("names an unregistered topic the same way", func() {
+		vault, err := filepath.Abs(fixture.cfg.Vault)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		fixture.aliveIn(armedDeadSession, vault)
+		fixture.arm("topic--parity-topic", armedDeadSession)
+
+		subjects, _ := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Topic"}))
+	})
+
+	ginkgo.It("withholds an unregistered arming session that runs outside this vault", func() {
+		// Without a registration nothing but the working directory says which
+		// vault the manager belongs to; another vault's manager must not get a
+		// same-named page here ticked as its own.
+		fixture.aliveIn(armedDeadSession, ginkgo.GinkgoT().TempDir())
+		fixture.arm("goal--parity-goal", armedDeadSession)
 
 		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
 
 		gomega.Expect(subjects).To(gomega.BeEmpty())
 		gomega.Expect(withheld).To(gomega.ConsistOf(
-			"goal--parity-goal (arming session has no registration)"))
+			"goal--parity-goal (arming session has no registration and does not run in this vault)"))
+	})
+
+	ginkgo.It("withholds an unregistered arming session whose registry record has no cwd", func() {
+		fixture.arm("goal--parity-goal", armedLiveSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("withholds an unregistered arm whose slug matches no page of that branch", func() {
+		vault, err := filepath.Abs(fixture.cfg.Vault)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		fixture.aliveIn(armedDeadSession, vault)
+		fixture.arm("goal--parity-topic", armedDeadSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.ConsistOf(
+			"goal--parity-topic (no goal page in this vault)"))
+	})
+
+	ginkgo.It("omits, silently, a subject stood down by a legacy unprefixed marker", func() {
+		// Written before stand-down records carried their branch. It is still a
+		// decision to stop.
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		fixture.arm("goal--parity-goal", armedLiveSession)
+		fixture.write(fixture.cfg.StateDir, "parity-goal.stopped", "")
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("withholds a marker whose session has since registered another subject", func() {
@@ -260,14 +330,29 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("reads an unreadable registry as nothing armed", func() {
+	ginkgo.It("names an unreadable registry instead of reporting nothing armed", func() {
+		// An unreadable registry and a machine with no managers must not log the
+		// same `armed=0`.
 		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
 		fixture.arm("goal--parity-goal", armedLiveSession)
 		fixture.cfg.RegistryDir = filepath.Join(fixture.cfg.RegistryDir, "missing")
 
-		subjects, _ := ArmedSubjects(ctx, fixture.cfg)
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
 
 		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.ConsistOf(
+			"session registry unreadable (" + fixture.cfg.RegistryDir + ")"))
+	})
+
+	ginkgo.It("answers nothing withheld for a readable registry that lists no session", func() {
+		gomega.Expect(os.Remove(filepath.Join(fixture.cfg.RegistryDir, "live.json"))).To(gomega.Succeed())
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		fixture.arm("goal--parity-goal", armedLiveSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 })
 
@@ -436,5 +521,91 @@ var _ = ginkgo.Describe("the runner ticks an armed goal no list configures", fun
 
 		gomega.Expect(runner.passConfigs(context.Background())).To(gomega.BeEmpty())
 		gomega.Expect(collector.count("sweep-gate subjects")).To(gomega.Equal(0))
+	})
+})
+
+var _ = ginkgo.Describe("baselineTick", func() {
+	var (
+		runner    *TickRunner
+		cfg       Config
+		statePath string
+	)
+
+	// age writes the state file and dates it that far before the fixed clock.
+	age := func(d time.Duration) {
+		gomega.Expect(os.WriteFile(statePath, []byte(`{"digest":"x"}`), 0o600)).To(gomega.Succeed())
+		stamp := time.Time(fixedClock().Now()).Add(-d)
+		gomega.Expect(os.Chtimes(statePath, stamp, stamp)).To(gomega.Succeed())
+	}
+
+	ginkgo.BeforeEach(func() {
+		runner = &TickRunner{Interval: 15 * time.Minute}
+		cfg = Config{Now: fixedClock(), newlyArmed: true}
+		statePath = filepath.Join(ginkgo.GinkgoT().TempDir(), "subject.json")
+	})
+
+	ginkgo.It("is a baseline for a newly armed subject with no stored digest", func() {
+		gomega.Expect(runner.baselineTick(cfg, statePath)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("is a baseline for a newly armed subject whose digest is stale", func() {
+		// Ticked long ago, armed again now: the old digest would read as a change
+		// straight after the round that armed it.
+		age(24 * time.Hour)
+
+		gomega.Expect(runner.baselineTick(cfg, statePath)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("is not a baseline when the digest is fresh — the daemon restarted", func() {
+		// The previous pass is unknown only because the process is new. The
+		// subject was ticked one interval ago, so a change now is a real one.
+		age(15 * time.Minute)
+
+		gomega.Expect(runner.baselineTick(cfg, statePath)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("is never a baseline for a subject the previous pass already derived", func() {
+		cfg.newlyArmed = false
+
+		gomega.Expect(runner.baselineTick(cfg, statePath)).To(gomega.BeFalse())
+		age(24 * time.Hour)
+		gomega.Expect(runner.baselineTick(cfg, statePath)).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("passConfigs marks a subject newly armed once", func() {
+	ginkgo.It("marks it on the pass that first derives it and not on the next", func() {
+		fixture := newArmedFixture()
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		fixture.arm("goal--parity-goal", armedLiveSession)
+		cfg := fixture.cfg
+		cfg.Logf = func(string, ...any) {}
+		runner := &TickRunner{Base: cfg, Logf: cfg.Logf}
+
+		first := runner.passConfigs(context.Background())
+		second := runner.passConfigs(context.Background())
+
+		gomega.Expect(first).To(gomega.HaveLen(1))
+		gomega.Expect(first[0].newlyArmed).To(gomega.BeTrue())
+		gomega.Expect(second).To(gomega.HaveLen(1))
+		gomega.Expect(second[0].newlyArmed).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("marks it again after a pass in which it was not armed", func() {
+		fixture := newArmedFixture()
+		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
+		fixture.arm("goal--parity-goal", armedLiveSession)
+		cfg := fixture.cfg
+		cfg.Logf = func(string, ...any) {}
+		runner := &TickRunner{Base: cfg, Logf: cfg.Logf}
+
+		runner.passConfigs(context.Background())
+		fixture.write(cfg.StateDir, "goal--parity-goal.stopped", "")
+		gomega.Expect(runner.passConfigs(context.Background())).To(gomega.BeEmpty())
+		gomega.Expect(os.Remove(filepath.Join(cfg.StateDir, "goal--parity-goal.stopped"))).To(gomega.Succeed())
+		third := runner.passConfigs(context.Background())
+
+		gomega.Expect(third).To(gomega.HaveLen(1))
+		gomega.Expect(third[0].newlyArmed).To(gomega.BeTrue())
 	})
 })
