@@ -573,6 +573,66 @@ _GREPS = {"grep", "egrep", "fgrep", "zgrep"}
 _GLOB_READERS = {"cat", "head", "tail", "less", "more", "strings", "xxd", "od", "hexdump", "grep",
                  "egrep", "fgrep", "jq", "wc", "file", "bat"}
 
+# grep flags that consume a value. Needed only to tell a grep's PATTERN operand from its path
+# operands: a value flag can swallow the next token, and a pattern must never be probed as a path.
+_GREP_SHORT_VALUE = frozenset("efmABCdD")
+_GREP_LONG_VALUE = frozenset({
+    "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
+    "--directories", "--devices", "--include", "--exclude", "--exclude-dir", "--label",
+})
+
+
+def _grep_path_operands(rest):
+    """grep's PATH operands, with the operand it treats as its PATTERN removed.
+
+    A pattern is not a path: `grep -o "down[^.]*hold"` names no file, and probing the `[` in a
+    regex class as a path glob read it as a whole-tree glob of home, parking a read-only extract
+    operator-tier `secret` (measured 2026-11-29). `-e`/`--regexp` supply the pattern; `-f`/`--file`
+    supply a pattern FILE, which is a path and stays probed. With either, every positional operand
+    is a path; without them the first positional is the pattern. The caller's `/` fallback is left
+    untouched, so a bare glob PATH (`grep x *`) is still read as a possible whole-tree read.
+    """
+    paths, explicit, i = [], False, 0
+    while i < len(rest):
+        x = rest[i]
+        if x == "--":
+            paths.extend(rest[i + 1:])
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name in ("--regexp", "--file"):
+                explicit = True
+                if not eq:
+                    val = rest[i + 1] if i + 1 < len(rest) else ""
+                    i += 1
+                if name == "--file":
+                    paths.append(val)
+            elif not eq and name in _GREP_LONG_VALUE:
+                i += 1  # this option's value (a count, or a filename pattern) is not a read
+            i += 1
+            continue
+        if x.startswith("-") and len(x) > 1:
+            for pos, ch in enumerate(x[1:]):
+                if ch in _GREP_SHORT_VALUE:
+                    inline = x[2 + pos:]
+                    if inline:
+                        val = inline
+                    else:
+                        val = rest[i + 1] if i + 1 < len(rest) else ""
+                        i += 1
+                    if ch in ("e", "f"):
+                        explicit = True
+                        if ch == "f":
+                            paths.append(val)
+                    break
+            i += 1
+            continue
+        paths.append(x)
+        i += 1
+    if not explicit and paths:
+        paths.pop(0)  # the first positional operand is the pattern
+    return paths
+
 
 def _whole_tree_read(name, rest):
     """True when the command reads a broad directory recursively, or globs into one.
@@ -593,22 +653,13 @@ def _whole_tree_read(name, rest):
     if name == "ls" and recursive:
         return any(_BROAD_DIR.match(x) for x in operands) or not operands
     if name in _GLOB_READERS:
-        for x in operands:
+        # grep's operands are not all paths — the first is its pattern unless -e/-f supplied it.
+        # A pattern must not be probed as a path glob, but every real path operand keeps the `/`
+        # fallback below, so `cd ~/.claude && grep x *` is still a whole-tree read.
+        candidates = _grep_path_operands(rest) if name in _GREPS else operands
+        for x in candidates:
             m = re.search(r"[*?\[]", x)
-            if not m:
-                continue
-            d = os.path.dirname(x[:m.start()] + "x")
-            if not d:
-                # A bare glob has no directory component, so it expands in the CWD, which the
-                # caller's rubric confines. For grep that operand is usually its PATTERN — a regex
-                # class like `down[^.]*hold` is not a path — and the old `/` fallback read it as a
-                # whole-tree read of home, parking a read-only extract operator-tier `secret`
-                # (measured 2026-11-29). A pattern cannot name a broad dir without a `/`, so grep
-                # skips the fallback; the other readers keep it, unchanged.
-                if name in _GREPS:
-                    continue
-                d = "/"
-            if _BROAD_DIR.match(d):
+            if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
                 return True
     return False
 

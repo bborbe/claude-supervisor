@@ -175,6 +175,9 @@
     {"id": "grep-ie-home-glob", "tool": "Bash", "input": {"command": "grep -ie x ~/*"}, "tier": "operator", "form": "secret"},
     {"id": "egrep-bracket-home-glob", "tool": "Bash", "input": {"command": "egrep \"a[b]\" ~/*"}, "tier": "operator", "form": "secret"},
     {"id": "cat-home-glob", "tool": "Bash", "input": {"command": "cat ~/*"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-cwd-glob", "tool": "Bash", "input": {"command": "grep x *"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-cd-claude-glob", "tool": "Bash", "input": {"command": "cd ~/.claude && grep x *"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-cd-home-glob", "tool": "Bash", "input": {"command": "cd ~ && grep -o token *"}, "tier": "operator", "form": "secret"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
