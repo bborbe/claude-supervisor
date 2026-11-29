@@ -114,13 +114,9 @@ Measured 2026-09-19: **four sessions** were parked on that gate at once, every o
 
 2. **Then drive — re-check each candidate, then nudge what survives**
 
-⚠️ **Before any start or nudge, check the goal's resource lock.** When the goal is declared on a
-topic's `# Resource Locks` section (`docs/resource-locks.md`), run
-`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resource-lock.py --vault <vault> --topic "<declaring topic>" --resource <slug> --goal "<goal>" --check`.
-On `wait`, do not start or nudge — render the row `WAITING` naming the holder (`resource <name>
-held by <holder goal>`); on `go`, `--acquire` (with `--session "$CLAUDE_CODE_SESSION_ID"`) before a
-start; on `cannot-tell`, hold and report the unreadable page — never start on a failed read. Run
-`--release` when the holder's worker is reaped, so the next goal in the order proceeds.
+⚠️ **Before any start or nudge, check the goal's resource lock** (`docs/resource-locks.md`):
+`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resource-lock.py --vault <v> --topic "<topic>" --resource <slug> --goal "<goal>" --check`.
+`wait` → render `WAITING` naming the holder, do not act; `go` → `--acquire --session "$CLAUDE_CODE_SESSION_ID"` before a start; `cannot-tell` → hold. `--release` on reap.
 
 The caller's classification is a **snapshot, and you run after it**: the sweep read the task files, the caller then probed orphan liveness, and only then did it dispatch you. A worker that moved in that window is classified `stuck` and would be nudged anyway — measured 2026-09-23, two of four nudged workers replied that the nudge was wrong, one of them having updated its task file inside the same minute the sweep read it. So **every candidate is re-checked on disk this run, and either check dropping it means no message.** A nudge is a message, never an instruction to invent scope.
 
