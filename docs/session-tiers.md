@@ -116,6 +116,20 @@ parked class needs its own marker, never this field.
 | **Goal manager** | the workers of ONE goal | **nothing** — a goal manager owns its goal's rows and never opens a worker for them; new work on the goal is reported WAITING | every task of its goal is terminal, or its workers are all driven |
 | **Worker** | ONE anchored task | nothing — a worker never opens a session | its anchored task is terminal, or it reports the gate that stops it |
 
+### Manager session names carry their tier
+
+A manager's session name is `<Subject> Goal Manager` for a goal and `<Subject> Topic Manager`
+for a topic, minted by the wrapper's open endpoint (`ManagerName` in `bborbe/claude-wrapper`
+`pkg/manager_name.go`), so the tier is readable from the tab bar, the session registry, a fleet
+table and a gate card without opening the page. `Fleet Manager` is the one fixed name.
+
+**Transition rule — a live manager keeps its name.** Every lookup accepts the legacy bare
+`<Subject> Manager` as well as both tier-qualified forms, so a manager opened before the rename
+is still found, resumed and jumped to rather than duplicated. A resumed or restarted manager is
+re-minted under the new name; nothing is renamed in place while running. The consumers that
+strip the suffix (`fleet-board.py`'s `manager_name_candidates`, `park-nudge.py`) try all three
+forms.
+
 ### Capability matrix
 
 **Who manages whom, as one table.** The operator sits above every row (see the paragraph
@@ -226,11 +240,12 @@ are kept alive; they are just not kept by a session.
 
 ### Owner
 
-**Owner:** a manager owns a subject only when its session reads `LIVE` and its loop reads `OK`, `WORKING`, `IDLE` or `STALE`.
-`WORKING` (no round, but the transcript moved) and `IDLE` (armed, no round and no work) still hold the subject, so no second writer is opened for them.
-A loop reading `STOPPED`, `SLEEPING`, `UNARMED` or `INVALID`, or a probe that cannot answer,
-is **not** an owner: the session may still run, but nothing runs the round that would keep its
-workers alive. The session is read with `scripts/session-liveness.py --check`, the loop with
+**Owner:** a manager owns a subject only when its session reads `LIVE` and its loop reads `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`.
+`WORKING` (no round, but the transcript moved), `IDLE` (armed, no round and no work) and `LAPSED` (the arm file past the hard cap while the transcript still moves) still hold the subject, so no second writer is opened for them — a lapsed manager is demonstrably alive, so a second writer onto it is the hazard, not the fix.
+A loop reading `STOPPED` is **not** an owner: the session may still run, but the round that would keep its workers alive is exactly what stopped.
+A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
+`EXITED` carries no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
+The session is read with `scripts/session-liveness.py --check`, the loop with
 `scripts/manager-liveness.py --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
@@ -242,14 +257,29 @@ was deferred to a goal round that had stopped, and nothing kept it. The resolver
 three words — `owner`, `not-owner`, `cannot-tell` — and a caller chooses its ACTION from those,
 never a second ownership verdict from the raw facts:
 
-- **`owner`** — session `LIVE` **and** loop `OK`, `WORKING`, `IDLE` or `STALE`.
+- **`owner`** — session `LIVE` **and** loop `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`.
 - **`not-owner`** — loop `STOPPED` (a deliberate stand-down, whatever the session reads),
   session `ABSENT`, or no session recorded on the page. This is the only answer that licenses a
   caller to hand the subject to another keeper.
-- **`cannot-tell`** — an unreadable probe, **and** the loop states that mean "deliberately not
-  running": `SLEEPING` (date-gated), `UNARMED` (nothing ever armed it) and `INVALID` (a record
-  that cannot be read). Never read as `not-owner`: handing a subject on during a failed read is
-  how a second writer lands on a live one.
+- **`cannot-tell`** — an unreadable probe, a loop record on another tier (`WRONG-BRANCH`), **and**
+  the loop states that mean "deliberately not running": `SLEEPING` (date-gated), `UNARMED`
+  (nothing ever armed it) and `INVALID` (a record that cannot be read). Never read as
+  `not-owner`: handing a subject on during a failed read is how a second writer lands on a live
+  one.
+
+`EXITED` adds no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is
+consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
+
+**A `cannot-tell` hands nothing over on a failed read — but two of its causes prove no keeper is
+running, and those continue the walk.** The keeper chain (goal manager → declaring topic →
+fleet) stops at a `cannot-tell` rung for every failed read and for `SLEEPING`. It continues for
+`UNARMED` (nothing has ever armed it) and `WRONG-BRANCH` (the record lives on another tier):
+both are definite facts, not failed probes, so handing the row up cannot land a second writer on
+a live manager. `SLEEPING` is deliberately not running and re-arms at its instant, so its
+workers are **reported as deliberately not running and are not handed up** — a row waiting on
+its own clock is not an orphan, and handing it up would risk a second writer when the goal
+wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
+`goal-rung-cannot` count is the number of `in_progress` goal pages this affects.
 
 ### Adopt or close
 
@@ -293,8 +323,12 @@ manager, so a live topic that merely stopped its round is not a resumer.
 - **Restart is not open.** A restart resumes a session that already has a subject and a
   recorded id, so it decides nothing new and runs automatically; an open creates supervision
   and is the operator's act. The rulings are § The three tiers, rules 1 and 4.
-- **The flag gates an open, never a restart.** An unflagged goal whose manager died is still
-  resumed (rule 2).
+- **The flag gates an open, never a restart.** The design is that a crashed manager is resumed
+  without a flag; today that holds only where a keeper covers the goal. A **topicless** goal is
+  kept by `scripts/topicless-goal-keepalive.py`. A **topic-declared** goal's crashed manager is
+  **not** resumed today — nothing covers it (the `--branch goal` keep-alive is retired,
+  `docs/fleet-surface.md:1238`), so it comes back only when the operator flags the goal for the
+  wrapper's flagged tick. This states what ships today; the automatic path is a follow-up.
 - **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
 
 ## Command → tier
@@ -309,7 +343,7 @@ other side.
 | `/supervisor:fleet-drive` | fleet manager | worker; topic manager (use `topic-drive`) |
 | `/supervisor:fleet-workers` | fleet manager | worker |
 | `/supervisor:fleet-verify` | fleet manager | worker; topic manager (use `topic-verify`) |
-| `/supervisor:fleet-triage` | **Fleet Pusher** — a dedicated session the operator opens and names `Fleet Pusher`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Ends green only on all five of zero stuck, zero uncarded, zero finished-but-open, zero no-loop, and every live session accounted for | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
+| `/supervisor:fleet-triage` | **Fleet Pusher** — a dedicated session the operator opens and names `Fleet Pusher`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Folds every manager into four lifecycle buckets (Step 4m). Ends green only on the set `commands/steps/fleet-triage-verify.md` § *Green requires* states — zero stuck, uncarded, finished-but-open and no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
 | `/supervisor:topic-loop` | topic manager | worker — arming it collapses the two roles silently |
 | `/supervisor:topic-status` | topic manager | worker |
 | `/supervisor:topic-drive` | topic manager | worker |

@@ -3489,6 +3489,17 @@ class TheKeeperRouteThroughTheRealResolver(_KeeperVault):
         self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.EMIT, "unowned-topic"))
         self.assertEqual(self.verdict(FLEET_MANAGER), (gf.DROP, "unowned-topic"))
 
+    def test_an_unarmed_goal_manager_hands_an_unspawned_worker_to_the_topic(self):
+        """`loop-unarmed` proves no keeper is running, so the tier above takes the open worker.
+
+        Operator ruling 2026-11-29: an unarmed goal manager is a hole, not a keeper. The
+        session is LIVE but its loop was never armed — no round is running — so the topic
+        manager answers the gate instead of the row falling to nobody.
+        """
+        self.loops[KEEPER_GOAL] = "UNARMED"
+        self.assertEqual(self.verdict(TOPIC_MANAGER), (gf.EMIT, "unowned-topic"))
+        self.assertEqual(self.verdict(FLEET_MANAGER), (gf.DROP, "unowned-topic"))
+
     def test_the_goal_manager_returning_takes_the_row_back(self):
         """Hand-back: the same gate, read on a fresh scope once the goal manager owns again."""
         self.live.discard(GOAL_MANAGER)
@@ -3572,11 +3583,6 @@ class AnUndecidableRungHandsNothingOver(_KeeperVault):
         self.probed.clear()
         scope.keeper_of(GOAL_WORKER)
         self.assertEqual(self.probed, [GOAL_MANAGER])
-
-    def test_a_goal_page_stamped_by_a_session_with_no_loop_is_the_same_case(self):
-        """`loop-unarmed` — the durable `cannot-tell`, and why the fleet route is kept."""
-        self.loops[KEEPER_GOAL] = "UNARMED"
-        self.assert_the_scope_changes_nothing()
 
     def test_an_unmeasurable_topic_manager_takes_nothing_either(self):
         """The goal manager is gone and the walk stops one rung up, at the topic."""

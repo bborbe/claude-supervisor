@@ -4,8 +4,10 @@
 `docs/session-tiers.md` § Keep-alive states the definition in prose:
 
 > **Owner:** a manager owns a subject only when its session reads `LIVE` **and** its loop reads
-> `OK` or `STALE`. A loop reading `STOPPED`, `SLEEPING`, `UNARMED` or `INVALID`, or a probe that
-> cannot answer, is **not** an owner.
+> `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE`. A loop reading `STOPPED` is **not** an owner; a loop
+> reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is
+> **cannot-tell** — never `not-owner`. `EXITED` adds no verdict of its own: an `ABSENT` session is
+> `not-owner` first.
 
 This module is that sentence as code, and the only place in the tree that decides it. Before it,
 four scripts each answered "who owns this" from their own combination of a page's
@@ -25,10 +27,11 @@ no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowe
 
 ## Three answers, and the third is not a synonym for the second
 
-  owner         the session is `LIVE` and its loop is `OK` or `STALE` — it runs the round
+  owner         the session is `LIVE` and its loop is `OK`, `WORKING`, `LAPSED`, `IDLE` or `STALE` — it runs the round
   not-owner     a definite answer: nothing owns this subject right now
   cannot-tell   the probe could not decide, **or** the loop says the manager is deliberately not
-                running (`SLEEPING`, `UNARMED`, `INVALID`)
+                running or unreadable (`SLEEPING`, `UNARMED`, `INVALID`, `WRONG-BRANCH`); `EXITED`
+                adds no verdict of its own — an `ABSENT` session is `not-owner` first
 
 ⚠️ **`cannot-tell` never collapses into `not-owner`.** `not-owner` is what licenses a caller to
 hand the subject to another keeper — the fleet leg resuming a worker, a manager being resumed or
@@ -49,7 +52,7 @@ failed probe and never treats it as fine).
   loop UNREADABLE                cannot-tell  loop-unreadable      the loop probe itself failed
   loop UNARMED                   cannot-tell  loop-unarmed          nothing has ever armed it
   loop WRONG-BRANCH              cannot-tell  loop-wrong-branch     the record lives on another tier
-  session LIVE, loop OK/STALE    owner        live-armed           the definition
+  session LIVE, loop OK/WORKING/LAPSED/IDLE/STALE  owner  live-armed  the definition
   session LIVE, loop not read    cannot-tell  loop-unread          a caller that named no subject
 ```
 
@@ -627,11 +630,14 @@ def _goal_fallback(vault: str, goal: str, own: Ownership, topics_dir: str) -> Ow
     that is the partial tree the operator made first-class (2026-11-28), and it is why the
     goal page is read before the topic rather than after it.
 
-    ⚠️ **`cannot-tell` never falls through.** An unmeasurable goal manager is not an absent
-    one; walking up would hand the subject to a second keeper over a manager that may be live,
-    which is the double writer this module exists to withhold.
+    ⚠️ **`cannot-tell` falls through only when its cause proves no keeper is running** — see
+    `HANDS_UP`. Every other `cannot-tell` is an unmeasurable or deliberately-not-running
+    manager, and walking up would hand the subject to a second keeper over a manager that may
+    be live, which is the double writer this module exists to withhold.
     """
-    if own.is_owner or own.is_cannot_tell:
+    if own.is_owner:
+        return own
+    if own.is_cannot_tell and own.reason not in HANDS_UP:
         return own
     try:
         topic = declaring_topic(vault, goal, topics_dir)
@@ -647,6 +653,20 @@ def _goal_fallback(vault: str, goal: str, own: Ownership, topics_dir: str) -> Ow
 KEEPER_GOAL = "goal"
 KEEPER_TOPIC = "topic"
 KEEPER_FLEET = "fleet"
+
+#: `cannot-tell` reasons whose CAUSE proves no keeper is running, so the walk may continue to
+#: the next rung instead of stopping. `loop-unarmed` — nothing has ever armed the loop — and
+#: `loop-wrong-branch` — the record lives on another tier — are both definite facts, not failed
+#: reads, so handing up cannot land a second writer on a live manager. (Operator ruling
+#: 2026-11-29: an unarmed goal manager is a hole, not a keeper; the tier above takes its open
+#: workers.)
+#:
+#: Everything else keeps the walk stopped. `loop-sleeping` is deliberately not running and will
+#: re-arm at its instant, so handing its workers up risks a second writer when it wakes; the
+#: failed reads (`loop-invalid`, `loop-unreadable`, `page-unreadable`, `topic-unreadable`,
+#: `session-undecidable`, `loop-unread`, `page records no session`) are the case the
+#: "never hand over on a failed read" rule exists for.
+HANDS_UP = ("loop-unarmed", "loop-wrong-branch")
 
 
 def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ownership:
@@ -687,18 +707,20 @@ def keeper_detail(vault: str, goals=(), task_topics=(), directory: str = "",
 
     `own` is the rung that DECIDED the answer — the goal's own page, the declaring topic's
     page, or the task's topic's page — and `None` only when the fleet is the answer.
-    `fell_through` is `[(goal, Ownership)]` for every goal whose own manager read `not-owner`,
-    in declaration order, so a caller can name the dangling link or the stood-down manager in
-    its report without walking the chain a second time.
+    `fell_through` is `[(goal, Ownership)]` for every goal whose own manager read `not-owner`
+    or a `cannot-tell` that hands up (`HANDS_UP`), in declaration order, so a caller can name
+    the dangling link, the stood-down manager or the never-armed one in its report without
+    walking the chain a second time.
 
-    ⚠️ **`cannot-tell` STOPS the walk at its rung** instead of handing the row up. An
-    unmeasurable manager is not an absent one, and answering the next tier would put a second
-    keeper on a row that may already have one.
+    ⚠️ **`cannot-tell` STOPS the walk at its rung — except for `HANDS_UP`.** An unmeasurable or
+    deliberately-not-running manager is not an absent one, and answering the next tier would put
+    a second keeper on a row that may already have one. Only a cause that proves no keeper is
+    running (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
     """
     fell = []
     for goal in goals:
         own = _page_ownership(vault, goal, "goal", directory)
-        if own.is_owner or own.is_cannot_tell:
+        if own.is_owner or (own.is_cannot_tell and own.reason not in HANDS_UP):
             return KEEPER_GOAL, own, fell
         fell.append((goal, own))
     for goal in goals:
