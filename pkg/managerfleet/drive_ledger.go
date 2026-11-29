@@ -6,8 +6,6 @@ package managerfleet
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"path/filepath"
 
 	"github.com/bborbe/errors"
@@ -46,48 +44,17 @@ func DriveLedgerPath(ctx context.Context, stateDir, kind, subject string) (strin
 // that exists and cannot be read or parsed is an error, never "not driven" — the
 // caller decides which way an unreadable ledger fails.
 func ReadDriveRecord(ctx context.Context, path string) (record DriveRecord, found bool, err error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // the state dir plus a slugged subject
-	if os.IsNotExist(err) {
-		return DriveRecord{}, false, nil
-	}
+	record, found, err = readLedger[DriveRecord](ctx, path)
 	if err != nil {
-		return DriveRecord{}, false, errors.Wrapf(ctx, err, "read drive ledger %s", path)
+		return DriveRecord{}, false, errors.Wrapf(ctx, err, "read drive ledger")
 	}
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return DriveRecord{}, false, errors.Wrapf(ctx, err, "parse drive ledger %s", path)
-	}
-	return record, true, nil
+	return record, found, nil
 }
 
-// WriteDriveRecord replaces a subject's drive record through a temp file in the
-// same directory followed by a rename, so a crash cannot leave a half-written
-// record that would read as an unreadable ledger.
+// WriteDriveRecord replaces a subject's drive record atomically (see writeLedger).
 func WriteDriveRecord(ctx context.Context, path string, record DriveRecord) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return errors.Wrapf(ctx, err, "create drive ledger dir %s", dir)
-	}
-	body, err := json.Marshal(record)
-	if err != nil {
-		return errors.Wrapf(ctx, err, "encode drive record")
-	}
-	tmp, err := os.CreateTemp(dir, "*.drive.json.tmp")
-	if err != nil {
-		return errors.Wrapf(ctx, err, "create drive ledger temp file")
-	}
-	tmpName := tmp.Name()
-	// A successful rename removes the temp name, so this only cleans up a failed
-	// write.
-	defer func() { _ = os.Remove(tmpName) }()
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return errors.Wrapf(ctx, err, "write drive ledger temp file")
-	}
-	if err := tmp.Close(); err != nil {
-		return errors.Wrapf(ctx, err, "close drive ledger temp file")
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return errors.Wrapf(ctx, err, "rename drive ledger %s", path)
+	if err := writeLedger(ctx, path, record); err != nil {
+		return errors.Wrapf(ctx, err, "write drive ledger")
 	}
 	return nil
 }

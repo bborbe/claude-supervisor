@@ -67,6 +67,16 @@ var daemonVaultFlag = flag.String("vault", "",
 var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
 	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
 
+// closeWorkerScriptFlag and attentionAskScriptFlag are the two claude-supervisor
+// scripts the manager park runs, resolved like the open endpoint's: a flag whose
+// default is the deployed marketplace clone, tilde-expanded at wiring.
+var (
+	closeWorkerScriptFlag = flag.String("close-worker-script", pkg.DefaultCloseWorkerScript,
+		"path to claude-supervisor's close-worker.py, which the manager park runs to close a parked manager's session")
+	attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
+		"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
+)
+
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
 var vaultCoverageCheckFlag = flag.Bool("vault-coverage-check", false,
@@ -1416,6 +1426,27 @@ func mountManagerDrive(
 	}
 	rosterServer.Drive = driver
 	mux.Handle("/api/1.0/managers/drive", handler.ManagersDrive(driver))
+
+	// The park shares the drive's census, registry, pane and family rule: it parks
+	// only what the drive has already asked. POST /api/1.0/managers/park and the
+	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
+	parker := &managerfleet.Parker{
+		Census:   driver.Census,
+		Registry: registry,
+		Pane:     driver.Pane,
+		OwnVault: ownVault,
+		Defer:    managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
+		Closer: managerfleet.NewScriptCloser(
+			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
+			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
+		),
+		Cards: managerfleet.NewScriptCardPoster(
+			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+		),
+		Now: now,
+	}
+	rosterServer.Park = parker
+	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.
