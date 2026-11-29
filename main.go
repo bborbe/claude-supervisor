@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-wrapper/pkg"
 	"github.com/bborbe/claude-wrapper/pkg/a2a"
 	"github.com/bborbe/claude-wrapper/pkg/handler"
+	"github.com/bborbe/claude-wrapper/pkg/managerfleet"
 	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
@@ -58,6 +59,23 @@ var flaggedTickVaultAPIURL = flag.String("vault-api-url", "http://localhost:9091
 var daemonVaultFlag = flag.String("vault", "",
 	"vault name this daemon serves; a spawn or open into another vault family is refused. "+
 		"Defaults to the vault of -sweep-gate-vault")
+
+// managerDriveLineFlag is the line the unblock drive types into a waiting
+// manager's pane. It is daemon configuration and never a request field, so a
+// caller of the drive cannot choose what gets typed. Package-level for the same
+// reason daemonVaultFlag is.
+var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
+	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
+
+// closeWorkerScriptFlag and attentionAskScriptFlag are the two claude-supervisor
+// scripts the manager park runs, resolved like the open endpoint's: a flag whose
+// default is the deployed marketplace clone, tilde-expanded at wiring.
+var (
+	closeWorkerScriptFlag = flag.String("close-worker-script", pkg.DefaultCloseWorkerScript,
+		"path to claude-supervisor's close-worker.py, which the manager park runs to close a parked manager's session")
+	attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
+		"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
+)
 
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
@@ -468,7 +486,7 @@ func installParkWaker(
 		Liveness: pkg.NewRegistryLiveness(registry, heartbeats),
 		Clock:    now,
 		Recorder: &pkg.FileWakeRecorder{
-			Path: filepath.Join(stateDir, "park-wake", "wakes.jsonl"),
+			Path: pkg.ParkWakeRecordPath(stateDir),
 		},
 	})
 }
@@ -717,6 +735,9 @@ func newMux(
 	// guessing names or deriving the classification itself. Registered on the
 	// longer path, so the per-subject route above keeps answering `/api/1.0/sweep`.
 	mux.Handle("/api/1.0/sweep/subjects", handler.SweepSubjects(sweepCfg))
+	// Every live goal and topic manager with exactly one lifecycle bucket each;
+	// contract: docs/manager-census.md. Read-only.
+	mux.Handle("/api/1.0/managers", handler.Managers(newManagerCensus(registry)))
 	// The client-facing MCP face: Codex → wrapper, over streamable HTTP on this
 	// same listener. Not to be confused with --mcp-stdio, which is child-facing
 	// (the wrapper giving its own child a permission tool) and runs in a
@@ -842,6 +863,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
+	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now)
 
 	flaggedTick := newFlaggedTick(
 		supervisor, heartbeats,
@@ -943,6 +965,8 @@ func newRosterServer(
 		// The same lock set the REST and /mcp faces take, so a mode change refuses
 		// with `running a sequence` instead of queuing on this face only.
 		Locks: locks,
+		// The same census GET /api/1.0/managers serves, as the manager_census tool.
+		Census: newManagerCensus(registry),
 		// The append-only switch history; without it every reply says `recorded: false`.
 		PermissionModeLog: pkg.NewPermissionModeLog("", now),
 		// Answer-path guard on the live spawn path: spawn_agent refuses a headless
@@ -1364,6 +1388,65 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	}
 	resolved.Interval = interval
 	return resolved
+}
+
+// newManagerCensus builds the per-manager lifecycle census that
+// GET /api/1.0/managers and the manager_census tool both serve.
+//
+// It reads the sweep gate's state directories through the gate's own defaults and
+// holds nothing between calls, so each face takes its own value and the two still
+// answer identically. Contract: docs/manager-census.md.
+func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	return managerfleet.NewCensus(
+		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+	)
+}
+
+// mountManagerDrive wires the unblock drive onto both its surfaces:
+// POST /api/1.0/managers/drive and the manager_drive tool share one driver.
+//
+// ownVault is the same value every open and spawn is refused on, so the drive
+// applies the daemon's one rule for "which vault family is mine". Contract:
+// docs/manager-census.md § The unblock drive.
+func mountManagerDrive(
+	mux *http.ServeMux,
+	rosterServer *pkg.RosterToolServer,
+	registry pkg.SessionRegistry,
+	tabs pkg.TabClient,
+	ownVault pkg.DaemonVault,
+	now libtime.CurrentDateTimeGetter,
+) {
+	driver := &managerfleet.Driver{
+		Census:   newManagerCensus(registry),
+		Registry: registry,
+		Pane:     managerfleet.NewPane(pkg.NewWeztermPaneJoiner(""), tabs, now),
+		OwnVault: ownVault,
+		Line:     *managerDriveLineFlag,
+		Now:      now,
+	}
+	rosterServer.Drive = driver
+	mux.Handle("/api/1.0/managers/drive", handler.ManagersDrive(driver))
+
+	// The park shares the drive's census, registry, pane, family rule and SLOT: it
+	// parks only what the drive has already asked, and never while a drive runs. POST /api/1.0/managers/park and the
+	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
+	parker := &managerfleet.Parker{
+		Driver: driver,
+		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
+		Closer: managerfleet.NewScriptCloser(
+			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
+			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
+		),
+		Cards: managerfleet.NewScriptCardPoster(
+			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
+		),
+	}
+	rosterServer.Park = parker
+	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
+	// Once at start: a park the previous daemon died in the middle of left a subject
+	// deferred with its manager still open. Bounded, and it only logs; off the
+	// start path so a slow vault-cli cannot delay the listener.
+	go parker.ReconcilePending(context.Background(), log.Printf)
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.

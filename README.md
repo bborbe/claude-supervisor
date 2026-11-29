@@ -66,8 +66,9 @@ codex mcp list          # confirm: transport streamable_http, status enabled
 
 Codex namespaces the tools it exposes as `mcp__<server_name>__<tool_name>`, so
 the nine `/mcp` tools below appear as `mcp__claude_wrapper__spawn_session` and so
-on. The server name is chosen at `mcp add` time, not here. `open_rows` is the
-one row served on `/supervisor/mcp`, the fleet face, rather than on `/mcp`.
+on. The server name is chosen at `mcp add` time, not here. `open_rows`,
+`manager_census`, `manager_drive` and `manager_park` are the four rows served on
+`/supervisor/mcp`, the fleet face, rather than on `/mcp`.
 
 ### Tools
 
@@ -83,6 +84,9 @@ one row served on `/supervisor/mcp`, the fleet face, rather than on `/mcp`.
 | `set_model` | change a running session's model; returns the model that served the next turn |
 | `set_permission_mode` | change a running session's permission mode; returns the mode the child reports |
 | `open_rows` | open task, goal or topic rows by role — served on `/supervisor/mcp`, the fleet face; same rows and verdicts as `POST /api/1.0/open` |
+| `manager_census` | every live goal and topic manager with one lifecycle bucket each; read-only, no arguments — served on `/supervisor/mcp`, the fleet face; same JSON as `GET /api/1.0/managers` |
+| `manager_drive` | type the daemon's configured unblock line into one waiting manager's pane, once per state; takes `session_id` — served on `/supervisor/mcp`, the fleet face; same JSON as `POST /api/1.0/managers/drive` |
+| `manager_park` | defer one driven, still-waiting manager's subject to a wake instant and close its session; takes `session_id` and an optional `wake` — served on `/supervisor/mcp`, the fleet face; same JSON as `POST /api/1.0/managers/park` |
 
 `send_message` is the one tool that cannot delegate to REST: `POST
 …/message` answers `202 {"status":"sent"}` and carries no answer, so the tool
@@ -196,6 +200,49 @@ empty or unsafe `name`, an empty or unconfigured `vault`, a non-JSON body or a
 body over 1 MiB is refused `400` before anything opens. See
 [docs/open-endpoint.md](docs/open-endpoint.md) for the verdict fields, the
 decision order and the open recipes.
+
+### GET /api/1.0/managers
+
+Lists every live goal and topic manager with exactly one lifecycle bucket each:
+`WORKING`, `WAIT-OPERATOR`, `WAIT-EXTERNAL`, `READY-CLOSE` or `UNRESOLVED`.
+Returns `200` with `{"generated_at": "...", "managers": [...], "counts": {...}}`;
+each row carries `session_id`, `name`, `kind`, `subject`, `vault`, `bucket`,
+`reason`, per-class task `counts`, `state_key`, `driven`, `wake` and `park_count`. It takes no parameters and is read-only: it
+wakes, closes and writes nothing. A method other than `GET` is `405`; a session
+registry that cannot be read is `500`, never an empty list. See
+[docs/manager-census.md](docs/manager-census.md) for the bucket rules, the
+task-class table and what the census does not do.
+
+### POST /api/1.0/managers/drive
+
+Types the daemon's configured line (`--manager-drive-line`, default `/unblock`)
+into one waiting manager's pane, once per state: `{"session_id": "..."}`. Only a
+`WAIT-OPERATOR` or `WAIT-EXTERNAL` manager whose current `state_key` was not
+driven before is driven, and only when the pane guard reads its pane as idle.
+Returns `200` with `{"session_id", "subject", "kind", "bucket", "state_key",
+"result", "detail"}`, where `result` is `delivered`, a `skip:` token or a
+`refused:` token; the line cannot be passed in the request. A malformed body is
+`400`, a method other than `POST` is `405`. Loopback-only. See
+[docs/manager-census.md](docs/manager-census.md#the-unblock-drive) for the check
+order, the result tokens and the drive ledger.
+
+### POST /api/1.0/managers/park
+
+Parks one waiting manager: `{"session_id": "...", "wake": "<RFC3339, optional>"}`.
+It defers the subject page to the wake and closes the manager's session with
+claude-supervisor's `close-worker.py` (`--close-worker-script`). It parks only a
+`WAIT-OPERATOR` or `WAIT-EXTERNAL` manager that is not the stood-down row, whose
+current `state_key` was already driven, with no live or parked worker, an idle
+pane, and a wake at least 60 minutes away. A `wake` more than 7 days ahead is `400`, and a subject that already carries a future `defer_date` keeps it. Without `wake` the wake is the
+earliest date the waits name when every wait is dated, else now + 4 h. Returns
+`200` with `{"session_id", "subject", "kind", "bucket", "state_key", "result",
+"detail", "wake", "park_count", "card_requested", "reopen_path"}`, where `result`
+is `parked`, a `skip:` token or a `refused:` token. A refused close restores the
+previous `defer_date`; the third consecutive park on an unchanged state posts
+one operator card (`--attention-ask-script`). A malformed body is `400`, a method
+other than `POST` is `405`. Loopback-only. See
+[docs/manager-census.md](docs/manager-census.md#the-park) for the check order,
+the wake, the restore and the park ledger.
 
 ### POST /api/1.0/sessions/{id}/answer
 

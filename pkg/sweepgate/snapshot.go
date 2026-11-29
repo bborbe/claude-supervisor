@@ -110,12 +110,19 @@ func ResolveTracked(ctx context.Context, vault string, members []string) ([]Task
 		if !ok {
 			continue
 		}
-		if memberSet[task.Name] || intersects(memberSet, task.Goals) {
+		if admits(memberSet, task) {
 			tracked = append(tracked, task)
 		}
 	}
 	sort.Slice(tracked, func(i, j int) bool { return tracked[i].Name < tracked[j].Name })
 	return tracked, nil
+}
+
+// admits is the tracked-set admission rule: the task is itself a declared member,
+// or one of its `goals:` is. It is the single home of the rule, shared by
+// ResolveTracked and the one-scan-per-vault path in SharedReads.
+func admits(memberSet map[string]bool, task Task) bool {
+	return memberSet[task.Name] || intersects(memberSet, task.Goals)
 }
 
 // pageTypeOf returns the page's `page_type:` frontmatter value, or "".

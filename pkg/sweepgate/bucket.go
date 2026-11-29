@@ -81,6 +81,15 @@ var BucketOrder = []string{
 // `YYYY-MM-DD` and the RFC3339 datetime vault-cli writes unquoted.
 var deferDateRe = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})`)
 
+// deferDayRe matches the two DAY-granular shapes in full: the bare date, and the
+// midnight-UTC datetime vault-cli rewrites an unquoted date to. It mirrors
+// `_DATE_ONLY` and `_MIDNIGHT_UTC` in claude-supervisor's `scripts/defer-date.py`.
+var deferDayRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(?:[T ]00:00(?::00(?:\.0+)?)?Z)?$`)
+
+// deferLocalLayouts are the datetime shapes with no offset, read as local
+// wall-clock time.
+var deferLocalLayouts = []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05"}
+
 // Bucket renders one row's status cell and bucket key.
 //
 // The hold overlay is applied FIRST and unconditionally: a hold is an operator
@@ -94,10 +103,20 @@ func Bucket(now time.Time, holds map[string]Hold, t Task) (string, string) {
 	if held, ok := HeldLabel(now, holds, t.Session); ok {
 		return held, key
 	}
-	if !deferOverlayExempt[key] && IsDeferred(now, t) {
+	if DeferredOverlay(now, t, key) {
 		return "⏸️ deferred", key
 	}
 	return label, key
+}
+
+// DeferredOverlay reports whether Bucket's deferred overlay applies to a row
+// whose bucket key is key: a future defer_date on a row with no definitive
+// disposition.
+//
+// It is exported so a consumer that needs the overlay as a FACT reads Bucket's own
+// rule rather than matching the rendered label or copying the exempt set.
+func DeferredOverlay(now time.Time, t Task, key string) bool {
+	return !deferOverlayExempt[key] && IsDeferred(now, t)
 }
 
 // Classify is the ordinary bucket precedence, before the overlays.
@@ -194,18 +213,35 @@ func StatusLabel(now time.Time, t Task) string {
 	return label
 }
 
-// IsDeferred reports whether defer_date names a date strictly in the future.
+// IsDeferred reports whether defer_date is still ahead of now.
+//
+// `defer_date` is defer-UNTIL and is stored in two granularities, read the way
+// claude-supervisor's `scripts/defer-date.py` (`defer_state`) reads them:
+//
+//   - a timed value — RFC3339 with a time that is not exactly midnight UTC, or a
+//     wall-clock datetime with no offset (local) — is an INSTANT: deferred while
+//     that instant is after now. A park written for later today stays deferred
+//     until its wake, not until the calendar day ends.
+//   - a day-granular value — the bare `YYYY-MM-DD`, or the `YYYY-MM-DDT00:00:00Z`
+//     vault-cli rewrites an unquoted date to — is a CALENDAR DATE: deferred while
+//     that date is after today's local date.
+//
+// Any other value keeps the date-prefix rule; a value with no date prefix, or an
+// absent one, is false.
 //
 // The clock is a parameter, never time.Now(): the reference's date.today() is the
-// only non-injected clock in this port. An unparseable or absent date is false.
+// only non-injected clock in this port.
 func IsDeferred(now time.Time, t Task) bool {
+	if instant, ok := parseDeferInstant(t.DeferDate); ok {
+		return instant.After(now)
+	}
 	year, month, date, ok := parseDeferDate(t.DeferDate)
 	if !ok {
 		return false
 	}
-	// ⚠️ Compare calendar dates, never instants. `defer_date` is a bare date with
-	// no zone; parsed as UTC and compared against a LOCAL midnight it reads as
-	// "after" on every UTC+ host, so a task whose defer expires TODAY stays
+	// ⚠️ Compare calendar dates, never instants, for a day-granular value. It names
+	// a date with no zone; parsed as UTC and compared against a LOCAL midnight it
+	// reads as "after" on every UTC+ host, so a task whose defer expires TODAY stays
 	// deferred for the whole day — no action line, stuck suppressed — which is
 	// exactly the dead park the defer rule exists to avoid. The reference compares
 	// date to date (`sweep-gate.py:2004`, `day > date.today()`), and so does this.
@@ -219,6 +255,34 @@ func IsDeferred(now time.Time, t Task) bool {
 	return date > todayDate
 }
 
+// cleanDeferDate strips the whitespace and the YAML quotes a stored defer_date
+// may carry.
+func cleanDeferDate(raw string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), `'"`))
+}
+
+// parseDeferInstant returns the instant a TIMED defer_date names.
+//
+// It is false for the two day-granular shapes (the bare date and vault-cli's
+// midnight-UTC rewrite), which are calendar dates and never instants, and for
+// anything that is not a datetime. A datetime with no offset is local wall-clock
+// time.
+func parseDeferInstant(raw string) (time.Time, bool) {
+	trimmed := cleanDeferDate(raw)
+	if deferDayRe.MatchString(trimmed) {
+		return time.Time{}, false
+	}
+	if instant, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return instant, true
+	}
+	for _, layout := range deferLocalLayouts {
+		if instant, err := time.ParseInLocation(layout, trimmed, time.Local); err == nil {
+			return instant, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // parseDeferDate parses the date prefix of either stored defer_date shape and
 // returns its calendar parts.
 //
@@ -226,7 +290,7 @@ func IsDeferred(now time.Time, t Task) bool {
 // this value does not have, and every zone choice is a bug waiting to compare
 // against the wrong midnight. See IsDeferred.
 func parseDeferDate(raw string) (int, time.Month, int, bool) {
-	trimmed := strings.Trim(strings.TrimSpace(raw), `'"`)
+	trimmed := cleanDeferDate(raw)
 	match := deferDateRe.FindStringSubmatch(trimmed)
 	if match == nil {
 		return 0, 0, 0, false

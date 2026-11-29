@@ -50,6 +50,9 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolManagerCensus          ToolName = "manager_census"
+	ToolManagerDrive           ToolName = "manager_drive"
+	ToolManagerPark            ToolName = "manager_park"
 )
 
 // RosterToolNames is every tool the roster face exposes, in listing order.
@@ -75,6 +78,9 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolManagerCensus,
+		ToolManagerDrive,
+		ToolManagerPark,
 	}
 }
 
@@ -170,6 +176,18 @@ type RosterToolServer struct {
 	// pkg.OpenSurface POST /api/1.0/open calls, so the two surfaces cannot
 	// drift. Nil means open_rows refuses with "open_rows is not wired".
 	Open *OpenSurface
+	// Census is the per-manager lifecycle census this face serves as
+	// manager_census — the same value GET /api/1.0/managers serves. Nil means
+	// manager_census refuses with "manager_census is not wired".
+	Census ManagerCensus
+	// Drive is the unblock drive this face serves as manager_drive — the same
+	// value POST /api/1.0/managers/drive serves. Nil means manager_drive refuses
+	// with "manager_drive is not wired".
+	Drive ManagerDriver
+	// Park is the manager park this face serves as manager_park — the same value
+	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
+	// "manager_park is not wired".
+	Park ManagerParker
 	// Scripts runs claude-supervisor's answer-path probe before a headless
 	// spawn_agent creates a child. A headless worker's permission gates park with
 	// the session that spawned it and no other session can release them, so a
@@ -367,6 +385,12 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolManagerCensus:
+		return s.managerCensus(ctx)
+	case ToolManagerDrive:
+		return s.managerDrive(ctx, args)
+	case ToolManagerPark:
+		return s.managerPark(ctx, args)
 	default:
 		return "", errors.Errorf(ctx, "unknown tool %q", name)
 	}
@@ -1749,6 +1773,9 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, runSlashCommandToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, managerCensusToolDefinition())
+	definitions = append(definitions, managerDriveToolDefinition())
+	definitions = append(definitions, managerParkToolDefinition())
 	definitions = append(definitions, modeToolDefinitions()...)
 	return append(definitions, openToolDefinitions()...)
 }

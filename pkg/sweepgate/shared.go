@@ -1,0 +1,277 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package sweepgate
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+// SharedReads memoises the reads of Prepare that do not depend on the subject,
+// so a caller preparing many subjects in one pass pays for each of them once.
+//
+// Prepare makes, per subject: two full reads of the vault's `25 Tasks/` (the
+// tracked set and the vault-wide blocker statuses), one of the session registry,
+// one of the attention feed and one of the hold store. That is the right shape
+// for the tick, which prepares one subject at a time. A pass that classifies N
+// subjects at ONE instant would repeat every one of those N times over the same
+// bytes — on a vault holding ~14,000 task pages, 2N directory scans where one
+// answers them all.
+//
+// One SharedReads is one pass's snapshot: build it, prepare the pass's subjects
+// through PrepareShared, drop it. The first read of each kind is the answer for
+// the rest of the pass, including its Config's directories and clock, so every
+// subject of a pass must share those. It is not safe for concurrent use.
+type SharedReads struct {
+	vaults map[string]*vaultTasks
+
+	registry     map[string]RegistryRecord
+	registryRead bool
+	feed         map[string]FeedRecord
+	feedRead     bool
+	holds        map[string]Hold
+	holdsRead    bool
+	transcripts  transcriptIndex
+
+	taskScans int
+}
+
+// transcriptIndex is one listing of the transcript directory's project folders:
+// a session id to the nested transcripts `<dir>/*/<session>.jsonl` names.
+//
+// The in-flight probe globs that pattern once per tracked row, and a glob lists
+// every project folder each time. Measured 2026-11-29 on a pass over 16 subjects
+// tracking ~2,400 rows across 128 project folders: 19.0 s of a 25.9 s profiled
+// pass was that glob, and the same pass took 3.5 s from the index. The index is
+// the same candidates from one listing.
+type transcriptIndex map[string][]string
+
+// transcriptIndex returns the pass's listing of dir, building it on first use.
+// It is never nil, so a caller can tell "indexed, and nothing matched" from "not
+// indexed".
+func (s *SharedReads) transcriptIndex(dir string) transcriptIndex {
+	if s.transcripts != nil {
+		return s.transcripts
+	}
+	index := transcriptIndex{}
+	// An unreadable directory is an empty index, as it is an empty glob.
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		project := filepath.Join(dir, entry.Name())
+		// A plain file is not a project folder: listing it fails and it is skipped,
+		// exactly as the glob skips it.
+		names, err := os.ReadDir(project)
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			if session, ok := strings.CutSuffix(name.Name(), ".jsonl"); ok {
+				index[session] = append(index[session], filepath.Join(project, name.Name()))
+			}
+		}
+	}
+	s.transcripts = index
+	return index
+}
+
+// NewSharedReads returns an empty snapshot for one pass.
+func NewSharedReads() *SharedReads {
+	return &SharedReads{vaults: map[string]*vaultTasks{}}
+}
+
+// TaskScans is how many times this snapshot listed and read a `25 Tasks/`
+// directory: one per distinct vault, however many subjects were prepared.
+func (s *SharedReads) TaskScans() int {
+	return s.taskScans
+}
+
+// CheckTasks reports why a vault's `25 Tasks/` could not be listed, nil when it
+// could. It scans the vault on first use and answers from that scan afterwards.
+//
+// ResolveTracked answers an unreadable directory with an empty set and no error,
+// and the shared path keeps that. A caller for whom "no tasks" and "could not
+// read the tasks" must differ asks here first.
+func (s *SharedReads) CheckTasks(ctx context.Context, vault string) error {
+	scan, err := s.vaultTasks(ctx, vault)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "scan tasks of %s", vault)
+	}
+	return scan.listErr
+}
+
+// vaultTasks is one read of a vault's `25 Tasks/`.
+type vaultTasks struct {
+	// tasks is every page ReadTask parses, sorted by name.
+	tasks []Task
+	// statuses is every parsed page's status by name — what BlockerStatuses
+	// answers, except that a page with no frontmatter is absent rather than "".
+	// ApplyBlockedUpstream reads both as "not completed".
+	statuses map[string]string
+	// listErr is set when the directory could not be listed.
+	listErr error
+}
+
+// vaultTasks returns the vault's scan, performing it on first use.
+//
+// Only a completed scan is memoised: a cancelled one returns an error and the
+// next caller scans again.
+func (s *SharedReads) vaultTasks(ctx context.Context, vault string) (*vaultTasks, error) {
+	if scan, ok := s.vaults[vault]; ok {
+		return scan, nil
+	}
+	s.taskScans++
+	scan, err := scanVaultTasks(ctx, vault)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "scan vault %s", vault)
+	}
+	s.vaults[vault] = scan
+	return scan, nil
+}
+
+// scanVaultTasks lists `25 Tasks/` once and reads every page in it once.
+func scanVaultTasks(ctx context.Context, vault string) (*vaultTasks, error) {
+	tasksDir := filepath.Join(vault, "25 Tasks")
+	scan := &vaultTasks{tasks: []Task{}, statuses: map[string]string{}}
+	entries, err := os.ReadDir(tasksDir)
+	if err != nil {
+		scan.listErr = errors.Wrapf(ctx, err, "list %s", tasksDir)
+		return scan, nil
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "scan of %s abandoned", tasksDir)
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		task, ok, err := ReadTask(ctx, filepath.Join(tasksDir, entry.Name()))
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read task %s", entry.Name())
+		}
+		if !ok {
+			continue
+		}
+		scan.tasks = append(scan.tasks, task)
+		scan.statuses[task.Name] = task.Status
+	}
+	sort.Slice(scan.tasks, func(i, j int) bool { return scan.tasks[i].Name < scan.tasks[j].Name })
+	return scan, nil
+}
+
+// tracked returns the members' tracked set, by ResolveTracked's admission rule.
+//
+// The rows are copies, slices included: the enrichment passes write onto the
+// tasks they are handed, and a caller may too, so each subject gets rows that
+// share nothing with the scan or with another subject's.
+func (v *vaultTasks) tracked(members []string) []Task {
+	memberSet := make(map[string]bool, len(members))
+	for _, member := range members {
+		memberSet[member] = true
+	}
+	tracked := make([]Task, 0)
+	for _, task := range v.tasks {
+		if admits(memberSet, task) {
+			task.SessionIDs = slices.Clone(task.SessionIDs)
+			task.Goals = slices.Clone(task.Goals)
+			task.BlockedBy = slices.Clone(task.BlockedBy)
+			task.BlockedByUnmet = slices.Clone(task.BlockedByUnmet)
+			tracked = append(tracked, task)
+		}
+	}
+	return tracked
+}
+
+// sharedSnapshotter resolves a subject against one vault's shared scan. It is
+// NewVaultSnapshotter with the tracked set answered from memory.
+type sharedSnapshotter struct {
+	shared *SharedReads
+	vault  string
+}
+
+// Snapshot resolves one subject, scanning the vault only if no subject of this
+// pass has yet.
+func (s *sharedSnapshotter) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
+	branch, members, err := ResolveSubject(ctx, s.vault, subject)
+	if err != nil {
+		return Snapshot{}, errors.Wrapf(ctx, err, "resolve subject page")
+	}
+	scan, err := s.shared.vaultTasks(ctx, s.vault)
+	if err != nil {
+		return Snapshot{}, errors.Wrapf(ctx, err, "scan tasks of %s", s.vault)
+	}
+	return Snapshot{Branch: branch, Members: members, Tasks: scan.tracked(members)}, nil
+}
+
+// readRegistry is ReadRegistry, once per pass when shared.
+func (s *SharedReads) readRegistry(
+	ctx context.Context,
+	cfg Config,
+) (map[string]RegistryRecord, error) {
+	if s == nil {
+		return ReadRegistry(ctx, cfg.RegistryDir)
+	}
+	if !s.registryRead {
+		registry, err := ReadRegistry(ctx, cfg.RegistryDir)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read registry %s", cfg.RegistryDir)
+		}
+		s.registry, s.registryRead = registry, true
+	}
+	return s.registry, nil
+}
+
+// readFeed is ReadFeed, once per pass when shared.
+func (s *SharedReads) readFeed(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, error) {
+	if s == nil {
+		return ReadFeed(ctx, cfg, now)
+	}
+	if !s.feedRead {
+		feed, err := ReadFeed(ctx, cfg, now)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
+		}
+		s.feed, s.feedRead = feed, true
+	}
+	return s.feed, nil
+}
+
+// readHolds is ReadHolds, once per pass when shared.
+func (s *SharedReads) readHolds(ctx context.Context, cfg Config) (map[string]Hold, error) {
+	if s == nil {
+		return ReadHolds(ctx, cfg.HoldsPath)
+	}
+	if !s.holdsRead {
+		holds, err := ReadHolds(ctx, cfg.HoldsPath)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read holds %s", cfg.HoldsPath)
+		}
+		s.holds, s.holdsRead = holds, true
+	}
+	return s.holds, nil
+}
+
+// blockerStatuses is the vault-wide blocker read: the bounded BlockerStatuses
+// scan when unshared, the pass's one scan of the vault when shared.
+func (s *SharedReads) blockerStatuses(ctx context.Context, cfg Config) (map[string]string, error) {
+	if s == nil {
+		return blockerStatusesBounded(ctx, cfg)
+	}
+	scan, err := s.vaultTasks(ctx, cfg.Vault)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "scan tasks of %s", cfg.Vault)
+	}
+	return scan.statuses, nil
+}

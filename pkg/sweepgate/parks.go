@@ -285,7 +285,7 @@ func SessionInFlight(
 	if markerInFlight(filepath.Join(cfg.ToolMarkerDir, sid+".tool.json"), now) {
 		return true
 	}
-	return transcriptInFlight(cfg.TranscriptDir, sid, now)
+	return transcriptInFlight(cfg, sid, now)
 }
 
 // markerInFlight reads one `<sid>.tool.json` marker.
@@ -309,9 +309,16 @@ func markerInFlight(path string, now time.Time) bool {
 }
 
 // transcriptInFlight checks both transcript shapes against the live window.
-func transcriptInFlight(projectsDir, sid string, now time.Time) bool {
+//
+// The nested shape is a glob over every project directory, so it lists all of
+// them for ONE session id. A pass that carries a transcript index (PrepareShared)
+// answers the same candidates from its one listing instead.
+func transcriptInFlight(cfg Config, sid string, now time.Time) bool {
+	projectsDir := cfg.TranscriptDir
 	candidates := []string{filepath.Join(projectsDir, sid+".jsonl")}
-	if nested, err := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl")); err == nil {
+	if cfg.transcripts != nil {
+		candidates = append(candidates, cfg.transcripts[sid]...)
+	} else if nested, err := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl")); err == nil {
 		candidates = append(candidates, nested...)
 	}
 	best := time.Duration(-1)
