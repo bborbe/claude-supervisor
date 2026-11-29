@@ -143,7 +143,6 @@ def lex(cmd):
     Raises Unverifiable on any shape it cannot take apart.
     """
     segments, nested, heredocs = [], [], []
-    herestring = False
     buf = []
     pending = []  # (delimiter, strip_tabs, quoted, segment_index) awaiting the next newline
     i, n = 0, len(cmd)
@@ -208,11 +207,12 @@ def lex(cmd):
             at_word_start = False
             continue
         if cmd.startswith("<<<", i):
-            # Only reachable OUTSIDE quotes, so this is a real here-string operator:
-            # the quoted form (`grep '<<<'`) never gets here. Reported to the caller
-            # rather than raised, so `classify_bash` can decide with the same parse.
-            herestring = True
-            buf.append("<<< ")
+            # Only reachable OUTSIDE quotes, so this is a real here-string operator: the
+            # quoted form (`grep '<<<'`) never reaches this branch. Marked in the segment
+            # stream the same way `__SUBST__` marks a substitution, so `classify_bash` can
+            # read the fact off the parse instead of re-scanning for it — and so this
+            # function's 3-tuple return, which other callers unpack, never changes.
+            buf.append("__HERESTRING__ ")
             i += 3
             continue
         m = _HEREDOC.match(cmd, i)
@@ -251,7 +251,7 @@ def lex(cmd):
     if pending:
         raise Unverifiable(f"unterminated heredoc {pending[0][0]}")
     end_segment()
-    return segments, nested, heredocs, herestring
+    return segments, nested, heredocs
 
 
 # --------------------------------------------------------------------------------------------
@@ -888,8 +888,10 @@ def classify_bash(cmd, depth=0):
     """The first operator form found anywhere in `cmd`, or None. Raises Unverifiable."""
     if depth > 8:
         raise Unverifiable("substitution nesting too deep")
-    segments, nested, heredocs, herestring = lex(cmd)
-    if herestring:  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
+    segments, nested, heredocs = lex(cmd)
+    if any("__HERESTRING__" in seg for seg in segments):
+        # A here-string feeds stdin to a program whose input this check never sees
+        # (`bash <<< 'git push --force …'`). Read off the parse, never re-scanned.
         raise Unverifiable("here-string feeds stdin this check cannot see")
     for inner in nested:
         form = classify_bash(inner, depth + 1)

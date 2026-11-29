@@ -92,15 +92,15 @@ class FailClosed(unittest.TestCase):
 
 class Lexer(unittest.TestCase):
     def test_redirect_ampersand_is_not_a_separator(self):
-        segs, _, _, _ = tier.lex("make test 2>&1 | tail -3")
+        segs, _, _ = tier.lex("make test 2>&1 | tail -3")
         self.assertEqual(segs, ["make test 2>&1", "tail -3"])
 
     def test_quoted_separator_stays_in_segment(self):
-        segs, _, _, _ = tier.lex('git commit -m "a; b && c"')
+        segs, _, _ = tier.lex('git commit -m "a; b && c"')
         self.assertEqual(len(segs), 1)
 
     def test_nested_substitution_collected(self):
-        _, nested, _, _ = tier.lex('echo "$(git rev-parse HEAD)" `date`')
+        _, nested, _ = tier.lex('echo "$(git rev-parse HEAD)" `date`')
         self.assertEqual(nested, ["git rev-parse HEAD", "date"])
 
 
