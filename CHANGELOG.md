@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the two SC3/SC4 reads are one command each.** `scripts/approved-not-started.py` now joins the task-claim ledger and reports `assignee`, `role`, `task_identifier`, `goals` and `claim` per row plus a `claimed` count, and gains `--cohort <file>` (SC3): the pinned `task_identifier` cohort read into disjoint `remaining` / `moved` / `claimed_not_started` / `unclaimed_moved` buckets, where a row moved off `bborbe` without a claim and an unreadable ledger both land in `unclaimed_moved` — never in `moved`. An unreadable ledger is `claim: "unknown"`, never "no claims". New `scripts/unmanaged-row-cards.py --from --to --json` (SC4) counts `fleet-propose-manager:<goal>` and `fleet-approve-manager:<goal>` cards by `created_at` in the attention store, scoped to goals holding approved-not-started rows, with the `role: human` exclusion reported; an unreadable store is `unknown` and exits 2. Change set: `scripts/approved-not-started.py`, `scripts/unmanaged-row-cards.py` (new), `scripts/tests/test_approved_not_started.py`, `scripts/tests/test_unmanaged_row_cards.py` (new), `CHANGELOG.md`.
+
 ## v0.383.1
 
 - fix: **the claim-on-slot wiring names its single home, carries `goal=` to the caller, and cites the round token.** `commands/steps/goal-spawn.md` points at `docs/fleet-surface.md` § Spawn a worker item 11 instead of restating the claim's invocation and refusal semantics, and states the claim before the spawn it precedes; `agents/goal-spawn-reader.md` carries the row's `goal` (its first `goals:` link) in the `open:` hand-back and payload so the caller can claim against it; item 11's `--round` now cites the `round=` token `manager-receipt.py --start` printed — the repo's single home for the round id (`commands/steps/round-dispatch.md`) — never a timestamp. Change set: `commands/steps/goal-spawn.md`, `agents/goal-spawn-reader.md`, `docs/fleet-surface.md`, `CHANGELOG.md`.

@@ -584,5 +584,116 @@ class UnreadableRegistry(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
+class ClaimJoin(unittest.TestCase):
+    """`collect` joins the claim ledger and reports the assignee/role columns (Task C)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.dir = os.path.join(self.root, "25 Tasks")
+        for path in (self.dir, os.path.join(self.root, "24 Goals"), os.path.join(self.root, "23 Topics")):
+            os.makedirs(path, exist_ok=True)
+        self.ledger = os.path.join(self.root, "task-claims.json")
+
+    def _ledger(self, entries):
+        with open(self.ledger, "w", encoding="utf-8") as handle:
+            json.dump({"version": 1, "claims": entries}, handle)
+
+    def _collect(self):
+        with mock.patch.object(ans, "TASK_CLAIMS", self.ledger):
+            return ans.collect(self.dir, [], NOW)
+
+    def test_assignee_role_and_claim_are_joined(self):
+        task_file(
+            self.dir,
+            "Claimed",
+            "approved_at: 2026-10-01T21:00:00+00:00\nstatus: in_progress\nphase: planning\n"
+            "assignee: Some Manager\nrole: agent\ntask_identifier: id-1",
+        )
+        self._ledger(
+            {
+                "whatever/Claimed": {
+                    "vault": self.root,
+                    "task": "Claimed",
+                    "manager": "Some Manager",
+                    "worker_session_id": None,
+                }
+            }
+        )
+        rows = self._collect()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["assignee"], "Some Manager")
+        self.assertEqual(rows[0]["role"], "agent")
+        self.assertEqual(rows[0]["task_identifier"], "id-1")
+        self.assertEqual(rows[0]["claim"]["manager"], "Some Manager")
+
+    def test_another_vaults_claim_does_not_answer(self):
+        """A same-titled task in another vault's ledger must not answer for this one."""
+        task_file(
+            self.dir,
+            "Same",
+            "approved_at: 2026-10-01T21:00:00+00:00\nstatus: in_progress\nphase: planning\n"
+            "assignee: bborbe",
+        )
+        self._ledger(
+            {"other/Same": {"vault": "/elsewhere/other", "task": "Same", "manager": "Other"}}
+        )
+        rows = self._collect()
+        self.assertIsNone(rows[0]["claim"])
+
+    def test_unreadable_ledger_is_unknown_not_empty(self):
+        """A ledger that will not parse is UNKNOWN, never 'no claims'."""
+        task_file(
+            self.dir,
+            "Row",
+            "approved_at: 2026-10-01T21:00:00+00:00\nstatus: in_progress\nphase: planning\n"
+            "assignee: bborbe",
+        )
+        with open(self.ledger, "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        rows = self._collect()
+        self.assertEqual(rows[0]["claim"], "unknown")
+
+
+class CohortRead(unittest.TestCase):
+    """SC3's cohort read — the four buckets are disjoint (Task C)."""
+
+    def _cohort(self, ids):
+        path = os.path.join(tempfile.mkdtemp(), "cohort.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"count": len(ids), "rows": [{"task_identifier": i} for i in ids]}, handle)
+        return path
+
+    def _rows(self):
+        return [
+            {"task_identifier": "r1", "assignee": "bborbe", "claim": None},
+            {"task_identifier": "r2", "assignee": "Mgr", "claim": {"worker_session_id": "s2"}},
+            {"task_identifier": "r3", "assignee": "Mgr", "claim": {"worker_session_id": None}},
+            {"task_identifier": "r4", "assignee": "bborbe", "claim": None},
+        ]
+
+    def test_buckets_are_disjoint(self):
+        result, error = ans.cohort_read(
+            self._rows(), self._cohort(["r1", "r2", "r3", "r4", "gone"])
+        )
+        self.assertIsNone(error)
+        self.assertEqual(result["cohort"], 5)
+        self.assertEqual(result["remaining"], 2)  # r1, r4
+        self.assertEqual(result["moved"], 1)  # r2
+        self.assertEqual(result["claimed_not_started"], 1)  # r3
+        self.assertEqual(result["unclaimed_moved"], 1)  # gone
+
+    def test_unknown_claim_is_never_moved(self):
+        rows = [{"task_identifier": "r1", "assignee": "bborbe", "claim": "unknown"}]
+        result, error = ans.cohort_read(rows, self._cohort(["r1"]))
+        self.assertIsNone(error)
+        self.assertEqual(result["moved"], 0)
+        self.assertEqual(result["unclaimed_moved"], 1)
+
+    def test_unreadable_cohort_is_an_error(self):
+        result, error = ans.cohort_read([], "/nonexistent-cohort.json")
+        self.assertIsNone(result)
+        self.assertIn("cannot read cohort file", error)
+
+
 if __name__ == "__main__":
     unittest.main()
