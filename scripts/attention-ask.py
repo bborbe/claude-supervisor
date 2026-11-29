@@ -605,6 +605,11 @@ def wide_reach_refusal(options, producer_id):
     if guard is None:
         return ("the wide-reach decision resolver is unavailable, so this card "
                 "cannot be checked. Re-run with --force if the card is deliberate.")
+    # A card with no options asks nothing — it is the announcement route the
+    # refusal message below tells the operator to post. Refusing it too would
+    # leave no legal way to announce a pending decision.
+    if not options:
+        return None
     try:
         result = guard.resolve_for_session(producer_id)
     except Exception as err:
