@@ -974,16 +974,16 @@ class KeeperForTest(unittest.TestCase):
         self.assertEqual("topic", tier)
         self.assertFalse(own.is_cannot_tell)
 
-    def test_an_unarmed_goal_manager_still_stops_the_walk(self):
-        """SC3: UNARMED keeps the fleet route — the session may still arm, so no takeover."""
+    def test_an_unarmed_goal_manager_hands_the_row_to_the_declaring_topic(self):
+        """SC3: UNARMED proves no keeper is running, so the walk continues (operator ruling)."""
         self.o.loop_state = lambda subject, branch="goal", vault="": (
             ("UNARMED", "") if subject == "A Goal" else ("OK", ""))
         self._live("gm-1", "tm-1")
         self._goal("A Goal", "gm-1")
         self._topic("A Topic", "tm-1", ["A Goal"])
         tier, own, _ = self.o.keeper_detail(str(self.vault), goals=["A Goal"])
-        self.assertEqual("goal", tier)
-        self.assertEqual("loop-unarmed", own.reason)
+        self.assertEqual("topic", tier)
+        self.assertFalse(own.is_cannot_tell)
 
     def test_a_sleeping_goal_manager_still_stops_the_walk(self):
         """SC3: SLEEPING is deliberately not running — it re-arms itself, so no handover."""
@@ -1005,7 +1005,7 @@ class KeeperForTest(unittest.TestCase):
         src = (_HERE.parent / "owner.py").read_text(encoding="utf-8")
         reasons = set(re.findall(r'CANNOT_TELL, "([^"]+)"', src))
         self.assertTrue(reasons, "no CANNOT_TELL reasons found — the regex is blind")
-        stops = {"loop-sleeping", "loop-unarmed", "loop-invalid", "loop-unreadable",
+        stops = {"loop-sleeping", "loop-invalid", "loop-unreadable",
                  "page-unreadable", "topic-unreadable", "session-undecidable", "loop-unread",
                  "page records no session"}
         for reason in reasons:

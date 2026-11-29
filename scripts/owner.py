@@ -652,20 +652,18 @@ KEEPER_TOPIC = "topic"
 KEEPER_FLEET = "fleet"
 
 #: `cannot-tell` reasons whose CAUSE proves no keeper is running, so the walk may continue to
-#: the next rung instead of stopping. `loop-wrong-branch` — the record lives on another tier —
-#: is a definite fact: THIS tier is not the keeper, so the next rung is the one that is.
+#: the next rung instead of stopping. `loop-unarmed` — nothing has ever armed the loop — and
+#: `loop-wrong-branch` — the record lives on another tier — are both definite facts, not failed
+#: reads, so handing up cannot land a second writer on a live manager. (Operator ruling
+#: 2026-11-29: an unarmed goal manager is a hole, not a keeper; the tier above takes its open
+#: workers.)
 #:
-#: Everything else keeps the walk stopped, and each for a reason that must not be traded for a
-#: handover:
-#:   * `loop-sleeping` — date-gated, re-arms at its instant; handing up risks a second writer
-#:     when it wakes.
-#:   * `loop-unarmed` — nothing has ever armed it, but the session may still arm; the gate stays
-#:     on the fleet route rather than becoming a topic takeover
-#:     (`test_gate_owner_filter.py` § AnUndecidableRungHandsNothingOver pins this).
-#:   * the failed reads (`loop-invalid`, `loop-unreadable`, `page-unreadable`,
-#:     `topic-unreadable`, `session-undecidable`, `loop-unread`, `page records no session`) —
-#:     the case the "never hand over on a failed read" rule exists for.
-HANDS_UP = ("loop-wrong-branch",)
+#: Everything else keeps the walk stopped. `loop-sleeping` is deliberately not running and will
+#: re-arm at its instant, so handing its workers up risks a second writer when it wakes; the
+#: failed reads (`loop-invalid`, `loop-unreadable`, `page-unreadable`, `topic-unreadable`,
+#: `session-undecidable`, `loop-unread`, `page records no session`) are the case the
+#: "never hand over on a failed read" rule exists for.
+HANDS_UP = ("loop-unarmed", "loop-wrong-branch")
 
 
 def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ownership:
@@ -713,8 +711,8 @@ def keeper_detail(vault: str, goals=(), task_topics=(), directory: str = "",
 
     ⚠️ **`cannot-tell` STOPS the walk at its rung — except for `HANDS_UP`.** An unmeasurable or
     deliberately-not-running manager is not an absent one, and answering the next tier would put
-    a second keeper on a row that may already have one. Only a cause that proves THIS tier is
-    not the keeper (`loop-wrong-branch`) continues the walk.
+    a second keeper on a row that may already have one. Only a cause that proves no keeper is
+    running (`loop-unarmed`, `loop-wrong-branch`) continues the walk.
     """
     fell = []
     for goal in goals:
