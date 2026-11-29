@@ -9,7 +9,7 @@ half — the rule that would refuse, or the caller that would park, reads it and
 proceeds without a second card.
 
     request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
-    check   --key <key> [--tool <tool> --input <value>]
+    check   --key <key> --tool <tool> --input <value>
     revoke  --key <key>
     show    [--key <key>]
 
@@ -199,41 +199,62 @@ def cmd_request(args: argparse.Namespace) -> int:
             f"({verdict.get('reason', '')})"
         )
 
+    # Ask-once ACROSS sessions: a live grant for this exact call means no new
+    # card. Without this, a fresh session re-posts and the operator answers the
+    # same permission again — the N-per-action cost this exists to remove.
+    existing = load_grant(key)
+    if (
+        existing is not None
+        and existing.get("tool") == args.tool
+        and existing.get("input") == args.input
+        and verify_provenance(existing) is None
+    ):
+        print(f"GRANTED: {key} card={existing.get('card_id')} (existing)")
+        return EXIT_GRANTED
+
     action = args.action or f"{args.tool}: {args.input}"
-    payload = (
-        f"Standing permission for `{key}`: {action}. "
-        f"Answer `{STANDING_OPTION}` to let this session act on it without "
-        f"re-asking; `{DECLINE_OPTION}` keeps today's gate."
-    )
-    post = subprocess.run(
-        [
-            sys.executable,
-            str(ASK_SCRIPT),
-            "post",
-            "--dedup-key",
-            f"standing-{key}",
-            "--payload",
-            payload,
-            "--option",
-            STANDING_OPTION,
-            "--option",
-            DECLINE_OPTION,
-            "--recommend",
-            STANDING_OPTION,
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if post.returncode != 0:
-        return fail(
-            (post.stdout or post.stderr or "REFUSED: post failed").strip(),
-            post.returncode,
+    if args.resume:
+        # Polling an existing card instead of posting a new one: the operator
+        # may have answered after this process exited, and re-posting would
+        # raise a second card for a key whose row already moved.
+        item_id = args.resume
+        print(f"RESUMED: {key} card={item_id}")
+    else:
+        payload = (
+            f"Standing permission for `{key}`: {action}. "
+            f"Answer `{STANDING_OPTION}` to let this session act on it without "
+            f"re-asking; `{DECLINE_OPTION}` keeps today's gate."
         )
-    match = ITEM_ID_RE.search(post.stdout or "")
-    if not match:
-        return fail(f"FAILED: post printed no item id — {(post.stdout or '').strip()}")
-    item_id = match.group(1)
-    print(f"POSTED: {key} card={item_id}")
+        post = subprocess.run(
+            [
+                sys.executable,
+                str(ASK_SCRIPT),
+                "post",
+                "--dedup-key",
+                f"standing-{key}",
+                *(["--producer-id", args.producer_id] if args.producer_id else []),
+                "--payload",
+                payload,
+                "--option",
+                STANDING_OPTION,
+                "--option",
+                DECLINE_OPTION,
+                "--recommend",
+                STANDING_OPTION,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if post.returncode != 0:
+            return fail(
+                (post.stdout or post.stderr or "REFUSED: post failed").strip(),
+                post.returncode,
+            )
+        match = ITEM_ID_RE.search(post.stdout or "")
+        if not match:
+            return fail(f"FAILED: post printed no item id — {(post.stdout or '').strip()}")
+        item_id = match.group(1)
+        print(f"POSTED: {key} card={item_id}")
 
     deadline = time.monotonic() + max(args.wait, 0)
     while True:
@@ -304,23 +325,24 @@ def cmd_check(args: argparse.Namespace) -> int:
     if reason:
         print(f"NOT-GRANTED: {reason} — a store file alone is not an operator answer")
         return EXIT_NOT_GRANTED
-    if args.tool and args.input is not None:
-        # The operator-only guard runs FIRST and on the LIVE call: it is the
-        # safety control, and a store file must never be able to skip it.
-        verdict = classify(args.tool, args.input)
-        if verdict.get("tier") == "operator":
-            form = verdict.get("form") or "operator-only"
-            print(f"REFUSED: operator-only form: {form} — the stored grant does not cover it")
-            return EXIT_NOT_GRANTED
-        # Call scoping: a grant is for ONE tool+input pair, not for the key's
-        # name alone. A mismatched call is ignored, and the entry is left in
-        # place — it may still be the right grant for the call it was made for.
-        if grant.get("tool") != args.tool or grant.get("input") != args.input:
-            print(
-                f"NOT-GRANTED: the stored grant is for {grant.get('tool')!r} / "
-                f"{grant.get('input')!r}, not this call"
-            )
-            return EXIT_NOT_GRANTED
+    # The operator-only guard runs on the LIVE call, after the provenance read:
+    # it is the safety control, and a store file must never be able to skip it.
+    # `--tool`/`--input` are required by argparse, so there is no shape that
+    # reaches a release without a classification.
+    verdict = classify(args.tool, args.input)
+    if verdict.get("tier") == "operator":
+        form = verdict.get("form") or "operator-only"
+        print(f"REFUSED: operator-only form: {form} — the stored grant does not cover it")
+        return EXIT_NOT_GRANTED
+    # Call scoping: a grant is for ONE tool+input pair, not for the key's name
+    # alone. A mismatched call is ignored, and the entry is left in place — it
+    # may still be the right grant for the call it was made for.
+    if grant.get("tool") != args.tool or grant.get("input") != args.input:
+        print(
+            f"NOT-GRANTED: the stored grant is for {grant.get('tool')!r} / "
+            f"{grant.get('input')!r}, not this call"
+        )
+        return EXIT_NOT_GRANTED
     print(f"GRANTED: {key} card={grant.get('card_id')} granted={grant.get('granted_at')}")
     return EXIT_GRANTED
 
@@ -361,13 +383,23 @@ def main(argv: list[str] | None = None) -> int:
     request.add_argument("--tool", required=True, help="the tool the action runs through, e.g. Skill or Bash")
     request.add_argument("--input", required=True, help="the action's input (Bash text, or JSON for other tools)")
     request.add_argument("--action", default="", help="human label for the card; defaults to the tool and input")
+    request.add_argument(
+        "--producer-id",
+        default="",
+        help="the asking session id; defaults to attention-ask.py's own default",
+    )
     request.add_argument("--wait", type=int, default=0, help="seconds to poll before printing PENDING (default 0)")
+    request.add_argument(
+        "--resume",
+        default="",
+        help="poll an existing card id instead of posting a new one",
+    )
     request.set_defaults(func=cmd_request)
 
     check = sub.add_parser("check", help="exit 0 when a usable grant exists for the key")
     check.add_argument("--key", required=True)
-    check.add_argument("--tool", default="", help="classify the live call too, when given with --input")
-    check.add_argument("--input", default=None)
+    check.add_argument("--tool", required=True, help="the live call's tool — required, so no release skips classification")
+    check.add_argument("--input", required=True, help="the live call's input")
     check.set_defaults(func=cmd_check)
 
     revoke = sub.add_parser("revoke", help="delete the stored grant")

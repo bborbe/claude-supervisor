@@ -64,7 +64,7 @@ class StandingPermissionTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_check_without_entry_is_not_granted(self):
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(1, out.returncode)
         self.assertIn("NOT-GRANTED", out.stdout)
 
@@ -81,9 +81,10 @@ class StandingPermissionTest(unittest.TestCase):
         write_entry(
             self.store,
             "execute-goal",
-            json.dumps({"key": "execute-goal", "card_id": "a" * 32, "granted_at": "now"}),
+            json.dumps({"key": "execute-goal", "card_id": "a" * 32, "granted_at": "now",
+                        "tool": "Bash", "input": "echo hi"}),
         )
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(0, out.returncode)
         self.assertIn("GRANTED", out.stdout)
 
@@ -93,18 +94,18 @@ class StandingPermissionTest(unittest.TestCase):
             "execute-goal",
             json.dumps({"key": "other", "card_id": "a" * 32}),
         )
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(1, out.returncode)
         self.assertIn("NOT-GRANTED", out.stdout)
 
     def test_check_ignores_unreadable_json(self):
         write_entry(self.store, "execute-goal", "{not json")
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(1, out.returncode)
 
     def test_check_ignores_an_entry_without_a_card_id(self):
         write_entry(self.store, "execute-goal", json.dumps({"key": "execute-goal"}))
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(1, out.returncode)
 
     def test_check_refuses_a_stored_grant_for_an_operator_only_call(self):
@@ -126,7 +127,7 @@ class StandingPermissionTest(unittest.TestCase):
             "plan-goal",
             json.dumps({"key": "plan-goal", "card_id": "d" * 32}),
         )
-        out = run("check", "--key", "execute-goal", store=self.store)
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(1, out.returncode)
         self.assertIn("NOT-GRANTED", out.stdout)
 
@@ -179,7 +180,8 @@ class StandingPermissionTest(unittest.TestCase):
             "execute-goal",
             json.dumps({"key": "execute-goal", "card_id": "1" * 32}),
         )
-        out = run("check", "--key", "execute-goal", store=self.store, poll="OPEN")
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi",
+                  store=self.store, poll="OPEN")
         self.assertEqual(1, out.returncode)
         self.assertIn("not an operator answer", out.stdout)
 
@@ -189,7 +191,8 @@ class StandingPermissionTest(unittest.TestCase):
             "execute-goal",
             json.dumps({"key": "execute-goal", "card_id": "2" * 32}),
         )
-        out = run("check", "--key", "execute-goal", store=self.store, poll="ANSWERED: no")
+        out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi",
+                  store=self.store, poll="ANSWERED: no")
         self.assertEqual(1, out.returncode)
         self.assertIn("not an operator answer", out.stdout)
 
@@ -202,6 +205,51 @@ class StandingPermissionTest(unittest.TestCase):
         self.assertEqual(3, out.returncode)
         self.assertIn("PENDING", out.stdout)
         self.assertFalse((self.store / "execute-goal.json").exists())
+
+    def test_half_specified_check_is_refused(self):
+        """`--tool` without `--input` must not reach a release: it is an argparse refusal."""
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps({"key": "execute-goal", "card_id": "3" * 32}),
+        )
+        out = run("check", "--key", "execute-goal", "--tool", "Skill", store=self.store)
+        self.assertEqual(2, out.returncode)
+        self.assertIn("required", out.stderr)
+        self.assertNotIn("GRANTED", out.stdout)
+
+    def test_resume_polls_an_existing_card_and_grants(self):
+        out = run(
+            "request", "--key", "execute-goal", "--tool", "Skill",
+            "--input", '{"skill":"vault-cli:execute-goal"}',
+            "--resume", "4" * 32, store=self.store,
+        )
+        self.assertEqual(0, out.returncode)
+        self.assertIn("GRANTED", out.stdout)
+        grant = json.loads((self.store / "execute-goal.json").read_text())
+        self.assertEqual("4" * 32, grant["card_id"])
+
+    def test_request_reuses_an_existing_grant_without_posting(self):
+        """Ask-once is cross-session: a live grant means no second card."""
+        write_entry(
+            self.store,
+            "execute-goal",
+            json.dumps(
+                {
+                    "key": "execute-goal",
+                    "tool": "Skill",
+                    "input": '{"skill":"vault-cli:execute-goal"}',
+                    "card_id": "5" * 32,
+                }
+            ),
+        )
+        out = run(
+            "request", "--key", "execute-goal", "--tool", "Skill",
+            "--input", '{"skill":"vault-cli:execute-goal"}', store=self.store,
+        )
+        self.assertEqual(0, out.returncode)
+        self.assertIn("(existing)", out.stdout)
+        self.assertNotIn("POSTED", out.stdout)
 
     def test_revoke_removes_the_entry(self):
         write_entry(
@@ -219,7 +267,7 @@ class StandingPermissionTest(unittest.TestCase):
         self.assertIn("NONE", out.stdout)
 
     def test_invalid_key_is_refused(self):
-        out = run("check", "--key", "../escape", store=self.store)
+        out = run("check", "--key", "../escape", "--tool", "Bash", "--input", "echo hi", store=self.store)
         self.assertEqual(2, out.returncode)
         self.assertIn("REFUSED", out.stdout)
 

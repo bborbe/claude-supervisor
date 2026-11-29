@@ -362,7 +362,7 @@ grant at `~/.claude/state/standing-permissions/<key>.json`. `check` is the consu
 
 ```
 request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
-check   --key <key> [--tool <tool> --input <value>]
+check   --key <key> --tool <tool> --input <value>
 revoke  --key <key>
 show    [--key <key>]
 ```
@@ -378,9 +378,7 @@ show    [--key <key>]
   auto-committed and pushed with no review; `~/.claude/state/` is a local fact that
   survives the session. It is also not a `~/.claude/settings*.json` write, which the
   `permission-grant` form makes operator-only by itself.
-- **Re-asking per action instead of asking once is a documented deviation.** The contract
-  line lives in `commands/goal-loop.md` § Manager contract and is pointed at from
-  `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md`.
+- **Re-asking per action instead of asking once is a documented deviation.** This section is the rule's single home; `commands/goal-loop.md` § Manager contract, `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md` point here.
 - **One consumer today:** `docs/subject-resolution.md` § The phase precondition lets a
   loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
   is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
