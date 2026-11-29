@@ -318,8 +318,12 @@ manager, so a live topic that merely stopped its round is not a resumer.
 - **Restart is not open.** A restart resumes a session that already has a subject and a
   recorded id, so it decides nothing new and runs automatically; an open creates supervision
   and is the operator's act. The rulings are § The three tiers, rules 1 and 4.
-- **The flag gates an open, never a restart.** An unflagged goal whose manager died is still
-  resumed (rule 2).
+- **The flag gates an open, never a restart.** The design is that a crashed manager is resumed
+  without a flag; today that holds only where a keeper covers the goal. A **topicless** goal is
+  kept by `scripts/topicless-goal-keepalive.py`. A **topic-declared** goal's crashed manager is
+  **not** resumed today — nothing covers it (the `--branch goal` keep-alive is retired,
+  `docs/fleet-surface.md:1238`), so it comes back only when the operator flags the goal for the
+  wrapper's flagged tick. This states what ships today; the automatic path is a follow-up.
 - **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
 
 ## Command → tier
@@ -334,7 +338,7 @@ other side.
 | `/supervisor:fleet-drive` | fleet manager | worker; topic manager (use `topic-drive`) |
 | `/supervisor:fleet-workers` | fleet manager | worker |
 | `/supervisor:fleet-verify` | fleet manager | worker; topic manager (use `topic-verify`) |
-| `/supervisor:fleet-triage` | **Fleet Pusher** — a dedicated session the operator opens and names `Fleet Pusher`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Ends green only on all five of zero stuck, zero uncarded, zero finished-but-open, zero no-loop, and every live session accounted for | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
+| `/supervisor:fleet-triage` | **Fleet Pusher** — a dedicated session the operator opens and names `Fleet Pusher`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Folds every manager into four lifecycle buckets (Step 4m). Ends green only on the set `commands/steps/fleet-triage-verify.md` § *Green requires* states — zero stuck, uncarded, finished-but-open and no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
 | `/supervisor:topic-loop` | topic manager | worker — arming it collapses the two roles silently |
 | `/supervisor:topic-status` | topic manager | worker |
 | `/supervisor:topic-drive` | topic manager | worker |
