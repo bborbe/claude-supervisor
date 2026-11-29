@@ -73,7 +73,8 @@ func FileExists(path string) bool {
 }
 
 // managerKindCandidateNames returns the spellings a launcher produces for one
-// subject: the title itself, and `<Title> Manager`.
+// subject: the title itself, `<Title> Manager`, and the tier-qualified
+// `<Title> Goal Manager` / `<Title> Topic Manager` the open path now mints.
 //
 // A trailing suffix is stripped only when something precedes it, so a subject
 // literally named `Manager` is not reduced to the empty string.
@@ -83,15 +84,40 @@ func managerKindCandidateNames(label string) []string {
 		return nil
 	}
 	names := []string{name}
-	if stripped := trimManagerSuffix(name); stripped != "" && stripped != name {
-		names = append(names, stripped)
+	for _, stripped := range managerSuffixStrippedNames(name) {
+		if stripped != name {
+			names = append(names, stripped)
+		}
 	}
 	return names
 }
 
-// trimManagerSuffix drops a trailing ` Manager`, case-insensitively.
-func trimManagerSuffix(name string) string {
-	const suffix = " manager"
+// managerSuffixStrippedNames returns every name a manager name reduces to: the
+// bare ` Manager` removal first, then the tier-qualified removal when one
+// applies.
+//
+// BOTH are returned, because a subject's own title may end in `Goal` or
+// `Topic` — `Some Topic Manager` reduces to `Some Topic` (the subject) and to
+// `Some` (the tier rule's lossy reading). Dropping the intermediate form
+// resolved that subject to nothing.
+func managerSuffixStrippedNames(name string) []string {
+	stripped := trimFoldSuffix(name, " manager")
+	if stripped == "" {
+		return nil
+	}
+	names := []string{stripped}
+	for _, tier := range []string{" goal", " topic"} {
+		if inner := trimFoldSuffix(stripped, tier); inner != "" {
+			names = append(names, inner)
+		}
+	}
+	return names
+}
+
+// trimFoldSuffix drops a trailing suffix, case-insensitively, and only when
+// something precedes it — so a name that is the suffix alone is not reduced to
+// the empty string.
+func trimFoldSuffix(name, suffix string) string {
 	if len(name) <= len(suffix) || !strings.EqualFold(name[len(name)-len(suffix):], suffix) {
 		return ""
 	}

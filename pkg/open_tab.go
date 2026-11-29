@@ -439,11 +439,15 @@ func (o *openTabOpener) vaultRoots(ctx context.Context) []string {
 }
 
 // openTabName is the tab title the row opens under.
+//
+// A manager's title carries its tier — `<Subject> Goal Manager` or
+// `<Subject> Topic Manager` — so the operator reads the tier from the tab bar
+// without opening the page. A worker's title stays the bare subject.
 func openTabName(request OpenTabRequest) string {
-	if strings.TrimSpace(request.Role) == RoleManager {
-		return request.Subject + " Manager"
+	if strings.TrimSpace(request.Role) != RoleManager {
+		return request.Subject
 	}
-	return request.Subject
+	return ManagerName(request.Subject, request.Kind)
 }
 
 // openTabColour is the `/color` command a tab starts with, or "" for none.
