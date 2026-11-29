@@ -142,6 +142,68 @@ var _ = ginkgo.Describe("detects a row held from outside", func() {
 	})
 })
 
+var _ = ginkgo.Describe("reads defer_date as defer-until", func() {
+	// fixedNow is 2026-11-18 12:00 local. The timed values are derived from it so
+	// the table holds in every zone.
+	ginkgo.DescribeTable("IsDeferred",
+		func(deferDate string, want bool) {
+			gomega.Expect(IsDeferred(fixedNow, Task{DeferDate: deferDate})).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("same-day future instant is deferred",
+			fixedNow.Add(72*time.Minute).Format(time.RFC3339), true),
+		ginkgo.Entry("same-day future instant in another offset is deferred",
+			fixedNow.Add(72*time.Minute).UTC().Format(time.RFC3339), true),
+		ginkgo.Entry("same-day past instant is not deferred",
+			fixedNow.Add(-2*time.Minute).Format(time.RFC3339), false),
+		ginkgo.Entry("the instant now is not deferred",
+			fixedNow.Format(time.RFC3339), false),
+		ginkgo.Entry("future-date instant is deferred",
+			fixedNow.Add(30*time.Hour).Format(time.RFC3339), true),
+		ginkgo.Entry("past-date instant is not deferred",
+			fixedNow.Add(-30*time.Hour).Format(time.RFC3339), false),
+		ginkgo.Entry("fractional-second future instant is deferred",
+			fixedNow.Add(72*time.Minute).Format(time.RFC3339Nano), true),
+		ginkgo.Entry("offset-less future datetime is local wall-clock",
+			"2026-11-18T13:12:00", true),
+		ginkgo.Entry("offset-less past datetime is local wall-clock",
+			"2026-11-18T11:58:00", false),
+		ginkgo.Entry("bare date today is not deferred", "2026-11-18", false),
+		ginkgo.Entry("bare date tomorrow is deferred", "2026-11-19", true),
+		ginkgo.Entry("bare date yesterday is not deferred", "2026-11-17", false),
+		ginkgo.Entry("midnight-UTC today is not deferred", "2026-11-18T00:00:00Z", false),
+		ginkgo.Entry("midnight-UTC tomorrow is deferred", "2026-11-19T00:00:00Z", true),
+		ginkgo.Entry("double-quoted future instant is deferred",
+			`"`+fixedNow.Add(72*time.Minute).Format(time.RFC3339)+`"`, true),
+		ginkgo.Entry("double-quoted past instant is not deferred",
+			`"`+fixedNow.Add(-2*time.Minute).Format(time.RFC3339)+`"`, false),
+		ginkgo.Entry("single-quoted bare date tomorrow is deferred", `'2026-11-19'`, true),
+		ginkgo.Entry("quoted bare date today is not deferred", `"2026-11-18"`, false),
+		ginkgo.Entry("garbage is not deferred", "not-a-date", false),
+		ginkgo.Entry("empty is not deferred", "", false),
+		ginkgo.Entry("unparseable with a future date prefix keeps the prefix rule",
+			"2026-11-19 # note", true),
+		ginkgo.Entry("unparseable with today's date prefix keeps the prefix rule",
+			"2026-11-18 # note", false),
+	)
+
+	ginkgo.It("keeps midnight-UTC a calendar date, never an instant", func() {
+		// Half past midnight local on the 19th: on a UTC+ host the instant
+		// 2026-11-19T00:00:00Z is still ahead, the calendar date is today.
+		now := time.Date(2026, 11, 19, 0, 30, 0, 0, time.Local)
+		gomega.Expect(IsDeferred(now, Task{DeferDate: "2026-11-19T00:00:00Z"})).To(gomega.BeFalse())
+		gomega.Expect(IsDeferred(now, Task{DeferDate: "2026-11-19"})).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("keeps a same-day park waiting until its wake", func() {
+		wake := fixedNow.Add(72 * time.Minute).Format(time.RFC3339)
+		gomega.Expect(IsWaiting(fixedNow, Task{DeferDate: wake})).To(gomega.BeTrue())
+		gomega.Expect(DeferredOverlay(fixedNow, Task{DeferDate: wake}, "progressing")).
+			To(gomega.BeTrue())
+		gomega.Expect(IsWaiting(fixedNow.Add(73*time.Minute), Task{DeferDate: wake})).
+			To(gomega.BeFalse())
+	})
+})
+
 var _ = ginkgo.Describe("refuses", func() {
 	emptyHolds := map[string]Hold{}
 
