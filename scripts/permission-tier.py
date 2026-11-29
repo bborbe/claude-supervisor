@@ -629,8 +629,11 @@ def _grep_path_operands(rest):
             continue
         paths.append(x)
         i += 1
-    if not explicit and paths:
-        paths.pop(0)  # the first positional operand is the pattern
+    if not explicit and paths and "/" not in paths[0]:
+        # The first positional is the pattern — but only a BARE one (no `/`) is not a path. A
+        # pattern-position token with a directory component is a glob the shell expands BEFORE grep
+        # runs (`grep ~/* x` becomes `grep <home files...> x`), so it stays probed.
+        paths.pop(0)
     return paths
 
 

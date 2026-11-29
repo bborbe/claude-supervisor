@@ -178,6 +178,10 @@
     {"id": "grep-cwd-glob", "tool": "Bash", "input": {"command": "grep x *"}, "tier": "operator", "form": "secret"},
     {"id": "grep-cd-claude-glob", "tool": "Bash", "input": {"command": "cd ~/.claude && grep x *"}, "tier": "operator", "form": "secret"},
     {"id": "grep-cd-home-glob", "tool": "Bash", "input": {"command": "cd ~ && grep -o token *"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-glob-pattern-position", "tool": "Bash", "input": {"command": "grep ~/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-glob-pattern-position-path", "tool": "Bash", "input": {"command": "grep ~/* file.md"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-abs-glob-pattern-position", "tool": "Bash", "input": {"command": "grep /Users/bborbe/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-o-glob-pattern-position", "tool": "Bash", "input": {"command": "grep -o ~/* x"}, "tier": "operator", "form": "secret"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
