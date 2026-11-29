@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.77.2
 
 - fix: **a `defer_date` carrying a time is read as an instant, so a manager parked for later today stays deferred until its wake instead of being reopened by the next flagged tick.** `sweepgate.IsDeferred` took the `YYYY-MM-DD` prefix of every value and answered `date > today`, so a same-day timed defer such as `2026-11-29T16:27:33+01:00` read as not deferred. Measured 2026-11-29: the flagged tick's `admissible` reopened a manager the park endpoint had closed 2 minutes earlier, 72 minutes before its wake — the park writes and reads full instants (`managerfleet.deferInstant`), so every same-day park was undone. `IsDeferred` now reads the value the way claude-supervisor's `scripts/defer-date.py` does: an RFC3339 value whose time is not exactly midnight UTC, or a datetime with no offset (local wall-clock), is deferred while that instant is after now; the bare `YYYY-MM-DD` and vault-cli's `YYYY-MM-DDT00:00:00Z` rewrite stay calendar dates, deferred while the date is after today's local date; a quoted value is unquoted first; any other value keeps the date-prefix rule, and one with no date prefix is not deferred. The signature is unchanged, so every caller — `admissible`, `parkedGate.alreadyDeferred`, `DeferredOverlay`, `IsWaiting`, the action lines — takes the rule from the one place. Change set: `pkg/sweepgate/bucket.go`, `pkg/sweepgate/bucket_test.go`, `CHANGELOG.md`.
 
