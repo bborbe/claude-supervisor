@@ -425,7 +425,7 @@ func newSupervisor(
 			// releases a call the rules escalate, with no new card. The same
 			// tier guard the answer surfaces use re-classifies the live call, so a
 			// hand-written store file can never release an operator-tier action.
-			StandingGrants: pkg.NewStandingGrantStore(""),
+			StandingGrants: pkg.NewStandingGrantStore(os.Getenv(pkg.StandingPermissionDirEnv)),
 			TierGuard:      permissionTierGuard(),
 		},
 		// The resume guard needs to know whether a target it does not hold is

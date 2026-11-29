@@ -56,12 +56,11 @@ type StandingGrantReader interface {
 
 // NewStandingGrantStore creates a reader over dir.
 //
-// An empty dir resolves StandingPermissionDirEnv, then
-// DefaultStandingPermissionStoreDir. A leading `~` is expanded.
+// An empty dir falls back to DefaultStandingPermissionStoreDir. The caller
+// resolves StandingPermissionDirEnv at the composition root and passes the
+// value in, so this constructor reads no process environment of its own. A
+// leading `~` is expanded.
 func NewStandingGrantStore(dir string) StandingGrantReader {
-	if dir == "" {
-		dir = os.Getenv(StandingPermissionDirEnv)
-	}
 	if dir == "" {
 		dir = DefaultStandingPermissionStoreDir
 	}
@@ -80,7 +79,7 @@ type standingGrantStore struct {
 // Files are visited in name order, so two grants for the same call resolve
 // deterministically. Every file is validated independently: one bad entry is
 // skipped, never fatal, and never makes a later good entry invisible.
-func (s *standingGrantStore) Match(_ context.Context, question Question) (*StandingGrant, bool) {
+func (s *standingGrantStore) Match(ctx context.Context, question Question) (*StandingGrant, bool) {
 	if s.dir == "" || question.ToolName == "" {
 		return nil, false
 	}
@@ -91,6 +90,11 @@ func (s *standingGrantStore) Match(_ context.Context, question Question) (*Stand
 		return nil, false
 	}
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			// A cancelled read is "no grant": the park falls through to today's
+			// path rather than releasing a call the caller no longer waits on.
+			return nil, false
+		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
