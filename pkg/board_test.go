@@ -25,6 +25,9 @@ type boardSupervisor struct {
 	listErr   error
 	answerErr error
 	answered  []Answer
+	// answeredIDs records the session id each answer was sent to, so a spec can
+	// assert the routing target rather than only that something was answered.
+	answeredIDs []string
 }
 
 func (b *boardSupervisor) List(ctx context.Context) ([]Session, error) {
@@ -44,6 +47,7 @@ func (b *boardSupervisor) Answer(
 		return b.answerErr
 	}
 	b.answered = append(b.answered, answer)
+	b.answeredIDs = append(b.answeredIDs, id)
 	return nil
 }
 
@@ -311,6 +315,50 @@ var _ = ginkgo.Describe("board delivery", func() {
 	})
 })
 
+var _ = ginkgo.Describe("subject routing", func() {
+	ginkgo.DescribeTable("subjectSessionID resolves the card's subject",
+		func(item BoardItem, want string) {
+			gomega.Expect(subjectSessionID(item)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("owner ref names the subject", BoardItem{ProducerID: "manager", LivenessRef: "owner:worker"}, "worker"),
+		ginkgo.Entry("session ref names the subject", BoardItem{ProducerID: "manager", LivenessRef: "session:worker"}, "worker"),
+		ginkgo.Entry("heartbeat ref names the subject from its basename", BoardItem{ProducerID: "manager", LivenessRef: "heartbeat:/state/worker"}, "worker"),
+		ginkgo.Entry("no ref falls back to the producer", BoardItem{ProducerID: "worker"}, "worker"),
+		ginkgo.Entry("an unparseable ref falls back to the producer", BoardItem{ProducerID: "worker", LivenessRef: "garbage"}, "worker"),
+		ginkgo.Entry("an empty owner id falls back to the producer", BoardItem{ProducerID: "worker", LivenessRef: "owner:"}, "worker"),
+		ginkgo.Entry("a session-prefixed producer is stripped", BoardItem{ProducerID: "session:worker"}, "worker"),
+	)
+
+	ginkgo.It("routes a relayed card's answer to its subject, not its producer", func() {
+		worker := parkedSession("headless")
+		worker.ID = "worker"
+		manager := parkedSession("")
+		manager.ID = "manager"
+		supervisor := &boardSupervisor{sessions: []Session{*manager, *worker}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "manager"
+		item.LivenessRef = "owner:worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{"worker"}))
+	})
+
+	ginkgo.It("keeps producer routing for a card with no subject", func() {
+		worker := parkedSession("headless")
+		worker.ID = "worker"
+		supervisor := &boardSupervisor{sessions: []Session{*worker}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{"worker"}))
+	})
+})
+
 var _ = ginkgo.Describe("answer close", func() {
 	ginkgo.Describe("settledCards", func() {
 		park := &Question{
@@ -348,6 +396,21 @@ var _ = ginkgo.Describe("answer close", func() {
 			cards := settledCards([]BoardItem{
 				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "other"},
 			}, "s1", park)
+			gomega.Expect(cards).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("matches a relayed card by its subject, not its producer", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "manager", LivenessRef: "owner:s1", RequestID: "req-1"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.HaveLen(1))
+			gomega.Expect(cards[0].ItemID).To(gomega.Equal("a"))
+		})
+
+		ginkgo.It("does not match a relayed card for the manager's own id", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "manager", LivenessRef: "owner:s1", RequestID: "req-1"},
+			}, "manager", park)
 			gomega.Expect(cards).To(gomega.BeEmpty())
 		})
 	})
