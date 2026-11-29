@@ -94,6 +94,7 @@ class TwoBranchNoConflictTest(unittest.TestCase):
         (self.dir / "changelog.d").mkdir()
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.dir, capture_output=True,
@@ -109,6 +110,14 @@ class TwoBranchNoConflictTest(unittest.TestCase):
         self.git("checkout", "-q", "master")
 
     def assert_merges_clean(self, first, second):
+        # SC1: neither branch may touch CHANGELOG.md — that is the property that
+        # removes the collision, and an empty fragment file would otherwise merge
+        # clean without exercising it.
+        for br in (first, second):
+            touched = subprocess.run(
+                ["git", "diff", "--name-only", self.base, br, "--", "CHANGELOG.md"],
+                cwd=self.dir, capture_output=True, text=True)
+            self.assertEqual(touched.stdout, "", f"{br} modified CHANGELOG.md")
         self.git("merge", "--no-ff", "-q", "-m", f"merge {first}", first)
         result = self.git("merge", "--no-ff", "-m", f"merge {second}", second)
         self.assertNotIn("CONFLICT", result.stdout)
@@ -119,6 +128,10 @@ class TwoBranchNoConflictTest(unittest.TestCase):
         self.assertEqual(
             sorted(p.name for p in (self.dir / "changelog.d").glob("*.md")),
             sorted(["a-one.md", "b-two.md"]))
+        after = subprocess.run(
+            ["git", "diff", "--name-only", self.base, "HEAD", "--", "CHANGELOG.md"],
+            cwd=self.dir, capture_output=True, text=True)
+        self.assertEqual(after.stdout, "", "the merge touched CHANGELOG.md")
 
     def test_merge_order_a_then_b(self):
         self.branch_adding("feat-a", "a-one.md", "- feat: one\n")
