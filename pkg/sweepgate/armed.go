@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // armedBranches are the tiers whose subject is a vault page the gate can tick.
@@ -114,7 +116,7 @@ func armedSubject(
 	if reason != "" {
 		return "", reason
 	}
-	stopped, err := stoodDown(cfg.StateDir, branch, slug)
+	stopped, err := stoodDown(ctx, cfg.StateDir, branch, slug)
 	if err != nil {
 		return "", "stand-down unreadable"
 	}
@@ -188,7 +190,7 @@ func unregisteredSubject(
 	cfg Config,
 	sessionCwd, branch, slug string,
 ) (subject string, reason string) {
-	if !insideVault(cfg.Vault, sessionCwd) {
+	if !insideVault(ctx, cfg.Vault, sessionCwd) {
 		return "", "arming session has no registration and does not run in this vault"
 	}
 	folder := "24 Goals"
@@ -223,12 +225,12 @@ func unregisteredSubject(
 // insideVault reports whether dir is the vault directory or lies inside it.
 // Both sides are made absolute and symlink-resolved where they can be; an empty
 // or unresolvable directory is outside.
-func insideVault(vault, dir string) bool {
+func insideVault(ctx context.Context, vault, dir string) bool {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(vault) == "" {
 		return false
 	}
-	root, rootErr := canonicalDir(vault)
-	inner, innerErr := canonicalDir(dir)
+	root, rootErr := canonicalDir(ctx, vault)
+	inner, innerErr := canonicalDir(ctx, dir)
 	if rootErr != nil || innerErr != nil {
 		return false
 	}
@@ -240,12 +242,16 @@ func insideVault(vault, dir string) bool {
 }
 
 // canonicalDir is the absolute, symlink-resolved form of a directory.
-func canonicalDir(dir string) (string, error) {
+func canonicalDir(ctx context.Context, dir string) (string, error) {
 	absolute, err := filepath.Abs(dir)
 	if err != nil {
-		return "", err
+		return "", errors.Wrapf(ctx, err, "make %s absolute", dir)
 	}
-	return filepath.EvalSymlinks(absolute)
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "resolve symlinks of %s", absolute)
+	}
+	return resolved, nil
 }
 
 // stoodDown reports whether a stand-down marker stands for the subject.
@@ -256,14 +262,14 @@ func canonicalDir(dir string) (string, error) {
 // decision to stop; reading only the new name would tick, and wake, a manager
 // that was told to stand down. Any error other than "not found" is returned, so
 // the caller withholds rather than treating an unreadable marker as absent.
-func stoodDown(stateDir, branch, slug string) (bool, error) {
+func stoodDown(ctx context.Context, stateDir, branch, slug string) (bool, error) {
 	for _, name := range []string{branch + "--" + slug + ".stopped", slug + ".stopped"} {
 		_, err := os.Stat(filepath.Join(stateDir, name))
 		if err == nil {
 			return true, nil
 		}
 		if !os.IsNotExist(err) {
-			return false, err
+			return false, errors.Wrapf(ctx, err, "stat stand-down marker %s", name)
 		}
 	}
 	return false, nil
