@@ -37,8 +37,9 @@ answer all leave today's gate exactly as it was** — nothing is written, and th
 caller falls through to its existing path. Only `ANSWERED:` with the standing
 option releases anything.
 
-Exit codes: 0 granted / pending, 1 not granted, 2 refused (bad argument or an
-operator-only request).
+Exit codes: 0 granted, 1 not granted, 2 refused (bad argument or an
+operator-only request), 3 pending (the card is still unanswered — never a
+release).
 """
 
 from __future__ import annotations
@@ -54,7 +55,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TIER_SCRIPT = HERE / "permission-tier.py"
-ASK_SCRIPT = HERE / "attention-ask.py"
+#: The asking half. Overridable so a test can stand in a stub; production always
+#: resolves to the shipped script.
+ASK_SCRIPT = Path(os.environ.get("STANDING_PERMISSION_ASK", str(HERE / "attention-ask.py")))
 
 STATE_DIR = Path(
     os.environ.get(
@@ -78,6 +81,10 @@ ITEM_ID_RE = re.compile(r"ITEM_ID:\s*([0-9a-f]{32})")
 EXIT_GRANTED = 0
 EXIT_NOT_GRANTED = 1
 EXIT_REFUSED = 2
+#: A posted card that is still unanswered. Distinct from 0 on purpose: a caller
+#: that gates on `if request; then run; fi` must NOT release the gate on a
+#: timeout, and PENDING is exactly the timeout case.
+EXIT_PENDING = 3
 
 
 def fail(message: str, code: int = EXIT_REFUSED) -> int:
@@ -254,13 +261,33 @@ def cmd_request(args: argparse.Namespace) -> int:
         if terminal == "OPEN":
             if time.monotonic() >= deadline:
                 print(f"PENDING: {item_id}")
-                return EXIT_GRANTED
+                return EXIT_PENDING
             time.sleep(2)
             continue
         # DECLINED / HIDDEN / NOT_OPERATOR_ANSWERED / FAILED — the gate is not
         # released, and saying so is not the same as saying the request failed.
         print(f"NOT-GRANTED: {line}")
         return EXIT_NOT_GRANTED
+
+
+def verify_provenance(grant: dict) -> str | None:
+    """Why the stored card does not prove an operator answer, or None when it does.
+
+    A store file is a local fact anything can write, so the file alone is not
+    evidence that the operator ever answered. The card is: only `ANSWERED:` with
+    the standing option releases a gate, and `attention-ask.py poll` is the
+    authority on that. An unreachable store is a refusal, never a pass.
+    """
+    card_id = grant.get("card_id")
+    if not card_id:
+        return "no card id"
+    terminal, line = poll_once(card_id)
+    if terminal != "ANSWERED":
+        return f"card {card_id} reads {terminal}"
+    answer = line.split(":", 1)[1].strip() if ":" in line else ""
+    if answer != STANDING_OPTION:
+        return f"card {card_id} answered {answer!r}, not {STANDING_OPTION!r}"
+    return None
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -270,6 +297,12 @@ def cmd_check(args: argparse.Namespace) -> int:
     grant = load_grant(key)
     if grant is None:
         print(f"NOT-GRANTED: no usable store entry for {key}")
+        return EXIT_NOT_GRANTED
+    # Provenance before anything else: a store file is writable by anyone, so
+    # the card is re-read. A hand-written entry cannot pass this.
+    reason = verify_provenance(grant)
+    if reason:
+        print(f"NOT-GRANTED: {reason} — a store file alone is not an operator answer")
         return EXIT_NOT_GRANTED
     if args.tool and args.input is not None:
         # The operator-only guard runs FIRST and on the LIVE call: it is the
