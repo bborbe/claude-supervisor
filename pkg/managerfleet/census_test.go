@@ -446,6 +446,9 @@ var _ = Describe("Census", func() {
 
 		body, err := f.census().Serve(ctx)
 
+		key := managerfleet.StateKey(managerfleet.BucketWorking, []managerfleet.TaskFacts{
+			{Name: "Ready Task", Status: "next", Phase: "planning"},
+		})
 		Expect(err).To(BeNil())
 		Expect(body).To(MatchJSON(`{
 			"generated_at": "` + censusNow.Format(time.RFC3339) + `",
@@ -457,7 +460,9 @@ var _ = Describe("Census", func() {
 				"vault": "test-vault",
 				"bucket": "WORKING",
 				"reason": "1 runnable task",
-				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0}
+				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0},
+				"state_key": "` + key + `",
+				"driven": false
 			}],
 			"counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
 		}`))

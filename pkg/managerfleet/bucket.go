@@ -113,6 +113,11 @@ type TaskFacts struct {
 	// Parked reports a session on the row that is alive and sitting on an open
 	// gate. It is still a session, but it decides no bucket: see Counts.
 	Parked bool
+	// Status, Phase and DeferDate are the task page's own frontmatter values, as
+	// written. No rule reads them; they are what StateKey hashes.
+	Status    string
+	Phase     string
+	DeferDate string
 }
 
 // FactsOf folds one enriched sweep-gate task into its census facts.
@@ -137,6 +142,10 @@ func FactsOf(now time.Time, holds map[string]sweepgate.Hold, task sweepgate.Task
 		Class:  ClassOfKey(key),
 		Live:   task.Liveness == sweepgate.LivenessLive,
 		Parked: task.Liveness == sweepgate.LivenessParked,
+
+		Status:    task.Status,
+		Phase:     task.Phase,
+		DeferDate: task.DeferDate,
 	}
 	if facts.Class == ClassTerminal {
 		return facts
