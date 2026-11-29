@@ -114,11 +114,15 @@ def iter_decision_files(root):
 def find_task_by_session(session_id, root=None):
     """Return (path, frontmatter, body) for the in-progress task of this session."""
     root = root or _DEFAULT_ROOT
+    unreadable = 0
     for path in iter_task_files(root):
         try:
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
         except OSError:
+            # An unreadable task file might be the one this session owns.
+            # Skipping it would report `no-task` on incomplete evidence.
+            unreadable += 1
             continue
         front, body = split_frontmatter(text)
         if front.get("claude_session_id") != session_id:
@@ -126,6 +130,8 @@ def find_task_by_session(session_id, root=None):
         if str(front.get("status", "")).strip().lower() not in ("in_progress", "todo"):
             continue
         return path, front, body
+    if unreadable:
+        raise RuntimeError(f"{unreadable} task file(s) unreadable")
     return None
 
 
@@ -178,11 +184,16 @@ def resolve(task_path, root=None):
     try:
         title_unique = _title_occurrences(task_name, root) == 1
         candidates = []
+        unreadable = 0
         for record_path in iter_decision_files(root):
             try:
                 with open(record_path, encoding="utf-8") as handle:
                     record_text = handle.read()
             except OSError:
+                # A record we cannot read might be the accepted one. Skipping it
+                # would report `none`/`pending` on incomplete evidence — the
+                # fail-open this resolver exists to close.
+                unreadable += 1
                 continue
             record_front, _ = split_frontmatter(record_text)
             if not _record_matches(record_front, task_name, task_id, title_unique):
@@ -191,6 +202,10 @@ def resolve(task_path, root=None):
     except RuntimeError as err:
         return {"status": STATUS_UNRESOLVABLE, "task": task_path, "record": None,
                 "reason": str(err)}
+
+    if unreadable:
+        return {"status": STATUS_UNRESOLVABLE, "task": task_path, "record": None,
+                "reason": f"{unreadable} decision record(s) unreadable"}
 
     if required:
         named = [c for c in candidates
