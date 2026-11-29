@@ -24,13 +24,21 @@ Decisions — one line, first field
 ---------------------------------
   act       this tier is the keeper and may perform the requested action
   hold      a lower manager owns the row, or the read is unresolved — do nothing
-  waiting   an `open` on a taken-over subject; new work waits for a goal manager
+  waiting   an `open`; this gate never authorises one (see below)
   report    a HIGHER tier owns the row; leave it to that tier
+
+⚠️ **`open` is never authorised here.** This is the TAKEOVER gate, and opening a worker is not
+a takeover act — `/supervisor:open` and the flagged tick own that question. The canonical
+opener rule is also contested in the docs: `docs/session-tiers.md`'s tier table says a goal
+manager "never opens a worker" while its takeover paragraph says "only a goal manager opens its
+goal's workers". Answering `open` from either side would encode a policy this task may not
+change, so the gate answers `waiting` for every tier and leaves opening where it lives.
 
 ⚠️ **Fail closed.** `cannot-tell`, an unreadable owner, a missing `--vault`, a missing subject
 or any exception out of the resolver answers `hold`, never `act`. A takeover that acts on an
 unresolved owner drives another manager's workers — the worst failure this chain can produce —
-so `hold` is the tested default, not an edge case.
+so `hold` is the tested default, not an edge case. The resolver import is inside the same
+guard: an `owner.py` that will not load answers `hold`, never a traceback with no decision.
 
 Why Python, not Go
 ------------------
@@ -74,7 +82,15 @@ def _load(name, filename):
     return module
 
 
-owner = _load("owner", "owner.py")
+# ⚠️ **The import is inside the fail-closed guard.** A module-level `owner = _load(...)` that
+# raises would exit with a traceback and no decision on stdout, so a caller reading field 1
+# would see nothing rather than `hold`. A broken resolver is the strongest reason to hold.
+try:
+    owner = _load("owner", "owner.py")
+    _LOAD_ERROR = None
+except Exception as _err:  # noqa: BLE001 — any failure to load is `hold`
+    owner = None
+    _LOAD_ERROR = _err
 
 
 def decide(asking, action, keeper, own):
@@ -90,10 +106,12 @@ def decide(asking, action, keeper, own):
     """
     if own is not None and own.is_cannot_tell:
         return "hold", "cannot-tell (%s)" % own.describe()
+    # ⚠️ **This gate never authorises an open.** Opening is not a takeover act, and the
+    # canonical opener rule is contested between `docs/session-tiers.md`'s table and its
+    # takeover paragraph — so the gate refuses the question rather than encode either side.
+    if action == "open":
+        return "waiting", "the takeover gate never opens a worker; opening is /supervisor:open's question"
     if keeper == asking:
-        # The takeover is open workers only: only a goal manager opens its goal's workers.
-        if action == "open" and asking != "goal":
-            return "waiting", "takeover is open workers only; new work waits for a goal manager"
         return "act", "this tier is the keeper (%s)" % keeper
     if _RANK[asking] > _RANK[keeper]:
         return "hold", "owned by the %s manager" % keeper
@@ -121,8 +139,17 @@ def main(argv=None):
     if not (args.vault or "").strip():
         print("hold\t\tmissing --vault")
         return 2
+    # ⚠️ **A path that does not resolve is a missing vault.** Without this, a typo'd root
+    # resolves no page and the resolver answers `fleet`, which reads as `act` to a fleet-tier
+    # caller — the fail-open direction this gate exists to close.
+    if not os.path.isdir(args.vault):
+        print("hold\t\tvault not found: %s" % args.vault)
+        return 2
     if not args.goal and not args.task_topic:
         print("hold\t\tno subject (--goal or --task-topic)")
+        return 2
+    if owner is None:
+        print("hold\t\tresolver unavailable: %s" % _LOAD_ERROR)
         return 2
 
     try:

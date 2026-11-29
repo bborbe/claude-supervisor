@@ -85,7 +85,7 @@ arm or the step file — do not act from memory of a previous round.
 record a goal manager's verdict. A goal manager is kept alive by its own round while it reads
 `owner`. The round's act is the **goal-drive act leg**, dispatched per declared goal from
 `commands/steps/topic-drive-act.md` (router row 5), and the act leg asks
-`scripts/owner.py --keeper` before driving: a goal whose manager is live is **not** driven
+`scripts/takeover-leg.py` before driving: a goal whose manager is live is **not** driven
 here, and a goal whose manager is gone is driven as a **takeover — open workers only**, with
 new work reported `WAITING` and never opened.
 
