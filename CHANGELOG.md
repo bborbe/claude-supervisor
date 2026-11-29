@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.384.2
 
 - fix: **`docs/session-tiers.md` and `scripts/owner.py` now state one definition of an owner, and `LAPSED` is in it.** § Owner listed `OK`, `WORKING`, `IDLE` and `STALE`, while the resolver at `scripts/owner.py:266` treated `LAPSED` as an owner deliberately — the arm file is past the hard cap while the transcript still moves, so the session is demonstrably alive and a second writer onto it is the hazard. `fleet-keeper.py`, `crashed-managers.py` and `topic-keepalive.py` already read `LAPSED` as live/armed, so the docs were the outlier: the definition now includes it, the not-owner list narrows to `STOPPED`, and `SLEEPING` / `UNARMED` / `INVALID` / `WRONG-BRANCH` are named `cannot-tell` rather than "not an owner" — the collapse that licenses a second writer; `EXITED` adds no verdict of its own, since an `ABSENT` session is `not-owner` before the loop is consulted. The resolver's own docstring carried a third, older copy (`OK` or `STALE`); both of its statements and its priority table now agree. Tests: `scripts/tests/test_owner.py` gains a table over every `LOOP_STATES` member with a named expected verdict, a twelfth-state fixture proving an added state fails rather than passing untested, and three equality assertions that parse the owner set from `docs/session-tiers.md` § Owner and from both docstring statements, so a divergent copy fails the suite. Change set: `docs/session-tiers.md`, `scripts/owner.py` (docstring only), `scripts/tests/test_owner.py`, `CHANGELOG.md`.
 
