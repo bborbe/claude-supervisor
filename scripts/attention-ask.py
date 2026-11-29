@@ -566,47 +566,65 @@ def manager_guard():
 
 
 WIDE_REACH_GUARD = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "wide-reach-decision-guard.py")
+    os.path.dirname(os.path.abspath(__file__)), "task-decision-resolver.py")
 
 
 def wide_reach_guard():
-    """The wide-reach decision predicate module, or None when it cannot load.
+    """The task-decision resolver, or None when it cannot load.
 
     Loaded the same way `manager_guard` loads its module — never mirrored. A
-    load failure warns and ALLOWS the card: a guard that cannot read its own
-    predicate must not become a fleet-wide card outage.
+    load failure is NOT a silent allow: `wide_reach_refusal` refuses on it.
     """
     try:
         spec = importlib.util.spec_from_file_location(
-            "wide_reach_decision_guard", WIDE_REACH_GUARD)
+            "task_decision_resolver", WIDE_REACH_GUARD)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod if hasattr(mod, "refusal_for") else None
+        return mod if hasattr(mod, "resolve_for_session") else None
     except Exception as err:
-        _warn(f"wide-reach guard unavailable ({err}) — decision check skipped")
+        _warn(f"task-decision resolver unavailable ({err})")
         return None
 
 
 def wide_reach_refusal(options, producer_id):
     """Refuse a deciding card when the asking task waits on a wide-reach decision.
 
-    Fail-open at every edge: no guard module, no resolvable task, or an
-    unreadable vault all ALLOW the card. The rule being enforced is "a card
-    that asks for a decision on a task with a wide-reach decision pending is
-    refused" — a card with no resolvable task is outside that scope, and a
-    lookup failure is not evidence of a pending decision.
+    The resolver returns four verdicts and this function maps them:
+
+      * `pending`     -> refuse: the card asks for a wide-reach decision
+      * `scan-failed` -> refuse: the lookup failed, so we do not know
+      * `no-task`     -> allow: the scan ran and this producer has no task
+      * `none` / `accepted` -> allow
+
+    The split matters. Refusing `no-task` blocks every script- and cron-posted
+    card fleet-wide (measured: 16 test failures); allowing `scan-failed` is the
+    fail-open hole the whole change exists to close. A resolver that cannot
+    load is treated as `scan-failed` for the same reason.
     """
     guard = wide_reach_guard()
     if guard is None:
-        return None
+        return ("the wide-reach decision resolver is unavailable, so this card "
+                "cannot be checked. Re-run with --force if the card is deliberate.")
     try:
-        front, body = guard.load_session_task(producer_id)
+        result = guard.resolve_for_session(producer_id)
     except Exception as err:
-        _warn(f"wide-reach task lookup failed ({err}) — decision check skipped")
+        _warn(f"wide-reach resolve failed ({err}) — refusing the card")
+        return (f"the wide-reach decision check failed ({err}), so this card "
+                "cannot be verified. Re-run with --force if the card is deliberate.")
+    status = result.get("status")
+    if status in ("no-task", "none", "accepted"):
         return None
-    if front is None:
-        return None
-    return guard.refusal_for(options, front, body)
+    if status == "pending":
+        return (f"this card asks for a decision, and the asking task has a "
+                f"wide-reach decision pending ({result.get('record')}). A "
+                "one-way door with wide reach gets a written decision record and "
+                "an interactive talk-through, never a board card — see "
+                "`One-Way and Two-Way Door Decisions` § Where the decision is "
+                "made. Post the wait-only announcement instead, or re-run with "
+                "--force if the card is deliberate.")
+    return (f"the wide-reach decision check could not run ({result.get('reason')}), "
+            "so this card cannot be verified against the rule. Re-run with "
+            "--force if the card is deliberate.")
 
 
 _SESSION_ROLE = None
