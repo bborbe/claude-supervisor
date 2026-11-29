@@ -89,12 +89,20 @@ def _iter_vault_dirs(root):
 
 def iter_task_files(root):
     seen_any_dir = False
+    seen_dirs = set()
     for vault_dir in _iter_vault_dirs(root):
         for names in TASK_DIR_PAIRS:
             for name in names:
                 directory = os.path.join(vault_dir, name)
                 if not os.path.isdir(directory):
                     continue
+                # `tasks` and `Tasks` are the same directory on a case-insensitive
+                # filesystem (macOS), so scanning both would count every task twice
+                # and break the title-uniqueness check that gates the title join.
+                real = os.path.realpath(directory)
+                if real in seen_dirs:
+                    continue
+                seen_dirs.add(real)
                 seen_any_dir = True
                 for entry in sorted(os.listdir(directory)):
                     if entry.endswith(".md"):
