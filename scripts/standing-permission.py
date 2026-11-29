@@ -156,6 +156,8 @@ def write_grant(key: str, grant: dict) -> None:
     so the write goes to a sibling temp file and is renamed into place.
     """
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # Owner-only: the directory lists card ids, which are the provenance keys.
+    os.chmod(STATE_DIR, 0o700)
     path = grant_path(key)
     # A unique temp name, not `<key>.tmp`: two keys differing only after a dot
     # (`a` and `a.b`) would otherwise share one temp path, and a concurrent
@@ -245,6 +247,7 @@ def cmd_request(args: argparse.Namespace) -> int:
                 "--dedup-key",
                 f"standing-{key}",
                 *(["--producer-id", args.producer_id] if args.producer_id else []),
+                *(["--expires-at", args.expires_at] if args.expires_at else []),
                 "--payload",
                 payload,
                 "--option",
@@ -272,7 +275,7 @@ def cmd_request(args: argparse.Namespace) -> int:
     while True:
         terminal, line = poll_once(item_id)
         if terminal == "ANSWERED":
-            answer = line.split(":", 1)[1].strip() if ":" in line else ""
+            answer = answer_value(line)
             if answer == STANDING_OPTION:
                 write_grant(
                     key,
@@ -303,6 +306,25 @@ def cmd_request(args: argparse.Namespace) -> int:
         return EXIT_NOT_GRANTED
 
 
+def answer_value(line: str) -> str:
+    """The option text out of an `ANSWERED:` line.
+
+    `attention-ask.py` renders a stored answer as `<kind>: <value>` — an option
+    answer reads `ANSWERED: option: yes, standing` — so the value is after the
+    kind prefix, not after the terminal. Comparing the whole remainder against
+    the option never matches, which is a silent functional no-op: the card is
+    answered and no grant is ever written.
+    """
+    rest = line.split(":", 1)[1].strip() if ":" in line else ""
+    for kind in ("option", "text", "skip"):
+        prefix = f"{kind}: "
+        if rest.startswith(prefix):
+            return rest[len(prefix):].strip()
+        if rest == kind:
+            return ""
+    return rest
+
+
 def verify_provenance(grant: dict) -> str | None:
     """Why the stored card does not prove an operator answer, or None when it does.
 
@@ -317,7 +339,7 @@ def verify_provenance(grant: dict) -> str | None:
     terminal, line = poll_once(card_id)
     if terminal != "ANSWERED":
         return f"card {card_id} reads {terminal}"
-    answer = line.split(":", 1)[1].strip() if ":" in line else ""
+    answer = answer_value(line)
     if answer != STANDING_OPTION:
         return f"card {card_id} answered {answer!r}, not {STANDING_OPTION!r}"
     return None
@@ -406,6 +428,11 @@ def main(argv: list[str] | None = None) -> int:
         "--producer-id",
         default="",
         help="the asking session id; defaults to attention-ask.py's own default",
+    )
+    request.add_argument(
+        "--expires-at",
+        default="",
+        help="card expiry (RFC3339); defaults to attention-ask.py's 24h — pass a longer one for a standing grant",
     )
     request.add_argument("--wait", type=int, default=0, help="seconds to poll before printing PENDING (default 0)")
     request.add_argument(

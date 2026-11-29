@@ -56,7 +56,7 @@ class StandingPermissionTest(unittest.TestCase):
             "if 'post' in sys.argv:\n"
             "    print('ITEM_ID: ' + 'a' * 32)\n"
             "else:\n"
-            "    print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: yes, standing'))\n",
+            "    print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
             encoding="utf-8",
         )
 
@@ -192,7 +192,7 @@ class StandingPermissionTest(unittest.TestCase):
             json.dumps({"key": "execute-goal", "card_id": "2" * 32}),
         )
         out = run("check", "--key", "execute-goal", "--tool", "Bash", "--input", "echo hi",
-                  store=self.store, poll="ANSWERED: no")
+                  store=self.store, poll="ANSWERED: option: no")
         self.assertEqual(1, out.returncode)
         self.assertIn("not an operator answer", out.stdout)
 
