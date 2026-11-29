@@ -217,6 +217,13 @@ DELIVERY_TERMINAL = ("delivered", "failed", "held")
 # caller's next move differs: the worker is still parked, and nothing here can
 # release it.
 EXIT_NOT_DELIVERED = 3
+# How long a failed/held report is re-polled before it is reported as
+# bound-exceeded. The store's carriers retry on a five-minute backoff and mark a
+# card undeliverable at the same bound (`AttentionDeliveryRetryBackoff` /
+# `AttentionDeliveryBound` in attention-controller), so this mirrors that value
+# rather than inventing a second interval.
+DELIVERY_RETRY_BOUND_SECONDS = 300.0
+DELIVERY_RETRY_POLL_SECONDS = 5.0
 # Indirection so tests can drive the bounded wait without sleeping.
 _sleep = time.sleep
 _clock = time.monotonic
@@ -380,6 +387,33 @@ def wait_for_delivery(item_id):
         if remaining <= 0:
             return status, carrier, reason
         _sleep(min(DELIVERY_POLL_SECONDS, remaining))
+
+
+def retry_failed_delivery(item_id, status, carrier, reason):
+    """Re-poll a failed/held report until it settles or the retry bound passes.
+
+    Returns (status, carrier, reason, exceeded). `exceeded` is True when the
+    bound ran out with the report still failed/held, so the caller prints
+    `BOUND_EXCEEDED` — a recorded terminal reason — instead of an open-ended
+    NOT_DELIVERED. A later carrier can still upgrade a failed write to
+    `delivered` (the store keeps the first settled delivery), which is why the
+    retry is worth making.
+    """
+    deadline = _clock() + DELIVERY_RETRY_BOUND_SECONDS
+    while True:
+        remaining = deadline - _clock()
+        if remaining <= 0:
+            return status, carrier, reason, True
+        _sleep(min(DELIVERY_RETRY_POLL_SECONDS, remaining))
+        try:
+            report = fetch_delivery(item_id, timeout=min(STORE_TIMEOUT, remaining))
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as err:
+            reason = f"delivery report unreadable ({err})"
+            continue
+        if isinstance(report, dict) and "status" in report:
+            status, carrier, reason = report.get("status"), report.get("carrier") or "", ""
+            if status not in ("failed", "held"):
+                return status, carrier, reason, False
 
 
 def resolved_session_id(environ=None):
@@ -741,6 +775,11 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1
     status, carrier, reason = wait_for_delivery(item_id)
+    bound_exceeded = False
+    if status in ("failed", "held"):
+        status, carrier, reason, bound_exceeded = retry_failed_delivery(
+            item_id, status, carrier, reason
+        )
     stamp = f"{item_id} at {answered.get('answered_at')} by {answered.get('answered_by')}"
     print(f"ANSWERED: {stamp}" if status == "delivered" else
           f"RECORDED: {stamp} -- verdict stored, NOT observed delivered", file=out)
@@ -752,8 +791,13 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
         print(f"DELIVERY: delivered by {by} -- do NOT SendMessage", file=out)
         return 0
     if status in ("failed", "held"):
-        print(f"NOT_DELIVERED: {status} by {by} -- the asking session is still parked; "
-              f"do NOT SendMessage, and do not report this gate as answered", file=out)
+        if bound_exceeded:
+            print(f"BOUND_EXCEEDED: {status} by {by} after {DELIVERY_RETRY_BOUND_SECONDS:g}s -- "
+                  f"the asking session is still parked; do NOT SendMessage, and do not "
+                  f"report this gate as answered", file=out)
+        else:
+            print(f"NOT_DELIVERED: {status} by {by} -- the asking session is still parked; "
+                  f"do NOT SendMessage, and do not report this gate as answered", file=out)
         return EXIT_NOT_DELIVERED
     print(f"UNCONFIRMED: {reason or status} after {DELIVERY_WAIT_SECONDS:g}s -- no carrier reported "
           f"delivery, so the asking session may still be parked; do NOT SendMessage, "
@@ -831,6 +875,11 @@ def cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, ou
     write_answer_marker(item.get("producer_id", ""),
                         resolved_by if answerer == "manager" else "", answerer)
     status, carrier, reason = wait_for_delivery(item_id)
+    bound_exceeded = False
+    if status in ("failed", "held"):
+        status, carrier, reason, bound_exceeded = retry_failed_delivery(
+            item_id, status, carrier, reason
+        )
     stamp = f"{item_id} at {answered.get('answered_at')} by {answered.get('answered_by')}"
     print(f"ANSWERED: {stamp}" if status == "delivered" else
           f"RECORDED: {stamp} -- answer stored, NOT observed delivered", file=out)
@@ -842,8 +891,13 @@ def cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, ou
         print(f"DELIVERY: delivered by {by} -- do NOT SendMessage", file=out)
         return 0
     if status in ("failed", "held"):
-        print(f"NOT_DELIVERED: {status} by {by} -- the asking session has not received it; "
-              f"do NOT SendMessage, and do not report this card as answered", file=out)
+        if bound_exceeded:
+            print(f"BOUND_EXCEEDED: {status} by {by} after {DELIVERY_RETRY_BOUND_SECONDS:g}s -- "
+                  f"the asking session has not received it; do NOT SendMessage, and do not "
+                  f"report this card as answered", file=out)
+        else:
+            print(f"NOT_DELIVERED: {status} by {by} -- the asking session has not received it; "
+                  f"do NOT SendMessage, and do not report this card as answered", file=out)
         return EXIT_NOT_DELIVERED
     print(f"UNCONFIRMED: {reason or status} after {DELIVERY_WAIT_SECONDS:g}s -- no carrier reported "
           f"delivery yet; do NOT SendMessage, and do not report this card as answered", file=out)
