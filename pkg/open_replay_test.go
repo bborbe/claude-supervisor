@@ -92,13 +92,13 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 		}
 		gomega.Expect(tabs.spawned).To(gomega.HaveLen(2))
 		gomega.Expect([]string{tabs.spawned[0].TabName, tabs.spawned[1].TabName}).
-			To(gomega.ConsistOf("H", "G Manager"))
+			To(gomega.ConsistOf("H", "G Goal Manager"))
 		for _, spawn := range tabs.spawned {
 			gomega.Expect(spawn.WindowID).NotTo(gomega.BeNil())
 			gomega.Expect(*spawn.WindowID).NotTo(gomega.Equal(2))
 		}
 		gomega.Expect(windowOf(tabs.spawned, "H")).To(gomega.Equal(12))
-		gomega.Expect(windowOf(tabs.spawned, "G Manager")).To(gomega.Equal(14))
+		gomega.Expect(windowOf(tabs.spawned, "G Goal Manager")).To(gomega.Equal(14))
 		// The role map is read once per tab row and never for an agent row.
 		gomega.Expect(roleMap.reads).To(gomega.Equal(2))
 	})

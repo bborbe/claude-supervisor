@@ -470,10 +470,10 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 }
 
 // decideManagerBranch handles a goal or topic with no recorded id: a live
-// entry named `<name> Manager` is the manager already running for this row.
+// entry named after this subject is the manager already running for this row.
 func decideManagerBranch(decision *OpenDecision, facts OpenRowFacts) {
 	verdict := &decision.Verdict
-	entry, found := liveEntryByName(facts.Live, verdict.Name+" Manager")
+	entry, found := liveEntryByManagerName(facts.Live, verdict.Name, verdict.Kind)
 	if !found {
 		verdict.Branch = OpenBranchCreate
 		return
@@ -485,6 +485,24 @@ func decideManagerBranch(decision *OpenDecision, facts OpenRowFacts) {
 		return
 	}
 	verdict.Branch = OpenBranchLive
+}
+
+// liveEntryByManagerName returns the live entry for the manager of subject at
+// kind, trying every name form a live manager may carry: the tier-qualified
+// name first, then the legacy bare `<Subject> Manager` a manager opened before
+// the rename still answers to. A lookup that knew only the new form would open
+// a second manager for the same subject.
+func liveEntryByManagerName(
+	live []OpenLiveEntry,
+	subject string,
+	kind string,
+) (OpenLiveEntry, bool) {
+	for _, candidate := range ManagerNameCandidates(subject, kind) {
+		if entry, found := liveEntryByName(live, candidate); found {
+			return entry, true
+		}
+	}
+	return OpenLiveEntry{}, false
 }
 
 // liveEntryBySession returns the live entry for a recorded session id.
