@@ -180,8 +180,13 @@
     {"id": "grep-cd-home-glob", "tool": "Bash", "input": {"command": "cd ~ && grep -o token *"}, "tier": "operator", "form": "secret"},
     {"id": "grep-glob-pattern-position", "tool": "Bash", "input": {"command": "grep ~/* x"}, "tier": "operator", "form": "secret"},
     {"id": "grep-glob-pattern-position-path", "tool": "Bash", "input": {"command": "grep ~/* file.md"}, "tier": "operator", "form": "secret"},
-    {"id": "grep-abs-glob-pattern-position", "tool": "Bash", "input": {"command": "grep /Users/bborbe/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-abs-glob-pattern-position", "tool": "Bash", "input": {"command": "grep /Users/x/* x"}, "tier": "operator", "form": "secret"},
     {"id": "grep-o-glob-pattern-position", "tool": "Bash", "input": {"command": "grep -o ~/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-e-glob-value", "tool": "Bash", "input": {"command": "grep -e ~/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-regexp-glob-value", "tool": "Bash", "input": {"command": "grep --regexp ~/* x"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-recursive-home-glob", "tool": "Bash", "input": {"command": "grep -r token ~/*"}, "tier": "operator", "form": "secret"},
+    {"id": "zgrep-bracket-home-glob", "tool": "Bash", "input": {"command": "zgrep a[b] ~/*"}, "tier": "operator", "form": "secret"},
+    {"id": "grep-exclude-from-glob", "tool": "Bash", "input": {"command": "grep --exclude-from * x"}, "tier": "operator", "form": "secret"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]

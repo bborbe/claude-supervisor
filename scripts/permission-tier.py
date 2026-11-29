@@ -571,14 +571,15 @@ _BROAD_DIR = re.compile(
 _TREE_READERS = {"find", "du", "tree", "rg", "ag", "ack", "fd", "fdfind", "locate", "mdfind"}
 _GREPS = {"grep", "egrep", "fgrep", "zgrep"}
 _GLOB_READERS = {"cat", "head", "tail", "less", "more", "strings", "xxd", "od", "hexdump", "grep",
-                 "egrep", "fgrep", "jq", "wc", "file", "bat"}
+                 "egrep", "fgrep", "zgrep", "jq", "wc", "file", "bat"}
 
 # grep flags that consume a value. Needed only to tell a grep's PATTERN operand from its path
 # operands: a value flag can swallow the next token, and a pattern must never be probed as a path.
 _GREP_SHORT_VALUE = frozenset("efmABCdD")
 _GREP_LONG_VALUE = frozenset({
-    "--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
-    "--directories", "--devices", "--include", "--exclude", "--exclude-dir", "--label",
+    "--regexp", "--file", "--exclude-from", "--max-count", "--after-context", "--before-context",
+    "--context", "--directories", "--devices", "--include", "--exclude", "--exclude-dir",
+    "--binary-files", "--group-separator", "--label",
 })
 
 
@@ -588,9 +589,11 @@ def _grep_path_operands(rest):
     A pattern is not a path: `grep -o "down[^.]*hold"` names no file, and probing the `[` in a
     regex class as a path glob read it as a whole-tree glob of home, parking a read-only extract
     operator-tier `secret` (measured 2026-11-29). `-e`/`--regexp` supply the pattern; `-f`/`--file`
-    supply a pattern FILE, which is a path and stays probed. With either, every positional operand
-    is a path; without them the first positional is the pattern. The caller's `/` fallback is left
-    untouched, so a bare glob PATH (`grep x *`) is still read as a possible whole-tree read.
+    and `--exclude-from` supply a pattern FILE, which is a path and stays probed. The first
+    positional is the pattern only when it is BARE (no `/`); a pattern-position token with a
+    directory component is a glob the shell expands before grep runs (`grep ~/* x` becomes
+    `grep <home files...> x`), so it stays probed. The caller's `/` fallback is left untouched, so
+    a bare glob PATH (`grep x *`) is still read as a possible whole-tree read.
     """
     paths, explicit, i = [], False, 0
     while i < len(rest):
@@ -600,12 +603,12 @@ def _grep_path_operands(rest):
             break
         if x.startswith("--"):
             name, eq, val = x.partition("=")
-            if name in ("--regexp", "--file"):
+            if name in ("--regexp", "--file", "--exclude-from"):
                 explicit = True
                 if not eq:
                     val = rest[i + 1] if i + 1 < len(rest) else ""
                     i += 1
-                if name == "--file":
+                if name in ("--file", "--exclude-from") or "/" in val:
                     paths.append(val)
             elif not eq and name in _GREP_LONG_VALUE:
                 i += 1  # this option's value (a count, or a filename pattern) is not a read
@@ -622,7 +625,8 @@ def _grep_path_operands(rest):
                         i += 1
                     if ch in ("e", "f"):
                         explicit = True
-                        if ch == "f":
+                        # -f is always a file; an -e value is a path glob only when it names one
+                        if ch == "f" or "/" in val:
                             paths.append(val)
                     break
             i += 1
@@ -635,6 +639,15 @@ def _grep_path_operands(rest):
         # runs (`grep ~/* x` becomes `grep <home files...> x`), so it stays probed.
         paths.pop(0)
     return paths
+
+
+def _globs_broad(candidates):
+    """True when any candidate is a glob whose directory part is a broad directory."""
+    for x in candidates:
+        m = re.search(r"[*?\[]", x)
+        if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
+            return True
+    return False
 
 
 def _whole_tree_read(name, rest):
@@ -652,18 +665,17 @@ def _whole_tree_read(name, rest):
     recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", x) or x in ("--recursive", "--dereference-recursive")
                     or x.startswith("--directories=recurse") for x in rest)
     if name in _GREPS and recursive:
-        return any(_BROAD_DIR.match(x) for x in operands)
+        # A recursive grep reads every file under its path operands, so a NAMED broad dir and a
+        # glob into one both count: `grep -r token ~` and `grep -r token ~/*` are both whole-tree.
+        paths = _grep_path_operands(rest)
+        return any(_BROAD_DIR.match(x) for x in paths) or _globs_broad(paths)
     if name == "ls" and recursive:
         return any(_BROAD_DIR.match(x) for x in operands) or not operands
     if name in _GLOB_READERS:
-        # grep's operands are not all paths — the first is its pattern unless -e/-f supplied it.
-        # A pattern must not be probed as a path glob, but every real path operand keeps the `/`
-        # fallback below, so `cd ~/.claude && grep x *` is still a whole-tree read.
+        # grep's operands are not all paths — the first is its pattern unless -e/-f supplied it,
+        # and a pattern-position token with a `/` is a shell-expanded path glob that stays probed.
         candidates = _grep_path_operands(rest) if name in _GREPS else operands
-        for x in candidates:
-            m = re.search(r"[*?\[]", x)
-            if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
-                return True
+        return _globs_broad(candidates)
     return False
 
 
