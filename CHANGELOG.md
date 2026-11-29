@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the claim-on-slot wiring names its single home, carries `goal=` to the caller, and cites the round token.** `commands/steps/goal-spawn.md` points at `docs/fleet-surface.md` § Spawn a worker item 11 instead of restating the claim's invocation and refusal semantics, and states the claim before the spawn it precedes; `agents/goal-spawn-reader.md` carries the row's `goal` (its first `goals:` link) in the `open:` hand-back and payload so the caller can claim against it; item 11's `--round` now cites the `round=` token `manager-receipt.py --start` printed — the repo's single home for the round id (`commands/steps/round-dispatch.md`) — never a timestamp. Change set: `commands/steps/goal-spawn.md`, `agents/goal-spawn-reader.md`, `docs/fleet-surface.md`, `CHANGELOG.md`.
+
 ## v0.383.0
 
 - feat: **the claim-on-slot rule is wired — a manager claims the highest-priority eligible task before it spawns it, and records the worker after.** `commands/steps/goal-spawn.md` runs `scripts/task-claim.py claim` on each `To open` row before the spawn and `task-claim.py start` once the spawn returns a session id; `agents/goal-drive.md` clause (6) hands the row over with `goal=<goal>` and points at the single home; `docs/fleet-surface.md` § Spawn a worker item 11 owns the when, the who, the order and the refusal semantics. The claim is made by the **manager**, never by the drive-leg sub-agent: the record carries the manager's own session id and the payload's round id, and a sub-agent's `CLAUDE_CODE_SESSION_ID` is the sub-agent's — the two unresolved dispatch inputs that kept this out of v0.382.0, resolved by putting the call where the caller already holds both. A refused claim (dead manager, unreadable fleet, foreign owner) writes nothing and holds the row. Change set: `commands/steps/goal-spawn.md`, `agents/goal-drive.md`, `docs/fleet-surface.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`.
