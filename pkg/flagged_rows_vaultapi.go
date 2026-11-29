@@ -478,15 +478,6 @@ func indexVerdicts(verdicts []LivenessVerdict) (map[string]LivenessState, map[st
 	return byID, byName
 }
 
-// admissible reports whether a parsed page is work the tick may open: only a page
-// at status `in_progress` whose `defer_date` is not in the future.
-//
-// The rule matches `/supervisor:open --flagged`'s predicate for tasks; goals and
-// topics carry the same status/due rule. Every other status — `completed`,
-// `aborted`, `hold`, `backlog`, `next` — and any future `defer_date` is excluded
-// here, before the per-tick row budget is spent. Admitting them is the defect
-// measured 2026-11-21, where 50 terminal rows filled the 50-row budget and no due
-// row was reached. The task-terminal spawn guard downstream stays as a backstop.
 // reportable reports whether a parsed page is a row the census should NAME.
 //
 // It is the row FILTER, not the open gate: it admits every `in_progress` page,

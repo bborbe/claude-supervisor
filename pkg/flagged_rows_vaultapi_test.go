@@ -311,6 +311,22 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0].Deferred).To(gomega.BeTrue())
+		gomega.Expect(rows[0].DeadPark).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("names an expired defer_date as a dead park, still openable", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Overdue")}},
+			pages: map[string]VaultAPIPage{
+				"t1": taskPage(map[string]any{"defer_date": "2020-01-01"}),
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].DeadPark).To(gomega.BeTrue())
+		gomega.Expect(rows[0].Deferred).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("resolves a goal's owner through its declaring topic", func() {

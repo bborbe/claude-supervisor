@@ -464,6 +464,9 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 			ginkgo.Entry("deferred to the future", FlaggedRow{
 				Name: "deferred", Deferred: true, Liveness: "ABSENT",
 			}, false, "deferred"),
+			ginkgo.Entry("todo outranks a defer", FlaggedRow{
+				Name: "todo-and-deferred", Phase: "todo", Deferred: true, Liveness: "none",
+			}, false, "awaiting-approval"),
 			ginkgo.Entry("live", FlaggedRow{
 				Name: "live", Liveness: "LIVE",
 			}, false, reasonNotAbsent),
