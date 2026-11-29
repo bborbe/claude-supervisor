@@ -95,6 +95,11 @@ class ManagedTest(unittest.TestCase):
     def test_the_registry_decoration_is_stripped(self):
         self.assertTrue(pm.managed(["Some Goal"], ["⚙ Some Goal Manager"], BOARD))
 
+    def test_a_tier_qualified_manager_label_owns_its_goal(self):
+        # Bare-only stripping reduced this to `Some Goal Goal`, the goal read
+        # unmanaged, and the round proposed a manager it already had.
+        self.assertTrue(pm.managed(["Some Goal"], ["⚙ Some Goal Goal Manager"], BOARD))
+
     def test_an_unrelated_manager_does_not_own_the_goal(self):
         self.assertFalse(pm.managed(
             ["Read CDB Data Through Weldall (MVP)"],
