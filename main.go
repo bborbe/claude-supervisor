@@ -60,6 +60,13 @@ var daemonVaultFlag = flag.String("vault", "",
 	"vault name this daemon serves; a spawn or open into another vault family is refused. "+
 		"Defaults to the vault of -sweep-gate-vault")
 
+// managerDriveLineFlag is the line the unblock drive types into a waiting
+// manager's pane. It is daemon configuration and never a request field, so a
+// caller of the drive cannot choose what gets typed. Package-level for the same
+// reason daemonVaultFlag is.
+var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
+	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
+
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
 var vaultCoverageCheckFlag = flag.Bool("vault-coverage-check", false,
@@ -846,6 +853,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
+	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now)
 
 	flaggedTick := newFlaggedTick(
 		supervisor, heartbeats,
@@ -1382,6 +1390,32 @@ func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	return managerfleet.NewCensus(
 		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
 	)
+}
+
+// mountManagerDrive wires the unblock drive onto both its surfaces:
+// POST /api/1.0/managers/drive and the manager_drive tool share one driver.
+//
+// ownVault is the same value every open and spawn is refused on, so the drive
+// applies the daemon's one rule for "which vault family is mine". Contract:
+// docs/manager-census.md § The unblock drive.
+func mountManagerDrive(
+	mux *http.ServeMux,
+	rosterServer *pkg.RosterToolServer,
+	registry pkg.SessionRegistry,
+	tabs pkg.TabClient,
+	ownVault pkg.DaemonVault,
+	now libtime.CurrentDateTimeGetter,
+) {
+	driver := &managerfleet.Driver{
+		Census:   newManagerCensus(registry),
+		Registry: registry,
+		Pane:     managerfleet.NewPane(pkg.NewWeztermPaneJoiner(""), tabs, now),
+		OwnVault: ownVault,
+		Line:     *managerDriveLineFlag,
+		Now:      now,
+	}
+	rosterServer.Drive = driver
+	mux.Handle("/api/1.0/managers/drive", handler.ManagersDrive(driver))
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.

@@ -34,6 +34,17 @@ type Row struct {
 	// Reason is one short sentence saying why the row is in its bucket.
 	Reason string `json:"reason"`
 	Counts Counts `json:"counts"`
+	// StateKey names the state the manager is in (see StateKey). Empty for an
+	// UNRESOLVED row: a state that could not be read has no name.
+	StateKey string `json:"state_key"`
+	// Driven reports that the drive ledger holds this row's StateKey — the manager
+	// was already driven in exactly this state. False for an UNRESOLVED row, and
+	// false when the ledger cannot be read.
+	Driven bool `json:"driven"`
+	// Stopped reports a stand-down marker on the subject. It is not on the wire:
+	// the bucket and its reason already say it. A consumer in this process that
+	// must tell the deliberate stop from another wait reads it here.
+	Stopped bool `json:"-"`
 }
 
 // BucketCounts is how many managers each bucket holds.
@@ -104,11 +115,9 @@ func (c *Census) Serve(ctx context.Context) ([]byte, error) {
 // managers that vault holds.
 func (c *Census) Run(ctx context.Context) (Report, error) {
 	stamp := c.now.Now()
-	base := c.base
-	base.Now = libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return stamp })
-	cfg, err := base.WithDefaults(ctx)
+	cfg, err := c.config(ctx, stamp)
 	if err != nil {
-		return Report{}, errors.Wrapf(ctx, err, "resolve the census state directories")
+		return Report{}, errors.Wrapf(ctx, err, "configure the census")
 	}
 	managers, err := Enumerate(ctx, c.registry, cfg.WorkerManagerDir)
 	if err != nil {
@@ -138,7 +147,7 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			return Report{}, errors.Wrapf(ctx, err, "manager census abandoned")
 		}
 		verdict := BucketFor(input)
-		report.Managers = append(report.Managers, Row{
+		row := Row{
 			SessionID: manager.SessionID,
 			Name:      manager.Name,
 			Kind:      manager.Kind,
@@ -147,10 +156,41 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 			Bucket:    verdict.Bucket,
 			Reason:    verdict.Reason,
 			Counts:    verdict.Counts,
-		})
+		}
+		if verdict.Bucket != BucketUnresolved {
+			row.Stopped = input.Stopped
+			row.StateKey = StateKey(verdict.Bucket, input.Tasks)
+			row.Driven = driven(ctx, cfg.StateDir, row)
+		}
+		report.Managers = append(report.Managers, row)
 		report.Counts.add(verdict.Bucket)
 	}
 	return report, nil
+}
+
+// config resolves the state directories the census reads, with the clock frozen
+// at stamp so every read of one pass sees one instant.
+func (c *Census) config(ctx context.Context, stamp libtime.DateTime) (sweepgate.Config, error) {
+	base := c.base
+	base.Now = libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime { return stamp })
+	cfg, err := base.WithDefaults(ctx)
+	if err != nil {
+		return sweepgate.Config{}, errors.Wrapf(ctx, err, "resolve the census state directories")
+	}
+	return cfg, nil
+}
+
+// driven reports whether the drive ledger holds the row's current state key.
+//
+// The census only reports, so an unreadable ledger reads as not driven here. The
+// drive itself reads the ledger again and refuses on an unreadable one.
+func driven(ctx context.Context, stateDir string, row Row) bool {
+	path, err := DriveLedgerPath(ctx, stateDir, row.Kind, row.Subject)
+	if err != nil {
+		return false
+	}
+	record, found, err := ReadDriveRecord(ctx, path)
+	return err == nil && found && record.StateKey == row.StateKey
 }
 
 // add counts one row into its bucket.

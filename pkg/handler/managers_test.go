@@ -115,6 +115,9 @@ var _ = Describe("Managers", func() {
 
 		rec := serveManagers(http.MethodGet, census)
 
+		key := managerfleet.StateKey(managerfleet.BucketWorking, []managerfleet.TaskFacts{
+			{Name: "Build It", Status: "next", Phase: "planning"},
+		})
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Header().Get("Content-Type")).To(Equal("application/json"))
 		Expect(rec.Body.Bytes()).To(MatchJSON(`{
@@ -127,7 +130,9 @@ var _ = Describe("Managers", func() {
 				"vault": "v1",
 				"bucket": "WORKING",
 				"reason": "1 runnable task",
-				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0}
+				"counts": {"runnable": 1, "operator": 0, "external": 0, "terminal": 0, "live_workers": 0, "parked_workers": 0},
+				"state_key": "` + key + `",
+				"driven": false
 			}],
 			"counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
 		}`))

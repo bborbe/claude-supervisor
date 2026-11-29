@@ -7,6 +7,10 @@ sentence that explains it, and the task counts it was decided from.
 The census reads. It writes no state, wakes no session, types into no pane and closes nothing.
 The code is `pkg/managerfleet`; both faces serve the same value, so they return the same JSON.
 
+One action is built on it: `POST /api/1.0/managers/drive` types one line into a waiting
+manager's pane, once per state. It is a separate route with its own section,
+[The unblock drive](#the-unblock-drive); the census itself stays read-only.
+
 ## Which sessions are rows
 
 A row is a **live manager with a subject page**:
@@ -38,7 +42,9 @@ error.
       "vault": "private-personal",
       "bucket": "WORKING",
       "reason": "1 live worker, 2 runnable tasks",
-      "counts": {"runnable": 2, "operator": 0, "external": 1, "terminal": 4, "live_workers": 1, "parked_workers": 0}
+      "counts": {"runnable": 2, "operator": 0, "external": 1, "terminal": 4, "live_workers": 1, "parked_workers": 0},
+      "state_key": "9f2c…64 hex characters",
+      "driven": false
     }
   ],
   "counts": {"working": 1, "wait_operator": 0, "wait_external": 0, "ready_close": 0, "unresolved": 0}
@@ -57,6 +63,8 @@ error.
 | `bucket` | `WORKING` · `WAIT-OPERATOR` · `WAIT-EXTERNAL` · `READY-CLOSE` · `UNRESOLVED` |
 | `reason` | one short sentence saying why the row is in its bucket |
 | `counts` (row) | the manager's tracked tasks per class — `runnable`, `operator`, `external`, `terminal` — plus `live_workers` and `parked_workers` |
+| `state_key` | the name of the state the manager is in — see [State key](#state-key); empty for an `UNRESOLVED` row |
+| `driven` | `true` when the drive ledger holds this `state_key`: the manager was already driven in exactly this state. `false` for an `UNRESOLVED` row and when the ledger cannot be read |
 | `counts` (top) | how many managers each bucket holds |
 
 Errors use the `{"error": {"code", "message"}}` shape. A method other than `GET` is `405`. A
@@ -192,10 +200,134 @@ Measured 2026-11-29 on a vault of 14,034 task pages with 16 live managers tracki
 tasks: 3.5 s per census, 2.4 s of it the one task scan. The census is computed per request and
 not cached.
 
+## State key
+
+`state_key` is a sha256, in hex, over the manager's `bucket` and — for every **non-terminal**
+tracked task, sorted by name — the task's `name`, `status`, `phase` and `defer_date` as the page
+writes them. `StateKey` is a pure function; the order the tasks arrive in does not matter, and
+the fields are JSON-encoded before hashing so one value cannot run into the next.
+
+Two censuses give the same key exactly when the manager is in the same bucket over the same
+open tasks in the same states. Any of these moves it: the bucket changing, an open task's
+status, phase or defer date changing, an open task being filed, renamed, removed or finished.
+
+Left out on purpose:
+
+- **Terminal tasks.** A subject's finished tasks only grow, and a key that moved with them
+  would re-drive a waiting manager for nothing. A task *becoming* terminal still moves the key,
+  because it leaves the hashed set.
+- **Liveness and the task's class.** A worker coming or going, or a task moving between
+  runnable, operator and external, matters when it changes the bucket — and the bucket is
+  hashed.
+
+## The unblock drive
+
+`POST /api/1.0/managers/drive` and the MCP tool `manager_drive` type one line into **one**
+waiting manager's pane, **once per state**. A manager in a wait bucket has nothing an agent can
+run; whether that is still true is the manager's to find out, and the drive is the prompt that
+asks it. The code is `managerfleet.Driver`.
+
+Request: `{"session_id": "<the manager's session id>"}`. One manager per call. The request
+carries nothing else: **the line typed is daemon configuration** (`--manager-drive-line`,
+default `/unblock`) and a `line` in the body is ignored.
+
+Response, `200` for every well-formed request:
+
+```json
+{
+  "session_id": "11111111-1111-4111-8111-111111111111",
+  "subject": "Ship It",
+  "kind": "goal",
+  "bucket": "WAIT-EXTERNAL",
+  "state_key": "9f2c…64 hex characters",
+  "result": "delivered",
+  "detail": "the only open task is deferred, blocked or held"
+}
+```
+
+The checks run in this order. The first that answers ends the call with nothing typed.
+
+| # | Check | `result` when it ends the call |
+|---|---|---|
+| 1 | the session has a census row | `refused:unknown-session` |
+| 2 | the row's vault is in this daemon's vault family | `refused:other-family` |
+| 3 | the row is resolved | `refused:unresolved` |
+| 4 | the bucket is `WAIT-OPERATOR` or `WAIT-EXTERNAL` | `skip:not-wait-bucket` (`WORKING`, `READY-CLOSE`) |
+| 5 | the drive ledger can be read | `refused:drive-ledger-unreadable` |
+| 6 | the ledger does not hold the current `state_key` | `skip:already-driven` |
+| 7 | the session's pid joins to a pane | `refused:pane-join-failed` (the join failed) · `skip:no-pane` (headless, or the pane is gone) |
+| 8 | the subject's sleep marker can be read | `refused:subject-state-unreadable` |
+| 9 | the pane guard reads the pane as idle | the guard's verdict, verbatim: `skip:spinner`, `skip:operator-ask`, `skip:modal-select`, `skip:modal-cancel`, `skip:option-list`, `skip:composer-not-empty`, `skip:no-composer`, `skip:unclassified`, `skip:sleeping`, `error:unreadable` |
+| 10 | the send is verified on the screen | `refused:unverified-send` |
+| — | all passed | `delivered` |
+
+`detail` is the row's `reason`, or the error behind a refusal. A skip or a refusal is an answer,
+not a failure: only a body that is not the request is `400`, a method other than `POST` is
+`405`, and only a census that could not run is `500`. The route is loopback-only and takes JSON,
+like the other fleet routes.
+
+Notes on the checks:
+
+- **The family rule is the daemon's one rule.** The census lists the managers of every vault
+  family, because the stores it reads are global to the machine. The drive applies
+  `pkg.RefuseForeignVault` against the daemon's own vault — the rule every open and spawn is
+  refused on, and the one the flagged tick selects rows by. A daemon that named no vault runs it
+  disabled, as every other caller of that rule does.
+- **A stood-down subject is admitted, here only.** Every other wake refuses a subject with a
+  stand-down marker (`skip:stopped`). A stand-down over runnable work is a `WAIT-OPERATOR` row,
+  and the drive is how its manager says what the operator has to release, so the drive does not
+  hand the stopped state to the pane guard. Only the stand-down is set aside: the `.sleeping`
+  marker is read for every row, a stood-down one included, so a subject that is stopped *and*
+  date-gated asleep answers `skip:sleeping`, and a sleep marker that exists and cannot be read
+  answers `refused:subject-state-unreadable` with the cause in `detail` — nothing is typed into
+  a subject the drive could not classify. A row that is not stood down fails closed one check
+  earlier: the census reads the same marker, cannot, and the row is `UNRESOLVED`
+  (`refused:unresolved`). The fleet wake is unchanged.
+- **One drive at a time.** The driver holds one slot from the census read to the ledger write,
+  so two concurrent requests for one manager type the line once: the second reads the row and
+  the ledger as they are when its turn comes, and answers `skip:already-driven`. A request
+  whose context ends while it is queued stops waiting and is an error (`500`), with nothing
+  typed.
+- **A disconnect after the line is typed changes nothing.** The send and the ledger write run
+  detached from the request's cancellation, so a client that goes away mid-send cannot leave a
+  typed line unrecorded. They are bounded by their own deadline instead (45 s): a send that
+  does not finish in it is an unverified send — `refused:unverified-send`, no ledger record —
+  so one hung terminal command cannot hold the slot for good.
+- **A machine wait does not refuse.** A waiting manager's resting screen *is* a machine wait, so
+  the guard is asked with that allowed. An operator ask, a modal, a spinner and typed text in
+  the composer still refuse — a `WAIT-OPERATOR` manager whose last closer asks the operator
+  answers `skip:operator-ask`, and is left for the operator.
+- **The send is the daemon's existing one.** `SendWhenReadyWith`, with the slash-command path's
+  rules: a long-idle composer is ready with its dim suggestion in it, and the submit is
+  confirmed by the echoed line.
+
+### The drive ledger
+
+`<state dir>/<kind>--<slug>.drive.json`, one record per subject, beside the sweep gate's own
+per-subject files:
+
+```json
+{"state_key": "9f2c…", "driven_at": "2026-11-29T12:00:00+01:00", "session_id": "1111…", "line": "/unblock"}
+```
+
+- It is written **only after the send was verified**. An unverified send may not have landed;
+  recording it would leave the manager undriven in a state the ledger calls driven. The next
+  call tries again.
+- It is replaced through a temp file, synced, and a rename, so a crash cannot leave half a
+  record.
+- It holds the last driven state only. A manager that moves to a new state and back to an old
+  one is driven again: it is in a state the ledger no longer holds.
+- A record that exists and cannot be parsed refuses the drive. The census, which only reports,
+  reads the same record as `driven: false`.
+- If the line was typed and the record could not be written, the result is still `delivered`,
+  and `detail` says the record is missing — the next call would type the line again.
+
 ## What the census does not do
 
 - It does not wake, drive, park or close a manager, and it does not open or resume a session.
-- It does not write a state file, a card or a ledger row.
+  The drive is a separate route; `GET /api/1.0/managers` types nothing.
+- It does not write a state file, a card or a ledger row. It reads the drive ledger to report
+  `driven`.
 - It does not report managers that are not live. A subject whose manager has exited has no row.
 - It does not report a date-gated sleep. A `.sleeping` marker is not read; a sleeping manager is
   bucketed by its tasks.

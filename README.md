@@ -66,9 +66,9 @@ codex mcp list          # confirm: transport streamable_http, status enabled
 
 Codex namespaces the tools it exposes as `mcp__<server_name>__<tool_name>`, so
 the nine `/mcp` tools below appear as `mcp__claude_wrapper__spawn_session` and so
-on. The server name is chosen at `mcp add` time, not here. `open_rows` and
-`manager_census` are the two rows served on `/supervisor/mcp`, the fleet face,
-rather than on `/mcp`.
+on. The server name is chosen at `mcp add` time, not here. `open_rows`,
+`manager_census` and `manager_drive` are the three rows served on
+`/supervisor/mcp`, the fleet face, rather than on `/mcp`.
 
 ### Tools
 
@@ -85,6 +85,7 @@ rather than on `/mcp`.
 | `set_permission_mode` | change a running session's permission mode; returns the mode the child reports |
 | `open_rows` | open task, goal or topic rows by role — served on `/supervisor/mcp`, the fleet face; same rows and verdicts as `POST /api/1.0/open` |
 | `manager_census` | every live goal and topic manager with one lifecycle bucket each; read-only, no arguments — served on `/supervisor/mcp`, the fleet face; same JSON as `GET /api/1.0/managers` |
+| `manager_drive` | type the daemon's configured unblock line into one waiting manager's pane, once per state; takes `session_id` — served on `/supervisor/mcp`, the fleet face; same JSON as `POST /api/1.0/managers/drive` |
 
 `send_message` is the one tool that cannot delegate to REST: `POST
 …/message` answers `202 {"status":"sent"}` and carries no answer, so the tool
@@ -205,11 +206,24 @@ Lists every live goal and topic manager with exactly one lifecycle bucket each:
 `WORKING`, `WAIT-OPERATOR`, `WAIT-EXTERNAL`, `READY-CLOSE` or `UNRESOLVED`.
 Returns `200` with `{"generated_at": "...", "managers": [...], "counts": {...}}`;
 each row carries `session_id`, `name`, `kind`, `subject`, `vault`, `bucket`,
-`reason` and per-class task `counts`. It takes no parameters and is read-only: it
+`reason`, per-class task `counts`, `state_key` and `driven`. It takes no parameters and is read-only: it
 wakes, closes and writes nothing. A method other than `GET` is `405`; a session
 registry that cannot be read is `500`, never an empty list. See
 [docs/manager-census.md](docs/manager-census.md) for the bucket rules, the
 task-class table and what the census does not do.
+
+### POST /api/1.0/managers/drive
+
+Types the daemon's configured line (`--manager-drive-line`, default `/unblock`)
+into one waiting manager's pane, once per state: `{"session_id": "..."}`. Only a
+`WAIT-OPERATOR` or `WAIT-EXTERNAL` manager whose current `state_key` was not
+driven before is driven, and only when the pane guard reads its pane as idle.
+Returns `200` with `{"session_id", "subject", "kind", "bucket", "state_key",
+"result", "detail"}`, where `result` is `delivered`, a `skip:` token or a
+`refused:` token; the line cannot be passed in the request. A malformed body is
+`400`, a method other than `POST` is `405`. Loopback-only. See
+[docs/manager-census.md](docs/manager-census.md#the-unblock-drive) for the check
+order, the result tokens and the drive ledger.
 
 ### POST /api/1.0/sessions/{id}/answer
 
