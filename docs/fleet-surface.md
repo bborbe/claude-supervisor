@@ -808,6 +808,12 @@ the old session's id is what went into the new worker's ledger record. So the na
 and the poll carries the holders snapshotted before the spawn as an `exclude` set, so a name
 taken in the race between that snapshot and the poll cannot be matched either.
 
+⚠️ **A manager's tab title carries its tier.** A manager opened through `/supervisor:open` is
+titled `<Subject> Goal Manager` or `<Subject> Topic Manager` (a worker's title stays the bare
+subject), and the legacy `<Subject> Manager` is still accepted when matching a live entry — a
+lookup that knew only the new form would open a second manager for the same subject. See
+`docs/session-tiers.md` § Manager session names carry their tier.
+
 Two consequences worth knowing when reading a roster:
 
 - **A suffixed tab title means the base name was taken.** A worker spawned under a label

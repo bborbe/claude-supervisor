@@ -454,10 +454,32 @@ def strip_status_glyph(text):
     return text
 
 
+_MANAGER_SUFFIX = re.compile(r"\s+manager$", re.IGNORECASE)
+_TIER_MANAGER_SUFFIX = re.compile(r"\s+(goal|topic)\s+manager$", re.IGNORECASE)
+
+
+def manager_name_forms(name):
+    """The name plus every subject title it may reduce to.
+
+    `X Goal Manager` and `X Topic Manager` reduce to `X`, and the legacy
+    `X Manager` reduces to `X`. Both the bare strip and the tier strip are
+    returned, because a subject's own title may end in `Goal` or `Topic`
+    (`Some Topic Manager` must also yield `Some Topic`). Mirrors
+    `fleet-board.py`'s `manager_name_candidates`.
+    """
+    name = name or ""
+    out = [name]
+    for form in (_MANAGER_SUFFIX.sub("", name), _TIER_MANAGER_SUFFIX.sub("", name)):
+        if form != name and form not in out:
+            out.append(form)
+    return out
+
+
 def live_session_names(sessions):
     """Subjects with a live session, manager names included both raw and stripped.
 
-    A manager is named `<Subject> Manager` (`fleet-board.py`'s `_MANAGER_SUFFIX`), so
+    A manager is named `<Subject> Goal Manager` or `<Subject> Topic Manager` (and
+    `<Subject> Manager` on a session opened before the rename), so
     the subject is what `resolve_owner` matches on — carrying only the raw name would
     never match a goal, and `owner_live` would read `None` on every row. Both forms are
     also carried glyph-stripped, so a `⚙ `-prefixed registry label still matches the
@@ -470,10 +492,7 @@ def live_session_names(sessions):
         for form in (name, strip_status_glyph(name)):
             if not form:
                 continue
-            names.add(form)
-            stripped = re.sub(r"\s+Manager$", "", form)
-            if stripped != form:
-                names.add(stripped)
+            names.update(manager_name_forms(form))
     return names
 
 
