@@ -357,6 +357,7 @@ other side.
 | `/supervisor:goal-answer` | topic manager — goal scope | worker — the topic manager is a tab session and answers its own prompts |
 | `/supervisor:goal-drain` | topic manager — goal scope | worker — it serves headless workers only |
 | `/supervisor:stop` | topic manager — bare, stands down *this* session's loop; by name, stands down a subject this session owns | worker — bare only; the by-name form stands down the worker's **own** task and refuses any subject it does not own |
+| `/supervisor:defer` | topic manager, goal manager — cascades a defer over a subject and every goal and task beneath it, then sleeps the subject's loop and registers the park watch | worker — except on its **own** task; a worker never defers another subject |
 | `/supervisor:reset` | topic manager — re-discovers *this* manager's state | worker |
 | `/supervisor:fleet-reset` | **the operator** — destructive, confirm-gated; stops every session and clears the fleet's five remembered-state stores, with the task-link strip behind a separate opt-in, and gated on the session reading `ABSENT` | every manager and worker — a fleet-wide stop is the operator's act, never a session's; it also must not be auto-invoked |
 | `/supervisor:open` | fleet manager, topic manager — resolves a name, then jumps, resumes or spawns | worker — workers never open sessions |

@@ -1,0 +1,158 @@
+---
+description: Defer a task, goal or topic and every goal and task beneath it, then sleep the subject's loop and register the park watch. The fleet-side cascade — the vault-cli defer verbs park one page and never reach downward.
+argument-hint: "\"<topic|goal|task name>\" \"<YYYY-MM-DD|+Nd|weekday|ISO-instant>\" [--task|--goal|--topic] [--vault <name>] [--dry-run]"
+allowed-tools:
+  - Read
+  - Bash(vault-cli:*)
+  - Bash(python3:*)
+  - Bash(find:*)
+  - Bash(grep:*)
+---
+
+<objective>
+Park a whole branch of the vault in one call, then stand its loop down.
+
+Give it a task, a goal or a topic; it detects which, defers that item and every **running** row beneath it to one instant, records a **sleep** for the subject, and registers the park watch — so no session holds a spawn slot on a tree that cannot move and the parking session can exit cleanly. A row with no live session is left untouched: it is not burning anything.
+
+**Two layers, and only this one cascades.**
+
+- **vault-cli is the low level.** `/vault-cli:defer-task` and `/vault-cli:defer-goal` park **one page** and never reach downward. That is correct at that layer; parking "the whole Echo Sky Run subject until 18:00" by hand is N+1 calls and a hand-kept list, and a missed task stays live and gets worked during the day the operator asked for silence.
+- **This verb is the fleet side.** It defers the subject **and every goal and task beneath it**, records the sleep, and registers the park watch.
+
+Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `session-self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
+
+Tier: a manager verb (topic manager, goal manager). A worker may run it only on **its own** task.
+</objective>
+
+<rules>
+- **Resolve the type, never guess it.** One exact title match across `topics_dir`, `goals_dir` and `tasks_dir` decides the type. A title is not namespaced, so a name matching more than one kind STOPS and lists every match with its type.
+- **Only real files are rows.** A `[[wikilink]]` inside a `# Tasks` section is not necessarily a task — those sections routinely carry the topic, a KB page and sibling goals. A link that resolves to no file under `tasks_dir` is ignored and counted, never deferred and never reported as "missing".
+- **Dedupe.** One task named under three goals is one defer.
+- **Only rows with a live session are deferred.** A row whose page carries no `claude_session_id`, or whose id `session-liveness.py --check` does not read `LIVE`, is **not touched** — its `status` and `defer_date` stay byte-identical, and it is counted `untouched`. Measured 2026-11-30: a cascade that stamped 245 rows on a 212-task subject touched only **five** with a live session, and all 245 were reverted on the operator's correction — *"we only need to defer running manager and workers … things that are not running we dont need to touch"*. The rows that burn turns are the running ones.
+- **Never touch a terminal or held item.** `completed` / `aborted` goals and tasks are skipped and counted, not re-deferred. A `status: hold` row is **skipped on input too** — `vault-cli task defer` promotes a held row to `in_progress` (`HOLD_WITH_DEFER_DATE`), so deferring one flips an operator-only status; skip it and count it.
+- **Children before parents** — tasks, then goals, then the topic — so a failure part-way leaves the parent runnable rather than a parked parent over live children.
+- **`defer_date` keeps an item `in_progress`.** This command never sets `hold`; a parked item is still in progress, just not due.
+- **A defer is always date-gated, so the marker is a SLEEP, never a STOP.** Every run writes a future `defer_date`, so `manager-liveness.py --sleep --until` is the stand-down: it writes `.sleeping`, `--state` reads SLEEPING, and the subject returns on its own. `--stop` writes `.stopped`, which reads STOPPED and needs a human to reopen — the wrong record for a subject that has a date. Never `/supervisor:stop` here.
+- **Never stamp a deferred task `stopped: true`.** `task-standdown.py`'s marker outranks `defer_date` in `worker-keepalive.py` and `open-queue.py`, so a task stamped that way never resurfaces on its date. The task tier's `defer_date` is the park; `task-standdown.py` is the exhausted-case stamp this command never takes.
+- **Idempotent.** Re-running writes the same dates and reports the same counts.
+- **`--dry-run` writes nothing** — no page, no `.sleeping` marker, no park watch. Every target page's mtime is unchanged after it.
+</rules>
+
+<process>
+1. **Parse arguments.** Never word-split the name — a title contains spaces.
+
+   - `--vault <name>` → `VAULT` (else resolve from cwd; never fall through to the default vault silently)
+   - `--dry-run` → report only, write nothing
+   - `--task` / `--goal` / `--topic` → force the type, skipping detection
+   - Remaining text: `name` = all but the last word; `date` = the last word.
+   - Fewer than two words left → `❌ Usage: /supervisor:defer "<name>" <date>` and STOP.
+
+2. **Resolve the vault twice, because two readers want two shapes.** `vault-cli` takes the vault **name**; the `find` probes need the vault **root path**. Resolve the name first, then read its `path`, `topics_dir`, `goals_dir`, `tasks_dir` from one config read:
+
+   ```bash
+   vault-cli config list --output json
+   ```
+
+   A key the config omits (e.g. `goals_dir` and `topics_dir` for `private-agent`) means that **level is absent** — no goals to cascade, no topics to probe — not a failure. No vault match and no `--vault` → STOP, never guess.
+
+3. **Detect the type** (skip when forced). Probe all three levels that exist, case-insensitively:
+
+   ```bash
+   find "<root>/<topics_dir>" -maxdepth 1 -iname "<name>.md" 2>/dev/null
+   find "<root>/<goals_dir>"  -maxdepth 1 -iname "<name>.md" 2>/dev/null
+   find "<root>/<tasks_dir>"  -maxdepth 1 -iname "<name>.md" 2>/dev/null
+   ```
+
+   Exactly one hit → that type. More than one → print each with its type and STOP, telling the operator to re-run with `--task` / `--goal` / `--topic`. None → print the closest candidates and STOP; never create anything from an unmatched name.
+
+4. **Build the set** — real files only, deduped:
+
+   - **task** → itself only.
+   - **goal** → itself, plus every `[[wikilink]]` in its `# Tasks` section that resolves to a file under `tasks_dir`.
+   - **topic** → itself, plus every `[[wikilink]]` in its `## Goals` section, plus for each of those goals the same `# Tasks` links as above.
+
+   Extract links from the right section and resolve each to a real file:
+
+   ```bash
+   # links in a topic's ## Goals section
+   awk '/^## Goals/{f=1;next}/^## /{f=0}f' "<topic>.md" | grep -oE '\[\[[^]]+\]\]'
+   # links in a goal's # Tasks section
+   awk '/^# Tasks/{f=1;next}/^# /{f=0}f' "<goal>.md" | grep -oE '\[\[[^]]+\]\]'
+   ```
+
+   A link that resolves to no file under `tasks_dir` (or `goals_dir`) is **ignored and counted** — never deferred, never reported as missing. Dedupe with `sort -u`.
+
+5. **Classify each collected item** by its `status` frontmatter and its session:
+
+   - `completed` / `aborted` / `hold` → skip (counted).
+   - no live session — no `claude_session_id`, or `python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/session-liveness.py --check "<id>"` does not print `LIVE` → **untouched** (counted, not written).
+   - otherwise → defer.
+
+6. **Apply, unless `--dry-run` — children first**, printing each write in the order it lands:
+
+   ```bash
+   vault-cli --vault "<VAULT>" task  defer "<task>" "<date>"
+   vault-cli --vault "<VAULT>" goal  defer "<goal>" "<date>"
+   vault-cli --vault "<VAULT>" topic defer "<topic>" "<date>"
+   ```
+
+   Quote every name. For a task subject, only the first line runs. A failure part-way stops the run with the parent **not** deferred.
+
+7. **Read the instant back from disk** — the same `defer_date` every cascaded page now carries, which is what the marker and the watch must use:
+
+   ```bash
+   vault-cli --vault "<VAULT>" <type> get "<name>" defer_date
+   ```
+
+   If it is not in the future (a past date was passed), STOP before the stand-down: a defer to the past is nonsense, and `--stop` is a human decision this command never takes.
+
+8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
+
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
+     --sleep --subject "<name>" --branch "<branch>" --until "<defer_date>"
+   ```
+
+   ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`. Report it as `✓ sleep marker — <path>`.
+
+9. **Register the park watch, unless `--dry-run`** — the record `session-close`'s exit guard reads, so the parking session can end its own pane:
+
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/park-event.py register \
+     --event "<what is awaited, in words>" --recheck "<defer_date>"
+   ```
+
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. `--task` is optional and only writes a task's `park_event` frontmatter; a topic or goal park needs none. Report it as `✓ park watch — <event>`.
+
+10. **Report:**
+
+    ```
+    ⏸️ DEFER — <name> (<type> · <vault>) · <defer_date>
+      topic   <0|1>
+      goals   <n> deferred · <n> terminal
+      tasks   <n> deferred · <n> terminal
+      ignored <n> links that are not task files
+      untouched <n> rows with no live session
+      ✓ sleep marker — <path>
+      ✓ park watch — <event>
+      <dry-run: nothing written>
+    ```
+
+    Omit a line whose count is 0. Name each terminal skip on its own line, capped at 10 with `+N more`. On `--dry-run`, omit the two `✓` lines and print `dry-run: nothing written`.
+</process>
+
+<report>
+The header is the contract: `⏸️ DEFER — <name> (<type> · <vault>) · <defer_date>`. Print only the rows this run filled — a slot whose read did not happen is omitted, never fabricated, because a fabricated `✓` reads as "checked and clean".
+
+**Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately.
+
+**On the defer date, clear the dates.** An expired `defer_date` is a dead park (`vault-cli task lint` reports `EXPIRED_DEFER_DATE`), so the wake step must strip them per row — `vault-cli task clear "<task>" defer_date` — rather than leaving a large park to become a mass cleanup. The runbook's § Restart owns the sequence.
+</report>
+
+<error_handling>
+- **A write that fails part-way** — print the failed command verbatim, say which tier stopped, and do not run the sleep or the watch. The parent is left un-deferred on purpose, so it stays runnable.
+- **`--dry-run` and a marker that already exists** — say it exists and was not touched; never remove it in a dry run.
+- **A name matching more than one kind** — print every match with its type and stop. Never pick one.
+- **A subject with no future `defer_date` after the write** — stop before the stand-down and say so. This command does not stop a subject; a stop needs a human to reopen it.
+- **No `--vault` and no vault resolves from cwd** — stop; never fall through to the default vault.
+</error_handling>
