@@ -268,35 +268,42 @@ said a store answer on a headless permission card releases nothing; that predate
 board delivery. Read the delivery line, never the POST: `RECORDED` means the verdict is stored and
 the worker may still be parked.
 
-### The hold, and when the manager does not act
+### The target, and when the manager does not act
 
-**A manager-answerable gate is held off the board** until its owner manager answers it or the hold
-window runs out. The attention-controller's event ingest fills a hold book
-(`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
-(`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
-`min(measured median manager round, park window − margin)` ≈ 530 s. An operator-only form is never
-held, and a gate whose tier cannot be determined is never held either. The manager's answer
-therefore has to land inside the window, or the operator sees the card when the window expires.
+**A gate is not withheld — it carries a `target`.** The attention controller computes, at raise, the
+tier that must answer the item — `goal:<title>` → `topic:<title>` → `fleet` → `operator` — from the
+producer's structural ownership (session → spawner → the task's goal → its declaring topic → fleet,
+over `GoalScope.Subject`), and gives it an `escalate_at` for that tier: **goal 120 s, topic 300 s,
+fleet 600 s**, and the operator is terminal with none. Nothing is taken off a surface and put back:
+the item is `open` from creation to answer, so there is no window in which a card exists somewhere
+other than a feed.
 
-**Three ways a held card leaves the hold, and they are not interchangeable.**
+**The two surfaces partition the open set instead of racing for it.** The operator's board renders
+exactly the items whose target is `operator` (an empty target reads as `operator`). A manager's gate
+feed renders exactly the items whose target is its own subject: `scripts/gate-owner-filter.py` reads
+the manager's own registration — `goal:<title>`, `topic:<title>`, `fleet` — and drops `operator`, an
+empty target, and every other manager's subject. An operator-only form (`operator_only`, and the
+forms `operatorTier()` classifies) targets the operator at raise with no deadline and never reaches a
+manager.
 
-1. **The manager answers it.** The card is taken and never posted; the answer reaches the worker
-   through the usual delivery path.
-2. **The manager leaves it for the operator.** A manager that judges a card out of its scope says
-   so through the release verb rather than by staying silent, and the card is posted **at once**,
-   without waiting for the window. Silence is not a decline — a manager that says nothing has not
-   made a decision, and its card still expires into the operator's queue.
-3. **The window expires.** The card is posted **if and only if it is still open**. That single
-   predicate is what keeps the expiry correct without a second classifier of who answered: an
-   answered card is closed and has nothing to post, an auto-closed one likewise, and only a card
-   nobody touched is still open.
+**Three ways a card leaves a manager's feed, and they are not interchangeable.**
+
+1. **The manager answers it.** The item closes; the answer reaches the worker through the usual
+   delivery path.
+2. **The manager leaves it.** It is not answered here, and it does not need a verb: the card climbs
+   at its `escalate_at` and the tier above becomes its feed. Silence is not a decline, and it costs
+   nothing — the deadline is the guarantee.
+3. **The deadline passes.** The item's target moves **exactly one tier up** and `escalate_at`
+   advances for the new tier; the item stays `open` throughout, so nothing is re-posted and the board
+   reads the same item id. The chain terminates at `operator`, which never climbs. A target never
+   descends, and a dedup re-push cannot lower one.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
 (`commands/steps/attention-watcher.md`). The answerer runs `scripts/gate-answer-check.py`, applies
 the rubric above to what passed, and answers the card `allow` — or leaves it. A card it leaves
-(`operator` tier, held, not this manager's worker, no readable brief, any clause it cannot verify)
-stays on the board as the operator's call; the answerer never denies.
+(`operator` tier, not this manager's worker, no readable brief, any clause it cannot verify) climbs
+to the tier above at its deadline; the answerer never denies.
 
 The check also refuses, mechanically: a `--self` that is not the running session's own
 `CLAUDE_CODE_SESSION_ID`, or is not a session id at all; a `role: human` session; any tool outside
@@ -348,7 +355,7 @@ answer marker, so neither is counted as the operator's.
 
 | Card | Answered with | Answered when |
 |---|---|---|
-| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
+| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
 
 **Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
