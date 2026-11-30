@@ -262,6 +262,7 @@ type restartFlags struct {
 	prompt    *string
 	reason    *string
 	allowBusy *bool
+	absent    *bool
 }
 
 func registerRestartFlags() restartFlags {
@@ -276,6 +277,8 @@ func registerRestartFlags() restartFlags {
 			"why the restart was requested, recorded in the reply"),
 		allowBusy: flag.Bool("restart-allow-busy", false,
 			"lift busy-target for the one caller that resumes mid-turn by design"),
+		absent: flag.Bool("restart-absent", false,
+			"resume a session with NO live process (the fleet-keeper's --absent path): no pid is killed"),
 	}
 }
 
@@ -287,7 +290,8 @@ func maybeRunRestartCLI(ctx context.Context, flags restartFlags) {
 	if *flags.session != "" {
 		os.Exit(runRestartCLI(
 			ctx, *reloadFleetConfig.daemon, *flags.session, *flags.mode,
-			*flags.prompt, *flags.reason, *flags.allowBusy, os.Stdout, os.Stderr,
+			*flags.prompt, *flags.reason, *flags.allowBusy,
+			*flags.absent, os.Stdout, os.Stderr,
 		))
 	}
 }
@@ -1350,7 +1354,7 @@ func fleetSlashCommandCLI(
 func runRestartCLI(
 	ctx context.Context,
 	daemonURL, sessionID, mode, prompt, reason string,
-	allowBusy bool,
+	allowBusy, absent bool,
 	stdout, stderr io.Writer,
 ) int {
 	body := map[string]any{"session_id": sessionID}
@@ -1365,6 +1369,9 @@ func runRestartCLI(
 	}
 	if allowBusy {
 		body["allow_busy_lapse"] = true
+	}
+	if absent {
+		body["absent"] = true
 	}
 	raw, ok := postFleetRoute(ctx, daemonURL, "/api/1.0/restart", "restart", body, stderr)
 	if !ok {
@@ -1404,7 +1411,11 @@ func postFleetRoute(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(stderr, "%s: daemon returned %d\n", label, resp.StatusCode)
+		// The body carries the refusal token; printing only the status hides the
+		// cause behind "daemon returned 500" (observed 2026-11-30 on a restart).
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		fmt.Fprintf(stderr, "%s: daemon returned %d: %s\n",
+			label, resp.StatusCode, strings.TrimSpace(string(detail)))
 		return nil, false
 	}
 	const maxFleetResponseBytes = 1 << 20

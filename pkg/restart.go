@@ -53,6 +53,9 @@ const (
 	// RestartRefusalOverrideNotPermitted refuses a mode override from a caller
 	// that is neither the operator's own route nor a manager/human session.
 	RestartRefusalOverrideNotPermitted = "override-not-permitted"
+	// RestartRefusalNotAbsent refuses an absent resume of a session the registry
+	// still names — it has a process, so the live path applies.
+	RestartRefusalNotAbsent = "not-absent"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -81,6 +84,13 @@ type restartSessionArgs struct {
 	// OperatorNamed is the caller's assertion that the operator named this task by
 	// hand — the exemption that lets a restart open between the soft and hard caps.
 	OperatorNamed bool `json:"operator_named"`
+	// Absent resumes a session that has NO live process: no registry entry, no pid
+	// to kill. The ledger row supplies its role, cwd and label. This is the
+	// fleet-keeper's `--absent` path, which the kill+resume verb cannot otherwise
+	// serve. ⚠️ It is verified against the registry: a session the registry still
+	// names is refused `not-absent`, so the flag cannot bypass busy-target or the
+	// hold.
+	Absent bool `json:"absent"`
 }
 
 // restartSession restarts one existing session id.
@@ -103,10 +113,10 @@ func (s *RosterToolServer) restartSession(
 	if sessionID == "" {
 		return "", errors.Errorf(ctx, "session_id is required")
 	}
-	if s.Registry == nil {
+	if !body.Absent && s.Registry == nil {
 		return "", errors.Errorf(ctx, "restart_session is not wired: this daemon has no session registry")
 	}
-	plan, err := s.planRestart(ctx, body, sessionID, callerSessionID)
+	plan, err := s.restartPlanFor(ctx, body, sessionID, callerSessionID)
 	if err != nil {
 		return "", err
 	}
@@ -116,8 +126,11 @@ func (s *RosterToolServer) restartSession(
 	if err := s.restartPreflight(ctx, body, plan, sessionID, callerSessionID); err != nil {
 		return "", err
 	}
-	if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
-		return "", err
+	// An absent session has no process to kill; every other target is killed here.
+	if !body.Absent {
+		if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
+			return "", err
+		}
 	}
 	if plan.mode == SpawnModeInteractive {
 		return s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
@@ -134,6 +147,7 @@ type restartPlan struct {
 	cwd        string
 	mode       string
 	modeSource string
+	prompt     string
 }
 
 // planRestart runs every refusal before the first side effect and returns the
@@ -172,11 +186,18 @@ func (s *RosterToolServer) planRestart(
 		return restartPlan{}, err
 	}
 	role, label, cwd := restartRowFields(entry, row)
-	if role == "" {
+	if row == nil {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalRoleUndetermined, sessionID,
-			"no role signal could be read from the spawn ledger; fail closed rather than guess worker or manager",
+			"no spawn-ledger row could be read, so the session's role is unknown; fail closed "+
+				"rather than guess worker or manager",
 		)
+	}
+	// ⚠️ An EMPTY role is the spawn default — an ordinary worker — so it defaults to
+	// agent. Only the ledger's own record is consulted; a caller-named role would let
+	// an agent mint a manager, which is the defect the absent path already refuses.
+	if role == "" {
+		role = RoleAgent
 	}
 	mode, modeSource, err := resolveRestartMode(ctx, body.Mode, restartRowMode(row), role)
 	if err != nil {
@@ -200,17 +221,154 @@ func (s *RosterToolServer) planRestart(
 				"than the session's own start, so restarting it buys nothing",
 		)
 	}
-	if mode == SpawnModeHeadless && strings.TrimSpace(body.Prompt) == "" {
+	plan := restartPlan{
+		entry: entry, row: row, role: role, label: label, cwd: cwd,
+		mode: mode, modeSource: modeSource,
+	}
+	plan.prompt = s.restartPrompt(ctx, body, plan)
+	if mode == SpawnModeHeadless && plan.prompt == "" {
 		return restartPlan{}, errors.Errorf(
 			ctx,
 			"restart_session of a headless session requires `prompt` — a headless resume carries no "+
 				"opening turn, so the child would close one empty turn and be reaped without doing any work",
 		)
 	}
-	return restartPlan{
-		entry: entry, row: row, role: role, label: label, cwd: cwd,
+	return plan, nil
+}
+
+// restartPlanFor dispatches to the live or the absent planner.
+func (s *RosterToolServer) restartPlanFor(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	callerSessionID string,
+) (restartPlan, error) {
+	if body.Absent {
+		return s.planAbsentRestart(ctx, body, sessionID, callerSessionID)
+	}
+	return s.planRestart(ctx, body, sessionID, callerSessionID)
+}
+
+// planAbsentRestart plans a resume of a session with NO live process.
+//
+// There is no registry entry and no pid: the spawn ledger's row supplies the
+// role, cwd and label, and the caller supplies the opening turn. This is the
+// fleet-keeper's `--absent` path, which the kill+resume verb cannot serve.
+func (s *RosterToolServer) planAbsentRestart(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	callerSessionID string,
+) (restartPlan, error) {
+	// ⚠️ Absence is VERIFIED, never trusted: a session the registry still names has
+	// a process, so the absent path would bypass busy-target and the kill-confirmation.
+	// The registry is the same authority the live path uses. The hold is NOT implied by
+	// absence — a held session can have exited and left no registry entry — so it is
+	// checked separately below rather than assumed.
+	if s.Registry != nil {
+		entries, err := s.Registry.Entries(ctx)
+		if err != nil {
+			return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
+		}
+		for _, entry := range entries {
+			if entry.SessionID == sessionID {
+				return restartPlan{}, restartRefusal(
+					ctx, RestartRefusalNotAbsent, sessionID,
+					"the registry still names the session, so it is not absent — use a live "+
+						"restart, which kills the pid and checks busy/hold first",
+				)
+			}
+		}
+	}
+	// ⚠️ The hold applies to THIS path too: absence proves there is no live process,
+	// not that the session is unheld. A held session that has exited leaves no registry
+	// entry, so without this check `absent: true` would resume exactly the session the
+	// operator's hold exists to keep down — the one bypass this path must not offer.
+	if refusal, holdErr := s.restartHoldRefusal(ctx, sessionID); holdErr != nil {
+		return restartPlan{}, holdErr
+	} else if refusal != "" {
+		return restartPlan{}, restartRefusal(
+			ctx, refusal, sessionID, "the session is held, and only the operator releases a hold",
+		)
+	}
+	row, err := s.restartLedgerRow(ctx, sessionID)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	if row == nil {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalUnknownSessionID, sessionID,
+			"absent resume: the spawn ledger holds no row for the session, so its cwd and role "+
+				"cannot be resolved",
+		)
+	}
+	// The role is the LEDGER's, never the caller's: a caller-named role would let an
+	// agent session mint a manager by asking for one.
+	role := strings.TrimSpace(row.Role)
+	// An empty role is the spawn default — an ordinary worker, never a caller's word.
+	if role == "" {
+		role = RoleAgent
+	}
+	cwd := strings.TrimSpace(row.Cwd)
+	if cwd == "" {
+		return restartPlan{}, errors.Errorf(
+			ctx, "absent resume of %s: its ledger row carries no cwd, so the child has no working directory", sessionID,
+		)
+	}
+	mode, modeSource, err := resolveRestartMode(ctx, body.Mode, strings.TrimSpace(row.Mode), role)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	if modeSource == RestartModeSourceOverride && !s.callerMayOverride(ctx, callerSessionID) {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalOverrideNotPermitted, sessionID,
+			"a mode override is an operator act: the caller is neither the operator's route "+
+				"nor a manager/human session",
+		)
+	}
+	plan := restartPlan{
+		row: row, role: role, label: strings.TrimSpace(row.Label), cwd: cwd,
 		mode: mode, modeSource: modeSource,
-	}, nil
+	}
+	plan.prompt = s.restartPrompt(ctx, body, plan)
+	if plan.prompt == "" {
+		return restartPlan{}, errors.Errorf(
+			ctx,
+			"absent resume of %s requires `prompt` — a resumed child carries no opening turn, so it "+
+				"would close one empty turn and be reaped without doing any work",
+			sessionID,
+		)
+	}
+	return plan, nil
+}
+
+// restartPrompt returns the opening turn a resumed session works.
+//
+// The caller's prompt wins. Otherwise an agent session's own task supplies the
+// work-on command — the wrapper can resolve it by session id, which is the join
+// the caller would otherwise have to perform. A manager's prompt names its
+// subject, which only the caller can resolve, so an empty caller prompt on a
+// manager is refused by the headless check rather than guessed.
+func (s *RosterToolServer) restartPrompt(
+	ctx context.Context,
+	body restartSessionArgs,
+	plan restartPlan,
+) string {
+	if strings.TrimSpace(body.Prompt) != "" {
+		return body.Prompt
+	}
+	if plan.role != RoleAgent || s.Vaults == nil {
+		return ""
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return ""
+	}
+	ref := TaskBySessionID(ctx, vaults, body.SessionID)
+	if ref == nil || strings.TrimSpace(ref.Title) == "" {
+		return ""
+	}
+	return `/vault-cli:work-on-task "` + ref.Title + `"`
 }
 
 // restartPreflight runs every resume precondition BEFORE the kill, so a refused
@@ -238,7 +396,7 @@ func (s *RosterToolServer) restartPreflight(
 		Cwd:                plan.cwd,
 		Label:              plan.label,
 		Role:               plan.role,
-		Prompt:             body.Prompt,
+		Prompt:             plan.prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
 	}, callerSessionID, false)
@@ -301,8 +459,11 @@ func restartRowMode(row *LedgerRow) string {
 }
 
 // restartRefusal builds one refusal whose first word is the stable token.
+//
+// It wraps ErrRestartRefused, so the HTTP route answers 400 and the caller sees the
+// token instead of a bare 500.
 func restartRefusal(ctx context.Context, token, sessionID, detail string) error {
-	return errors.Errorf(ctx, "%s: session %s — %s", token, sessionID, detail)
+	return errors.Wrapf(ctx, ErrRestartRefused, "%s: session %s — %s", token, sessionID, detail)
 }
 
 // resolveRestartTarget picks the one registry entry for a session id.
@@ -581,7 +742,7 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 		Cwd:                plan.cwd,
 		Label:              plan.label,
 		Role:               plan.role,
-		Prompt:             body.Prompt,
+		Prompt:             plan.prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
 		// The preflight already ran (before the kill), so the slot is reserved and
@@ -625,7 +786,7 @@ func (s *RosterToolServer) resumeTabRestart(
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
 		Resume:           sessionID,
-		Prompt:           body.Prompt,
+		Prompt:           plan.prompt,
 		Label:            plan.label,
 		Cwd:              plan.cwd,
 		Role:             plan.role,
