@@ -207,7 +207,12 @@ def lex(cmd):
             at_word_start = False
             continue
         if cmd.startswith("<<<", i):
-            buf.append("<<< ")
+            # Only reachable OUTSIDE quotes, so this is a real here-string operator: the
+            # quoted form (`grep '<<<'`) never reaches this branch. Marked in the segment
+            # stream the same way `__SUBST__` marks a substitution, so `classify_bash` can
+            # read the fact off the parse instead of re-scanning for it — and so this
+            # function's 3-tuple return, which other callers unpack, never changes.
+            buf.append("__HERESTRING__ ")
             i += 3
             continue
         m = _HEREDOC.match(cmd, i)
@@ -571,7 +576,95 @@ _BROAD_DIR = re.compile(
 _TREE_READERS = {"find", "du", "tree", "rg", "ag", "ack", "fd", "fdfind", "locate", "mdfind"}
 _GREPS = {"grep", "egrep", "fgrep", "zgrep"}
 _GLOB_READERS = {"cat", "head", "tail", "less", "more", "strings", "xxd", "od", "hexdump", "grep",
-                 "egrep", "fgrep", "jq", "wc", "file", "bat"}
+                 "egrep", "fgrep", "zgrep", "jq", "wc", "file", "bat"}
+
+# grep flags that consume a value. Needed only to tell a grep's PATTERN operand from its path
+# operands: a value flag can swallow the next token, and a pattern must never be probed as a path.
+_GREP_SHORT_VALUE = frozenset("efmABCdD")
+_GREP_LONG_VALUE = frozenset({
+    "--regexp", "--file", "--exclude-from", "--max-count", "--after-context", "--before-context",
+    "--context", "--directories", "--devices", "--include", "--exclude", "--exclude-dir",
+    "--binary-files", "--group-separator", "--label",
+})
+
+
+def _is_regex_pattern(token):
+    """True when a pattern-position token carries literal text, so it is a regex, not a glob.
+
+    ⚠️ Quotes are gone by here (`shlex` strips them), so a quoted pattern and an unquoted shell
+    glob look identical. Fail closed: a token with NO alphanumeric character (`*`, `.*`,
+    `[[:space:]]`) is a shell glob that expands in the cwd — probe it as a path — while only a
+    token carrying literal text (`down[^.]*hold`) is treated as a pattern and left unprobed.
+    """
+    return any(ch.isalnum() for ch in token)
+
+
+def _grep_path_operands(rest):
+    """grep's PATH operands, with the operand it treats as its PATTERN removed.
+
+    A pattern is not a path: `grep -o "down[^.]*hold"` names no file, and probing the `[` in a
+    regex class as a path glob read it as a whole-tree glob of home, parking a read-only extract
+    operator-tier `secret` (measured 2026-11-29). `-e`/`--regexp` supply the pattern; `-f`/`--file`
+    and `--exclude-from` supply a pattern FILE, which is a path and stays probed. The first
+    positional is the pattern only when it is BARE (no `/`); a pattern-position token with a
+    directory component is a glob the shell expands before grep runs (`grep ~/* x` becomes
+    `grep <home files...> x`), so it stays probed. The caller's `/` fallback is left untouched, so
+    a bare glob PATH (`grep x *`) is still read as a possible whole-tree read.
+    """
+    paths, explicit, i = [], False, 0
+    while i < len(rest):
+        x = rest[i]
+        if x == "--":
+            paths.extend(rest[i + 1:])
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name in ("--regexp", "--file", "--exclude-from"):
+                explicit = True
+                if not eq:
+                    val = rest[i + 1] if i + 1 < len(rest) else ""
+                    i += 1
+                if name in ("--file", "--exclude-from") or "/" in val or not _is_regex_pattern(val):
+                    paths.append(val)
+            elif not eq and name in _GREP_LONG_VALUE:
+                i += 1  # this option's value (a count, or a filename pattern) is not a read
+            i += 1
+            continue
+        if x.startswith("-") and len(x) > 1:
+            for pos, ch in enumerate(x[1:]):
+                if ch in _GREP_SHORT_VALUE:
+                    inline = x[2 + pos:]
+                    if inline:
+                        val = inline
+                    else:
+                        val = rest[i + 1] if i + 1 < len(rest) else ""
+                        i += 1
+                    if ch in ("e", "f"):
+                        explicit = True
+                        # -f is always a file; an -e value is a path glob when it names one or is
+                        # a bare shell glob (no literal text), so it stays probed
+                        if ch == "f" or "/" in val or not _is_regex_pattern(val):
+                            paths.append(val)
+                    break
+            i += 1
+            continue
+        paths.append(x)
+        i += 1
+    if not explicit and paths and "/" not in paths[0] and _is_regex_pattern(paths[0]):
+        # The first positional is the pattern only when it carries literal text and no `/`. A bare
+        # shell glob (`grep *`, `grep .*`) is popped only if it is NOT a glob — otherwise the shell
+        # expands it in the cwd and it must stay probed (fail closed on the cwd read).
+        paths.pop(0)
+    return paths
+
+
+def _globs_broad(candidates):
+    """True when any candidate is a glob whose directory part is a broad directory."""
+    for x in candidates:
+        m = re.search(r"[*?\[]", x)
+        if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
+            return True
+    return False
 
 
 def _whole_tree_read(name, rest):
@@ -589,14 +682,17 @@ def _whole_tree_read(name, rest):
     recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", x) or x in ("--recursive", "--dereference-recursive")
                     or x.startswith("--directories=recurse") for x in rest)
     if name in _GREPS and recursive:
-        return any(_BROAD_DIR.match(x) for x in operands)
+        # A recursive grep reads every file under its path operands, so a NAMED broad dir and a
+        # glob into one both count: `grep -r token ~` and `grep -r token ~/*` are both whole-tree.
+        paths = _grep_path_operands(rest)
+        return any(_BROAD_DIR.match(x) for x in paths) or _globs_broad(paths)
     if name == "ls" and recursive:
         return any(_BROAD_DIR.match(x) for x in operands) or not operands
     if name in _GLOB_READERS:
-        for x in operands:
-            m = re.search(r"[*?\[]", x)
-            if m and _BROAD_DIR.match(os.path.dirname(x[:m.start()] + "x") or "/"):
-                return True
+        # grep's operands are not all paths — the first is its pattern unless -e/-f supplied it,
+        # and a pattern-position token with a `/` is a shell-expanded path glob that stays probed.
+        candidates = _grep_path_operands(rest) if name in _GREPS else operands
+        return _globs_broad(candidates)
     return False
 
 
@@ -792,9 +888,11 @@ def classify_bash(cmd, depth=0):
     """The first operator form found anywhere in `cmd`, or None. Raises Unverifiable."""
     if depth > 8:
         raise Unverifiable("substitution nesting too deep")
-    if "<<<" in cmd:  # a here-string feeds stdin (`bash <<< 'git push --force …'`)
-        raise Unverifiable("here-string feeds stdin this check cannot see")
     segments, nested, heredocs = lex(cmd)
+    if any("__HERESTRING__" in seg for seg in segments):
+        # A here-string feeds stdin to a program whose input this check never sees
+        # (`bash <<< 'git push --force …'`). Read off the parse, never re-scanned.
+        raise Unverifiable("here-string feeds stdin this check cannot see")
     for inner in nested:
         form = classify_bash(inner, depth + 1)
         if form:
