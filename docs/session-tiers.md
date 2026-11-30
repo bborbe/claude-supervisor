@@ -165,6 +165,12 @@ still-open rows alive, nudges them, answers their gates and reaps the finished o
 again the rows go back to it, and a tier never acts on a row whose nearest lower manager reads
 `owner`, so no row is driven twice.
 
+**A shared resource is arbitrated by a topic-page lock, not by the tree.** A topic page may
+declare a resource in a `# Resource Locks` section (`docs/resource-locks.md`); a goal manager
+checks that lock before it starts or nudges a worker that uses the resource, and a goal that is
+not next renders `WAITING` naming the holder. The lock is `scripts/resource-lock.py` — it is what
+lets each goal manager stay within its own authority and still not collide on one GPU.
+
 **A crashed manager is restarted; a deliberately closed one is not.** A loop reading `STOPPED`
 (`manager-liveness.py --stop` wrote `<slug>.stopped`) is a decision: the tier above takes over
 its open workers and never resumes it. An `ABSENT` session is restarted, as it always was.
@@ -201,7 +207,7 @@ exists to prevent.
 **This section is the single home of the keep-alive contract:** which tier keeps which session
 alive, what counts as an owner, and what happens to a session nobody keeps. Every other file
 that touches it points here and carries only its own commands, flags and thresholds —
-`agents/topic-drive.md`, `agents/goal-drive.md`,
+`agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `scripts/topic-spawn.py`, and the
 docstrings of `scripts/fleet-keepalive.py`, `scripts/topic-keepalive.py`,

@@ -55,6 +55,16 @@ Permission checks, in order:
      `./x`) — a file's body is code no check here has read
  11. exactly one vault page stamps the session as its `claude_session_id` — the brief
 
+**A `--item` token may be a SESSION, not a card.** `attention-controller`'s aged-gate wake
+types `attention gate: <sid8> (<label>): <detail>` — a session prefix in the slot
+`commands/steps/attention-watcher.md` tells the manager to hand over as an item id — and
+`ManagerGateRecord` (`pkg/manager-gate.go`) carries no ItemID, so the wake cannot name one.
+Such a token is resolved to that session's OPEN items and emits one verdict line per item;
+`--answer` refuses it, because answering takes a real item id. A pane id matches no producer
+and still reads `skip | not a store item`, so the tab-gate rule is unchanged. Measured
+2026-11-29: 231 of 239 `rule=tier-manager` gates in a 15 h window were never checked by any
+answerer, every one of them skipped as `not a store item`.
+
 **The dedup ledger** (`~/.claude/state/gate-answer/<self-sid>.json`): a feed re-arm re-emits
 every still-open gate, so without it each re-arm dispatches the answerer again for a card it
 already judged — or already left for the operator. Every item that reached `answerable` or
@@ -134,6 +144,16 @@ LEDGER_DIR = confined("SUPERVISOR_GATE_ANSWER_DIR", os.path.expanduser("~/.claud
 #: A Claude session id. `--self` names a file under `LEDGER_DIR`, so anything else is refused
 #: before it reaches a path — `../../settings` would otherwise name `~/.claude/settings.json`.
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+#: A SESSION token: a full session id, or the 8-hex prefix a wake line carries.
+#: ⚠️ `attention-controller`'s aged-gate wake types `attention gate: <sid8> (...)` — a
+#: session prefix in the slot `commands/steps/attention-watcher.md` tells the manager to
+#: hand over as an item id — and `ManagerGateRecord` (`pkg/manager-gate.go`) carries no
+#: ItemID, so the wake cannot name a card. Such a token is resolved to that session's open
+#: items below; without that the gate is never evaluated. Measured 2026-11-29: 231 of 239
+#: tier-manager gates in a 15 h window were never checked by any answerer.
+SESSION_TOKEN_RE = re.compile(r"^(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
+                              r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$")
 
 #: Write-class tools, whose target path is what rubric clause (a) is about.
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit")
@@ -764,6 +784,49 @@ def read_sessions():
     return data if isinstance(data, list) else None
 
 
+def read_open_items():
+    """Every OPEN store item, or `None` when the store cannot be read.
+
+    `GET /api/1.0/attention` returns open items only, so this is the same set the board
+    renders. Read once per run: one wake line may name a session carrying several gates,
+    and the expansion must not cost a fetch per item.
+    """
+    items = _get_json("%s/api/1.0/attention" % STORE)
+    if not isinstance(items, list):
+        return None
+    return [it for it in items if isinstance(it, dict) and it.get("state") == "open"]
+
+
+def expand_session_token(token, items):
+    """The open items a SESSION token names — a full session id, or its 8-hex prefix.
+
+    ⚠️ This is the reason the gate-answerer's evaluated set was empty for the woken
+    manager-tier gates. `attention-controller`'s aged-gate wake types
+    `attention gate: <sid8> (<label>): <detail>` (`pkg/manager-wake-job.go`,
+    `managerGateRecordLine`) — a session prefix in the slot
+    `commands/steps/attention-watcher.md` tells the manager to hand over as an item id.
+    `ManagerGateRecord` carries no ItemID (`pkg/manager-gate.go`), so the wake cannot name
+    a card, and the check returned `skip | not a store item` for every one of them.
+    Measured 2026-11-29: 231 of 239 `rule=tier-manager` gates in a 15 h window were never
+    checked by any answerer.
+
+    A pane id never matches a producer id, so the tab-gate skip is unchanged: this returns
+    `[]` for one and the caller falls through to the existing verdict.
+    """
+    if not isinstance(token, str) or not token:
+        return []
+    want = token.lower()
+    prefix = len(want) == 8
+    out = []
+    for it in items or []:
+        producer = str(it.get("producer_id") or "").lower()
+        if not producer:
+            continue
+        if producer == want or (prefix and producer.startswith(want)):
+            out.append(it)
+    return out
+
+
 def stamp_index(fleet_mod):
     """`{session_id: [page paths]}` over every vault page's `claude_session_id`, or None.
 
@@ -932,21 +995,46 @@ def main(argv=None):
     index = inputs["index"]
     with Ledger(ledger_path(self_id)) as book:
         seen = _AllSeen() if book.items is None else book.items
+        def judge(real_id, record, answering, expect):
+            """One verdict line for `real_id`, printed as it is produced."""
+            producer = (record or {}).get("producer_id") or ""
+            pages = None if index is None else index.get(producer, [])
+            verdict = decide(real_id, record, self_id, inputs["ledger"], inputs["claims"],
+                             inputs["holds"], inputs["sessions"], pages, inputs["tier_mod"],
+                             inputs["allowlist"], inputs["own_mod"],
+                             scope=inputs.get("scope"), seen=seen,
+                             answering=answering, expect=expect,
+                             is_human=inputs["is_human"], live=inputs.get("live"),
+                             max_tier=args.max_tier)
+            print(json.dumps(verdict))
+            return verdict
+
         for item_id in args.item:
             item_id = item_id.strip()
             if item_id.startswith("hst:"):
                 item_id = item_id[len("hst:"):]
             item = _get_json("%s/api/1.0/attention/%s" % (STORE, item_id))
-            producer = (item or {}).get("producer_id") or ""
-            pages = None if index is None else index.get(producer, [])
-            verdict = decide(item_id, item, self_id, inputs["ledger"], inputs["claims"],
-                             inputs["holds"], inputs["sessions"], pages, inputs["tier_mod"],
-                             inputs["allowlist"], inputs["own_mod"],
-                             scope=inputs.get("scope"), seen=seen,
-                             answering=args.answer, expect=args.expect or None,
-                             is_human=inputs["is_human"], live=inputs.get("live"),
-                             max_tier=args.max_tier)
-            print(json.dumps(verdict))
+            # ⚠️ A wake line's token is a SESSION, not a card (see expand_session_token).
+            # Resolve it to that session's open items so the gates it names are actually
+            # evaluated instead of skipped as `not a store item`. A pane id resolves to
+            # nothing and falls through to the existing verdict, so the tab-gate skip holds.
+            if item == {} and SESSION_TOKEN_RE.match(item_id):
+                if args.answer:
+                    print("NOT_ANSWERED: %s is a session token, not an item id — "
+                          "re-run the check to list its open items" % item_id)
+                    return 4
+                resolved = expand_session_token(item_id, read_open_items())
+                if resolved:
+                    for sub in resolved:
+                        sub_id = str(sub.get("item_id") or "")
+                        if not sub_id:
+                            continue
+                        verdict = judge(sub_id, sub, False, None)
+                        if verdict["verdict"] in (ANSWERABLE, ESCALATE) and not args.dry:
+                            book.record(sub_id, state="checked", verdict=verdict["verdict"],
+                                        expect=verdict["expect"], why=verdict["why"])
+                    continue
+            verdict = judge(item_id, item, args.answer, args.expect or None)
             if not args.answer:
                 if verdict["verdict"] in (ANSWERABLE, ESCALATE) and not args.dry:
                     book.record(item_id, state="checked", verdict=verdict["verdict"],

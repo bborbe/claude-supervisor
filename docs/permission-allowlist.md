@@ -268,12 +268,28 @@ said a store answer on a headless permission card releases nothing; that predate
 board delivery. Read the delivery line, never the POST: `RECORDED` means the verdict is stored and
 the worker may still be parked.
 
-### The instant path, and when the manager does not act
+### The hold, and when the manager does not act
 
-**No gate is held off the board.** A wrapper-backed park posts its card immediately — the running
-attention-controller registers no manager-hold producer (`main.go`: *"until then manager gates
-post immediately"*), so an earlier claim here of a 10-minute hand-off hold described a design, not
-the controller. The manager's answer therefore has to come fast or the operator answers first.
+**A manager-answerable gate is held off the board** until its owner manager answers it or the hold
+window runs out. The attention-controller's event ingest fills a hold book
+(`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
+(`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
+`min(measured median manager round, park window − margin)` ≈ 530 s. An operator-only form is never
+held, and a gate whose tier cannot be determined is never held either. The manager's answer
+therefore has to land inside the window, or the operator sees the card when the window expires.
+
+**Three ways a held card leaves the hold, and they are not interchangeable.**
+
+1. **The manager answers it.** The card is taken and never posted; the answer reaches the worker
+   through the usual delivery path.
+2. **The manager leaves it for the operator.** A manager that judges a card out of its scope says
+   so through the release verb rather than by staying silent, and the card is posted **at once**,
+   without waiting for the window. Silence is not a decline — a manager that says nothing has not
+   made a decision, and its card still expires into the operator's queue.
+3. **The window expires.** The card is posted **if and only if it is still open**. That single
+   predicate is what keeps the expiry correct without a second classifier of who answered: an
+   answered card is closed and has nothing to post, an auto-closed one likewise, and only a card
+   nobody touched is still open.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
