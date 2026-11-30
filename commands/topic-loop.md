@@ -193,8 +193,10 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
 - **Print the artifact in an earlier message than** the one asserting any negative or
   attribution claim; a failed glob is not absence; pane text is multi-author.
 - **The mandate is over approved rows only** — a `phase: todo` goal is not startable. The
-  operator's `todo → planning` flip *is* the approval; `⌛ waiting-approval` rows are
-  reported, never started.
+  operator's `todo → planning` flip *is* the approval; such a row is reported, never started.
+  ⚠️ **Its Status cell reads `🚀 ready-to-start`** (the bucket is `status`-derived, and the
+  glyph names the state, not a spawnable unit) — so **never read `🚀` on a goal row as a
+  mandate to open it**; read the Phase column.
 - **TTS only when the operator must do something** — voice auto-on via
   `~/.claude/hooks/voice-mode.py`, `off` always wins.
 - **Never decide an operator gate.** You surface it; the operator answers it in the session
