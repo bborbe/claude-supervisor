@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: **`pkg/supervisor.go` is split under the 2000-line lint cap, so `make precommit` is green on master again.** The file had grown to 2017 lines and failed revive's `file-length-limit`, which made every branch's `make precommit` red regardless of its own diff. The three event-application methods (`applyInit`, `applyControlResponse`, `applyStreamEvent`) move verbatim to `pkg/supervisor_apply.go`; no behaviour changes. Change set: `pkg/supervisor.go`, `pkg/supervisor_apply.go` (new), `CHANGELOG.md`.
+
 ## v0.78.3
 
 - fix: **a permission timeout now tells the worker why it was denied, and names the route that can still release it.** `scheduleTimeout` answered `Behavior: "deny"` with no message, which `verdictForMessage` renders as the bare `denied by claude-wrapper` — so after the full 15-minute wait a headless worker saw a verdict on its command and no sign that the park had been escalated to its manager rather than judged. Measured 2026-11-29 on three headless sessions (`73a5cbe3`, `6028db08`, `aee3ee9c`): `git push` and `npm install` parked (the policy lists no `git` prefix, so they hit the catch-all escalate), nothing answered, and the timeout denied with the fixed string. The deny now carries `timeoutDenialMessage`: the tool name, that it was escalated and not answered within the timeout, and that the worker should route it to its manager or have the manager answer the parked gate. The record's `message` carries the same text, so a `decided_by: timeout` row is readable on its own. Change set: `pkg/supervisor.go`, `pkg/supervisor_timeout_message_test.go` (new), `CHANGELOG.md`.
