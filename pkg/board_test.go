@@ -357,6 +357,24 @@ var _ = ginkgo.Describe("subject routing", func() {
 		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
 		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{"worker"}))
 	})
+
+	// A ref that parses but names a session the registry no longer holds resolves
+	// to NO owner, never to a stale one: falling back to the producer here would
+	// re-create the very defect this change fixes, delivering the worker's answer
+	// to the relaying manager.
+	ginkgo.It("does not fall back to the producer when the subject names no live session", func() {
+		manager := parkedSession("")
+		manager.ID = "manager"
+		supervisor := &boardSupervisor{sessions: []Session{*manager}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "manager"
+		item.LivenessRef = "owner:worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.BeEmpty())
+	})
 })
 
 var _ = ginkgo.Describe("answer close", func() {
