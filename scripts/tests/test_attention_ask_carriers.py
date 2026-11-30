@@ -150,6 +150,14 @@ class CarrierTest(unittest.TestCase):
         self.assertIn("REFUSED", out.getvalue())
         self.assertEqual(os.listdir(self.tmp), [])
 
+    def test_a_worker_id_carrying_a_path_is_refused(self):
+        # The id becomes a filename under STATE_DIR; a path would escape it.
+        out = io.StringIO()
+        rc = ask.cmd_decline(_args(worker="../../etc/passwd"), out=out)
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out.getvalue())
+        self.assertEqual(os.listdir(self.tmp), [])
+
     def test_a_failed_write_exits_non_zero(self):
         # A directory where the file should be makes os.replace fail.
         os.makedirs(self._path(ask.ANSWER_SUFFIX))
@@ -247,6 +255,13 @@ class ManagerFirstVerdictTest(unittest.TestCase):
 
     def test_an_unresolvable_tier_does_not_licence_a_post(self):
         accept, reason = self.verdict(tier=None)
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-unknown")
+
+    def test_an_unmeasurable_rung_does_not_licence_a_post(self):
+        # ⚠️ `cannot-tell` must NOT degrade to the fleet rung: the rung that
+        # stopped the walk could not be measured, so a live manager may exist.
+        accept, reason = self.verdict(tier="unknown", fleet_state="UNARMED")
         self.assertFalse(accept)
         self.assertEqual(reason, "manager-unknown")
 

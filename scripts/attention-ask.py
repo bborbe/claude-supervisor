@@ -642,6 +642,11 @@ def cmd_decline(args, out=sys.stdout):
             "REFUSED: --worker is required — the session id of the worker whose "
             "question you are answering.", file=out)
         return 2
+    if "/" in worker or "\\" in worker or ".." in worker:
+        # The id becomes a filename under STATE_DIR; a path would escape it.
+        print(
+            "REFUSED: --worker must be a session id, not a path.", file=out)
+        return 2
     dedup_key = (getattr(args, "dedup_key", "") or "").strip()
     if not dedup_key:
         print(
@@ -718,7 +723,7 @@ def manager_first_verdict(*, is_worker, operator_only, declined, answered,
         return True, "no-manager-live"
 
     # Unknown is not absence: it does not licence a post.
-    if tier is None:
+    if tier in (None, "unknown"):
         return False, "manager-unknown"
     if tier == "fleet" and (fleet_state is None or fleet_state in FLEET_UNKNOWN):
         return False, "manager-liveness-unknown"
@@ -821,6 +826,14 @@ def _keeper(goals, vault):
         return None, ""
     lines = [ln for ln in out.splitlines() if ln.strip()]
     tier = lines[0].strip() if lines else ""
+    if tier == "cannot-tell":
+        # ⚠️ UNKNOWN, and it must NOT degrade to the fleet rung. The rung that
+        # stopped the walk could not be measured, so a live manager may well
+        # exist above this row; degrading would let the fleet rung's unowned
+        # state licence (c) on an unmeasurable manager — the exact inversion
+        # `manager_first_verdict`'s "unknown never licences" forbids. The
+        # caller's delivery fallback keeps this from bricking the worker.
+        return "unknown", ""
     if tier not in ("goal", "topic", "fleet"):
         return None, ""
     sid = ""

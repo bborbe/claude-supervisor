@@ -319,7 +319,7 @@ When a task step is refused by the auto-mode classifier or by a gate you cannot 
 
 1. Write `~/.claude/state/attention/<your session id>.denial.json` — `{"tool": "<tool>", "reason": "<the denial's own words>", "ts": <epoch>}`.
 2. `SendMessage` your manager the task, the tool and the reason.
-3. Post through `attention-ask.py post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>"`. The **manager first** rule: a question goes to your nearest live manager, and a card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. The gate enforces exactly that, refuses the rest, and delivers a refused question to the manager — nothing extra is needed.
+3. Then `attention-ask.py post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>" --payload "<task>: <tool> denied — <reason>"`. The **manager first** rule decides where it lands: it goes to your nearest live manager, and reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. Step 2's message is the heads-up; this post is the ask, and the gate refuses a duplicate rather than delivering twice.
 
 ⚠️ **The marker is the only durable evidence.** A classifier denial raises **no** `permission` gate and writes no `pending_permissions` entry — the attention event log has no `answer`/`decision` field at all — so without the file the manager's round reads the feed as `clear` and buckets you `progressing` while you are blocked. Measured 2026-10-21: a worker denied `gh pr merge` twice reported nothing, and its round's receipt recorded no readings at all.
 
@@ -490,7 +490,7 @@ Every rule above still applies to the fallback text.
 - ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.
 - **Nothing to ask → no message and no modal.** An empty ask is an interruption, not a closer.
 - **One card per ask.** A waiting-verb closer mints its own; never add a `📣 Board:` line on top.
-- ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer, so an ask costs it nothing; a manager round sits in a loop whose next tick is a scheduled wakeup, so a modal there stalls its own schedule (`commands/steps/manager-gates.md`).
+- ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer; a manager round's next tick is a scheduled wakeup, so a modal there stalls its schedule (`commands/steps/manager-gates.md`).
 
 ## Rules
 
