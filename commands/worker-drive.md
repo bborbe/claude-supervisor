@@ -319,7 +319,7 @@ When a task step is refused by the auto-mode classifier or by a gate you cannot 
 
 1. Write `~/.claude/state/attention/<your session id>.denial.json` — `{"tool": "<tool>", "reason": "<the denial's own words>", "ts": <epoch>}`.
 2. `SendMessage` your manager the task, the tool and the reason.
-3. Ask for the operator only when the **manager first** rule allows it: a question goes to your nearest live manager, and a card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. `attention-ask.py post` enforces exactly that, refuses the rest, and delivers a refused question to the manager — so there is nothing extra for you to do.
+3. Post through `attention-ask.py post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>"`. The **manager first** rule: a question goes to your nearest live manager, and a card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. The gate enforces exactly that, refuses the rest, and delivers a refused question to the manager — nothing extra is needed.
 
 ⚠️ **The marker is the only durable evidence.** A classifier denial raises **no** `permission` gate and writes no `pending_permissions` entry — the attention event log has no `answer`/`decision` field at all — so without the file the manager's round reads the feed as `clear` and buckets you `progressing` while you are blocked. Measured 2026-10-21: a worker denied `gh pr merge` twice reported nothing, and its round's receipt recorded no readings at all.
 
@@ -484,7 +484,7 @@ Every rule above still applies to the fallback text.
 
 **A run does not end on a modal of reversible options.** That shape is retired — it put every cheap decision in front of the operator, which is the load the manager tier exists to carry.
 
-**Manager first.** Everything this run wants a decision on goes to your nearest live manager — one `SendMessage`, with the options and the pick you recommend. A card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**. `attention-ask.py post` enforces exactly that; a refused question is delivered to the manager for you.
+**Manager first.** Everything this run wants a decision on goes through `attention-ask.py post`, which routes it to your nearest live manager and lets it reach the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**.
 
 - **Production-touching, irreversible and criterion-rewording items never go to the manager** — separate `approve:` lines on a card this session posted itself, consent token named. A manager ask is for cheap reversible work.
 - ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.

@@ -100,8 +100,19 @@ class CarrierTest(unittest.TestCase):
         self.assertTrue(ask.record_answer(WORKER, DEDUP, "declined", "out of scope"))
         with open(self._path(ask.ANSWER_SUFFIX), encoding="utf-8") as f:
             rec = json.load(f)
-        self.assertEqual(rec["verdict"], "declined")
-        self.assertEqual(rec["reason"], "out of scope")
+        entry = rec["answers"][DEDUP]
+        self.assertEqual(entry["verdict"], "declined")
+        self.assertEqual(entry["reason"], "out of scope")
+
+    def test_record_answer_keeps_two_questions_apart(self):
+        # ⚠️ A single answer slot let one question's decline overwrite another's,
+        # so (b) never fired and a later post could mint a duplicate card.
+        ask.record_answer(WORKER, "denial:abc", "declined")
+        ask.record_answer(WORKER, "close:xyz", "answered")
+        with open(self._path(ask.ANSWER_SUFFIX), encoding="utf-8") as f:
+            rec = json.load(f)
+        self.assertEqual(rec["answers"]["denial:abc"]["verdict"], "declined")
+        self.assertEqual(rec["answers"]["close:xyz"]["verdict"], "answered")
 
     # ── the manager's verb ─────────────────────────────────────────────────
 
@@ -111,7 +122,7 @@ class CarrierTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("RECORDED: declined", out.getvalue())
         with open(self._path(ask.ANSWER_SUFFIX), encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["verdict"], "declined")
+            self.assertEqual(json.load(f)["answers"][DEDUP]["verdict"], "declined")
         with open(self._path(ask.DECLINE_SUFFIX), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["reason"], "not mine")
 
@@ -165,7 +176,7 @@ class CarrierTest(unittest.TestCase):
     def test_read_carrier_round_trips_a_written_record(self):
         ask.record_answer(WORKER, DEDUP, "answered")
         rec = ask.read_carrier(WORKER, ask.ANSWER_SUFFIX)
-        self.assertEqual(rec["verdict"], "answered")
+        self.assertEqual(rec["answers"][DEDUP]["verdict"], "answered")
 
     # ── the CLI wiring ─────────────────────────────────────────────────────
 

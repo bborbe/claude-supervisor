@@ -606,13 +606,23 @@ def record_asked(producer_id, dedup_key, manager_session_id, round_seconds):
 
 
 def record_answer(producer_id, dedup_key, verdict, reason=""):
-    """Record that a manager answered (`answered`) or refused (`declined`)."""
-    return _write_carrier(producer_id, ANSWER_SUFFIX, {
-        "dedup_key": dedup_key,
+    """Record that a manager answered (`answered`) or refused (`declined`).
+
+    ⚠️ Keyed by `dedup_key`, exactly as `record_asked` is. A single slot per
+    worker let two in-flight questions overwrite each other's answer, so one
+    question lost its decline (condition (b) never fired) and a later post
+    could mint a duplicate operator card.
+    """
+    record = read_carrier(producer_id, ANSWER_SUFFIX) or {}
+    answers = record.get("answers")
+    if not isinstance(answers, dict):
+        answers = {}
+    answers[dedup_key] = {
         "verdict": verdict,
         "reason": reason,
         "answered_at": time.time(),
-    })
+    }
+    return _write_carrier(producer_id, ANSWER_SUFFIX, {"answers": answers})
 
 
 def cmd_decline(args, out=sys.stdout):
@@ -947,8 +957,11 @@ def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_onl
     asked = read_carrier(producer_id, ASKED_SUFFIX) or {}
     questions = asked.get("questions") if isinstance(asked.get("questions"), dict) else {}
     entry = questions.get(dedup_key) if isinstance(questions.get(dedup_key), dict) else None
-    answer = read_carrier(producer_id, ANSWER_SUFFIX)
-    answer_matches = isinstance(answer, dict) and answer.get("dedup_key") == dedup_key
+    answer_record = read_carrier(producer_id, ANSWER_SUFFIX) or {}
+    answers = (answer_record.get("answers")
+               if isinstance(answer_record.get("answers"), dict) else {})
+    answer = answers.get(dedup_key) if isinstance(answers.get(dedup_key), dict) else None
+    answer_matches = answer is not None
     round_seconds = (entry.get("round_seconds") if entry else None) \
         or DEFAULT_ROUND_SECONDS
     accept, reason = manager_first_verdict(
