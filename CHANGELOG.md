@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.79.3
 
 - fix: **the flagged-rows cache carries a schema version, so the first tick after an upgrade opens nothing instead of opening held rows.** The previous fix (v0.79.1) made new cache writes lossless, but a cache written by an older binary carries no state fields (`Deferred`, `Stopped`, `Phase`, `DeadPark`, …), so the first tick after upgrading still served a zeroed row set and opened deferred/stood-down rows once. Measured 2026-11-30 16:16:05 on the v0.79.1 build: the first post-upgrade tick restored a pre-fix cache (16:11:38) and opened a stopped fixture task (`opened=10`), while every later tick skipped it. `flaggedCacheFile` gains `version` (`flaggedCacheVersion = 2`); `saveFlaggedCache` writes it and `loadFlaggedCache` refuses a file whose version does not match, so a stale-format cache costs one dead tick (the pre-cache behaviour) rather than a wrong open. Tests: `pkg/flagged_cache_test.go` (the current version is written; a pre-fix cache with no `version` key is refused; a current-version cache is accepted). Change set: `pkg/flagged_cache.go`, `pkg/flagged_cache_test.go`, `CHANGELOG.md`.
 
