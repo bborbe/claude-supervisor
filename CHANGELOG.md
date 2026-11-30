@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.390.0
 
 - feat: **the fleet drives the flagged rows a blocker gates, instead of only counting them.** `commands/steps/flagged-drive.md` (new) reads `/api/1.0/openable`, selects every row the census reports `reason: blocked`, drops blockers that a live session is already working, and posts ONE set-keyed card naming the unclaimed blockers — with the same `^ANSWERED:` guard and open-scoped dedup as the batch card. It never clears a `blocked_by`: `openBlockersOf` (`bborbe/claude-wrapper`, `pkg/flagged_rows_vaultapi.go:245`) already drops the blockers the index reports `completed`, so a row reads `blocked` only while a blocker is genuinely open, and a step that also wrote the field would be a second reader of the same predicate. Router row `16b` in `commands/fleet-drive.md`. Measured 2026-11-30 against the live census: 22 blocked rows, 22 unclaimed blockers, goal and task kinds both. Change set: commands/steps/flagged-drive.md, commands/fleet-drive.md, CHANGELOG.md.
 
