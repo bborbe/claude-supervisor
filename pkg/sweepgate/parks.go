@@ -125,14 +125,21 @@ func BlockerStatuses(ctx context.Context, vault string) (map[string]string, erro
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(vault, "25 Tasks", entry.Name()))
+		// ⚠️ Only the status is needed, and status lives in the frontmatter, so a
+		// shallow read answers this without touching the body. A full read here is
+		// a SECOND vault-wide pass over every page on every tick — the cost this
+		// function shares with ResolveTracked, and half of what a tick spends.
+		//
+		// An unreadable page yields "" rather than no entry; ApplyBlockedUpstream
+		// treats a missing, unreadable and status-less blocker identically (all
+		// unmet), so the two are the same answer.
+		task, ok, err := ReadTaskShallow(ctx, filepath.Join(vault, "25 Tasks", entry.Name()))
 		if err != nil {
 			continue
 		}
-		fm, ok := SplitFrontmatter(string(raw))
 		status := ""
 		if ok {
-			status = FMScalar(fm, "status")
+			status = task.Status
 		}
 		out[strings.TrimSuffix(entry.Name(), ".md")] = status
 	}
