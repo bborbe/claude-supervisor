@@ -621,29 +621,6 @@ func (s *RosterToolServer) vaultFor(
 	return findVault(ctx, vaults, target.Vault)
 }
 
-// recordQuestionAnswerer writes the answer marker a child's hook reads to
-// attribute the close to this manager.
-//
-// Only a question park needs it: a permission park's card close already records
-// the answer, and a marker there would stamp the same answer twice. Best-effort
-// by design — the answer has already landed, and a state-write failure must not
-// turn it into an error the manager reads as a denied permission.
-func (s *RosterToolServer) recordQuestionAnswerer(
-	ctx context.Context,
-	producerID string,
-	answererSession string,
-	kind AnswerKind,
-) {
-	if kind != AnswerKindQuestion {
-		return
-	}
-	if err := WriteAnswerMarker(
-		ctx, producerID, answererSession, AnswererKindManager, s.currentDateTime().Now(),
-	); err != nil {
-		log.Printf("WARNING: answer marker for %q failed: %v", producerID, err)
-	}
-}
-
 // answerPermission settles a parked permission request.
 func (s *RosterToolServer) answerPermission(
 	ctx context.Context,
@@ -690,9 +667,9 @@ func (s *RosterToolServer) answerPermission(
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "read agent %s", body.AgentID)
 	}
-	kind := AnswerKindPermission
-	if session.Question != nil && session.Question.Kind != "" {
-		kind = session.Question.Kind
+	kind := answerKindFor(session.Question)
+	if refusal := questionSelectionRefusal(kind, body.Behavior, body.Answers); refusal != "" {
+		return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
 	}
 	// The tier gate sits on the ANSWER, before Supervisor.Answer settles the park.
 	// closeSettledCard is downstream of the answer, so gating the card close alone
