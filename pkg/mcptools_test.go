@@ -38,6 +38,9 @@ type toolSupervisor struct {
 	question *Question
 	// answerCalls counts Answer calls, so a spec can prove a refusal preceded it.
 	answerCalls int
+	// answered records each Answer, so a spec can assert what the caller carried
+	// through — the selection a question park needs, not just the behavior.
+	answered []Answer
 }
 
 func (s *toolSupervisor) Spawn(_ context.Context, options SpawnOptions) (*Session, error) {
@@ -56,9 +59,10 @@ func (s *toolSupervisor) Get(context.Context, string) (*Session, error) {
 	return &Session{ID: "s1", State: s.state, PendingTurns: s.pendingTurns, Question: s.question}, nil
 }
 
-func (s *toolSupervisor) Answer(context.Context, string, string, Answer) error {
+func (s *toolSupervisor) Answer(_ context.Context, _ string, _ string, answer Answer) error {
 	s.mutex.Lock()
 	s.answerCalls++
+	s.answered = append(s.answered, answer)
 	s.mutex.Unlock()
 	return nil
 }

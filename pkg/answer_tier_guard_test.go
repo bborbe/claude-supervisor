@@ -156,6 +156,44 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
 		})
 
+		// The selection the manager chose must reach the parked child. Without it the
+		// child-side verdict carries `answers: null`, the child's schema rejects it,
+		// and the worker stays parked while this call reports success.
+		ginkgo.It("carries the manager's selection into the answered question park", func() {
+			supervisor.question = &Question{
+				RequestID: "r1",
+				Kind:      AnswerKindQuestion,
+				ToolName:  "AskUserQuestion",
+			}
+			// The marker write must not reach the real attention state dir.
+			ginkgo.GinkgoT().Setenv(AnswerMarkerDirEnv, ginkgo.GinkgoT().TempDir())
+
+			_, err := server.answerPermission(ctx,
+				json.RawMessage(
+					`{"agent_id":"a1","request_id":"r1","behavior":"allow","answers":{"Pick one":"alpha"}}`,
+				),
+				"mgr-1")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Answers).
+				To(gomega.Equal(map[string]string{"Pick one": "alpha"}))
+		})
+
+		// A question allow with no selection would re-create the defect one step
+		// later, so it is refused before the park is settled.
+		ginkgo.It("refuses a question allow that names no selection", func() {
+			supervisor.question = &Question{
+				RequestID: "r1",
+				Kind:      AnswerKindQuestion,
+				ToolName:  "AskUserQuestion",
+			}
+			_, err := server.answerPermission(ctx,
+				json.RawMessage(`{"agent_id":"a1","request_id":"r1","behavior":"allow"}`), "mgr-1")
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("answers"))
+			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+		})
+
 		// The bypass the reviewer named: an agent_id whose Question is manager-tier
 		// paired with an operator-tier park's request_id must refuse, or the classified
 		// park is not the answered one.
