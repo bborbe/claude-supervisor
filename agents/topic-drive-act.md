@@ -69,6 +69,18 @@ tier down. The sweep is the product; everything else is delegated.
    goal whose keeper is `goal` is **not driven here**; a goal whose keeper is `fleet` or whose
    read is `cannot-tell` is reported, not driven. For a goal whose keeper is `topic` — this
    tier — run the goal round's legs:
+
+   ⚠️ **The sweep loop is bounded by a wall clock, checked BEFORE every dispatch.** Read
+   the act leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, before each goal's
+   sweep dispatch, run `scripts/topic-sweep-budget.py --started-at "<that stamp>"
+   --swept <n> --total <m> --remaining "<goal>"` and act on its leading token:
+   `CONTINUE` (exit 0) dispatches the next sweep; `TERMINAL:` (exit 3) **stops
+   dispatching** — report every goal it names as `Not swept (budget)` and carry
+   them to the next round, never silently; `REFUSED` (exit 2) means the read failed, so
+   there is no bound — say so and take neither branch. **One clock for the whole loop,
+   never one per goal.** The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
+   `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
+   rationale.
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
      and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
@@ -149,6 +161,12 @@ Kept by goal manager
 Waiting
   <goal> — new work waits for a goal manager; no worker was opened
   none
+Not swept (budget)
+  <goal> — budget exhausted at <n>/<m>; carried to the next round
+  none
+Sweep
+  <goal> — <n>/<m> swept — <the topic-sweep-budget verdict line, verbatim>
+  none
 Escalated
   <goal> — <why>
   none
@@ -169,6 +187,7 @@ Unverified
   manager was started.
 - No worker was reaped, nudged, messaged or resumed by THIS agent — that is goal-drive.md's act.
 - No worker was opened for a goal whose manager is gone; new work is reported `WAITING`.
+- Every goal left past the wall-clock bound is reported `Not swept (budget)`, never dropped.
 - Every unverified row is reported as unverified, never as dead.
 - Nothing was spawned or resumed by this agent.
 </success_criteria>
