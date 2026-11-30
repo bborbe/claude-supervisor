@@ -43,18 +43,13 @@ const (
 // restarts a headless session, which is the capability the old refusal stood in
 // for.
 const (
-	RestartRefusalUnknownSessionID  = "unknown-session-id"
-	RestartRefusalAmbiguousPID      = "ambiguous-pid"
-	RestartRefusalBusyTarget        = "busy-target"
-	RestartRefusalHeldSession       = "held-session"
-	RestartRefusalRoleUndetermined  = "role-undetermined"
-	RestartRefusalStaleLoadPath     = "stale-load-path"
-	RestartRefusalTaskTerminal      = "task-terminal"
-	RestartRefusalNoTaskAnchor      = "no-task-anchor"
-	RestartRefusalTaskHandedOff     = "task-handed-off"
-	RestartRefusalResumeNotStarted  = "resume-not-started"
-	RestartRefusalKillNotConfirmed  = "kill-not-confirmed"
-	RestartRefusalModeNotResolvable = "mode-not-resolvable"
+	RestartRefusalUnknownSessionID = "unknown-session-id"
+	RestartRefusalAmbiguousPID     = "ambiguous-pid"
+	RestartRefusalBusyTarget       = "busy-target"
+	RestartRefusalHeldSession      = "held-session"
+	RestartRefusalRoleUndetermined = "role-undetermined"
+	RestartRefusalStaleLoadPath    = "stale-load-path"
+	RestartRefusalKillNotConfirmed = "kill-not-confirmed"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -444,7 +439,7 @@ func (s *RosterToolServer) killRestartTarget(ctx context.Context, pid int) error
 	if err := kill(pid); err != nil {
 		return errors.Wrapf(ctx, err, "kill pid %d failed", pid)
 	}
-	if waitPIDGone(ctx, pid, restartKillTimeout) {
+	if s.waitPIDGone(ctx, pid, restartKillTimeout) {
 		return nil
 	}
 	return restartRefusal(
@@ -454,13 +449,21 @@ func (s *RosterToolServer) killRestartTarget(ctx context.Context, pid int) error
 }
 
 // waitPIDGone polls until the pid is gone, or the timeout elapses.
-func waitPIDGone(ctx context.Context, pid int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
+//
+// The clock is the daemon's injected one, never time.Now: the repo's time rule
+// (and its test clock) owns every read of "now", including a poll's deadline.
+func (s *RosterToolServer) waitPIDGone(
+	ctx context.Context,
+	pid int,
+	timeout time.Duration,
+) bool {
+	now := s.currentDateTime()
+	deadline := now.Now().Time().Add(timeout)
 	for {
 		if err := syscall.Kill(pid, 0); err != nil {
 			return true
 		}
-		if time.Now().After(deadline) {
+		if now.Now().Time().After(deadline) {
 			return false
 		}
 		select {
