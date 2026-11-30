@@ -173,6 +173,75 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 	})
 })
 
+// fakeRestartSpawner records the tab request a restart made.
+type fakeRestartSpawner struct {
+	request TabSpawnRequest
+	called  bool
+}
+
+func (f *fakeRestartSpawner) Spawn(
+	_ context.Context,
+	request TabSpawnRequest,
+) (*TabSpawnResult, error) {
+	f.called = true
+	f.request = request
+	return &TabSpawnResult{SessionID: request.Resume, PaneID: "p1", TabName: "t"}, nil
+}
+
+var _ = ginkgo.Describe("restartSession resume paths", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("resumes the session headless through the supervisor", func() {
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Label: "task"},
+			}},
+			Supervisor:  supervisor,
+			KillProcess: func(int) error { return nil },
+		}
+		out, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out).To(gomega.ContainSubstring("resumed_from"))
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+		gomega.Expect(supervisor.spawned[0].Resume).To(gomega.Equal("s1"))
+	})
+
+	ginkgo.It("resumes a tab with the operator override and the resumed id", func() {
+		spawner := &fakeRestartSpawner{}
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Label: "task"},
+			}},
+			Spawner:     spawner,
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeInteractive,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(spawner.called).To(gomega.BeTrue())
+		gomega.Expect(spawner.request.Resume).To(gomega.Equal("s1"))
+		gomega.Expect(spawner.request.AllowAgentTab).To(gomega.BeTrue())
+		gomega.Expect(spawner.request.ModeSource).To(gomega.Equal(RestartModeSourceOverride))
+	})
+})
+
 var _ = ginkgo.Describe("resolveRestartMode", func() {
 	var ctx context.Context
 
