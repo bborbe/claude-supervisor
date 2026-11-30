@@ -81,6 +81,7 @@ func RosterToolNames() []ToolName {
 		ToolManagerCensus,
 		ToolManagerDrive,
 		ToolManagerPark,
+		ToolRestartSession,
 	}
 }
 
@@ -98,6 +99,7 @@ func sessionRequiredTools() map[ToolName]struct{} {
 		ToolStopAgent:              {},
 		ToolSetAgentPermissionMode: {},
 		ToolAnswerPermission:       {},
+		ToolRestartSession:         {},
 	}
 }
 
@@ -208,6 +210,17 @@ type RosterToolServer struct {
 	// a task-bearing spawn reports a failed bind and writes nothing — the correct
 	// degradation for a daemon started without a runner.
 	Runner CommandRunner
+	// Hold reports whether a session is held, so restart_session refuses a held
+	// session before it kills anything. Nil means no check, which is correct only
+	// for a daemon started without the hold store.
+	Hold KeepaliveHold
+	// KillProcess terminates a pid for restart_session. Nil uses SIGTERM, the same
+	// signal the script it replaces sent.
+	KillProcess func(pid int) error
+	// LoadPathCandidates lists the files a resumed session would load, for the
+	// restart's stale-load-path guard. Nil uses the plugin cache and the vault's
+	// launcher; a test injects a fixed list so the guard is exercisable.
+	LoadPathCandidates func(ctx context.Context, cwd string) []string
 }
 
 // currentDateTime returns the clock the pane polls run on.
@@ -391,6 +404,8 @@ func (s *RosterToolServer) invoke(
 		return s.managerDrive(ctx, args)
 	case ToolManagerPark:
 		return s.managerPark(ctx, args)
+	case ToolRestartSession:
+		return s.restartSession(ctx, args, sessionID)
 	default:
 		return "", errors.Errorf(ctx, "unknown tool %q", name)
 	}
@@ -1253,6 +1268,15 @@ type spawnAgentArgs struct {
 	// by hand — the exemption that lets one task open between the soft and hard
 	// caps. Never inferred here; absent means an ordinary spawn.
 	OperatorNamed bool `json:"operator_named"`
+	// AllowRule2Override lifts the Rule 2 headless-manager refusal for the one
+	// caller that may cross it: an explicit operator restart_session with a mode
+	// override. It is never decoded from the wire — `json:"-"` — so no MCP caller
+	// can set it by sending an argument.
+	AllowRule2Override bool `json:"-"`
+	// PreflightDone says the caller already ran headlessPreflight (a restart runs
+	// it before killing the target, so a refused resume cannot leave a dead
+	// session). startHeadless then skips the guards and the slot reservation.
+	PreflightDone bool `json:"-"`
 }
 
 // spawnAgent creates a worker on an a2a-worker-controller, in a WezTerm tab, or
@@ -1786,6 +1810,7 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, managerCensusToolDefinition())
 	definitions = append(definitions, managerDriveToolDefinition())
 	definitions = append(definitions, managerParkToolDefinition())
+	definitions = append(definitions, restartSessionToolDefinition())
 	definitions = append(definitions, modeToolDefinitions()...)
 	return append(definitions, openToolDefinitions()...)
 }

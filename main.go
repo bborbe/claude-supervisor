@@ -254,6 +254,44 @@ func registerFleetSlashCommandFlags() fleetSlashCommandFlags {
 // fleetSlashCommandConfig registers the flags at package init, before flag.Parse.
 var fleetSlashCommandConfig = registerFleetSlashCommandFlags()
 
+// restartFlags are the one-shot restart client's flags. The daemon URL is shared
+// with --reload-fleet: one daemon, one address.
+type restartFlags struct {
+	session   *string
+	mode      *string
+	prompt    *string
+	reason    *string
+	allowBusy *bool
+}
+
+func registerRestartFlags() restartFlags {
+	return restartFlags{
+		session: flag.String("restart-session", "",
+			"restart ONE session id and exit (one-shot client)"),
+		mode: flag.String("restart-mode", "",
+			"carried (default), headless or interactive — headless/interactive override Rule 2"),
+		prompt: flag.String("restart-prompt", "",
+			"the opening turn the resumed session works; required for a headless restart"),
+		reason: flag.String("restart-reason", "",
+			"why the restart was requested, recorded in the reply"),
+		allowBusy: flag.Bool("restart-allow-busy", false,
+			"lift busy-target for the one caller that resumes mid-turn by design"),
+	}
+}
+
+// restartConfig registers the flags at package init, before flag.Parse.
+var restartConfig = registerRestartFlags()
+
+// maybeRunRestartCLI runs the restart client and exits when its flag is set.
+func maybeRunRestartCLI(ctx context.Context, flags restartFlags) {
+	if *flags.session != "" {
+		os.Exit(runRestartCLI(
+			ctx, *reloadFleetConfig.daemon, *flags.session, *flags.mode,
+			*flags.prompt, *flags.reason, *flags.allowBusy, os.Stdout, os.Stderr,
+		))
+	}
+}
+
 // maybeRunFleetSlashCommandCLI runs the fleet-slash-command client and exits when
 // its flag is set. Like --reload-fleet it is a thin HTTP client: it POSTs to the
 // running daemon and exits, so it needs no supervisor and binds no listener.
@@ -976,6 +1014,9 @@ func newRosterServer(
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},
+		// The hold store restart_session refuses on. Without it the held-session
+		// refusal could never fire and a held session would be killed.
+		Hold: pkg.NewKeepaliveHold(keepaliveScript("session-holds.py")),
 	}
 }
 
@@ -1149,6 +1190,7 @@ func runOneShotMode(
 ) bool {
 	maybeRunReloadFleetCLI(ctx, reloadFleetConfig)
 	maybeRunFleetSlashCommandCLI(ctx, fleetSlashCommandConfig)
+	maybeRunRestartCLI(ctx, restartConfig)
 	if *vaultCoverageCheckFlag {
 		os.Exit(runVaultCoverageCheck(ctx, *servedVaultFamiliesFlag))
 	}
@@ -1304,6 +1346,34 @@ func fleetSlashCommandCLI(
 	return 1
 }
 
+// runRestartCLI POSTs one restart to the running daemon and prints its reply.
+func runRestartCLI(
+	ctx context.Context,
+	daemonURL, sessionID, mode, prompt, reason string,
+	allowBusy bool,
+	stdout, stderr io.Writer,
+) int {
+	body := map[string]any{"session_id": sessionID}
+	if mode != "" {
+		body["mode"] = mode
+	}
+	if prompt != "" {
+		body["prompt"] = prompt
+	}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	if allowBusy {
+		body["allow_busy_lapse"] = true
+	}
+	raw, ok := postFleetRoute(ctx, daemonURL, "/api/1.0/restart", "restart", body, stderr)
+	if !ok {
+		return 2
+	}
+	fmt.Fprintln(stdout, string(raw))
+	return 0
+}
+
 // postFleetRoute POSTs body to one fleet route on the running daemon and returns
 // the response body. Transport and status failures are written to stderr under
 // the given label and reported as ok=false, so both one-shot clients share the
@@ -1444,6 +1514,11 @@ func mountManagerDrive(
 	}
 	rosterServer.Park = parker
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
+
+	// The one-shot restart route: the same verb the restart_session MCP tool serves,
+	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
+	// a session header.
+	mux.Handle("/api/1.0/restart", handler.Restart(rosterServer))
 	// Once at start: a park the previous daemon died in the middle of left a subject
 	// deferred with its manager still open. Bounded, and it only logs; off the
 	// start path so a slow vault-cli cannot delay the listener.
