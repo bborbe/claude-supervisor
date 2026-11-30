@@ -12,6 +12,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - docs: **the gate-wake ownership chain in `commands/steps/round-tail.md` is cited to its file:line, both renderers named.** The wake line and its routing decision now point at `pkg/manager-wake-job.go`'s `keeps()` (`:1075`) and `pkg/session-goal-scope.go`'s `Foreign`/`SessionResolved`/`GoalOwner` (`:74`/`:134`/`:143`), and the two line shapes sharing `managerWakeLinePrefix` (`:67`) are distinguished: `managerGateRecordLine` (`:982`, session prefix) and `managerWakeBatchLine`/`managerWakeSegment` (`:1390`/`:1399`, item ids). Verified live 2026-11-29: manager `49b471f1` received an item-id line `attention gate: 9d934856…`, matched to an `emissions.jsonl` `recordBatch` for the same session.
 
+## v0.390.2
+- fix: **the last "goal-manager tier removed" claim is corrected.** `scripts/tests/test_session_tiers_chain_keepers.py` said the measured chain followed "the goal-manager tier was removed"; the per-goal-manager *slot* is what left the chain, and goal managers still exist and own their goals' workers (2026-11-28). Comment only; no test logic changed.
+
 ## v0.390.1
 
 - docs: **the sleeping-subject glyph and the render/ledger relationship each get one stated home.** A sleeping subject renders `⏸️ asleep-until:<instant>` in this repo's sweep-output spec and `⌛ asleep-until:<instant>` in `agents/goal-sweep-reader.md`, and the two are deliberately not unified — each renderer's legend is what its own readers scan. The second note records why a disposition name is not free text: `drive-ledger.py`'s `VERDICTS` is a closed set, a verdict absent from it makes `cmd_merge` reject the whole round's payload, and that is why `UNARMED` maps to `lapsed` rather than to a name of its own. Change set: `docs/sweep-output.md`, `CHANGELOG.md`.
