@@ -99,14 +99,12 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalHeldSession))
 	})
 
-	ginkgo.It("refuses a row with no role as role-undetermined", func() {
+	ginkgo.It("refuses a session with no ledger row as role-undetermined", func() {
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
 				{PID: 11, SessionID: "s1", Status: "idle"},
 			}},
-			Ledger: &fakeLedger{rows: []LedgerRow{
-				{SessionID: "s1", Mode: SpawnModeHeadless},
-			}},
+			Ledger: &fakeLedger{},
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
@@ -284,11 +282,9 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalNotAbsent))
 	})
 
-	ginkgo.It("refuses an absent resume whose ledger row carries no role", func() {
+	ginkgo.It("refuses an absent resume with no ledger row", func() {
 		server := &RosterToolServer{
-			Ledger: &fakeLedger{rows: []LedgerRow{
-				{SessionID: "s1", Mode: SpawnModeHeadless, Cwd: "/tmp"},
-			}},
+			Ledger:     &fakeLedger{},
 			Supervisor: &toolSupervisor{live: make(chan Event, 8)},
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
@@ -297,7 +293,7 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 			"prompt":     "continue",
 		}), "caller")
 		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalRoleUndetermined))
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalUnknownSessionID))
 	})
 
 	ginkgo.It("resumes an absent session from its ledger row without killing anything", func() {

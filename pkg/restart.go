@@ -186,11 +186,18 @@ func (s *RosterToolServer) planRestart(
 		return restartPlan{}, err
 	}
 	role, label, cwd := restartRowFields(entry, row)
-	if role == "" {
+	if row == nil {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalRoleUndetermined, sessionID,
-			"no role signal could be read from the spawn ledger; fail closed rather than guess worker or manager",
+			"no spawn-ledger row could be read, so the session's role is unknown; fail closed "+
+				"rather than guess worker or manager",
 		)
+	}
+	// ⚠️ An EMPTY role is the spawn default — an ordinary worker — so it defaults to
+	// agent. Only the ledger's own record is consulted; a caller-named role would let
+	// an agent mint a manager, which is the defect the absent path already refuses.
+	if role == "" {
+		role = RoleAgent
 	}
 	mode, modeSource, err := resolveRestartMode(ctx, body.Mode, restartRowMode(row), role)
 	if err != nil {
@@ -285,12 +292,9 @@ func (s *RosterToolServer) planAbsentRestart(
 	// The role is the LEDGER's, never the caller's: a caller-named role would let an
 	// agent session mint a manager by asking for one.
 	role := strings.TrimSpace(row.Role)
+	// An empty role is the spawn default — an ordinary worker, never a caller's word.
 	if role == "" {
-		return restartPlan{}, restartRefusal(
-			ctx, RestartRefusalRoleUndetermined, sessionID,
-			"absent resume: the ledger row carries no role, so the resume's mode cannot be "+
-				"decided from the session's own record",
-		)
+		role = RoleAgent
 	}
 	cwd := strings.TrimSpace(row.Cwd)
 	if cwd == "" {
