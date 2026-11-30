@@ -451,6 +451,9 @@ func restartLoadPathCandidates(
 	s *RosterToolServer,
 	cwd string,
 ) []string {
+	if s.LoadPathCandidates != nil {
+		return s.LoadPathCandidates(ctx, cwd)
+	}
 	candidates := make([]string, 0, 2)
 	if newest := restartPluginCacheCandidate(); newest != "" {
 		candidates = append(candidates, newest)

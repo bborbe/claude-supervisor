@@ -7,7 +7,10 @@ package pkg
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
@@ -127,6 +130,31 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		}), "caller")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("requires `prompt`"))
+	})
+
+	ginkgo.It("refuses a restart that would load nothing newer than the session", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		old := filepath.Join(dir, "old")
+		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
+					SpawnedAt: "2026-01-01T00:00:00Z"},
+			}},
+			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
+			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
+			KillProcess:        func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalStaleLoadPath))
 	})
 
 	ginkgo.It("refuses a mode override from an agent caller", func() {

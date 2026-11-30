@@ -217,6 +217,10 @@ type RosterToolServer struct {
 	// KillProcess terminates a pid for restart_session. Nil uses SIGTERM, the same
 	// signal the script it replaces sent.
 	KillProcess func(pid int) error
+	// LoadPathCandidates lists the files a resumed session would load, for the
+	// restart's stale-load-path guard. Nil uses the plugin cache and the vault's
+	// launcher; a test injects a fixed list so the guard is exercisable.
+	LoadPathCandidates func(ctx context.Context, cwd string) []string
 }
 
 // currentDateTime returns the clock the pane polls run on.
