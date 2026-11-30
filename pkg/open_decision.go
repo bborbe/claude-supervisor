@@ -61,6 +61,7 @@ const (
 	OpenReasonSpawnRefused        = "spawn-refused"
 	OpenReasonVaultMismatch       = "vault-mismatch"
 	OpenReasonNoCallerSession     = "no-caller-session"
+	OpenReasonParked              = "parked"
 )
 
 // OpenWindowKeyHold is the role-map key no open may ever land in.
@@ -92,6 +93,7 @@ var openRemedies = map[string]string{
 	OpenReasonSpawnRefused:        "read the message, clear what refused (a slot, the launcher or the task state), then re-run",
 	OpenReasonVaultMismatch:       "open the row through a daemon serving its own vault family, then re-run",
 	OpenReasonNoCallerSession:     "pass this session's id in the X-Claude-Code-Session-Id header, then re-run",
+	OpenReasonParked:              "wait for the park to clear, or re-run with force: true to open it anyway",
 }
 
 // openFlagTruthy is the supervisor's strict YAML-boolean predicate, mirrored
@@ -116,6 +118,9 @@ type OpenRow struct {
 	Vault     string `json:"vault"`
 	Name      string `json:"name"`
 	FirstStep string `json:"first_step"`
+	// Force opens a parked row anyway. It is per-row and explicit: a caller must
+	// ask for it by name, and the open records the override.
+	Force bool `json:"force,omitempty"`
 }
 
 // OpenVerdict is the one answer an open returns per row.
@@ -185,6 +190,10 @@ type OpenRowFacts struct {
 	// none. It is consulted only for a human or manager row that matched a live
 	// entry; nil means no pane is known for any pid.
 	PaneFor func(pid int) string
+	// Park is the subject's park state; ParkErr is set when it could not be
+	// read (the guard fails closed).
+	Park    OpenPark
+	ParkErr error
 }
 
 // OpenDecision is DecideOpen's answer: the verdict so far plus what the
@@ -201,6 +210,9 @@ type OpenDecision struct {
 	// `vault-cli task set`; empty means no write.
 	WriteRole string
 	WriteMode string
+	// ParkOverride is the park a `force` open overrode; nil otherwise. The
+	// executor records it in the verdict message and one log line.
+	ParkOverride *OpenPark
 }
 
 // OpenWindow is the WezTerm window a tab row resolved to.
@@ -243,6 +255,9 @@ func DecideOpen(facts OpenRowFacts) OpenDecision {
 	if !decideOpenPage(&decision, facts) {
 		return decision
 	}
+	if !decideOpenPark(&decision, facts) {
+		return decision
+	}
 	if !decideOpenRole(&decision, facts) {
 		return decision
 	}
@@ -279,6 +294,32 @@ func decideOpenPage(decision *OpenDecision, facts OpenRowFacts) bool {
 			fmt.Sprintf("read %s page %q failed: %v", kind, verdict.Name, facts.Page.ReadErr))
 	}
 	return true
+}
+
+// decideOpenPark refuses a parked subject before any role, mode or branch
+// decision — so no spawn or resume can happen behind a park.
+//
+// A subject carrying a `.stopped` stand-down, an unexpired `.sleeping`, or a
+// future `defer_date` is parked. `force: true` on the row overrides it and
+// records the override; that is the one way past a park, and it is per-row and
+// explicit. An unreadable marker refuses too: the guard fails closed.
+func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
+	if facts.ParkErr != nil {
+		return refuseOpen(decision, OpenReasonParked,
+			fmt.Sprintf("read park state for %q failed: %v", facts.Row.Name, facts.ParkErr))
+	}
+	park := facts.Park
+	if park.Kind == "" {
+		return true
+	}
+	if facts.Row.Force {
+		decision.ParkOverride = &park
+		return true
+	}
+	return refuseOpen(decision, OpenReasonParked, fmt.Sprintf(
+		"%q is parked: %s %s — open it with force: true to override",
+		facts.Row.Name, park.Marker, park.Instant,
+	))
 }
 
 // decideOpenRole implements § Decision order item 2.

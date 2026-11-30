@@ -51,6 +51,11 @@ func openToolDefinitions() []any {
 							"vault":      stringProp("a configured vault name"),
 							"name":       stringProp("the page title"),
 							"first_step": stringProp("optional text typed before the work command"),
+							"force": boolProp(
+								"open the row even though its subject is parked " +
+									"(a `.stopped` or unexpired `.sleeping` marker, or a future " +
+									"`defer_date`); the override is recorded in the verdict and the log",
+							),
 						},
 						"required": []string{"kind", "vault", "name"},
 					},
