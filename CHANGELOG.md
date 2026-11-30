@@ -8,6 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+- fix: **the last "goal-manager tier removed" claim is corrected.** `scripts/tests/test_session_tiers_chain_keepers.py` said the measured chain followed "the goal-manager tier was removed"; the per-goal-manager *slot* is what left the chain, and goal managers still exist and own their goals' workers (2026-11-28). Comment only; no test logic changed.
+
 ## v0.390.1
 
 - docs: **the sleeping-subject glyph and the render/ledger relationship each get one stated home.** A sleeping subject renders `⏸️ asleep-until:<instant>` in this repo's sweep-output spec and `⌛ asleep-until:<instant>` in `agents/goal-sweep-reader.md`, and the two are deliberately not unified — each renderer's legend is what its own readers scan. The second note records why a disposition name is not free text: `drive-ledger.py`'s `VERDICTS` is a closed set, a verdict absent from it makes `cmd_merge` reject the whole round's payload, and that is why `UNARMED` maps to `lapsed` rather than to a name of its own. Change set: `docs/sweep-output.md`, `CHANGELOG.md`.
