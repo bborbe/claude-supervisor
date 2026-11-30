@@ -39,8 +39,16 @@ var (
 	// prodDeployApproveRun is the sanctioned hand-over. Its --cmd payload
 	// necessarily contains the deploy text, so scanning it here would refuse the
 	// very hand-over the refusal message prescribes.
+	//
+	// TWO spellings, because the two gates disagree on the helper's name and each
+	// must accept the other's. `deny-prod-deploy.sh` exempts
+	// `attention-controller-approve-run` (the installed Go binary); this binary
+	// used to exempt only `approve-run.py`. Each denied the other's sanctioned
+	// wrapper, so no approval card could be posted by either path and every
+	// agent-run prod deploy was unreachable (measured 2026-11-30).
 	prodDeployApproveRun = regexp.MustCompile(
-		`(^|[[:space:];&|(])(python3[[:space:]]+)?[^[:space:];&|]*approve-run\.py([[:space:]]|$)`,
+		`(^|[[:space:];&|(])(python3[[:space:]]+)?[^[:space:];&|]*` +
+			`(approve-run\.py|attention-controller-approve-run)([[:space:]]|$)`,
 	)
 	// prodDeployProseSingle and prodDeployProseDouble blank the value of the
 	// free-text arguments, so a commit message that MENTIONS a prod deploy is not

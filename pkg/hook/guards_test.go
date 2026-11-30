@@ -326,6 +326,15 @@ var _ = Describe("ProdDeployGuard", func() {
 		Expect(guard.Evaluate(bashInput(command)).Deny).To(BeFalse())
 	})
 
+	It("lets an attention-controller-approve-run hand-over through", func() {
+		command := "~/.local/bin/attention-controller-approve-run --cmd 'BRANCH=prod make apply' --cwd /tmp"
+		Expect(guard.Evaluate(bashInput(command)).Deny).To(BeFalse())
+	})
+
+	It("still denies a bare prod deploy that names neither helper", func() {
+		Expect(guard.Evaluate(bashInput("BRANCH=prod make apply")).Deny).To(BeTrue())
+	})
+
 	It("does not read a commit message that mentions a prod deploy as one", func() {
 		command := `git commit -m "BRANCH=prod make apply is now gated"`
 		Expect(guard.Evaluate(bashInput(command)).Deny).To(BeFalse())
