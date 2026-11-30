@@ -23,8 +23,9 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
    Record `<topic> → LIVE | ABSENT | UNKNOWN` — the reader's Manager cell and classification
    both consume it. ⚠️ **`UNKNOWN` is not `ABSENT`** — an unreadable source cannot prove a
-   session dead, so it stays `UNKNOWN` and the row renders `UNVERIFIED`. (A goal page that
-   still carries a `claude_session_id` carries a retired record; ignore it.)
+   session dead, so it stays `UNKNOWN` and the row renders `UNVERIFIED`. (A goal page's
+   `claude_session_id` is its own manager's anchor, not this slot's — the takeover gate
+   resolves it per goal.)
 
 2. **Take the cadence verdicts the same way, and before the dispatch for the same reason.**
 

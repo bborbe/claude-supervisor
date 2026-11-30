@@ -8,6 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+- fix: **the topic sweep's residual "no per-goal manager" claims are corrected.** `agents/topic-sweep-reader.md` still said "There is no per-goal manager", "N = 3 was the goal-manager slot cap and retired with the tier" and "(there is no per-goal manager)", and `commands/steps/topic-sweep.md` called a goal page's `claude_session_id` a "retired record". Goal managers exist and are an ownership source (2026-11-28); a goal page's `claude_session_id` is its own manager's anchor (`scripts/owner.py`), resolved per goal by `takeover-leg.py`, so all four lines were false. The count step now says the topic tier has no per-goal slot and the old N = 3 slot cap is retired, and the manager cell names the topic tier's manager only.
+
 ## v0.388.0
 - feat: a `Stop` hook now drains a manager wake the attention controller queued while the session's composer was busy (`scripts/pending-wake-drain.py`). The controller persists the deferral and deletes it in the same transaction that returns it, so the hook delivers exactly once; `stop_hook_active` is the loop guard, and every failure path is fail-open so a down controller never costs a session its turn. It must be a `Stop` hook rather than `UserPromptSubmit`: `Stop` fires the instant the turn ends, before any operator input, whereas a prompt-submit drain would be too late whenever the operator's own message starts the next turn. No manager check is needed — the record is keyed by session id, so a session with no queued wake costs one empty POST.
 

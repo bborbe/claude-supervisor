@@ -104,16 +104,18 @@ file reaches you, it is a caller bug — say so and render no row for it.
    - **`UNVERIFIED`** — the liveness or cadence verdict was missing or `UNKNOWN`. ⚠️ **Never
      resolve an undecidable probe either way.**
 
-4. **Count the goals.** There is no per-goal manager and no N cap: the topic manager drives
-   every goal it declares, so print `<n> goals` and, once, whether the manager is live.
-   ⚠️ **N = 3 was the goal-manager slot cap and retired with the tier** — do not print it.
+4. **Count the goals.** The topic tier has no per-goal slot and no N cap: the topic manager
+   drives every goal it declares, so print `<n> goals` and, once, whether the topic manager is
+   live. A goal's own manager is resolved per goal by `takeover-leg.py` at the act leg.
+   ⚠️ **The old N = 3 per-goal slot cap is retired** — do not print it.
 
 5. **Render the table** with `python3 .../scripts/box-table.py`, whose stdin contract is
    `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md` — **that file is the single source for the
    frame, columns, widths and icons.** Never hand-draw the box.
 
-   **Manager cell** — the **topic manager**, the same on every row (there is no per-goal
-   manager). The delimiter is the liveness verdict: `[<sid8>]` live, `(<sid8>)` not live, `—`
+   **Manager cell** — the **topic manager**, the same on every row (this slot carries the topic
+   tier's manager only; a goal's own manager is resolved per goal by `takeover-leg.py`). The
+   delimiter is the liveness verdict: `[<sid8>]` live, `(<sid8>)` not live, `—`
    no id recorded, `UNVERIFIED` when the probe could not decide. The word after it is the
    topic's cadence (`OK` / `WORKING` / `LAPSED` / `IDLE` / `STALE` / `STOPPED` / `SLEEPING` /
    `INVALID`). `WORKING` is a live manager mid-turn with no round inside the limit, never
