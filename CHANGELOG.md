@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`/supervisor:stop <goal>` now stamps `stopped: true` + `stop_date` on the goal page, so a deliberately stood-down goal manager is no longer resumed by the wrapper's flagged tick.** A goal stand-down wrote only `goal--<base>.stopped` into the liveness state dir, and the flagged tick populates `Stopped`/`StopDate` only for `kind == "task"` — its `reasonStopped` branch (`flagged_tick.go:1826`) was starved of input for goals, so an ABSENT stopped goal was resumed. New `scripts/goal-standdown.py` (mirrors `task-standdown.py`) resolves the goal by name and writes the pair through `vault-cli goal set`; `commands/stop.md` calls it for the `goal` branch in both the by-name form and the bare manager limb. Tests: `scripts/tests/test_goal_standdown.py`. Change set: `scripts/goal-standdown.py` (new), `scripts/tests/test_goal_standdown.py` (new), `commands/stop.md`, `CHANGELOG.md`.
+
 ## v0.385.1
 
 - fix: **a terminal delivery report written BEFORE the answer is ignored, so the settle arm's pre-answer `held` is no longer reported as the answer's outcome.** `attention-answer.py`'s `wait_for_delivery` now takes the answer's `answered_at` and skips a `delivered`/`failed`/`held` report whose `attempted_at` predates it; only a report at or after the answer decides, and a window of only pre-answer reports is `UNCONFIRMED`, never a false `NOT_DELIVERED`. Measured 2026-11-29: a manager-tier gate's settle arm wrote `held` by `tier-manager` while the gate was open, the manager answered at 01:12:52, and the carrier delivered at 01:12:54 — the arm read the pre-answer `held` and exited 3 (`NOT_DELIVERED: held by tier-manager`) two seconds before delivery. Tests: a pre-answer `held` then `delivered` is answered; only a pre-answer `held` is `UNCONFIRMED`; a post-answer `held` still reports.
