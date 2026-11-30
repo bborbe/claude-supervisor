@@ -565,6 +565,74 @@ def manager_guard():
         return None
 
 
+WIDE_REACH_GUARD = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "task-decision-resolver.py")
+
+
+def wide_reach_guard():
+    """The task-decision resolver, or None when it cannot load.
+
+    Loaded the same way `manager_guard` loads its module — never mirrored. A
+    load failure is NOT a silent allow: `wide_reach_refusal` refuses on it.
+    """
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "task_decision_resolver", WIDE_REACH_GUARD)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod if hasattr(mod, "resolve_for_session") else None
+    except Exception as err:
+        _warn(f"task-decision resolver unavailable ({err})")
+        return None
+
+
+def wide_reach_refusal(options, producer_id):
+    """Refuse a deciding card when the asking task waits on a wide-reach decision.
+
+    The resolver returns four verdicts and this function maps them:
+
+      * `pending`     -> refuse: the card asks for a wide-reach decision
+      * `scan-failed` -> refuse: the lookup failed, so we do not know
+      * `no-task`     -> allow: the scan ran and this producer has no task
+      * `none` / `accepted` -> allow
+
+    The split matters. Refusing `no-task` blocks every script- and cron-posted
+    card fleet-wide (measured: 16 test failures); allowing `scan-failed` is the
+    fail-open hole the whole change exists to close. A resolver that cannot
+    load is treated as `scan-failed` for the same reason.
+    """
+    # A card with no options asks nothing — it is the announcement route the
+    # refusal message below tells the operator to post. Refusing it too would
+    # leave no legal way to announce a pending decision, so this precedes every
+    # failure path including an unavailable resolver.
+    if not options:
+        return None
+    guard = wide_reach_guard()
+    if guard is None:
+        return ("the wide-reach decision resolver is unavailable, so this card "
+                "cannot be checked. Re-run with --force if the card is deliberate.")
+    try:
+        result = guard.resolve_for_session(producer_id)
+    except Exception as err:
+        _warn(f"wide-reach resolve failed ({err}) — refusing the card")
+        return (f"the wide-reach decision check failed ({err}), so this card "
+                "cannot be verified. Re-run with --force if the card is deliberate.")
+    status = result.get("status")
+    if status in ("no-task", "none", "accepted"):
+        return None
+    if status == "pending":
+        return (f"this card asks for a decision, and the asking task has a "
+                f"wide-reach decision pending ({result.get('record')}). A "
+                "one-way door with wide reach gets a written decision record and "
+                "an interactive talk-through, never a board card — see "
+                "`One-Way and Two-Way Door Decisions` § Where the decision is "
+                "made. Post the wait-only announcement instead, or re-run with "
+                "--force if the card is deliberate.")
+    return (f"the wide-reach decision check could not run ({result.get('reason')}), "
+            "so this card cannot be verified against the rule. Re-run with "
+            "--force if the card is deliberate.")
+
+
 _SESSION_ROLE = None
 
 
@@ -1255,6 +1323,14 @@ def cmd_post(args, out=sys.stdout):
     refusal = pane_ask_refusal(args.payload, getattr(args, "context", None))
     if refusal:
         print(f"REFUSED: {refusal}", file=out)
+        return 2
+    # The wide-reach rule: a one-way door with wide reach gets a written decision
+    # record and an interactive talk-through, never a board card — the card only
+    # announces the decision. Refused by default; `--force` keeps a deliberate
+    # card postable.
+    wide_reach = wide_reach_refusal(options, producer[0])
+    if wide_reach and not getattr(args, "force", False):
+        print(f"REFUSED: {wide_reach}", file=out)
         return 2
     return _post_and_report(args, *producer, args.payload, options, out,
                             mechanism=mechanism)

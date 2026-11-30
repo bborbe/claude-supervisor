@@ -21,7 +21,7 @@ When: the sweep's JSON parsed
 **The tier decides what the run may do:**
 
 - `worker` → closable once its task is terminal; drivable via its owning manager.
-- manager tiers → may be nudged, **never closed**; a manager's own loop is a fleet finding.
+- manager tiers → may be nudged; **closed only by Step 4m**; a manager's loop is a finding.
 - `unmanaged` → never closed (no task proves it finished); report only.
 - `fleet-pusher` → never closed, never nudged, never woken. It is the session that runs this
   command, or a sibling of it, and it is idle between its own rounds by design.

@@ -76,6 +76,11 @@ no scope, prints the `SCOPE  unresolved:` line, and excludes nothing — its beh
 what shipped before this module existed. Widening it to topics is a separate question (a
 topic's scope is its member goals, not a `# Tasks` list) and is deliberately not guessed here.
 
+⚠️ **That limitation is about a topic manager's OWN scope, not about a task's keeper.** A
+topic page is not walked for `--self`, but `Scope.keeper_of` still resolves a goal-less task's
+topic (`owner.declaring_topic`) before the fleet — so a task listed in a topic's `## Goals`
+routes to that topic's manager. The two are separate questions, and only the first is open.
+
 ## Cost, measured
 
 One `load()` walks every configured vault's task and goal folders — **35 159 task pages and
@@ -369,6 +374,19 @@ class Scope:
     #: `{(task root, goals): (expires, (tier, Ownership|None))}` — one keeper answer per
     #: declared goal list, believed for `KEEPER_TTL_SECONDS` and never for the whole arm.
     keepers: dict = field(default_factory=dict)
+    #: The ASKING session's ownership verdict (`owner.of_session`), or `None` when no verdict
+    #: was resolved (a `--no-scope` run, a `--pane` diagnostic, or a caller that supplied none).
+    #:
+    #: ⚠️ **This is a second reading of the same resolver, not a second definition.** It exists
+    #: because `resolved` cannot answer "am I stood down": an unresolved scope is also what a
+    #: worker and a bare session get, and those must keep answering their gates. The gate filter
+    #: reads this to stop a stood-down manager's watcher emitting its own workers' gates — the
+    #: spend the ownership scope exists to remove.
+    self_ownership: object = None
+    #: `{session_id: (expires, stood_down_bool)}` — one peer-ownership answer per session,
+    #: believed for the filter's own bound. Kept here (not module-global) so it lives and dies
+    #: with the arm, and so a test's stub scope never shares a cache with another test's.
+    peer_owners: dict = field(default_factory=dict)
 
     @property
     def resolved(self):
@@ -418,13 +436,34 @@ class Scope:
         folders = self.goal_folders.get(root) or []
         return folders[0] if len(folders) == 1 else ""
 
-    def keeper_of(self, session_id, now=None):
-        """`(tier, Ownership|None)` for the row's goals — the nearest live manager, or `(None, None)`.
+    def _task_topics(self, root, entry):
+        """The topic whose `## Goals` lists this TASK — the nearest-ancestor rung.
 
-        `(None, None)` is "this row cannot be attributed to a goal" (no page, two pages, a
-        page declaring none) and the caller keeps its fleet route. Otherwise the answer is
-        `owner.keeper_detail()`'s own: the tier that keeps the row and the rung that decided
-        it — a `cannot-tell` rung included, which the caller must not read as a keeper.
+        `docs/session-tiers.md` puts a task's own topic between its goal rungs and the fleet,
+        and `fleet-board.py` folds the same edge into `task_topics` from a topic page's
+        `## Goals` (`- [[Title]]`, first link only). ⚠️ **The predicate is
+        `owner.declaring_topic`, not a second reader** — one home for "which topic declares
+        this title", so the gate route and the board cannot disagree.
+
+        ⚠️ **An unreadable topics folder answers no topic**, never `not-owner`: an empty list
+        skips this rung and leaves the row on the fleet route, which KEEPS the gate (the
+        fail-open direction). Handing the row elsewhere on a failed read is how a second
+        writer lands.
+        """
+        try:
+            topic = _owner().declaring_topic(root, entry.title)
+        except _owner().Unreadable:
+            return []
+        return [topic] if topic else []
+
+    def keeper_of(self, session_id, now=None):
+        """`(tier, Ownership|None)` for the row — the nearest live manager, or `(None, None)`.
+
+        `(None, None)` is "this row cannot be attributed to a manager" (no page, two pages, a
+        page naming neither a goal nor a topic) and the caller keeps its fleet route.
+        Otherwise the answer is `owner.keeper_detail()`'s own: the tier that keeps the row
+        and the rung that decided it — a `cannot-tell` rung included, which the caller must
+        not read as a keeper.
 
         ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
         `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
@@ -433,33 +472,60 @@ class Scope:
         would route that row to the fleet here while the keep-alive defers it to the goal
         manager — two answers to one question.
 
-        ⚠️ **One answer per goal list per `KEEPER_TTL_SECONDS`, never per arm.** The resolver
-        costs two probes per rung and the filter asks on every row of every poll, so the
-        answer is cached — but a `Scope` lives for a whole arm, and an answer pinned that long
-        fails in the dangerous direction: a goal manager that dies mid-arm stays the cached
-        keeper, every tier above keeps dropping its workers' gates to it, and its own watcher
-        died with it, so the gates wake nobody until the re-arm. That is the opposite of the
+        ⚠️ **A goal-less task is not unattributed when a topic page lists it.** The walk is
+        goal → declaring topic → the task's own topic → fleet (`keeper_detail()`'s order), so
+        a task carrying no `goals:` is resolved against the topic whose `## Goals` lists it
+        before the fleet. Without this rung the row went to the fleet manager while the topic
+        manager that declares it sat one level up — the misroute this method's
+        `owner-unknown` note described, now closed. The topic rung is tried **only after**
+        the goal rungs fall through, so a task with a live goal manager pays no topic read.
+
+        ⚠️ **One answer per row per `KEEPER_TTL_SECONDS`, never per arm.** The resolver costs
+        two probes per rung and the filter asks on every row of every poll, so the answer is
+        cached — but a `Scope` lives for a whole arm, and an answer pinned that long fails in
+        the dangerous direction: a goal manager that dies mid-arm stays the cached keeper,
+        every tier above keeps dropping its workers' gates to it, and its own watcher died
+        with it, so the gates wake nobody until the re-arm. That is the opposite of the
         residual `load()` documents for the vault walk, which only ever KEEPS a gate. The
         bound makes the takeover reach the topic manager within a minute instead.
 
         `now` is a monotonic-clock reading, for tests.
         """
         entry = self._attributed(session_id)
-        if entry is None or not entry.goals:
+        if entry is None:
             return None, None
         now = time.monotonic() if now is None else now
-        key = (entry.root, tuple(entry.goals))
+        # A goal-less row is cached by its own title: two such rows share `(root, ())` and
+        # would otherwise receive each other's answer.
+        key = (entry.root, tuple(entry.goals), entry.title if not entry.goals else "")
         cached = self.keepers.get(key)
         if cached is not None and now < cached[0]:
             return cached[1]
         o = _owner()
         answer = (o.KEEPER_FLEET, None)
+        answered = False
         for root in self._keeper_roots(entry):
             tier, own, _ = o.keeper_detail(
                 root, goals=list(entry.goals), directory=self._goal_folder(root))
             if tier != o.KEEPER_FLEET:
-                answer = (tier, own)
+                answer, answered = (tier, own), True
                 break
+        tried_topic = False
+        if not answered:
+            for root in self._keeper_roots(entry):
+                topics = self._task_topics(root, entry)
+                if not topics:
+                    continue
+                tried_topic = True
+                tier, own, _ = o.keeper_detail(root, task_topics=topics)
+                if tier != o.KEEPER_FLEET:
+                    answer, answered = (tier, own), True
+                    break
+        if not entry.goals and not tried_topic:
+            # A page naming neither a goal nor a topic is unattributed — `(None, None)`, never
+            # a fleet answer, so the caller's own fallback (and its "asks nobody" contract) is
+            # unchanged.
+            return None, None
         self.keepers[key] = (now + KEEPER_TTL_SECONDS, answer)
         return answer
 
@@ -675,11 +741,15 @@ def load(self_id, vault_paths=None, ownership=None):
                 managers.setdefault(match.group(1), []).append(title)
 
     own_titles, self_goals, why, manager = set(), [], "", False
+    #: The asking session's ownership verdict, carried out on the Scope so a reader can tell
+    #: "stood down" from "never scoped" — `resolved` cannot (see `Scope.self_ownership`).
+    resolved_ownership = ownership
     if self_id in managers:
         stamped = sorted(set(managers[self_id]))
         # THE OWNERSHIP READ — one per `load()`, never per page, and only for the asking
         # session (a task page's stamp names a worker, which is not a manager at all).
         o = ownership if ownership is not None else _owner().of_session(self_id)
+        resolved_ownership = o
         if o.verdict == _owner().NOT_OWNER:
             why = (
                 f"session {self_id[:8]} is stamped as the manager of "
@@ -717,6 +787,7 @@ def load(self_id, vault_paths=None, ownership=None):
         sessions, goals, own_titles, self_goals, why, manager, roots=roots,
         goal_folders={root: sorted(names) for root, names in goal_folders.items()},
         goal_homes=goal_homes,
+        self_ownership=resolved_ownership,
     )
 
 

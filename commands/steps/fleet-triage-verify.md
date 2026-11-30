@@ -40,8 +40,8 @@ Stuck: <n> → <m> · Closed: <c> · Drove: <d> · Operator: <o> (uncarded <u>) 
 - **`m == 0 && u == 0 && f == 0`** → `✅ Fleet is moving.` Every session is working, closed,
   or waiting on a named producer or an open card — nothing else. Say nothing further.
   ⚠️ **This shorthand is not the whole green condition** — the verdict block further down
-  requires all five: `STUCK == 0`, `UNCARDED == 0`, `FINISHED-OPEN == 0`, `NO-LOOP == 0`, and
-  `accounted for == sessions`. The one-liner cannot carry the last two, so read the block
+  requires the whole set in § *Green requires* below. The one-liner cannot carry `NO-LOOP`,
+  the census equality or the managers lines, so read the block
   before calling the run clean: a run whose counters are all zero but which left an
   unclassified session, or a manager with a live non-terminal subject and no loop, is **not**
   `✅ Fleet is moving` — it is a hole in the sweep.
@@ -90,6 +90,8 @@ Fleet triage — <YYYY-MM-DD HH:MM>
   ────────────────────────────────────────────────────────
   sessions 28 · accounted for 28 · unclassified 0
   managers 7 · armed 5 · terminal 1 · auto-quiet 1
+  managers 7 · working 4 · wait-operator 1 · wait-external 1 · ready-close 1 · unresolved 0
+  driven 1 · parked 1 · short-wait 0 · harmed 0 · restore-failed 0
   wakes measured 18 · unmeasured 0 · stale misses 0
 
   RESULT: ✅ ALL GOOD — every session is working, closed, or waiting with a named reason.
@@ -113,9 +115,26 @@ proves it); `skip:spinner` → WORKING. ⚠️ **`skip:state-unreadable` is deli
 wait** — a subject resolved but its state could not be read, so the row stays STUCK and surfaces
 the broken read rather than being excused by it. ⚠️ Never count `unverified` as driven.
 
-**Green requires all five of:** `STUCK == 0`, `UNCARDED == 0`, `FINISHED-OPEN == 0`,
-`NO-LOOP == 0`, and `accounted for == sessions` (every live session landed in exactly one row —
-an unclassified session is a hole in the sweep, not a clean bill).
+**Green requires** — this list is the one statement of the green set; every other file refers
+here instead of repeating a count:
+
+- `STUCK == 0`, `UNCARDED == 0`, `FINISHED-OPEN == 0`, `NO-LOOP == 0`;
+- `accounted for == sessions` (every live session landed in exactly one row — an unclassified
+  session is a hole in the sweep, not a clean bill);
+- **the managers census verified** — both Step 4m reads parsed; `managers unverified` is not green;
+- `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines —
+  `harmed unverified` is not `harmed 0`.
+
+**The two census lines are Step 4m's.** The first is the wrapper's `manager_census` fold,
+`working + wait-operator + wait-external + ready-close + unresolved = managers`; the second
+annotates what the run did with it. They sit beside the `armed` line, which stays — `NO-LOOP`
+is read from that one. Each red number is a failure-list row: `UNRESOLVED — <subject>
+(<sid-prefix>): <reason>`, `HARMED — <subject> (<sid-prefix>): <what this run did>` (a manager
+WORKING before the run that this run acted on, or whose subject gained a future `defer_date`),
+`RESTORE-FAILED — <subject> (<sid-prefix>): <token> · <detail>` (a park left the subject
+deferred with its manager still open). ⚠️ **`GONE — unattributed` is printed and is not red** —
+absence alone does not say this run closed it. Every number is read from Step 4m's files
+(`commands/steps/fleet-triage-managers.md` §§ 3–4), never recalled.
 
 **`NO-LOOP` counts only § 3.6's two real cases** — a manager with a live, non-terminal subject
 carrying runnable work and no loop, and a subject whose last actionable gate wake missed (a
@@ -125,7 +144,7 @@ each subject counted once. Print `wake-misses.py`'s `measured` / `unmeasured` co
 separately on the managers line and never make the verdict red. A run that reports a finished
 goal as "manager without a loop" has replaced one wrong number with another.
 
-When any of the four zero-counters is non-zero, **or `accounted for` ≠ `sessions`**, the same
+When any member of that set fails, the same
 block prints with the failure list instead of the green line:
 
 ```

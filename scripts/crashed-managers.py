@@ -16,25 +16,31 @@ The detection already exists in two pieces and neither is rebuilt here:
   * `scripts/session-liveness.py --check <id>` answers whether the manager session still
     exists. `ABSENT` is an abandoned record; `LIVE` with a `STALE` cadence is the crash.
 
-What was missing is the card, and the *population* — because `scripts/topic-keepalive.py`
-already restarts lapsed goal managers from the topic tier, uncapped. A card for those would
-duplicate an action already being taken. Operator decision, 2026-10-29: **card only where no
-keep-alive covers the manager.**
+What was missing is the card, and the *population*. `scripts/topic-keepalive.py --branch goal`
+was the goal keep-alive, but it is retired (`docs/fleet-surface.md:1238` — "no `--goal`
+keep-alive path"), and the 2026-11-28 goal-tier revival (PR #1122) restored the goal manager as
+a real tier. A goal manager's keep-alive is its own round, the wrapper's flagged tick (a flagged
+`ABSENT` session is resumed), and — for a topicless goal — `scripts/topicless-goal-keepalive.py`;
+none of those restarts a LIVE manager whose round lapsed. So a LIVE-but-lapsed goal manager is
+uncovered. Operator decision, 2026-10-29 still stands: **card only where no keep-alive covers the
+manager.**
 
 The uncovered population
 ------------------------
-⚠️ **The goal-manager tier is merged into the topic tier (2026-11-24).** There is no
-goal-manager session, so a `goal--<slug>` record is reported for the census and **never
-carded**: a card would ask the operator to resurrect the retired tier. A goal's rows are
-driven by its declaring topic's manager, through `agents/goal-drive.md`. The `fleet_keeps`,
-`unkept_topics`, `declaring_topics` and `topic_manager_live` predicates are retained for the
-keeper census and the ownership resolver; `evaluate` no longer consults them.
+⚠️ **The goal-manager tier was merged into the topic tier on 2026-11-24 and REVIVED on
+2026-11-28** (PR #1122). A goal manager exists again and owns its goal's workers, so a
+`goal--<slug>` record is a real manager and is carded exactly like a topic when it is
+LIVE-but-lapsed and its goal is `in_progress`. A todo/backlog/completed goal has no manager to
+keep, so it is reported, never carded. The `fleet_keeps`, `unkept_topics`, `declaring_topics` and
+`topic_manager_live` predicates are retained for the keeper census and the ownership resolver.
 
 So a subject is uncovered when:
 
   * `branch == "topic"` — nothing keeps a topic manager alive from a `topic--<slug>` cadence,
-    so a LIVE-but-lapsed topic manager is the one crash this script still cards;
-  * `branch == "goal"` — retired: reported, never carded (see above).
+    so a LIVE-but-lapsed topic manager is a crash this script cards;
+  * `branch == "goal"` — revived 2026-11-28; a goal manager's keep-alive (own round, flagged
+    tick, topicless keeper) does not restart a LIVE-but-lapsed loop, so a LIVE-but-lapsed
+    `in_progress` goal manager is carded.
 
 ⚠️ **`branch == "fleet"` is counted and reported but never carded, and that is not a gap.**
 Nothing sits above a fleet manager, so it is uncovered in the keep-alive sense — but the
@@ -542,16 +548,22 @@ def evaluate(vault: str, branch: str, base: str) -> dict:
         return row
 
     if branch == "goal":
-        # The goal-manager tier is merged into the topic tier (2026-11-24). There is no
-        # goal-manager session to restart, so a goal record is reported for the census but
-        # NEVER carded: a card here would ask the operator to resurrect the retired tier.
-        # A goal's rows are driven by its declaring topic's manager (agents/goal-drive.md).
-        row["reason"] = (
-            "goal record — the goal-manager tier is merged into the topic tier, so there is "
-            "no goal manager to restart; a goal's rows are driven by its declaring topic's "
-            "manager, and a stale goal record is reported, never carded"
-        )
-        return row
+        # The goal-manager tier was merged into the topic tier on 2026-11-24 and REVIVED on
+        # 2026-11-28 (PR #1122): a goal manager is a real tier again, so a live-but-lapsed goal
+        # manager is carded exactly like a topic — but only for an in_progress goal. A
+        # todo/backlog/completed goal has no manager to keep, so it is reported, never carded.
+        goal_page = page(os.path.join(vault, GOALS_DIR), base)
+        goal_status = ""
+        if goal_page:
+            goal_status = helpers().scalar(
+                helpers().frontmatter(_read_page(goal_page)), "status")
+        if goal_status != "in_progress":
+            row["reason"] = (
+                f"goal status {goal_status or '<none>'} — a goal with no running manager is "
+                "reported, never carded"
+            )
+            return row
+        # in_progress: fall through to the shared live-but-lapsed evaluation below.
 
     directory = os.path.join(vault, TOPICS_DIR if branch == "topic" else GOALS_DIR)
     subject_page = page(directory, base)
