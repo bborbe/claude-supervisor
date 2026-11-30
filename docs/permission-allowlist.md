@@ -268,12 +268,28 @@ said a store answer on a headless permission card releases nothing; that predate
 board delivery. Read the delivery line, never the POST: `RECORDED` means the verdict is stored and
 the worker may still be parked.
 
-### The instant path, and when the manager does not act
+### The hold, and when the manager does not act
 
-**No gate is held off the board.** A wrapper-backed park posts its card immediately — the running
-attention-controller registers no manager-hold producer (`main.go`: *"until then manager gates
-post immediately"*), so an earlier claim here of a 10-minute hand-off hold described a design, not
-the controller. The manager's answer therefore has to come fast or the operator answers first.
+**A manager-answerable gate is held off the board** until its owner manager answers it or the hold
+window runs out. The attention-controller's event ingest fills a hold book
+(`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
+(`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
+`min(measured median manager round, park window − margin)` ≈ 530 s. An operator-only form is never
+held, and a gate whose tier cannot be determined is never held either. The manager's answer
+therefore has to land inside the window, or the operator sees the card when the window expires.
+
+**Three ways a held card leaves the hold, and they are not interchangeable.**
+
+1. **The manager answers it.** The card is taken and never posted; the answer reaches the worker
+   through the usual delivery path.
+2. **The manager leaves it for the operator.** A manager that judges a card out of its scope says
+   so through the release verb rather than by staying silent, and the card is posted **at once**,
+   without waiting for the window. Silence is not a decline — a manager that says nothing has not
+   made a decision, and its card still expires into the operator's queue.
+3. **The window expires.** The card is posted **if and only if it is still open**. That single
+   predicate is what keeps the expiry correct without a second classifier of who answered: an
+   answered card is closed and has nothing to post, an auto-closed one likewise, and only a card
+   nobody touched is still open.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
@@ -352,6 +368,41 @@ supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answe
 tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, of the store
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
+
+## Standing grants — asking once for a permission you will keep hitting
+
+A session that hits the same gate repeatedly pays one operator answer per hit. A
+**standing grant** collapses that to one answer: `scripts/standing-permission.py request`
+posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
+grant at `~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming half.
+
+```
+request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
+check   --key <key> --tool <tool> --input <value>
+revoke  --key <key>
+show    [--key <key>]
+```
+
+- **The guard is `scripts/permission-tier.py`, never a second classifier.** `request`
+  refuses any action that classifies `operator` and writes nothing; `check` re-runs the
+  classifier on the LIVE call, so a hand-written or stale store file cannot release an
+  operator-only action. An unreadable entry, a filename/key disagreement or a missing
+  `card_id` all read as no grant.
+- **A `no`, an unanswered card, a decline or an unattributable answer writes nothing** and
+  leaves the gate exactly as it was. Only `ANSWERED:` with the standing option releases.
+- **The store is outside the vault on purpose.** A grant in task frontmatter would be
+  auto-committed and pushed with no review; `~/.claude/state/` is a local fact that
+  survives the session. It is also not a `~/.claude/settings*.json` write, which the
+  `permission-grant` form makes operator-only by itself.
+- **Re-asking per action instead of asking once is a documented deviation.** This section is the rule's single home; `commands/goal-loop.md` § Manager contract, `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md` point here.
+- **One consumer today:** `docs/subject-resolution.md` § The phase precondition lets a
+  loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
+  is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
+  belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
+- ⚠️ **Known gap:** the provenance binding is card-id → answer, not card-id → key, so an
+  entry citing *another* real answered standing card still passes `check`. Closing it
+  needs a store lookup by `dedup_key`, which the item endpoint does not serve for closed
+  cards.
 
 ## A tab worker's permission gate — the decided path (2026-11-29)
 

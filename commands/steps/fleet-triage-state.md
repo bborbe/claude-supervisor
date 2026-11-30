@@ -92,8 +92,8 @@ into a double-quoted sink.
 ⚠️ **Never derive CLOSED from `unblocks: reap/close`.** That is the board's opinion; the
 task file is the evidence. Idle-with-open-boxes is STUCK, not CLOSED.
 
-⚠️ **Never close your own session**, and **never close a manager tier** — a manager closed
-while its subject is open leaves the subject unmanaged.
+⚠️ **Never close your own session.** A manager is closed **only by Step 4m**: on
+READY-CLOSE or a park; closed otherwise, its subject is unmanaged.
 
 ### 3.2 🔵 OPERATOR
 
@@ -369,8 +369,8 @@ Everything else — recent activity, no gate, nothing terminal. **Do nothing.**
 not armed is correct behaviour, and reporting them all as "manager without a loop" sends the
 operator to fix things that are already right.
 
-Check every manager — the fleet manager (`--branch fleet`) and every topic manager
-(`--branch topic`). The goal-manager tier is retired.
+Check every manager — fleet (`--branch fleet`), every topic (`--branch topic`).
+Goal managers exist; the takeover gate decides each.
 
 ⚠️ **Check the name with the script before it reaches the shell — and single-quote the check,
 which is the opposite of how the query below is quoted.** The subject is a vault page name:

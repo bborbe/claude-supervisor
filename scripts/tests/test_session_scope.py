@@ -729,6 +729,37 @@ class KeeperOf(unittest.TestCase):
         self.assertEqual(self.sessions_probed, [])
         self.assertEqual(self.vaults_probed, [])
 
+    def test_a_goal_less_task_under_a_live_topic_keeps_that_topic(self):
+        """The task's own topic is the rung between its goals and the fleet.
+
+        A task carrying no `goals:` but listed in a topic page's `## Goals` belongs to that
+        topic's manager — the nearest-ancestor case `docs/session-tiers.md` states. Before
+        this rung the row fell to the fleet manager while the topic manager that declares it
+        sat one level up.
+        """
+        self.task("vault", [], name="Goal-less Task")
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("topic", TOPIC_MANAGER))
+
+    def test_a_goal_less_task_under_a_dead_topic_falls_to_the_fleet(self):
+        """The topic is attributed but unkept: the row reaches the fleet, never a guess."""
+        self.live.discard(TOPIC_MANAGER)
+        self.task("vault", [], name="Goal-less Task")
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("fleet", None))
+
+    def test_the_topic_comes_from_the_topic_page_not_the_task(self):
+        """Only the topic page's `## Goals` supplies the rung — the task names no topic.
+
+        A fixture that stubbed the topic onto the task would pass while the real page read
+        stayed broken, so the same task is resolved twice: unattributed before the topic page
+        exists, and kept by the topic after it is written.
+        """
+        self.task("vault", [], name="Goal-less Task")
+        self.assertEqual(self.keeper(self.scope("vault")), (None, None))
+        self.topic("vault", "A Topic", TOPIC_MANAGER, ["Goal-less Task"])
+        self.assertEqual(self.keeper(self.scope("vault")), ("topic", TOPIC_MANAGER))
+
 
 class Cli(unittest.TestCase):
     def test_attributes_named_sessions_and_names_an_unresolved_scope(self):

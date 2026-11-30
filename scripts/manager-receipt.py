@@ -167,7 +167,7 @@ STEPS = ("needs-you", "sweep", "readings", "drive")
 # `steps_for()` used to return `STEPS` for every non-fleet round, so one list judged a
 # goal round and a topic round alike. The two are not alike — the fleet tier's own comment
 # below names the same failure mode — but since 2026-11-24 the topic round DOES owe a
-# `drive` leg: its row 5 dispatches `agents/topic-drive.md`, which drives each declared
+# `drive` leg: its row 5 dispatches `agents/topic-drive-act.md`, which drives each declared
 # goal's rows through `agents/goal-drive.md`. A topic round that skips that dispatch renders
 # a complete-looking table while driving nothing, so `drive` is a member here; dropping it
 # would be exactly the permanent-false-green this check exists to prevent.

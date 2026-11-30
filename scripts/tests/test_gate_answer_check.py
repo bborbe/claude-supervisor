@@ -763,5 +763,75 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
 
+class SessionToken(unittest.TestCase):
+    """A wake line's token is a SESSION, not a card — the check must resolve it.
+
+    `attention-controller`'s aged-gate wake types `attention gate: <sid8> (<label>): <detail>`
+    (`managerGateRecordLine`), and `ManagerGateRecord` carries no ItemID, so the wake cannot
+    name a card. Before the expansion the check answered `skip | not a store item` for every
+    such line, and 231 of 239 `rule=tier-manager` gates in a 15 h window were never evaluated
+    (measured 2026-11-29).
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.inputs = {"tier_mod": tier, "own_mod": opc, "is_human": None,
+                       "ledger": {WORKER: {"spawner_session_id": SELF}}, "claims": {}, "holds": {},
+                       "sessions": [session()], "allowlist": tier.load_allowlist(),
+                       "index": {WORKER: [TASK]}}
+        self.sid8 = WORKER[:8]
+
+    def _main(self, argv, item_lookup, open_items):
+        def fake_get_json(url):
+            return open_items if url.rstrip("/").endswith("/api/1.0/attention") else item_lookup
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": SELF}), \
+             mock.patch.object(gac, "LEDGER_DIR", self.dir), \
+             mock.patch.object(gac, "load_inputs", return_value=self.inputs), \
+             mock.patch.object(gac, "_get_json", side_effect=fake_get_json), \
+             contextlib.redirect_stdout(out):
+            rc = gac.main(argv)
+        return rc, [json.loads(ln) for ln in out.getvalue().splitlines() if ln.startswith("{")]
+
+    def test_expand_matches_full_id_and_prefix(self):
+        items = [card(), card(item_id="b" * 32, producer_id=WORKER)]
+        self.assertEqual([i["item_id"] for i in gac.expand_session_token(WORKER, items)],
+                         [ITEM, "b" * 32])
+        self.assertEqual(len(gac.expand_session_token(self.sid8, items)), 2)
+        self.assertEqual(gac.expand_session_token(WORKER.upper(), items), items)
+
+    def test_expand_ignores_a_pane_id(self):
+        self.assertEqual(gac.expand_session_token("278", [card()]), [])
+        self.assertEqual(gac.expand_session_token("", [card()]), [])
+
+    def test_expand_ignores_another_sessions_items(self):
+        self.assertEqual(gac.expand_session_token("deadbeef", [card()]), [])
+
+    def test_session_token_emits_one_line_per_open_item(self):
+        open_items = [card(), card(item_id="b" * 32, producer_id=WORKER)]
+        rc, lines = self._main(["--self", SELF, "--item", self.sid8], {}, open_items)
+        self.assertEqual(rc, 0)
+        self.assertEqual([ln["item_id"] for ln in lines], [ITEM, "b" * 32])
+        self.assertTrue(all(ln["verdict"] == gac.ANSWERABLE for ln in lines), lines)
+
+    def test_session_token_with_no_open_item_still_skips(self):
+        rc, lines = self._main(["--self", SELF, "--item", self.sid8], {}, [])
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines[0]["verdict"], gac.SKIP)
+        self.assertIn("not a store item", lines[0]["why"])
+
+    def test_answer_refuses_a_session_token(self):
+        rc, lines = self._main(["--self", SELF, "--item", self.sid8, "--answer", "--expect", "x"],
+                               {}, [card()])
+        self.assertEqual(rc, 4)
+        self.assertEqual(lines, [])
+
+    def test_pane_id_is_unchanged(self):
+        rc, lines = self._main(["--self", SELF, "--item", "278"], {}, [card()])
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines[0]["verdict"], gac.SKIP)
+        self.assertIn("not a store item", lines[0]["why"])
+
+
 if __name__ == "__main__":
     unittest.main()

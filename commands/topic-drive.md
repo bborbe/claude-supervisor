@@ -58,7 +58,7 @@ three tiers). A worker row is reported upward to this topic manager.
 | 4c | Closure — close what the evidence already finished | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-closure.md` |
 | 5 | Drive — dispatch the act leg for every declared goal | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-drive-act.md` |
 | 5d | Own parks | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
-| 6 | Start — retired with the goal tier | never | *inline — § Start below* |
+| 6 | Start — retired with the per-goal-manager slot | never | *inline — § Start below* |
 | 12 | Tail — re-arm the `Monitor` channels | end of every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-tail.md` |
 | 13 | Self-improvement | before the session ends, or a sweep exposes a gap | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-self-improvement.md` |
 
@@ -85,20 +85,20 @@ arm or the step file — do not act from memory of a previous round.
 record a goal manager's verdict. A goal manager is kept alive by its own round while it reads
 `owner`. The round's act is the **goal-drive act leg**, dispatched per declared goal from
 `commands/steps/topic-drive-act.md` (router row 5), and the act leg asks
-`scripts/owner.py --keeper` before driving: a goal whose manager is live is **not** driven
+`scripts/takeover-leg.py` before driving: a goal whose manager is live is **not** driven
 here, and a goal whose manager is gone is driven as a **takeover — open workers only**, with
 new work reported `WAITING` and never opened.
 
 ⚠️ **Drop every goal whose page reads a terminal `status` before driving it** — the goal-drive
 act leg reaps a finished worker; it never re-opens a closed goal.
 
-## Start — retired with the goal-manager tier
+## Start — retired with the per-goal-manager slot
 
 A goal manager is opened by the wrapper's flagged tick, on an operator flag — never by this
 round, and never by the act leg. A goal that no manager owns is a **row**, not a start;
 `commands/topic-status.md` renders it `—`.
 
-⚠️ **`topic-spawn.py --rank` and `/supervisor:topic-spawn "<goal>"` are gone.** The script is now the topic ceiling check only (`--topic-open`, `commands/topic-spawn.md`), and there is no goal to start. The per-topic N ranking and the five goal refusals retired with the tier.
+⚠️ **`topic-spawn.py --rank` and `/supervisor:topic-spawn "<goal>"` are gone.** The script is now the topic ceiling check only (`--topic-open`, `commands/topic-spawn.md`), and there is no goal to start. The per-topic N ranking and the five goal refusals retired with the per-goal-manager slot.
 
 ## What this round must never do
 

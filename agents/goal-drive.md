@@ -45,6 +45,18 @@ You are the agent half of a command+agent pair, and the precedent is `supervisor
 
 <process>
 
+⚠️ **The takeover gate is the first read of every row.** Before step 1 reaps or step 2 nudges
+any row, run the gate — `python3` and the plugin path, never a repo-relative call:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
+  --vault "<vault>" --tier <this leg's tier> --action <reap|nudge> --goal "<goal>"
+```
+
+Act only on `act`; `hold` and `report` mean do nothing on that row — report it instead. Absent
+or error → `hold`: an unresolved owner is never permission to act. The script's docstring is
+the rule's one home.
+
 1. **Reap first — always, before anything else in this file**
 
 A worker whose task is complete does not close itself. It goes `idle`, or it parks on `approve: /vault-cli:session-close` and waits for an operator whose only legal move is the obvious one.
@@ -113,6 +125,10 @@ Map the probe's verdict onto `--liveness` exactly as `scripts/reap-line.py`'s do
 Measured 2026-09-19: **four sessions** were parked on that gate at once, every one over a task reading `status: completed`, `phase: done`, zero open boxes.
 
 2. **Then drive — re-check each candidate, then nudge what survives**
+
+⚠️ **Before any start or nudge, check the goal's resource lock** (`docs/resource-locks.md`):
+`python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resource-lock.py --vault <v> --goal "<goal>" --check` — the script resolves the declaring topic and the resource from the goal.
+`wait` → render `WAITING` naming the holder, do not act; `go` → `--acquire --session "$CLAUDE_CODE_SESSION_ID"` before a start, and if it returns `held` treat it as `wait` (do not start); `not-declared` (a goal no topic declares) → proceed unlocked; `cannot-tell` → hold. `--release` on reap.
 
 The caller's classification is a **snapshot, and you run after it**: the sweep read the task files, the caller then probed orphan liveness, and only then did it dispatch you. A worker that moved in that window is classified `stuck` and would be nudged anyway — measured 2026-09-23, two of four nudged workers replied that the nudge was wrong, one of them having updated its task file inside the same minute the sweep read it. So **every candidate is re-checked on disk this run, and either check dropping it means no message.** A nudge is a message, never an instruction to invent scope.
 
@@ -309,6 +325,8 @@ grep -cE '^# (Success Criteria|Definition of Done|Tasks)' <row file>   # → 3
 
 **Third, resolve the mode and write it back — that write IS the decision the ledger reads.** Read the row's `mode:`; when the field is absent, classify per `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Spawn a worker item 6 and write it with `vault-cli task set "<task>" mode <interactive|headless>` — never re-derive over a value already on disk. The caller passes `interactive=false` when the field reads `mode: headless` and `interactive=true` when it reads `mode: interactive`, so the field you write is the argument it passes. ⚠️ **The value is yours, the argument is the caller's, and the ledger cannot tell which of you decided** — omit the write and the spawn reports `mode_source=config`, indistinguishable from a site that never decided at all. Measured 2026-09-24, **before the grant was removed on 2026-09-25**: two rows this agent opened directly (`agent_143`, `agent_144`, both 22:19Z, parent `1217e759`) carried `mode: interactive` **on disk** yet reported `mode_source=config` — the field written and the spawn ignoring it.
 
+⚠️ **Fourth, name the row's goal and leave the claim to the caller.** A `To open` row carries `goal=<goal>` — the task's first `goals:` link — because the caller claims the task on the free slot before it spawns, and the claim needs the goal the manager owns. **You never write the claim:** its record carries the manager's own session id and the payload's round id, and your `CLAUDE_CODE_SESSION_ID` is not the manager's. The when, the who, the order and the refusals have one home — `docs/fleet-surface.md` § Spawn a worker item 11; read it there and never restate it here.
+
 ⚠️ **Why the hand-off and not a `Skill`-invoked `/supervisor:open` — measured, not preferred, and no longer even reachable.** `Skill` is not in your `tools:` either, so the route is unavailable rather than merely forbidden; the measurement is recorded because it is *why* the grant was not kept. That command requires `mcp__supervisor__*` **in the invoking session** (`commands/open.md:400`) and otherwise falls back to the wezterm path, which the same file states *"cannot produce a headless worker — a wezterm spawn is a tab by construction"* (`:404`). A `Skill` invoked from here would have run with **your** grant, which holds no supervisor tool — so every open routed that way would have returned a **tab**, and a wezterm spawn writes **no ledger row**, which would make the very measurement this clause serves pass vacuously.
 
 **You never write an `Opened` line, because you never open.** `Opened` is the caller's claim, and it is backed by a registry entry against a **running** pid — a `To open` line is a decision, not a claim that a session exists. Report the row and stop; the caller's own confirmation step is where that check runs.
@@ -433,7 +451,7 @@ To resume (1):         ← the caller spawns these, verifies, then writes last_a
   ⚠️ **`mode=interactive` DOES appear on a RESUME row, and that row is the path-B one.** Path A is headless-only by construction — `resumeSupportError` refuses `resume` alongside an interactive resolution — so the mode **selects the path** rather than disqualifying the row: `headless` (or absent) → path A, `spawn_agent(resume=…)`; `interactive` → path B, `/supervisor:open "<task>"`, which the caller runs itself. A `mode: interactive` task is therefore **handed over**, never escalated. ⚠️ **This note previously read the opposite** (*"`mode=interactive` never appears on a RESUME row"*, with such a task going to **`Not resumed`** because the gate "fails on clause 11", and path B offered as the operator's manual route) — recorded rather than quietly overwritten, because the earlier wording is what this file's clause 11 carried until the two were changed together. Single home: `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Spawn a worker item 6.
 
 To open (1):           ← the caller spawns these; mode= is the field you wrote to disk this run
-  🚀 OPEN: <task> — audit 9/10 · mode=<interactive|headless> · re-read on disk: status in_progress, phase planning, 3 open boxes
+  🚀 OPEN: <task> — goal=<goal> · audit 9/10 · mode=<interactive|headless> · re-read on disk: status in_progress, phase planning, 3 open boxes
 
 Audit (n):             ← the cache evidence: dispatched vs cached, per clause (1)'s content key
   task-auditor dispatches this run: <n> of <m> rows · cache hits: <n> (key: <content-hash>) · refused at the dispatcher's concurrency cap, re-dispatched: <n>  ← the cap is named HERE as the bound that *delayed* these rows; it is never a `Held` line
