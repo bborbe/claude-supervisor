@@ -271,6 +271,24 @@ class ResourceLockTest(unittest.TestCase):
         self.assertEqual("not-declared", buf.getvalue().strip())
         self.assertEqual({}, self.rl.read_holder(self.vault, TOPIC, "nope"))
 
+    def test_a_topicless_goal_resolves_to_no_lock_not_cannot_tell(self):
+        # a supported partial-tree goal manager (no declaring topic) must proceed unlocked
+        class FakeOwner:
+            def declaring_topic(self, vault, goal):
+                return ""
+
+        self.rl._OWNER = FakeOwner()
+        topic, resources, reason = self.rl.resolve_goal(self.vault, "Lone Goal")
+        self.assertEqual("", topic)
+        self.assertEqual([], resources)
+        self.assertEqual("", reason)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = self.rl.main(["--vault", self.vault, "--goal", "Lone Goal", "--check"])
+        self.assertEqual(0, code)
+        self.assertEqual("not-declared", buf.getvalue().strip())
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []

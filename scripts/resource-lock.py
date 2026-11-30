@@ -419,7 +419,7 @@ def resolve_goal(vault: str, goal: str) -> tuple:
     except Exception as err:
         return "", [], f"declaring topic unreadable: {err}"
     if not topic:
-        return "", [], f"no topic declares {goal!r}"
+        return "", [], ""  # no topic declares the goal → no lock applies (proceed unlocked)
     locks, reason = read_locks(vault, topic)
     if locks is None:
         return topic, [], reason
