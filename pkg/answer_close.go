@@ -70,10 +70,15 @@ func (s *RosterToolServer) closeSettledCard(
 
 // settledCards returns every open permission card a producer holds that belongs
 // to the park this answer settles.
+//
+// The card's subject is resolved the same way delivery resolves it
+// (subjectSessionID): a relayed card names the worker in `liveness_ref` while
+// its producer is the relaying manager, so keying on ProducerID alone would miss
+// the very card this answer settled.
 func settledCards(items []BoardItem, producerID string, question *Question) []BoardItem {
 	var matches []BoardItem
 	for _, item := range items {
-		if item.AnswerMechanism != "permission" || item.State != "open" || item.ProducerID != producerID {
+		if item.AnswerMechanism != "permission" || item.State != "open" || subjectSessionID(item) != producerID {
 			continue
 		}
 		if !cardSettlesPark(item, question) {
