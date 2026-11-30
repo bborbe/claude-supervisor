@@ -261,6 +261,16 @@ class ResourceLockTest(unittest.TestCase):
         finally:
             td.cleanup()
 
+    def test_acquire_on_an_undeclared_resource_reports_not_declared(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = self.rl.main(["--vault", self.vault, "--topic", TOPIC,
+                                 "--resource", "nope", "--goal", "Goal A",
+                                 "--acquire", "--session", "s-a"])
+        self.assertEqual(0, code)
+        self.assertEqual("not-declared", buf.getvalue().strip())
+        self.assertEqual({}, self.rl.read_holder(self.vault, TOPIC, "nope"))
+
     def test_concurrent_acquire_lets_exactly_one_win(self):
         # SC2 under real concurrency: the O_EXCL claim must let only one manager take it.
         results = []

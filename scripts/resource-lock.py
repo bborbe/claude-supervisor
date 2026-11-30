@@ -474,6 +474,10 @@ def main(argv: list[str]) -> int:
             if v == CANNOT_TELL:
                 print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
                 return 2
+        for _, v, h in results:
+            if v == NOT_DECLARED:
+                print(NOT_DECLARED)
+                return 0
         print(GO)
         return 0
 
@@ -488,6 +492,9 @@ def main(argv: list[str]) -> int:
         if v == CANNOT_TELL:
             print(f"{CANNOT_TELL}\t{h.get('reason', '')}")
             return 2
+        if v == NOT_DECLARED:
+            print(NOT_DECLARED)
+            return 0
         print("acquired")
         return 0
 
