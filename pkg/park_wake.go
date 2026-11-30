@@ -55,6 +55,15 @@ const (
 	ParkWakeSelfManager      = "self-manager"
 	ParkWakeSendFailed       = "send-failed"
 	ParkWakeRosterUnreadable = "roster-unreadable"
+	// ParkWakeUnrecorded is the resolution outcome when the roster holds a row
+	// for the parked session but no durable record of its spawner.
+	//
+	// It is NOT ParkWakeNoManager. A manager may well exist; the ledger simply
+	// never recorded who spawned this session, so the resolver cannot say. The
+	// two outcomes were one token until this split, which is why a 100 %
+	// no-manager share read as "the fleet has no managers" rather than "the
+	// roster drops the parent".
+	ParkWakeUnrecorded = "unrecorded"
 )
 
 // WakeRecord is one line of the wake ledger.
@@ -67,8 +76,14 @@ type WakeRecord struct {
 	TS        time.Time `json:"ts"`
 	ManagerID string    `json:"manager_id"`
 	GateID    string    `json:"gate_id"`
-	Result    string    `json:"result"`
-	Coalesced int       `json:"coalesced"`
+	// SessionID is the parked session this wake was for.
+	//
+	// It is the join back to the roster row that resolves the manager. Without
+	// it a record says a resolution failed but not for whom, so a replay cannot
+	// attribute the outcome and the share is measurable only as a total.
+	SessionID string `json:"session_id"`
+	Result    string `json:"result"`
+	Coalesced int    `json:"coalesced"`
 }
 
 // WakeRecorder appends one WakeRecord.
@@ -156,11 +171,15 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 	now := w.clock().Now().Time()
 	managerID, result, err := w.resolveManager(ctx, parkedSessionID)
 	if err != nil {
-		w.record(ctx, WakeRecord{TS: now, GateID: gateID, Result: ParkWakeRosterUnreadable})
+		w.record(ctx, WakeRecord{
+			TS: now, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeRosterUnreadable,
+		})
 		return nil
 	}
 	if result != "" {
-		w.record(ctx, WakeRecord{TS: now, ManagerID: managerID, GateID: gateID, Result: result})
+		w.record(ctx, WakeRecord{
+			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID, Result: result,
+		})
 		return nil
 	}
 
@@ -171,7 +190,7 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 		w.last[managerID] = state
 		w.mutex.Unlock()
 		w.record(ctx, WakeRecord{
-			TS: now, ManagerID: managerID, GateID: gateID,
+			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID,
 			Result: ParkWakeCoalesced, Coalesced: state.coalesced,
 		})
 		return nil
@@ -194,11 +213,15 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 		w.mutex.Lock()
 		delete(w.last, managerID)
 		w.mutex.Unlock()
-		w.record(ctx, WakeRecord{TS: now, ManagerID: managerID, GateID: gateID, Result: ParkWakeSendFailed})
+		w.record(ctx, WakeRecord{
+			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeSendFailed,
+		})
 		return nil
 	}
 
-	w.record(ctx, WakeRecord{TS: now, ManagerID: managerID, GateID: gateID, Result: ParkWakeDelivered})
+	w.record(ctx, WakeRecord{
+		TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeDelivered,
+	})
 	return nil
 }
 
@@ -212,18 +235,27 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 	if err != nil {
 		return "", "", errors.Wrapf(ctx, err, "list roster for park wake failed")
 	}
-	parent := ""
+	var parent *string
 	for _, row := range rows {
-		if row.SessionID == parkedSessionID && row.ParentSession != nil {
-			parent = *row.ParentSession
+		if row.SessionID == parkedSessionID {
+			parent = row.ParentSession
 			break
 		}
 	}
-	if parent == "" {
+	if parent == nil {
+		// No row, or a row that is genuinely parentless. Both mean there is
+		// nobody to wake, and that is a measurement rather than a gap.
 		return "", ParkWakeNoManager, nil
 	}
-	if parent == parkedSessionID {
-		return parent, ParkWakeSelfManager, nil
+	if *parent == ParentSessionUnrecorded {
+		// The roster holds the row but the ledger never recorded its spawner.
+		// That is not "no manager" — one may well exist — it is "cannot say",
+		// and folding it into no-manager is what hid this defect behind a 100 %
+		// share.
+		return "", ParkWakeUnrecorded, nil
+	}
+	if *parent == parkedSessionID {
+		return *parent, ParkWakeSelfManager, nil
 	}
 	if w.Liveness != nil {
 		live, liveErr := w.Liveness.Live(ctx)
@@ -232,12 +264,12 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 		// wake — a missed wake re-arms through the gate, and suppressing on a
 		// blind probe would silence the whole mechanism during a store outage.
 		if liveErr == nil && live != nil {
-			if _, ok := live[parent]; !ok {
-				return parent, ParkWakeDeadManager, nil
+			if _, ok := live[*parent]; !ok {
+				return *parent, ParkWakeDeadManager, nil
 			}
 		}
 	}
-	return parent, "", nil
+	return *parent, "", nil
 }
 
 func (w *ParkWake) window() time.Duration {
