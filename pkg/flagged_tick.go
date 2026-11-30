@@ -1823,10 +1823,14 @@ func decision(
 	// must not be reopened; only a flag strictly newer than the stop reopens it.
 	// A nil stamp (absent or unparseable) is fail-closed — absent evidence never
 	// reopens a retired row.
-	if row.Stopped {
-		if row.StopDate == nil || row.FlagSetAt == nil || !row.FlagSetAt.After(*row.StopDate) {
-			return reasonStopped, false, true
-		}
+	if standDownHolds(row) {
+		return reasonStopped, false, true
+	}
+	// The approval and defer states outrank liveness: a `todo` row is carded, never
+	// opened, and a future-`defer_date` row is deliberately parked. Both are reported
+	// by `reportable` so the census can name them.
+	if reason := heldStateReason(row); reason != "" {
+		return reason, false, true
 	}
 	// Eligible: ABSENT (a session that died — resume it) or never opened (no
 	// session at all — open it fresh, see neverOpened). Operator ruling

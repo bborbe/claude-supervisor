@@ -36,6 +36,11 @@ const (
 	DecidedByStore     = "store"
 	DecidedByTimeout   = "timeout"
 	DecidedByManager   = "manager"
+	// DecidedByStandingGrant is a park released by a stored standing permission
+	// at the park site, before any card. It is a value the node server never
+	// wrote, and it is the one actor a reader can filter on to see how many
+	// cards the standing-grant mechanism removed.
+	DecidedByStandingGrant = "standing-grant"
 )
 
 // PermissionRecord is one line of `permissions.jsonl`.
@@ -60,6 +65,10 @@ type PermissionRecord struct {
 	// question is readable back rather than recorded as an unreadable deny.
 	Message   string `json:"message,omitempty"`
 	LatencyMS *int   `json:"latency_ms,omitempty"`
+	// GrantCardID is the standing-permission card a release cites. It is set
+	// only on a `decided_by: standing-grant` row, and it is what ties the local
+	// store file back to the operator answer it came from.
+	GrantCardID string `json:"grant_card_id,omitempty"`
 }
 
 // PermissionLog appends decision records.

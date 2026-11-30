@@ -458,6 +458,15 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 			ginkgo.Entry("blocked", FlaggedRow{
 				Name: "blocked", BlockedBy: []string{"[[X]]"}, Liveness: "ABSENT",
 			}, false, reasonBlocked),
+			ginkgo.Entry("awaiting approval — phase todo", FlaggedRow{
+				Name: "approval", Phase: "todo", Liveness: "none",
+			}, false, "awaiting-approval"),
+			ginkgo.Entry("deferred to the future", FlaggedRow{
+				Name: "deferred", Deferred: true, Liveness: "ABSENT",
+			}, false, "deferred"),
+			ginkgo.Entry("todo outranks a defer", FlaggedRow{
+				Name: "todo-and-deferred", Phase: "todo", Deferred: true, Liveness: "none",
+			}, false, "awaiting-approval"),
 			ginkgo.Entry("live", FlaggedRow{
 				Name: "live", Liveness: "LIVE",
 			}, false, reasonNotAbsent),
@@ -1931,7 +1940,7 @@ var _ = ginkgo.Describe("flagged tick opens through the open decision", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Opened).To(gomega.ConsistOf(row.Key()))
 		gomega.Expect(tabs.spawned).To(gomega.HaveLen(1))
-		gomega.Expect(tabs.spawned[0].TabName).To(gomega.Equal("Goal Row Manager"))
+		gomega.Expect(tabs.spawned[0].TabName).To(gomega.Equal("Goal Row Goal Manager"))
 		gomega.Expect(tabs.spawned[0].WindowID).NotTo(gomega.BeNil())
 		gomega.Expect(*tabs.spawned[0].WindowID).To(gomega.Equal(14))
 		// No `/supervisor:open` worker: the manager tab is the only spawn.

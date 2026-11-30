@@ -189,6 +189,14 @@ type SupervisorPolicy struct {
 	// read may hold a card for any session. Nil means no store is configured and
 	// is treated as "no cards", not as a read failure.
 	OpenCards OpenCardReader
+	// StandingGrants, when set, is read before a park is left for the manager: a
+	// stored grant that covers this call releases it with no new card. Nil
+	// disables the read, which is the behaviour every build before this field had.
+	StandingGrants StandingGrantReader
+	// TierGuard re-classifies the LIVE call before a standing grant releases it.
+	// Its zero value refuses (Refusal fails closed), so a daemon that cannot
+	// classify never releases a grant — the correct degradation.
+	TierGuard PermissionTierGuard
 }
 
 // NewSupervisorWithPolicy creates a Supervisor with an approval policy.
@@ -608,6 +616,17 @@ func (s *supervisor) applyPolicy(ctx context.Context, id string, c *child, quest
 	}
 	verdict := s.policy.Decider.Decide(ctx, id, c.policy, question)
 	if verdict.Action != ActionAllow && verdict.Action != ActionDeny {
+		// A stored standing grant releases a call the rules escalate, before the
+		// park is left for the manager. The live tier is re-classified inside
+		// standingGrantAllows, so a store file never releases an operator-tier
+		// action.
+		if grant, ok := standingGrantAllows(
+			ctx, s.policy.StandingGrants, s.policy.TierGuard, question,
+		); ok {
+			if s.releaseStandingGrant(ctx, id, c, question, grant) {
+				return true
+			}
+		}
 		// Escalate: leave the park exactly where it is, for the manager — and
 		// record it, or the log reads as "the policy saw nothing".
 		s.policy.Decider.RecordDecided(ctx, id, c.policy, question, verdict)
@@ -684,6 +703,7 @@ func (s *supervisor) scheduleTimeout(
 		if err := s.Answer(s.ctx, id, question.RequestID, Answer{
 			Kind:     AnswerKindPermission,
 			Behavior: "deny",
+			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout),
 		}); err != nil {
 			log.Printf("WARNING: permission timeout for %s could not be delivered: %v",
 				question.RequestID, err)
@@ -692,11 +712,31 @@ func (s *supervisor) scheduleTimeout(
 		latency := int(s.now.Now().Time().Sub(requestedAt).Milliseconds())
 		s.policy.Decider.RecordSettled(
 			s.ctx, id, c.policy, question,
-			"deny", DecidedByTimeout, "", &latency,
+			"deny", DecidedByTimeout,
+			timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
 		)
 		log.Printf("permission timeout: denied %s for %s after %s",
 			question.ToolName, id, s.policy.PermissionTimeout)
 	}()
+}
+
+// timeoutDenialMessage is the text a timeout deny delivers to the child.
+//
+// A bare `denied by claude-wrapper` after a 15-minute wait tells the worker it
+// was refused and nothing else: not that the request was escalated rather than
+// judged, not that a manager could still release it, and not what to do next.
+// The timeout is the one denial a headless worker can act on — the park was
+// escalated to the manager that owns it, so the message names that route.
+func timeoutDenialMessage(toolName string, hold time.Duration) string {
+	if toolName == "" {
+		toolName = "the command"
+	}
+	return fmt.Sprintf(
+		"claude-wrapper: %s was escalated to your manager and not answered within %s; "+
+			"nothing was authorised. Route it to your manager (SendMessage) or have the manager "+
+			"answer the parked gate, then retry.",
+		toolName, hold,
+	)
 }
 
 // PollAnswer reports whether the pending request has been answered yet.
@@ -1912,66 +1952,5 @@ func (c *child) closeSubscribers() {
 	for id, ch := range c.subscribers {
 		close(ch)
 		delete(c.subscribers, id)
-	}
-}
-
-func (c *child) applyInit(event map[string]any) {
-	if model, ok := event["model"].(string); ok && model != "" && c.session.Model == "" {
-		c.session.Model = model
-		c.session.ModelSource = "init"
-	}
-	// The mode is taken from init on every turn, not only the first: init is
-	// re-emitted for each turn, so a mode changed on a running child appears
-	// here on the next one. Reading it only at startup would pin the field to
-	// the spawn value and report a stale mode as current.
-	if mode, ok := event["permissionMode"].(string); ok && mode != "" {
-		c.session.PermissionMode = mode
-	}
-	if c.session.State == StateStarting {
-		c.session.State = StateIdle
-	}
-	// init is re-emitted for every turn, so this clear runs more than once on a
-	// running child; it is idempotent, and the first one is what removes the
-	// point before the deadline could act on it.
-	c.session.Stall = nil
-}
-
-// applyControlResponse stores the mode a set_permission_mode answer reports.
-//
-// Without this the change would be visible only in the HTTP response that asked
-// for it: GET would keep reporting whatever the last init event said, which is
-// the mode the child started with. Measured 2026-10-29 — a change answered
-// `acceptEdits` left the session reading `default` until the next turn's init.
-//
-// A `mode` field is the discriminator rather than a request id: no other control
-// response this wrapper reads carries one, and tracking ids here would duplicate
-// the waiter that already does.
-func (c *child) applyControlResponse(event map[string]any) {
-	response, ok := event["response"].(map[string]any)
-	if !ok {
-		return
-	}
-	if subtype, _ := response["subtype"].(string); subtype != "success" {
-		return
-	}
-	inner, ok := response["response"].(map[string]any)
-	if !ok {
-		return
-	}
-	if mode, ok := inner["mode"].(string); ok && mode != "" {
-		c.session.PermissionMode = mode
-	}
-}
-
-func (c *child) applyStreamEvent(event map[string]any) {
-	inner, ok := event["event"].(map[string]any)
-	if !ok {
-		return
-	}
-	switch inner["type"] {
-	case "message_start":
-		c.session.State = StateGenerating
-	case "message_stop":
-		c.session.State = StateIdle
 	}
 }

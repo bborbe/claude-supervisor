@@ -349,6 +349,12 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		stopped, stopDate, flagSetAt = enriched.stopped, enriched.stopDate, enriched.flagSetAt
 		progressHash, progressTail = enriched.progressHash, enriched.progressTail
 		met, phase, block = enriched.met, enriched.phase, enriched.block
+	} else {
+		// A goal or topic carries its stand-down on the list projection — vault-api
+		// serves Stopped/StopDate on GoalItem — while a task's stop lives on its
+		// record endpoint and is read through taskFields above. Without this the tick
+		// had no input for a goal and resumed a stood-down goal manager on ABSENT.
+		stopped, stopDate = item.Stopped, item.StopDate
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
 
@@ -365,9 +371,13 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	// The index already applied this filter. Re-applying it keeps the rule in one
 	// place: a predicate that changed on one side and not the other would otherwise
 	// admit a row here that the goal's own criterion says is not eligible.
-	if !admissible(s.now(), task) {
+	//
+	// `reportable` is `admissible` minus the defer check: a future-`defer_date` row
+	// is reported (`reason: deferred`) rather than dropped, and `decision` holds it.
+	if !reportable(task) {
 		return FlaggedRow{}, false, nil
 	}
+	deferred := sweepgate.IsDeferred(s.now(), task)
 	normalisedRole := normaliseRole(task.Role)
 	live := rowLiveness(task.Session, liveByID, verdictErr)
 
@@ -399,6 +409,8 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Met:          met,
 		Phase:        phase,
 		DeferDate:    deferDate,
+		Deferred:     deferred,
+		DeadPark:     task.DeferDate != "" && !deferred,
 	}, true, nil
 }
 
@@ -472,20 +484,19 @@ func indexVerdicts(verdicts []LivenessVerdict) (map[string]LivenessState, map[st
 	return byID, byName
 }
 
-// admissible reports whether a parsed page is work the tick may open: only a page
-// at status `in_progress` whose `defer_date` is not in the future.
+// reportable reports whether a parsed page is a row the census should NAME.
 //
-// The rule matches `/supervisor:open --flagged`'s predicate for tasks; goals and
-// topics carry the same status/due rule. Every other status — `completed`,
-// `aborted`, `hold`, `backlog`, `next` — and any future `defer_date` is excluded
-// here, before the per-tick row budget is spent. Admitting them is the defect
-// measured 2026-11-21, where 50 terminal rows filled the 50-row budget and no due
-// row was reached. The task-terminal spawn guard downstream stays as a backstop.
-func admissible(now time.Time, task sweepgate.Task) bool {
-	if task.Status != "in_progress" {
-		return false
-	}
-	return !sweepgate.IsDeferred(now, task)
+// It is the row FILTER, not the open gate: it admits every `in_progress` page,
+// including one whose `defer_date` is in the future, so a deliberately parked row
+// is reported (`reason: deferred`) rather than silently dropped. Holding it is
+// `decision`'s job, never this predicate's.
+//
+// Every other status — `completed`, `aborted`, `hold`, `backlog`, `next` — is
+// excluded here, before the per-tick row budget is spent. Admitting them is the
+// defect measured 2026-11-21, where 50 terminal rows filled the 50-row budget and
+// no due row was reached.
+func reportable(task sweepgate.Task) bool {
+	return task.Status == "in_progress"
 }
 
 // now returns the injected clock's time, or wall-clock when none is wired.

@@ -48,9 +48,13 @@ type Config struct {
 	// for (ArmedSubjects). Without it a manager armed outside Subjects is never
 	// ticked, and the tick is its loop's only wake source.
 	Armed bool
-	// armed marks a per-subject config the pass derived from an arm rather than
-	// from Subjects; its first tick records a baseline and wakes nobody.
-	armed bool
+	// newlyArmed marks a per-subject config the pass derived from an arm that the
+	// previous pass did not see. Its tick may be a baseline that wakes nobody —
+	// see TickRunner.baselineTick.
+	newlyArmed bool
+	// transcripts is the pass's one listing of TranscriptDir, set by PrepareShared.
+	// Nil means "glob per session", which is what every unshared caller gets.
+	transcripts transcriptIndex
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

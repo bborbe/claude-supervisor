@@ -50,6 +50,9 @@ const (
 	ToolOpenRows               ToolName = "open_rows"
 	ToolReloadFleet            ToolName = "reload_fleet"
 	ToolFleetSlashCommand      ToolName = "fleet_slash_command"
+	ToolManagerCensus          ToolName = "manager_census"
+	ToolManagerDrive           ToolName = "manager_drive"
+	ToolManagerPark            ToolName = "manager_park"
 )
 
 // RosterToolNames is every tool the roster face exposes, in listing order.
@@ -75,6 +78,9 @@ func RosterToolNames() []ToolName {
 		ToolOpenRows,
 		ToolReloadFleet,
 		ToolFleetSlashCommand,
+		ToolManagerCensus,
+		ToolManagerDrive,
+		ToolManagerPark,
 	}
 }
 
@@ -170,6 +176,18 @@ type RosterToolServer struct {
 	// pkg.OpenSurface POST /api/1.0/open calls, so the two surfaces cannot
 	// drift. Nil means open_rows refuses with "open_rows is not wired".
 	Open *OpenSurface
+	// Census is the per-manager lifecycle census this face serves as
+	// manager_census — the same value GET /api/1.0/managers serves. Nil means
+	// manager_census refuses with "manager_census is not wired".
+	Census ManagerCensus
+	// Drive is the unblock drive this face serves as manager_drive — the same
+	// value POST /api/1.0/managers/drive serves. Nil means manager_drive refuses
+	// with "manager_drive is not wired".
+	Drive ManagerDriver
+	// Park is the manager park this face serves as manager_park — the same value
+	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
+	// "manager_park is not wired".
+	Park ManagerParker
 	// Scripts runs claude-supervisor's answer-path probe before a headless
 	// spawn_agent creates a child. A headless worker's permission gates park with
 	// the session that spawned it and no other session can release them, so a
@@ -367,6 +385,12 @@ func (s *RosterToolServer) invoke(
 		return s.reloadFleet(ctx, args)
 	case ToolFleetSlashCommand:
 		return s.fleetSlashCommand(ctx, args)
+	case ToolManagerCensus:
+		return s.managerCensus(ctx)
+	case ToolManagerDrive:
+		return s.managerDrive(ctx, args)
+	case ToolManagerPark:
+		return s.managerPark(ctx, args)
 	default:
 		return "", errors.Errorf(ctx, "unknown tool %q", name)
 	}
@@ -604,9 +628,10 @@ func (s *RosterToolServer) answerPermission(
 	sessionID string,
 ) (string, error) {
 	var body struct {
-		AgentID   string `json:"agent_id"`
-		RequestID string `json:"request_id"`
-		Behavior  string `json:"behavior"`
+		AgentID   string            `json:"agent_id"`
+		RequestID string            `json:"request_id"`
+		Behavior  string            `json:"behavior"`
+		Answers   map[string]string `json:"answers"`
 	}
 	// ⚠️ The reach is recorded on ENTRY, before the arguments are even decoded. The fact it
 	// records is "this session's answer command reached the route", and a call refused for a
@@ -642,9 +667,9 @@ func (s *RosterToolServer) answerPermission(
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "read agent %s", body.AgentID)
 	}
-	kind := AnswerKindPermission
-	if session.Question != nil && session.Question.Kind != "" {
-		kind = session.Question.Kind
+	kind := answerKindFor(session.Question)
+	if refusal := questionSelectionRefusal(kind, body.Behavior, body.Answers); refusal != "" {
+		return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
 	}
 	// The tier gate sits on the ANSWER, before Supervisor.Answer settles the park.
 	// closeSettledCard is downstream of the answer, so gating the card close alone
@@ -667,9 +692,18 @@ func (s *RosterToolServer) answerPermission(
 	if err := s.Supervisor.Answer(ctx, body.AgentID, body.RequestID, Answer{
 		Kind:     kind,
 		Behavior: body.Behavior,
+		// The selection is the answer for a question-kind park. Without it the
+		// child-side `questionVerdict` marshals `{"answers": null}`, the child's
+		// own schema check rejects it, and the worker stays parked while this call
+		// reports success — the defect this field exists to remove.
+		Answers: body.Answers,
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
+	// Record WHO answered, for the child's own hook to stamp on the close it
+	// writes. The close line's `answerer_kind` has no other source: by the time
+	// the hook runs, the answering keystroke is gone from the payload.
+	s.recordQuestionAnswerer(ctx, session.ID, sessionID, kind)
 	// The park is settled; close its attention card too, or the store keeps the
 	// gate open and every manager keeps waking on it. Best-effort and off the
 	// critical path: the answer has landed, so a slow or down store must never
@@ -1749,6 +1783,9 @@ func rosterToolDefinitions() []any {
 	definitions = append(definitions, runSlashCommandToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
+	definitions = append(definitions, managerCensusToolDefinition())
+	definitions = append(definitions, managerDriveToolDefinition())
+	definitions = append(definitions, managerParkToolDefinition())
 	definitions = append(definitions, modeToolDefinitions()...)
 	return append(definitions, openToolDefinitions()...)
 }
@@ -1892,6 +1929,13 @@ func parkToolDefinitions() []any {
 				"agent_id":   stringProp("id of the parked agent"),
 				"request_id": stringProp("the parked request id"),
 				"behavior":   map[string]any{"type": "string", "enum": []string{"allow", "deny"}},
+				"answers": map[string]any{
+					"type": "object",
+					"description": "AskUserQuestion selections, keyed by the question text. " +
+						"Required to answer a question-kind park: a bare `allow` carries no " +
+						"selection, and the child's schema rejects `answers: null`.",
+					"additionalProperties": map[string]any{"type": "string"},
+				},
 			},
 			"agent_id", "request_id", "behavior"),
 		toolDef(ToolAwaitPermission,

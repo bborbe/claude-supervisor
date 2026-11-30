@@ -103,19 +103,38 @@ func ResolveTracked(ctx context.Context, vault string, members []string) ([]Task
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		task, ok, err := ReadTask(ctx, filepath.Join(tasksDir, entry.Name()))
+		path := filepath.Join(tasksDir, entry.Name())
+		// ⚠️ Admit on the frontmatter alone, then read the body only for the pages
+		// this subject actually tracks. `admits` reads Name and Goals, both of
+		// which the frontmatter carries, so the body of a page that is not
+		// admitted is never read. On a vault of ~14,000 task pages that is the
+		// difference between reading ~200 MB and a few MB per subject, and it is
+		// the cost this scan was measured spending most of its time on.
+		shallow, ok, err := ReadTaskShallow(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !admits(memberSet, shallow) {
+			continue
+		}
+		task, ok, err := ReadTask(ctx, path)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			continue
 		}
-		if memberSet[task.Name] || intersects(memberSet, task.Goals) {
-			tracked = append(tracked, task)
-		}
+		tracked = append(tracked, task)
 	}
 	sort.Slice(tracked, func(i, j int) bool { return tracked[i].Name < tracked[j].Name })
 	return tracked, nil
+}
+
+// admits is the tracked-set admission rule: the task is itself a declared member,
+// or one of its `goals:` is. It is the single home of the rule, shared by
+// ResolveTracked and the one-scan-per-vault path in SharedReads.
+func admits(memberSet map[string]bool, task Task) bool {
+	return memberSet[task.Name] || intersects(memberSet, task.Goals)
 }
 
 // pageTypeOf returns the page's `page_type:` frontmatter value, or "".

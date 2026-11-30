@@ -125,14 +125,21 @@ func BlockerStatuses(ctx context.Context, vault string) (map[string]string, erro
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(vault, "25 Tasks", entry.Name()))
+		// ⚠️ Only the status is needed, and status lives in the frontmatter, so a
+		// shallow read answers this without touching the body. A full read here is
+		// a SECOND vault-wide pass over every page on every tick — the cost this
+		// function shares with ResolveTracked, and half of what a tick spends.
+		//
+		// An unreadable page yields "" rather than no entry; ApplyBlockedUpstream
+		// treats a missing, unreadable and status-less blocker identically (all
+		// unmet), so the two are the same answer.
+		task, ok, err := ReadTaskShallow(ctx, filepath.Join(vault, "25 Tasks", entry.Name()))
 		if err != nil {
 			continue
 		}
-		fm, ok := SplitFrontmatter(string(raw))
 		status := ""
 		if ok {
-			status = FMScalar(fm, "status")
+			status = task.Status
 		}
 		out[strings.TrimSuffix(entry.Name(), ".md")] = status
 	}
@@ -285,7 +292,7 @@ func SessionInFlight(
 	if markerInFlight(filepath.Join(cfg.ToolMarkerDir, sid+".tool.json"), now) {
 		return true
 	}
-	return transcriptInFlight(cfg.TranscriptDir, sid, now)
+	return transcriptInFlight(cfg, sid, now)
 }
 
 // markerInFlight reads one `<sid>.tool.json` marker.
@@ -309,9 +316,16 @@ func markerInFlight(path string, now time.Time) bool {
 }
 
 // transcriptInFlight checks both transcript shapes against the live window.
-func transcriptInFlight(projectsDir, sid string, now time.Time) bool {
+//
+// The nested shape is a glob over every project directory, so it lists all of
+// them for ONE session id. A pass that carries a transcript index (PrepareShared)
+// answers the same candidates from its one listing instead.
+func transcriptInFlight(cfg Config, sid string, now time.Time) bool {
+	projectsDir := cfg.TranscriptDir
 	candidates := []string{filepath.Join(projectsDir, sid+".jsonl")}
-	if nested, err := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl")); err == nil {
+	if cfg.transcripts != nil {
+		candidates = append(candidates, cfg.transcripts[sid]...)
+	} else if nested, err := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl")); err == nil {
 		candidates = append(candidates, nested...)
 	}
 	best := time.Duration(-1)

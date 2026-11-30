@@ -39,6 +39,8 @@ type RegistryRecord struct {
 	Status string
 	Name   string
 	Alive  bool
+	// Cwd is the directory the session runs in, "" when the record carries none.
+	Cwd string
 }
 
 // ReadRegistry reads `<dir>/*.json` into a session-id keyed map.
@@ -64,6 +66,7 @@ func ReadRegistry(ctx context.Context, dir string) (map[string]RegistryRecord, e
 			PID       int    `json:"pid"`
 			Status    string `json:"status"`
 			Name      string `json:"name"`
+			Cwd       string `json:"cwd"`
 		}
 		if err := json.Unmarshal(raw, &record); err != nil {
 			continue
@@ -76,6 +79,7 @@ func ReadRegistry(ctx context.Context, dir string) (map[string]RegistryRecord, e
 			Status: record.Status,
 			Name:   record.Name,
 			Alive:  record.PID > 0 && processAlive(record.PID),
+			Cwd:    record.Cwd,
 		}
 	}
 	return out, nil

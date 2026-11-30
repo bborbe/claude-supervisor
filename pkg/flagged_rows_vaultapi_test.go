@@ -183,9 +183,11 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(byName["Agent Goal"].Refused).To(gomega.ContainElement(RefusalAgentSetFlag))
 	})
 
-	ginkgo.It("applies the due rule to a goal deferred to the future", func() {
+	ginkgo.It("reports a goal deferred to the future as deferred, without dropping it", func() {
 		// The deleted page-reading source parsed defer_date from every page. Reading
-		// it only for tasks let a future-deferred goal open its manager early.
+		// it only for tasks let a future-deferred goal open its manager early. The
+		// row is now REPORTED with Deferred set so the census can name it; `decision`
+		// holds it, so the manager still cannot open early.
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{
 				"goal": {{ID: "g1", Title: "Later Goal", Status: "in_progress", Flag: true,
@@ -195,7 +197,8 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 		rows, err := source(client, nil).Rows(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Deferred).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("carries a goal's own role and blockers", func() {
@@ -211,6 +214,28 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0].Role).To(gomega.Equal(RoleManager))
 		gomega.Expect(rows[0].BlockedBy).To(gomega.ConsistOf("[[Unfinished]]"))
+	})
+
+	ginkgo.It("carries a goal's stand-down marker from the list projection", func() {
+		// A goal's stop lives on the list projection (vault-api serves Stopped and
+		// StopDate on GoalItem), not the record endpoint. Before this the row carried
+		// Stopped=false for every goal, so a stood-down goal manager was resumed on
+		// ABSENT — the reasonStopped branch was starved of input.
+		stopAt := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Stopped: true, StopDate: &stopAt}},
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Stopped).To(gomega.BeTrue())
+		gomega.Expect(rows[0].StopDate).NotTo(gomega.BeNil())
+		gomega.Expect(rows[0].StopDate.UTC().Format(time.RFC3339)).
+			To(gomega.Equal("2026-11-29T12:00:00Z"))
 	})
 
 	ginkgo.It("keys the goal→topic map by the case-preserving title", func() {
@@ -296,7 +321,7 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(err).ToNot(gomega.BeNil())
 	})
 
-	ginkgo.It("excludes a flagged page deferred to the future", func() {
+	ginkgo.It("reports a flagged page deferred to the future as deferred, without dropping it", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Later")}},
 			pages: map[string]VaultAPIPage{
@@ -306,7 +331,24 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 
 		rows, err := source(client, nil).Rows(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Deferred).To(gomega.BeTrue())
+		gomega.Expect(rows[0].DeadPark).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("names an expired defer_date as a dead park, still openable", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Overdue")}},
+			pages: map[string]VaultAPIPage{
+				"t1": taskPage(map[string]any{"defer_date": "2020-01-01"}),
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].DeadPark).To(gomega.BeTrue())
+		gomega.Expect(rows[0].Deferred).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("resolves a goal's owner through its declaring topic", func() {
