@@ -110,6 +110,15 @@ def main() -> int:
     if "status: next" not in block:
         failures.append("the block no longer states `status: next` -> `🚀`")
 
+    # `status: todo` is a documented legacy alias for `next` (vault-cli reads it as one) and
+    # 9 goal pages in the operator's vault still carry it. A legend keyed only on `next`
+    # renders those blank — the regression the bot review caught on 2026-11-30.
+    if "status: todo" not in block:
+        failures.append(
+            "the block no longer names `status: todo` as the legacy alias of `next` — "
+            "every goal page carrying it would render a blank Status cell"
+        )
+
     if failures:
         print("FAIL: goal-row legend contradicts docs/sweep-output.md", file=sys.stderr)
         for f in failures:

@@ -105,9 +105,11 @@ file reaches you, it is a caller bug — say so and render no row for it.
      ever recorded on the goal page — the goal-tier orphan shape, one level up. ⚠️ **Checked
      BEFORE `🔄` and wins over it.**
    - **`🔄 progressing`** — `status: in_progress`, and not `⚠️ problem` above.
-   - **`🚀 ready-to-start`** — `status: next`. ⚠️ **A `next` goal renders `🚀` whatever its
-     `phase`, and whatever the topic manager is doing** — the glyph names the *state*, not a
-     spawnable unit. **It emits no action line:** only tasks are spawned, and the
+   - **`🚀 ready-to-start`** — `status: next`, **or its legacy alias `status: todo`** — 9 goal
+     pages in this vault still carry `todo`, and vault-cli accepts it as an alias for `next` on
+     read, so a legend that keys only on `next` renders those blank. ⚠️ **A `next` goal renders
+     `🚀` whatever its `phase`, and whatever the topic manager is doing** — the glyph names the
+     *state*, not a spawnable unit. **It emits no action line:** only tasks are spawned, and the
      `🚀 READY TO START:` line stays task-only.
 
    ⚠️ **`⌛` is deliberately absent at the goal level, and `UNVERIFIED` is not a bucket.**
@@ -157,7 +159,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
 `mode: tick` — marker first, box indented two spaces under it:
 
 ```text
-14:30 ✓ <Topic> — 6 goals · manager live · 2 🔄 · 1 ⌛ · 3 ✅ · no change
+14:30 ✓ <Topic> — 6 goals · manager live · 2 🚀 · 2 🔄 · 2 ✅ · no change
   ┌──────────────────────────────┬─────────────┬──────────┬─────────┬──────────────┐
   │ Goal                         │ Status      │ Phase    │ Met     │ Manager      │
   ├──────────────────────────────┼─────────────┼──────────┼─────────┼──────────────┤
