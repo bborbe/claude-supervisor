@@ -64,9 +64,11 @@ file reaches you, it is a caller bug — say so and render no row for it.
       `--state`'s detail carries `work=<seconds>s` — the age of the manager's own transcript,
       resolved from the session id `--arm` records — so `OK` means a round OR work inside the
       limit, while `IDLE` means a live gate is watching a manager with neither: armed and woken,
-      producing nothing. An `IDLE` slot is **not** `progressing` (nothing was produced) and
-      **not** a lapse (nothing needs restarting) — render the row with its `IDLE` word so the
-      operator can see a slot that is filled but idle.
+      producing nothing. An `IDLE` slot is **not** a completed round and **not** a lapse
+      (nothing needs restarting) — render the row with its `IDLE` word so the operator can see
+      a slot that is filled but idle. ⚠️ **It never changes the Status cell:** the bucket is
+      `status`-derived (step 3), so an `in_progress` goal with an `IDLE` manager still renders
+      `🔄 progressing` — the `IDLE` word is what says nothing came out of it.
    7. **`today`** — ISO `YYYY-MM-DD`, for the deferred overlay on goal rows.
    8. **The payload path** — where to write the rendered table. Your one write goes there and
       nowhere else. ⚠️ **A caller that passes none has left your only granted write without a
@@ -87,22 +89,33 @@ file reaches you, it is a caller bug — say so and render no row for it.
    ⚠️ **A name matching no file under `24 Goals/` is reported by name and never guessed at.**
    A wrong-file read would state another goal's numbers in this cell.
 
-3. **Classify each goal row.** One cell per goal, from the runbook's own legend — do not
-   invent a second vocabulary:
+3. **Classify each goal row.** One cell per goal, keyed on the goal's **`status`** — the
+   disposition is per `status` at every level, per `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md`
+   § The Status cell. ⚠️ **No bucket below reads `phase` or a liveness verdict.** A bucket
+   keyed on either re-creates the 2026-11-30 defect: inside a topic round the topic manager is
+   live every time it runs, so a liveness-keyed `🚀` is unreachable and a liveness-keyed `🔄`
+   claims every goal the topic declares — including `next` ones nothing is working.
 
    - **`✅ done`** — `status: completed`. ` · aborted` suffix when `status: aborted`.
-   - **`⌛ waiting-approval`** — `phase: todo`. The operator's approval boundary, not a work
-     state. **It emits no action line.**
    - **`⏸️ deferred`** — a `defer_date` still in the future. An overlay, not a bucket: it
      changes the cell and the offer, never the classification.
-   - **`⏸️ blocked/hold`** — `status: hold` or `backlog`.
-   - **`🔄 progressing`** — the topic manager is live, so it is driving this goal's rows.
-   - **`🚀 ready-to-start`** — startable (`phase` `planning`/`execution`) and the topic manager
-     is not live.
-   - **`⚠️ problem`** — startable, the topic manager is not live, and the topic page records no
-     `claude_session_id` while the goal reads `in_progress` **at `phase: execution`**.
-   - **`UNVERIFIED`** — the liveness or cadence verdict was missing or `UNKNOWN`. ⚠️ **Never
-     resolve an undecidable probe either way.**
+   - **`⏸️ blocked/hold`** — `status: hold`. ⚠️ **`status: backlog` renders NO glyph** per the
+     render doc; it is not folded into this bucket.
+   - **`⚠️ problem`** — `status: in_progress`, `phase: execution`, and no `claude_session_id`
+     ever recorded on the goal page — the goal-tier orphan shape, one level up. ⚠️ **Checked
+     BEFORE `🔄` and wins over it.**
+   - **`🔄 progressing`** — `status: in_progress`, and not `⚠️ problem` above.
+   - **`🚀 ready-to-start`** — `status: next`. ⚠️ **A `next` goal renders `🚀` whatever its
+     `phase`, and whatever the topic manager is doing** — the glyph names the *state*, not a
+     spawnable unit. **It emits no action line:** only tasks are spawned, and the
+     `🚀 READY TO START:` line stays task-only.
+
+   ⚠️ **`⌛` is deliberately absent at the goal level, and `UNVERIFIED` is not a bucket.**
+   In the render doc `⌛` is `waiting-on-human`; the goal-level queued state is `status: next`,
+   which the doc renders `🚀` — so a `⌛` bullet here would be a dead bucket. `UNVERIFIED` was
+   only ever the holder for an undecided liveness verdict, and no bucket reads one any more;
+   the **Manager cell** keeps its own `UNVERIFIED` word, and a row whose manager verdict is
+   `UNKNOWN` still renders its `status`-derived bucket above.
 
 4. **Count the goals.** The topic tier has no per-goal slot and no N cap: the topic manager
    drives every goal it declares, so print `<n> goals` and, once, whether the topic manager is
