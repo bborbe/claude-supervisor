@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.79.1
 
 - fix: **the flagged-rows cache round-trips losslessly, so the first tick after a restart no longer opens a deferred or stood-down row.** `FlaggedRow` tags its state fields (`Provenance`, `Stopped`, `StopDate`, `FlagSetAt`, `ProgressHash`, `ProgressTail`, `Met`, `Phase`, `DeferDate`, `Deferred`, `DeadPark`) `json:"-"` because the exec source decodes the Python predicate's payload straight into it. `saveFlaggedCache` marshalled the row set with `json.Marshal` and `loadFlaggedCache` unmarshalled it, so a disk-seeded tick restored every one of those fields zeroed and could not classify a row `deferred`, `stopped`, `awaiting-approval` or `progress-stalled`. Measured 2026-11-30 13:16:50: the first tick after a restart served 63 persisted rows (`served persisted rows … (no read since start)`) and opened 19, including two topic managers whose pages carried a future `defer_date`; 13 s later a fresh read classified both `deferred`. The fix adds a `flaggedCacheRow` DTO that mirrors `FlaggedRow` field-for-field with JSON tags, so the persisted set round-trips losslessly while the exec-source contract (state fields are not JSON-supplied there) is unchanged. Tests: `pkg/flagged_cache_test.go` (a fully-populated row survives save→load; a persisted set holding a deferred topic and a stopped task is skipped by key, not opened) — both fail on the pre-fix code. Change set: `pkg/flagged_cache.go`, `pkg/flagged_cache_test.go`, `CHANGELOG.md`.
 
