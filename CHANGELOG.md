@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.388.0
 - feat: a `Stop` hook now drains a manager wake the attention controller queued while the session's composer was busy (`scripts/pending-wake-drain.py`). The controller persists the deferral and deletes it in the same transaction that returns it, so the hook delivers exactly once; `stop_hook_active` is the loop guard, and every failure path is fail-open so a down controller never costs a session its turn. It must be a `Stop` hook rather than `UserPromptSubmit`: `Stop` fires the instant the turn ends, before any operator input, whereas a prompt-submit drain would be too late whenever the operator's own message starts the next turn. No manager check is needed — the record is keyed by session id, so a session with no queued wake costs one empty POST.
 
 ## v0.387.2
