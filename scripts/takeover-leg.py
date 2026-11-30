@@ -8,7 +8,7 @@ that subject; and a tier never acts on a row whose nearest lower manager reads `
 row is driven twice.
 
 Until this script, that rule had no executable home at all. The nudge and reap legs are prose
-in `agents/goal-drive.md` (steps 1 and 2) and `agents/topic-drive.md`, so a prompt could keep
+in `agents/goal-drive.md` (steps 1 and 2) and `agents/topic-drive-act.md`, so a prompt could keep
 the sentence and drop the call — which is exactly what a prose pin cannot catch. This script
 is the call: the two agent docs ask it and act on its first field, and
 `scripts/tests/test_takeover_leg.py` drives it against a fixture vault.
