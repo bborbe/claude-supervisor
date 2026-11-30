@@ -68,10 +68,9 @@
     "vault": "fixture-tasks",
     "kind": "goal",
     "name": "Goal Stood Down",
-    "expected_state": "open",
-    "expected_decision": "open",
-    "known_gap": "the stood-down goal reads open, so the tick would reopen a deliberately stopped manager. HTTPVaultAPIClient.Page refuses every non-task kind (vaultapi_client.go:199-208), so stopped / stop_date / flag_set_at are never parsed for a goal or topic and standDownHolds (flagged_states.go:23) is always false. Closing this needs vault-api to serve those fields; when it does, promote this entry to held/stopped.",
-    "note": "stop_date newer than flag_set_at should stand the goal down — currently unreadable"
+    "expected_state": "stopped",
+    "expected_decision": "held",
+    "note": "stop_date newer than flag_set_at stands the goal down; the tick reads a goal's stopped/stop_date from the list projection (flagged_rows_vaultapi.go rowForItem), so a deliberately stopped manager is no longer reopened"
   },
   {
     "vault": "fixture-tasks",

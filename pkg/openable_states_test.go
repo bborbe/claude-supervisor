@@ -327,7 +327,27 @@ func oracleRowFor(f oracleFixture) VaultAPIRow {
 		DeferDate: oracleString(f.FM, "defer_date"),
 		BlockedBy: oracleStrings(f.FM, "blocked_by"),
 		Goals:     oracleStrings(f.FM, "goals"),
+		// A goal's deliberate stand-down is served on the list projection, which
+		// the tick reads through these two fields (flagged_rows_vaultapi.go
+		// rowForItem). Without them the fixture would omit the only input
+		// standDownHolds has for a goal.
+		Stopped:  oracleBool(f.FM, "stopped", false),
+		StopDate: oracleTimePtr(f.FM, "stop_date"),
 	}
+}
+
+// oracleTimePtr reads one RFC3339 timestamp from parsed frontmatter, returning nil
+// when absent or unparseable — the fail-closed reading standDownHolds applies.
+func oracleTimePtr(fm map[string]any, key string) *time.Time {
+	text := oracleString(fm, key)
+	if text == "" {
+		return nil
+	}
+	parsed, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return nil
+	}
+	return &parsed
 }
 
 // oracleString reads one scalar from parsed frontmatter.
