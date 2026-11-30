@@ -127,6 +127,10 @@ var (
 	// JSON, empty rows, an unknown kind, an empty or unsafe name, an empty or
 	// unconfigured vault. Nothing has been opened when it is returned.
 	ErrInvalidOpenRequest = stderrors.New("invalid open request")
+	// ErrInvalidManagerRequest is returned when a manager request — a drive — is
+	// malformed: not JSON, or naming no session. Nothing has been typed when it is
+	// returned.
+	ErrInvalidManagerRequest = stderrors.New("invalid manager request")
 	// ErrNoLauncher is returned when a vault or cwd resolves to no launcher.
 	//
 	// Never defaulted to the bare `claude` binary: that routes around the router

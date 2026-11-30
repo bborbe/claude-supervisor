@@ -189,6 +189,14 @@ type SupervisorPolicy struct {
 	// read may hold a card for any session. Nil means no store is configured and
 	// is treated as "no cards", not as a read failure.
 	OpenCards OpenCardReader
+	// StandingGrants, when set, is read before a park is left for the manager: a
+	// stored grant that covers this call releases it with no new card. Nil
+	// disables the read, which is the behaviour every build before this field had.
+	StandingGrants StandingGrantReader
+	// TierGuard re-classifies the LIVE call before a standing grant releases it.
+	// Its zero value refuses (Refusal fails closed), so a daemon that cannot
+	// classify never releases a grant — the correct degradation.
+	TierGuard PermissionTierGuard
 }
 
 // NewSupervisorWithPolicy creates a Supervisor with an approval policy.
@@ -608,6 +616,17 @@ func (s *supervisor) applyPolicy(ctx context.Context, id string, c *child, quest
 	}
 	verdict := s.policy.Decider.Decide(ctx, id, c.policy, question)
 	if verdict.Action != ActionAllow && verdict.Action != ActionDeny {
+		// A stored standing grant releases a call the rules escalate, before the
+		// park is left for the manager. The live tier is re-classified inside
+		// standingGrantAllows, so a store file never releases an operator-tier
+		// action.
+		if grant, ok := standingGrantAllows(
+			ctx, s.policy.StandingGrants, s.policy.TierGuard, question,
+		); ok {
+			if s.releaseStandingGrant(ctx, id, c, question, grant) {
+				return true
+			}
+		}
 		// Escalate: leave the park exactly where it is, for the manager — and
 		// record it, or the log reads as "the policy saw nothing".
 		s.policy.Decider.RecordDecided(ctx, id, c.policy, question, verdict)
