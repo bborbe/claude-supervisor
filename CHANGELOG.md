@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the fleet drives the flagged rows a blocker gates, instead of only counting them.** `commands/steps/flagged-drive.md` (new) reads `/api/1.0/openable`, selects every row the census reports `reason: blocked`, drops blockers that a live session is already working, and posts ONE set-keyed card naming the unclaimed blockers — with the same `^ANSWERED:` guard and open-scoped dedup as the batch card. It never clears a `blocked_by`: `openBlockersOf` (`bborbe/claude-wrapper`, `pkg/flagged_rows_vaultapi.go:245`) already drops the blockers the index reports `completed`, so a row reads `blocked` only while a blocker is genuinely open, and a step that also wrote the field would be a second reader of the same predicate. Router row `16b` in `commands/fleet-drive.md`. Measured 2026-11-30 against the live census: 22 blocked rows, 22 unclaimed blockers, goal and task kinds both. Change set: commands/steps/flagged-drive.md, commands/fleet-drive.md, CHANGELOG.md.
+
 ## v0.389.1
 
 - fix: **`/supervisor:stop <goal>` now stamps `stopped: true` + `stop_date` on the goal page, so a deliberately stood-down goal manager is no longer resumed by the wrapper's flagged tick.** A goal stand-down wrote only `goal--<base>.stopped` into the liveness state dir, and the flagged tick populates `Stopped`/`StopDate` only for `kind == "task"` — its `reasonStopped` branch (`flagged_tick.go:1826`) was starved of input for goals, so an ABSENT stopped goal was resumed. New `scripts/goal-standdown.py` (mirrors `task-standdown.py`) resolves the goal by name and writes the pair through `vault-cli goal set`; `commands/stop.md` calls it for the `goal` branch in both the by-name form and the bare manager limb. Tests: `scripts/tests/test_goal_standdown.py`. Change set: `scripts/goal-standdown.py` (new), `scripts/tests/test_goal_standdown.py` (new), `commands/stop.md`, `CHANGELOG.md`.
