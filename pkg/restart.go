@@ -261,8 +261,10 @@ func (s *RosterToolServer) planAbsentRestart(
 	callerSessionID string,
 ) (restartPlan, error) {
 	// ⚠️ Absence is VERIFIED, never trusted: a session the registry still names has
-	// a process, so the absent path would bypass busy-target, the hold and the
-	// kill-confirmation. The registry is the same authority the live path uses.
+	// a process, so the absent path would bypass busy-target and the kill-confirmation.
+	// The registry is the same authority the live path uses. The hold is NOT implied by
+	// absence — a held session can have exited and left no registry entry — so it is
+	// checked separately below rather than assumed.
 	if s.Registry != nil {
 		entries, err := s.Registry.Entries(ctx)
 		if err != nil {
@@ -277,6 +279,17 @@ func (s *RosterToolServer) planAbsentRestart(
 				)
 			}
 		}
+	}
+	// ⚠️ The hold applies to THIS path too: absence proves there is no live process,
+	// not that the session is unheld. A held session that has exited leaves no registry
+	// entry, so without this check `absent: true` would resume exactly the session the
+	// operator's hold exists to keep down — the one bypass this path must not offer.
+	if refusal, holdErr := s.restartHoldRefusal(ctx, sessionID); holdErr != nil {
+		return restartPlan{}, holdErr
+	} else if refusal != "" {
+		return restartPlan{}, restartRefusal(
+			ctx, refusal, sessionID, "the session is held, and only the operator releases a hold",
+		)
 	}
 	row, err := s.restartLedgerRow(ctx, sessionID)
 	if err != nil {

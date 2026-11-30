@@ -317,6 +317,75 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.It("refuses an absent resume of a held session as held-session", func() {
+		// A held session that has exited leaves no registry entry, so absence alone
+		// must not release the hold: the operator's hold outlives the process.
+		server := &RosterToolServer{
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Cwd: "/tmp"},
+			}},
+			Hold:       func(context.Context, string) (HoldState, error) { return HoldHeld, nil },
+			Supervisor: &toolSupervisor{live: make(chan Event, 8)},
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"absent":     true,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalHeldSession))
+	})
+
+	ginkgo.It("builds an agent's opening turn from the task that claims its session", func() {
+		dir, err := os.MkdirTemp("", "restart-prompt-*")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { _ = os.RemoveAll(dir) })
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "25 Tasks", "Fix the Thing.md"),
+			[]byte("---\nclaude_session_id: s1\nstatus: in_progress\n---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
+		server := &RosterToolServer{
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
+					Label: "task", Cwd: "/tmp"},
+			}},
+			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			Supervisor:  supervisor,
+			KillProcess: func(int) error { return nil },
+		}
+		// No caller prompt: the wrapper resolves the task by session id itself.
+		_, err = server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"absent":     true,
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(supervisor.sent).
+			To(gomega.ContainElement(`/vault-cli:work-on-task "Fix the Thing"`))
+	})
+
+	ginkgo.It("leaves a manager's opening turn to the caller", func() {
+		dir, err := os.MkdirTemp("", "restart-prompt-*")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { _ = os.RemoveAll(dir) })
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "25 Tasks", "Manage the Thing.md"),
+			[]byte("---\nclaude_session_id: s1\nstatus: in_progress\n---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+		}
+		// A manager's subject is only the caller's to resolve, so the auto-built
+		// prompt must not be invented for it.
+		prompt := server.restartPrompt(ctx, restartSessionArgs{SessionID: "s1"},
+			restartPlan{role: RoleManager})
+		gomega.Expect(prompt).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("resumes the session headless through the supervisor", func() {
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{
