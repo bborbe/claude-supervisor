@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.393.1
 
 - docs: **the two pages that described a hold now describe the target model.** `docs/permission-allowlist.md` § *The hold, and when the manager does not act* named `pkg/hold-event-sink.go`, `pkg/release-expired-holds-job.go` and `ManagerHoldWindow` ≈ 530 s — none of which exists; the mechanism was replaced by a controller-computed `target` and a nullable `escalate_at`. The section is now § *The target, and when the manager does not act*: the board renders `target == operator`, a manager's gate feed renders `target == its own subject` (with the registration the filter reads), nothing is withheld, and an unanswered card climbs one tier at its deadline (goal 120 s → topic 300 s → fleet 600 s → operator terminal), never descending. `commands/steps/worker-channels.md:20` carried the same stale "~9 min (530 s)" hold and now states the target and the climb. The rubric row that read "carries no operator hold" reads "the card is not `operator`-tier", because that is the condition the answerer actually checks. Change set: `docs/permission-allowlist.md`, `commands/steps/worker-channels.md`, `CHANGELOG.md`.
 
