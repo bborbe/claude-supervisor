@@ -134,10 +134,10 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/park-event.py register \
-     --event "<what is awaited, in words>" --recheck "$INSTANT" [--task "<name>"]
+     --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" [--task "<name>"]
    ```
 
-   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event.py` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
 
 10. **Report:**
 
