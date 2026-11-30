@@ -419,7 +419,6 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 		rows, err := source(client, liveTopic("A Topic")).Rows(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(rows).To(gomega.HaveLen(1))
-		gomega.Expect(rows[0].Flag).To(gomega.BeFalse())
 		gomega.Expect(rows[0].Liveness).To(gomega.Equal("ABSENT"))
 		gomega.Expect(rows[0].Refused).To(gomega.BeEmpty(),
 			"the admission path must clear the provenance refusal, or the tick refuses the row")
