@@ -126,6 +126,10 @@ Measured 2026-09-19: **four sessions** were parked on that gate at once, every o
 
 2. **Then drive — re-check each candidate, then nudge what survives**
 
+⚠️ **Before any start or nudge, check the goal's resource lock** (`docs/resource-locks.md`):
+`python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resource-lock.py --vault <v> --goal "<goal>" --check` — the script resolves the declaring topic and the resource from the goal.
+`wait` → render `WAITING` naming the holder, do not act; `go` → `--acquire --session "$CLAUDE_CODE_SESSION_ID"` before a start, and if it returns `held` treat it as `wait` (do not start); `not-declared` (a goal no topic declares) → proceed unlocked; `cannot-tell` → hold. `--release` on reap.
+
 The caller's classification is a **snapshot, and you run after it**: the sweep read the task files, the caller then probed orphan liveness, and only then did it dispatch you. A worker that moved in that window is classified `stuck` and would be nudged anyway — measured 2026-09-23, two of four nudged workers replied that the nudge was wrong, one of them having updated its task file inside the same minute the sweep read it. So **every candidate is re-checked on disk this run, and either check dropping it means no message.** A nudge is a message, never an instruction to invent scope.
 
 **Check 1 — freshness: did the task file move since the sweep read it?**

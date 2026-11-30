@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""`goal-standdown.py` — the goal tier's deliberate-stop page marker.
+
+Why this exists
+---------------
+`task-standdown.py` stamps `stopped: true` + `stop_date` on a task page, and that pair
+is what the wrapper's flagged tick reads (`claude-wrapper/pkg/flagged_rows_vaultapi.go`,
+`taskFields`). A **goal** had no such field: `/supervisor:stop <goal>` wrote only
+`goal--<base>.stopped` into the liveness state dir, and the flagged tick never consults
+that file for goals — it populates `Stopped`/`StopDate` only for `kind == "task"`, so a
+stood-down goal manager was **resumed** on ABSENT. This writes the page field, the same
+read path the task tier uses, so a deliberately stopped goal stays stopped.
+
+The manager marker is not removed: `manager-liveness.py --stop` still writes
+`<branch>--<base>.stopped` (a deliberate stand-down must not read as a lapse). This adds
+the page field on top, exactly as the task tier does.
+
+Usage
+-----
+    goal-standdown.py --subject "<goal>" [--vault <name>]          stamp stopped + stop_date
+    goal-standdown.py --clear --subject "<goal>" [--vault <name>]  clear them
+
+Output — one line on stdout, `<verdict>` TAB `<name-or-empty>`:
+
+  stopped      both keys written
+  cleared      both keys removed
+  no-goal      no goal named <subject> resolves in the vault
+  ambiguous    the name matched more than one goal
+  cannot-tell  the vault read or the write failed. ⚠️ Never collapsed into `no-goal`:
+               "no such goal" and "I could not look" license opposite acts.
+
+Exit codes: 0 for `stopped`/`cleared`, 1 for every refusal, 2 for usage.
+"""
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+STOPPED = "stopped"
+STOP_DATE = "stop_date"
+
+
+def run(cmd, timeout=60):
+    """Run a command; `None` on an OSError or timeout, else the CompletedProcess."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def goals(vault):
+    """`[name, ...]` for the vault's goals, or `None` when the list is unreadable.
+
+    `None` is the third state. An empty list would read as "the vault has no goals",
+    which would turn every name into `no-goal` — a false answer about a goal that exists.
+    """
+    cmd = ["vault-cli", "goal", "list", "--output", "json"]
+    if vault:
+        cmd += ["--vault", vault]
+    proc = run(cmd, timeout=30)
+    if proc is None or proc.returncode != 0:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    if not isinstance(payload, list):
+        return None
+    names = []
+    for entry in payload:
+        if isinstance(entry, dict):
+            name = (entry.get("name") or "").strip()
+            if name:
+                names.append(name)
+    return names
+
+
+def resolve(subject, names):
+    """`(name, ambiguous, reason)` for the goal matching `subject`.
+
+    Exact match first, then a case-insensitive pass. More than one match at either tier
+    is `ambiguous` — never a first-wins guess, which would stamp the wrong page.
+    """
+    for match in (
+        [n for n in names if n == subject],
+        [n for n in names if n.lower() == subject.lower()],
+    ):
+        if len(match) == 1:
+            return match[0], False, ""
+        if len(match) > 1:
+            return "", True, "ambiguous name"
+    return "", False, "no goal named %r" % subject
+
+
+def set_field(name, key, value, vault):
+    """One `vault-cli goal set`. Returns `None` on success, a reason string on failure."""
+    cmd = ["vault-cli", "goal", "set", name, key, value]
+    if vault:
+        cmd += ["--vault", vault]
+    proc = run(cmd)
+    if proc is None:
+        return "timed out"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
+def clear_field(name, key, vault):
+    """Clear one field via `vault-cli goal clear`. Returns `None` on success."""
+    cmd = ["vault-cli", "goal", "clear", name, key]
+    if vault:
+        cmd += ["--vault", vault]
+    proc = run(cmd)
+    if proc is None:
+        return "timed out"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
+def field_present(name, key, vault):
+    """Whether `key` still resolves on the goal — the clear's own verification."""
+    cmd = ["vault-cli", "goal", "get", name, key]
+    if vault:
+        cmd += ["--vault", vault]
+    proc = run(cmd, timeout=30)
+    return proc is not None and proc.returncode == 0
+
+
+def now_iso():
+    """RFC3339 with the local offset — the shape `vault-cli` writes for a datetime."""
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _lookup(args):
+    """`(name, ambiguous)` — printing the refusal verdict and returning `(None, ...)`.
+
+    The vault list is read first so `cannot-tell` stays reachable: an unreadable list must
+    never render as `no-goal`.
+    """
+    names = goals(args.vault)
+    if names is None:
+        print("cannot-tell\t")
+        print("vault-cli goal list is unreadable — 'no such goal' would be "
+              "indistinguishable from a failed read", file=sys.stderr)
+        return None, False
+    name, ambiguous, reason = resolve(args.subject.strip(), names)
+    if ambiguous:
+        print("ambiguous\t")
+        return None, True
+    if not name:
+        print("no-goal\t")
+        print(reason, file=sys.stderr)
+        return None, False
+    return name, False
+
+
+def stamp(args):
+    name, _ = _lookup(args)
+    if not name:
+        return 1
+    reason = set_field(name, STOPPED, "true", args.vault)
+    if reason:
+        print("cannot-tell\t%s" % name)
+        print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
+        return 1
+    # The date is informational, so a failure here is reported and does not undo the stop:
+    # `stopped` is the operative key and every reader gates on it alone.
+    date_reason = set_field(name, STOP_DATE, now_iso(), args.vault)
+    if date_reason:
+        print("stopped\t%s" % name)
+        print("⚠️ %s was not written (%s); %s stands and is what the readers honour"
+              % (STOP_DATE, date_reason, STOPPED), file=sys.stderr)
+        return 0
+    print("stopped\t%s" % name)
+    return 0
+
+
+def clear(args):
+    name, _ = _lookup(args)
+    if not name:
+        return 1
+    for key in (STOPPED, STOP_DATE):
+        reason = clear_field(name, key, args.vault)
+        # A key that is already absent is the state we want, so a refusal here is only a
+        # failure when the field is still present afterwards — checked by re-reading.
+        if reason and field_present(name, key, args.vault):
+            print("cannot-tell\t%s" % name)
+            print("could not clear %s: %s" % (key, reason), file=sys.stderr)
+            return 1
+    print("cleared\t%s" % name)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Stamp or clear the goal-tier deliberate-stop marker"
+    )
+    parser.add_argument("--subject", default="", help="goal name")
+    parser.add_argument("--vault", default="", help="vault name (default: vault-cli's)")
+    parser.add_argument("--clear", action="store_true", help="clear the marker")
+    args = parser.parse_args(argv)
+
+    if not args.subject.strip():
+        parser.error("--subject is required")
+    if args.clear:
+        return clear(args)
+    return stamp(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
