@@ -90,7 +90,10 @@ def main() -> int:
         if key not in defn:
             failures.append(f"{glyph!r} does not name its key {key!r} — it is not status-keyed")
 
-    if "⌛" in bullets:
+    # ⚠️ The key is the WHOLE backticked label (`⌛ waiting-approval`), never the glyph alone —
+    # `"⌛" in bullets` is therefore always False and guards nothing. Match on the label's first
+    # token. Measured 2026-11-30: the bot review caught this dead branch on the first push.
+    if any(label.split()[0].rstrip("️") == "⌛" for label in bullets):
         failures.append(
             "`⌛` is a bucket again — the doc's `⌛` is waiting-on-human and has no goal-level "
             "producer; `status: next` renders `🚀`"

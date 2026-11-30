@@ -240,8 +240,9 @@ across separate sessions, every one a false violation.
     startable, `phase: todo`, and **phase unknown** (absent or unrecognised — bucket it
     separately, never silently into one of the other two). ⚠️ **Never recommend flipping
     `todo → planning`** — that flip is the operator's own approval. ⚠️ **This reads `phase`,
-    not the Status cell** — a `phase: todo` goal's cell reads `🚀 ready-to-start`, which is a
-    state label and not a startability verdict.
+    not the Status cell** — the cell is `status`-derived, so a goal at `status: next` renders
+    `🚀 ready-to-start` whatever its `phase`; the glyph is a state label, never a startability
+    verdict.
 
 15. **SLOTS** — `SKIPPED — retired`. The per-topic slot ranking lived in `topic-spawn.py --rank`,
     which retired with the per-topic N ranking (2026-11-24): goal managers still exist and own
