@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.390.2
 - fix: **the last "goal-manager tier removed" claim is corrected.** `scripts/tests/test_session_tiers_chain_keepers.py` said the measured chain followed "the goal-manager tier was removed"; the per-goal-manager *slot* is what left the chain, and goal managers still exist and own their goals' workers (2026-11-28). Comment only; no test logic changed.
 
 ## v0.390.1
