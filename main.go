@@ -263,7 +263,6 @@ type restartFlags struct {
 	reason    *string
 	allowBusy *bool
 	absent    *bool
-	role      *string
 }
 
 func registerRestartFlags() restartFlags {
@@ -280,8 +279,6 @@ func registerRestartFlags() restartFlags {
 			"lift busy-target for the one caller that resumes mid-turn by design"),
 		absent: flag.Bool("restart-absent", false,
 			"resume a session with NO live process (the fleet-keeper's --absent path): no pid is killed"),
-		role: flag.String("restart-role", "",
-			"the role of an absent session whose ledger row carries none (manager, agent or human)"),
 	}
 }
 
@@ -294,7 +291,7 @@ func maybeRunRestartCLI(ctx context.Context, flags restartFlags) {
 		os.Exit(runRestartCLI(
 			ctx, *reloadFleetConfig.daemon, *flags.session, *flags.mode,
 			*flags.prompt, *flags.reason, *flags.allowBusy,
-			*flags.absent, *flags.role, os.Stdout, os.Stderr,
+			*flags.absent, os.Stdout, os.Stderr,
 		))
 	}
 }
@@ -1358,7 +1355,6 @@ func runRestartCLI(
 	ctx context.Context,
 	daemonURL, sessionID, mode, prompt, reason string,
 	allowBusy, absent bool,
-	role string,
 	stdout, stderr io.Writer,
 ) int {
 	body := map[string]any{"session_id": sessionID}
@@ -1376,9 +1372,6 @@ func runRestartCLI(
 	}
 	if absent {
 		body["absent"] = true
-	}
-	if role != "" {
-		body["role"] = role
 	}
 	raw, ok := postFleetRoute(ctx, daemonURL, "/api/1.0/restart", "restart", body, stderr)
 	if !ok {

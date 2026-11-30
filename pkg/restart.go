@@ -53,6 +53,9 @@ const (
 	// RestartRefusalOverrideNotPermitted refuses a mode override from a caller
 	// that is neither the operator's own route nor a manager/human session.
 	RestartRefusalOverrideNotPermitted = "override-not-permitted"
+	// RestartRefusalNotAbsent refuses an absent resume of a session the registry
+	// still names — it has a process, so the live path applies.
+	RestartRefusalNotAbsent = "not-absent"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -84,10 +87,10 @@ type restartSessionArgs struct {
 	// Absent resumes a session that has NO live process: no registry entry, no pid
 	// to kill. The ledger row supplies its role, cwd and label. This is the
 	// fleet-keeper's `--absent` path, which the kill+resume verb cannot otherwise
-	// serve.
+	// serve. ⚠️ It is verified against the registry: a session the registry still
+	// names is refused `not-absent`, so the flag cannot bypass busy-target or the
+	// hold.
 	Absent bool `json:"absent"`
-	// Role names the role of an absent session whose ledger row carries none.
-	Role string `json:"role"`
 }
 
 // restartSession restarts one existing session id.
@@ -250,6 +253,24 @@ func (s *RosterToolServer) planAbsentRestart(
 	sessionID string,
 	callerSessionID string,
 ) (restartPlan, error) {
+	// ⚠️ Absence is VERIFIED, never trusted: a session the registry still names has
+	// a process, so the absent path would bypass busy-target, the hold and the
+	// kill-confirmation. The registry is the same authority the live path uses.
+	if s.Registry != nil {
+		entries, err := s.Registry.Entries(ctx)
+		if err != nil {
+			return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
+		}
+		for _, entry := range entries {
+			if entry.SessionID == sessionID {
+				return restartPlan{}, restartRefusal(
+					ctx, RestartRefusalNotAbsent, sessionID,
+					"the registry still names the session, so it is not absent — use a live "+
+						"restart, which kills the pid and checks busy/hold first",
+				)
+			}
+		}
+	}
 	row, err := s.restartLedgerRow(ctx, sessionID)
 	if err != nil {
 		return restartPlan{}, err
@@ -261,14 +282,14 @@ func (s *RosterToolServer) planAbsentRestart(
 				"cannot be resolved",
 		)
 	}
+	// The role is the LEDGER's, never the caller's: a caller-named role would let an
+	// agent session mint a manager by asking for one.
 	role := strings.TrimSpace(row.Role)
-	if role == "" {
-		role = strings.TrimSpace(body.Role)
-	}
 	if role == "" {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalRoleUndetermined, sessionID,
-			"absent resume: neither the ledger row nor the caller names a role",
+			"absent resume: the ledger row carries no role, so the resume's mode cannot be "+
+				"decided from the session's own record",
 		)
 	}
 	cwd := strings.TrimSpace(row.Cwd)

@@ -264,6 +264,42 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 		ctx = context.Background()
 	})
 
+	ginkgo.It("refuses an absent resume of a session the registry still names", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Cwd: "/tmp"},
+			}},
+			Supervisor:  &toolSupervisor{live: make(chan Event, 8)},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"absent":     true,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalNotAbsent))
+	})
+
+	ginkgo.It("refuses an absent resume whose ledger row carries no role", func() {
+		server := &RosterToolServer{
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Cwd: "/tmp"},
+			}},
+			Supervisor: &toolSupervisor{live: make(chan Event, 8)},
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"absent":     true,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalRoleUndetermined))
+	})
+
 	ginkgo.It("resumes an absent session from its ledger row without killing anything", func() {
 		var killed []int
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
