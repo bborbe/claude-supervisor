@@ -426,8 +426,9 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 	})
 
 	ginkgo.It("admits at most the cap and marks the rest admission-capped", func() {
-		// The ruling's written rule: 3 absent rows yield exactly 2 admissions and a
-		// re-check drop. Priority decides which two; the third is held, not dropped.
+		// The ruling's written rule: 3 absent rows yield exactly 2 admissions. The
+		// third is held for the next tick (admission-capped), not dropped — the
+		// separate re-check case below covers a row that resumed itself.
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{
 				"goal": {
@@ -459,6 +460,55 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 		gomega.Expect(byName["Mid"].Refused).To(gomega.BeEmpty(), "second priority admitted")
 		gomega.Expect(byName["Low"].Refused).To(gomega.Equal([]string{RefusalAdmissionCapped}),
 			"the third is held for the next tick, not dropped")
+	})
+
+	ginkgo.It("does not admit a goal whose manager resumed itself between sweep and tick", func() {
+		// The still-absent re-check. A manager that came back after the sweep reads
+		// LIVE on this tick's own liveness probe, so it is neither admitted nor
+		// capped — admitting it would put a second writer on a live process. Delete
+		// the `Liveness != "ABSENT"` guard and this case fails: the row would be
+		// admitted and its provenance refusal cleared.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Back Already", Status: "in_progress", Vault: "v",
+						SessionID: "s-live", Priority: 9},
+					{ID: "g2", Title: "Still Down", Status: "in_progress", Vault: "v",
+						SessionID: "s-crashed", Priority: 1},
+				},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Back Already]]", "[[Still Down]]"},
+				}},
+			},
+		}
+		registry := &fakeFleetRegistry{entries: []RegistryEntry{
+			{SessionID: "topic-mgr", Name: "A Topic", PID: 1},
+			{SessionID: "s-live", PID: 2},
+		}}
+
+		rows, err := source(client, registry).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+
+		live, ok := byName["Back Already"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(live.Liveness).To(gomega.Equal("LIVE"))
+		gomega.Expect(live.Refused).To(gomega.ContainElement(
+			gomega.ContainSubstring(RefusalProvenanceUnrecorded)),
+			"a resumed manager is not admitted: its provenance refusal stays")
+		gomega.Expect(live.Refused).ToNot(gomega.ContainElement(RefusalAdmissionCapped),
+			"it is not capped either — it is simply not this path's subject")
+
+		down, ok := byName["Still Down"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(down.Refused).To(gomega.BeEmpty(),
+			"the absent manager is still admitted, even at lower priority")
 	})
 
 	ginkgo.It("does not admit an absent topicless goal — that one is keepalive's", func() {
