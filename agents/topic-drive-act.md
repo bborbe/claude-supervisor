@@ -1,6 +1,6 @@
 ---
-name: topic-drive
-description: Perform the TOPIC sweep's act leg for ONE topic — drive each declared goal's rows directly (the goal-drive act leg the goal round ran), skipping any goal whose own manager reads `owner` (a goal manager owns its goal's workers; the topic tier takes over only its open workers when that manager is gone). Dispatched by /supervisor:topic-drive (operator, by hand) and by /supervisor:topic-loop (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
+name: topic-drive-act
+description: Perform the TOPIC sweep's act leg for ONE topic — drive each declared goal's rows directly (the goal-drive act leg the goal round ran), skipping any goal whose own manager reads `owner` (a goal manager owns its goal's workers; the topic tier takes over only its open workers when that manager is gone). Dispatched by the /supervisor:topic-drive round (operator, by hand) and by /supervisor:topic-loop (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
 model: sonnet
 tools: Read, Bash, Task
 allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(date:*), Bash(wezterm cli list:*)

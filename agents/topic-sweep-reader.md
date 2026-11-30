@@ -51,12 +51,15 @@ file reaches you, it is a caller bug — say so and render no row for it.
       **You must not read the clock yourself.**
    5. **The manager verdicts**, as `<topic> → LIVE | ABSENT | UNKNOWN`, from the caller's
       `session-liveness.py --check` over the **topic page's** `claude_session_id`.
-      ⚠️ **The goal-manager tier is retired** — a goal page's `claude_session_id` is a retired
-      record and is not probed; there is no per-goal manager session.
+      ⚠️ **Goal managers exist and are an ownership source (2026-11-28), but this slot carries
+      only the TOPIC manager's verdict.** A goal's own manager is resolved per goal by
+      `takeover-leg.py` at the act leg, never by a blanket probe here — so a goal page's
+      `claude_session_id` is not probed in this step.
    6. **The cadence verdicts**, as `<topic> → OK | WORKING | LAPSED | IDLE | STALE | STOPPED | SLEEPING | UNARMED | INVALID | WRONG-BRANCH`, from the
       caller's `manager-liveness.py --state --subject <topic> --branch topic --vault <vault-root>`.
-      ⚠️ **The goal-manager tier is retired** — there is no per-goal manager to probe; the topic
-      manager drives each declared goal's rows directly, so its cadence is the one loop reading.
+      ⚠️ **This slot carries the TOPIC manager's cadence only.** A goal manager's cadence is
+      its own, read by the takeover gate per goal (`takeover-leg.py`) at the act leg — not by
+      this loop reading.
       ⚠️ **The record carries a WORK SIGNAL alongside round cadence, and `IDLE` is its verdict.**
       `--state`'s detail carries `work=<seconds>s` — the age of the manager's own transcript,
       resolved from the session id `--arm` records — so `OK` means a round OR work inside the
@@ -101,16 +104,18 @@ file reaches you, it is a caller bug — say so and render no row for it.
    - **`UNVERIFIED`** — the liveness or cadence verdict was missing or `UNKNOWN`. ⚠️ **Never
      resolve an undecidable probe either way.**
 
-4. **Count the goals.** There is no per-goal manager and no N cap: the topic manager drives
-   every goal it declares, so print `<n> goals` and, once, whether the manager is live.
-   ⚠️ **N = 3 was the goal-manager slot cap and retired with the tier** — do not print it.
+4. **Count the goals.** The topic tier has no per-goal slot and no N cap: the topic manager
+   drives every goal it declares, so print `<n> goals` and, once, whether the topic manager is
+   live. A goal's own manager is resolved per goal by `takeover-leg.py` at the act leg.
+   ⚠️ **The old N = 3 per-goal slot cap is retired** — do not print it.
 
 5. **Render the table** with `python3 .../scripts/box-table.py`, whose stdin contract is
    `${CLAUDE_PLUGIN_ROOT}/docs/sweep-output.md` — **that file is the single source for the
    frame, columns, widths and icons.** Never hand-draw the box.
 
-   **Manager cell** — the **topic manager**, the same on every row (there is no per-goal
-   manager). The delimiter is the liveness verdict: `[<sid8>]` live, `(<sid8>)` not live, `—`
+   **Manager cell** — the **topic manager**, the same on every row (this slot carries the topic
+   tier's manager only; a goal's own manager is resolved per goal by `takeover-leg.py`). The
+   delimiter is the liveness verdict: `[<sid8>]` live, `(<sid8>)` not live, `—`
    no id recorded, `UNVERIFIED` when the probe could not decide. The word after it is the
    topic's cadence (`OK` / `WORKING` / `LAPSED` / `IDLE` / `STALE` / `STOPPED` / `SLEEPING` /
    `INVALID`). `WORKING` is a live manager mid-turn with no round inside the limit, never
