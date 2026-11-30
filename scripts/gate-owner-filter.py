@@ -241,6 +241,30 @@ stderr — which is what makes an empty result legible as "nothing to filter" ra
 than "the filter is broken". `excluded` is a separate family from `dropped` on
 purpose: see § GOAL SCOPE.
 
+## TARGET — the manager's feed renders only its own subject
+
+Every hop above decides ownership from the SPAWN EDGE and the vault, which answers *who
+raised this* — not *which tier the controller routed it to*. The attention controller now
+computes a `target` per item (`operator`, `goal:<title>`, `topic:<title>`, `fleet`) and a
+manager's gate feed must render exactly the items whose target is its own subject: an
+`operator` item belongs on the operator's board (which renders only `operator`), and another
+manager's item belongs on THAT manager's feed. Without this hop every manager sees every
+manager-targeted card, which is the race the target model exists to end.
+
+⚠️ **An EMPTY target is dropped, not kept.** It reads as `operator` on the board side
+(`operatorTargetedItems`), so keeping it here would put one item on two surfaces and let a
+manager answer the operator's card. An item nobody computed a target for is not evidence
+that this manager owns it.
+
+⚠️ **The filter is inert when this watcher's own subject is unknown** — a worker, a bare
+session, a `--pane` diagnostic — because those must keep answering the gates they are shown,
+and the ownership filter still decides. The arm prints a `TARGET` line either way, so an
+unfiltered feed is visible rather than assumed.
+
+⚠️ **The residual is the `--producer` override**, whose output carries no `target`; the arm
+names that too. The default path (`GET /api/1.0/who-needs-me`) carries it, and
+`targeted_for_own` is the one place the rule lives.
+
 ## STOOD DOWN — a live manager whose round stopped
 
 Every hop above decides from the spawn edge and the live registry, and both
@@ -407,6 +431,12 @@ WHO_NEEDS_ME_TIMEOUT_SECONDS = 5.0
 #: this is belt-and-braces rather than the primary selection — but a section that
 #: later widens must not silently widen what wakes a manager.
 NEEDS_YOU_KINDS = ("permission", "question")
+
+#: The target the fleet tier answers to — `pkg/attention-target.go`'s `FleetTarget`.
+#: A bare value, never `fleet:<slug>`: there is exactly one fleet, so the rung names no
+#: subject. A literal rather than an import: this script runs with no Go module on disk,
+#: and the wire value is the store's contract, not this repo's.
+FLEET_TARGET = "fleet"
 
 # ⚠️ THE ARM'S MEMORY, AND WHY IT IS A FILE RATHER THAN `previous = None`. The loop
 # below is a change-detector WITHIN an arm; across arms it had no memory at all, so
@@ -1786,8 +1816,75 @@ def log_emissions(rows, items, scope, self_id, now=None, root=None):
         return exc
 
 
-def endpoint_snapshot(endpoint=None, timeout=WHO_NEEDS_ME_TIMEOUT_SECONDS):
-    """`(rows, records, error)` — the feed and its headless rows from ONE service read.
+def own_targets(self_id):
+    """The controller-computed targets this watcher's own subject answers to.
+
+    `{"goal:<title>"}` for a goal manager, `{"topic:<title>"}` for a topic manager,
+    `{"fleet"}` for the Fleet Manager. An EMPTY set is "this watcher's subject is
+    unknown" — a worker, a bare session, a `--pane` diagnostic — and the caller then
+    keeps every item, because the ownership filter downstream still decides.
+
+    ⚠️ **The operand is the manager's own registration, not the vault scope.** A goal
+    manager's `Scope.self_goals` names the same title, but a TOPIC manager's scope never
+    resolves (topic pages are not walked), so scope alone would leave every topic
+    manager's feed unfiltered — the leak this filter exists to close. `owner.registration()`
+    is the file the tier resolution itself wrote, so the filter and the tier decision
+    cannot disagree, and it carries the `branch` that makes `topic:` expressible at all.
+
+    Read once per arm: `owner.py` § Cost — a caller on a hot path caches its own subject
+    rather than re-resolving it per poll.
+    """
+    if not self_id:
+        return frozenset()
+    try:
+        subject, branch, _why = _owner().registration(self_id)
+    except Exception:  # noqa: BLE001 — a resolver crash must not take the arm down
+        return frozenset()
+    if not subject:
+        return frozenset()
+    if branch == "fleet":
+        return frozenset({FLEET_TARGET})
+    if branch in ("goal", "topic"):
+        return frozenset({branch + ":" + subject})
+    # A `task`-branch registration names no rung the target model has (goal → topic →
+    # fleet → operator), so it resolves no target — the fail-open direction, announced.
+    return frozenset()
+
+
+def targeted_for_own(items, own):
+    """`(kept, saw_target, considered)` — the items whose `target` is this watcher's own.
+
+    SC2's manager half: a manager's gate feed renders exactly the items whose
+    controller-computed `target` is its own subject. `operator`, an EMPTY target, and
+    every OTHER manager's subject are dropped. An empty target reads as `operator` (the
+    operator board's own fail-open), so rendering it here would put one item on two
+    surfaces and let a manager answer the operator's card.
+
+    ⚠️ **A two-item fixture that only drops `operator` would pass and still leak every
+    other manager's cards** — the different-subject case is the one this filter exists
+    for, and it is the case a fixture that omits it cannot fail.
+
+    ⚠️ **`own` empty means "unknown subject", and then nothing is filtered.** A worker,
+    a bare session and a `--pane` diagnostic all resolve no subject, and every one of
+    them must keep answering the gates it is shown; the ownership filter still decides.
+
+    `saw_target` and `considered` are the rollout signal: an arm whose own subject IS
+    known but whose feed carries no target at all would otherwise drop every row and
+    look exactly like a quiet fleet.
+    """
+    items = [item for item in items if isinstance(item, dict)]
+    saw_target = any(str(item.get("target") or "") for item in items)
+    if not own:
+        return items, saw_target, len(items)
+    return (
+        [item for item in items if str(item.get("target") or "") in own],
+        saw_target,
+        len(items),
+    )
+
+
+def endpoint_snapshot(endpoint=None, timeout=WHO_NEEDS_ME_TIMEOUT_SECONDS, own=None):
+    """`(rows, records, error, routing)` — the feed and its headless rows from ONE service read.
 
     `rows` is the `(pane, replayed)` shape `feed_rows` returns, so every hop
     downstream is unchanged: a pane-bearing item yields its pane id, a headless item
@@ -1802,6 +1899,15 @@ def endpoint_snapshot(endpoint=None, timeout=WHO_NEEDS_ME_TIMEOUT_SECONDS):
     returns both. `headless_items_checked` would otherwise make a second request per
     poll for data this read already carries — and the board is the thing whose load
     this change exists to keep down.
+
+    ⚠️ **`own` is the manager's own subject, and it filters here because this is the
+    one place the item dicts are still in hand.** A manager's gate feed renders exactly
+    the items whose `target` is its own — see `targeted_for_own` for the rule and the
+    four items a fixture must carry to prove it (same subject, another subject,
+    `operator`, empty). `own=None` (or an empty set) leaves the feed unfiltered: a
+    `--pane` diagnostic and a worker resolve no subject, and the ownership filter
+    downstream still decides for them. `routing` carries the rollout signal
+    (`saw_target`, `considered`) and is `None` on a refused read.
     """
     import urllib.request
 
@@ -1815,16 +1921,15 @@ def endpoint_snapshot(endpoint=None, timeout=WHO_NEEDS_ME_TIMEOUT_SECONDS):
         return [], [], (
             f"{REFUSAL_MARKER} who-needs-me endpoint read failed: "
             f"{type(exc).__name__}: {exc}"
-        )
+        ), None
     if not isinstance(data, dict) or not isinstance(data.get("items"), list):
         return [], [], (
             f"{REFUSAL_MARKER} who-needs-me endpoint returned a non-object body"
-        )
+        ), None
 
+    visible, saw_target, considered = targeted_for_own(data["items"], own)
     rows, records, now = [], [], time.time()
-    for item in data["items"]:
-        if not isinstance(item, dict):
-            continue
+    for item in visible:
         if item.get("kind") not in NEEDS_YOU_KINDS or item.get("state") != "open":
             continue
         replayed = bool(item.get("replayed"))
@@ -1844,7 +1949,7 @@ def endpoint_snapshot(endpoint=None, timeout=WHO_NEEDS_ME_TIMEOUT_SECONDS):
                 "ts": now,
             }
         )
-    return rows, records, None
+    return rows, records, None, {"saw_target": saw_target, "considered": considered}
 
 
 def poll(args, items, scope=None):
@@ -1903,8 +2008,35 @@ def poll(args, items, scope=None):
     keeps a genuine quiet arm distinguishable from a lapsed one.
     """
     state_path = feed_state_path(args.self_id, args.feed_state_dir)
+    # ⚠️ **THE WATCHER'S OWN SUBJECT, read once per arm.** Unlike the ownership inputs
+    # this does not change inside a 30-minute arm — a manager's tier registration is
+    # written by the resolution that opened it — and `owner.py` § Cost is explicit that
+    # a hot-path caller caches its own subject rather than re-resolving it per poll.
+    #
+    # ⚠️ `--producer` output carries no `target`, so the target filter is inert on that
+    # override and says so. The default path (`endpoint_snapshot`) carries it.
+    own = frozenset() if args.producer else own_targets(args.self_id)
+    if own:
+        print(
+            f"TARGET  {', '.join(sorted(own))} — only items targeted at this manager "
+            f"reach this feed",
+            file=sys.stderr,
+        )
+    elif args.producer:
+        print(
+            "TARGET  unfiltered: --producer output carries no target; the ownership "
+            "filter alone decides",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            "TARGET  unresolved: no manager registration for --self — the feed is not "
+            "filtered by target",
+            file=sys.stderr,
+        )
     store_warned = False
     emissions_warned = False
+    target_warned = False
     polls = 0
     while True:
         if args.producer:
@@ -1933,9 +2065,27 @@ def poll(args, items, scope=None):
             # already carries the headless rows, so this asks the board once and
             # spawns nothing at all. This is the DEFAULT path; `--producer` above
             # is the explicit override.
-            feed, records, error = endpoint_snapshot(args.endpoint)
+            feed, records, error, routing = endpoint_snapshot(args.endpoint, own=own)
             if error:
                 return refusal_exit(error)
+            # ⚠️ A filter that drops everything on a board that never adopted the target
+            # model is byte-identical to a quiet fleet — the one failure shape this file
+            # exists to remove. Reported ONCE, and only when there were rows to drop, so
+            # a genuinely empty feed does not cry wolf.
+            if (
+                own
+                and routing
+                and routing["considered"]
+                and not routing["saw_target"]
+                and not target_warned
+            ):
+                target_warned = True
+                print(
+                    f"STATE  none of {routing['considered']} feed rows carries a "
+                    f"`target` — every row was dropped; is the attention store running "
+                    f"the target model?",
+                    file=sys.stderr,
+                )
             keys = [pane for pane, _ in feed]
         poll_items = items + records
         rows = evaluate_panes(
@@ -2236,7 +2386,11 @@ def main():
                 return producer_exit(args.producer, proc.returncode)
             feed = feed_rows(lines)
         else:
-            feed, _, error = endpoint_snapshot(args.endpoint)
+            # ⚠️ NO target filter here: `--pane` is a diagnostic that asks "is this pane
+            # blocked?", and hiding a row because its target belongs elsewhere would
+            # answer a different question than the one asked. The manager's FEED is
+            # `poll()`, which filters; this path shows what the board holds.
+            feed, _, error, _ = endpoint_snapshot(args.endpoint)
             if error:
                 return refusal_exit(error)
     else:
