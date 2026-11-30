@@ -268,12 +268,15 @@ said a store answer on a headless permission card releases nothing; that predate
 board delivery. Read the delivery line, never the POST: `RECORDED` means the verdict is stored and
 the worker may still be parked.
 
-### The instant path, and when the manager does not act
+### The hold, and when the manager does not act
 
-**No gate is held off the board.** A wrapper-backed park posts its card immediately — the running
-attention-controller registers no manager-hold producer (`main.go`: *"until then manager gates
-post immediately"*), so an earlier claim here of a 10-minute hand-off hold described a design, not
-the controller. The manager's answer therefore has to come fast or the operator answers first.
+**A manager-answerable gate is held off the board** until its owner manager answers it or the hold
+window runs out. The attention-controller's event ingest fills a hold book
+(`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
+(`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
+`min(measured median manager round, park window − margin)` ≈ 480 s. An operator-only form is never
+held, and a gate whose tier cannot be determined is never held either. The manager's answer
+therefore has to land inside the window, or the operator sees the card when the window expires.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn

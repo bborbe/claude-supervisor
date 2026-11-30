@@ -9,6 +9,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * PATCH version when you make backwards-compatible bug fixes.
 
 ## Unreleased
+- docs: `commands/steps/worker-channels.md` and `docs/permission-allowlist.md` describe the manager hold the attention-controller now runs — a manager-answerable gate is held off the board for ~480 s (the measured median manager round capped by the park window) instead of posting at once. Replaces the stale "10 min" claim and the "no gate is held" paragraph, both of which described a design the controller did not implement.
 - feat: a `Stop` hook now drains a manager wake the attention controller queued while the session's composer was busy (`scripts/pending-wake-drain.py`). The controller persists the deferral and deletes it in the same transaction that returns it, so the hook delivers exactly once; `stop_hook_active` is the loop guard, and every failure path is fail-open so a down controller never costs a session its turn. It must be a `Stop` hook rather than `UserPromptSubmit`: `Stop` fires the instant the turn ends, before any operator input, whereas a prompt-submit drain would be too late whenever the operator's own message starts the next turn. No manager check is needed — the record is keyed by session id, so a session with no queued wake costs one empty POST.
 
 ## v0.387.2
