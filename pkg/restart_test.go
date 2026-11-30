@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -126,6 +127,24 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		}), "caller")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("requires `prompt`"))
+	})
+
+	ginkgo.It("reports a failed kill instead of resuming", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			KillProcess: func(int) error { return errors.New(ctx, "EPERM") },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("kill pid 11 failed"))
 	})
 
 	ginkgo.It("kills the registry pid before resuming", func() {
