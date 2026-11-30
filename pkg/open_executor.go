@@ -59,6 +59,10 @@ type OpenExecutorDeps struct {
 	Headless  OpenHeadlessSpawner
 	// Runner runs the vault-cli write-back.
 	Runner CommandRunner
+	// Park reads a subject's park state before any spawn or resume. A nil reader
+	// leaves the guard off, which is only correct in a test that does not exercise
+	// the park path; the daemon always wires one.
+	Park ParkReader
 	// Scripts runs the answer-path probe.
 	Scripts          ScriptRunner
 	AnswerPathScript string
@@ -212,13 +216,29 @@ func (e *openExecutor) openRowFacts(
 	page := readOpenPage(ctx, vault, row.Kind, row.Name)
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
+	park, parkErr := e.park(ctx, row, page)
 	return OpenRowFacts{
 		Row:     row,
 		Page:    page,
 		Live:    live,
 		LiveErr: liveErr,
 		PaneFor: e.paneLookup(ctx, pids),
+		Park:    park,
+		ParkErr: parkErr,
 	}
+}
+
+// park reads the subject's park state. A nil reader leaves the guard off; a
+// reader error is carried into the facts so the decision fails closed.
+func (e *openExecutor) park(
+	ctx context.Context,
+	row OpenRow,
+	page OpenPage,
+) (OpenPark, error) {
+	if e.deps.Park == nil {
+		return OpenPark{}, nil
+	}
+	return e.deps.Park.Park(ctx, row, page)
 }
 
 // liveEntries reads the registry's live set.
@@ -271,8 +291,36 @@ func (e *openExecutor) joinPanes(ctx context.Context, pids []int) map[int]string
 	return panes
 }
 
-// applyOpenDecision performs the side effect the decision selected.
+// applyOpenDecision performs the side effect the decision selected, then records
+// a `force` override on the verdict it actually returns.
+//
+// ⚠️ The override message is applied AFTER the branch switch, never before: a
+// forced row that is then refused for an unrelated reason (answer-path, a
+// spawn failure) must report THAT reason, not "forced over …". The override is
+// still recorded — in the log line below — so nothing about it is lost.
 func (e *openExecutor) applyOpenDecision(
+	ctx context.Context,
+	sideCtx context.Context,
+	vault Vault,
+	row OpenRow,
+	page OpenPage,
+	decision OpenDecision,
+	mode openCallerMode,
+	callerSessionID string,
+) OpenVerdict {
+	e.logParkOverride(row, decision.ParkOverride)
+	verdict := e.applyOpenBranch(
+		ctx, sideCtx, vault, row, page, decision, mode, callerSessionID,
+	)
+	if decision.ParkOverride != nil && verdict.Branch != OpenBranchRefused &&
+		verdict.Message == "" {
+		verdict.Message = parkOverrideMessage(*decision.ParkOverride)
+	}
+	return verdict
+}
+
+// applyOpenBranch performs the side effect the decision selected.
+func (e *openExecutor) applyOpenBranch(
 	ctx context.Context,
 	sideCtx context.Context,
 	vault Vault,
@@ -444,7 +492,12 @@ func (e *openExecutor) openTabRow(
 	verdict.WindowID = &windowID
 	verdict.SessionID = result.SessionID
 	verdict.PaneID = result.PaneID
-	verdict.Message = result.Note
+	// The opener's note is a convenience, not a record: a forced open already
+	// carries the park override in Message, and overwriting it would erase the
+	// only evidence that a park was overridden.
+	if verdict.Message == "" {
+		verdict.Message = result.Note
+	}
 	// The tab opener binds a goal manager's page itself, before its start
 	// commands run, so a start command that never lands cannot cost the stamp.
 	verdict.Bind = result.Bind
@@ -531,12 +584,28 @@ func (e *openExecutor) finish(verdict OpenVerdict) OpenVerdict {
 	return verdict
 }
 
+// parkOverrideMessage is the verdict message a successful `force` open carries.
+func parkOverrideMessage(park OpenPark) string {
+	return fmt.Sprintf("forced over %s %s", park.Marker, park.Instant)
+}
+
+// logParkOverride records a `force` open's override in one log line, so an open
+// that ignored a park is never silent — even when the row is then refused for
+// an unrelated reason and its verdict message carries that refusal instead.
+func (e *openExecutor) logParkOverride(row OpenRow, override *OpenPark) {
+	if override == nil {
+		return
+	}
+	e.logf("open forced over %q %q row=%q", override.Marker, override.Instant, openRowKey(row))
+}
+
 // logf writes through the injected logger, or log.Printf when none is given.
 func (e *openExecutor) logf(format string, args ...any) {
 	if e.deps.Logf != nil {
 		e.deps.Logf(format, args...)
 		return
 	}
+	//nolint:gosec // G706: callers pass a constant format and %q for any file-derived value; gosec's taint analysis flags the sink regardless of the verb (same reasoning as roster_mcp.go's RecordAnswerReach log).
 	log.Printf(format, args...)
 }
 
