@@ -101,6 +101,26 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("returns empty without error when the vault's goals are all completed", func() {
+		// All-completed is a normal steady state: the filtered result is empty
+		// because no goal is in_progress, not because the filter is broken. Erroring
+		// here would fail the whole tick and discard the task rows it collected.
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+			w.WriteHeader(http.StatusOK)
+			if r.URL.RawQuery == "status=in_progress" {
+				_, _ = w.Write([]byte(`{"items":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[{"id":"g1","title":"Done Goal","status":"completed"}]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.List(ctx, "goal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("lists every row unfiltered for the subject index", func() {
 		serve(http.StatusOK, `{"items":[{"id":"g1","title":"Some Goal","status":"completed"}]}`)
 

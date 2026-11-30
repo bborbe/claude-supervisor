@@ -201,20 +201,25 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 	}
 	// The empty set is the dangerous answer for a goal or topic: a `status` filter
 	// the server does not honour, or a typo in the parameter, can return none, and
-	// "none" reads to the tick as every goal manager being absent at once. Before
-	// trusting an empty result, cross-check the unfiltered list — if rows exist but
-	// the filter returns none, fail loudly rather than let the tick act on a false
-	// empty. A cross-check that itself fails is also loud: an empty set that cannot
-	// be verified is not trusted.
+	// "none" reads to the tick as every goal manager being absent at once. But a
+	// vault whose goals are all completed or backlog is a NORMAL steady state — the
+	// empty filtered result is correct there, and erroring on it would fail the
+	// whole tick and discard the task rows already collected. So only a row that
+	// SHOULD have matched — an in_progress row — proves the filter is broken when
+	// it is absent from the filtered result; cross-check the unfiltered list for
+	// one. A cross-check that itself fails is loud: an empty set that cannot be
+	// verified is not trusted.
 	if len(payload.Items) == 0 && (kind == "goal" || kind == "topic") {
 		all, allErr := c.ListAll(ctx, kind)
 		if allErr != nil {
 			return nil, allErr
 		}
-		if len(all) > 0 {
-			return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
-				"eligibility query for %s returned 0 rows but %d exist — the status filter is not honoured (vault-api predates v0.42.0, or the parameter is wrong)",
-				kind, len(all))
+		for _, row := range all {
+			if row.Status == "in_progress" {
+				return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
+					"eligibility query for %s returned 0 rows but the vault holds in_progress rows — the status filter is not honoured (vault-api predates v0.42.0, or the parameter is wrong)",
+					kind)
+			}
 		}
 	}
 	return payload.Items, nil
