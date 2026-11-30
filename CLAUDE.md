@@ -204,7 +204,7 @@ scripts/wait-reprobe.py                          the round's join of declared wa
 scripts/round-detectors.py                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
 agents/goal-wrangler.md                routine approval loop over headless workers
 agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal rows and their managers (called by topic-loop/topic-status)
-agents/topic-drive.md                   the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
+agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
 agents/topic-verify.md                  the topic tier's checks + report shape (dispatched by /topic-verify)
 agents/goal-sweep-reader.md            the GOAL sweep's read half — task rows and their buckets (called by goal-loop/goal-status)
 agents/fleet-sweep-reader.md             the fleet sweep's read half, Steps 0b–3 (called by /fleet-loop, read-only by /fleet-drive)

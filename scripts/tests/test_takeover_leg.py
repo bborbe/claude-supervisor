@@ -259,7 +259,7 @@ class TheAgentDocsCallTheGate(unittest.TestCase):
     """
 
     def test_the_topic_leg_calls_the_gate(self):
-        text = read(_ROOT / "agents" / "topic-drive.md")
+        text = read(_ROOT / "agents" / "topic-drive-act.md")
         self.assertIn("takeover-leg.py", text)
         self.assertIn("hold", text)
 
@@ -323,7 +323,7 @@ class TheDocsInvocationRuns(unittest.TestCase):
         self._run("goal-drive.md", "goal", "reap")
 
     def test_the_topic_leg_block_runs(self):
-        self._run("topic-drive.md", "topic", "nudge")
+        self._run("topic-drive-act.md", "topic", "nudge")
 
 
 if __name__ == "__main__":

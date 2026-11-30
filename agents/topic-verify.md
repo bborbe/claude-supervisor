@@ -34,8 +34,8 @@ The caller passes, in its dispatch prompt:
 - **the coverage output**, when the caller could dispatch it
 - **`VAULT_NAME`** — the **registered** vault name, not the directory basename. Report it; never
   derive a vault root from it, since the wrapper's open endpoint wants a path.
-- **the ranking line** — retired with `topic-spawn.py --rank` (the goal-manager tier is merged into
-  the topic tier); row 15 reports `SKIPPED — retired`.
+- **the ranking line** — retired with `topic-spawn.py --rank` (the per-topic N ranking; goal
+  managers still exist and own their goals); row 15 reports `SKIPPED — retired`.
 
 ⚠️ **A folder that arrives empty or absent is `SKIPPED`, not a default.** An empty path makes
 `find ""` match nothing, and every membership row then reports a topic with no members — a
@@ -242,8 +242,9 @@ across separate sessions, every one a false violation.
     `todo → planning`** — that flip is the operator's own approval.
 
 15. **SLOTS** — `SKIPPED — retired`. The per-topic slot ranking lived in `topic-spawn.py --rank`,
-    which retired with the goal-manager tier (2026-11-24): the topic manager drives each declared
-    goal's rows directly, so there is no set of goal managers to rank. Report the retirement —
+    which retired with the per-topic N ranking (2026-11-24): goal managers still exist and own
+    their goals, but the takeover gate decides per goal whether this tier or that manager acts,
+    so there is no ranked set of goal managers to produce here. Report the retirement —
     ⚠️ **never invent an order and never derive a cap yourself**.
 
 16. **ROUTE** — the one line the caller must send to the topic's manager, naming what to start

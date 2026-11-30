@@ -51,12 +51,15 @@ file reaches you, it is a caller bug — say so and render no row for it.
       **You must not read the clock yourself.**
    5. **The manager verdicts**, as `<topic> → LIVE | ABSENT | UNKNOWN`, from the caller's
       `session-liveness.py --check` over the **topic page's** `claude_session_id`.
-      ⚠️ **The goal-manager tier is retired** — a goal page's `claude_session_id` is a retired
-      record and is not probed; there is no per-goal manager session.
+      ⚠️ **Goal managers exist and are an ownership source (2026-11-28), but this slot carries
+      only the TOPIC manager's verdict.** A goal's own manager is resolved per goal by
+      `takeover-leg.py` at the act leg, never by a blanket probe here — so a goal page's
+      `claude_session_id` is not probed in this step.
    6. **The cadence verdicts**, as `<topic> → OK | WORKING | LAPSED | IDLE | STALE | STOPPED | SLEEPING | UNARMED | INVALID | WRONG-BRANCH`, from the
       caller's `manager-liveness.py --state --subject <topic> --branch topic --vault <vault-root>`.
-      ⚠️ **The goal-manager tier is retired** — there is no per-goal manager to probe; the topic
-      manager drives each declared goal's rows directly, so its cadence is the one loop reading.
+      ⚠️ **This slot carries the TOPIC manager's cadence only.** A goal manager's cadence is
+      its own, read by the takeover gate per goal (`takeover-leg.py`) at the act leg — not by
+      this loop reading.
       ⚠️ **The record carries a WORK SIGNAL alongside round cadence, and `IDLE` is its verdict.**
       `--state`'s detail carries `work=<seconds>s` — the age of the manager's own transcript,
       resolved from the session id `--arm` records — so `OK` means a round OR work inside the

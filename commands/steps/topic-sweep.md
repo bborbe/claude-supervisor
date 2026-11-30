@@ -10,11 +10,12 @@ When: every tick
 
 Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure for this half.
 
-1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **The
-   goal-manager tier is retired** — there is no per-goal manager session, so a goal page's
-   `claude_session_id` is **not** probed. Read each declared goal's `status`, `phase` and
-   `# Success Criteria` tally from its page, and probe **the topic manager's own session**
-   from the topic page:
+1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
+   managers exist and are an ownership source (2026-11-28)** — whether this tier or a goal's
+   own manager acts is decided per goal by `takeover-leg.py` at the act leg, not by a blanket
+   probe here, so a goal page's `claude_session_id` is **not** probed in this step. Read each
+   declared goal's `status`, `phase` and `# Success Criteria` tally from its page, and probe
+   **the topic manager's own session** from the topic page:
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-liveness.py --check <the topic page's claude_session_id>
@@ -39,8 +40,8 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    Record `<topic> → OK | STALE | STOPPED | SLEEPING | UNARMED | INVALID | WRONG-BRANCH`; a non-zero
    exit (exit 3: the name resolves no page and no record) is no verdict — leave the slot unstated,
    never `UNARMED`. ⚠️ **`--branch topic` is not optional** —
-   the state slug carries the tier (`topic--<base>`). ⚠️ **The goal-manager tier is retired** — there
-   is no per-goal manager to probe; the topic manager drives each declared goal's rows directly.
+   the state slug carries the tier (`topic--<base>`). ⚠️ **Goal managers exist; the takeover
+   gate decides per goal which tier acts.** This slot carries the topic manager's cadence only.
 
    ⚠️ **Write no reading into this dispatch that you have not taken this tick.** A prompt
    written in the same message as its own input has no output to quote and fills the slot

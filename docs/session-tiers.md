@@ -201,7 +201,7 @@ exists to prevent.
 **This section is the single home of the keep-alive contract:** which tier keeps which session
 alive, what counts as an owner, and what happens to a session nobody keeps. Every other file
 that touches it points here and carries only its own commands, flags and thresholds —
-`agents/topic-drive.md`, `agents/goal-drive.md`,
+`agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `scripts/topic-spawn.py`, and the
 docstrings of `scripts/fleet-keepalive.py`, `scripts/topic-keepalive.py`,

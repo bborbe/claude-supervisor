@@ -84,8 +84,8 @@ cross-session state for every later tick.
 
    - `status` and `phase` from the frontmatter;
    - the `# Success Criteria` tally — `n` ticked of `m` total;
-   - ⚠️ **The goal-manager tier is retired** — a goal page's `claude_session_id` is a retired
-     record and is not probed; the topic manager's own state is the loop cadence below;
+   - a goal's own manager is resolved per goal by `takeover-leg.py` at the act leg, not probed
+     here; the topic manager's own state is the loop cadence below;
    - the loop cadence — `manager-liveness.py --state --subject "<topic>" --branch topic --vault "<vault-root>"` →
      `OK` / `STALE` / `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID` / `WRONG-BRANCH`; a non-zero
      exit (exit 3: the name resolves no page and no record) renders `UNVERIFIED`, never `UNARMED`.
@@ -94,8 +94,8 @@ cross-session state for every later tick.
 
    ⚠️ **`UNKNOWN` is not `ABSENT`** — an unreadable source cannot prove a session dead, so
    the row renders `UNVERIFIED`, never `dead`. ⚠️ **`--branch topic` is not optional** — the
-   state slug carries the tier. ⚠️ **The goal-manager tier is retired** — there is no per-goal
-   manager to probe; the topic manager drives each declared goal's rows directly.
+   state slug carries the tier. ⚠️ **Goal managers exist and own their goals' workers
+   (2026-11-28); the takeover gate decides per goal whether this tier or that manager acts.**
 
 4. **Render the table.**
 
