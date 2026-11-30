@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.79.2
 
 - fix: **the answer goes to the card's subject, not its producer.** A manager that relays a worker's question posts with `--liveness-ref owner:<worker>`, and `attention-controller`'s `sessionIDFromItem` already resolves that subject — but `BoardItem` carried no `LivenessRef` field, so `deliver` resolved `findSession(sessions, item.ProducerID)` and settled the relaying manager's park instead of the worker's. `BoardItem` now carries `liveness_ref`, and `subjectSessionID` reads it (`session:` / `owner:` / `heartbeat:`) before falling back to `producer_id`; `settledCards` resolves the same way, so the card-close follows delivery. A card with no ref, or one that does not parse, keeps producer routing unchanged. Change set: `pkg/board.go`, `pkg/answer_close.go`, `pkg/board_test.go`, `CHANGELOG.md`.
 
