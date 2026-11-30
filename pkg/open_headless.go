@@ -46,8 +46,10 @@ func (s *RosterToolServer) startHeadless(
 	// session id), so the request's role alone would let a manager resume headless.
 	// The role is then read from the session's own spawn-ledger row, which recorded
 	// what the original spawn ran under.
-	if err := RefuseManagerHeadless(ctx, s.roleForHeadlessSpawn(ctx, body), true); err != nil {
-		return nil, "", "", err
+	if !body.AllowRule2Override {
+		if err := RefuseManagerHeadless(ctx, s.roleForHeadlessSpawn(ctx, body), true); err != nil {
+			return nil, "", "", err
+		}
 	}
 	cwd, err := s.headlessCwd(ctx, body)
 	if err != nil {

@@ -32,6 +32,13 @@ type TabSpawnRequest struct {
 	// ModeSource is the ResolveSpawnMode step that chose the tab, carried into the
 	// response and the ledger row so a tab worker can be traced to its cause.
 	ModeSource string
+	// Resume is the full session id a restart continues, or empty for a fresh
+	// conversation. Only restart_session sets it.
+	Resume string
+	// AllowAgentTab lifts Rule 2's agent-tab refusal for the one caller that may
+	// cross it: an explicit operator restart_session switching an agent session
+	// into a tab. It is set only by that path and recorded as `override`.
+	AllowAgentTab bool
 }
 
 // TabSpawnResult is what a tab spawn produced.
@@ -132,7 +139,7 @@ func (s *tabSpawner) Spawn(
 	ctx context.Context,
 	request TabSpawnRequest,
 ) (*TabSpawnResult, error) {
-	if err := RefuseAgentTab(ctx, request.Role); err != nil {
+	if err := refuseAgentTabUnlessOverridden(ctx, request); err != nil {
 		return nil, err
 	}
 	prompt := strings.TrimSpace(request.Prompt)
@@ -181,6 +188,7 @@ func (s *tabSpawner) Spawn(
 		Env:        request.Env,
 		WindowID:   windowID,
 		ExitRecord: s.exitRecord,
+		Resume:     request.Resume,
 	})
 	if err != nil {
 		return nil, err
@@ -220,8 +228,18 @@ func (s *tabSpawner) Spawn(
 
 	result.SessionID = s.awaitRegistration(tailCtx, tabName, preexisting)
 	result.AgentID = result.SessionID
-	s.postLedger(tailCtx, request.SpawnerSessionID, result)
+	s.postLedger(tailCtx, request.SpawnerSessionID, result, request.Resume)
 	return result, nil
+}
+
+// refuseAgentTabUnlessOverridden applies Rule 2's agent-tab refusal, except on
+// the one path allowed to cross it: an explicit operator restart_session that
+// switches an agent session into a tab.
+func refuseAgentTabUnlessOverridden(ctx context.Context, request TabSpawnRequest) error {
+	if request.AllowAgentTab {
+		return nil
+	}
+	return RefuseAgentTab(ctx, request.Role)
 }
 
 // requirePaneID refuses a tab the client reported without a pane id.
@@ -293,11 +311,13 @@ func (s *tabSpawner) postLedger(
 	ctx context.Context,
 	spawnerSessionID string,
 	result *TabSpawnResult,
+	resumedFrom string,
 ) {
 	if result.SessionID == "" || s.ledger == nil {
 		return
 	}
 	if err := s.ledger.Post(ctx, spawnerSessionID, LedgerRow{
+		ResumedFrom: resumedFrom,
 		// AgentID is REQUIRED for the row to be adopted: the roster skips an
 		// id-less record, so a row without it leaves the worker invisible to
 		// `list_agents` and unreachable by `send_agent_message`.

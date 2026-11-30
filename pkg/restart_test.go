@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// restartArgs marshals one restart_session argument set.
+func restartArgs(args map[string]any) json.RawMessage {
+	body, err := json.Marshal(args)
+	if err != nil {
+		panic(err)
+	}
+	return body
+}
+
+var _ = ginkgo.Describe("restartSession refusals", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("refuses an id the registry does not list as unknown-session-id", func() {
+		server := &RosterToolServer{Registry: &fakeRegistry{}}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "missing",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalUnknownSessionID))
+	})
+
+	ginkgo.It("refuses two registry entries for one id as ambiguous-pid", func() {
+		server := &RosterToolServer{Registry: &fakeRegistry{live: []RegistryEntry{
+			{PID: 11, SessionID: "s1", Status: "idle"},
+			{PID: 12, SessionID: "s1", Status: "idle"},
+		}}}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalAmbiguousPID))
+	})
+
+	ginkgo.It("refuses a mid-turn target as busy-target", func() {
+		server := &RosterToolServer{Registry: &fakeRegistry{live: []RegistryEntry{
+			{PID: 11, SessionID: "s1", Status: "busy"},
+		}}}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalBusyTarget))
+	})
+
+	ginkgo.It("lifts busy-target for a caller that allows the lapse, and nothing else", func() {
+		ledger := &fakeLedger{rows: []LedgerRow{
+			{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+		}}
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "busy"},
+			}},
+			Ledger:      ledger,
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id":       "s1",
+			"allow_busy_lapse": true,
+			"prompt":           "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalBusyTarget))
+	})
+
+	ginkgo.It("refuses a held session as held-session", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle"},
+			}},
+			Hold: func(context.Context, string) (HoldState, error) { return HoldHeld, nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalHeldSession))
+	})
+
+	ginkgo.It("refuses a row with no role as role-undetermined", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless},
+			}},
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalRoleUndetermined))
+	})
+
+	ginkgo.It("refuses a headless restart with no opening turn", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("requires `prompt`"))
+	})
+
+	ginkgo.It("kills the registry pid before resuming", func() {
+		var killed []int
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 4242, SessionID: "s1", Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			KillProcess: func(pid int) error {
+				killed = append(killed, pid)
+				return nil
+			},
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		// The resume itself fails here: the test server has no Supervisor, which is
+		// the point — the kill is asserted, not the spawn.
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("spawn_agent is not wired"))
+		gomega.Expect(killed).To(gomega.Equal([]int{4242}))
+	})
+})
+
+var _ = ginkgo.Describe("resolveRestartMode", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("carries the recorded mode when the caller asks for carried", func() {
+		mode, source, err := resolveRestartMode(ctx, RestartModeCarried, SpawnModeHeadless, RoleAgent)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(SpawnModeHeadless))
+		gomega.Expect(source).To(gomega.Equal(RestartModeSourceCarried))
+	})
+
+	ginkgo.It("treats an explicit headless as an override", func() {
+		mode, source, err := resolveRestartMode(ctx, RestartModeHeadless, SpawnModeInteractive, RoleManager)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(SpawnModeHeadless))
+		gomega.Expect(source).To(gomega.Equal(RestartModeSourceOverride))
+	})
+
+	ginkgo.It("treats an explicit interactive as an override", func() {
+		mode, source, err := resolveRestartMode(ctx, RestartModeInteractive, SpawnModeHeadless, RoleAgent)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(SpawnModeInteractive))
+		gomega.Expect(source).To(gomega.Equal(RestartModeSourceOverride))
+	})
+
+	ginkgo.It("falls back to the role's mode when the row records none", func() {
+		mode, source, err := resolveRestartMode(ctx, "", "", RoleManager)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(SpawnModeInteractive))
+		gomega.Expect(source).To(gomega.Equal(RestartModeSourceCarried))
+	})
+
+	ginkgo.It("refuses an unknown mode", func() {
+		_, _, err := resolveRestartMode(ctx, "sideways", SpawnModeHeadless, RoleAgent)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(strings.Contains(err.Error(), "not a restart mode")).To(gomega.BeTrue())
+	})
+})

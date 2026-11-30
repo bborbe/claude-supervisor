@@ -1,0 +1,584 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+// ToolRestartSession is the roster face's restart verb.
+//
+// It replaces `scripts/restart-worker.py`: kill one session's pid and resume the
+// same session id, in the mode it had or in the one the caller names. It lives
+// here rather than in the plugin because the ledger write, the caps and the
+// guards are the wrapper's, and a shell path that writes none of them cannot be
+// counted.
+const ToolRestartSession ToolName = "restart_session"
+
+// The values `mode` accepts on restart_session.
+const (
+	// RestartModeCarried keeps the session's recorded mode (the default).
+	RestartModeCarried = "carried"
+	// RestartModeHeadless resumes the session as a headless child.
+	RestartModeHeadless = "headless"
+	// RestartModeInteractive resumes the session as a tab.
+	RestartModeInteractive = "interactive"
+)
+
+// Restart refusal tokens, ported from `scripts/restart-worker.py`.
+//
+// Each is the first word of the refusal's message, so a caller can branch on it
+// without parsing prose. `headless-target` is deliberately absent: this verb
+// restarts a headless session, which is the capability the old refusal stood in
+// for.
+const (
+	RestartRefusalUnknownSessionID  = "unknown-session-id"
+	RestartRefusalAmbiguousPID      = "ambiguous-pid"
+	RestartRefusalBusyTarget        = "busy-target"
+	RestartRefusalHeldSession       = "held-session"
+	RestartRefusalRoleUndetermined  = "role-undetermined"
+	RestartRefusalStaleLoadPath     = "stale-load-path"
+	RestartRefusalTaskTerminal      = "task-terminal"
+	RestartRefusalNoTaskAnchor      = "no-task-anchor"
+	RestartRefusalTaskHandedOff     = "task-handed-off"
+	RestartRefusalResumeNotStarted  = "resume-not-started"
+	RestartRefusalKillNotConfirmed  = "kill-not-confirmed"
+	RestartRefusalModeNotResolvable = "mode-not-resolvable"
+)
+
+// The two mode_source values a restart row carries, so a reader can tell a mode
+// the session already had from one the operator overrode.
+const (
+	RestartModeSourceCarried  = "carried"
+	RestartModeSourceOverride = "override"
+)
+
+// restartKillTimeout bounds the wait for a SIGTERMed pid to disappear.
+const restartKillTimeout = 10 * time.Second
+
+// restartSessionArgs is every argument restart_session accepts.
+type restartSessionArgs struct {
+	SessionID string `json:"session_id"`
+	// Mode is carried (default), headless or interactive. headless/interactive
+	// OVERRIDE Rule 2 deliberately: an explicit operator restart may pull a
+	// headless worker into a tab, or the reverse, and the ledger records the
+	// override so the census stays honest about it.
+	Mode   string `json:"mode"`
+	Prompt string `json:"prompt"`
+	Reason string `json:"reason"`
+	// AllowBusyLapse lifts busy-target for the one caller that resumes a session
+	// mid-turn by design. It lifts nothing else.
+	AllowBusyLapse bool `json:"allow_busy_lapse"`
+	// OperatorNamed is the caller's assertion that the operator named this task by
+	// hand — the exemption that lets a restart open between the soft and hard caps.
+	OperatorNamed bool `json:"operator_named"`
+}
+
+// restartSession restarts one existing session id.
+//
+// The order is the Python script's: resolve the target, run every refusal before
+// the first side effect, kill, then resume. The resume itself goes through
+// startHeadless (which files the ledger row, enforces the caps and writes
+// resumed_from) or the tab spawner (which files its own row), so neither a
+// second kill mechanism nor a second ledger writer exists here.
+func (s *RosterToolServer) restartSession(
+	ctx context.Context,
+	args json.RawMessage,
+	callerSessionID string,
+) (string, error) {
+	var body restartSessionArgs
+	if err := json.Unmarshal(args, &body); err != nil {
+		return "", errors.Wrapf(ctx, err, "decode arguments failed")
+	}
+	sessionID := strings.TrimSpace(body.SessionID)
+	if sessionID == "" {
+		return "", errors.Errorf(ctx, "session_id is required")
+	}
+	if s.Registry == nil {
+		return "", errors.Errorf(ctx, "restart_session is not wired: this daemon has no session registry")
+	}
+	plan, err := s.planRestart(ctx, body, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
+		return "", err
+	}
+	if plan.mode == SpawnModeInteractive {
+		return s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
+	}
+	return s.resumeHeadlessRestart(ctx, body, sessionID, plan, callerSessionID)
+}
+
+// restartPlan is everything the refusals resolved, before any side effect.
+type restartPlan struct {
+	entry      RegistryEntry
+	row        *LedgerRow
+	role       string
+	label      string
+	cwd        string
+	mode       string
+	modeSource string
+}
+
+// planRestart runs every refusal before the first side effect and returns the
+// resolved target.
+func (s *RosterToolServer) planRestart(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+) (restartPlan, error) {
+	entries, err := s.Registry.Entries(ctx)
+	if err != nil {
+		return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
+	}
+	entry, refusal := resolveRestartTarget(sessionID, entries)
+	if refusal != "" {
+		return restartPlan{}, restartRefusal(
+			ctx, refusal, sessionID, "the session registry does not resolve the id",
+		)
+	}
+	if entry.Status != "idle" && !body.AllowBusyLapse {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalBusyTarget, sessionID,
+			"the target is mid-turn (status "+entry.Status+"); a mid-turn kill loses the in-flight work",
+		)
+	}
+	if refusal, holdErr := s.restartHoldRefusal(ctx, sessionID); holdErr != nil {
+		return restartPlan{}, holdErr
+	} else if refusal != "" {
+		return restartPlan{}, restartRefusal(
+			ctx, refusal, sessionID, "the session is held, and only the operator releases a hold",
+		)
+	}
+	row, err := s.restartLedgerRow(ctx, sessionID)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	role, label, cwd := restartRowFields(entry, row)
+	if role == "" {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalRoleUndetermined, sessionID,
+			"no role signal could be read from the spawn ledger; fail closed rather than guess worker or manager",
+		)
+	}
+	mode, modeSource, err := resolveRestartMode(ctx, body.Mode, restartRowMode(row), role)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	if s.restartLoadPathStale(ctx, row, cwd) {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalStaleLoadPath, sessionID,
+			"nothing would load differently: no load-path copy, MCP config or launcher script is newer "+
+				"than the session's own start, so restarting it buys nothing",
+		)
+	}
+	if mode == SpawnModeHeadless && strings.TrimSpace(body.Prompt) == "" {
+		return restartPlan{}, errors.Errorf(
+			ctx,
+			"restart_session of a headless session requires `prompt` — a headless resume carries no "+
+				"opening turn, so the child would close one empty turn and be reaped without doing any work",
+		)
+	}
+	return restartPlan{
+		entry: entry, row: row, role: role, label: label, cwd: cwd,
+		mode: mode, modeSource: modeSource,
+	}, nil
+}
+
+// restartRowFields reads the role, label and cwd a restart targets, preferring
+// the spawn-ledger row over the registry entry.
+func restartRowFields(entry RegistryEntry, row *LedgerRow) (string, string, string) {
+	role, label := "", ""
+	cwd := strings.TrimSpace(entry.Cwd)
+	if row == nil {
+		return role, label, cwd
+	}
+	role = strings.TrimSpace(row.Role)
+	label = strings.TrimSpace(row.Label)
+	if strings.TrimSpace(row.Cwd) != "" {
+		cwd = row.Cwd
+	}
+	return role, label, cwd
+}
+
+// restartRowMode returns the recorded mode, or "" when no row carries one.
+func restartRowMode(row *LedgerRow) string {
+	if row == nil {
+		return ""
+	}
+	return strings.TrimSpace(row.Mode)
+}
+
+// restartRefusal builds one refusal whose first word is the stable token.
+func restartRefusal(ctx context.Context, token, sessionID, detail string) error {
+	return errors.Errorf(ctx, "%s: session %s — %s", token, sessionID, detail)
+}
+
+// resolveRestartTarget picks the one registry entry for a session id.
+//
+// The refusal tokens are the Python script's: no entry is unknown-session-id,
+// more than one is ambiguous-pid. A single entry is returned.
+func resolveRestartTarget(
+	sessionID string,
+	entries []RegistryEntry,
+) (RegistryEntry, string) {
+	var matches []RegistryEntry
+	for _, entry := range entries {
+		if entry.SessionID == sessionID {
+			matches = append(matches, entry)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return RegistryEntry{}, RestartRefusalUnknownSessionID
+	case 1:
+		if matches[0].PID <= 0 {
+			return RegistryEntry{}, RestartRefusalAmbiguousPID
+		}
+		return matches[0], ""
+	default:
+		return RegistryEntry{}, RestartRefusalAmbiguousPID
+	}
+}
+
+// restartHoldRefusal reports the held-session token when the session is held or
+// its heldness cannot be read.
+func (s *RosterToolServer) restartHoldRefusal(
+	ctx context.Context,
+	sessionID string,
+) (string, error) {
+	if s.Hold == nil {
+		return "", nil
+	}
+	state, err := s.Hold(ctx, sessionID)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "hold check %s failed", sessionID)
+	}
+	if state == HoldHeld || state == HoldUnknown {
+		return RestartRefusalHeldSession, nil
+	}
+	return "", nil
+}
+
+// restartLedgerRow returns the spawn-ledger row for a session, or nil.
+func (s *RosterToolServer) restartLedgerRow(
+	ctx context.Context,
+	sessionID string,
+) (*LedgerRow, error) {
+	if s.Ledger == nil {
+		return nil, nil
+	}
+	rows, err := s.Ledger.Rows(ctx)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read the spawn ledger failed")
+	}
+	for index := range rows {
+		if rows[index].SessionID == sessionID {
+			return &rows[index], nil
+		}
+	}
+	return nil, nil
+}
+
+// resolveRestartMode turns the requested mode into the resolved mode and its
+// ledger source.
+//
+// `carried` (and an empty mode) keeps the row's recorded mode, falling back to
+// the role's Rule 2 mode when the row carries none. An explicit headless or
+// interactive is an override: the ledger records `override`, never the policy
+// mode, so a census can tell a tab Rule 2 would not have opened.
+func resolveRestartMode(
+	ctx context.Context,
+	requested string,
+	recorded string,
+	role string,
+) (string, string, error) {
+	requested = strings.TrimSpace(requested)
+	switch requested {
+	case "", RestartModeCarried:
+		if recorded == SpawnModeHeadless || recorded == SpawnModeInteractive {
+			return recorded, RestartModeSourceCarried, nil
+		}
+		if role == RoleManager || role == "human" {
+			return SpawnModeInteractive, RestartModeSourceCarried, nil
+		}
+		return SpawnModeHeadless, RestartModeSourceCarried, nil
+	case RestartModeHeadless:
+		return SpawnModeHeadless, RestartModeSourceOverride, nil
+	case RestartModeInteractive:
+		return SpawnModeInteractive, RestartModeSourceOverride, nil
+	default:
+		return "", "", errors.Errorf(
+			ctx, "mode %q is not a restart mode — use carried, headless or interactive", requested,
+		)
+	}
+}
+
+// restartLoadPathStale reports whether nothing the session would load has
+// changed since it started.
+//
+// It is the `stale-load-path` guard: a restart that would reload identical code
+// buys nothing, so it is refused rather than performed. An unparseable start
+// time returns false — the guard fails open only when it cannot prove the
+// session is current, never on a guess.
+func (s *RosterToolServer) restartLoadPathStale(
+	ctx context.Context,
+	row *LedgerRow,
+	cwd string,
+) bool {
+	if row == nil {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339, strings.TrimSpace(row.SpawnedAt))
+	if err != nil {
+		return false
+	}
+	candidates := restartLoadPathCandidates(ctx, s, cwd)
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			continue
+		}
+		if info.ModTime().After(started) {
+			return false
+		}
+	}
+	return true
+}
+
+// restartLoadPathCandidates lists the files a resumed session would load.
+//
+// The plugin cache is the load path every supervisor session serves from, and
+// the launcher script carries the model and MCP config the session started with.
+// A candidate that cannot be resolved is skipped, which the caller treats as
+// "cannot prove nothing changed" only when every candidate is missing.
+func restartLoadPathCandidates(
+	ctx context.Context,
+	s *RosterToolServer,
+	cwd string,
+) []string {
+	candidates := make([]string, 0, 2)
+	if newest := restartPluginCacheCandidate(); newest != "" {
+		candidates = append(candidates, newest)
+	}
+	if launcher := restartLauncherCandidate(ctx, s, cwd); launcher != "" {
+		candidates = append(candidates, launcher)
+	}
+	return candidates
+}
+
+// restartPluginCacheCandidate returns the newest supervisor plugin version dir.
+func restartPluginCacheCandidate() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	cacheRoot := filepath.Join(home, ".claude", "plugins", "cache", "claude-supervisor", "supervisor")
+	return newestDir(cacheRoot)
+}
+
+// restartLauncherCandidate resolves the launcher script the session would load.
+func restartLauncherCandidate(ctx context.Context, s *RosterToolServer, cwd string) string {
+	if s.Vaults == nil {
+		return ""
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return ""
+	}
+	serverCwd, _ := os.Getwd()
+	target, err := ResolveWorkerTarget(ctx, vaults, cwd, "", serverCwd)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(target.Launcher)
+}
+
+// newestDir returns the newest entry of dir, or "" when it cannot be read.
+func newestDir(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	newest := ""
+	var newestTime time.Time
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if newest == "" || info.ModTime().After(newestTime) {
+			newest = filepath.Join(dir, entry.Name())
+			newestTime = info.ModTime()
+		}
+	}
+	return newest
+}
+
+// killRestartTarget SIGTERMs the pid and waits for it to disappear.
+//
+// SIGTERM, not SIGKILL: the Python script's choice, and the reason its refusal
+// list can say a mid-turn kill loses in-flight work. A pid that outlives the
+// bound is reported rather than SIGKILLed — a process that ignored SIGTERM is a
+// fact the caller must see.
+func (s *RosterToolServer) killRestartTarget(ctx context.Context, pid int) error {
+	kill := s.KillProcess
+	if kill == nil {
+		kill = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
+	}
+	if err := kill(pid); err != nil {
+		return errors.Wrapf(ctx, err, "kill pid %d failed", pid)
+	}
+	if waitPIDGone(ctx, pid, restartKillTimeout) {
+		return nil
+	}
+	return restartRefusal(
+		ctx, RestartRefusalKillNotConfirmed, "",
+		"pid "+itoa(pid)+" did not exit within the bound after SIGTERM",
+	)
+}
+
+// waitPIDGone polls until the pid is gone, or the timeout elapses.
+func waitPIDGone(ctx context.Context, pid int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// itoa is strconv.Itoa without the import at every call site.
+func itoa(value int) string {
+	return strconv.Itoa(value)
+}
+
+// resumeHeadlessRestart resumes the killed session as an in-process headless
+// child, reusing startHeadless so the ledger row, the caps and the terminal-task
+// guard have one implementation.
+func (s *RosterToolServer) resumeHeadlessRestart(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	plan restartPlan,
+	callerSessionID string,
+) (string, error) {
+	session, mode, permissionSource, err := s.startHeadless(ctx, spawnAgentArgs{
+		Resume:             sessionID,
+		Cwd:                plan.cwd,
+		Label:              plan.label,
+		Role:               plan.role,
+		Prompt:             body.Prompt,
+		OperatorNamed:      body.OperatorNamed,
+		AllowRule2Override: true,
+	}, callerSessionID, SpawnModeResolution{
+		Mode:   SpawnModeHeadless,
+		Source: plan.modeSource,
+	}, false)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "resume headless failed")
+	}
+	return marshalJSON(ctx, map[string]any{
+		"session_id":      session.ID,
+		"resumed_from":    sessionID,
+		"mode":            mode,
+		"mode_source":     plan.modeSource,
+		"permission_mode": permissionSource,
+		"reason":          body.Reason,
+		"state":           string(session.State),
+	})
+}
+
+// resumeTabRestart resumes the killed session in a WezTerm tab.
+//
+// The tab spawner's Rule 2 refusal is lifted by AllowAgentTab, which ONLY this
+// path sets: an explicit operator restart may pull an agent session into a tab,
+// and the ledger records the override so the tab is visible as one Rule 2 would
+// not have opened.
+func (s *RosterToolServer) resumeTabRestart(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	plan restartPlan,
+	callerSessionID string,
+) (string, error) {
+	if s.Spawner == nil {
+		return "", errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
+	}
+	if err := s.enforceCaps(ctx, spawnAgentArgs{
+		OperatorNamed: body.OperatorNamed,
+	}, SpawnModeInteractive); err != nil {
+		return "", err
+	}
+	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
+		Resume:           sessionID,
+		Prompt:           body.Prompt,
+		Label:            plan.label,
+		Cwd:              plan.cwd,
+		Role:             plan.role,
+		SpawnerSessionID: callerSessionID,
+		ModeSource:       plan.modeSource,
+		AllowAgentTab:    true,
+	})
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "resume tab failed")
+	}
+	return marshalJSON(ctx, map[string]any{
+		"session_id":   result.SessionID,
+		"resumed_from": sessionID,
+		"mode":         SpawnModeInteractive,
+		"mode_source":  plan.modeSource,
+		"pane_id":      result.PaneID,
+		"tab_name":     result.TabName,
+		"reason":       body.Reason,
+	})
+}
+
+// restartSessionToolDefinition describes restart_session to an MCP client.
+func restartSessionToolDefinition() any {
+	return toolDef(ToolRestartSession,
+		"Restart ONE existing session id: kill its pid and resume the same conversation. "+
+			"`mode` is `carried` (default), `headless` or `interactive`; headless/interactive "+
+			"is an explicit OPERATOR OVERRIDE of Rule 2 (an agent may be pulled into a tab, or "+
+			"the reverse) and the ledger records `mode_source: override`. A headless resume "+
+			"requires `prompt` — the opening turn the resumed session works. Refusals carry a "+
+			"stable token as their first word: unknown-session-id, ambiguous-pid, busy-target, "+
+			"held-session, role-undetermined, stale-load-path. The resume writes a ledger row "+
+			"with `resumed_from`, so the session is counted.",
+		map[string]any{
+			"session_id": stringProp("the session id to restart"),
+			"mode": map[string]any{
+				"type":        "string",
+				"enum":        []string{RestartModeCarried, RestartModeHeadless, RestartModeInteractive},
+				"description": "carried keeps the session's mode; headless/interactive override Rule 2 explicitly",
+			},
+			"prompt":           stringProp("the opening turn the resumed session works; required for headless"),
+			"reason":           stringProp("why the restart was requested, recorded in the reply"),
+			"allow_busy_lapse": boolProp("lift busy-target for the one caller that resumes mid-turn by design"),
+			"operator_named":   boolProp("the operator named this task by hand — the soft-to-hard cap exemption"),
+		},
+		"session_id")
+}
