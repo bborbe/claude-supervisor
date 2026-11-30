@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.78.4
 
 - fix: **a stood-down goal is no longer resumed — the flagged tick now reads a goal's `stopped`/`stop_date` from the list projection.** `rowForItem` populated `Stopped`/`StopDate` only for `kind == "task"` (a task's stop comes from its record endpoint via `taskFields`), so a goal stood down with `/supervisor:stop` carried `Stopped=false` and was resumed on ABSENT — its `reasonStopped` branch (`flagged_tick.go:1826`) was starved of input. `VaultAPIRow` gains `stopped`/`stop_date` (served by vault-api on `GoalItem`), and the non-task branch populates the row from them. The decision logic is unchanged (it already checks `row.Stopped` before the not-absent skip). Tests: `pkg/flagged_tick_stopped_test.go` (a stopped goal is skipped; a flagged, non-stopped ABSENT goal still opens) and `pkg/flagged_rows_vaultapi_test.go` (the goal row carries the marker from the list projection). Change set: `pkg/vaultapi_client.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_tick_stopped_test.go`, `pkg/flagged_rows_vaultapi_test.go`, `CHANGELOG.md`.
 
