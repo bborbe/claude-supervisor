@@ -274,7 +274,7 @@ the worker may still be parked.
 window runs out. The attention-controller's event ingest fills a hold book
 (`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
 (`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
-`min(measured median manager round, park window − margin)` ≈ 480 s. An operator-only form is never
+`min(measured median manager round, park window − margin)` ≈ 530 s. An operator-only form is never
 held, and a gate whose tier cannot be determined is never held either. The manager's answer
 therefore has to land inside the window, or the operator sees the card when the window expires.
 
