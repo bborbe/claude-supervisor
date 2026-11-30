@@ -465,7 +465,12 @@ func (e *openExecutor) openTabRow(
 	verdict.WindowID = &windowID
 	verdict.SessionID = result.SessionID
 	verdict.PaneID = result.PaneID
-	verdict.Message = result.Note
+	// The opener's note is a convenience, not a record: a forced open already
+	// carries the park override in Message, and overwriting it would erase the
+	// only evidence that a park was overridden.
+	if verdict.Message == "" {
+		verdict.Message = result.Note
+	}
 	// The tab opener binds a goal manager's page itself, before its start
 	// commands run, so a start command that never lands cannot cost the stamp.
 	verdict.Bind = result.Bind
