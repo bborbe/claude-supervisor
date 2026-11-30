@@ -256,6 +256,20 @@ var _ = ginkgo.Describe("Roster", func() {
 		gomega.Expect(bySession["own-parentless"].ParentSession).To(gomega.BeNil())
 	})
 
+	ginkgo.It("marks an unlisted row's parent as unrecorded, not parentless", func() {
+		supervisor := &rosterSupervisor{sessions: []Session{}}
+		ledger := &rosterLedger{rows: []LedgerRow{}}
+		liveness := &rosterLiveness{live: map[string]struct{}{"orphan-tab": {}}}
+
+		roster := NewRoster(supervisor, ledger, liveness, nil, nil)
+		rows, err := roster.List(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Unlisted).To(gomega.BeTrue())
+		gomega.Expect(rows[0].ParentSession).NotTo(gomega.BeNil())
+		gomega.Expect(*rows[0].ParentSession).To(gomega.Equal(ParentSessionUnrecorded))
+	})
+
 	ginkgo.It("adopts a ledger row that only the heartbeat store reports live", func() {
 		// The fixture that matters: a headless worker spawned by a node
 		// supervisor. It has NO registry entry, so a registry-only liveness would

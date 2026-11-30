@@ -229,22 +229,31 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 // token that explains why there is none. An empty result means "wake this id".
 func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (string, string, error) {
 	if w.Roster == nil {
-		return "", ParkWakeNoManager, nil
+		// No roster at all is "cannot say", not "no manager": a manager may
+		// exist and this waker simply has no way to look.
+		return "", ParkWakeUnrecorded, nil
 	}
 	rows, err := w.Roster.List(ctx)
 	if err != nil {
 		return "", "", errors.Wrapf(ctx, err, "list roster for park wake failed")
 	}
 	var parent *string
+	found := false
 	for _, row := range rows {
 		if row.SessionID == parkedSessionID {
 			parent = row.ParentSession
+			found = true
 			break
 		}
 	}
+	if !found {
+		// No roster row at all: the parent cannot be resolved, which is not the
+		// same as knowing there is none.
+		return "", ParkWakeUnrecorded, nil
+	}
 	if parent == nil {
-		// No row, or a row that is genuinely parentless. Both mean there is
-		// nobody to wake, and that is a measurement rather than a gap.
+		// A present row with no parent is genuinely parentless — nobody to wake,
+		// and that is a measurement rather than a gap.
 		return "", ParkWakeNoManager, nil
 	}
 	if *parent == ParentSessionUnrecorded {

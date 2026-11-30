@@ -195,6 +195,15 @@ var _ = ginkgo.Describe("ParkWake", func() {
 		gomega.Expect(recorder.records[0].SessionID).To(gomega.Equal("worker-1"))
 	})
 
+	ginkgo.It("reports unrecorded, not no-manager, when the roster has no row for the session", func() {
+		wake := newWake([]AgentRow{}, map[string]struct{}{})
+
+		gomega.Expect(wake.Wake(ctx, "missing-worker", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeUnrecorded))
+	})
+
 	ginkgo.It("keeps a genuinely parentless row at no-manager", func() {
 		wake := newWake(
 			[]AgentRow{{SessionID: "worker-1", ParentSession: nil}},

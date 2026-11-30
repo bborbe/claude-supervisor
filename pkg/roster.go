@@ -298,28 +298,31 @@ func (r *roster) List(ctx context.Context) ([]AgentRow, error) {
 		return r.enrich(ctx, rows), nil
 	}
 	if ledgerErr != nil {
-		// A store that cannot be read returns this process's own roster rather
-		// than an empty one, and the degradation is LOGGED — otherwise it is
-		// indistinguishable from a fleet with no other workers, which is the
-		// failure this union exists to remove.
-		log.Printf(
-			"WARNING: the ledger could not be read (%v) — this roster is this process's own workers ONLY, so a worker spawned elsewhere is missing from it",
-			ledgerErr,
-		)
+		logLedgerDegraded(ledgerErr)
 		return r.enrich(ctx, rows), nil
 	}
 
 	foreign, live, err := r.foreignRows(ctx, records, seen)
 	if err != nil {
-		log.Printf(
-			"WARNING: the ledger could not be read (%v) — this roster is this process's own workers ONLY, so a worker spawned elsewhere is missing from it",
-			err,
-		)
+		logLedgerDegraded(err)
 		return r.enrich(ctx, rows), nil
 	}
 	rows = append(rows, foreign...)
 	rows = append(rows, r.unlistedRows(live, seen, foreign)...)
 	return r.enrich(ctx, rows), nil
+}
+
+// logLedgerDegraded records that the roster has fallen back to this process's
+// own workers only.
+//
+// The degradation is LOGGED rather than silent: an unread ledger and a fleet
+// with no other workers are otherwise indistinguishable, which is the failure
+// this union exists to remove.
+func logLedgerDegraded(err error) {
+	log.Printf(
+		"WARNING: the ledger could not be read (%v) — this roster is this process's own workers ONLY, so a worker spawned elsewhere is missing from it",
+		err,
+	)
 }
 
 // ledgerRows returns one snapshot of the spawn ledger, or nil when this roster
@@ -441,9 +444,14 @@ func (r *roster) foreignRows(
 // use: an unlisted session has no ledger id to borrow, and inventing one would
 // make it addressable under an id nothing else agrees with.
 func rowForUnlisted(sessionID string) AgentRow {
+	// An unlisted session has no parent record anywhere this process can read,
+	// so it carries the sentinel rather than nil: nil is the roster's word for
+	// "genuinely parentless", which is a measurement this row cannot make.
+	unrecorded := ParentSessionUnrecorded
 	return AgentRow{
 		AgentID:        sessionID,
 		SessionID:      sessionID,
+		ParentSession:  &unrecorded,
 		Unlisted:       true,
 		UnlistedReason: "live on the heartbeat endpoint, but not a session this daemon spawned and not in the ledger",
 	}
