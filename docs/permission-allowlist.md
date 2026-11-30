@@ -355,7 +355,7 @@ answer marker, so neither is counted as the operator's.
 
 | Card | Answered with | Answered when |
 |---|---|---|
-| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
+| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
 
 **Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
