@@ -13,6 +13,8 @@ import (
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
 // Park kinds a by-name open must respect.
@@ -124,16 +126,18 @@ func (r *sweepGateParkReader) Park(
 
 // deferPark reports a page `defer_date` that has not yet passed.
 //
-// The comparison is against the reader's own clock, not the marker's age, and
-// an unparseable value is treated as no defer: a malformed date must not
-// silently park a row forever.
+// The rule is `sweepgate.IsDeferred`, not a local comparison: that function
+// already distinguishes a timed defer (compared as an instant) from a
+// day-granular one (compared as a calendar date in local time). A local
+// instant comparison would read a bare `YYYY-MM-DD` as midnight UTC and park a
+// date-only defer that expires TODAY for the rest of the day on every UTC+ host
+// — the exact over-park the sweep gate's rule exists to avoid.
 func (r *sweepGateParkReader) deferPark(page OpenPage) OpenPark {
 	raw := strings.TrimSpace(page.Fields["defer_date"])
 	if raw == "" {
 		return OpenPark{}
 	}
-	instant, ok := parseDeferDate(raw)
-	if !ok || !instant.After(r.now.Now().Time()) {
+	if !sweepgate.IsDeferred(r.now.Now().Time(), sweepgate.Task{DeferDate: raw}) {
 		return OpenPark{}
 	}
 	return OpenPark{Kind: OpenParkDefer, Marker: "defer_date", Instant: raw}
@@ -167,18 +171,4 @@ func markerInstant(ctx context.Context, dir, marker string) (string, error) {
 		return "", errors.Wrapf(ctx, err, "read marker %s", marker)
 	}
 	return strings.TrimSpace(string(raw)), nil
-}
-
-// parseDeferDate accepts both a date-only and an RFC3339 `defer_date`.
-//
-// The vault rule is that a date-only value is quoted to keep that form and
-// everything else is RFC3339; both shapes occur on disk, so both must parse.
-func parseDeferDate(raw string) (time.Time, bool) {
-	if instant, err := time.Parse(time.RFC3339, raw); err == nil {
-		return instant, true
-	}
-	if instant, err := time.Parse("2006-01-02", raw); err == nil {
-		return instant, true
-	}
-	return time.Time{}, false
 }

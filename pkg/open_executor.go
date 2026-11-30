@@ -291,7 +291,13 @@ func (e *openExecutor) joinPanes(ctx context.Context, pids []int) map[int]string
 	return panes
 }
 
-// applyOpenDecision performs the side effect the decision selected.
+// applyOpenDecision performs the side effect the decision selected, then records
+// a `force` override on the verdict it actually returns.
+//
+// ⚠️ The override message is applied AFTER the branch switch, never before: a
+// forced row that is then refused for an unrelated reason (answer-path, a
+// spawn failure) must report THAT reason, not "forced over …". The override is
+// still recorded — in the log line below — so nothing about it is lost.
 func (e *openExecutor) applyOpenDecision(
 	ctx context.Context,
 	sideCtx context.Context,
@@ -302,7 +308,28 @@ func (e *openExecutor) applyOpenDecision(
 	mode openCallerMode,
 	callerSessionID string,
 ) OpenVerdict {
-	e.recordParkOverride(row, &decision)
+	e.logParkOverride(row, decision.ParkOverride)
+	verdict := e.applyOpenBranch(
+		ctx, sideCtx, vault, row, page, decision, mode, callerSessionID,
+	)
+	if decision.ParkOverride != nil && verdict.Branch != OpenBranchRefused &&
+		verdict.Message == "" {
+		verdict.Message = parkOverrideMessage(*decision.ParkOverride)
+	}
+	return verdict
+}
+
+// applyOpenBranch performs the side effect the decision selected.
+func (e *openExecutor) applyOpenBranch(
+	ctx context.Context,
+	sideCtx context.Context,
+	vault Vault,
+	row OpenRow,
+	page OpenPage,
+	decision OpenDecision,
+	mode openCallerMode,
+	callerSessionID string,
+) OpenVerdict {
 	switch decision.Verdict.Branch {
 	case OpenBranchRefused, OpenBranchYours:
 		return decision.Verdict
@@ -557,18 +584,19 @@ func (e *openExecutor) finish(verdict OpenVerdict) OpenVerdict {
 	return verdict
 }
 
-// recordParkOverride records a `force` open's override in the verdict message
-// and one log line, so an open that ignored a park is never silent.
-//
-// It runs before the branch switch, so every branch that returns the verdict —
-// create, resume, jump, live — carries the message.
-func (e *openExecutor) recordParkOverride(row OpenRow, decision *OpenDecision) {
-	if decision.ParkOverride == nil {
+// parkOverrideMessage is the verdict message a successful `force` open carries.
+func parkOverrideMessage(park OpenPark) string {
+	return fmt.Sprintf("forced over %s %s", park.Marker, park.Instant)
+}
+
+// logParkOverride records a `force` open's override in one log line, so an open
+// that ignored a park is never silent — even when the row is then refused for
+// an unrelated reason and its verdict message carries that refusal instead.
+func (e *openExecutor) logParkOverride(row OpenRow, override *OpenPark) {
+	if override == nil {
 		return
 	}
-	park := *decision.ParkOverride
-	decision.Verdict.Message = fmt.Sprintf("forced over %s %s", park.Marker, park.Instant)
-	e.logf("open forced over %q %q row=%q", park.Marker, park.Instant, openRowKey(row))
+	e.logf("open forced over %q %q row=%q", override.Marker, override.Instant, openRowKey(row))
 }
 
 // logf writes through the injected logger, or log.Printf when none is given.

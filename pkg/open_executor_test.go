@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -866,5 +867,36 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
 			gomega.ContainSubstring("open forced over"),
 		))
+	})
+
+	// SC1: the guard is wired, not just unit-tested. This drives the real
+	// `NewSweepGateParkReader` over a marker file and the real `OpenSurface`
+	// entry both faces share, so a broken main.go wiring fails here.
+	ginkgo.It("refuses a parked row through the real reader and OpenSurface", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
+		stateDir := parkStateDir(map[string]string{
+			"topic--tp.stopped": "2026-11-30T12:08:21+0100",
+		})
+		deps := f.deps()
+		deps.Park = NewSweepGateParkReader(
+			stateDir, fixedNow(time.Date(2026, time.November, 30, 13, 0, 0, 0, time.UTC)),
+		)
+		surface := &OpenSurface{Executor: NewOpenExecutor(deps), Vaults: f.vaults}
+		body, err := json.Marshal(OpenRequestBody{
+			Rows: []OpenRow{{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"}},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		out, err := surface.Serve(ctx, body, "caller-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var resp OpenResponseBody
+		gomega.Expect(json.Unmarshal(out, &resp)).To(gomega.Succeed())
+		gomega.Expect(resp.Verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(resp.Verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(resp.Verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("topic--tp.stopped"))
+		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
+		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})
 })
