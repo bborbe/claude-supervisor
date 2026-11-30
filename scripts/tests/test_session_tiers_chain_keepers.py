@@ -75,8 +75,10 @@ TIER_NAMES = {
     "Background sub-agent",
 }
 
-#: Measured distinct artifacts after the goal-manager tier was removed (2026-11-24: the chain is
-#: 5 rows, not 7 — both goal-manager rows retired). A floor, not an equality: adding an artifact
+#: Measured distinct artifacts after the per-goal-manager slot left the chain (2026-11-24: the
+#: chain is 5 rows, not 7 — both goal-manager rows retired). Goal managers still exist and own
+#: their goals' workers (2026-11-28); the slot is what retired. A floor, not an equality: adding
+#: an artifact
 #: to a row must not break a passing test, but an extractor that returns almost nothing must not
 #: read as a clean table either.
 # The keep-alive leg's retirement removed one more distinct artifact (`commands/steps/keepalive.md`)
