@@ -52,7 +52,7 @@ class TopicRoundDispatchesItsActLeg(unittest.TestCase):
     def test_the_router_no_longer_runs_a_goal_keep_alive(self):
         text = read(_CMD)
         self.assertNotIn("--receipt", text,
-                         "the router still runs the retired goal-manager receipt")
+                         "the router still runs a per-goal receipt")
         self.assertNotIn("topic-keepalive.py \\\n  --vault", text,
                          "the router still invokes the retired per-goal keeper")
 

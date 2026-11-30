@@ -1761,8 +1761,8 @@ class KeepAliveVerdicts(unittest.TestCase):
     def probe(self, liveness, loop, stamps=0, sid="sid-9"):
         """Run `topic-keepalive.py main(... --receipt)` against a one-topic vault.
 
-        The receipt is the TOPIC round's own: with the goal-manager tier retired there is no
-        goal manager to owe an outcome for, so the probe's subject is the topic itself.
+        The receipt is the TOPIC round's own: a goal manager owes its own goal's outcome
+        through its own round, so this probe's subject is the topic itself.
         """
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
         vault = os.path.join(self.arts.name, "vault")
