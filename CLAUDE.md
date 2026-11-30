@@ -173,6 +173,7 @@ scripts/close-worker.py                          the close leg — reuses restar
 commands/open.md                                 resolve a name → jump / resume / spawn (manager-only)
 commands/ready.md                                ready ONE named task to the bar, then open it (cross-tier)
 commands/stop.md                                 stand that loop down
+commands/defer.md                                defer a subject and everything beneath it, then sleep its loop and register the park watch
 commands/reset.md + scripts/reset.py             re-discover its state; never deletes the ledger
 docs/fleet-surface.md                            spawn shape + fleet table render spec (canonical)
 docs/closer-classes.md                           the CLOSERS class vocabulary, the routine-continue table and the digest join rule (canonical)
