@@ -1015,6 +1015,7 @@ func mountOpenSurface(
 		TabOpener:        opener,
 		Headless:         rosterServer,
 		Runner:           pkg.ExecCommandRunner{},
+		Park:             pkg.NewSweepGateParkReader("", now),
 		Scripts:          pkg.ExecScriptRunner{},
 		AnswerPathScript: paths.answerPath,
 	})

@@ -59,6 +59,10 @@ type OpenExecutorDeps struct {
 	Headless  OpenHeadlessSpawner
 	// Runner runs the vault-cli write-back.
 	Runner CommandRunner
+	// Park reads a subject's park state before any spawn or resume. A nil reader
+	// leaves the guard off, which is only correct in a test that does not exercise
+	// the park path; the daemon always wires one.
+	Park ParkReader
 	// Scripts runs the answer-path probe.
 	Scripts          ScriptRunner
 	AnswerPathScript string
@@ -212,13 +216,29 @@ func (e *openExecutor) openRowFacts(
 	page := readOpenPage(ctx, vault, row.Kind, row.Name)
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
+	park, parkErr := e.park(ctx, row, page)
 	return OpenRowFacts{
 		Row:     row,
 		Page:    page,
 		Live:    live,
 		LiveErr: liveErr,
 		PaneFor: e.paneLookup(ctx, pids),
+		Park:    park,
+		ParkErr: parkErr,
 	}
+}
+
+// park reads the subject's park state. A nil reader leaves the guard off; a
+// reader error is carried into the facts so the decision fails closed.
+func (e *openExecutor) park(
+	ctx context.Context,
+	row OpenRow,
+	page OpenPage,
+) (OpenPark, error) {
+	if e.deps.Park == nil {
+		return OpenPark{}, nil
+	}
+	return e.deps.Park.Park(ctx, row, page)
 }
 
 // liveEntries reads the registry's live set.
@@ -282,6 +302,7 @@ func (e *openExecutor) applyOpenDecision(
 	mode openCallerMode,
 	callerSessionID string,
 ) OpenVerdict {
+	e.recordParkOverride(row, &decision)
 	switch decision.Verdict.Branch {
 	case OpenBranchRefused, OpenBranchYours:
 		return decision.Verdict
@@ -531,12 +552,27 @@ func (e *openExecutor) finish(verdict OpenVerdict) OpenVerdict {
 	return verdict
 }
 
+// recordParkOverride records a `force` open's override in the verdict message
+// and one log line, so an open that ignored a park is never silent.
+//
+// It runs before the branch switch, so every branch that returns the verdict —
+// create, resume, jump, live — carries the message.
+func (e *openExecutor) recordParkOverride(row OpenRow, decision *OpenDecision) {
+	if decision.ParkOverride == nil {
+		return
+	}
+	park := *decision.ParkOverride
+	decision.Verdict.Message = fmt.Sprintf("forced over %s %s", park.Marker, park.Instant)
+	e.logf("open forced over %q %q row=%q", park.Marker, park.Instant, openRowKey(row))
+}
+
 // logf writes through the injected logger, or log.Printf when none is given.
 func (e *openExecutor) logf(format string, args ...any) {
 	if e.deps.Logf != nil {
 		e.deps.Logf(format, args...)
 		return
 	}
+	//nolint:gosec // G706: callers pass a constant format and %q for any file-derived value; gosec's taint analysis flags the sink regardless of the verb (same reasoning as roster_mcp.go's RecordAnswerReach log).
 	log.Printf(format, args...)
 }
 
