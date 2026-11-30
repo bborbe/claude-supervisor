@@ -278,6 +278,19 @@ window runs out. The attention-controller's event ingest fills a hold book
 held, and a gate whose tier cannot be determined is never held either. The manager's answer
 therefore has to land inside the window, or the operator sees the card when the window expires.
 
+**Three ways a held card leaves the hold, and they are not interchangeable.**
+
+1. **The manager answers it.** The card is taken and never posted; the answer reaches the worker
+   through the usual delivery path.
+2. **The manager leaves it for the operator.** A manager that judges a card out of its scope says
+   so through the release verb rather than by staying silent, and the card is posted **at once**,
+   without waiting for the window. Silence is not a decline — a manager that says nothing has not
+   made a decision, and its card still expires into the operator's queue.
+3. **The window expires.** The card is posted **if and only if it is still open**. That single
+   predicate is what keeps the expiry correct without a second classifier of who answered: an
+   answered card is closed and has nothing to post, an auto-closed one likewise, and only a card
+   nobody touched is still open.
+
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
 (`commands/steps/attention-watcher.md`). The answerer runs `scripts/gate-answer-check.py`, applies
