@@ -71,5 +71,19 @@ var _ = ginkgo.Describe("skips a stopped row only when the stop is newer than th
 			Stopped:   false,
 			FlagSetAt: stamp("2026-11-24T19:36:58+01:00"),
 		}, true),
+		// A goal's stop is served on the list projection, so the row carries
+		// Stopped for kind == "goal" too. The rule is kind-agnostic; these two
+		// entries are the SC2 reproduction (a stood-down goal is left) and its
+		// positive control (a flagged, non-stopped ABSENT goal still opens).
+		ginkgo.Entry("goal-stopped-after-flag", FlaggedRow{
+			Kind: "goal", Name: "goal-stopped-after-flag", Liveness: "ABSENT",
+			Stopped:   true,
+			StopDate:  stamp("2026-11-24T18:05:33+01:00"),
+			FlagSetAt: stamp("2026-11-24T17:10:00+01:00"),
+		}, false),
+		ginkgo.Entry("goal-not-stopped", FlaggedRow{
+			Kind: "goal", Name: "goal-not-stopped", Liveness: "ABSENT",
+			FlagSetAt: stamp("2026-11-24T19:36:58+01:00"),
+		}, true),
 	)
 })
