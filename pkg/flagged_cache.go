@@ -25,12 +25,25 @@ import (
 // the wrapper at all — and a 24 h deploy freeze is not a practice this repo has.
 const flaggedCacheFileName = "flagged-rows-cache.json"
 
+// flaggedCacheVersion is the on-disk schema version of the cache file.
+//
+// Version 2 is the lossless row form (flaggedCacheRow). A file written before it
+// carries only the JSON-tagged FlaggedRow fields, so its state fields (Deferred,
+// Stopped, Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
+// classify every held row as open. loadFlaggedCache refuses a mismatched version,
+// so the first tick after an upgrade opens nothing (the pre-cache dead tick)
+// instead of opening deferred or stood-down rows.
+const flaggedCacheVersion = 2
+
 // flaggedCacheFile is the on-disk form of one successful predicate read.
 type flaggedCacheFile struct {
 	// ReadAt is when the read behind Rows started. It is what the staleness bound
 	// is measured from.
-	ReadAt time.Time         `json:"read_at"`
-	Rows   []flaggedCacheRow `json:"rows"`
+	// Version is the on-disk schema version; loadFlaggedCache refuses a file whose
+	// version does not equal flaggedCacheVersion.
+	Version int               `json:"version"`
+	ReadAt  time.Time         `json:"read_at"`
+	Rows    []flaggedCacheRow `json:"rows"`
 }
 
 // flaggedCacheRow is the on-disk form of one FlaggedRow.
@@ -121,6 +134,12 @@ func loadFlaggedCache(stateDir string) (rows []FlaggedRow, readAt time.Time, ok 
 	if err := json.Unmarshal(body, &file); err != nil {
 		return nil, time.Time{}, false
 	}
+	// A version mismatch means the file predates the lossless row form; its state
+	// fields are absent, so serving it would open every held row. Refuse it: one
+	// dead tick is the pre-cache behaviour and is strictly safer than a wrong open.
+	if file.Version != flaggedCacheVersion {
+		return nil, time.Time{}, false
+	}
 	// ReadAt alone decides whether a cache exists. An absent or empty Rows is a
 	// real answer — a predicate that found nothing eligible — so rejecting it here
 	// would cost exactly the dead tick this file exists to remove.
@@ -144,7 +163,7 @@ func saveFlaggedCache(
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return errors.Wrapf(ctx, err, "create flagged cache dir %s failed", stateDir)
 	}
-	body, err := json.Marshal(flaggedCacheFile{ReadAt: readAt, Rows: toCacheRows(rows)})
+	body, err := json.Marshal(flaggedCacheFile{Version: flaggedCacheVersion, ReadAt: readAt, Rows: toCacheRows(rows)})
 	if err != nil {
 		return errors.Wrapf(ctx, err, "encode flagged cache failed")
 	}

@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -73,6 +74,48 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		ginkgo.It("treats an empty state dir as no cache", func() {
 			_, _, ok := loadFlaggedCache("")
 			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+	})
+
+	ginkgo.Describe("cache schema version", func() {
+		// The first tick after an upgrade serves a cache written by the previous
+		// binary, which predates the lossless row form and carries no state fields.
+		// Refusing a mismatched version makes that tick open nothing instead of
+		// opening every held row.
+		ginkgo.It("writes the current version", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			gomega.Expect(saveFlaggedCache(context.Background(), dir, []FlaggedRow{}, readAt)).
+				To(gomega.Succeed())
+
+			body, err := os.ReadFile(flaggedCachePath(dir))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			var file struct {
+				Version int `json:"version"`
+			}
+			gomega.Expect(json.Unmarshal(body, &file)).To(gomega.Succeed())
+			gomega.Expect(file.Version).To(gomega.Equal(flaggedCacheVersion))
+		})
+
+		ginkgo.It("refuses a cache written before the lossless format (no version)", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			// A pre-fix cache: no "version" key, only the JSON-tagged FlaggedRow fields.
+			old := `{"read_at":"2026-11-30T13:12:14Z","rows":[{"kind":"topic","vault":"private-personal","name":"x","session_id":"s1"}]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("accepts a cache at the current version", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			gomega.Expect(saveFlaggedCache(context.Background(), dir,
+				[]FlaggedRow{rowWith("agent", "headless", "Task A")}, readAt)).To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeTrue())
 		})
 	})
 
