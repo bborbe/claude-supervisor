@@ -216,6 +216,28 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows[0].BlockedBy).To(gomega.ConsistOf("[[Unfinished]]"))
 	})
 
+	ginkgo.It("carries a goal's stand-down marker from the list projection", func() {
+		// A goal's stop lives on the list projection (vault-api serves Stopped and
+		// StopDate on GoalItem), not the record endpoint. Before this the row carried
+		// Stopped=false for every goal, so a stood-down goal manager was resumed on
+		// ABSENT — the reasonStopped branch was starved of input.
+		stopAt := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Stopped: true, StopDate: &stopAt}},
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Stopped).To(gomega.BeTrue())
+		gomega.Expect(rows[0].StopDate).NotTo(gomega.BeNil())
+		gomega.Expect(rows[0].StopDate.UTC().Format(time.RFC3339)).
+			To(gomega.Equal("2026-11-29T12:00:00Z"))
+	})
+
 	ginkgo.It("keys the goal→topic map by the case-preserving title", func() {
 		// ResolveOwner looks the goal up with the page's own Title-Case title, so a
 		// folded key made the declaring-topic rung unreachable for every Title-Case
