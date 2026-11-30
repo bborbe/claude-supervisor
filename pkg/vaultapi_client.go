@@ -170,12 +170,20 @@ func (c HTTPVaultAPIClient) ListAll(
 }
 
 // List returns the eligible rows of one kind.
+//
+// For a goal or topic the eligibility filter is `status=in_progress`, not
+// `flag=true`: the widening drops the flag so the flagged tick also sees an
+// UNFLAGGED topic-declared goal whose manager died. The `status` filter is what
+// keeps a completed or backlog goal — whose manager a deliberate close stood
+// down — out of the result, so it cannot be resumed on ABSENT. vault-api honours
+// `status` only from v0.42.0; a pre-filter vault-api refuses it with a 400, which
+// surfaces here as an error, never as an empty set.
 func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRow, error) {
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	query := "flag=true"
+	query := "status=in_progress"
 	if kind == "task" {
 		query = DefaultVaultAPITaskQuery
 	}
@@ -189,7 +197,25 @@ func (c HTTPVaultAPIClient) List(ctx context.Context, kind string) ([]VaultAPIRo
 	// tick distinguishes an empty set from an outage by the error, so an empty
 	// answer is an empty slice and never nil.
 	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
+		payload.Items = []VaultAPIRow{}
+	}
+	// The empty set is the dangerous answer for a goal or topic: a `status` filter
+	// the server does not honour, or a typo in the parameter, can return none, and
+	// "none" reads to the tick as every goal manager being absent at once. Before
+	// trusting an empty result, cross-check the unfiltered list — if rows exist but
+	// the filter returns none, fail loudly rather than let the tick act on a false
+	// empty. A cross-check that itself fails is also loud: an empty set that cannot
+	// be verified is not trusted.
+	if len(payload.Items) == 0 && (kind == "goal" || kind == "topic") {
+		all, allErr := c.ListAll(ctx, kind)
+		if allErr != nil {
+			return nil, allErr
+		}
+		if len(all) > 0 {
+			return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
+				"eligibility query for %s returned 0 rows but %d exist — the status filter is not honoured (vault-api predates v0.42.0, or the parameter is wrong)",
+				kind, len(all))
+		}
 	}
 	return payload.Items, nil
 }

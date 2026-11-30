@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- feat: **the flagged tick asks vault-api for `status=in_progress` goals and topics, not `flag=true`, and fails loudly on a false-empty.** The eligibility widening needs the tick to see an UNFLAGGED topic-declared goal whose manager died; `flag=true` hid it. `List` now sends `status=in_progress` for goals/topics (requires vault-api ≥ v0.42.0, whose `goalTopicQuery` honours it), so a completed or backlog goal is excluded and its manager cannot be resumed on ABSENT. ⚠️ An empty goal/topic result is cross-checked against `ListAll`: rows-exist-but-filter-returns-none is a hard `ErrVaultAPIUnavailable` (a pre-filter vault-api 400s, but a silent-empty must not read as "no goals" — that is every manager absent at once); both-empty is a valid state. Tests: `pkg/vaultapi_client_test.go`.
+
 ## v0.79.3
 
 - fix: **the flagged-rows cache carries a schema version, so the first tick after an upgrade opens nothing instead of opening held rows.** The previous fix (v0.79.1) made new cache writes lossless, but a cache written by an older binary carries no state fields (`Deferred`, `Stopped`, `Phase`, `DeadPark`, …), so the first tick after upgrading still served a zeroed row set and opened deferred/stood-down rows once. Measured 2026-11-30 16:16:05 on the v0.79.1 build: the first post-upgrade tick restored a pre-fix cache (16:11:38) and opened a stopped fixture task (`opened=10`), while every later tick skipped it. `flaggedCacheFile` gains `version` (`flaggedCacheVersion = 2`); `saveFlaggedCache` writes it and `loadFlaggedCache` refuses a file whose version does not match, so a stale-format cache costs one dead tick (the pre-cache behaviour) rather than a wrong open. Tests: `pkg/flagged_cache_test.go` (the current version is written; a pre-fix cache with no `version` key is refused; a current-version cache is accepted). Change set: `pkg/flagged_cache.go`, `pkg/flagged_cache_test.go`, `CHANGELOG.md`.

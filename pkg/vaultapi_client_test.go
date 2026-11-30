@@ -62,17 +62,43 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		}))
 	})
 
-	ginkgo.It("sends only the flag filter for goals and topics", func() {
-		serve(http.StatusOK, `{"items":[]}`)
+	ginkgo.It("sends the in_progress status filter for goals and topics", func() {
+		serve(http.StatusOK, `{"items":[{"id":"g1","title":"Some Goal","status":"in_progress"}]}`)
 
 		_, err := client.List(ctx, "goal")
 		gomega.Expect(err).To(gomega.BeNil())
 		_, err = client.List(ctx, "topic")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(requests).To(gomega.Equal([]string{
-			"/api/v1/goals?flag=true",
-			"/api/v1/topics?flag=true",
+			"/api/v1/goals?status=in_progress",
+			"/api/v1/topics?status=in_progress",
 		}))
+	})
+
+	ginkgo.It("fails loudly when the status filter returns no rows but the vault has goals", func() {
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.Path+"?"+r.URL.RawQuery)
+			w.WriteHeader(http.StatusOK)
+			if r.URL.RawQuery == "status=in_progress" {
+				_, _ = w.Write([]byte(`{"items":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[{"id":"g1","title":"Some Goal","status":"in_progress"}]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.List(ctx, "goal")
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("trusts an empty result when the vault is genuinely empty", func() {
+		serve(http.StatusOK, `{"items":[]}`)
+
+		rows, err := client.List(ctx, "goal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("lists every row unfiltered for the subject index", func() {
