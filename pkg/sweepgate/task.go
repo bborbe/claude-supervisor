@@ -296,6 +296,22 @@ type Task struct {
 
 // ParseTask parses a task page, returning false when there is no frontmatter.
 func ParseTask(name, text string, mtime time.Time) (Task, bool) {
+	task, ok := ParseTaskFrontmatter(name, text, mtime)
+	if !ok {
+		return Task{}, false
+	}
+	task.ProgressHash = ProgressHash(text)
+	task.Met = CheckboxCount(text, "")
+	return task, true
+}
+
+// ParseTaskFrontmatter parses only the frontmatter, leaving the body-derived
+// fields (ProgressHash, Met) zero.
+//
+// Admission and the vault-wide status map read nothing outside the frontmatter,
+// so a caller that needs only those answers can skip the body entirely — see
+// ReadTaskShallow.
+func ParseTaskFrontmatter(name, text string, mtime time.Time) (Task, bool) {
 	fm, ok := SplitFrontmatter(text)
 	if !ok {
 		return Task{}, false
@@ -313,8 +329,6 @@ func ParseTask(name, text string, mtime time.Time) (Task, bool) {
 		BlockedBy:       FMList(fm, "blocked_by"),
 		DeferDate:       strings.Trim(FMScalar(fm, "defer_date"), `'"`),
 		DeclaredWait:    strings.Trim(FMScalar(fm, "declared_wait"), `'"`),
-		ProgressHash:    ProgressHash(text),
-		Met:             CheckboxCount(text, ""),
 		Mtime:           mtime,
 	}, true
 }
@@ -354,6 +368,59 @@ func ReadTask(ctx context.Context, path string) (Task, bool, error) {
 	}
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	task, ok := ParseTask(name, string(raw), info.ModTime())
+	if !ok {
+		return Task{}, false, nil
+	}
+	return task, true, nil
+}
+
+// frontmatterHeadLimit bounds how many leading bytes ReadTaskShallow reads to
+// find a page's frontmatter.
+//
+// It must stay well below the average page size or it buys nothing: the fleet's
+// task pages average ~14 KB, so a 32 KB bound read every byte of almost every
+// page and the scan's cost did not move. 4 KB covers the frontmatter of nearly
+// every page (the long `goals:`/`blocked_by:` lists run to a couple of KB) while
+// reading roughly a quarter of the bytes a full read does. A page whose block
+// does not close inside the bound falls back to a full read, so the bound trades
+// speed, never correctness.
+const frontmatterHeadLimit = 4 * 1024
+
+// ReadTaskShallow reads only as much of a task page as its frontmatter needs,
+// returning the same Task ParseTaskFrontmatter builds — with ProgressHash and
+// Met left zero because the body was never read.
+//
+// Admission (`admits` reads only Name and Goals) and the vault-wide status map
+// (status is frontmatter) need nothing outside the frontmatter, so a scan that
+// only filters can use this and skip the body. That is what makes a scan of
+// ~14,000 task pages read a few MB instead of the whole vault's ~200 MB.
+//
+// A page with no frontmatter, or one whose block does not close inside
+// frontmatterHeadLimit, is answered by a full ReadTask so the result is never
+// narrower than ParseTask's.
+func ReadTaskShallow(ctx context.Context, path string) (Task, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Task{}, false, nil
+	}
+	defer func() { _ = file.Close() }()
+	head := make([]byte, frontmatterHeadLimit)
+	n, err := io.ReadFull(file, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return Task{}, false, nil
+	}
+	if _, ok := SplitFrontmatter(string(head[:n])); !ok {
+		// No closing delimiter inside the bound: either the page has no
+		// frontmatter at all, or its block is larger than the bound. A full read
+		// settles both, and answers identically to ParseTask.
+		return ReadTask(ctx, path)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return Task{}, false, nil
+	}
+	name := strings.TrimSuffix(filepath.Base(path), ".md")
+	task, ok := ParseTaskFrontmatter(name, string(head[:n]), info.ModTime())
 	if !ok {
 		return Task{}, false, nil
 	}
