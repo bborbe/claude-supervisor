@@ -18,6 +18,8 @@ Gates: hst:<item-id> [hst:<item-id> …]  and/or  attention gate: <item-id>
 ```
 
 ⚠️ **Two token shapes name a store item, and BOTH are yours to answer.** A feed line carries `hst:<item-id>  session=<id>` (or `session=unattributed` / `store=unreachable`), and `attention-controller`'s in-process wake job types `attention gate: <item-id> …` into the manager's pane. Treat the item id in either shape identically — keying on `hst:` alone makes this agent silently inert once the feed arm is retired, which is the failure `commands/steps/attention-watcher.md` now names. A bare pane id (neither prefix) is a tab worker's gate — not yours: report it `skip | tab gate` and touch nothing.
+
+⚠️ **A token that is a SESSION id is expanded for you, and you must pass it through unchanged.** `attention-controller`'s aged-gate wake types `attention gate: <sid8> (<label>): <detail>` — a session prefix, not an item id — and `ManagerGateRecord` carries no ItemID, so the wake cannot name a card. `scripts/gate-answer-check.py` resolves such a token to that session's OPEN items and prints one verdict line per item; hand it the token as received and report every line it returns. Do not filter those lines out as "not a store item" — that reading is exactly what left 231 of 239 woken manager-tier gates unevaluated (measured 2026-11-29).
 </input>
 
 <constraints>

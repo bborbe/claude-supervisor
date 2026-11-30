@@ -164,6 +164,97 @@ class QuotedBraces(unittest.TestCase):
         self.assertEqual(self._got("echo $'{a,b}'").get("form"), "unverifiable")
 
 
+class QuotedHereStringMarkerIsNotAHereString(unittest.TestCase):
+    """A `<<<` inside quotes is literal text, and parking on it blocks read-only work.
+
+    Measured 2026-11-29: `grep -cE '^(<<<<<<<|=======|>>>>>>>)'` — the changelog
+    conflict-marker check every shipping run performs — was rated `operator` /
+    `unverifiable`, because the guard was a bare `"<<<" in cmd` over the whole
+    command. A worker parked on it and the gate-answerer had to leave the card for
+    the operator. The guard now asks the lexical question instead, and the genuine
+    here-string keeps its fail-closed verdict.
+    """
+
+    def _got(self, cmd):
+        return tier.tier_for("Bash", {"command": cmd}, ENTRIES, {"runnerConfigClean": True})
+
+    def test_quoted_marker_patterns_read_manager(self):
+        for cmd in (
+            "grep -cE '^(<<<<<<<|=======|>>>>>>>)' f.md",
+            "grep -cE '<<<<<<<' f.md",
+            "grep -cE '<<<' f.md",
+            'grep -cE "<<" f.md',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._got(cmd).get("tier"), "manager", cmd)
+
+    def test_quoted_filename_operand_reads_manager(self):
+        # The only addressable form of such a filename: quoting it is what makes it a word.
+        self.assertEqual(self._got("grep -cE x './a<<<b.md'").get("tier"), "manager")
+
+    def test_unquoted_marker_stays_unverifiable(self):
+        # Not a filename: the shell parses this `<<<` as a here-string, so the input is unseen.
+        self.assertEqual(self._got("grep -cE x ./a<<<b.md").get("form"), "unverifiable")
+
+    def test_genuine_here_strings_stay_unverifiable(self):
+        for cmd in ("bash <<< 'git push --force'", "grep x <<< 'text'", 'cat <<<"$x"'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._got(cmd).get("form"), "unverifiable", cmd)
+
+    def test_the_marker_check_is_derived_from_the_lexer(self):
+        # The guard reports what `lex` already parses, rather than re-scanning: three
+        # hand-rolled scans each missed a construct bash treats as significant
+        # (`#` comments, heredoc bodies, `)` as a word start, backtick substitutions).
+        cases = [
+            ("a <<< b", "operator"),
+            ("a '<<<' b", "manager"),
+            ('a "<<<" b', "manager"),
+            ("a <<<b", "operator"),
+            ("a '<'<<' b", "operator"),
+            ("plain command", "manager"),
+        ]
+        for cmd, expected in cases:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self._got(cmd).get("tier"), expected, cmd)
+
+    def test_a_backtick_comment_does_not_hide_a_later_herestring(self):
+        # Review finding on b5474099: a backtick substitution holding a comment with an
+        # apostrophe desynced the hand-rolled scan. The lexer extracts the substitution
+        # as its own command, so the outer `<<<` is still seen.
+        cmd = "`# don't`\nbash <<< 'git push --force'"
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_comment_quote_does_not_hide_a_later_herestring(self):
+        # The fail-open this guard must never have: `# don't` leaves an odd quote that
+        # would swallow the next line and hide a real here-string.
+        cmd = "# don't do this\nbash <<< 'git push --force'"
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_heredoc_body_does_not_hide_a_later_herestring(self):
+        cmd = "cat <<EOF\nit's fine\nEOF\nbash <<< 'git push --force'"
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_paren_then_comment_does_not_hide_a_later_herestring(self):
+        # Review finding on 912196d5: `)` is a separator to bash and to `lex`, so `#` after it
+        # starts a comment. Omitting `)` from the word-start set read `#it's` as code, desynced
+        # on the apostrophe and swallowed the next line's here-string — fail-open.
+        cmd = "(true)#it's\nbash <<< 'git push --force'"
+        self.assertEqual(self._got(cmd).get("form"), "unverifiable")
+
+    def test_a_comment_without_a_herestring_stays_manager(self):
+        self.assertEqual(self._got("# don't\nls").get("tier"), "manager")
+
+    def test_the_real_multiline_marker_check_reads_manager(self):
+        # The command that parked a worker on 2026-11-29: three lines, no heredoc, no comment.
+        cmd = (
+            "F=/tmp/CHANGELOG.md\n"
+            "echo \"markers: $(grep -cE '^(<<<<<<<|=======|>>>>>>>)' \"$F\")\"\n"
+            "awk '/^## /{sec=$0} /x/{print sec}' \"$F\"\n"
+            "sed -n '9,20p' \"$F\" | cut -c1-60"
+        )
+        self.assertEqual(self._got(cmd).get("tier"), "manager")
+
+
 class RemainingUnverifiableCauses(unittest.TestCase):
     """One control per cause that is NOT the brace expansion fixed in v0.349.1.
 

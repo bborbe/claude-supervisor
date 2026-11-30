@@ -180,7 +180,7 @@ docs/sweep-output.md                             the manager sweep's output fram
 docs/fleet-drive-rationale.md                    the evidence behind the drive leg's rules — the agent body states them and points here
 docs/session-tiers.md                            session tiers + command → tier table (canonical)
 docs/subject-resolution.md                      the four-source subject chain the eight manager commands share
-scripts/topic-spawn.py                           the topic manager ceiling check (`--topic-open`) — the goal start gate and its refusals retired with the goal-manager tier
+scripts/topic-spawn.py                           the topic manager ceiling check (`--topic-open`) — the goal start gate and its refusals retired with the per-goal-manager slot
 scripts/topic-keepalive.py                       the topic tier's keep-alive — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens
 scripts/goal-finish-report.py                    a finished goal manager's last act — report UP the chain to the nearest live manager above it, then write its own stand-down marker (`manager-liveness.py --stop --branch goal`) before closing
@@ -204,7 +204,7 @@ scripts/wait-reprobe.py                          the round's join of declared wa
 scripts/round-detectors.py                       the round's SC1/SC2 detectors in ONE call — `NO-CARD` (a parked ask with no live store card) and `ROUTING` (an ownerless `🔴 BLOCKED` closer → the subject's manager); builds the manager chain once, and only when a row needs routing
 agents/goal-wrangler.md                routine approval loop over headless workers
 agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal rows and their managers (called by topic-loop/topic-status)
-agents/topic-drive.md                   the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
+agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
 agents/topic-verify.md                  the topic tier's checks + report shape (dispatched by /topic-verify)
 agents/goal-sweep-reader.md            the GOAL sweep's read half — task rows and their buckets (called by goal-loop/goal-status)
 agents/fleet-sweep-reader.md             the fleet sweep's read half, Steps 0b–3 (called by /fleet-loop, read-only by /fleet-drive)
