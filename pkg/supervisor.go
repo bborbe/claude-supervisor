@@ -703,6 +703,7 @@ func (s *supervisor) scheduleTimeout(
 		if err := s.Answer(s.ctx, id, question.RequestID, Answer{
 			Kind:     AnswerKindPermission,
 			Behavior: "deny",
+			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout),
 		}); err != nil {
 			log.Printf("WARNING: permission timeout for %s could not be delivered: %v",
 				question.RequestID, err)
@@ -711,11 +712,31 @@ func (s *supervisor) scheduleTimeout(
 		latency := int(s.now.Now().Time().Sub(requestedAt).Milliseconds())
 		s.policy.Decider.RecordSettled(
 			s.ctx, id, c.policy, question,
-			"deny", DecidedByTimeout, "", &latency,
+			"deny", DecidedByTimeout,
+			timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
 		)
 		log.Printf("permission timeout: denied %s for %s after %s",
 			question.ToolName, id, s.policy.PermissionTimeout)
 	}()
+}
+
+// timeoutDenialMessage is the text a timeout deny delivers to the child.
+//
+// A bare `denied by claude-wrapper` after a 15-minute wait tells the worker it
+// was refused and nothing else: not that the request was escalated rather than
+// judged, not that a manager could still release it, and not what to do next.
+// The timeout is the one denial a headless worker can act on — the park was
+// escalated to the manager that owns it, so the message names that route.
+func timeoutDenialMessage(toolName string, hold time.Duration) string {
+	if toolName == "" {
+		toolName = "the command"
+	}
+	return fmt.Sprintf(
+		"claude-wrapper: %s was escalated to your manager and not answered within %s; "+
+			"nothing was authorised. Route it to your manager (SendMessage) or have the manager "+
+			"answer the parked gate, then retry.",
+		toolName, hold,
+	)
 }
 
 // PollAnswer reports whether the pending request has been answered yet.
