@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.388.2
 - docs: `commands/steps/worker-channels.md` and `docs/permission-allowlist.md` describe the manager hold the attention-controller now runs — a manager-answerable gate is held off the board for ~530 s (the measured median manager round capped by the park window) instead of posting at once. Replaces the stale "10 min" claim and the "no gate is held" paragraph, both of which described a design the controller did not implement.
 
 ## v0.388.1
