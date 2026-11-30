@@ -1418,7 +1418,11 @@ func postFleetRoute(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(stderr, "%s: daemon returned %d\n", label, resp.StatusCode)
+		// The body carries the refusal token; printing only the status hides the
+		// cause behind "daemon returned 500" (observed 2026-11-30 on a restart).
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		fmt.Fprintf(stderr, "%s: daemon returned %d: %s\n",
+			label, resp.StatusCode, strings.TrimSpace(string(detail)))
 		return nil, false
 	}
 	const maxFleetResponseBytes = 1 << 20

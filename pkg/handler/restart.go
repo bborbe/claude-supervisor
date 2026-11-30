@@ -32,6 +32,12 @@ func Restart(restarter pkg.Restarter) http.Handler {
 		}
 		out, err := restarter.RestartSession(ctx, body)
 		if err != nil {
+			// A refusal is the caller's to fix and carries its token; only an
+			// internal fault is a 500.
+			if errors.Is(err, pkg.ErrRestartRefused) {
+				writeError(resp, http.StatusBadRequest, err)
+				return
+			}
 			writeError(resp, http.StatusInternalServerError, err)
 			return
 		}

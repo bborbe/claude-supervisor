@@ -421,8 +421,11 @@ func restartRowMode(row *LedgerRow) string {
 }
 
 // restartRefusal builds one refusal whose first word is the stable token.
+//
+// It wraps ErrRestartRefused, so the HTTP route answers 400 and the caller sees the
+// token instead of a bare 500.
 func restartRefusal(ctx context.Context, token, sessionID, detail string) error {
-	return errors.Errorf(ctx, "%s: session %s — %s", token, sessionID, detail)
+	return errors.Wrapf(ctx, ErrRestartRefused, "%s: session %s — %s", token, sessionID, detail)
 }
 
 // resolveRestartTarget picks the one registry entry for a session id.
