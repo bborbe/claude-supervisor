@@ -12,7 +12,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: `topic-keepalive.py` no longer proposes an open when a live session already carries the subject's name. A page that lost its `claude_session_id` now answers `page-defect` — "repair the page, do not open a second manager" — instead of "start one with /supervisor:open", the line that produced duplicate managers.
 - feat: `owner.live_session_names()` — the roster read behind that verdict. It returns `None` when the roster cannot be read, never an empty set, because "no live session carries this name" is the answer that licenses a spawn.
-- feat: `agents/topic-drive.md` maps the new `page-defect` action to a report, never to `waiting`.
+- feat: `agents/topic-drive-act.md` maps the new `page-defect` action to a report, never to `waiting`.
 
 ## v0.390.1
 
