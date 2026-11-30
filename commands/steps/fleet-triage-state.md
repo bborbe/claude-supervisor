@@ -92,8 +92,8 @@ into a double-quoted sink.
 ⚠️ **Never derive CLOSED from `unblocks: reap/close`.** That is the board's opinion; the
 task file is the evidence. Idle-with-open-boxes is STUCK, not CLOSED.
 
-⚠️ **Never close your own session**, and **never close a manager tier** — a manager closed
-while its subject is open leaves the subject unmanaged.
+⚠️ **Never close your own session.** A manager is closed **only by Step 4m**: on
+READY-CLOSE or a park; closed otherwise, its subject is unmanaged.
 
 ### 3.2 🔵 OPERATOR
 

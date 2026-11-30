@@ -276,8 +276,8 @@ def _board():
     """`scripts/fleet-board.py` as a module — its own name-match helpers, imported.
 
     ⚠️ **Imported, not copied.** `_norm_session_name` / `_matches_one_title` /
-    `_MANAGER_SUFFIX` are the single definition of "does this session name this subject",
-    shared with the fleet board the operator reads. A copy here would be a second answer
+    `manager_name_candidates` are the single definition of "does this session name this
+    subject", shared with the fleet board the operator reads. A copy here would be a second answer
     that drifts, which is the failure this repo's `check-*` guards exist to refuse.
     """
     spec = importlib.util.spec_from_file_location("fleet_board", os.path.join(HERE, "fleet-board.py"))
@@ -641,9 +641,10 @@ def managed(titles, labels, board, registrations=(), vault=None, live_ok=None):
     `titles` is the goal plus every topic that lists it. Two independent answers, either of
     which suppresses:
 
-    1. **The label** — `_MANAGER_SUFFIX` stripped, `_norm_session_name` applied,
-       `_matches_one_title` compared — so a decorated label, a case difference and a
-       truncated title all match exactly as they do on the board the operator reads.
+    1. **The label** — `manager_name_candidates` (the bare and the tier suffix
+       stripped), `_norm_session_name` applied, `_matches_one_title` compared — so a
+       decorated label, a tier-qualified label, a case difference and a truncated title
+       all match exactly as they do on the board the operator reads.
     2. **The registered subject** — the SAME `_matches_one_title` rule, deliberately, so
        there is still one answer to "does this name that subject". No suffix is stripped:
        the subject is a page title, not a session label, and removing a trailing ` manager`
@@ -665,9 +666,9 @@ def managed(titles, labels, board, registrations=(), vault=None, live_ok=None):
     """
     normalized = {board._norm_session_name(t): t for t in titles if t}
     for label in labels:
-        base = board._MANAGER_SUFFIX.sub("", label)
-        if board._matches_one_title(board._norm_session_name(base), normalized):
-            return True
+        for base in board.manager_name_candidates(label):
+            if board._matches_one_title(board._norm_session_name(base), normalized):
+                return True
     live_ok = live_ok or _liveness_ok
     wanted = (vault or "").strip().lower()
     for subject, branch, registered_vault in registrations:

@@ -353,4 +353,61 @@ tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, 
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
 
+## Standing grants — asking once for a permission you will keep hitting
+
+A session that hits the same gate repeatedly pays one operator answer per hit. A
+**standing grant** collapses that to one answer: `scripts/standing-permission.py request`
+posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
+grant at `~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming half.
+
+```
+request --key <key> --tool <tool> --input <value> [--action <label>] [--wait N]
+check   --key <key> --tool <tool> --input <value>
+revoke  --key <key>
+show    [--key <key>]
+```
+
+- **The guard is `scripts/permission-tier.py`, never a second classifier.** `request`
+  refuses any action that classifies `operator` and writes nothing; `check` re-runs the
+  classifier on the LIVE call, so a hand-written or stale store file cannot release an
+  operator-only action. An unreadable entry, a filename/key disagreement or a missing
+  `card_id` all read as no grant.
+- **A `no`, an unanswered card, a decline or an unattributable answer writes nothing** and
+  leaves the gate exactly as it was. Only `ANSWERED:` with the standing option releases.
+- **The store is outside the vault on purpose.** A grant in task frontmatter would be
+  auto-committed and pushed with no review; `~/.claude/state/` is a local fact that
+  survives the session. It is also not a `~/.claude/settings*.json` write, which the
+  `permission-grant` form makes operator-only by itself.
+- **Re-asking per action instead of asking once is a documented deviation.** This section is the rule's single home; `commands/goal-loop.md` § Manager contract, `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md` point here.
+- **One consumer today:** `docs/subject-resolution.md` § The phase precondition lets a
+  loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
+  is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
+  belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
+- ⚠️ **Known gap:** the provenance binding is card-id → answer, not card-id → key, so an
+  entry citing *another* real answered standing card still passes `check`. Closing it
+  needs a store lookup by `dedup_key`, which the item endpoint does not serve for closed
+  cards.
+
+## A tab worker's permission gate — the decided path (2026-11-29)
+
+**Decision: it reaches a manager, through the attention store and the `PermissionRequest` hook. It does not stay with the operator.**
+
+The hook is declared in `hooks/hooks.json`, and its own description states the path:
+
+> `PermissionRequest`: carry an attention-store answer into a live permission prompt, so a manager can relay the operator's decision without the operator opening the worker's tab. The command is the Go `attention-controller-permission-answer-hook` binary … which holds ONE stream subscription instead of the 2 s poll the retired script ran — an operator's answer reaches the gate on the store's write.
+
+The command is:
+
+```
+if [ -x "$HOME/.local/bin/attention-controller-permission-answer-hook" ]; then exec "$HOME/.local/bin/attention-controller-permission-answer-hook"; fi; echo 'permission-answer-hook: not installed — allowing the prompt to reach the operator' >&2; exit 0
+```
+
+Three facts follow, and each is quoted from source rather than assumed:
+
+1. **A tab worker's prompt is a live prompt, and the hook runs on it.** The hook is `PermissionRequest`-matched, so it fires for a tab worker exactly as for a headless one — the tab is where the prompt is rendered, not a different gate type.
+2. **The answer is carried from the store, not from the pane.** `attention-controller-permission-answer-hook` streams the store and hands the stored answer to the waiting prompt, so the party that writes the store record is the party that answers — no keystroke in the worker's pane is required.
+3. **A manager may write that record only within its tier.** `scripts/attention-answer.py`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
+
+**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `attention-answer.py answer <item_id> --decision allow|deny`, not through a board button.
+
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.

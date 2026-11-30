@@ -158,8 +158,13 @@ class Escalate(unittest.TestCase):
         out = run(item=card(payload="Bash: rm -rf /Users/x"))
         self.assertEscalate(out, "operator tier")
 
-    def test_wrapper_question_kind(self):
-        self.assertEscalate(run(sessions=[session(kind="question")]), "not a permission")
+    def test_wrapper_question_kind_without_a_questions_array(self):
+        # A `question` park is now judged under the pick rules, so a park carrying no
+        # `questions` array is unanswerable rather than a blanket "not a permission".
+        self.assertEscalate(run(sessions=[session(kind="question")]), "exactly one")
+
+    def test_wrapper_unknown_kind(self):
+        self.assertEscalate(run(sessions=[session(kind="plan")]), "not a permission")
 
     def test_no_brief(self):
         self.assertEscalate(run(task_files=[]), "brief unreadable")
@@ -257,19 +262,33 @@ class Pick(unittest.TestCase):
         self.assertVerdict(run(item=pick(options=opts)), gac.ESCALATE, "no single recommended")
 
     def test_operator_only_classes_are_left(self):
+        # The classes that bind over the payload as well as the labels: an action named in
+        # the brief is the operator's wherever it appears.
         for text, cls in (("deploy it to prod", "prod/deploy"), ("merge the PR", "merge/release"),
                           ("delete the branch", "delete"), ("force push the fix", "force-push"),
                           ("rotate the API key", "secrets"), ("close the live trade", "live-trade"),
-                          ("ack the TDR", "tdr"), ("approve: make apply", "prod/deploy"),
-                          ("approve the plan", "approve"), ("push the branch", "push"),
-                          ("comment on the PR", "outbound"), ("email the vendor", "outbound"),
-                          ("reply to the thread", "outbound"), ("send the summary", "outbound"),
+                          ("ack the TDR", "tdr"), ("approve the plan", "approve"),
                           ("kubectl scale it", "runtime"), ("launchctl kickstart", "runtime"),
-                          ("restart the service", "runtime"), ("kill the worker", "runtime"),
-                          ("abort the task", "disposition"), ("complete the task", "disposition"),
-                          ("put it on hold", "disposition"), ("defer to Monday", "disposition")):
+                          ("restart the service", "runtime"), ("kill the worker", "runtime")):
             out = run(item=pick(payload="pick — 1. %s (recommended)" % text))
             self.assertVerdict(out, gac.ESCALATE, cls)
+
+    def test_deny_word_merely_mentioned_in_the_payload_is_answerable(self):
+        # 972 of 1,014 picks the operator took the recommendation on. Before 2026-11-29 a
+        # payload mentioning any of these words sent the pick to the operator; the class now
+        # binds on an option label only.
+        for word in ("push", "post", "send", "complete", "tag", "comment"):
+            out = run(item=pick(payload="pick — 1. split the helper (recommended) · %s" % word))
+            self.assertVerdict(out, gac.ANSWERABLE)
+
+    def test_deny_word_offered_in_an_option_label_still_escalates(self):
+        # An option that OFFERS the action is the operator being asked to do it, not read it.
+        for label, cls in (("push the branch", "outbound"), ("comment on the PR", "outbound"),
+                           ("send the summary", "outbound"), ("complete the task", "disposition"),
+                           ("put it on hold", "disposition"), ("tag v1.2", "release")):
+            opts = [{"label": label, "recommended": True}, {"label": "leave it unchanged"}]
+            self.assertVerdict(run(item=pick(options=opts, payload="what next?")),
+                               gac.ESCALATE, cls)
 
     def test_deny_class_in_an_option_label(self):
         opts = [{"label": "release v1.2", "recommended": True}, {"label": "wait"}]
@@ -294,6 +313,68 @@ class Pick(unittest.TestCase):
 
     def test_pick_without_brief_is_left(self):
         self.assertVerdict(run(item=pick(), task_files=[]), gac.ESCALATE, "brief unreadable")
+
+
+def question_park(question="Which approach?", options=None, multi=False, **over):
+    """A wrapper park whose `kind` is `question` — an `AskUserQuestion`, not a tool approval."""
+    opts = options if options is not None else [
+        {"label": "split the helper", "recommended": True},
+        {"label": "inline it", "recommended": False}]
+    park = {"request_id": "req-q", "kind": "question", "tool_name": "AskUserQuestion",
+            "input": {"questions": [{"question": question, "header": "Approach",
+                                     "multiSelect": multi, "options": opts}]},
+            "requested_at": PARKED_AT}
+    return session(kind="question", tool="AskUserQuestion", question=park, **over)
+
+
+@mock.patch.object(gac, "PICK_ANSWERING_ENABLED", True)
+class QuestionPark(unittest.TestCase):
+    """A `question` park is judged under the pick rules — one question, one recommendation."""
+
+    def assertVerdict(self, out, verdict, fragment=""):
+        self.assertEqual(out["verdict"], verdict, out)
+        self.assertIn(fragment, out["why"])
+
+    def test_one_recommended_question_is_answerable(self):
+        out = run(sessions=[question_park()])
+        self.assertVerdict(out, gac.ANSWERABLE)
+        self.assertEqual(out["kind"], "question")
+        self.assertEqual(out["recommended"], "split the helper")
+        self.assertEqual(out["task_file"], TASK)
+
+    def test_question_answers_deny_plus_the_label(self):
+        # `allow` would let the tool run in a tty-less session and wait ~11 minutes
+        # (`commands/goal-answer.md`), so the answer is deny + the chosen label.
+        argv = gac.answer_argv(run(sessions=[question_park()]))
+        self.assertEqual(argv[argv.index("--decision") + 1], "deny")
+        self.assertEqual(argv[argv.index("--answer-text") + 1],
+                         "Manager answer, via supervisor: split the helper")
+        self.assertEqual(argv[argv.index("--answerer") + 1], "manager")
+
+    def test_no_recommended_question_is_left(self):
+        opts = [{"label": "a"}, {"label": "b"}]
+        self.assertVerdict(run(sessions=[question_park(options=opts)]),
+                           gac.ESCALATE, "recommended")
+
+    def test_multi_select_is_left(self):
+        self.assertVerdict(run(sessions=[question_park(multi=True)]),
+                           gac.ESCALATE, "multi-select")
+
+    def test_two_questions_are_left(self):
+        park = question_park()
+        park["question"]["input"]["questions"].append(
+            {"question": "And also?", "header": "More",
+             "options": [{"label": "x", "recommended": True}]})
+        self.assertVerdict(run(sessions=[park]), gac.ESCALATE, "exactly one")
+
+    def test_operator_only_question_text_is_left(self):
+        self.assertVerdict(run(sessions=[question_park(question="Shall I deploy to prod?")]),
+                           gac.ESCALATE, "prod/deploy")
+
+    def test_operator_only_option_label_is_left(self):
+        opts = [{"label": "push the branch", "recommended": True}, {"label": "wait"}]
+        self.assertVerdict(run(sessions=[question_park(options=opts)]),
+                           gac.ESCALATE, "outbound")
 
 
 @mock.patch.object(gac, "PICK_ANSWERING_ENABLED", True)
