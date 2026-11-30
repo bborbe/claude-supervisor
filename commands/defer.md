@@ -67,6 +67,15 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    Exactly one hit → that type. More than one → print each with its type and STOP, telling the operator to re-run with `--task` / `--goal` / `--topic`. None → print the closest candidates and STOP; never create anything from an unmatched name.
 
+3b. **Ownership guard — refuse, never gate.** This is a manager verb, and like `/supervisor:stop` it acts only on a subject the calling session owns:
+
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/owner.py \
+     --session "${CLAUDE_CODE_SESSION_ID}" --subject "<name>" --branch "<type>" --vault "<vault-root>"
+   ```
+
+   The first tab-separated field is the verdict. `owner` → continue. **`not-owner` / `cannot-tell` refuse**, each printing its own first line; `cannot-tell` is not `not-owner` and must never be collapsed into it. The guard is read-only, so it runs under `--dry-run` too. ⚠️ `owner.py --vault` takes the vault **root path**, never the name — the name resolves nothing and every call would refuse with a false `not-owned`.
+
 4. **Build the set** — real files only, deduped:
 
    - **task** → itself only.
@@ -100,19 +109,20 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    Quote every name. For a task subject, only the first line runs. A failure part-way stops the run with the parent **not** deferred.
 
-7. **Read the instant back from disk** — the same `defer_date` every cascaded page now carries, which is what the marker and the watch must use:
+7. **Read the instant back and normalize it — skip on `--dry-run`** (nothing was written). The marker and the watch need an **ISO-8601 instant with offset**, not the date-only form `vault-cli` writes for a `YYYY-MM-DD` / `+Nd` / `weekday` input:
 
    ```bash
-   vault-cli --vault "<VAULT>" <type> get "<name>" defer_date
+   D=$(vault-cli --vault "<VAULT>" <type> get "<name>" defer_date)
+   case "$D" in *T*) INSTANT="$D" ;; *) INSTANT="${D}T00:00:00$(date +%z)" ;; esac
    ```
 
-   If it is not in the future (a past date was passed), STOP before the stand-down: a defer to the past is nonsense, and `--stop` is a human decision this command never takes.
+   ⚠️ `park-event.py register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. If `INSTANT` is not in the future, STOP before the stand-down: a defer to the past is nonsense, and `--stop` is a human decision this command never takes.
 
 8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
-     --sleep --subject "<name>" --branch "<branch>" --until "<defer_date>"
+     --sleep --subject "<name>" --branch "<branch>" --until "$INSTANT"
    ```
 
    ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`. Report it as `✓ sleep marker — <path>`.
@@ -121,10 +131,10 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/park-event.py register \
-     --event "<what is awaited, in words>" --recheck "<defer_date>"
+     --event "<what is awaited, in words>" --recheck "$INSTANT" [--task "<name>"]
    ```
 
-   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. `--task` is optional and only writes a task's `park_event` frontmatter; a topic or goal park needs none. Report it as `✓ park watch — <event>`.
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
 
 10. **Report:**
 
