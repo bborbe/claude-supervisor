@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.391.0
 - feat: **`/supervisor:defer` — the fleet-side defer cascade.** One manager verb that defers a task, goal or topic **and every running row beneath it** — only rows with a live session, since a row nobody is working is not burning anything — then records the subject's sleep and registers the park watch. The vault-local `/defer` prototype stopped at deferring: it never stood the loop down and never registered a watch, so a session that parked its own subject was refused by `session-self-exit`. This moves the verb to its one home (`commands/defer.md`), adds the stand-down half, and keeps the two layers distinct — `/vault-cli:defer-task` / `/vault-cli:defer-goal` park one page and never cascade, which is their contract. A deferred subject is always date-gated, so the marker is `manager-liveness.py --sleep --until` (`.sleeping`, reads SLEEPING, returns on its own); `--stop` writes `.stopped` and needs a human to reopen, so this command never takes it, and a deferred task is never stamped `stopped: true` (that marker outranks `defer_date` in `worker-keepalive.py` and `open-queue.py`, so the task would never resurface). Rows added to `docs/session-tiers.md`, `README.md`, `llms.txt` and `CLAUDE.md` § Layout.
 
 ## v0.390.3
