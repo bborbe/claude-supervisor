@@ -11,12 +11,12 @@ allowed-tools:
   - Bash(sort:*)
   - Bash(tail:*)
   - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/restart-precheck.py:*)
-  - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/restart-worker.py:*)
+  - Bash(claude-wrapper --restart-session:*)
 ---
 
 Collapse kill → resume → re-orient into one verb, for a **worker or a manager**. The Fleet Manager did this by hand on 2026-09-20 — killed a pid, re-spawned with `claude --resume`, then told the resumed session it had been restarted — and the third step was forgotten on the first pass, because a resumed session replays its own pre-kill transcript and cannot tell on its own that the thing it was waiting for already happened.
 
-**This command is the orchestrator. It is not a second kill mechanism.** The kill+resume leg belongs to `scripts/restart-worker.py`, which carries the single-pid kill, the `pkill`/`killall` ban, the raw `wezterm --resume` recipe *including its `--cwd`*, and seven target refusals. Calling it is the whole point: a second copy of the resume recipe is how the fleet ends up with two mechanisms that disagree. What this file owns is what the script does not — the pre-kill worktree probe, the cause-of-death branch, the conditional message, and the report.
+**This command is the orchestrator. It is not a second kill mechanism.** The kill+resume leg belongs to `claude-wrapper`'s `restart_session` verb (`claude-wrapper --restart-session`, the same verb the `mcp__supervisor__restart_session` tool serves), which carries the single-pid kill, the target refusals, the ledger row and the caps. Calling it is the whole point: a second copy of the resume recipe is how the fleet ends up with two mechanisms that disagree. What this file owns is what the verb does not — the pre-kill worktree probe, the cause-of-death branch, the conditional message, and the report.
 
 ⚠️ **Tier: manager and fleet manager. Never from a worker.** A restart resumes a session, and resuming is dispatch — a worker never opens or resumes a session (`docs/session-tiers.md` § The worker boundary). The script's own `busy-target` refusal independently stops a session restarting itself, because a session running this command is mid-turn by definition.
 
@@ -58,23 +58,36 @@ Three probes, all read-only, and **the refusal token is the first line of stdout
 
 **Carry the report's `classification:` line forward — Step 4 branches on it.** The three values and what they mean are the script's docstring; the short form is `mid-work` (nothing is waiting on a human), `gate-held` (a real `👤 You:` gate is open), `undetermined` (no transcript — fail closed).
 
-## Step 2 — Kill and resume, via the script
+## Step 2 — Kill and resume, via the wrapper
 
 ```bash
-"$LOAD_PATH"scripts/restart-worker.py <session-id>
+SUBJECT_RECORD=~/.claude/state/worker-manager/<session-id>.json
+PROMPT=""
+if [ -f "$SUBJECT_RECORD" ]; then
+  PROMPT=$(python3 - "$SUBJECT_RECORD" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+branch = (record.get("branch") or "").strip()
+subject = (record.get("subject") or "").strip()
+if branch in ("goal", "topic") and subject:
+    print('/supervisor:%s-loop "%s"' % (branch, subject))
+elif branch == "fleet":
+    print("/supervisor:fleet-loop")
+PY
+)
+fi
+claude-wrapper --restart-session <session-id> --restart-mode carried ${PROMPT:+--restart-prompt "$PROMPT"}
 ```
 
-**Invoke it directly — the script path is the first token.** It carries a `#!/usr/bin/env python3` shebang and is executable, and the `settings.json` allow rule is shaped `Bash(<script path>:*)`, which matches a command whose first token is that path. `python3 <path>` does not match it and would fall back to a broad interpreter grant — the exact permission surface that script exists to avoid.
+**The wrapper owns the kill, the resume, the ledger row and the caps.** A worker's opening turn is built by the wrapper from its own task (`/vault-cli:work-on-task "<title>"`); a manager's is the loop command above, because only the caller can name its subject — the wrapper refuses a manager restart that carries neither.
 
-**Surface a non-zero exit verbatim and stop.** Its refusals (`busy-target`, `headless-target`, `held-session`, `role-undetermined`, `stale-load-path`, and the two above) each print a token on the first line. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
+**A refusal carries a stable token as its first word** — `unknown-session-id`, `ambiguous-pid`, `busy-target`, `held-session`, `role-undetermined`, `stale-load-path`, `override-not-permitted`, `kill-not-confirmed`. Surface it verbatim and stop. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
 
-⚠️ **A refused path is terminal — never fall back to another resume route.** `mcp__supervisor__spawn_agent` refuses `resume` alongside `interactive: true` because *that tool's* tab path cannot carry the flag; the raw path the script uses hands it to the launcher directly. Falling back is not a retry — it is a second resume the gate never authorised.
+⚠️ **A refused path is terminal — never fall back to another resume route.** A fallback resume is not a retry — it is a second resume the gate never authorised.
 
-**Read the `MCP source:` line the script prints.** It names the tree this session's supervisor MCP server launches from and both versions, read live. A `⚠️` under it means that tree is not the installed plugin version — the restart reloads the OLD server code, so the session comes back with the same stale surface it had. Report it; do not silently proceed as though the restart refreshed anything.
+## Step 3 — Take the new pane id from the wrapper's reply
 
-## Step 3 — Take the new pane id from the script's own output
-
-The script prints `✅ killed pid <n>; resumed session <id> in a new tab (pane <N>)`. **Parse the pane id from that line and use it for everything below.**
+The wrapper prints one JSON line — `{"session_id": "<id>", "pane_id": "<n>", "mode_source": "carried|override", ...}`. **Parse `pane_id` and `session_id` from it and use them for everything below.**
 
 ⚠️ **The pre-kill pane id is not the resumed one, and the old id is never handed to anyone.** The report may name it once as the before-value; nothing downstream may. WezTerm renumbers panes on a restart, so a recorded coordinate goes stale within the hour.
 
