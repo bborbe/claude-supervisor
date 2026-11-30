@@ -1269,6 +1269,10 @@ type spawnAgentArgs struct {
 	// override. It is never decoded from the wire — `json:"-"` — so no MCP caller
 	// can set it by sending an argument.
 	AllowRule2Override bool `json:"-"`
+	// PreflightDone says the caller already ran headlessPreflight (a restart runs
+	// it before killing the target, so a refused resume cannot leave a dead
+	// session). startHeadless then skips the guards and the slot reservation.
+	PreflightDone bool `json:"-"`
 }
 
 // spawnAgent creates a worker on an a2a-worker-controller, in a WezTerm tab, or

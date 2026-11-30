@@ -129,14 +129,55 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("requires `prompt`"))
 	})
 
+	ginkgo.It("refuses a mode override from an agent caller", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+				{SessionID: "caller", Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeInteractive,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
+	})
+
+	ginkgo.It("allows a mode override from a manager caller", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+				{SessionID: "caller", Mode: SpawnModeInteractive, Role: RoleManager},
+			}},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeInteractive,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
+	})
+
 	ginkgo.It("reports a failed kill instead of resuming", func() {
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 11, SessionID: "s1", Status: "idle"},
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
 			}},
+			Supervisor:  &toolSupervisor{live: make(chan Event, 8)},
 			KillProcess: func(int) error { return errors.New(ctx, "EPERM") },
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
@@ -149,13 +190,15 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 
 	ginkgo.It("kills the registry pid before resuming", func() {
 		var killed []int
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{
-				{PID: 4242, SessionID: "s1", Status: "idle"},
+				{PID: 4242, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
 			}},
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
 			}},
+			Supervisor: supervisor,
 			KillProcess: func(pid int) error {
 				killed = append(killed, pid)
 				return nil
@@ -165,11 +208,9 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			"session_id": "s1",
 			"prompt":     "continue",
 		}), "caller")
-		// The resume itself fails here: the test server has no Supervisor, which is
-		// the point — the kill is asserted, not the spawn.
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("spawn_agent is not wired"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(killed).To(gomega.Equal([]int{4242}))
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 })
 
@@ -229,11 +270,13 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 			Spawner:     spawner,
 			KillProcess: func(int) error { return nil },
 		}
+		// The empty caller is the operator's own route, the only MCP-external caller
+		// allowed to override Rule 2 without a manager/human role.
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
 			"session_id": "s1",
 			"mode":       RestartModeInteractive,
 			"prompt":     "continue",
-		}), "caller")
+		}), "")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(spawner.called).To(gomega.BeTrue())
 		gomega.Expect(spawner.request.Resume).To(gomega.Equal("s1"))

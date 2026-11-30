@@ -189,6 +189,10 @@ func (s *tabSpawner) Spawn(
 		WindowID:   windowID,
 		ExitRecord: s.exitRecord,
 		Resume:     request.Resume,
+		// A resumed tab must not inherit the spawner's session identity: without the
+		// reset the session registers under its spawner's name. The open endpoint's
+		// resume path sets the same flag for the same reason.
+		ResetSessionEnv: request.Resume != "",
 	})
 	if err != nil {
 		return nil, err

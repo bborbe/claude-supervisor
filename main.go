@@ -1014,6 +1014,9 @@ func newRosterServer(
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},
+		// The hold store restart_session refuses on. Without it the held-session
+		// refusal could never fire and a held session would be killed.
+		Hold: pkg.NewKeepaliveHold(keepaliveScript("session-holds.py")),
 	}
 }
 

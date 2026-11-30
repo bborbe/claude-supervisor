@@ -50,6 +50,9 @@ const (
 	RestartRefusalRoleUndetermined = "role-undetermined"
 	RestartRefusalStaleLoadPath    = "stale-load-path"
 	RestartRefusalKillNotConfirmed = "kill-not-confirmed"
+	// RestartRefusalOverrideNotPermitted refuses a mode override from a caller
+	// that is neither the operator's own route nor a manager/human session.
+	RestartRefusalOverrideNotPermitted = "override-not-permitted"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -103,8 +106,14 @@ func (s *RosterToolServer) restartSession(
 	if s.Registry == nil {
 		return "", errors.Errorf(ctx, "restart_session is not wired: this daemon has no session registry")
 	}
-	plan, err := s.planRestart(ctx, body, sessionID)
+	plan, err := s.planRestart(ctx, body, sessionID, callerSessionID)
 	if err != nil {
+		return "", err
+	}
+	// Every resume precondition runs BEFORE the kill: a refused resume must never
+	// leave the target dead. The headless preflight also reserves the start slot,
+	// and startHeadless skips its own run because PreflightDone is set.
+	if err := s.restartPreflight(ctx, body, plan, sessionID, callerSessionID); err != nil {
 		return "", err
 	}
 	if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
@@ -133,6 +142,7 @@ func (s *RosterToolServer) planRestart(
 	ctx context.Context,
 	body restartSessionArgs,
 	sessionID string,
+	callerSessionID string,
 ) (restartPlan, error) {
 	entries, err := s.Registry.Entries(ctx)
 	if err != nil {
@@ -172,6 +182,17 @@ func (s *RosterToolServer) planRestart(
 	if err != nil {
 		return restartPlan{}, err
 	}
+	// A mode OVERRIDE is an operator act. The MCP face is reachable by any local
+	// session, so the override is gated on the CALLER: the operator's own route
+	// (no session header) or a manager/human session. A carried restart keeps the
+	// recorded mode and needs no gate — it cannot change what the session is.
+	if modeSource == RestartModeSourceOverride && !s.callerMayOverride(ctx, callerSessionID) {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalOverrideNotPermitted, sessionID,
+			"a mode override is an operator act: the caller is neither the operator's route "+
+				"nor a manager/human session",
+		)
+	}
 	if s.restartLoadPathStale(ctx, row, cwd) {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalStaleLoadPath, sessionID,
@@ -190,6 +211,69 @@ func (s *RosterToolServer) planRestart(
 		entry: entry, row: row, role: role, label: label, cwd: cwd,
 		mode: mode, modeSource: modeSource,
 	}, nil
+}
+
+// restartPreflight runs every resume precondition BEFORE the kill, so a refused
+// resume leaves the target alive.
+func (s *RosterToolServer) restartPreflight(
+	ctx context.Context,
+	body restartSessionArgs,
+	plan restartPlan,
+	sessionID string,
+	callerSessionID string,
+) error {
+	if plan.mode == SpawnModeInteractive {
+		if s.Spawner == nil {
+			return errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
+		}
+		if err := s.enforceCaps(ctx, spawnAgentArgs{
+			OperatorNamed: body.OperatorNamed,
+		}, SpawnModeInteractive); err != nil {
+			return err
+		}
+		return s.refuseUnresolvableTabTarget(ctx, plan.cwd)
+	}
+	return s.headlessPreflight(ctx, spawnAgentArgs{
+		Resume:             sessionID,
+		Cwd:                plan.cwd,
+		Label:              plan.label,
+		Role:               plan.role,
+		Prompt:             body.Prompt,
+		OperatorNamed:      body.OperatorNamed,
+		AllowRule2Override: true,
+	}, callerSessionID, false)
+}
+
+// refuseUnresolvableTabTarget resolves the vault a tab restart would open in, so
+// an unresolvable target refuses before the kill rather than after it.
+func (s *RosterToolServer) refuseUnresolvableTabTarget(ctx context.Context, cwd string) error {
+	if s.Vaults == nil {
+		return nil
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "read the vault list failed")
+	}
+	serverCwd, _ := os.Getwd()
+	if _, err := ResolveWorkerTarget(ctx, vaults, cwd, "", serverCwd); err != nil {
+		return err
+	}
+	return nil
+}
+
+// callerMayOverride reports whether the caller may cross Rule 2 with a mode flag:
+// the operator's own route (empty caller), or a manager/human session. An unknown
+// caller, or an agent session, may not.
+func (s *RosterToolServer) callerMayOverride(ctx context.Context, callerSessionID string) bool {
+	if strings.TrimSpace(callerSessionID) == "" {
+		return true
+	}
+	row, err := s.restartLedgerRow(ctx, callerSessionID)
+	if err != nil || row == nil {
+		return false
+	}
+	role := strings.TrimSpace(row.Role)
+	return role == RoleManager || role == "human"
 }
 
 // restartRowFields reads the role, label and cwd a restart targets, preferring
@@ -497,6 +581,9 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 		Prompt:             body.Prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
+		// The preflight already ran (before the kill), so the slot is reserved and
+		// the guards are not re-run here.
+		PreflightDone: true,
 	}, callerSessionID, SpawnModeResolution{
 		Mode:   SpawnModeHeadless,
 		Source: plan.modeSource,
@@ -528,13 +615,10 @@ func (s *RosterToolServer) resumeTabRestart(
 	plan restartPlan,
 	callerSessionID string,
 ) (string, error) {
+	// The spawner-nil and cap checks already ran in restartPreflight, before the
+	// kill; re-checking the wiring here is a cheap guard, never a second cap slot.
 	if s.Spawner == nil {
 		return "", errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
-	}
-	if err := s.enforceCaps(ctx, spawnAgentArgs{
-		OperatorNamed: body.OperatorNamed,
-	}, SpawnModeInteractive); err != nil {
-		return "", err
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
 		Resume:           sessionID,
