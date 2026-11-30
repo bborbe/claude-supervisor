@@ -349,6 +349,12 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		stopped, stopDate, flagSetAt = enriched.stopped, enriched.stopDate, enriched.flagSetAt
 		progressHash, progressTail = enriched.progressHash, enriched.progressTail
 		met, phase, block = enriched.met, enriched.phase, enriched.block
+	} else {
+		// A goal or topic carries its stand-down on the list projection — vault-api
+		// serves Stopped/StopDate on GoalItem — while a task's stop lives on its
+		// record endpoint and is read through taskFields above. Without this the tick
+		// had no input for a goal and resumed a stood-down goal manager on ABSENT.
+		stopped, stopDate = item.Stopped, item.StopDate
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
 
