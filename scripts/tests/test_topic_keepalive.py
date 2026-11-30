@@ -59,7 +59,7 @@ class KeepAliveTest(unittest.TestCase):
         self.state = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.state, ignore_errors=True))
         self._orig = (self.k.session_verdict, self.k.cadence, self.k.state_path,
-                      self.k.flagged_path)
+                      self.k.flagged_path, self.k.live_session_names)
         self.k.state_path = lambda vault, subject, branch="goal": str(
             self.state / f"{branch}--{self.k.base_slug(subject)}.json"
         )
@@ -69,19 +69,25 @@ class KeepAliveTest(unittest.TestCase):
         self.k.flagged_path = lambda vault, subject, branch="goal": str(
             self.state / f"{branch}--{self.k.base_slug(subject)}.flagged"
         )
+        # ⚠️ The roster read shells out to `session-liveness.py --list`. A test must never
+        # consult the machine's real roster: "nobody is home" would then depend on which
+        # sessions happen to be running, and a live tab named `A Topic` would flip every
+        # open assertion below.
+        self.k.live_session_names = lambda: set()
         self.addCleanup(self._restore)
 
     def _restore(self):
         (self.k.session_verdict, self.k.cadence, self.k.state_path,
-         self.k.flagged_path) = self._orig
+         self.k.flagged_path, self.k.live_session_names) = self._orig
 
     def page(self, sid="sid-1", extra=""):
         (self.vault / "23 Topics" / "A Topic.md").write_text(
             TOPIC_PAGE.format(sid=sid, extra=extra), encoding="utf-8"
         )
 
-    def run_keepalive(self, live="ABSENT", cadence="OK", argv=()):
+    def run_keepalive(self, live="ABSENT", cadence="OK", argv=(), names=()):
         self.k.session_verdict = lambda sid: live
+        self.k.live_session_names = lambda: (None if names is None else set(names))
         self.k.cadence = lambda subject, branch="goal", vault="": cadence
         self.k.cadence_state_detail = lambda subject, branch="goal", vault="": (cadence, "")
         out = io.StringIO()
@@ -166,6 +172,36 @@ class KeepAliveTest(unittest.TestCase):
     def test_no_recorded_id_with_an_operator_flag_opens(self):
         self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
         rc, out = self.run_keepalive(live="LIVE")
+        self.assertEqual(0, rc)
+        self.assertEqual("open", out[0])
+
+    def test_no_id_but_a_live_namesake_is_a_page_defect_not_an_open(self):
+        """The defect this branch used to have: a live manager whose page lost its id.
+
+        The page is the only record of WHICH session serves the subject, so once it is empty
+        the roster is the only evidence left. A LIVE session carrying the subject's name means
+        the PAGE is wrong — printing `open` here hands the round the exact line that produced
+        duplicate managers.
+        """
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names={"A Topic"})
+        self.assertEqual(1, rc)
+        self.assertEqual("page-defect", out[0])
+        self.assertIn("live session carries that name", out[1])
+        self.assertNotIn("open", out[0])
+
+    def test_an_unreadable_roster_is_cannot_tell_not_an_open(self):
+        """`None` is not the empty set. A failed roster probe must never read as "nobody is
+        home" — that is the answer which licenses the spawn."""
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names=None)
+        self.assertEqual(1, rc)
+        self.assertEqual("cannot-tell", out[0])
+
+    def test_no_id_and_no_namesake_still_opens(self):
+        """Positive control: the fix must not become "never open on a missing id"."""
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names={"Some Other Session"})
         self.assertEqual(0, rc)
         self.assertEqual("open", out[0])
 

@@ -157,6 +157,17 @@ def session_id(fm: str) -> str:
     return _owner().page_session_id(fm)
 
 
+def live_session_names():
+    """Names carried by a LIVE session, or `None` when the roster could not be read.
+
+    ⚠️ **A thin delegate to `scripts/owner.py`'s roster read**, for the same reason
+    `session_id()` is one: that module is the single ownership reader, and a second
+    implementation here is the drift it exists to end. Kept as a module-level name so the
+    suites can inject the roster the way they inject `session_verdict`.
+    """
+    return _owner().live_session_names()
+
+
 #: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
 #: script runs standalone out of the plugin cache, where `scripts/` is not on `sys.path`.
 _FLAG_SPEC = importlib.util.spec_from_file_location(
@@ -556,6 +567,25 @@ def main(argv: list[str]) -> int:
         # verdict splits here instead of both arms printing `resume` and letting the agent
         # run `/supervisor:open --goal` for either. Operator ruling 2026-10-30: "we dont
         # want to auto open topic-manager, goal-manager ... but flag are fine".
+        #
+        # ⚠️ **"No id" is not "no manager", and this branch used to conflate them.** A live
+        # manager whose page lost its id read as unmanaged, and the line it printed — "start
+        # one with /supervisor:open …" — is the instruction that produced duplicate managers.
+        # The page is the only record of WHICH session serves the subject, so once it is
+        # empty the roster is the only evidence left: a LIVE session carrying this subject's
+        # name means the PAGE is wrong, not that nobody is home. `owner.live_session_names()`
+        # answers that, and `None` (an unreadable roster) is never read as "nobody".
+        names = live_session_names()
+        if names is None:
+            print("cannot-tell")
+            print(f"{a.subject} records no session id and the live roster could not be read "
+                  f"— an undecidable read never opens")
+            return 1
+        if a.subject in names:
+            print("page-defect")
+            print(f"{a.subject} records no session id, but a live session carries that name "
+                  f"— the page lost its id; repair the page, do not open a second manager")
+            return 1
         if flagged(fm):
             print("open")
             print(f'{a.subject} has no session id and it carries the flag — '
