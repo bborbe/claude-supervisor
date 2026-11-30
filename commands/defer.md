@@ -7,6 +7,8 @@ allowed-tools:
   - Bash(python3:*)
   - Bash(find:*)
   - Bash(grep:*)
+  - Bash(awk:*)
+  - Bash(sort:*)
 ---
 
 <objective>
