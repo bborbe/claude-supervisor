@@ -264,6 +264,27 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 		ctx = context.Background()
 	})
 
+	ginkgo.It("resumes an absent session from its ledger row without killing anything", func() {
+		var killed []int
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
+		server := &RosterToolServer{
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
+					Label: "task", Cwd: "/tmp"},
+			}},
+			Supervisor:  supervisor,
+			KillProcess: func(pid int) error { killed = append(killed, pid); return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"absent":     true,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(killed).To(gomega.BeEmpty())
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("resumes the session headless through the supervisor", func() {
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := &RosterToolServer{

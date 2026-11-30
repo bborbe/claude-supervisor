@@ -81,6 +81,13 @@ type restartSessionArgs struct {
 	// OperatorNamed is the caller's assertion that the operator named this task by
 	// hand — the exemption that lets a restart open between the soft and hard caps.
 	OperatorNamed bool `json:"operator_named"`
+	// Absent resumes a session that has NO live process: no registry entry, no pid
+	// to kill. The ledger row supplies its role, cwd and label. This is the
+	// fleet-keeper's `--absent` path, which the kill+resume verb cannot otherwise
+	// serve.
+	Absent bool `json:"absent"`
+	// Role names the role of an absent session whose ledger row carries none.
+	Role string `json:"role"`
 }
 
 // restartSession restarts one existing session id.
@@ -103,10 +110,10 @@ func (s *RosterToolServer) restartSession(
 	if sessionID == "" {
 		return "", errors.Errorf(ctx, "session_id is required")
 	}
-	if s.Registry == nil {
+	if !body.Absent && s.Registry == nil {
 		return "", errors.Errorf(ctx, "restart_session is not wired: this daemon has no session registry")
 	}
-	plan, err := s.planRestart(ctx, body, sessionID, callerSessionID)
+	plan, err := s.restartPlanFor(ctx, body, sessionID, callerSessionID)
 	if err != nil {
 		return "", err
 	}
@@ -116,8 +123,11 @@ func (s *RosterToolServer) restartSession(
 	if err := s.restartPreflight(ctx, body, plan, sessionID, callerSessionID); err != nil {
 		return "", err
 	}
-	if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
-		return "", err
+	// An absent session has no process to kill; every other target is killed here.
+	if !body.Absent {
+		if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
+			return "", err
+		}
 	}
 	if plan.mode == SpawnModeInteractive {
 		return s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
@@ -211,6 +221,84 @@ func (s *RosterToolServer) planRestart(
 			ctx,
 			"restart_session of a headless session requires `prompt` — a headless resume carries no "+
 				"opening turn, so the child would close one empty turn and be reaped without doing any work",
+		)
+	}
+	return plan, nil
+}
+
+// restartPlanFor dispatches to the live or the absent planner.
+func (s *RosterToolServer) restartPlanFor(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	callerSessionID string,
+) (restartPlan, error) {
+	if body.Absent {
+		return s.planAbsentRestart(ctx, body, sessionID, callerSessionID)
+	}
+	return s.planRestart(ctx, body, sessionID, callerSessionID)
+}
+
+// planAbsentRestart plans a resume of a session with NO live process.
+//
+// There is no registry entry and no pid: the spawn ledger's row supplies the
+// role, cwd and label, and the caller supplies the opening turn. This is the
+// fleet-keeper's `--absent` path, which the kill+resume verb cannot serve.
+func (s *RosterToolServer) planAbsentRestart(
+	ctx context.Context,
+	body restartSessionArgs,
+	sessionID string,
+	callerSessionID string,
+) (restartPlan, error) {
+	row, err := s.restartLedgerRow(ctx, sessionID)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	if row == nil {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalUnknownSessionID, sessionID,
+			"absent resume: the spawn ledger holds no row for the session, so its cwd and role "+
+				"cannot be resolved",
+		)
+	}
+	role := strings.TrimSpace(row.Role)
+	if role == "" {
+		role = strings.TrimSpace(body.Role)
+	}
+	if role == "" {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalRoleUndetermined, sessionID,
+			"absent resume: neither the ledger row nor the caller names a role",
+		)
+	}
+	cwd := strings.TrimSpace(row.Cwd)
+	if cwd == "" {
+		return restartPlan{}, errors.Errorf(
+			ctx, "absent resume of %s: its ledger row carries no cwd, so the child has no working directory", sessionID,
+		)
+	}
+	mode, modeSource, err := resolveRestartMode(ctx, body.Mode, strings.TrimSpace(row.Mode), role)
+	if err != nil {
+		return restartPlan{}, err
+	}
+	if modeSource == RestartModeSourceOverride && !s.callerMayOverride(ctx, callerSessionID) {
+		return restartPlan{}, restartRefusal(
+			ctx, RestartRefusalOverrideNotPermitted, sessionID,
+			"a mode override is an operator act: the caller is neither the operator's route "+
+				"nor a manager/human session",
+		)
+	}
+	plan := restartPlan{
+		row: row, role: role, label: strings.TrimSpace(row.Label), cwd: cwd,
+		mode: mode, modeSource: modeSource,
+	}
+	plan.prompt = s.restartPrompt(ctx, body, plan)
+	if plan.prompt == "" {
+		return restartPlan{}, errors.Errorf(
+			ctx,
+			"absent resume of %s requires `prompt` — a resumed child carries no opening turn, so it "+
+				"would close one empty turn and be reaped without doing any work",
+			sessionID,
 		)
 	}
 	return plan, nil
