@@ -585,13 +585,24 @@ def read_carrier(producer_id, suffix):
 
 
 def record_asked(producer_id, dedup_key, manager_session_id, round_seconds):
-    """Stamp that a question was routed to a manager, for condition (d)."""
-    return _write_carrier(producer_id, ASKED_SUFFIX, {
-        "dedup_key": dedup_key,
+    """Stamp that ONE question was routed to a manager, for condition (d).
+
+    ⚠️ Keyed by `dedup_key`, not a single slot per worker. A worker can have
+    several questions in flight (a denial card and the close ask are two); with
+    one slot each refusal overwrote the other's record, so neither ever
+    accumulated a full round and condition (d) was unreachable — the worker
+    re-refused and re-delivered forever.
+    """
+    record = read_carrier(producer_id, ASKED_SUFFIX) or {}
+    questions = record.get("questions")
+    if not isinstance(questions, dict):
+        questions = {}
+    questions[dedup_key] = {
         "manager_session_id": manager_session_id,
         "round_seconds": round_seconds,
         "asked_at": time.time(),
-    })
+    }
+    return _write_carrier(producer_id, ASKED_SUFFIX, {"questions": questions})
 
 
 def record_answer(producer_id, dedup_key, verdict, reason=""):
@@ -776,19 +787,40 @@ def _self_goals(producer_id):
     return [g for g in goals if isinstance(g, str) and g]
 
 
-def _keeper(goal, vault):
-    """`(tier, manager_sid)` from `owner.py --keeper`, or `(None, "")`."""
-    out = _run_script("owner.py", ["--keeper", "--goal", goal, "--vault", vault])
+def _keeper(goals, vault):
+    """`(tier, manager_sid)` from `owner.py --keeper`, or `(None, "")`.
+
+    ⚠️ EVERY goal the session declares is passed: `keeper_detail()` walks the
+    list in order, so a worker whose first goal has no live manager but whose
+    second does would otherwise read as `fleet` — and the fleet rung's unowned
+    state would then licence the post, bypassing a live manager on incomplete
+    input.
+
+    ⚠️ `cannot-tell` is UNKNOWN, not a tier. `owner.py` prints it on line 1 when
+    the rung that stopped the walk could not be measured, and field 3 carries
+    the literal `NONE` when that rung records no session. Reading either as a
+    real keeper makes the refusal name a manager that cannot be addressed, so
+    the worker could never post at all. Both degrade to `(None, "")`, which
+    sends the caller to the fleet rung.
+    """
+    argv = ["--keeper", "--vault", vault]
+    for goal in goals:
+        argv += ["--goal", goal]
+    out = _run_script("owner.py", argv)
     if not out:
         return None, ""
     lines = [ln for ln in out.splitlines() if ln.strip()]
     tier = lines[0].strip() if lines else ""
+    if tier not in ("goal", "topic", "fleet"):
+        return None, ""
     sid = ""
     if len(lines) > 1:
         fields = lines[1].split("\t")
         if len(fields) >= 4:
             sid = fields[3].strip()
-    return (tier or None), sid
+    if sid in ("NONE", "-", ""):
+        return (tier, "") if tier == "fleet" else (None, "")
+    return tier, sid
 
 
 def _fleet_state():
@@ -798,6 +830,25 @@ def _fleet_state():
     if not out:
         return None
     return out.split("\t")[0].strip() or None
+
+
+def _worker_manager_dir():
+    """The worker-manager registration dir — the same resolution as its writer.
+
+    ⚠️ `gate-owner-filter.py`'s `WORKER_MANAGER_DIR` reads the same two
+    overrides. A writer pointed at one directory while a reader reads another is
+    a silent no-op, and the scripted E2E drives this path through
+    `SUPERVISOR_WORKER_MANAGER_DIR`, so ignoring it makes that fixture inert.
+    """
+    return os.path.expanduser(
+        os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
+        or os.environ.get("WORKER_MANAGER_STATE_DIR")
+        or "~/.claude/state/worker-manager")
+
+
+def _obsidian_root():
+    """The Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard.py` resolves it."""
+    return os.path.expanduser(os.environ.get("OBSIDIAN_DIR", "~/Documents/Obsidian"))
 
 
 def resolve_vault(producer_id, goals, explicit=""):
@@ -812,14 +863,13 @@ def resolve_vault(producer_id, goals, explicit=""):
     """
     if explicit and os.path.isdir(explicit):
         return explicit
-    reg = _read_json_file(os.path.expanduser(
-        f"~/.claude/state/worker-manager/{producer_id}.json"))
+    reg = _read_json_file(os.path.join(_worker_manager_dir(), f"{producer_id}.json"))
     name = reg.get("vault") if isinstance(reg, dict) else None
     if isinstance(name, str) and name:
-        candidate = os.path.expanduser(f"~/Documents/Obsidian/{name}")
+        candidate = os.path.join(_obsidian_root(), name)
         if os.path.isdir(candidate):
             return candidate
-    root = os.path.expanduser("~/Documents/Obsidian")
+    root = _obsidian_root()
     try:
         for entry in sorted(os.listdir(root)):
             path = os.path.join(root, entry)
@@ -887,25 +937,26 @@ def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_onl
     vault = resolve_vault(producer_id, goals, explicit_vault)
     tier, manager_sid = (None, "")
     if goals and vault:
-        tier, manager_sid = _keeper(goals[0], vault)
+        tier, manager_sid = _keeper(goals, vault)
     if tier is None and vault:
         # No goal, or the vault resolved but the keeper did not: the fleet rung
         # still answers, so probe it rather than falling to "unknown", which
         # would refuse every repo-cwd worker.
         tier = "fleet"
     fleet_state = _fleet_state() if tier == "fleet" else None
-    asked = read_carrier(producer_id, ASKED_SUFFIX)
+    asked = read_carrier(producer_id, ASKED_SUFFIX) or {}
+    questions = asked.get("questions") if isinstance(asked.get("questions"), dict) else {}
+    entry = questions.get(dedup_key) if isinstance(questions.get(dedup_key), dict) else None
     answer = read_carrier(producer_id, ANSWER_SUFFIX)
-    asked_matches = isinstance(asked, dict) and asked.get("dedup_key") == dedup_key
     answer_matches = isinstance(answer, dict) and answer.get("dedup_key") == dedup_key
-    round_seconds = (asked.get("round_seconds") if asked_matches else None) \
+    round_seconds = (entry.get("round_seconds") if entry else None) \
         or DEFAULT_ROUND_SECONDS
     accept, reason = manager_first_verdict(
         is_worker=True,
         operator_only=operator_only,
         declined=bool(answer_matches and answer.get("verdict") == "declined"),
         answered=bool(answer_matches),
-        asked_at=(asked.get("asked_at") if asked_matches else None),
+        asked_at=(entry.get("asked_at") if entry else None),
         round_seconds=round_seconds,
         now=time.time(),
         tier=tier,
@@ -1566,7 +1617,7 @@ def _fleet_manager_sid():
     here: `deliver-message.py` reports a dead session as a refusal, and a
     delivery failure is surfaced rather than swallowed.
     """
-    directory = os.path.expanduser("~/.claude/state/worker-manager")
+    directory = _worker_manager_dir()
     best_sid, best_at = "", ""
     try:
         names = os.listdir(directory)
@@ -1584,12 +1635,18 @@ def _fleet_manager_sid():
     return best_sid
 
 
-def _deliver_to_manager(manager_sid, payload, reason, tag=""):
+def _deliver_to_manager(manager_sid, payload, reason, tag="", worker="", dedup_key=""):
     """Deliver the refused question. `"delivered"` / `"refused"` / `"unknown"`.
 
     ⚠️ A Python script cannot call `SendMessage`; `deliver-message.py` is the
     script-side carrier, and its exit 2 means delivery-unknown — never "not
     delivered", because the request may have landed.
+
+    ⚠️ The text carries the WORKER's session id and the dedup key, and names the
+    `decline` command. Without them the manager who receives the question cannot
+    run the one verb that records a decline, so condition (b) could never fire
+    from the only delivery channel and the refusal would be delivered but not
+    actionable.
     """
     address = manager_sid or _fleet_manager_sid()
     if not address:
@@ -1597,6 +1654,10 @@ def _deliver_to_manager(manager_sid, payload, reason, tag=""):
     text = f"[manager-first] {reason}: {payload}"
     if tag:
         text += f" ({tag})"
+    if worker:
+        text += (f" worker={worker} dedup={dedup_key}"
+                 f" — answer with: attention-ask.py decline --worker {worker}"
+                 f" --dedup-key {dedup_key} [--declined] --reason '...'")
     try:
         proc = subprocess.run(
             [sys.executable, os.path.join(_scripts_dir(), "deliver-message.py"),
@@ -1618,13 +1679,27 @@ def _refuse_and_route(args, producer_id, reason, manager_sid, round_seconds,
     ⚠️ The asked-at stamp is written only AFTER a delivery succeeds: stamping
     first would let (d) licence a later post for a question nobody received.
     """
-    delivery = _deliver_to_manager(manager_sid, payload, reason, tag)
+    delivery = _deliver_to_manager(manager_sid, payload, reason, tag,
+                                   worker=producer_id, dedup_key=args.dedup_key)
     if delivery != "delivered":
-        print(
-            f"FAILED: refused ({reason}) but the question was not delivered to a "
-            f"manager ({delivery}) — a refusal with no delivery never returns "
-            f"success.", file=out)
-        return 1
+        # One retry through the fleet registration: a manager whose wrapper row
+        # offers no message control is a real state, and the fleet is the next
+        # rung in the same chain rather than a different mechanism.
+        fleet = _fleet_manager_sid()
+        if fleet and fleet != manager_sid:
+            delivery = _deliver_to_manager(fleet, payload, reason, tag,
+                                           worker=producer_id,
+                                           dedup_key=args.dedup_key)
+    if delivery != "delivered":
+        # ⚠️ NEVER BRICK THE WORKER. Returning non-zero here blocks the post
+        # forever: asked-at is stamped only on success, so condition (d) can
+        # never elapse either. Posting the card is the safe fallback — the
+        # question reaches the operator's board, which is where it would have
+        # gone before this gate existed.
+        print(f"WARNING: refused ({reason}) but no manager accepted delivery "
+              f"({delivery}) — posting the card instead so the question is not "
+              f"lost.", file=out)
+        return None
     record_asked(producer_id, args.dedup_key, manager_sid or _fleet_manager_sid(),
                  round_seconds)
     print(
@@ -1658,8 +1733,12 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
         producer_id, args.dedup_key, getattr(args, "vault", "") or "",
         operator_only=operator_only_by_form(args, payload))
     if not accept:
-        return _refuse_and_route(args, producer_id, reason, manager_sid,
+        code = _refuse_and_route(args, producer_id, reason, manager_sid,
                                  round_seconds, payload, out, tag)
+        if code is not None:
+            return code
+        # `None` means the refusal could not be delivered — fall through and
+        # post the card, so a delivery outage never loses the question.
     if tag:
         # ⚠️ Stamped on EVERY gated post, accepted or refused: the store has no
         # other record of whether a manager was live at post time, so without

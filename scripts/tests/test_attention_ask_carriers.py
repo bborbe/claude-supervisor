@@ -82,10 +82,19 @@ class CarrierTest(unittest.TestCase):
         self.assertTrue(ask.record_asked(WORKER, DEDUP, MANAGER, 900))
         with open(self._path(ask.ASKED_SUFFIX), encoding="utf-8") as f:
             rec = json.load(f)
-        self.assertEqual(rec["dedup_key"], DEDUP)
-        self.assertEqual(rec["manager_session_id"], MANAGER)
-        self.assertEqual(rec["round_seconds"], 900)
-        self.assertIn("asked_at", rec)
+        entry = rec["questions"][DEDUP]
+        self.assertEqual(entry["manager_session_id"], MANAGER)
+        self.assertEqual(entry["round_seconds"], 900)
+        self.assertIn("asked_at", entry)
+
+    def test_record_asked_keeps_two_questions_apart(self):
+        # ⚠️ One slot per worker made two in-flight questions overwrite each
+        # other, so neither ever accumulated a round and (d) was unreachable.
+        ask.record_asked(WORKER, "denial:abc", MANAGER, 900)
+        ask.record_asked(WORKER, "close:xyz", MANAGER, 900)
+        with open(self._path(ask.ASKED_SUFFIX), encoding="utf-8") as f:
+            rec = json.load(f)
+        self.assertEqual(sorted(rec["questions"]), ["close:xyz", "denial:abc"])
 
     def test_record_answer_records_the_verdict(self):
         self.assertTrue(ask.record_answer(WORKER, DEDUP, "declined", "out of scope"))
@@ -341,24 +350,42 @@ class RefuseAndRouteTest(unittest.TestCase):
         self.assertIn("REFUSED: manager-live:goal", out.getvalue())
         self.assertTrue(os.path.exists(self._asked_path()))
 
-    def test_a_failed_delivery_exits_1_and_stamps_nothing(self):
+    def test_a_failed_delivery_posts_instead_and_stamps_nothing(self):
         out = io.StringIO()
-        with mock.patch.object(ask, "_deliver_to_manager", return_value="refused"):
+        with mock.patch.object(ask, "_deliver_to_manager", return_value="refused"), \
+             mock.patch.object(ask, "_fleet_manager_sid", return_value=""):
             rc = ask._refuse_and_route(self.args, WORKER, "manager-live:goal",
                                        MANAGER, 900, "payload", out)
-        self.assertEqual(rc, 1)
-        self.assertIn("FAILED", out.getvalue())
-        # ⚠️ Stamping here would let (d) licence a later post for a question
-        # nobody received.
+        # ⚠️ `None` means "post the card instead" — returning non-zero here
+        # bricks the worker forever, because asked-at is only stamped on success.
+        self.assertIsNone(rc)
+        self.assertIn("WARNING", out.getvalue())
         self.assertFalse(os.path.exists(self._asked_path()))
 
-    def test_delivery_unknown_also_exits_1_and_stamps_nothing(self):
+    def test_delivery_unknown_also_posts_instead(self):
         out = io.StringIO()
-        with mock.patch.object(ask, "_deliver_to_manager", return_value="unknown"):
+        with mock.patch.object(ask, "_deliver_to_manager", return_value="unknown"), \
+             mock.patch.object(ask, "_fleet_manager_sid", return_value=""):
             rc = ask._refuse_and_route(self.args, WORKER, "manager-live:goal",
                                        MANAGER, 900, "payload", out)
-        self.assertEqual(rc, 1)
+        self.assertIsNone(rc)
         self.assertFalse(os.path.exists(self._asked_path()))
+
+    def test_a_failed_manager_delivery_retries_through_the_fleet(self):
+        out = io.StringIO()
+        calls = []
+
+        def deliver(address, *a, **kw):
+            calls.append(address)
+            return "refused" if address == MANAGER else "delivered"
+
+        with mock.patch.object(ask, "_deliver_to_manager", side_effect=deliver), \
+             mock.patch.object(ask, "_fleet_manager_sid", return_value="fleet-1"):
+            rc = ask._refuse_and_route(self.args, WORKER, "manager-live:goal",
+                                       MANAGER, 900, "payload", out)
+        self.assertEqual(rc, 2)
+        self.assertEqual(calls, [MANAGER, "fleet-1"])
+        self.assertTrue(os.path.exists(self._asked_path()))
 
 
 class DeliverToManagerTest(unittest.TestCase):
