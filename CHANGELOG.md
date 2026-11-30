@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.390.3
 
 - docs: **the gate-wake ownership chain in `commands/steps/round-tail.md` is cited to its file:line, both renderers named.** The wake line and its routing decision now point at `pkg/manager-wake-job.go`'s `keeps()` (`:1075`) and `pkg/session-goal-scope.go`'s `Foreign`/`SessionResolved`/`GoalOwner` (`:74`/`:134`/`:143`), and the two line shapes sharing `managerWakeLinePrefix` (`:67`) are distinguished: `managerGateRecordLine` (`:982`, session prefix) and `managerWakeBatchLine`/`managerWakeSegment` (`:1390`/`:1399`, item ids). Verified live 2026-11-29: manager `49b471f1` received an item-id line `attention gate: 9d934856…`, matched to an `emissions.jsonl` `recordBatch` for the same session.
 
