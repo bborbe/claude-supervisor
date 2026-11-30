@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -101,6 +102,22 @@ func (s *failingSendSupervisor) Stop(_ context.Context, id string) error {
 	return nil
 }
 
+// fakeParkReader answers a fixed park for every row and records the rows it saw.
+type fakeParkReader struct {
+	park  OpenPark
+	err   error
+	calls []OpenRow
+}
+
+func (f *fakeParkReader) Park(
+	_ context.Context,
+	row OpenRow,
+	_ OpenPage,
+) (OpenPark, error) {
+	f.calls = append(f.calls, row)
+	return f.park, f.err
+}
+
 // fakeTabOpener records every tab request and returns a fixed result.
 type fakeTabOpener struct {
 	requests []OpenTabRequest
@@ -183,6 +200,7 @@ type openExecutorFixture struct {
 	runner    *recordingCommandRunner
 	scripts   *fakeScriptRunner
 	logs      *logCapture
+	park      *fakeParkReader
 	executor  OpenExecutor
 }
 
@@ -211,6 +229,7 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		runner:    &recordingCommandRunner{},
 		scripts:   openProbeScripts(),
 		logs:      &logCapture{},
+		park:      &fakeParkReader{},
 	}
 	f.executor = f.build()
 	return f
@@ -227,6 +246,7 @@ func (f *openExecutorFixture) deps() OpenExecutorDeps {
 		Headless:         f.headless,
 		Runner:           f.runner,
 		Scripts:          f.scripts,
+		Park:             f.park,
 		AnswerPathScript: openAnswerPathScript,
 		Logf:             f.logs.logf,
 	}
@@ -799,5 +819,84 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(2))
 		gomega.Expect(probeCalls(f.scripts)).To(gomega.Equal(1))
 		gomega.Expect(f.logs.lines).To(gomega.HaveLen(4))
+	})
+})
+
+var _ = ginkgo.Describe("OpenExecutor park gate", func() {
+	ctx := context.Background()
+
+	// SC1: a refused open leaves both spawn paths uncalled. The park is read
+	// before any role, mode or branch decision, so neither opener may see a
+	// request.
+	ginkgo.It("refuses a parked row before any spawn or tab", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
+		f.park.park = OpenPark{
+			Kind:    OpenParkStopped,
+			Marker:  "topic--Tp.stopped",
+			Instant: "2026-11-30T12:08:21+0100",
+		}
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"},
+		}, "caller-1")
+
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("topic--Tp.stopped"))
+		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
+		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
+	})
+
+	// SC3: a forced open proceeds and records the override in one log line.
+	ginkgo.It("records a forced open's override in the log", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
+		f.park.park = OpenPark{
+			Kind:    OpenParkSleeping,
+			Marker:  "topic--Tp.sleeping",
+			Instant: "2026-11-30T18:00:00+01:00",
+		}
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp", Force: true},
+		}, "caller-1")
+
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Branch).NotTo(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("topic--Tp.sleeping"))
+		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
+			gomega.ContainSubstring("open forced over"),
+		))
+	})
+
+	// SC1: the guard is wired, not just unit-tested. This drives the real
+	// `NewSweepGateParkReader` over a marker file and the real `OpenSurface`
+	// entry both faces share, so a broken main.go wiring fails here.
+	ginkgo.It("refuses a parked row through the real reader and OpenSurface", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
+		stateDir := parkStateDir(map[string]string{
+			"topic--tp.stopped": "2026-11-30T12:08:21+0100",
+		})
+		deps := f.deps()
+		deps.Park = NewSweepGateParkReader(
+			stateDir, fixedNow(time.Date(2026, time.November, 30, 13, 0, 0, 0, time.UTC)),
+		)
+		surface := &OpenSurface{Executor: NewOpenExecutor(deps), Vaults: f.vaults}
+		body, err := json.Marshal(OpenRequestBody{
+			Rows: []OpenRow{{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"}},
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		out, err := surface.Serve(ctx, body, "caller-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var resp OpenResponseBody
+		gomega.Expect(json.Unmarshal(out, &resp)).To(gomega.Succeed())
+		gomega.Expect(resp.Verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(resp.Verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(resp.Verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("topic--tp.stopped"))
+		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
+		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})
 })

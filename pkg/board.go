@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -48,6 +49,12 @@ type BoardItem struct {
 	State           string `json:"state"`
 	AnswerMechanism string `json:"answer_mechanism"`
 	ProducerID      string `json:"producer_id"`
+	// LivenessRef names the session this card's answer belongs to — its subject.
+	// A manager that relays a worker's question posts with `owner:<worker>`, so
+	// the answer must go to the worker, not the relaying manager. It is read in
+	// preference to ProducerID; ProducerID is the fallback for a card that names
+	// no session.
+	LivenessRef string `json:"liveness_ref"`
 	// DedupKey is the caller's fixed slug for a condition card. It is how a
 	// producer recognises its OWN card already on the board, so a repeated cycle
 	// posts nothing rather than relying on the store's own suppression alone.
@@ -335,7 +342,7 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 	if err != nil {
 		return errors.Wrapf(ctx, err, "list sessions for %s", item.ItemID)
 	}
-	session := findSession(sessions, item.ProducerID)
+	session := findSession(sessions, subjectSessionID(item))
 	if session == nil || session.Question == nil {
 		// Not this process's park, or nothing parked. Only the owner records an
 		// attempt; every other reader stays silent so ~N non-owners cannot
@@ -527,17 +534,59 @@ func (d *BoardDelivery) parkedSessions(ctx context.Context) []Session {
 	return parked
 }
 
-// findSession returns the session whose id equals the item's producer.
-func findSession(sessions []Session, producerID string) *Session {
-	if producerID == "" {
+// findSession returns the session whose id equals the given id.
+func findSession(sessions []Session, id string) *Session {
+	if id == "" {
 		return nil
 	}
 	for index := range sessions {
-		if sessions[index].ID == producerID {
+		if sessions[index].ID == id {
 			return &sessions[index]
 		}
 	}
 	return nil
+}
+
+// subjectSessionID recovers the session a board item's answer belongs to.
+//
+// LivenessRef is the card's subject and is read first: `session:<id>` names the
+// session directly, `owner:<id>` names the session the answer belongs to, and
+// `heartbeat:<path>` names a file whose base name is the session id. ProducerID
+// is the fallback, so a card with no ref — or one this code cannot parse — keeps
+// the producer routing it had before.
+//
+// Mirrors `sessionIDFromItem` in attention-controller's pkg/provenance.go. The
+// two must agree: the store resolves the same card for the operator's pane, and
+// this resolves it for delivery, so a disagreement would send the answer and the
+// operator to different sessions.
+func subjectSessionID(item BoardItem) string {
+	if id := sessionFromLivenessRef(strings.TrimSpace(item.LivenessRef)); id != "" {
+		return id
+	}
+	return strings.TrimPrefix(strings.TrimSpace(item.ProducerID), "session:")
+}
+
+// sessionFromLivenessRef returns the session id a `liveness_ref` names, or "".
+//
+// The three legal markers are handled here rather than nested inside
+// subjectSessionID so the fallback stays one line: an unparseable ref, an empty
+// id after the marker, or no ref at all all yield "", which the caller reads as
+// "fall back to the producer".
+func sessionFromLivenessRef(ref string) string {
+	if id, ok := strings.CutPrefix(ref, "session:"); ok {
+		return strings.TrimSpace(id)
+	}
+	if id, ok := strings.CutPrefix(ref, "owner:"); ok {
+		return strings.TrimSpace(id)
+	}
+	if path, ok := strings.CutPrefix(ref, "heartbeat:"); ok {
+		base := filepath.Base(strings.TrimSpace(path))
+		if base == "." || base == string(filepath.Separator) {
+			return ""
+		}
+		return base
+	}
+	return ""
 }
 
 // messageTextOf renders an item's answer content as one line of text.

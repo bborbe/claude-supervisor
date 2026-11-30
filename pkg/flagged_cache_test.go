@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -73,6 +74,151 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		ginkgo.It("treats an empty state dir as no cache", func() {
 			_, _, ok := loadFlaggedCache("")
 			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+	})
+
+	ginkgo.Describe("cache schema version", func() {
+		// The first tick after an upgrade serves a cache written by the previous
+		// binary, which predates the lossless row form and carries no state fields.
+		// Refusing a mismatched version makes that tick open nothing instead of
+		// opening every held row.
+		ginkgo.It("writes the current version", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			gomega.Expect(saveFlaggedCache(context.Background(), dir, []FlaggedRow{}, readAt)).
+				To(gomega.Succeed())
+
+			body, err := os.ReadFile(flaggedCachePath(dir))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			var file struct {
+				Version int `json:"version"`
+			}
+			gomega.Expect(json.Unmarshal(body, &file)).To(gomega.Succeed())
+			gomega.Expect(file.Version).To(gomega.Equal(flaggedCacheVersion))
+		})
+
+		ginkgo.It("refuses a cache written before the lossless format (no version)", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			// A pre-fix cache: no "version" key, only the JSON-tagged FlaggedRow fields.
+			old := `{"read_at":"2026-11-30T13:12:14Z","rows":[{"kind":"topic","vault":"private-personal","name":"x","session_id":"s1"}]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("accepts a cache at the current version", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			gomega.Expect(saveFlaggedCache(context.Background(), dir,
+				[]FlaggedRow{rowWith("agent", "headless", "Task A")}, readAt)).To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeTrue())
+		})
+	})
+
+	ginkgo.Describe("state fields survive the round trip", func() {
+		// The defect this covers (2026-11-30): the first tick after a restart opened
+		// two topic managers whose pages carried a future defer_date. The cache is
+		// disk-seeded and FlaggedRow tags its state fields `json:"-"`, so the
+		// persisted set came back with every state field zeroed and the tick could
+		// not classify the rows `deferred` — it opened them.
+		ginkgo.It("carries every state field through save and load", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			stopDate := time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
+			flagSetAt := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+			rows := []FlaggedRow{{
+				Kind:         "topic",
+				Vault:        "private-personal",
+				Name:         "Echo Sky Run",
+				Role:         "manager",
+				Mode:         "interactive",
+				SessionID:    "a2fcfcc8-0000-0000-0000-000000000000",
+				Liveness:     "ABSENT",
+				FlagSetBy:    "operator",
+				Cwd:          "/tmp/echo",
+				Branch:       "resume",
+				BlockedBy:    []string{"[[Blocker]]"},
+				Refused:      []string{"manager-row"},
+				Provenance:   ProvenanceOperator,
+				Stopped:      true,
+				StopDate:     &stopDate,
+				FlagSetAt:    &flagSetAt,
+				ProgressHash: "deadbeefdeadbeef",
+				ProgressTail: "waiting on the operator",
+				Met:          "2/5",
+				Phase:        "execution",
+				DeferDate:    "2026-11-30T18:00:00+01:00",
+				Deferred:     true,
+				DeadPark:     true,
+			}}
+
+			gomega.Expect(saveFlaggedCache(context.Background(), dir, rows, readAt)).
+				To(gomega.Succeed())
+
+			got, gotAt, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(gotAt.Equal(readAt)).To(gomega.BeTrue())
+			gomega.Expect(got).To(gomega.HaveLen(1))
+			// Equal over the whole struct proves every field survived — including
+			// the eleven that are `json:"-"` on FlaggedRow and reachable only
+			// through the cache DTO.
+			gomega.Expect(got[0]).To(gomega.Equal(rows[0]))
+		})
+	})
+
+	ginkgo.Describe("a held row in a persisted cache is skipped, not opened", func() {
+		// The incident (2026-11-30): the first tick after a restart served a
+		// disk-seeded set and opened two topic managers whose pages carried a future
+		// defer_date. This drives a tick over a persisted-then-loaded set and asserts
+		// the detail line names the held rows by key.
+		ginkgo.It("names a deferred topic and a stopped task in the detail line", func() {
+			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
+			dir := ginkgo.GinkgoT().TempDir()
+			topicKey := "private-personal/topic/zz-flagged-cache-fixture"
+			taskKey := "00000000-0000-0000-0000-00000000c0de"
+			rows := []FlaggedRow{
+				{
+					Kind: "topic", Vault: "private-personal", Name: "zz-flagged-cache-fixture",
+					Role: "manager", Mode: "interactive", Liveness: "ABSENT",
+					DeferDate: "2026-11-30T18:00:00+01:00", Deferred: true,
+				},
+				{
+					Kind: "task", Vault: "private-personal", Name: "zz-flagged-cache-fixture",
+					Role: "agent", Mode: "headless", SessionID: taskKey, Liveness: "ABSENT",
+					Stopped: true, Phase: "execution",
+				},
+			}
+			gomega.Expect(saveFlaggedCache(context.Background(), dir, rows, readAt)).
+				To(gomega.Succeed())
+			loaded, gotAt, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeTrue())
+
+			var mutex sync.Mutex
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(gotAt.Add(30 * time.Second)),
+				Logf: func(format string, args ...any) {
+					mutex.Lock()
+					defer mutex.Unlock()
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk(loaded, gotAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			mutex.Lock()
+			defer mutex.Unlock()
+			log := strings.Join(lines, "\n")
+			gomega.Expect(log).To(gomega.ContainSubstring(topicKey + ": deferred"))
+			gomega.Expect(log).To(gomega.ContainSubstring(taskKey + ": stopped"))
+			gomega.Expect(log).To(gomega.ContainSubstring("opened=0"))
 		})
 	})
 

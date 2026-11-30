@@ -25,12 +25,91 @@ import (
 // the wrapper at all — and a 24 h deploy freeze is not a practice this repo has.
 const flaggedCacheFileName = "flagged-rows-cache.json"
 
+// flaggedCacheVersion is the on-disk schema version of the cache file.
+//
+// Version 2 is the lossless row form (flaggedCacheRow). A file written before it
+// carries only the JSON-tagged FlaggedRow fields, so its state fields (Deferred,
+// Stopped, Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
+// classify every held row as open. loadFlaggedCache refuses a mismatched version,
+// so the first tick after an upgrade opens nothing (the pre-cache dead tick)
+// instead of opening deferred or stood-down rows.
+const flaggedCacheVersion = 2
+
 // flaggedCacheFile is the on-disk form of one successful predicate read.
 type flaggedCacheFile struct {
 	// ReadAt is when the read behind Rows started. It is what the staleness bound
 	// is measured from.
-	ReadAt time.Time    `json:"read_at"`
-	Rows   []FlaggedRow `json:"rows"`
+	// Version is the on-disk schema version; loadFlaggedCache refuses a file whose
+	// version does not equal flaggedCacheVersion.
+	Version int               `json:"version"`
+	ReadAt  time.Time         `json:"read_at"`
+	Rows    []flaggedCacheRow `json:"rows"`
+}
+
+// flaggedCacheRow is the on-disk form of one FlaggedRow.
+//
+// FlaggedRow tags its state fields `json:"-"` because the exec source decodes the
+// Python predicate's payload straight into it (see flagged_rows_source.go), and a
+// JSON-supplied `deferred`/`stopped` there would let the predicate's output set
+// Go-derived state. This DTO keeps that contract intact while letting the cache
+// round-trip losslessly: without it, saveFlaggedCache drops every state field on
+// the json.Marshal round-trip, a cache-served tick restores them all zeroed, and
+// it cannot classify a row `deferred`, `stopped`, `awaiting-approval` or
+// `progress-stalled` — so it opens every held row on the first tick after a
+// restart.
+type flaggedCacheRow struct {
+	Kind         string     `json:"kind"`
+	Vault        string     `json:"vault"`
+	Name         string     `json:"name"`
+	Role         string     `json:"role"`
+	Mode         string     `json:"mode"`
+	SessionID    string     `json:"session_id"`
+	Liveness     string     `json:"liveness"`
+	FlagSetBy    string     `json:"flag_set_by"`
+	Cwd          string     `json:"cwd"`
+	Branch       string     `json:"branch"`
+	BlockedBy    []string   `json:"blocked_by"`
+	Refused      []string   `json:"refused"`
+	Provenance   Provenance `json:"provenance"`
+	Stopped      bool       `json:"stopped"`
+	StopDate     *time.Time `json:"stop_date"`
+	FlagSetAt    *time.Time `json:"flag_set_at"`
+	ProgressHash string     `json:"progress_hash"`
+	ProgressTail string     `json:"progress_tail"`
+	Met          string     `json:"met"`
+	Phase        string     `json:"phase"`
+	DeferDate    string     `json:"defer_date"`
+	Deferred     bool       `json:"deferred"`
+	DeadPark     bool       `json:"dead_park"`
+}
+
+// toCacheRows maps a row set to its on-disk form, preserving nil as nil so an
+// empty read still marshals to `null` and round-trips as the same empty set.
+//
+// The conversion is a plain struct cast: flaggedCacheRow mirrors FlaggedRow
+// field-for-field and only the JSON tags differ, so Go converts between them
+// without a hand-written copy that could drift when a field is added.
+func toCacheRows(rows []FlaggedRow) []flaggedCacheRow {
+	if rows == nil {
+		return nil
+	}
+	out := make([]flaggedCacheRow, len(rows))
+	for i, r := range rows {
+		out[i] = flaggedCacheRow(r)
+	}
+	return out
+}
+
+// fromCacheRows maps an on-disk row set back to FlaggedRow, preserving nil.
+func fromCacheRows(rows []flaggedCacheRow) []FlaggedRow {
+	if rows == nil {
+		return nil
+	}
+	out := make([]FlaggedRow, len(rows))
+	for i, r := range rows {
+		out[i] = FlaggedRow(r)
+	}
+	return out
 }
 
 // flaggedCachePath returns the cache file inside the daemon's state directory.
@@ -55,13 +134,19 @@ func loadFlaggedCache(stateDir string) (rows []FlaggedRow, readAt time.Time, ok 
 	if err := json.Unmarshal(body, &file); err != nil {
 		return nil, time.Time{}, false
 	}
+	// A version mismatch means the file predates the lossless row form; its state
+	// fields are absent, so serving it would open every held row. Refuse it: one
+	// dead tick is the pre-cache behaviour and is strictly safer than a wrong open.
+	if file.Version != flaggedCacheVersion {
+		return nil, time.Time{}, false
+	}
 	// ReadAt alone decides whether a cache exists. An absent or empty Rows is a
 	// real answer — a predicate that found nothing eligible — so rejecting it here
 	// would cost exactly the dead tick this file exists to remove.
 	if file.ReadAt.IsZero() {
 		return nil, time.Time{}, false
 	}
-	return file.Rows, file.ReadAt, true
+	return fromCacheRows(file.Rows), file.ReadAt, true
 }
 
 // saveFlaggedCache writes the row set through a temp file and a rename, so a
@@ -78,7 +163,7 @@ func saveFlaggedCache(
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return errors.Wrapf(ctx, err, "create flagged cache dir %s failed", stateDir)
 	}
-	body, err := json.Marshal(flaggedCacheFile{ReadAt: readAt, Rows: rows})
+	body, err := json.Marshal(flaggedCacheFile{Version: flaggedCacheVersion, ReadAt: readAt, Rows: toCacheRows(rows)})
 	if err != nil {
 		return errors.Wrapf(ctx, err, "encode flagged cache failed")
 	}
