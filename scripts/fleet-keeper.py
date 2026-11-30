@@ -395,6 +395,11 @@ RESUME_OPTION = "resume it"
 FRESH_OPTION = "restart fresh"
 FRESH_PROMPT = "/supervisor:fleet-loop"
 
+# The wrapper's one-shot restart client — the kill+resume verb the fleet shares, so a
+# keeper restart writes a ledger row and answers to the caps instead of the shell path
+# it replaces. `--restart-absent` resumes a dead session from its ledger row, no kill.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper"
+
 #: How long the dead session's transcript must have been silent before a resume may run.
 #: The third limb of the death corroboration below.
 RESUME_SETTLE = 300
@@ -528,16 +533,16 @@ def resume_absent_session(sid):
     recent pane record names the session, so a mistaken call cannot kill a live process — but
     it CAN start a second copy of a live conversation, which is why the gates above it exist.
     """
-    script = os.path.join(HERE, "restart-worker.py")
     try:
-        out = subprocess.run([sys.executable, script, sid, "--absent"],
+        out = subprocess.run([CLAUDE_WRAPPER, "--restart-session", sid,
+                              "--restart-absent", "--restart-prompt", FRESH_PROMPT],
                              capture_output=True, text=True, timeout=RESTART_WORKER_TIMEOUT)
     except subprocess.TimeoutExpired:
-        return False, (f"outcome UNKNOWN — restart-worker did not finish within "
+        return False, (f"outcome UNKNOWN — the wrapper did not finish within "
                        f"{RESTART_WORKER_TIMEOUT} s, so a pane may have been spawned; check for "
                        f"one before starting it again")
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, f"could not run restart-worker, nothing was spawned: {exc}"
+        return False, f"could not run claude-wrapper, nothing was spawned: {exc}"
     lines = [ln for ln in (out.stdout or "").splitlines() if ln.strip()]
     stderr = (out.stderr or "").strip()
     if out.returncode == 0:
@@ -624,17 +629,17 @@ def restart_fresh_session(sid):
     `--reason lapse --fresh-prompt` by restart-worker's own argument check, so it cannot
     widen any other restart.
     """
-    script = os.path.join(HERE, "restart-worker.py")
     try:
-        out = subprocess.run([sys.executable, script, sid, "--reason", "lapse",
-                              "--fresh-prompt", FRESH_PROMPT, "--allow-busy-lapse"],
+        out = subprocess.run([CLAUDE_WRAPPER, "--restart-session", sid,
+                              "--restart-prompt", FRESH_PROMPT,
+                              "--restart-reason", "lapse", "--restart-allow-busy"],
                              capture_output=True, text=True, timeout=RESTART_WORKER_TIMEOUT)
     except subprocess.TimeoutExpired:
-        return False, (f"outcome UNKNOWN — restart-worker did not finish within "
+        return False, (f"outcome UNKNOWN — the wrapper did not finish within "
                        f"{RESTART_WORKER_TIMEOUT} s, so the manager may be stopped and a pane "
                        f"spawned; check before answering again")
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, f"could not run restart-worker, nothing was signalled: {exc}"
+        return False, f"could not run claude-wrapper, nothing was signalled: {exc}"
     lines = [ln for ln in (out.stdout or "").splitlines() if ln.strip()]
     stderr = (out.stderr or "").strip()
     if out.returncode == 0:

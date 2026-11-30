@@ -288,29 +288,27 @@ class NoKillPathTest(unittest.TestCase):
         self.assertEqual([], self.KILL_SHAPES.findall(self.strip(rest)))
 
     def test_the_executor_can_only_resume_an_absent_session_never_kill(self):
-        """Every KILL_SHAPE but the one script it must call stays forbidden inside it."""
+        """The absent executor holds no kill shape at all: it calls the wrapper's verb."""
         src, _tree, node = self.parsed()
         body = self.strip(ast.get_source_segment(src, node))
-        self.assertEqual(["restart-worker"], sorted(set(self.KILL_SHAPES.findall(body))))
+        self.assertEqual([], sorted(set(self.KILL_SHAPES.findall(body))))
         for forbidden in (r"--reason", r"\bkill\b", r"signal"):
             self.assertIsNone(re.search(forbidden, body), f"{forbidden} in the executor")
 
     def test_the_executor_runs_exactly_the_absent_argv(self):
-        """`"--absent"` merely appearing in the body (a message string) is not enough."""
-        _src, _tree, node = self.parsed()
+        """`"--restart-absent"` merely appearing in the body (a message string) is not enough."""
+        src, _tree, node = self.parsed()
         runs = [c for c in ast.walk(node) if isinstance(c, ast.Call)
                 and ast.unparse(c.func) == "subprocess.run"]
         self.assertEqual(1, len(runs), "the executor must make exactly one subprocess call")
         argv = runs[0].args[0]
         self.assertIsInstance(argv, ast.List)
-        self.assertEqual(["sys.executable", "script", "sid", "'--absent'"],
+        self.assertEqual(["CLAUDE_WRAPPER", "'--restart-session'", "sid", "'--restart-absent'",
+                          "'--restart-prompt'", "FRESH_PROMPT"],
                          [ast.unparse(e) for e in argv.elts])
-        # ...and `script` must BE restart-worker.py: checking the name alone would pass
-        # `script = os.path.join(HERE, "close-worker.py")`.
-        assigns = [a for a in ast.walk(node) if isinstance(a, ast.Assign)
-                   and any(isinstance(t, ast.Name) and t.id == "script" for t in a.targets)]
-        self.assertEqual(1, len(assigns))
-        self.assertEqual("os.path.join(HERE, 'restart-worker.py')", ast.unparse(assigns[0].value))
+        # ...and it must be the WRAPPER, not a second script path: a shell path here would
+        # reintroduce the second resume mechanism the migration removes.
+        self.assertNotIn("restart-worker.py", ast.get_source_segment(src, node))
 
     def test_the_executor_is_reachable_only_from_the_answer_gate(self):
         """Any reference — a call, an alias, a `getattr` string — outside the gate fails."""
@@ -347,16 +345,15 @@ class FreshRestartPinTest(unittest.TestCase):
         return src, tree, nodes[0]
 
     def test_the_executor_runs_exactly_the_fresh_argv(self):
-        _src, _tree, node = self.parsed()
+        src, _tree, node = self.parsed()
         runs = [c for c in ast.walk(node) if isinstance(c, ast.Call)
                 and ast.unparse(c.func) == "subprocess.run"]
         self.assertEqual(1, len(runs))
-        self.assertEqual(["sys.executable", "script", "sid", "'--reason'", "'lapse'",
-                          "'--fresh-prompt'", "FRESH_PROMPT", "'--allow-busy-lapse'"],
+        self.assertEqual(["CLAUDE_WRAPPER", "'--restart-session'", "sid",
+                          "'--restart-prompt'", "FRESH_PROMPT",
+                          "'--restart-reason'", "'lapse'", "'--restart-allow-busy'"],
                          [ast.unparse(e) for e in runs[0].args[0].elts])
-        assigns = [a for a in ast.walk(node) if isinstance(a, ast.Assign)
-                   and any(isinstance(t, ast.Name) and t.id == "script" for t in a.targets)]
-        self.assertEqual("os.path.join(HERE, 'restart-worker.py')", ast.unparse(assigns[0].value))
+        self.assertNotIn("restart-worker.py", ast.get_source_segment(src, node))
         self.assertEqual("/supervisor:fleet-loop", fk.FRESH_PROMPT)
 
     def test_the_executor_is_reachable_only_from_the_answer_gate(self):
@@ -372,22 +369,19 @@ class FreshRestartPinTest(unittest.TestCase):
                     holders.append(getattr(top, "name", type(top).__name__))
         self.assertEqual([self.CALLER], holders)
 
-    def test_the_failure_detail_is_the_error_line_not_the_header(self):
-        """Regression 2026-11-11: the keeper reported `lines[0]` — restart-worker's header —
-        as the cause, so the real `❌ error:` line one line lower was never surfaced."""
+    def test_the_failure_detail_is_the_refusal_not_a_header(self):
+        """Regression 2026-11-11: the keeper reported a header line as the cause, so the real
+        refusal — now the wrapper's stderr, exit 2 — was never surfaced."""
         import types
         saved = fk.subprocess.run
         self.addCleanup(lambda: setattr(fk.subprocess, "run", saved))
         fk.subprocess.run = lambda *a, **k: types.SimpleNamespace(
-            returncode=1,
-            stdout=("🔄 restart-worker · session ab12 · pid 1 · 'Fleet Manager'\n"
-                    "   role: manager · status: idle\n"
-                    "❌ error: no wezterm found on PATH — refusing before the kill\n"),
-            stderr="")
+            returncode=2,
+            stdout="",
+            stderr="restart_session: busy-target: session ab12 — the target is mid-turn\n")
         ok, detail = fk.restart_fresh_session("ab12")
         self.assertFalse(ok)
-        self.assertIn("no wezterm found", detail)
-        self.assertNotIn("restart-worker · session", detail)
+        self.assertIn("busy-target", detail)
 
     def test_the_restart_budget_exceeds_the_measured_index_cost(self):
         """Regression 2026-11-12: a 120 s budget against a 170.6 s `vault_index()`.
