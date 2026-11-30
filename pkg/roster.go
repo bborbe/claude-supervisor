@@ -28,6 +28,17 @@ type ToolCall struct {
 	HeldSeconds  *int    `json:"held_seconds"`
 }
 
+// ParentSessionUnrecorded is the ParentSession value for an own row whose
+// durable parent record was never written.
+//
+// It is a sentinel rather than nil because nil means a genuinely parentless
+// session — the Fleet Manager root, or a flagged-tick reopen — and a caller
+// reads nil as "no parent", which is a measurement. A row whose parent was
+// simply never recorded is a different fact: not "no parent", but "parent
+// unknown". Folding the two together is what let every park resolve to
+// no-manager behind a 100 % share.
+const ParentSessionUnrecorded = "unrecorded"
+
 // AgentRow is one roster row, served by both roster tools.
 //
 // The field set is deliberately narrow: everything a slice 2–4 concept would
@@ -42,8 +53,15 @@ type AgentRow struct {
 	Label     string `json:"label"`
 	Cwd       string `json:"cwd"`
 	// ParentSession is the session that spawned this one, from the ledger's
-	// spawner_session_id. Null for a row this process spawned, which holds no
-	// ledger row of its own.
+	// spawner_session_id.
+	//
+	// Three states, deliberately distinct: a session id for a row whose durable
+	// parent record exists; nil for a genuinely parentless session (the Fleet
+	// Manager root, or a flagged-tick reopen, whose ledger row carries an empty
+	// spawner); and ParentSessionUnrecorded for an own row the ledger never saw,
+	// whose parent was simply never written. A caller reads nil as "no parent",
+	// which is a measurement — folding "never recorded" into it would report a
+	// fact this process does not have.
 	ParentSession *string `json:"parent_session"`
 	// Rehydrated marks a row adopted from the ledger rather than spawned here.
 	//
@@ -260,29 +278,67 @@ func (r *roster) List(ctx context.Context) ([]AgentRow, error) {
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list own sessions failed")
 	}
+	// ONE ledger snapshot serves both halves. Own rows need it because the
+	// in-process Session carries no spawner, so without this join an own row
+	// always reads parentless and every park it raises resolves to no manager;
+	// foreignRows adopts the rest. A second read could disagree with the first
+	// mid-flight, and the ledger is large.
+	records, ledgerErr := r.ledgerRows(ctx)
+	parents := spawnerIndex(records)
+
 	rows := make([]AgentRow, 0, len(own))
 	seen := make(map[string]struct{}, len(own))
 	for i := range own {
-		row := r.rowForOwn(own[i])
+		row := r.rowForOwn(own[i], parents)
 		rows = append(rows, row)
 		seen[row.SessionID] = struct{}{}
 	}
 
-	foreign, live, err := r.foreignRows(ctx, seen)
+	if r.ledger == nil {
+		return r.enrich(ctx, rows), nil
+	}
+	if ledgerErr != nil {
+		logLedgerDegraded(ledgerErr)
+		return r.enrich(ctx, rows), nil
+	}
+
+	foreign, live, err := r.foreignRows(ctx, records, seen)
 	if err != nil {
-		// A store that cannot be read returns this process's own roster rather
-		// than an empty one, and the degradation is LOGGED — otherwise it is
-		// indistinguishable from a fleet with no other workers, which is the
-		// failure this union exists to remove.
-		log.Printf(
-			"WARNING: the ledger could not be read (%v) — this roster is this process's own workers ONLY, so a worker spawned elsewhere is missing from it",
-			err,
-		)
+		logLedgerDegraded(err)
 		return r.enrich(ctx, rows), nil
 	}
 	rows = append(rows, foreign...)
 	rows = append(rows, r.unlistedRows(live, seen, foreign)...)
 	return r.enrich(ctx, rows), nil
+}
+
+// logLedgerDegraded records that the roster has fallen back to this process's
+// own workers only.
+//
+// The degradation is LOGGED rather than silent: an unread ledger and a fleet
+// with no other workers are otherwise indistinguishable, which is the failure
+// this union exists to remove.
+func logLedgerDegraded(err error) {
+	log.Printf(
+		"WARNING: the ledger could not be read (%v) — this roster is this process's own workers ONLY, so a worker spawned elsewhere is missing from it",
+		err,
+	)
+}
+
+// ledgerRows returns one snapshot of the spawn ledger, or nil when this roster
+// has no ledger reader.
+func (r *roster) ledgerRows(ctx context.Context) ([]LedgerRow, error) {
+	if r.ledger == nil {
+		return nil, nil
+	}
+	records, err := r.ledger.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if records == nil {
+		return nil, errors.Errorf(ctx, "ledger returned no rows")
+	}
+	return records, nil
 }
 
 // unlistedRows returns one row per session the liveness union reports live that
@@ -342,23 +398,16 @@ func (r *roster) Get(ctx context.Context, agentID string) (*AgentRow, error) {
 	return nil, errors.Wrapf(ctx, ErrAgentNotFound, "unknown agent %q", agentID)
 }
 
-// foreignRows reads the ledger and keeps the live rows this process did not
-// spawn.
+// foreignRows keeps the live ledger rows this process did not spawn.
 func (r *roster) foreignRows(
 	ctx context.Context,
+	records []LedgerRow,
 	seen map[string]struct{},
 ) ([]AgentRow, map[string]struct{}, error) {
-	if r.ledger == nil || r.liveness == nil {
+	if r.liveness == nil {
 		// No liveness source: the roster is honest about being unable to tell,
 		// which is why the live set is nil rather than empty.
 		return nil, nil, nil
-	}
-	records, err := r.ledger.Rows(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if records == nil {
-		return nil, nil, errors.Errorf(ctx, "ledger returned no rows")
 	}
 	live, err := r.liveness.Live(ctx)
 	if err != nil {
@@ -395,26 +444,76 @@ func (r *roster) foreignRows(
 // use: an unlisted session has no ledger id to borrow, and inventing one would
 // make it addressable under an id nothing else agrees with.
 func rowForUnlisted(sessionID string) AgentRow {
+	// An unlisted session has no parent record anywhere this process can read,
+	// so it carries the sentinel rather than nil: nil is the roster's word for
+	// "genuinely parentless", which is a measurement this row cannot make.
+	unrecorded := ParentSessionUnrecorded
 	return AgentRow{
 		AgentID:        sessionID,
 		SessionID:      sessionID,
+		ParentSession:  &unrecorded,
 		Unlisted:       true,
 		UnlistedReason: "live on the heartbeat endpoint, but not a session this daemon spawned and not in the ledger",
 	}
 }
 
 // rowForOwn builds a row for a session this process spawned.
-func (r *roster) rowForOwn(session Session) AgentRow {
+//
+// The ledger is the only durable record of who spawned it: the in-process
+// Session carries no spawner, so without this join an own row always reads
+// parentless and every park it raises resolves to no manager.
+func (r *roster) rowForOwn(session Session, parents map[string]spawnerEntry) AgentRow {
 	created := session.StartedAt.UTC().Format(time.RFC3339)
 	return AgentRow{
 		AgentID:            session.ID,
 		SessionID:          session.ID,
 		Cwd:                session.Cwd,
+		ParentSession:      parentSessionOf(parents, session.ID),
 		Rehydrated:         false,
 		CreatedAt:          &created,
 		PendingQuestion:    pendingQuestionOf(session.Question),
 		PendingPermissions: []any{},
 	}
+}
+
+// spawnerEntry is what the ledger knows about one session's parent.
+type spawnerEntry struct {
+	spawner string
+}
+
+// spawnerIndex keys the ledger by session id.
+//
+// An empty spawner is KEPT rather than skipped: a present row with an empty
+// spawner is a genuinely parentless session, which is a different fact from a
+// session the ledger never saw. Dropping the empty entry would collapse the two
+// and make every parentless row read as unrecorded.
+func spawnerIndex(records []LedgerRow) map[string]spawnerEntry {
+	index := make(map[string]spawnerEntry, len(records))
+	for _, record := range records {
+		if record.SessionID == "" {
+			continue
+		}
+		index[record.SessionID] = spawnerEntry{spawner: record.SpawnerSessionID}
+	}
+	return index
+}
+
+// parentSessionOf maps one session id to the three-state parent field.
+//
+//   - a ledger row carrying a spawner → that spawner id
+//   - a ledger row with an empty spawner → nil: genuinely parentless
+//   - no ledger row at all → ParentSessionUnrecorded: the parent was never written
+func parentSessionOf(parents map[string]spawnerEntry, sessionID string) *string {
+	entry, found := parents[sessionID]
+	if !found {
+		unrecorded := ParentSessionUnrecorded
+		return &unrecorded
+	}
+	if entry.spawner == "" {
+		return nil
+	}
+	spawner := entry.spawner
+	return &spawner
 }
 
 // pendingQuestionOf reduces a held session's question to the roster's park shape.
@@ -456,7 +555,14 @@ func pendingQuestionOf(question *Question) *PendingQuestion {
 // process's own map is the defect that once handed a message to the wrong
 // worker.
 func (r *roster) rowForForeign(record LedgerRow) AgentRow {
-	parent := record.SpawnerSessionID
+	// An empty spawner is nil, not the empty string: a genuinely parentless
+	// session must read the same way whether its row is own or foreign, or a
+	// caller comparing the two states sees a difference that is not real.
+	var parent *string
+	if record.SpawnerSessionID != "" {
+		spawner := record.SpawnerSessionID
+		parent = &spawner
+	}
 	var created *string
 	if record.SpawnedAt != "" {
 		created = &record.SpawnedAt
@@ -466,7 +572,7 @@ func (r *roster) rowForForeign(record LedgerRow) AgentRow {
 		SessionID:     record.SessionID,
 		Label:         record.Label,
 		Cwd:           record.Cwd,
-		ParentSession: &parent,
+		ParentSession: parent,
 		Rehydrated:    true,
 		CreatedAt:     created,
 	}
