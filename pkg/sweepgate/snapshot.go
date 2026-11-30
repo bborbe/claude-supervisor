@@ -103,16 +103,28 @@ func ResolveTracked(ctx context.Context, vault string, members []string) ([]Task
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		task, ok, err := ReadTask(ctx, filepath.Join(tasksDir, entry.Name()))
+		path := filepath.Join(tasksDir, entry.Name())
+		// ⚠️ Admit on the frontmatter alone, then read the body only for the pages
+		// this subject actually tracks. `admits` reads Name and Goals, both of
+		// which the frontmatter carries, so the body of a page that is not
+		// admitted is never read. On a vault of ~14,000 task pages that is the
+		// difference between reading ~200 MB and a few MB per subject, and it is
+		// the cost this scan was measured spending most of its time on.
+		shallow, ok, err := ReadTaskShallow(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || !admits(memberSet, shallow) {
+			continue
+		}
+		task, ok, err := ReadTask(ctx, path)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			continue
 		}
-		if admits(memberSet, task) {
-			tracked = append(tracked, task)
-		}
+		tracked = append(tracked, task)
 	}
 	sort.Slice(tracked, func(i, j int) bool { return tracked[i].Name < tracked[j].Name })
 	return tracked, nil
