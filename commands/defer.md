@@ -9,6 +9,7 @@ allowed-tools:
   - Bash(grep:*)
   - Bash(awk:*)
   - Bash(sort:*)
+  - Bash(date:*)
 ---
 
 <objective>
@@ -80,7 +81,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    - **task** → itself only.
    - **goal** → itself, plus every `[[wikilink]]` in its `# Tasks` section that resolves to a file under `tasks_dir`.
-   - **topic** → itself, plus every `[[wikilink]]` in its `## Goals` section, plus for each of those goals the same `# Tasks` links as above.
+   - **topic** → itself, plus every `[[wikilink]]` in its `## Goals` section — resolving to a **goal** (then that goal's `# Tasks` links) **or directly to a task** (a topic's `## Goals` may name a task, a structure `fleet-board.py` models) — plus, for each goal, the same `# Tasks` links as above.
 
    Extract links from the right section and resolve each to a real file:
 
@@ -101,6 +102,8 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
 6. **Apply, unless `--dry-run` — children first**, printing each write in the order it lands:
 
+   **First, reject a past date before any write.** If `<date>` is an explicit `YYYY-MM-DD` / ISO instant and is not in the future, STOP now — nothing is written. (`+Nd` / a weekday resolve forward by construction.) A defer to the past is nonsense, and `--stop` is a human decision this command never takes.
+
    ```bash
    vault-cli --vault "<VAULT>" task  defer "<task>" "<date>"
    vault-cli --vault "<VAULT>" goal  defer "<goal>" "<date>"
@@ -116,7 +119,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    case "$D" in *T*) INSTANT="$D" ;; *) INSTANT="${D}T00:00:00$(date +%z)" ;; esac
    ```
 
-   ⚠️ `park-event.py register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. If `INSTANT` is not in the future, STOP before the stand-down: a defer to the past is nonsense, and `--stop` is a human decision this command never takes.
+   ⚠️ `park-event.py register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. (The past-instant check already ran in step 6, before any write.)
 
 8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
 
