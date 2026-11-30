@@ -61,6 +61,13 @@ type VaultAPIRow struct {
 	Mode      string   `json:"mode"`
 	DeferDate string   `json:"defer_date"`
 	BlockedBy []string `json:"blocked_by"`
+	// Stopped and StopDate are a goal's deliberate stand-down, served by vault-api
+	// on the goal projection. A task's stop lives on its record endpoint and is
+	// read through taskFields; a goal's is served here. Without them the tick had
+	// no input for a goal — it populated Stopped only for `kind == "task"` — so a
+	// deliberately stood-down goal manager was resumed on ABSENT.
+	Stopped  bool       `json:"stopped"`
+	StopDate *time.Time `json:"stop_date,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
