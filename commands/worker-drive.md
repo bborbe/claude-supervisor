@@ -319,7 +319,7 @@ When a task step is refused by the auto-mode classifier or by a gate you cannot 
 
 1. Write `~/.claude/state/attention/<your session id>.denial.json` — `{"tool": "<tool>", "reason": "<the denial's own words>", "ts": <epoch>}`.
 2. `SendMessage` your manager the task, the tool and the reason.
-3. Post an operator card: `attention-ask.py post --dedup-key "denial:<sha1(session_id + tool_name + lowercased whitespace-collapsed reason)[:12]>" --payload "<task>: <tool> denied — <reason>" --producer-id "<your session id>" --producer-kind session --option "fix the gate" --option "leave it" --recommend "fix the gate"`.
+3. Ask for the operator only when the **manager first** rule allows it: a question goes to your nearest live manager, and a card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round** of its loop. `attention-ask.py post` enforces exactly that, refuses the rest, and delivers a refused question to the manager — so there is nothing extra for you to do.
 
 ⚠️ **The marker is the only durable evidence.** A classifier denial raises **no** `permission` gate and writes no `pending_permissions` entry — the attention event log has no `answer`/`decision` field at all — so without the file the manager's round reads the feed as `clear` and buckets you `progressing` while you are blocked. Measured 2026-10-21: a worker denied `gh pr merge` twice reported nothing, and its round's receipt recorded no readings at all.
 
@@ -480,15 +480,17 @@ Every rule above still applies to the fallback text.
 
 **Never describe speech you did not send.** Writing "spoken now" or narrating the utterance in the reply is not the channel — if the tool was not called, the user hears nothing and the text is simply false. This command is the likeliest place for that failure: the spoken verdict is owed on every run, and the intent to speak gets written down instead of executed. Call the tool, or say nothing about speaking.
 
-### Close with one modal — this run's only ask
+### Close on a manager-first ask — this run's only one
 
-**The run ends with exactly ONE `AskUserQuestion`, and it is the run's only one.** Everything this run wants a decision on goes into it: at most **4 options**, each **reversible**, each carrying the pick you recommend, and **every pick is executed in the same turn** the answer arrives. A run that ends on a report with its decisions scattered through the prose has handed the operator a reading task and called it a decision.
+**A run does not end on a modal of reversible options.** That shape is retired — it put every cheap decision in front of the operator, which is the load the manager tier exists to carry.
 
-- **Production-touching, irreversible and criterion-rewording items never enter this modal.** They go as separate `approve:` lines, on a card this session posted itself (`attention-ask.py post`), with the consent token named on the line — a modal is a multi-select over cheap reversible work, and a blast radius is not a checkbox.
-- ⚠️ **Never a second modal, and never one earlier in the run.** A question that arises mid-turn waits for the close; two modals in one run is the shape this command exists to remove.
-- **Nothing to ask → no modal.** A run whose rows are all blocked, or all done, prints its report and stops. An empty modal is an interruption, not a closer.
-- **One card per ask.** The modal mints its own; a waiting-verb closer mints one too. Never add a `📣 Board:` line or `attention-ask.py post` on top — the delivery arm pushes the answer into the pane, so there is no watcher to arm.
-- ⚠️ **Why a modal here and a card on the manager tier is not an inconsistency.** Measured 2026-10-15: a one-shot cron due while a modal was open did **not** fire — it was deferred until the turn ended, and the control leg showed the same job firing the instant the session went idle. A *worker* ends its turn on the answer, so a modal costs it nothing. A *manager* round sits inside a loop whose next tick is a scheduled wakeup, so a modal there stalls its own schedule — which is why that tier posts to the attention board instead (`commands/steps/manager-gates.md`) and why this is the one place the modal shape is correct.
+**Manager first.** Everything this run wants a decision on goes to your nearest live manager — one `SendMessage`, with the options and the pick you recommend. A card reaches the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**. `attention-ask.py post` enforces exactly that; a refused question is delivered to the manager for you.
+
+- **Production-touching, irreversible and criterion-rewording items never go to the manager** — separate `approve:` lines on a card this session posted itself, consent token named. A manager ask is for cheap reversible work.
+- ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.
+- **Nothing to ask → no message and no modal.** An empty ask is an interruption, not a closer.
+- **One card per ask.** A waiting-verb closer mints its own; never add a `📣 Board:` line on top.
+- ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer, so an ask costs it nothing; a manager round sits in a loop whose next tick is a scheduled wakeup, so a modal there stalls its own schedule (`commands/steps/manager-gates.md`).
 
 ## Rules
 
