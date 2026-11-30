@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.389.0
 
 - fix: **`/supervisor:stop <goal>` now stamps `stopped: true` + `stop_date` on the goal page, so a deliberately stood-down goal manager is no longer resumed by the wrapper's flagged tick.** A goal stand-down wrote only `goal--<base>.stopped` into the liveness state dir, and the flagged tick populates `Stopped`/`StopDate` only for `kind == "task"` — its `reasonStopped` branch (`flagged_tick.go:1826`) was starved of input for goals, so an ABSENT stopped goal was resumed. New `scripts/goal-standdown.py` (mirrors `task-standdown.py`) resolves the goal by name and writes the pair through `vault-cli goal set`; `commands/stop.md` calls it for the `goal` branch in both the by-name form and the bare manager limb. Tests: `scripts/tests/test_goal_standdown.py`. Change set: `scripts/goal-standdown.py` (new), `scripts/tests/test_goal_standdown.py` (new), `commands/stop.md`, `CHANGELOG.md`.
 
