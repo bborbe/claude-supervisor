@@ -621,6 +621,29 @@ func (s *RosterToolServer) vaultFor(
 	return findVault(ctx, vaults, target.Vault)
 }
 
+// recordQuestionAnswerer writes the answer marker a child's hook reads to
+// attribute the close to this manager.
+//
+// Only a question park needs it: a permission park's card close already records
+// the answer, and a marker there would stamp the same answer twice. Best-effort
+// by design — the answer has already landed, and a state-write failure must not
+// turn it into an error the manager reads as a denied permission.
+func (s *RosterToolServer) recordQuestionAnswerer(
+	ctx context.Context,
+	producerID string,
+	answererSession string,
+	kind AnswerKind,
+) {
+	if kind != AnswerKindQuestion {
+		return
+	}
+	if err := WriteAnswerMarker(
+		ctx, producerID, answererSession, AnswererKindManager, s.currentDateTime().Now(),
+	); err != nil {
+		log.Printf("WARNING: answer marker for %q failed: %v", producerID, err)
+	}
+}
+
 // answerPermission settles a parked permission request.
 func (s *RosterToolServer) answerPermission(
 	ctx context.Context,
@@ -628,9 +651,10 @@ func (s *RosterToolServer) answerPermission(
 	sessionID string,
 ) (string, error) {
 	var body struct {
-		AgentID   string `json:"agent_id"`
-		RequestID string `json:"request_id"`
-		Behavior  string `json:"behavior"`
+		AgentID   string            `json:"agent_id"`
+		RequestID string            `json:"request_id"`
+		Behavior  string            `json:"behavior"`
+		Answers   map[string]string `json:"answers"`
 	}
 	// ⚠️ The reach is recorded on ENTRY, before the arguments are even decoded. The fact it
 	// records is "this session's answer command reached the route", and a call refused for a
@@ -691,9 +715,18 @@ func (s *RosterToolServer) answerPermission(
 	if err := s.Supervisor.Answer(ctx, body.AgentID, body.RequestID, Answer{
 		Kind:     kind,
 		Behavior: body.Behavior,
+		// The selection is the answer for a question-kind park. Without it the
+		// child-side `questionVerdict` marshals `{"answers": null}`, the child's
+		// own schema check rejects it, and the worker stays parked while this call
+		// reports success — the defect this field exists to remove.
+		Answers: body.Answers,
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
+	// Record WHO answered, for the child's own hook to stamp on the close it
+	// writes. The close line's `answerer_kind` has no other source: by the time
+	// the hook runs, the answering keystroke is gone from the payload.
+	s.recordQuestionAnswerer(ctx, session.ID, sessionID, kind)
 	// The park is settled; close its attention card too, or the store keeps the
 	// gate open and every manager keeps waking on it. Best-effort and off the
 	// critical path: the answer has landed, so a slow or down store must never
@@ -1919,6 +1952,13 @@ func parkToolDefinitions() []any {
 				"agent_id":   stringProp("id of the parked agent"),
 				"request_id": stringProp("the parked request id"),
 				"behavior":   map[string]any{"type": "string", "enum": []string{"allow", "deny"}},
+				"answers": map[string]any{
+					"type": "object",
+					"description": "AskUserQuestion selections, keyed by the question text. " +
+						"Required to answer a question-kind park: a bare `allow` carries no " +
+						"selection, and the child's schema rejects `answers: null`.",
+					"additionalProperties": map[string]any{"type": "string"},
+				},
 			},
 			"agent_id", "request_id", "behavior"),
 		toolDef(ToolAwaitPermission,
