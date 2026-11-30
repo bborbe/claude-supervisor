@@ -347,6 +347,18 @@ class TestRowShape(Case):
             self.assertIn(field, block)
 
 
+    def test_prose_words_do_not_trip_the_operator_markers(self):
+        # The expensive direction: a false BLOCKED-OPERATOR never nudges the worker,
+        # so a genuinely stuck session would go undriven. "pick-up" and
+        # "auto-approve:" are ordinary prose, not an operator gate.
+        self.env.commit_anchor(anchor_text(
+            progress=("- 2026-10-18: shipped the pick-up flow and the auto-approve: path",)),
+            at(-100), "initial")
+        report = self.ok(self.env.run())
+        self.assertNotEqual(report["verdict"], "BLOCKED-OPERATOR")
+        self.assertIsNone(report["blocked"])
+
+
 class TestBusyNoMove(Case):
     def test_three_identical_polls_and_no_write_is_loop(self):
         for minute in (2, 6, 10):

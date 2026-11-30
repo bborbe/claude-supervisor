@@ -79,8 +79,13 @@ READ_LOOP_MIN = 10
 WAIT_SLACK = 2.0
 
 #: The anchor's own operator-gate markers -- see `blocked_state`.
+#: ⚠️ Both arms are anchored so prose cannot trip them: `pick —` needs the em/en dash
+#: WITH surrounding space (so "pick-up" does not match), and `approve:` needs a
+#: line-start or whitespace boundary (so "auto-approve:" does not). A false
+#: BLOCKED-OPERATOR is the expensive direction: the spec says it never nudges the
+#: worker, so a genuinely stuck session would go undriven.
 PRODUCTION_TOUCHING = re.compile(r"production-touching", re.I)
-OPERATOR_MARKER = re.compile(r"(?:\bpick\s*[—–-]|\bapprove:|\b40 Decisions/TDR)", re.I)
+OPERATOR_MARKER = re.compile(r"(?:^|\s)(?:pick\s+[—–]\s|approve:|40 Decisions/TDR)", re.I | re.M)
 
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 ASSERTED_KINDS = {"pr", "test", "phase"}
