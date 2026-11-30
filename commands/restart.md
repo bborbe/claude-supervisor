@@ -125,7 +125,7 @@ For a **worker**:
 wezterm cli send-text --pane-id <NEW-PANE-ID> --no-paste $'You were restarted by /supervisor:restart. Nothing about your task changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours.'
 ```
 
-For a **manager**, the loop is **already armed by the resume prompt** — `scripts/restart-worker.py`'s `manager_loop_prompt` rides the loop command (`/supervisor:goal-loop "<subject>"`, `/supervisor:topic-loop "<subject>"`, or `/supervisor:fleet-loop`) as the resumed session's first turn, so a manager that comes back is sweeping again with no keystroke. The note is therefore **informational only** — never tell it to re-arm a second time, which would run the loop command twice:
+For a **manager**, the loop is **already armed by the resume prompt** — Step 2's loop command (`/supervisor:goal-loop "<subject>"`, `/supervisor:topic-loop "<subject>"`, or `/supervisor:fleet-loop`) rides as the resumed session's first turn, so a manager that comes back is sweeping again with no keystroke. The note is therefore **informational only** — never tell it to re-arm a second time, which would run the loop command twice:
 
 ```bash
 wezterm cli send-text --pane-id <NEW-PANE-ID> --no-paste $'You were restarted by /supervisor:restart. Your loop was armed by the resume prompt. Nothing about your subject changed — re-read anything you concluded from the old plugin version. This is not an answer to any gate; if you are holding one, it is still yours.'
