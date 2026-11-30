@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.78.1
 
 - fix: **a sweep-gate tick reads only the frontmatter of task pages it is not going to track, so the per-tick scan stops reading the whole vault.** `ResolveTracked` and `BlockerStatuses` each read **every** page in `25 Tasks/` in full on every tick — on a 14,120-page / 194 MB vault that is ~28,000 full reads and ~390 MB of I/O per tick, repeated for each of 154 subjects. Both need only frontmatter: admission reads `goals:`/name, the status map reads `status:`. `ReadTaskShallow` now reads a bounded 4 KB head and answers both, falling back to a full `ReadTask` when a page has no frontmatter or its block does not close inside the bound, so the result is never narrower than before. `ParseTask` is split into `ParseTaskFrontmatter` + the body-derived fields (`ProgressHash`, `Met`) so the shallow path shares one parser rather than a copy. Measured on the same subject: `__getdirentries64` samples 3,667 → 1,467 and `filepath.matchChunk` 230 → 80. **Total tick CPU is unchanged** — the remaining cost is transcript reads and JSON decode, not task pages, so this is a partial reduction rather than the whole fix. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/snapshot.go`, `pkg/sweepgate/parks.go`, `CHANGELOG.md`.
 
