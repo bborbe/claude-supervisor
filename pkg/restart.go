@@ -134,6 +134,7 @@ type restartPlan struct {
 	cwd        string
 	mode       string
 	modeSource string
+	prompt     string
 }
 
 // planRestart runs every refusal before the first side effect and returns the
@@ -200,17 +201,48 @@ func (s *RosterToolServer) planRestart(
 				"than the session's own start, so restarting it buys nothing",
 		)
 	}
-	if mode == SpawnModeHeadless && strings.TrimSpace(body.Prompt) == "" {
+	plan := restartPlan{
+		entry: entry, row: row, role: role, label: label, cwd: cwd,
+		mode: mode, modeSource: modeSource,
+	}
+	plan.prompt = s.restartPrompt(ctx, body, plan)
+	if mode == SpawnModeHeadless && plan.prompt == "" {
 		return restartPlan{}, errors.Errorf(
 			ctx,
 			"restart_session of a headless session requires `prompt` — a headless resume carries no "+
 				"opening turn, so the child would close one empty turn and be reaped without doing any work",
 		)
 	}
-	return restartPlan{
-		entry: entry, row: row, role: role, label: label, cwd: cwd,
-		mode: mode, modeSource: modeSource,
-	}, nil
+	return plan, nil
+}
+
+// restartPrompt returns the opening turn a resumed session works.
+//
+// The caller's prompt wins. Otherwise an agent session's own task supplies the
+// work-on command — the wrapper can resolve it by session id, which is the join
+// the caller would otherwise have to perform. A manager's prompt names its
+// subject, which only the caller can resolve, so an empty caller prompt on a
+// manager is refused by the headless check rather than guessed.
+func (s *RosterToolServer) restartPrompt(
+	ctx context.Context,
+	body restartSessionArgs,
+	plan restartPlan,
+) string {
+	if strings.TrimSpace(body.Prompt) != "" {
+		return body.Prompt
+	}
+	if plan.role != RoleAgent || s.Vaults == nil {
+		return ""
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return ""
+	}
+	ref := TaskBySessionID(ctx, vaults, body.SessionID)
+	if ref == nil || strings.TrimSpace(ref.Title) == "" {
+		return ""
+	}
+	return `/vault-cli:work-on-task "` + ref.Title + `"`
 }
 
 // restartPreflight runs every resume precondition BEFORE the kill, so a refused
@@ -238,7 +270,7 @@ func (s *RosterToolServer) restartPreflight(
 		Cwd:                plan.cwd,
 		Label:              plan.label,
 		Role:               plan.role,
-		Prompt:             body.Prompt,
+		Prompt:             plan.prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
 	}, callerSessionID, false)
@@ -581,7 +613,7 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 		Cwd:                plan.cwd,
 		Label:              plan.label,
 		Role:               plan.role,
-		Prompt:             body.Prompt,
+		Prompt:             plan.prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
 		// The preflight already ran (before the kill), so the slot is reserved and
@@ -625,7 +657,7 @@ func (s *RosterToolServer) resumeTabRestart(
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
 		Resume:           sessionID,
-		Prompt:           body.Prompt,
+		Prompt:           plan.prompt,
 		Label:            plan.label,
 		Cwd:              plan.cwd,
 		Role:             plan.role,
