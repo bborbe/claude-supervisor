@@ -18,6 +18,40 @@ type OpenableSource interface {
 	Openable(ctx context.Context) ([]pkg.OpenableEntry, error)
 }
 
+// MultiOpenable serves GET /api/1.0/openable for a daemon that runs one flagged
+// tick per vault family.
+//
+// It asks every family's tick and returns one payload, so the board keeps its
+// single URL and sees every family's verdict. The rows are concatenated in the
+// order the families were given; a family's rows never overlap another's,
+// because the ticks partition the row set by vault family.
+func MultiOpenable(sources ...OpenableSource) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		// Checked FIRST, matching Open: a non-loopback caller learns nothing.
+		if !pkg.LoopbackRequest(req) {
+			resp.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if req.Method != http.MethodGet {
+			resp.Header().Set("Allow", "GET")
+			writeError(resp, http.StatusMethodNotAllowed,
+				errors.Errorf(ctx, "method %q not allowed", req.Method))
+			return
+		}
+		entries := make([]pkg.OpenableEntry, 0, 128)
+		for _, source := range sources {
+			rows, err := source.Openable(ctx)
+			if err != nil {
+				writeError(resp, http.StatusInternalServerError, err)
+				return
+			}
+			entries = append(entries, rows...)
+		}
+		writeJSON(resp, http.StatusOK, map[string]any{"rows": entries})
+	})
+}
+
 // Openable serves GET /api/1.0/openable, the read half of the open decision.
 //
 // It reports, for every candidate row, whether the tick would open it this cycle

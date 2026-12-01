@@ -948,7 +948,7 @@ func startFleetFaces(
 	//
 	// The loops partition the row set by vault family, so no two ticks can select
 	// the same row — the one-owner guarantee the family gate used to police.
-	openableMounted := false
+	openableSources := make([]handler.OpenableSource, 0, len(families))
 	for _, family := range families {
 		if family.Interval <= 0 {
 			continue
@@ -967,15 +967,14 @@ func startFleetFaces(
 			family.Interval,
 			attentionURL,
 		)
-		// The read half of the same decision: GET /api/1.0/openable reports what
-		// the tick would open or hold, from the tick's own gates. Mounted from the
-		// first family only — vault-ui polls one URL, and a handler that merges
-		// several families' verdicts is a separate change.
-		if !openableMounted {
-			mux.Handle("/api/1.0/openable", handler.Openable(familyTick))
-			openableMounted = true
-		}
+		openableSources = append(openableSources, familyTick)
 		go startFlaggedTick(ctx, family.Interval, familyTick, ledger, registry, now)
+	}
+	// The read half of the same decision: GET /api/1.0/openable reports what
+	// every family's tick would open or hold, from the ticks' own gates. One
+	// merged payload, so the board keeps its single URL.
+	if len(openableSources) > 0 {
+		mux.Handle("/api/1.0/openable", handler.MultiOpenable(openableSources...))
 	}
 
 	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
