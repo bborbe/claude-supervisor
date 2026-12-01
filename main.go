@@ -1015,6 +1015,10 @@ func newRosterServer(
 		// spawn from a session whose probe reads non-OK (its parks would die).
 		Scripts: pkg.ExecScriptRunner{}, AnswerPathScript: openPaths.answerPath,
 		PermissionTierScript: expandHome(pkg.DefaultPermissionTierScript),
+		// The expected manager tier for a worker's park: answer_permission records
+		// which tier must answer and whether the caller is it (observation, not a
+		// gate — see RosterToolServer.AnswerTierScript).
+		AnswerTierScript: expandHome(pkg.DefaultAnswerTierScript),
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},

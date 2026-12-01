@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- feat: **`answer_permission` records which manager tier must answer a worker's park.** `RosterToolServer.AnswerTierScript` wires claude-supervisor's new `answer-tier.py`, which resolves the worker's expected tier (goal manager → declaring topic → Fleet Manager) from `owner.py`'s ladder over the vault index. `answer_permission` logs a mismatch and adds an `answer_tier` field to its reply; it does **not** refuse on a mismatch — refusing the spawner before a non-spawner answer can be delivered through this daemon's stdin would strand the worker on the 15-minute deny. A probe that cannot run is `cannot-tell`, never a refusal. Change set: `pkg/answer_tier.go`, `pkg/answer_tier_test.go`, `pkg/roster_mcp.go`, `main.go`, `CHANGELOG.md`.
+
 ## v0.81.6
 
 - fix: **an operator-flagged row carries its readiness gaps instead of being carded and stopped.** The tick prepends `readinessFirstStep` to every task row it opens, and that gate posted an attention card and forbade `/vault-cli:work-on-task` below 7/10. Measured 2026-12-01: two operator-flagged rows opened on the tick, scored 5/10, carded, and stopped before the work command — so `phase` never left `todo` and the flag started nothing. The gate is now provenance-aware: an `operator`/`legacy` flag gets an arm that carries the probe's gap bullets as the first step and runs the command, while an unflagged or agent-set row keeps the strict card-and-stop arm verbatim. This mirrors the override `claude-supervisor` `commands/open.md` § Step 1.5 already applies inside the `--flagged` batch. Tests: operator and legacy flags carry the gaps; an agent-set flag keeps the strict gate; the existing unlabelled-row case is unchanged.

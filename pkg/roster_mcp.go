@@ -206,6 +206,13 @@ type RosterToolServer struct {
 	// control. Empty refuses the same way AnswerPathScript does: the guard never
 	// fails open.
 	PermissionTierScript string
+	// AnswerTierScript is claude-supervisor's answer-tier.py
+	// (DefaultAnswerTierScript). answer_permission records which manager tier must
+	// answer a worker's park and whether the caller is that tier. Empty disables
+	// the observation — the answer still lands, it is just not compared against the
+	// expected tier. ⚠️ It is deliberately NOT a gate: refusing the spawner without
+	// a delivery path would strand the worker on the 15-minute deny.
+	AnswerTierScript string
 	// Runner runs the `vault-cli` bind of a spawned session to its task. Nil means
 	// a task-bearing spawn reports a failed bind and writes nothing — the correct
 	// degradation for a daemon started without a runner.
@@ -715,6 +722,20 @@ func (s *RosterToolServer) answerPermission(
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
+	// Resolve the manager tier that MUST answer this worker's park, and record a
+	// mismatch. Observation only: the answer has already landed, and refusing the
+	// spawner here would strand the worker on the 15-minute deny until a
+	// non-spawner answer can be delivered through this daemon's stdin. A probe
+	// that cannot run is cannot-tell, never a refusal.
+	tier, tierReadFailure := s.answerTier(ctx, session.ID, sessionID)
+	if tierReadFailure != "" {
+		log.Printf("WARNING: answer-tier probe for %q unavailable: %s", session.ID, tierReadFailure)
+	} else if tier.Mismatch() {
+		log.Printf(
+			"WARNING: answer_permission for %q answered by %q, expected tier %q (%s): %s",
+			session.ID, sessionID, tier.Expected, tier.Tier, tier.Reason,
+		)
+	}
 	// Record WHO answered, for the child's own hook to stamp on the close it
 	// writes. The close line's `answerer_kind` has no other source: by the time
 	// the hook runs, the answering keystroke is gone from the payload.
@@ -756,11 +777,17 @@ func (s *RosterToolServer) answerPermission(
 	// Deliberately no per-argument log line: the caller-supplied strings are
 	// attacker-controlled and the decided_by record already carries the verdict.
 	_ = sessionID
-	return marshalJSON(ctx, map[string]string{
+	reply := map[string]any{
 		"agent_id":   body.AgentID,
 		"request_id": body.RequestID,
 		"behavior":   body.Behavior,
-	})
+	}
+	// Additive: a probe that could not resolve the tier contributes no field, so
+	// the reply keeps its old shape for a daemon started without the script.
+	if tierReadFailure == "" {
+		reply["answer_tier"] = tier
+	}
+	return marshalJSON(ctx, reply)
 }
 
 // awaitPermission waits for a park to be settled, or returns a null answer.
