@@ -80,6 +80,9 @@ check-inflight-limb:
 check-goal-row-clause:
 	@python3 scripts/check-goal-row-clause.py
 
+check-topic-goal-row-legend:
+	@python3 scripts/check-topic-goal-row-legend.py
+
 check-budget:
 	@python3 scripts/check-budget.py
 
@@ -122,6 +125,9 @@ check-drive-ledger-writes:
 
 check-drive-audit-budget:
 	@python3 scripts/check-drive-audit-budget.py
+
+check-topic-sweep-budget:
+	@python3 scripts/check-topic-sweep-budget.py
 
 check-drive-unverifiable-paste:
 	@python3 scripts/check-drive-unverifiable-paste.py
@@ -168,7 +174,7 @@ check-own-parks-routing:
 check-wrote-nothing:
 	@python3 scripts/check-wrote-nothing.py
 
-check: check-manager-allowlist
+check: check-manager-allowlist check-topic-goal-row-legend
 	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
@@ -222,6 +228,6 @@ test: check check-server-deps
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-topic-sweep-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing test check-wrote-nothing
 
-.PHONY: default hooks check-versions check-changelog check-changelog-size check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-manager-allowlist check check-server-deps test precommit check-wrote-nothing
+.PHONY: default hooks check-versions check-changelog check-changelog-size check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-topic-goal-row-legend check-budget check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-topic-sweep-budget check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-manager-allowlist check check-server-deps test precommit check-wrote-nothing
