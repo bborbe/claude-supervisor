@@ -28,7 +28,7 @@ import (
 // page and the board showed `Start` while the session was live (measured
 // 2026-12-01). A spec that only exercised the goal arm would pass on the
 // regression.
-var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its page", func() {
+var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its page", func() {
 	const (
 		vault      = "test-vault"
 		subject    = "Some Goal"
@@ -89,7 +89,6 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its 
 	ginkgo.Context("an unowned task page", func() {
 		ginkgo.BeforeEach(func() {
 			request.Kind = OpenKindTask
-			request.Role = "human"
 			request.PagePath = "/vault/25 Tasks/Some Task.md"
 		})
 
