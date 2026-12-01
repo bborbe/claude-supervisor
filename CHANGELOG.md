@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.395.0
 
 - feat: **`scripts/answer-tier.py` resolves the manager tier a worker's park must be answered by.** Given a worker and an answerer session id, it walks the goal manager → declaring topic → Fleet Manager chain through `owner.py`'s `keeper_detail` over `fleet-board.py`'s vault index — the same resolver the ownership verdict and the board read, never a second implementation — and reports whether the answerer is the expected tier. `cannot-tell` is never folded into `fleet` or into a refusal. `claude-wrapper`'s `answer_permission` calls it. Change set: `scripts/answer-tier.py`, `scripts/tests/test_answer_tier.py`, `CHANGELOG.md`.
 
