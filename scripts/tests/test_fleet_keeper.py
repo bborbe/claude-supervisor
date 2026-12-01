@@ -331,6 +331,28 @@ class NoKillPathTest(unittest.TestCase):
         self.assertTrue(self.KILL_SHAPES.search(self.code_only("restart-worker.py")))
 
 
+class WrapperResolutionTest(unittest.TestCase):
+    """Both restart executors must resolve under launchd's PATH.
+
+    ⚠️ The launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` and no
+    `CLAUDE_WRAPPER_BIN`, so a bare `claude-wrapper` does not resolve — both executors fail
+    closed and nothing is ever restarted. The pre-migration code used `sys.executable` plus an
+    absolute script path for exactly this reason, and the migration dropped it.
+    """
+
+    def test_the_default_is_an_absolute_path(self):
+        self.assertTrue(fk.CLAUDE_WRAPPER.startswith("/"), fk.CLAUDE_WRAPPER)
+        self.assertTrue(fk.CLAUDE_WRAPPER.endswith("claude-wrapper"), fk.CLAUDE_WRAPPER)
+
+    def test_the_env_override_wins(self):
+        spec = importlib.util.spec_from_file_location(
+            "fleet_keeper_env", str(_SCRIPTS / "fleet-keeper.py"))
+        mod = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"CLAUDE_WRAPPER_BIN": "/opt/x/claude-wrapper"}):
+            spec.loader.exec_module(mod)
+        self.assertEqual("/opt/x/claude-wrapper", mod.CLAUDE_WRAPPER)
+
+
 class FreshRestartPinTest(unittest.TestCase):
     """The `restart fresh` executor (operator ruling 2026-11-10) is answer-gated and exact."""
 

@@ -242,86 +242,12 @@ def role_of(sid, name, fb, index, slugs, colours):
     return "worker"
 
 
-def _version_key(name):
-    """Sort key for a version dir name, numeric so `0.52.0` sorts above `0.51.2`.
-
-    A non-numeric segment sorts below any numeric one, so a stray directory cannot
-    win the comparison by accident. Segments of the same kind always compare as the
-    same type, so no comparison can raise.
-    """
-    return [(1, int(p)) if p.isdigit() else (0, p) for p in name.split(".")]
 
 
-def newest_load_path():
-    """`(path, mtime)` for the newest load-path version dir, or `(None, None)`.
-
-    Selected by VERSION, never by directory mtime. Two versions installed in one
-    operation get near-identical mtimes and the tie falls either way — measured
-    2026-09-24: `0.51.2` and `0.52.0` differed by 3ms with the **older** one later,
-    so an mtime-max picked `0.51.2` and precondition 4 then compared the session
-    against the wrong copy, refusing a restart that should have been allowed. That
-    is the check failing in the direction that hides a real fix.
-
-    The version is the authority for *which copy is newest*; that directory's own
-    mtime is still what answers *was it installed after this session started*.
-    """
-    candidates = []
-    for path in glob.glob(os.path.join(LOAD_PATH_ROOT, "*")):
-        if not os.path.isdir(path):
-            continue
-        try:
-            candidates.append(
-                (_version_key(os.path.basename(path)), path, os.path.getmtime(path))
-            )
-        except OSError:
-            continue
-    if not candidates:
-        return None, None
-    _, best, mtime = max(candidates, key=lambda candidate: candidate[0])
-    return best, mtime
 
 
-def plugin_version(root):
-    """The `version` in `<root>/.claude-plugin/plugin.json`, or `None` when unreadable.
-
-    A plain file read — deliberately not `git describe` or any `git -C`: the question is
-    what the tree on disk says it is, and a checkout mid-pull has no useful git answer.
-    """
-    try:
-        with open(
-            os.path.join(root, ".claude-plugin", "plugin.json"), encoding="utf-8"
-        ) as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    version = data.get("version") if isinstance(data, dict) else None
-    return str(version).strip() or None if version else None
 
 
-def mcp_source(argv):
-    """`(source_root, source_version, installed_version)` for the supervisor MCP server.
-
-    ⚠️ **`source_root` is always `None` as of 2026-11-26, and that is now the true answer.**
-    This function used to find the supervisor's entry in the session's `--mcp-config` by
-    matching the basename `scripts/mcp-start.py`, then derive the checkout it launched
-    from — because a restart onto a stale checkout reloaded the same node server code and
-    read as a no-op (measured 2026-10-17: `spawn_agent` still lacked `mounts`/`secrets`
-    after a fresh process).
-
-    That launcher no longer exists. The supervisor is served by the Go `claude-wrapper`
-    daemon over HTTP — `~/.claude/mcp-<vault>.json` carries `"type": "http"` and no
-    `command`/`args` — so no config launches the supervisor from a tree at all, and there
-    is no checkout whose freshness a restart could reload. The scan was deleted with the
-    launcher rather than left to match nothing.
-
-    The signature and the `installed_version` half are kept: callers still report the load
-    path they would resume from, and `describe_source` already renders a `None` root as
-    "MCP source: unknown", which is exactly right — an unknown source must never be
-    reported as a matching one.
-    """
-    load_path, _ = newest_load_path()
-    installed = os.path.basename(load_path.rstrip(os.sep)) if load_path else None
-    return None, None, installed
 
 
 def describe_source(source_root, source_version, installed_version):
@@ -372,28 +298,6 @@ def worker_argv(pid):
     return out.stdout.strip() or None
 
 
-def mcp_config_paths(argv):
-    """Every `--mcp-config` value in `argv`, in both the `=` and the spaced form.
-
-    `ps` prints argv unquoted, so a path containing a space splits apart here. That
-    fails closed: the fragment stats as missing and contributes nothing, leaving the
-    other inputs to decide.
-    """
-    if not argv:
-        return []
-    tokens = argv.split()
-    paths = []
-    for i, tok in enumerate(tokens):
-        if tok.startswith("--mcp-config="):
-            paths.append(tok.split("=", 1)[1])
-        elif tok == "--mcp-config" and i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
-            paths.append(tokens[i + 1])
-    return [os.path.expanduser(p) for p in paths if p]
-
-
-# A launcher value comes from task/goal frontmatter, which supervised workers can write,
-# and it is exec'd inside `bash -lc` — so anything but a plain path is refused, never
-# quoted. Same shape `server/spawn-cwd.mjs` `SAFE_LAUNCHER` enforces on the spawn path.
 SAFE_LAUNCHER = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
@@ -709,64 +613,10 @@ def resolve_launcher(sid, cwd, fb, subject=None):
     return name, source
 
 
-def changed_inputs(load_path, load_mtime, argv, launcher, started):
-    """`[(label, path)]` for every input newer than `started`.
-
-    Three inputs decide whether a restart would load anything differently: the plugin
-    load path, the MCP config file(s) the worker was launched with, and the launcher
-    script. An input that cannot be read contributes nothing — it can never turn a
-    refusal into an accept, so an unreadable argv falls back to the load-path check.
-    """
-    changed = []
-    if load_path is not None and load_mtime > started:
-        changed.append(("plugin version", os.path.basename(load_path)))
-    for path in mcp_config_paths(argv):
-        try:
-            if os.path.getmtime(path) > started:
-                changed.append(("MCP config", path))
-        except OSError:
-            continue
-    if launcher:
-        try:
-            if os.path.getmtime(launcher) > started:
-                changed.append(("launcher", launcher))
-        except OSError:
-            pass
-    return changed
 
 
-def describe_changed(changed):
-    """`plugin version (0.1.0); MCP config (/p)` — one line naming every changed input.
-
-    Empty means a `--reason lapse` restart: the loop stopped, no input changed. Said out loud
-    rather than left blank, so the caller cannot read an empty string as a missing report.
-    """
-    if not changed:
-        return "nothing — the loop stopped, no input changed (`--reason lapse`)"
-    return "; ".join(f"{label} ({what})" for label, what in changed)
 
 
-def parse_started(rec):
-    """The session's start time as an epoch float, or `None` when unparseable.
-
-    `startedAt` is **milliseconds** since the epoch in the live registry — measured
-    2026-09-24: `1790269714645` — while an ISO string is seconds. A bare `float(raw)`
-    therefore reads a millisecond value as a date some 57,000 years out, and every
-    comparison against a filesystem mtime then fails: precondition 4 refuses *every*
-    restart unconditionally, which is the check failing in the direction that hides
-    real fixes. The unit is detected by magnitude — anything past `1e11` is
-    milliseconds, a figure seconds-since-epoch does not reach this century.
-    """
-    raw = rec.get("startedAt") or rec.get("procStart")
-    if not raw:
-        return None
-    try:
-        if isinstance(raw, (int, float)):
-            value = float(raw)
-            return value / 1000.0 if value > 1e11 else value
-        return datetime.datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp()
-    except Exception:
-        return None
 
 
 def manager_loop_prompt(branch, subject):
@@ -787,37 +637,6 @@ def manager_loop_prompt(branch, subject):
     return f'/supervisor:{branch}-loop "{subject}"'
 
 
-def print_resume_prompt(sid, cwd, sessions_dir=None):
-    """Print the prompt a session's resume must carry, then exit 0. Read-only.
-
-    A manager's loop is armed by the resume prompt; a worker's is `/color`. This is the
-    ONE implementation, exposed as `--resume-prompt` so `commands/open.md` § 3.1's shell
-    recipe calls it instead of hand-building (and hand-quoting) the prompt.
-
-    A worker, or a manager whose subject cannot be resolved, prints nothing — the caller
-    falls back to `/color`. The root Fleet Manager is recognised by its registry name,
-    because `resume_role` classifies it as `agent` (it has no topic or goal page).
-    """
-    fb = load_sibling("fleet-board.py")
-    name = None
-    entries = registry_entries(sessions_dir)
-    if entries is not None:
-        path, rec = find_target(entries, sid)
-        if path and path != "ambiguous":
-            name = rec.get("name")
-    if name == fb.ROOT_NAME:
-        print(manager_loop_prompt("fleet", ""))
-        return 0
-    role, subject, _error = resume_role(sid, cwd, fb)
-    if role == "manager" and subject:
-        print(manager_loop_prompt(subject[0], subject[1]))
-    return 0
-
-
-
-
-#: The only prompts `--fresh-prompt` accepts. The value lands inside `bash -lc '…'`, so it is
-#: an allowlist, never free text.
 FRESH_PROMPTS = ("/supervisor:fleet-loop",)
 
 #: The one command `--fresh-prompt-task` composes a prompt from. ⚠️ **The command stays a
@@ -833,73 +652,8 @@ FRESH_PROMPTS = ("/supervisor:fleet-loop",)
 TASK_FRESH_PROMPT_COMMAND = "/vault-cli:work-on-task"
 
 
-def bash_dq_escape(value):
-    """Escape `value` for a double-quoted `bash -lc` string.
-
-    `resume_command` embeds the prompt as `"{prompt}"` inside the script text handed to
-    `bash -lc`, so a `"` closes the quote and a `$` or backtick expands. Those four
-    characters are the whole dangerous set inside double quotes; each becomes a literal.
-
-    This is the validation that lets a task name — a filename, not a constant — travel
-    through the one place the module documents as allowlist-only. Escaping here rather than
-    at composition keeps the printed prompt readable: only the embedded copy is escaped.
-    """
-    return re.sub(r'([\\"$`])', r"\\\1", value)
 
 
-def fresh_prompt_for_task(sid, cwd):
-    """`(prompt, None)` binding a restarted worker to its own task, or `(None, refusal)`.
-
-    A fresh session starts with no conversation, so its first turn is the only thing that
-    can re-anchor it. The task is resolved through the SAME `close-worker.py::find_task`
-    join `task_terminal_refusal` uses — never a second definition of "which task owns this
-    session", which could drift from the guard that ran moments earlier.
-
-    Refusals, each a first-line token + exit 1, both fired before anything is signalled:
-      `no-task-anchor`   no task resolves for this session, so a fresh one could not be
-                         bound to any work. Refusing is the safe direction: an unanchored
-                         restart spends a spawn slot to produce a session that drives
-                         nothing, which is the failure this whole path exists to prevent.
-      `task-handed-off`  the task moved to a successor; restarting this session would put a
-                         second worker on a row it no longer owns.
-    """
-    # ⚠️ `find_task` returns `None` for a grep that TIMED OUT or errored as well as for a
-    # genuine absence, so this token covers "unreadable" too — which is why the detail says
-    # "could not be resolved" rather than "does not exist". It fails safe either way: nothing
-    # is signalled, and an unreadable lookup can only ever withhold a restart.
-    #
-    # ⚠️ This is a SECOND `find_task` call — `task_terminal_refusal` made the first moments
-    # earlier. That is a deliberate cost, not an oversight: the two answer different
-    # questions (is the work finished? / which task does this fresh session bind to?), and
-    # sharing one read would put the terminality verdict behind a cache the caller could
-    # forget to refresh. The window between them is covered by the terminal guard's own
-    # call-time read, which is the one that must not be stale.
-    cw = load_sibling("close-worker.py")
-    task = cw.find_task(sid, cwd)
-    if task is None:
-        return None, (
-            "no-task-anchor",
-            f"session {sid}'s task anchor could not be resolved (absent or unreadable), so a "
-            "fresh session could not be bound to its own work; refusing rather than starting "
-            "an unanchored worker",
-        )
-    path, _fm, handed_off = task
-    if handed_off:
-        return None, (
-            "task-handed-off",
-            f"session {sid}'s task {os.path.basename(path)} has been handed off; a fresh "
-            "session would be a second worker on a row it no longer owns",
-        )
-    name = os.path.splitext(os.path.basename(path))[0]
-    # A newline survives double-quoting, so it would reach the launcher as a multi-line first
-    # turn. Refusing is the only safe direction: the prompt is a command line, not prose.
-    if "\n" in name or "\r" in name:
-        return None, (
-            "no-task-anchor",
-            f"session {sid}'s task name carries a newline ({name!r}); a fresh prompt is one "
-            "command line, so refusing rather than sending a malformed first turn",
-        )
-    return f"{TASK_FRESH_PROMPT_COMMAND} {name}", None
 
 
 HOLDS_PATH = os.path.expanduser(
@@ -1076,40 +830,6 @@ def in_hold_window(target):
     return pane_window(pane, listing) == window
 
 
-def hold_refusal(session_id):
-    """The refusal a hold warrants for `session_id`, or `(None, None)` when free.
-
-    Returns `(token, detail)`. A hold -- store entry OR a pane in the WezTerm Hold
-    window -- returns `held-session`. ⚠️ A FAILED pane read returns a distinct
-    `hold-unreadable` refusal rather than `(None, None)`, and that is the decision
-    for THIS caller: a restart KILLS a process, so a broken transport must never be
-    read as "not held" -- that is the direction that restarts a session the operator
-    parked. `docs/pane-reads.md` prescribes *refuse non-zero, naming the transport*
-    for a caller that already exits non-zero, which this one does on every refusal.
-    """
-    reason = held_reason(session_id)
-    if reason is not None:
-        return "held-session", (
-            f"session {session_id} carries an operator hold ({reason}); only the "
-            "operator releases it -- see the /supervisor:hold skill"
-        )
-    verdict = in_hold_window(session_id)
-    if verdict is None:
-        return "hold-unreadable", (
-            f"the WezTerm pane list could not be read, so whether session "
-            f"{session_id} sits in the operator's Hold window is unknown; refusing "
-            "rather than restarting a session the operator may have parked"
-        )
-    if verdict:
-        return "held-session", (
-            f"session {session_id} sits in the operator's WezTerm Hold window; only "
-            "the operator releases it -- see the /supervisor:hold skill"
-        )
-    return None, None
-#: The manager registration `fleet-register.py` writes — `{subject, branch, vault}` keyed on
-#: the session id. It is the one record that outlives the process: the registry entry
-#: (`~/.claude/sessions/<pid>.json`) is deleted on death, this is not. Same override chain
-#: `fleet-keeper.py` reads it through.
 WORKER_MANAGER_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_WORKER_MANAGER_DIR")
     or os.environ.get("WORKER_MANAGER_STATE_DIR")
@@ -1141,205 +861,24 @@ SESSION_EXIT_DIR = os.path.expanduser(
 IN_FLIGHT_WINDOW = 600
 
 
-def find_wezterm():
-    """Absolute path of an executable `wezterm`, or `None`. `SUPERVISOR_WEZTERM` overrides."""
-    override = os.environ.get("SUPERVISOR_WEZTERM")
-    if override is not None:
-        path = os.path.expanduser(override)
-        return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
-    found = shutil.which("wezterm")
-    if found:
-        return os.path.abspath(found)
-    for cand in WEZTERM_LOCATIONS:
-        path = os.path.expanduser(cand)
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    return None
 
 
-def unparseable_registry_entries(directory):
-    """Names of `*.json` registry files that cannot be parsed, or `None` when unreadable.
-
-    On the normal path a skipped file fails safe. On `--absent`, absence IS the licence, so a
-    half-written file — possibly the very session, mid-rewrite — must never count as absence.
-    """
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return None
-    bad = []
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(directory, name), encoding="utf-8") as fh:
-                rec = json.load(fh)
-        except (OSError, ValueError, RecursionError):
-            bad.append(name)
-            continue
-        if not isinstance(rec, dict):
-            bad.append(name)
-    return bad
 
 
-def recent_pane_for(sid, now=None, window=IN_FLIGHT_WINDOW):
-    """`(pane file, line)` of a recent pane record naming `sid` with no end after it, or `None`.
-
-    A resume through any OTHER path (`/supervisor:open`, `/supervisor:restart`, by hand) writes
-    a `spawn` line before `claude` boots and registers itself, so for that window the registry
-    check alone would pass and two copies would run. This closes it.
-    """
-    now = time.time() if now is None else now
-    try:
-        names = [n for n in os.listdir(SESSION_EXIT_DIR) if n.startswith("pane-") and n.endswith(".log")]
-    except OSError:
-        return None
-    for name in names:
-        last = None
-        try:
-            with open(os.path.join(SESSION_EXIT_DIR, name), encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if f"\tsession={sid}\t" in line:
-                        last = line
-        except OSError:
-            continue
-        if last is None:
-            continue
-        kind = next((f[5:] for f in last.split("\t") if f.startswith("kind=")), "")
-        if kind not in ("spawn", "heartbeat"):
-            continue
-        try:
-            stamp = datetime.datetime.strptime(last.split("\t", 1)[0], "%Y-%m-%dT%H:%M:%SZ")
-        except ValueError:
-            continue
-        age = now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp()
-        if age <= window:
-            return name, last.rstrip("\n")
-    return None
 
 
-def read_registration(sid):
-    """The manager registration for `sid`, or `None` when absent or unreadable."""
-    if not sid or any(ch in sid for ch in ("/", "\\", "\x00")) or sid in (".", ".."):
-        return None
-    try:
-        with open(os.path.join(WORKER_MANAGER_DIR, f"{sid}.json"), encoding="utf-8") as fh:
-            rec = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    return rec if isinstance(rec, dict) else None
 
 
-def task_terminal_refusal(sid, cwd):
-    """`(token, detail)` when this session's anchored task is already finished, else `None`.
-
-    Every resume leg starts from "the process is gone", never from "the work is done", so a
-    reaped worker whose task reads `completed` is handed a spawn slot again and the close is
-    undone — measured 2026-11-11: session 2e540d65 was closed at 07:18:34Z and its id was live
-    again at 07:33:55Z. The status is read from disk **here, at resume time**, not from a
-    census or digest taken earlier in the round: a task that flips between the candidate
-    enumeration and this call must be refused, and a snapshot read would start it.
-
-    The terminal set and the task lookup are `close-worker.py`'s, not a second copy — the
-    close side and the resume side have to agree on what "finished" means, or the two drift
-    and a task the close refuses to reap is a task the resume happily restarts.
-
-    `(None, None)` is returned in three cases, and only the middle one is an oversight risk:
-      * no task anchor — a manager, or a worker that never entered its task. Refusing here
-        would stop every manager resume.
-      * handed off — the session no longer owns the task; terminality is the successor's.
-      * `task-not-terminal` — the ordinary case, the resume may proceed.
-    """
-    cw = load_sibling("close-worker.py")
-    task = cw.find_task(sid, cwd)
-    if task is None:
-        return None, None
-    path, fm, handed_off = task
-    if handed_off:
-        return None, None
-    if cw.task_verdict(task, cw.defer_date.as_now()) is not None:
-        return None, None
-    status = (fm.get("status") or "").strip()
-    defer = fm.get("defer_date")
-    return (
-        "task-terminal",
-        f"session {sid} · {os.path.basename(path)} is status {status or '(none)'!r} with "
-        f"defer_date {defer or '(unset)'!r}; its work is finished, so resuming would "
-        "restart a session for a closed task and undo the close",
-    )
-
-
-# Registrations are written by three sites that do not validate against the configured vault
-# names — `fleet-register.py` defaults `--vault` to the cwd's basename, `docs/subject-resolution.md`
-# § Recording lowercases whatever it is handed, and state files written before 2026-09-23 may
-# carry a display-case name. Measured 2026-11-18: 42 of 198 live registrations carried a value
-# that was not a configured name, and an exact-name lookup refused every one of them.
 LEGACY_VAULT_ALIASES = {
     "personal": "private-personal",
     "brogrammers": "seibert-brogrammers",
 }
 
 
-def resolve_registered_vault(vault_name, configs):
-    """Resolve a registration's `vault` value to a configured vault dict, or `None`.
-
-    First match wins: exact configured name; a path-shaped value whose directory is a
-    configured vault's path; a case-insensitive name match; the legacy alias table. A value
-    matching none of these returns `None` rather than guessing — resuming a manager into the
-    wrong vault is worse than refusing it.
-    """
-    if not vault_name or not isinstance(configs, list):
-        return None
-    named = {str(v.get("name") or "").strip(): v for v in configs if isinstance(v, dict)}
-    if vault_name in named:
-        return named[vault_name]
-    if vault_name.startswith(("/", "~")):
-        wanted = os.path.realpath(os.path.expanduser(vault_name))
-        for vault in named.values():
-            path = str(vault.get("path") or "").strip()
-            if not path:
-                continue
-            candidate = os.path.expanduser(path)
-            try:
-                if os.path.samefile(candidate, wanted):
-                    return vault
-            except OSError:
-                if os.path.realpath(candidate) == wanted:
-                    return vault
-        return None
-    folded = vault_name.casefold()
-    insensitive = [v for name, v in named.items() if name.casefold() == folded]
-    if len(insensitive) == 1:
-        return insensitive[0]
-    if insensitive:
-        return None  # two configured names differ only by case: ambiguous, never guess
-    alias = LEGACY_VAULT_ALIASES.get(folded)
-    return named.get(alias) if alias else None
 
 
 
 
-def print_manager_arming(resume_prompt, changed):
-    """Report how a resumed manager's loop will be armed — or that it will not.
-
-    An unresolved subject resumes on the `/color` fallback, so the report must say the
-    loop is NOT armed. Claiming it was contradicts the stderr warning that precedes the
-    spawn and talks the operator out of the hand re-arm the session actually needs
-    (measured 2026-11-19, review round 3 on claude-supervisor#1011).
-    """
-    if resume_prompt:
-        print(
-            "   ↪ manager: its loop was ARMED by the resume prompt "
-            f"(`{resume_prompt}`) — do NOT type a second re-arm. Tell it what changed: "
-            f"{describe_changed(changed)}"
-        )
-        return
-    print(
-        "   ↪ manager: its loop was NOT armed (subject unresolved) — re-arm it by "
-        "hand (`/supervisor:goal-loop <subject>` or "
-        "`/supervisor:topic-loop <subject>`). Tell it what changed: "
-        f"{describe_changed(changed)}"
-    )
 
 
 

@@ -398,7 +398,13 @@ FRESH_PROMPT = "/supervisor:fleet-loop"
 # The wrapper's one-shot restart client — the kill+resume verb the fleet shares, so a
 # keeper restart writes a ledger row and answers to the caps instead of the shell path
 # it replaces. `--restart-absent` resumes a dead session from its ledger row, no kill.
-CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper"
+# ⚠️ An ABSOLUTE default, never a bare name: the launchd job runs with
+# PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare `claude-wrapper`
+# does not resolve — both restart executors would fail closed and never restart anything. The
+# pre-migration code used `sys.executable` + an absolute script path for exactly this reason.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 #: How long the dead session's transcript must have been silent before a resume may run.
 #: The third limb of the death corroboration below.

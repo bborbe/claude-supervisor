@@ -61,7 +61,7 @@ Three probes, all read-only, and **the refusal token is the first line of stdout
 ## Step 2 — Kill and resume, via the wrapper
 
 ```bash
-SUBJECT_RECORD=~/.claude/state/worker-manager/<session-id>.json
+SUBJECT_RECORD="${SUPERVISOR_WORKER_MANAGER_DIR:-$HOME/.claude/state/worker-manager}/<session-id>.json"
 PROMPT=""
 if [ -f "$SUBJECT_RECORD" ]; then
   PROMPT=$(python3 - "$SUBJECT_RECORD" <<'PY'
