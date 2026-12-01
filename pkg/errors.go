@@ -131,6 +131,10 @@ var (
 	// malformed: not JSON, or naming no session. Nothing has been typed when it is
 	// returned.
 	ErrInvalidManagerRequest = stderrors.New("invalid manager request")
+	// ErrRestartRefused is the sentinel a restart_session refusal wraps, so the HTTP
+	// route answers 400 with the refusal token in the body instead of a 500 that
+	// hides the cause behind "daemon returned 500".
+	ErrRestartRefused = stderrors.New("restart refused")
 	// ErrNoLauncher is returned when a vault or cwd resolves to no launcher.
 	//
 	// Never defaulted to the bare `claude` binary: that routes around the router
