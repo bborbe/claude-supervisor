@@ -99,7 +99,18 @@ type BoardStore interface {
 	// needs.
 	Get(ctx context.Context, itemID string) (BoardItem, error)
 	// RecordAttempt records what this process observed about a delivery.
-	RecordAttempt(ctx context.Context, itemID string, carrier string, outcome string) error
+	//
+	// targetSession is the session this arm actually typed into. It is stored on
+	// the attempt record so a wrong-pane delivery is a store query rather than a
+	// daemon-log dig: without it every record reads `delivered` with only a carrier
+	// named, and a reader cannot tell a correct delivery from a misroute.
+	RecordAttempt(
+		ctx context.Context,
+		itemID string,
+		carrier string,
+		outcome string,
+		targetSession string,
+	) error
 	// Answer posts an answer to an open item, closing it out of the open queue. It
 	// is how a manager's `answer_permission` closes the card that otherwise stays
 	// open for a gate already settled. `decision` is `allow`/`deny` for a
@@ -146,8 +157,13 @@ func (s *boardStore) RecordAttempt(
 	itemID string,
 	carrier string,
 	outcome string,
+	targetSession string,
 ) error {
-	body, err := json.Marshal(map[string]string{"carrier": carrier, "outcome": outcome})
+	body, err := json.Marshal(map[string]string{
+		"carrier":        carrier,
+		"outcome":        outcome,
+		"target_session": targetSession,
+	})
 	if err != nil {
 		return errors.Wrapf(ctx, err, "marshal attempt failed")
 	}
@@ -354,14 +370,14 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		// card: a silent drop is indistinguishable from an answer no carrier
 		// ever tried, which is the gap SC4's probe cannot see.
 		if d.Store != nil {
-			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed"); recordErr != nil {
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed", session.ID); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
 		return nil
 	}
 	question := *session.Question
-	if d.refusesOtherPark(ctx, item, question) {
+	if d.refusesOtherPark(ctx, item, question, session.ID) {
 		return nil
 	}
 	answer, ok := answerFor(item, mechanism, question, session)
@@ -370,7 +386,7 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 	}
 	if err := d.Supervisor.Answer(ctx, session.ID, question.RequestID, answer); err != nil {
 		if d.Store != nil {
-			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "failed"); recordErr != nil {
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "failed", session.ID); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
@@ -383,7 +399,7 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		)
 	}
 	if d.Store != nil {
-		if err := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "delivered"); err != nil {
+		if err := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "delivered", session.ID); err != nil {
 			log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, err)
 		}
 	}
@@ -403,7 +419,12 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 // The mismatch is permanent, so the refusal is recorded as a terminal attempt and
 // the caller drops the card: returning an error would re-watch it and retry it
 // forever.
-func (d *BoardDelivery) refusesOtherPark(ctx context.Context, item BoardItem, question Question) bool {
+func (d *BoardDelivery) refusesOtherPark(
+	ctx context.Context,
+	item BoardItem,
+	question Question,
+	targetSession string,
+) bool {
 	if item.RequestID == "" || item.RequestID == question.RequestID {
 		return false
 	}
@@ -412,7 +433,7 @@ func (d *BoardDelivery) refusesOtherPark(ctx context.Context, item BoardItem, qu
 		item.ItemID, item.RequestID, question.RequestID,
 	)
 	if d.Store != nil {
-		if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed"); recordErr != nil {
+		if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed", targetSession); recordErr != nil {
 			log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 		}
 	}
