@@ -11,7 +11,7 @@ Same shape, and the same reason, as `check-drive-audit-budget.py` one tier down:
 contract an agent executes by hand needs a mechanical check, not a keep-in-sync
 sentence.
 
-Five assertions, all required:
+Six assertions, all required:
 
   (a) **`scripts/topic-sweep-budget.py` exists on disk.** The mention count below cannot
       tell a name from a working call, and a leg naming a script that is not there dies
@@ -125,8 +125,15 @@ def main():
             )
 
     # (e) the value is not restated. The constant's NAME may appear; its number may not.
+    # Fails CLOSED: a script whose constant cannot be read is a broken single-home rule,
+    # not a free pass -- otherwise a reformatted constant silently disables this assertion.
     value = bound_value(script) if script.exists() else None
-    if value and value in body:
+    if script.exists() and value is None:
+        failures.append(
+            "scripts/%s exists but no `DEFAULT_BUDGET_SECONDS = <n>` line could be read -- "
+            "assertion (e) fails closed rather than passing with nothing to compare" % SCRIPT
+        )
+    elif value and value in body:
         failures.append(
             "the bound's value `%s` appears in %s -- it has one home, the "
             "`DEFAULT_BUDGET_SECONDS` constant in scripts/%s, and a second copy is one a "

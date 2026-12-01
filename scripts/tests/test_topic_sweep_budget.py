@@ -62,7 +62,7 @@ def standard(**over):
     """
     values = {
         "started-at": START,
-        "swept": "3",
+        "swept": "14",
         "total": "14",
         "now": at(60),
     }
@@ -103,11 +103,12 @@ class TestVerdicts(unittest.TestCase):
         self.assertTrue(out.startswith("TERMINAL:"), out)
 
     def test_terminal_names_the_bound_the_progress_and_the_remainder(self):
-        code, out, _ = run(standard(now=at(1000), swept=3, total=14))
+        args = standard(now=at(1000), swept=2, total=3) + ["--remaining", "Move the Tick"]
+        code, out, _ = run(args)
         self.assertEqual(code, 3)
         self.assertIn("budget 600s", out)
-        self.assertIn("swept 3/14", out)
-        self.assertIn("11 left unswept", out)
+        self.assertIn("swept 2/3", out)
+        self.assertIn("1 left unswept", out)
 
     def test_terminal_names_every_remaining_goal(self):
         """The bound is legible: a reader can tell which goals it stopped short of."""
@@ -120,6 +121,19 @@ class TestVerdicts(unittest.TestCase):
         code, out, _ = run(args)
         self.assertEqual(code, 3, out)
         self.assertIn("An Observed Defect, A2A k8s", out)
+
+    def test_a_terminal_with_a_remainder_and_no_names_is_refused(self):
+        """Zero names for a positive remainder hides every unswept goal -- refuse."""
+        code, out, err = run(standard(now=at(DEFAULT_BUDGET), swept=3, total=14))
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn("TERMINAL", out)
+        self.assertIn("one per unswept goal", err)
+
+    def test_a_terminal_with_no_remainder_and_no_names_is_terminal(self):
+        """A complete sweep names nothing and still stops cleanly."""
+        code, out, _ = run(standard(now=at(DEFAULT_BUDGET), swept=14, total=14))
+        self.assertEqual(code, 3, out)
+        self.assertIn("0 left unswept", out)
 
     def test_a_terminal_whose_remaining_under_reports_is_refused(self):
         """One name for an eleven-goal remainder hides ten of them -- refuse, never print.

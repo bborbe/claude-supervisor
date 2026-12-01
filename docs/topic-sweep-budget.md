@@ -55,7 +55,7 @@ The verdict is the leading token:
 | token | exit | act |
 |---|---|---|
 | `CONTINUE` | 0 | dispatch the next goal's sweep |
-| `TERMINAL:` | 3 | **stop dispatching** — print the line verbatim on the report's `Waiting` block, and report every goal it names as `Not swept (budget)` |
+| `TERMINAL:` | 3 | **stop dispatching** — print the line verbatim on the report's `Not swept (budget)` block, and report every goal it names as unswept |
 | `REFUSED` | 2 | the read failed, so there is **no** bound — say so, and take **neither** branch |
 
 ⚠️ **`REFUSED` is a third state, not a flavour of the other two.** A caller that reads a

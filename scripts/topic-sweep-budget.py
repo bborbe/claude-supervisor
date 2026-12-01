@@ -175,12 +175,12 @@ def main():
 
     if elapsed >= args.budget_seconds:
         left = max(total - swept, 0) if total else 0
-        if total and args.remaining and len(args.remaining) != left:
+        if total and len(args.remaining) != left:
             print(
                 "topic-sweep-budget: REFUSED -- %d goal(s) left unswept but %d "
-                "`--remaining` name(s) given; pass one per unswept goal so the TERMINAL "
-                "line names every one (a single name under-reports the remainder while "
-                "the count stays correct)" % (left, len(args.remaining)),
+                "`--remaining` name(s) given; pass exactly one per unswept goal, and none "
+                "when none are left (a name count that does not match the remainder hides "
+                "goals while the count stays correct)" % (left, len(args.remaining)),
                 file=sys.stderr,
             )
             return REFUSED
