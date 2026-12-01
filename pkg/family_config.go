@@ -98,13 +98,17 @@ func ParseFamilyConfig(ctx context.Context, value string) (FamilyConfig, error) 
 	return config, nil
 }
 
-// BuildFamilyConfigs returns one config per `-family` value, or the single
-// config the global flags describe when none were given.
+// BuildFamilyConfigs returns one config per family the flags describe.
 //
-// The fallback is the whole point of the type: every existing deployment passes
-// no `-family` at all, so it keeps one family whose fields are exactly the flags
-// it already sets. A `-family` value inherits any field it omits from those same
-// globals, so a two-family deployment names only what differs.
+// A `-family` value inherits any field it omits from the globals. With no
+// `-family` at all, a comma-separated `-vault` yields one family per vault —
+// otherwise the guard would admit a vault no tick ever opens — and a single
+// vault yields exactly the config the globals describe, so every existing
+// deployment is unchanged.
+//
+// Two entries of the same family prefix are refused. The ticks partition the row
+// set by family, so two private families would each admit every private row and
+// both could open it; the duplication is invisible until a row opens twice.
 func BuildFamilyConfigs(
 	ctx context.Context,
 	values []string,
@@ -122,18 +126,55 @@ func BuildFamilyConfigs(
 		Topics:      append([]string(nil), topics...),
 		FleetPusher: fleetPusher,
 	}
+	configs := make([]FamilyConfig, 0, 1+len(values))
 	if len(values) == 0 {
-		return []FamilyConfig{base}, nil
-	}
-	configs := make([]FamilyConfig, 0, len(values))
-	for _, value := range values {
-		parsed, err := ParseFamilyConfig(ctx, value)
-		if err != nil {
-			return nil, err
+		names := splitVaultNames(vaultName)
+		if len(names) <= 1 {
+			configs = append(configs, base)
+		} else {
+			for i, name := range names {
+				config := base
+				config.Vault = DaemonVault{Name: name}
+				if i == 0 {
+					config.Vault.Path = vaultPath
+				}
+				configs = append(configs, config)
+			}
 		}
-		configs = append(configs, inherit(base, parsed))
+	} else {
+		for _, value := range values {
+			parsed, err := ParseFamilyConfig(ctx, value)
+			if err != nil {
+				return nil, err
+			}
+			configs = append(configs, inherit(base, parsed))
+		}
+	}
+	if err := refuseDuplicateFamilies(ctx, configs); err != nil {
+		return nil, err
 	}
 	return configs, nil
+}
+
+// refuseDuplicateFamilies rejects two configs of the same family prefix.
+func refuseDuplicateFamilies(ctx context.Context, configs []FamilyConfig) error {
+	seen := make(map[string]string, len(configs))
+	for _, config := range configs {
+		family := config.Vault.Family()
+		if family == "" {
+			continue
+		}
+		if previous, ok := seen[family]; ok {
+			return errors.Errorf(
+				ctx,
+				"vaults %q and %q share the family %q, so one tick would open the "+
+					"other's rows twice; name one vault per family",
+				previous, config.Vault.Name, family,
+			)
+		}
+		seen[family] = config.Vault.Name
+	}
+	return nil
 }
 
 // inherit fills every field the parsed config left unset from the base config.

@@ -136,3 +136,36 @@ var _ = ginkgo.Describe("family fleet-pusher inheritance", func() {
 		gomega.Expect(families[0].FleetPusher).To(gomega.BeFalse())
 	})
 })
+
+var _ = ginkgo.Describe("BuildFamilyConfigs family set", func() {
+	ctx := context.Background()
+
+	ginkgo.It("refuses two families sharing a prefix", func() {
+		_, err := BuildFamilyConfigs(ctx, []string{
+			"vault=private-personal", "vault=private-trading",
+		}, "", "", "", time.Minute, nil, true)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("share the family"))
+	})
+
+	ginkgo.It("derives one family per vault from a comma-separated -vault", func() {
+		families, err := BuildFamilyConfigs(
+			ctx, nil, "private-personal,seibert-brogrammers", "/vaults/private",
+			"", time.Minute, nil, true,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(families).To(gomega.HaveLen(2))
+		gomega.Expect(families[0].Vault.Name).To(gomega.Equal("private-personal"))
+		gomega.Expect(families[0].Vault.Path).To(gomega.Equal("/vaults/private"))
+		gomega.Expect(families[1].Vault.Name).To(gomega.Equal("seibert-brogrammers"))
+		gomega.Expect(families[1].Vault.Path).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps one config for a single -vault", func() {
+		families, err := BuildFamilyConfigs(
+			ctx, nil, "private-personal", "/vaults/private", "", time.Minute, nil, true,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(families).To(gomega.HaveLen(1))
+	})
+})
