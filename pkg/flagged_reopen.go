@@ -164,7 +164,7 @@ func (r *flaggedReopener) reopenThroughDecision(ctx context.Context, row Flagged
 func openRowFor(row FlaggedRow) OpenRow {
 	openRow := OpenRow{Kind: row.Kind, Vault: row.Vault, Name: row.Name}
 	if row.Kind == OpenKindTask {
-		openRow.FirstStep = readinessFirstStep
+		openRow.FirstStep = readinessFirstStep(row)
 	}
 	return openRow
 }
@@ -358,6 +358,41 @@ func launcherMCPConfigs(launcher string) []string {
 	return nil
 }
 
+// readinessGatePreamble is the part of the gate every task row reads: what to run
+// and what the two passing scores mean.
+const readinessGatePreamble = "FIRST STEP — readiness gate, before any other tool call, " +
+	"including the command below.\n\n" +
+	"Run Agent(subagent_type='vault-cli:task-auditor', description='Readiness: <task>') " +
+	"on this task and read its READINESS: <score>/10 line.\n\n" +
+	"- score >= 9: run the command below.\n" +
+	"- score >= 7: run one improvement pass, re-read the score, then run the command below.\n"
+
+// readinessBelowBarStrict is the below-the-bar arm for a row the operator did NOT
+// flag: card it and stop.
+const readinessBelowBarStrict = "- score < 7: post the card, then STOP. Do NOT run the command " +
+	"below — it stops at planning and prints the gaps, which is not the card this gate " +
+	"requires.\n\n" +
+	"Post the card with exactly this command, substituting the row's slug and the score " +
+	"and gaps the probe named:\n" +
+	"  python3 ~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py " +
+	"post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
+
+// readinessBelowBarFlagged is the below-the-bar arm for an OPERATOR-FLAGGED row:
+// carry the gaps as the first step and run the command.
+//
+// The flag is the operator's own answer to the question this card would ask, so
+// carding a flagged row asks it twice — the same override `claude-supervisor`
+// `commands/open.md` § Step 1.5 already applies inside the `--flagged` batch
+// ("a row the operator flagged the ladder would otherwise card is opened instead,
+// with its gap bullets carried into the worker's prompt as its first step").
+// Measured 2026-12-01: two operator-flagged rows opened on the tick, ran this
+// gate, scored 5/10 and stopped before `/vault-cli:work-on-task`, so `phase` never
+// left `todo` and the flag started nothing.
+const readinessBelowBarFlagged = "- score < 7: do NOT post a card and do NOT stop. The " +
+	"operator set this row's flag, and that flag IS the answer this card would ask for. " +
+	"Run the command below, carrying the probe's gap bullets as your first step, and work " +
+	"the gaps inside the task.\n\n"
+
 // readinessFirstStep is the gate a reopened task row runs before it starts.
 //
 // ⚠️ The reopen tick is model-free by construction (`specs/flagged-reopen-tick.md`:
@@ -377,19 +412,19 @@ func launcherMCPConfigs(launcher string) []string {
 // consumed the turn. The stop was delivered; the card was not. The gate is therefore
 // the first thing the worker reads and the last word on whether the command runs.
 //
+// ⚠️ **An operator-flagged row is not gated.** The flag is the operator's own
+// approval, so the below-the-bar arm carries the gaps instead of carding and
+// stopping — see `readinessBelowBarFlagged`. The 2026-11-18 measurement above is
+// about rows nobody had approved; it is not a reason to re-ask a question the
+// operator has already answered.
+//
 // The `/supervisor:open` branch does not carry this: it runs Gate 2 itself.
-const readinessFirstStep = "FIRST STEP — readiness gate, before any other tool call, " +
-	"including the command below.\n\n" +
-	"Run Agent(subagent_type='vault-cli:task-auditor', description='Readiness: <task>') " +
-	"on this task and read its READINESS: <score>/10 line.\n\n" +
-	"- score >= 9: run the command below.\n" +
-	"- score >= 7: run one improvement pass, re-read the score, then run the command below.\n" +
-	"- score < 7: post the card, then STOP. Do NOT run the command below — it stops at " +
-	"planning and prints the gaps, which is not the card this gate requires.\n\n" +
-	"Post the card with exactly this command, substituting the row's slug and the score " +
-	"and gaps the probe named:\n" +
-	"  python3 ~/.claude/plugins/marketplaces/claude-supervisor/scripts/attention-ask.py " +
-	"post --dedup-key readiness-<row-slug> --payload '<score>/10 — <gaps>'\n\n"
+func readinessFirstStep(row FlaggedRow) string {
+	if ProvenanceClass(row.FlagSetBy) == ProvenanceOperator {
+		return readinessGatePreamble + readinessBelowBarFlagged
+	}
+	return readinessGatePreamble + readinessBelowBarStrict
+}
 
 // reopenPrompt is the first turn a reopened headless task receives.
 //
@@ -408,7 +443,7 @@ func reopenPrompt(row FlaggedRow) string {
 	if row.Kind != "task" {
 		return ""
 	}
-	return readinessFirstStep + `/vault-cli:work-on-task "` + row.Name + `"`
+	return readinessFirstStep(row) + `/vault-cli:work-on-task "` + row.Name + `"`
 }
 
 // isHeadlessRow reports whether the row's own mode is headless.
