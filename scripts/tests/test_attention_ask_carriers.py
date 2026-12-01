@@ -36,6 +36,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -434,6 +435,81 @@ class DeliverToManagerTest(unittest.TestCase):
     def test_no_address_is_reported_as_such(self):
         with mock.patch.object(ask, "_fleet_manager_sid", return_value=""):
             self.assertEqual(ask._deliver_to_manager("", "p", "r"), "no-address")
+
+
+class ManagerFirstInputsTest(unittest.TestCase):
+    """The resolver, driven against REAL on-disk carriers.
+
+    ⚠️ `manager_first_verdict` is pure, so a test that hands it booleans proves
+    the branch table and nothing else: a carrier that mis-parses still passes.
+    These drive `manager_first_inputs`, which reads `<sid>.asked.json` and
+    `<sid>.answer.json` from `STATE_DIR` — the whole point of the carrier layer.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for patcher in (
+            mock.patch.object(ask, "STATE_DIR", self.tmp),
+            mock.patch.object(ask, "is_worker_poster", return_value=True),
+            mock.patch.object(ask, "_self_goals", return_value=["Goal A"]),
+            mock.patch.object(ask, "resolve_vault", return_value="/vault"),
+            mock.patch.object(ask, "_keeper", return_value=("goal", MANAGER)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def inputs(self, key=DEDUP):
+        return ask.manager_first_inputs(WORKER, key)
+
+    def test_a_written_decline_licenses_the_post(self):
+        ask.record_answer(WORKER, DEDUP, "declined", "not mine")
+        accept, reason, _, _, _ = self.inputs()
+        self.assertTrue(accept)
+        self.assertEqual(reason, "manager-declined")
+
+    def test_an_answer_under_another_key_does_not_license(self):
+        ask.record_answer(WORKER, "some-other-question", "declined")
+        accept, reason, _, _, _ = self.inputs()
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-live:goal")
+
+    def test_a_stamped_asked_at_licenses_after_the_round(self):
+        ask._write_carrier(WORKER, ask.ASKED_SUFFIX, {"questions": {DEDUP: {
+            "manager_session_id": MANAGER,
+            "round_seconds": 900,
+            "asked_at": time.time() - 1000,
+        }}})
+        accept, reason, _, _, _ = self.inputs()
+        self.assertTrue(accept)
+        self.assertEqual(reason, "manager-silent-one-round")
+
+    def test_a_fresh_asked_at_does_not_license(self):
+        ask.record_asked(WORKER, DEDUP, MANAGER, 900)
+        accept, reason, _, _, _ = self.inputs()
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-asked-not-yet-a-round")
+
+    def test_an_answer_suppresses_the_round(self):
+        ask._write_carrier(WORKER, ask.ASKED_SUFFIX, {"questions": {DEDUP: {
+            "manager_session_id": MANAGER,
+            "round_seconds": 900,
+            "asked_at": time.time() - 5000,
+        }}})
+        ask.record_answer(WORKER, DEDUP, "answered")
+        accept, reason, _, _, _ = self.inputs()
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-answered")
+
+    def test_an_unmeasurable_rung_is_not_degraded_to_the_fleet(self):
+        # ⚠️ The exact defect the bot found in round 2: `cannot-tell` must not
+        # fall through to the fleet rung, or an unmeasurable manager above the
+        # row is bypassed whenever the fleet reads unowned.
+        with mock.patch.object(ask, "_keeper", return_value=("unknown", "")), \
+             mock.patch.object(ask, "_fleet_state", return_value="UNARMED"):
+            accept, reason, _, _, _ = self.inputs()
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-unknown")
 
 
 if __name__ == "__main__":
