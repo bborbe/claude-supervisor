@@ -173,12 +173,9 @@ func (s *sessionStore) familyRoots() []string {
 	return roots
 }
 
-// dirForRecord resolves the directory a record belongs in.
-//
-// An existing session keeps the directory it already lies in — a record written
-// before the vault was recorded must not be rewritten into another root, which
-// would leave its FIFO and event file behind. Only a session that exists nowhere
-// yet is placed under its vault family's root.
+// dirForRecord resolves a record's directory: an existing session keeps where it
+// lies (moving it would strand its FIFO and event file); a new one goes under its
+// family's root.
 func (s *sessionStore) dirForRecord(record SessionRecord) string {
 	existing := s.dirFor(record.ID)
 	if _, err := os.Stat(existing); err == nil {
@@ -192,9 +189,8 @@ func (s *sessionStore) dirForRecord(record SessionRecord) string {
 	return existing
 }
 
-// dirFor finds the directory an existing session lives in, searching the primary
-// root first and then each family root. A session that exists nowhere resolves to
-// the primary root, which is what Create then writes under.
+// dirFor finds an existing session's directory, primary root first. A session
+// that exists nowhere resolves to the primary root.
 func (s *sessionStore) dirFor(id string) string {
 	primary, err := SessionRoot(context.Background(), s.root, "", nil)
 	if err != nil {

@@ -36,14 +36,9 @@ type FamilyConfig struct {
 	fleetPusherSet bool
 }
 
-// ParseFamilyConfig parses one `-family` value.
-//
-// The shape is comma-separated key=value pairs; every key is optional and an
-// omitted key inherits the global flag's value, so a family that differs only in
-// its state dir names only that. Keys: `vault`, `state-dir`, `interval`,
-// `topics` (semicolon-separated) and `fleet-pusher` (true/false). An unknown key
-// is an error rather than a silent default: a typo in a deployment flag must
-// fail the start, not quietly run the wrong cadence.
+// ParseFamilyConfig parses one `-family` value: comma-separated key=value pairs
+// (`vault`, `state-dir`, `interval`, `topics` semicolon-separated, `fleet-pusher`).
+// An omitted key inherits the global; an unknown key fails the start.
 func ParseFamilyConfig(ctx context.Context, value string) (FamilyConfig, error) {
 	config := FamilyConfig{}
 	for _, pair := range strings.Split(value, ",") {
@@ -209,13 +204,9 @@ func splitTopics(raw string) []string {
 	return topics
 }
 
-// FamilySessionRoots maps each family to the sessions root its children are
-// created under.
-//
-// A family that names no state dir is left out on purpose: it then resolves to
-// the primary root, which is the same default the single-family store already
-// uses. The map is keyed by the family prefix of the vault name, because that is
-// what a spawn's vault resolves to.
+// FamilySessionRoots maps each family to its sessions root. A family with no
+// state dir is left out so it resolves to the primary root, the single-family
+// default.
 func FamilySessionRoots(families []FamilyConfig) map[string]string {
 	roots := make(map[string]string, len(families))
 	for _, family := range families {

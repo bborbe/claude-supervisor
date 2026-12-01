@@ -84,9 +84,8 @@ func (d DaemonVault) Names() []string {
 	return names
 }
 
-// Serves reports whether the target belongs to a vault this daemon serves —
-// the same vault by path, or any vault whose family is one of the served
-// families. An empty target is not foreign: there is nothing to compare.
+// Serves reports whether the target is one this daemon serves, by path or family.
+// An empty target is not foreign.
 func (d DaemonVault) Serves(targetName string, targetPath string) bool {
 	targetName = strings.TrimSpace(targetName)
 	targetPath = strings.TrimSpace(targetPath)
