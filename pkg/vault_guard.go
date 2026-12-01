@@ -113,6 +113,49 @@ func (d DaemonVault) Family() string {
 	return vaultFamily(d.Name)
 }
 
+// DaemonVaultForFamilies widens a resolved vault to every family the daemon
+// actually runs a tick for.
+//
+// ⚠️ Without this the open endpoint keeps the single-family guard: the flags
+// name one vault, the tick list names several, and a request to open a row of a
+// family the daemon runs would be refused `vault-mismatch` even though that
+// family's tick is running right here. The union is built from the tick list, so
+// the two faces of one process cannot disagree about which families it serves.
+//
+// A disabled base (no vault named at all) takes the first family as its primary,
+// which is the same vault its first tick runs under.
+func DaemonVaultForFamilies(base DaemonVault, families []FamilyConfig) DaemonVault {
+	if len(families) == 0 {
+		return base
+	}
+	merged := base
+	if strings.TrimSpace(merged.Name) == "" &&
+		strings.TrimSpace(merged.Path) == "" &&
+		len(merged.Also) == 0 {
+		merged.Name = strings.TrimSpace(families[0].Vault.Name)
+		merged.Path = strings.TrimSpace(families[0].Vault.Path)
+	}
+	seen := make(map[string]bool, len(families))
+	for _, family := range merged.Families() {
+		seen[family] = true
+	}
+	for _, family := range families {
+		name := strings.TrimSpace(family.Vault.Name)
+		path := strings.TrimSpace(family.Vault.Path)
+		if name == "" && path == "" {
+			continue
+		}
+		if fam := vaultFamily(name); fam != "" {
+			if seen[fam] {
+				continue
+			}
+			seen[fam] = true
+		}
+		merged.Also = append(merged.Also, Vault{Name: name, Path: path})
+	}
+	return merged
+}
+
 // ResolveDaemonVault resolves the vault a daemon serves from its flags.
 //
 // An explicit `-vault` name wins. Otherwise the `-sweep-gate-vault` path is

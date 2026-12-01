@@ -269,3 +269,47 @@ var _ = ginkgo.Describe("RosterToolServer vault-family guard on the spawn path",
 		gomega.Expect(supervisor.spawned).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("DaemonVaultForFamilies", func() {
+	ginkgo.It("widens a single-family guard to every tick's family", func() {
+		merged := DaemonVaultForFamilies(
+			DaemonVault{Name: "private-personal", Path: "/vaults/private-personal"},
+			[]FamilyConfig{
+				{Vault: DaemonVault{Name: "private-personal", Path: "/vaults/private-personal"}},
+				{Vault: DaemonVault{Name: "seibert-brogrammers"}},
+			},
+		)
+		gomega.Expect(merged.Serves("private-trading", "")).To(gomega.BeTrue())
+		gomega.Expect(merged.Serves("seibert-brogrammers", "")).To(gomega.BeTrue())
+		gomega.Expect(merged.Serves("assistant-work", "")).To(gomega.BeFalse())
+		gomega.Expect(merged.Families()).To(gomega.Equal([]string{"private", "seibert"}))
+	})
+
+	ginkgo.It("adopts the first family when the base names no vault", func() {
+		merged := DaemonVaultForFamilies(
+			DaemonVault{},
+			[]FamilyConfig{
+				{Vault: DaemonVault{Name: "private-personal"}},
+				{Vault: DaemonVault{Name: "seibert-brogrammers"}},
+			},
+		)
+		gomega.Expect(merged.Enabled()).To(gomega.BeTrue())
+		gomega.Expect(merged.Name).To(gomega.Equal("private-personal"))
+		gomega.Expect(merged.Serves("seibert-personal", "")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("adds no duplicate for a family the base already serves", func() {
+		merged := DaemonVaultForFamilies(
+			DaemonVault{Name: "private-personal", Also: []Vault{{Name: "seibert-personal"}}},
+			[]FamilyConfig{
+				{Vault: DaemonVault{Name: "seibert-brogrammers"}},
+			},
+		)
+		gomega.Expect(merged.Also).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("returns the base unchanged when no families are configured", func() {
+		base := DaemonVault{Name: "private-personal"}
+		gomega.Expect(DaemonVaultForFamilies(base, nil)).To(gomega.Equal(base))
+	})
+})

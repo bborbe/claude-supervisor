@@ -915,7 +915,7 @@ func startFleetFaces(
 	// refused by name.
 	tabs := pkg.NewTabClient("")
 	vaults := pkg.NewVaultCLILister()
-	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath)
+	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
@@ -1017,12 +1017,16 @@ func daemonVaultForLog(
 	vaults pkg.VaultLister,
 	daemonVault string,
 	sweepVaultPath string,
+	families []pkg.FamilyConfig,
 ) pkg.DaemonVault {
-	ownVault := pkg.ResolveDaemonVault(ctx, vaults, daemonVault, sweepVaultPath)
+	ownVault := pkg.DaemonVaultForFamilies(
+		pkg.ResolveDaemonVault(ctx, vaults, daemonVault, sweepVaultPath),
+		families,
+	)
 	if ownVault.Enabled() {
 		log.Printf(
-			"vault guard: this daemon serves vault %q (family %q); spawns and opens into another family are refused",
-			ownVault.Name, ownVault.Family(),
+			"vault guard: this daemon serves vault %q (families %s); spawns and opens into another family are refused",
+			ownVault.Name, strings.Join(ownVault.Families(), ", "),
 		)
 		return ownVault
 	}
