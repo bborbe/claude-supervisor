@@ -52,6 +52,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESTART = os.path.join(HERE, "restart-worker.py")
+# ⚠️ Absolute, for the same reason fleet-keeper's is: a bare name does not resolve under the
+# launchd PATH, and a restart that cannot find its executor fails closed and heals nothing.
+WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 ASK = os.path.join(HERE, "attention-ask.py")
 HOLDS = os.path.join(HERE, "session-holds.py")
 
@@ -210,23 +215,43 @@ def refusal(session_id, dry_run=True, lift=False):
     The token is read from the script's OWN output, never composed here — a caller that
     printed a constant would pass a criterion that exists to stop exactly that.
     """
-    argv = [sys.executable, RESTART, session_id, "--reason", "lapse"]
-    if lift:
-        argv += ["--allow-busy-lapse", "--fresh-prompt-task"]
     if dry_run:
-        argv.append("--dry-run")
+        # ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run` entry
+        # point for exactly this: it reports the token and signals nothing. The real restart
+        # below goes to the wrapper, because the library no longer performs one.
+        argv = [sys.executable, RESTART, session_id, "--reason", "lapse", "--dry-run"]
+    else:
+        argv = [WRAPPER, "--restart-session", session_id, "--restart-reason", "lapse"]
+        if lift:
+            argv.append("--restart-allow-busy")
     try:
         out = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as error:
         return None, "cannot-tell", str(error)
-    lines = (out.stdout or "").strip().splitlines()
-    head = lines[0].strip() if lines else ""
     if out.returncode == 0:
-        # ⚠️ The FIRST line is the header, naming the session that just DIED; the last `✅`
-        # one is what happened, and the only line carrying the new pane and session id.
-        ok = next((ln.strip() for ln in reversed(lines) if ln.strip().startswith("✅")), head)
+        body = (out.stdout or "").strip()
+        if dry_run:
+            return 0, "would-restart", body
+        # The `✅` line is what happened; the header above it names the session that DIED.
+        # A JSON reply (the wrapper's shape) has no such line and is reported verbatim.
+        lines = body.splitlines()
+        ok = next((ln.strip() for ln in reversed(lines) if ln.strip().startswith("✅")), body)
         return 0, "ok", ok
-    return out.returncode, head, (lines[1].strip() if len(lines) > 1 else "")
+    if dry_run:
+        lines = (out.stdout or "").strip().splitlines()
+        return out.returncode, (lines[0].strip() if lines else "cannot-tell"), (
+            lines[1].strip() if len(lines) > 1 else "")
+    # A refusal answers `restart: daemon returned 400: {"error": {… "message": "<token>: <detail>"}}`,
+    # so the token is the first word of the message. An unparseable body keeps the raw text.
+    blob = (out.stdout or "") + (out.stderr or "")
+    token, detail = "restart-refused", blob.strip()
+    try:
+        payload = json.loads(blob[blob.index("{"):])
+        detail = payload["error"]["message"]
+        token = detail.split(":", 1)[0].strip() or token
+    except Exception:  # noqa: BLE001 - an unparseable refusal is still a refusal
+        pass
+    return out.returncode, token, detail
 
 
 def card_key(task, state):

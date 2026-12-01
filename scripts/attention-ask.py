@@ -2139,7 +2139,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    post = sub.add_parser("post")
+    post = sub.add_parser(
+        "post",
+        description=(
+            "Post one card. A worker's post is refused and delivered to its "
+            "nearest live manager unless the gate is operator-only by form, the "
+            "manager declined, no manager above is live, or the manager did not "
+            "answer within one round. Unknown never licences a post."))
     post.add_argument("--dedup-key", required=True)
     post.add_argument("--payload", required=True)
     post.add_argument("--context", default="")
