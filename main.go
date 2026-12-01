@@ -62,6 +62,28 @@ var daemonVaultFlag = flag.String("vault", "",
 	"vault name(s) this daemon serves, comma-separated; a spawn or open into another "+
 		"vault family is refused. Defaults to the vault of -sweep-gate-vault")
 
+// familyFlag collects the repeated -family values that give a consolidated
+// daemon one config per vault family. Empty means the global flags describe the
+// single family — every deployment that predates consolidation.
+type familyFlag []string
+
+// String renders the collected values for the flag package's usage output.
+func (f *familyFlag) String() string { return strings.Join(*f, " | ") }
+
+// Set appends one -family value.
+func (f *familyFlag) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+var familyFlags familyFlag
+
+func init() {
+	flag.Var(&familyFlags, "family",
+		"one vault family this daemon serves: vault=<name>,state-dir=<path>,interval=<dur>,"+
+			"topics=<a;b>,fleet-pusher=<bool>; repeatable. Omitted fields inherit the global flags")
+}
+
 // managerDriveLineFlag is the line the unblock drive types into a waiting
 // manager's pane. It is daemon configuration and never a request field, so a
 // caller of the drive cannot choose what gets typed. Package-level for the same
@@ -395,9 +417,19 @@ func main() {
 		*listen, *mcpTurnTimeout,
 	)
 
+	families, familiesErr := pkg.BuildFamilyConfigs(
+		ctx, familyFlags,
+		*daemonVaultFlag, *sweepGate.vault,
+		*stateDir, *flagged.interval, pkg.SplitTopics(*sweepGate.topics),
+		*fleetPusher.interval > 0,
+	)
+	if familiesErr != nil {
+		log.Fatalf("family config: %v", familiesErr)
+	}
+
 	startFleetFaces(
 		ctx, mux, supervisor, decider, ledger, locks, *attentionURL, *heartbeatInterval,
-		*flagged.interval,
+		families,
 		*fleetPusher.interval, *fleetPusher.watchInterval, *fleetPusher.watchMaxAge,
 		*fleetPusher.heartbeat, parkedGate, *stateDir, *keepalive,
 		openPathsFromFlags(open), *daemonVaultFlag, *sweepGate.vault,
@@ -858,7 +890,7 @@ func startFleetFaces(
 	locks *pkg.SessionLocks,
 	attentionURL string,
 	heartbeatInterval time.Duration,
-	flaggedTickInterval time.Duration,
+	families []pkg.FamilyConfig,
 	fleetPusherInterval time.Duration,
 	fleetPusherWatchInterval time.Duration,
 	fleetPusherWatchMaxAge time.Duration,
@@ -909,28 +941,42 @@ func startFleetFaces(
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
 	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now)
 
-	flaggedTick := newFlaggedTick(
-		supervisor, heartbeats,
-		openExecutor,
-		pkg.NewFlaggedReopener(supervisor, tabSpawner, vaults, ledger, now),
-		caps,
-		registry,
-		ledger,
-		now,
-		parked,
-		ownVault,
-		stateDir,
-		flaggedTickInterval,
-		attentionURL,
-	)
-	// The read half of the same decision: GET /api/1.0/openable reports what the
-	// tick would open or hold, from the tick's own gates. Mounted only when the
-	// tick runs — a disabled tick has no verdict to report.
-	if flaggedTickInterval > 0 {
-		mux.Handle("/api/1.0/openable", handler.Openable(flaggedTick))
+	// One flagged tick per vault family. Each carries its own vault, its own row
+	// cache and its own cadence, so a consolidated daemon keeps every family's
+	// value instead of inheriting the primary's; with no -family the list holds
+	// the single family the global flags describe, which is today's behaviour.
+	//
+	// The loops partition the row set by vault family, so no two ticks can select
+	// the same row — the one-owner guarantee the family gate used to police.
+	openableMounted := false
+	for _, family := range families {
+		if family.Interval <= 0 {
+			continue
+		}
+		familyTick := newFlaggedTick(
+			supervisor, heartbeats,
+			openExecutor,
+			pkg.NewFlaggedReopener(supervisor, tabSpawner, vaults, ledger, now),
+			caps,
+			registry,
+			ledger,
+			now,
+			parked,
+			family.Vault,
+			family.StateDir,
+			family.Interval,
+			attentionURL,
+		)
+		// The read half of the same decision: GET /api/1.0/openable reports what
+		// the tick would open or hold, from the tick's own gates. Mounted from the
+		// first family only — vault-ui polls one URL, and a handler that merges
+		// several families' verdicts is a separate change.
+		if !openableMounted {
+			mux.Handle("/api/1.0/openable", handler.Openable(familyTick))
+			openableMounted = true
+		}
+		go startFlaggedTick(ctx, family.Interval, familyTick, ledger, registry, now)
 	}
-
-	go startFlaggedTick(ctx, flaggedTickInterval, flaggedTick, ledger, registry, now)
 
 	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
 	startTickJobs(ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open, stateDir, now)

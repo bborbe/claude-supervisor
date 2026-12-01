@@ -148,6 +148,10 @@ func inherit(base FamilyConfig, parsed FamilyConfig) FamilyConfig {
 	return config
 }
 
+// SplitTopics splits a semicolon-separated topic list, dropping blanks. The
+// separator is `;` because the topic names carry commas.
+func SplitTopics(raw string) []string { return splitTopics(raw) }
+
 // splitTopics splits a semicolon-separated topic list, dropping blanks. The
 // separator is `;` because the topic names carry commas.
 func splitTopics(raw string) []string {
