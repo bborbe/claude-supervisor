@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for scripts/stalled-tab-restart.py.
 
-The load-bearing property is that `--allow-busy-lapse` is reached from exactly one place —
+The load-bearing property is that `--restart-allow-busy` is reached from exactly one place —
 the operator's `ANSWERED:` on this session's card — and from nowhere else. Every unattended
 path runs `restart-worker.py --dry-run`, so a row that flipped to `idle` between the sweep
 and the call cannot be restarted by a round that was only trying to report a refusal.
@@ -9,7 +9,7 @@ and the call cannot be restarted by a round that was only trying to report a ref
 The fakes below are real executables written to a temp dir and injected by patching the
 module's own path constants, so the script's subprocess shape is exercised rather than
 mocked away. `FAKE_LOG` records every invocation's argv, which is what lets a test assert
-the presence or absence of `--allow-busy-lapse` and `--dry-run` rather than inferring it.
+the presence or absence of `--restart-allow-busy` and `--dry-run` rather than inferring it.
 
 Run: python3 -m unittest discover -s scripts/tests -v
 """
@@ -118,14 +118,17 @@ class Base(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_LOG", None)
         self.addCleanup(os.environ.pop, "FAKE_CONTROL", None)
 
-        self._saved = (st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR)
+        self._saved = (st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR, st.WRAPPER)
         st.RESTART = os.path.join(root, "restart-worker.py")
         st.ASK = os.path.join(root, "attention-ask.py")
         st.HOLDS = os.path.join(root, "session-holds.py")
         st.STATE_DIR = self.state
+        # The real restart goes to the wrapper CLI now; the same fake serves both shapes,
+        # branching on `--dry-run` exactly as the two real executables do.
+        st.WRAPPER = st.RESTART
 
         def restore():
-            st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR = self._saved
+            st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR, st.WRAPPER = self._saved
 
         self.addCleanup(restore)
 
@@ -173,7 +176,7 @@ class Base(unittest.TestCase):
         return rc, out
 
     def lifted_calls(self):
-        return [a for a in self.calls("restart") if "--allow-busy-lapse" in a]
+        return [a for a in self.calls("restart") if "--restart-allow-busy" in a]
 
 
     def run_leg_settled(self, stall_count=2, rounds=5):
@@ -199,7 +202,7 @@ class Base(unittest.TestCase):
         exact shape of the bug. This asserts the absence directly.
         """
         self.assertEqual([], self.lifted_calls(),
-                         "an unattended path reached --allow-busy-lapse")
+                         "an unattended path reached --restart-allow-busy")
 
 
 class Verdicts(Base):
@@ -249,7 +252,7 @@ class Handover(Base):
         self.assertEqual(lines[0], "carded")
         posts = [a for a in self.calls("ask") if a[0] == "post"]
         self.assertEqual(1, len(posts), "one card per session, never a second")
-        self.assertNotIn("--allow-busy-lapse", self.calls("restart")[0])
+        self.assertNotIn("--restart-allow-busy", self.calls("restart")[0])
 
     def test_the_card_key_is_scoped_per_session_so_a_rerun_does_not_stack(self):
         self.run_leg_settled()
@@ -359,10 +362,14 @@ class Handover(Base):
         self.assertIn("pane 9", lines[1])
         real = [a for a in self.calls("restart") if "--dry-run" not in a]
         self.assertEqual(1, len(real))
-        self.assertIn("--allow-busy-lapse", real[0])
-        self.assertIn("--reason", real[0])
-        self.assertEqual("lapse", real[0][real[0].index("--reason") + 1])
-        self.assertIn("--fresh-prompt-task", real[0])
+        self.assertIn("--restart-allow-busy", real[0])
+        self.assertIn("--restart-reason", real[0])
+        self.assertEqual("lapse", real[0][real[0].index("--restart-reason") + 1])
+        # ⚠️ No `--restart-prompt`: the wrapper builds a worker's opening turn from the task
+        # that claims its session (`TaskBySessionID`), which is what the retired
+        # `--fresh-prompt-task` asked this script to do. Passing one here would override
+        # that join with whatever this caller guessed.
+        self.assertNotIn("--restart-prompt", real[0])
 
     def test_one_answer_never_becomes_a_loop(self):
         """The card is marked consumed BEFORE the call, so a second round that still reads
