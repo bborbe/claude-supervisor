@@ -30,14 +30,22 @@ func standDownHolds(row FlaggedRow) bool {
 // heldStateReason names the state that holds a row before any liveness check, or
 // "" when neither applies.
 //
-// Order matters: the approval inbox outranks a defer, because a `todo` row is the
-// operator's decision to make even if it is also dated forward.
+// Order matters: an UNFLAGGED `todo` row outranks a defer, because it is the
+// operator's decision to make even if it is also dated forward. A flagged `todo`
+// row is already decided, so a defer outranks it and the deferred branch holds it
+// instead.
 func heldStateReason(row FlaggedRow) string {
-	if row.Phase == "todo" {
+	if row.Phase == "todo" && ProvenanceClass(row.FlagSetBy) != ProvenanceOperator {
 		// The operator's approval inbox. `reportable` tests `status` only, so such
 		// a row reads `decision: open` unless this holds it, while
 		// `commands/open.md` § P2 refuses it downstream: the approval is the only
 		// thing in its way, and the fleet posts one card for these rows.
+		//
+		// An operator-set flag IS the approval (operator ruling 2026-11-15), so a
+		// flagged row is not held here: the tick opens it, and its worker's entry
+		// path (`vault-cli task work-on`) performs the todo → planning flip with no
+		// `approved_*` write. An agent-set or unrecorded flag still holds, and
+		// `refusalsFor` refuses it in any case.
 		return "awaiting-approval"
 	}
 	if row.Deferred {
