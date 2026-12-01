@@ -5,13 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v0.81.6
-
-- fix: **an operator-flagged row carries its readiness gaps instead of being carded and stopped.** The tick prepends `readinessFirstStep` to every task row it opens, and that gate posted an attention card and forbade `/vault-cli:work-on-task` below 7/10. Measured 2026-12-01: two operator-flagged rows opened on the tick, scored 5/10, carded, and stopped before the work command — so `phase` never left `todo` and the flag started nothing. The gate is now provenance-aware: an `operator`/`legacy` flag gets an arm that carries the probe's gap bullets as the first step and runs the command, while an unflagged or agent-set row keeps the strict card-and-stop arm verbatim. This mirrors the override `claude-supervisor` `commands/open.md` § Step 1.5 already applies inside the `--flagged` batch. Tests: operator and legacy flags carry the gaps; an agent-set flag keeps the strict gate; the existing unlabelled-row case is unchanged.
-
 ## Unreleased
 
 - feat: **The board arm records which session it typed into.** `BoardStore.RecordAttempt` carried the arm and the outcome but not the target, so every `claude-wrapper:board` attempt was permanently unjoinable: the attention store's `target_session` field (attention-controller v0.117.0) stayed empty for this arm, and a wrong-pane delivery was indistinguishable from a correct one — both read `delivered` with only a carrier named. `RecordAttempt` gains a required `targetSession`, `boardStore` sends it in the POST body, and `deliver` passes the session it resolved (`subjectSessionID` → the session it actually answered), including the two refusal paths that record a terminal `:park-gone` attempt. Tests: the delivered spec now asserts the recorded target (`session-1`), and the client contract test pins the exact POST body including `target_session`. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`.
+
+## v0.81.6
+
+- fix: **an operator-flagged row carries its readiness gaps instead of being carded and stopped.** The tick prepends `readinessFirstStep` to every task row it opens, and that gate posted an attention card and forbade `/vault-cli:work-on-task` below 7/10. Measured 2026-12-01: two operator-flagged rows opened on the tick, scored 5/10, carded, and stopped before the work command — so `phase` never left `todo` and the flag started nothing. The gate is now provenance-aware: an `operator`/`legacy` flag gets an arm that carries the probe's gap bullets as the first step and runs the command, while an unflagged or agent-set row keeps the strict card-and-stop arm verbatim. This mirrors the override `claude-supervisor` `commands/open.md` § Step 1.5 already applies inside the `--flagged` batch. Tests: operator and legacy flags carry the gaps; an agent-set flag keeps the strict gate; the existing unlabelled-row case is unchanged.
 
 ## v0.81.5
 
