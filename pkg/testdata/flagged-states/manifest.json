@@ -10,10 +10,10 @@
   {
     "vault": "fixture-tasks",
     "kind": "task",
-    "name": "Task Waiting Approval",
-    "expected_state": "awaiting-approval",
-    "expected_decision": "held",
-    "note": "phase todo is the operator approval inbox, held before liveness"
+    "name": "Task Flagged Todo Opens",
+    "expected_state": "open",
+    "expected_decision": "open",
+    "note": "an operator-set flag IS the approval (ruling 2026-11-15), so a flagged phase: todo row opens and its worker advances it to planning; before 2026-12-01 it was held as awaiting-approval. The hold now applies only to a non-operator provenance, which the source refuses before this point"
   },
   {
     "vault": "fixture-tasks",
