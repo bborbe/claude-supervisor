@@ -46,15 +46,15 @@ wrapper executes those rules. It does not re-decide them.
 A field that is not decided for a row (a row refused at the page read has no role yet) is the empty string; `window_id` is null unless the row opened a tab.
 
 `bind` is an object `{task, session_id, action}` — plus `error` when `action` is `failed` — or
-`null` when the row bound nothing (a task tab row, a topic tab row, a refused row, or an open that
-named no page). The `task` field carries the row's subject, so on a goal tab row it is the goal's
-title.
+`null` when the row bound nothing (a topic tab row, a refused row, an open that named no page, or
+an empty session id). The `task` field carries the row's subject, so on a goal tab row it is the
+goal's title.
 `action` is `stamped` (the page had no `claude_session_id`, so the endpoint wrote it), `appended`
 (the page already carried a `claude_session_id` — this session's own child, or another session's —
 so the endpoint wrote nothing) or `failed` (with `error` set; the child is already live, so a bind
-failure never fails the open). On a **task** row `appended` also appends the session to
-`metrics_sessions`; a **goal** page has no metrics subcommand (`vault-cli goal` offers none), so a
-goal bind never appends one — it reads and, at most, stamps.
+failure never fails the open). **Both task and goal tab rows bind**; a topic row does not. No
+`metrics_sessions` entry is written on either arm — on a task that entry stays with
+`/vault-cli:work-on-task`, one writer per field, and a goal page has no metrics subcommand at all.
 
 **Goal tab rows bind.** A goal manager's page stamp used to depend entirely on its
 `/vault-cli:work-on-goal` start turn, and that turn may never run — measured 2026-11-23 20:51:49,
