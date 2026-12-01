@@ -1,0 +1,162 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+// FamilyConfig is one vault family a consolidated daemon serves.
+//
+// A single-family daemon has exactly one of these, built from the global flags,
+// and behaves exactly as it did before this type existed. A consolidated daemon
+// carries one per family, each with its own state dir, sweep-gate topics, tick
+// cadence and fleet-pusher decision, so every family keeps the value it runs
+// today instead of inheriting the primary's.
+type FamilyConfig struct {
+	// Vault is the family's vault — its name decides the family the row gate
+	// admits, its path the same-vault allowance.
+	Vault DaemonVault
+	// StateDir is the family's own state root: its flagged-row cache and, once
+	// the session store is vault-aware, the sessions it records.
+	StateDir string
+	// Interval is this family's flagged-tick cadence. Zero disables the tick.
+	Interval time.Duration
+	// Topics are the sweep-gate topics this family's gate watches.
+	Topics []string
+	// FleetPusher reports whether this family's sessions receive fleet-pusher
+	// wakes. Today only the private family does; the seibert daemon runs with
+	// the pusher off, and a consolidated process must not change that.
+	FleetPusher bool
+}
+
+// ParseFamilyConfig parses one `-family` value.
+//
+// The shape is comma-separated key=value pairs; every key is optional and an
+// omitted key inherits the global flag's value, so a family that differs only in
+// its state dir names only that. Keys: `vault`, `state-dir`, `interval`,
+// `topics` (semicolon-separated) and `fleet-pusher` (true/false). An unknown key
+// is an error rather than a silent default: a typo in a deployment flag must
+// fail the start, not quietly run the wrong cadence.
+func ParseFamilyConfig(ctx context.Context, value string) (FamilyConfig, error) {
+	config := FamilyConfig{}
+	for _, pair := range strings.Split(value, ",") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		key, raw, found := strings.Cut(pair, "=")
+		if !found {
+			return FamilyConfig{}, errors.Errorf(
+				ctx, "family config %q: %q is not key=value", value, pair,
+			)
+		}
+		key = strings.TrimSpace(key)
+		raw = strings.TrimSpace(raw)
+		switch key {
+		case "vault":
+			config.Vault.Name = raw
+		case "state-dir":
+			config.StateDir = raw
+		case "interval":
+			interval, err := time.ParseDuration(raw)
+			if err != nil {
+				return FamilyConfig{}, errors.Wrapf(
+					ctx, err, "family config %q: interval %q", value, raw,
+				)
+			}
+			config.Interval = interval
+		case "topics":
+			config.Topics = splitTopics(raw)
+		case "fleet-pusher":
+			enabled, err := strconv.ParseBool(raw)
+			if err != nil {
+				return FamilyConfig{}, errors.Wrapf(
+					ctx, err, "family config %q: fleet-pusher %q", value, raw,
+				)
+			}
+			config.FleetPusher = enabled
+		default:
+			return FamilyConfig{}, errors.Errorf(
+				ctx, "family config %q: unknown key %q", value, key,
+			)
+		}
+	}
+	return config, nil
+}
+
+// BuildFamilyConfigs returns one config per `-family` value, or the single
+// config the global flags describe when none were given.
+//
+// The fallback is the whole point of the type: every existing deployment passes
+// no `-family` at all, so it keeps one family whose fields are exactly the flags
+// it already sets. A `-family` value inherits any field it omits from those same
+// globals, so a two-family deployment names only what differs.
+func BuildFamilyConfigs(
+	ctx context.Context,
+	values []string,
+	vaultName string,
+	vaultPath string,
+	stateDir string,
+	interval time.Duration,
+	topics []string,
+	fleetPusher bool,
+) ([]FamilyConfig, error) {
+	base := FamilyConfig{
+		Vault:       DaemonVault{Name: strings.TrimSpace(vaultName), Path: vaultPath},
+		StateDir:    stateDir,
+		Interval:    interval,
+		Topics:      append([]string(nil), topics...),
+		FleetPusher: fleetPusher,
+	}
+	if len(values) == 0 {
+		return []FamilyConfig{base}, nil
+	}
+	configs := make([]FamilyConfig, 0, len(values))
+	for _, value := range values {
+		parsed, err := ParseFamilyConfig(ctx, value)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, inherit(base, parsed))
+	}
+	return configs, nil
+}
+
+// inherit fills every field the parsed config left unset from the base config.
+func inherit(base FamilyConfig, parsed FamilyConfig) FamilyConfig {
+	config := parsed
+	if config.Vault.Name == "" && config.Vault.Path == "" {
+		config.Vault = base.Vault
+	}
+	if config.StateDir == "" {
+		config.StateDir = base.StateDir
+	}
+	if config.Interval == 0 {
+		config.Interval = base.Interval
+	}
+	if len(config.Topics) == 0 {
+		config.Topics = append([]string(nil), base.Topics...)
+	}
+	return config
+}
+
+// splitTopics splits a semicolon-separated topic list, dropping blanks. The
+// separator is `;` because the topic names carry commas.
+func splitTopics(raw string) []string {
+	parts := strings.Split(raw, ";")
+	topics := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			topics = append(topics, trimmed)
+		}
+	}
+	return topics
+}
