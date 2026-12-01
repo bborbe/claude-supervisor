@@ -63,6 +63,11 @@ refused clock as `CONTINUE` has no bound at all while every check reads green �
 unbounded state the fix exists to end. A caller that reads it as `TERMINAL` stops a
 sweep on a typo.
 
+⚠️ **One `--remaining` per unswept goal, always.** The count (`total − swept`) and the
+names are two halves of one report, and a single name for a larger remainder reads as
+complete while hiding the rest. When `--total` is given and the names do not match the
+remainder, the script answers `REFUSED` rather than print a half-named line.
+
 ⚠️ **An unswept goal is reported, never driven.** A goal the bound left gets no sweep,
 no drive and no verdict — it is named under `Not swept (budget)` so the next
 round picks it up.

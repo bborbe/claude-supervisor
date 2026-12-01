@@ -111,7 +111,7 @@ class TestVerdicts(unittest.TestCase):
 
     def test_terminal_names_every_remaining_goal(self):
         """The bound is legible: a reader can tell which goals it stopped short of."""
-        args = standard(now=at(DEFAULT_BUDGET)) + [
+        args = standard(now=at(DEFAULT_BUDGET), swept=1, total=3) + [
             "--remaining",
             "An Observed Defect",
             "--remaining",
@@ -120,6 +120,22 @@ class TestVerdicts(unittest.TestCase):
         code, out, _ = run(args)
         self.assertEqual(code, 3, out)
         self.assertIn("An Observed Defect, A2A k8s", out)
+
+    def test_a_terminal_whose_remaining_under_reports_is_refused(self):
+        """One name for an eleven-goal remainder hides ten of them -- refuse, never print.
+
+        The count stays correct either way, so a single `--remaining` reads as a complete
+        report while naming one goal. The guarantee is 'every goal left is named', and
+        this is the shape that silently breaks it.
+        """
+        args = standard(now=at(DEFAULT_BUDGET), swept=3, total=14) + [
+            "--remaining",
+            "An Observed Defect",
+        ]
+        code, out, err = run(args)
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn("TERMINAL", out, "an under-reported remainder is not a verdict")
+        self.assertIn("one per unswept goal", err)
 
     def test_terminal_says_it_is_a_failure_not_a_hold(self):
         _, out, _ = run(standard(now=at(DEFAULT_BUDGET)))

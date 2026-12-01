@@ -72,13 +72,16 @@ tier down. The sweep is the product; everything else is delegated.
 
    ⚠️ **The sweep loop is bounded by a wall clock, checked BEFORE every dispatch.** Read
    the act leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, before each goal's
-   sweep dispatch, run `scripts/topic-sweep-budget.py --started-at "<that stamp>"
-   --swept <n> --total <m> --remaining "<goal>"` and act on its leading token:
-   `CONTINUE` (exit 0) dispatches the next sweep; `TERMINAL:` (exit 3) **stops
-   dispatching** — report every goal it names as `Not swept (budget)` and carry
-   them to the next round, never silently; `REFUSED` (exit 2) means the read failed, so
-   there is no bound — say so and take neither branch. **One clock for the whole loop,
-   never one per goal.** The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
+   sweep dispatch, run
+   `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-sweep-budget.py"
+   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …` — one
+   `--remaining` per goal still unswept, so the `TERMINAL:` line names every one — and
+   act on its leading token: `CONTINUE` (exit 0) dispatches the next sweep; `TERMINAL:`
+   (exit 3) **stops dispatching** — report every goal it names as `Not swept (budget)`
+   and carry them to the next round, never silently; `REFUSED` (exit 2) means the read
+   failed or the `--remaining` names do not match the remainder, so there is no bound —
+   say so and take neither branch. **One clock for the whole loop, never one per goal.**
+   The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
