@@ -53,12 +53,14 @@ type flaggedTickFlags struct {
 var flaggedTickVaultAPIURL = flag.String("vault-api-url", "http://localhost:9091/api/v1",
 	"base URL of the local vault-api the flagged tick reads its rows from")
 
-// daemonVaultFlag names the vault this daemon serves, so a spawn or open into
-// another vault family is refused. Package-level because main is at its funlen
-// ceiling; it defaults to the vault of -sweep-gate-vault when empty.
+// daemonVaultFlag names the vault(s) this daemon serves, so a spawn or open into
+// another vault family is refused. A comma-separated list makes one daemon serve
+// several families — the consolidated deployment, where a row has exactly one
+// owner. Package-level because main is at its funlen ceiling; it defaults to the
+// vault of -sweep-gate-vault when empty.
 var daemonVaultFlag = flag.String("vault", "",
-	"vault name this daemon serves; a spawn or open into another vault family is refused. "+
-		"Defaults to the vault of -sweep-gate-vault")
+	"vault name(s) this daemon serves, comma-separated; a spawn or open into another "+
+		"vault family is refused. Defaults to the vault of -sweep-gate-vault")
 
 // managerDriveLineFlag is the line the unblock drive types into a waiting
 // manager's pane. It is daemon configuration and never a request field, so a

@@ -63,6 +63,27 @@ var _ = ginkgo.Describe("vault family guard", func() {
 			gomega.Expect(resolved.Name).To(gomega.Equal("seibert-brogrammers"))
 			gomega.Expect(resolved.Family()).To(gomega.Equal("seibert"))
 		})
+
+		ginkgo.It("resolves a comma-separated list into one primary plus Also", func() {
+			vaults := &fakeVaults{vaults: []Vault{
+				{Name: "private-personal", Path: "/vaults/private-personal"},
+				{Name: "seibert-brogrammers", Path: "/vaults/seibert-brogrammers"},
+			}}
+			resolved := ResolveDaemonVault(ctx, vaults, "private-personal, seibert-brogrammers", "")
+			gomega.Expect(resolved.Name).To(gomega.Equal("private-personal"))
+			gomega.Expect(resolved.Path).To(gomega.Equal("/vaults/private-personal"))
+			gomega.Expect(resolved.Also).To(gomega.Equal([]Vault{
+				{Name: "seibert-brogrammers", Path: "/vaults/seibert-brogrammers"},
+			}))
+			gomega.Expect(resolved.Families()).To(gomega.Equal([]string{"private", "seibert"}))
+		})
+
+		ginkgo.It("ignores blank entries in the list", func() {
+			resolved := ResolveDaemonVault(ctx, &fakeVaults{}, " private-personal , ", "")
+			gomega.Expect(resolved.Name).To(gomega.Equal("private-personal"))
+			gomega.Expect(resolved.Also).To(gomega.BeEmpty())
+			gomega.Expect(resolved.Enabled()).To(gomega.BeTrue())
+		})
 	})
 
 	ginkgo.Describe("RefuseForeignVault", func() {
@@ -86,6 +107,35 @@ var _ = ginkgo.Describe("vault family guard", func() {
 
 		ginkgo.It("allows the daemon's own vault", func() {
 			gomega.Expect(RefuseForeignVault(ctx, own, "seibert-brogrammers", "")).To(gomega.Succeed())
+		})
+
+		ginkgo.It("admits a row from a second family the daemon also serves", func() {
+			multi := DaemonVault{
+				Name: "private-personal", Path: "/vaults/private-personal",
+				Also: []Vault{{Name: "seibert-brogrammers", Path: "/vaults/seibert-brogrammers"}},
+			}
+			gomega.Expect(RefuseForeignVault(ctx, multi, "seibert-personal", "")).To(gomega.Succeed())
+			gomega.Expect(RefuseForeignVault(
+				ctx, multi, "seibert-brogrammers", "/vaults/seibert-brogrammers",
+			)).To(gomega.Succeed())
+		})
+
+		ginkgo.It("still refuses a family the multi-family daemon does not serve", func() {
+			multi := DaemonVault{
+				Name: "private-personal",
+				Also: []Vault{{Name: "seibert-brogrammers"}},
+			}
+			err := RefuseForeignVault(ctx, multi, "assistant-brogrammers", "")
+			gomega.Expect(stderrors.Is(err, ErrForeignVault)).To(gomega.BeTrue())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("assistant-brogrammers"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("private-personal"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("seibert-brogrammers"))
+		})
+
+		ginkgo.It("keeps the single-family refusal when Also is empty", func() {
+			err := RefuseForeignVault(ctx, own, "assistant-personal", "")
+			gomega.Expect(stderrors.Is(err, ErrForeignVault)).To(gomega.BeTrue())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("seibert-brogrammers"))
 		})
 	})
 })
