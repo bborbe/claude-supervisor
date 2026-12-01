@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.393.2
 
 - docs: **the four manager-first conditions reach `attention-ask.py post --help`, and the carrier resolver gets tests that drive real files.** The conditions existed only as a source comment, so the DoD item naming the help text had no producer — they are now the `post` subparser description, verified from the CLI. `scripts/tests/test_attention_ask_carriers.py` gains six `ManagerFirstInputsTest` cases driving `manager_first_inputs` against carriers written to disk: a decline licenses, an answer under another key does not, a stamped asked-at licenses only after the round, an answer suppresses the round — and one pins the earlier defect, that an unmeasurable rung returns `manager-unknown` rather than falling through to the fleet. 53 cases in the file.
 
