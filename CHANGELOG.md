@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.81.2
 
 - fix: **a board answer now settles only the gate it names, so an answer meant for an earlier park can never release or block a later one.** The delivery arm joined an answered card to its producer's *current* park and never read the card's own `request_id`; a producer runs many parks over its life, so a card answering an earlier gate could settle a later one. `BoardDelivery.deliver` now refuses a card whose `RequestID` differs from the current park's, before it builds an answer, and records the refusal through the existing store as `failed` with a `:park-gone` carrier — distinct from a retryable failure, and terminal so the card is dropped rather than re-watched. A card that names no gate (one that predates the route) keeps the existing freshness join, and the message and permission arms both inherit the check. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`.
 ## v0.81.1
