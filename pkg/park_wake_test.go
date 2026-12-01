@@ -161,6 +161,61 @@ var _ = ginkgo.Describe("ParkWake", func() {
 		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeNoManager))
 	})
 
+	// SC3's three-branch pin. The pre-fix resolver read `ParentSession == nil`
+	// and nothing else, so the middle case reported no-manager and this table's
+	// second row failed against it.
+	ginkgo.It("wakes the recorded parent and records its session id", func() {
+		manager := "manager-1"
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: &manager}},
+			map[string]struct{}{"manager-1": {}},
+		)
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("manager-1"))
+		gomega.Expect(recorder.records[0].SessionID).To(gomega.Equal("worker-1"))
+	})
+
+	ginkgo.It("reports the unrecorded state, not no-manager, when the parent was never recorded", func() {
+		unrecorded := ParentSessionUnrecorded
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: &unrecorded}},
+			map[string]struct{}{"manager-1": {}},
+		)
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(sender.sentIDs()).To(gomega.BeEmpty())
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeUnrecorded))
+		gomega.Expect(recorder.records[0].Result).NotTo(gomega.Equal(ParkWakeNoManager))
+		gomega.Expect(recorder.records[0].SessionID).To(gomega.Equal("worker-1"))
+	})
+
+	ginkgo.It("reports unrecorded, not no-manager, when the roster has no row for the session", func() {
+		wake := newWake([]AgentRow{}, map[string]struct{}{})
+
+		gomega.Expect(wake.Wake(ctx, "missing-worker", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeUnrecorded))
+	})
+
+	ginkgo.It("keeps a genuinely parentless row at no-manager", func() {
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: nil}},
+			map[string]struct{}{},
+		)
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeNoManager))
+	})
+
 	ginkgo.It("records dead-manager and writes nothing when the manager is not live", func() {
 		wake := newWake(
 			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},

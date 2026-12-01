@@ -219,6 +219,57 @@ var _ = ginkgo.Describe("Roster", func() {
 		gomega.Expect(*rows[1].ParentSession).To(gomega.Equal("spawner-1"))
 	})
 
+	// SC1's three-population pin. Before the join, rowForOwn set no
+	// ParentSession at all, so every own row read null and every park it raised
+	// resolved to no-manager.
+	ginkgo.It("joins an own row's ledger parent and keeps unrecorded distinct from parentless", func() {
+		supervisor := &rosterSupervisor{sessions: []Session{
+			{ID: "own-parented", Cwd: "/tmp", StartedAt: time.Now()},
+			{ID: "own-unrecorded", Cwd: "/tmp", StartedAt: time.Now()},
+			{ID: "own-parentless", Cwd: "/tmp", StartedAt: time.Now()},
+		}}
+		ledger := &rosterLedger{rows: []LedgerRow{
+			{SessionID: "own-parented", AgentID: "agent_p", SpawnerSessionID: "manager-1"},
+			{SessionID: "own-parentless", AgentID: "agent_l", SpawnerSessionID: ""},
+		}}
+		liveness := &rosterLiveness{live: map[string]struct{}{}}
+
+		roster := NewRoster(supervisor, ledger, liveness, nil, nil)
+		rows, err := roster.List(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(3))
+
+		bySession := map[string]AgentRow{}
+		for _, row := range rows {
+			bySession[row.SessionID] = row
+		}
+
+		// (i) a ledger parent is joined onto the own row.
+		gomega.Expect(bySession["own-parented"].ParentSession).NotTo(gomega.BeNil())
+		gomega.Expect(*bySession["own-parented"].ParentSession).To(gomega.Equal("manager-1"))
+
+		// (ii) no ledger row at all is the sentinel, not null.
+		gomega.Expect(bySession["own-unrecorded"].ParentSession).NotTo(gomega.BeNil())
+		gomega.Expect(*bySession["own-unrecorded"].ParentSession).To(gomega.Equal(ParentSessionUnrecorded))
+
+		// (iii) a present ledger row with an empty spawner is genuinely parentless.
+		gomega.Expect(bySession["own-parentless"].ParentSession).To(gomega.BeNil())
+	})
+
+	ginkgo.It("marks an unlisted row's parent as unrecorded, not parentless", func() {
+		supervisor := &rosterSupervisor{sessions: []Session{}}
+		ledger := &rosterLedger{rows: []LedgerRow{}}
+		liveness := &rosterLiveness{live: map[string]struct{}{"orphan-tab": {}}}
+
+		roster := NewRoster(supervisor, ledger, liveness, nil, nil)
+		rows, err := roster.List(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Unlisted).To(gomega.BeTrue())
+		gomega.Expect(rows[0].ParentSession).NotTo(gomega.BeNil())
+		gomega.Expect(*rows[0].ParentSession).To(gomega.Equal(ParentSessionUnrecorded))
+	})
+
 	ginkgo.It("adopts a ledger row that only the heartbeat store reports live", func() {
 		// The fixture that matters: a headless worker spawned by a node
 		// supervisor. It has NO registry entry, so a registry-only liveness would

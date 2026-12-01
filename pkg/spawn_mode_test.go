@@ -347,7 +347,7 @@ var _ = ginkgo.Describe("tabSpawner mode_source", func() {
 	ginkgo.It("carries the request's mode source into the result and the ledger row", func() {
 		result := &TabSpawnResult{SessionID: "s1", AgentID: "s1", ModeSource: "config"}
 		ledger := &fakeLedger{}
-		(&tabSpawner{ledger: ledger}).postLedger(context.Background(), "manager", result)
+		(&tabSpawner{ledger: ledger}).postLedger(context.Background(), "manager", result, "")
 		gomega.Expect(ledger.posts).To(gomega.HaveLen(1))
 		gomega.Expect(ledger.posts[0].Mode).To(gomega.Equal("interactive"))
 		gomega.Expect(ledger.posts[0].ModeSource).To(gomega.Equal("config"))

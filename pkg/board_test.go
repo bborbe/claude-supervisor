@@ -10,6 +10,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -745,5 +746,55 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 		gomega.Expect(func() {
 			server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
 		}).ToNot(gomega.Panic())
+	})
+})
+
+// A real record from the attention store, captured 2026-12-01 from
+// GET /api/1.0/attention/53cb2dcda9ef86891582cb68e0a3a1e9.
+//
+// This spec exists because every other delivery spec builds BoardItem by hand,
+// so none of them exercises the `json:"liveness_ref"` decode. That decode is the
+// only link between the store and the routing decision — a wrong tag or a
+// dropped field would leave every hand-built spec green while relayed answers
+// kept routing to the relaying manager.
+var _ = ginkgo.Describe("a relayed store record", func() {
+	ginkgo.It("decodes liveness_ref and routes the answer to the subject, not the producer", func() {
+		raw, readErr := os.ReadFile("testdata/board-item-relay.json")
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+
+		var item BoardItem
+		gomega.Expect(json.Unmarshal(raw, &item)).To(gomega.Succeed())
+
+		const subjectID = "c04f622a-0a75-4c19-a027-f745a1733a7b"
+		const producerID = "a360843f-abbd-4ba0-9eba-3c7f7d010fe1"
+		gomega.Expect(item.ProducerID).To(gomega.Equal(producerID))
+		gomega.Expect(item.LivenessRef).To(gomega.Equal("owner:" + subjectID))
+
+		createdAt, parseErr := time.Parse(time.RFC3339, item.CreatedAt)
+		gomega.Expect(parseErr).NotTo(gomega.HaveOccurred())
+
+		// The stored record is a `message` card from a past park. Drive the
+		// permission arm so the spec reaches the routing decision, and date the
+		// park before the card so the freshness guard does not refuse it.
+		item.AnswerMechanism = "permission"
+		item.Decision = "allow"
+		item.ResolvedBy = "operator"
+
+		subject := &Session{
+			ID:   subjectID,
+			Cwd:  "/tmp",
+			Mode: "headless",
+			Question: &Question{
+				RequestID:   "req-relay",
+				ToolName:    "Bash",
+				Kind:        AnswerKindPermission,
+				RequestedAt: createdAt.Add(-time.Minute),
+			},
+		}
+		supervisor := &boardSupervisor{sessions: []Session{*subject}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{subjectID}))
 	})
 })

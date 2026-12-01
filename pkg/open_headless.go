@@ -36,49 +36,13 @@ func (s *RosterToolServer) startHeadless(
 	if s.Supervisor == nil {
 		return nil, "", "", errors.Errorf(ctx, "spawn_agent is not wired")
 	}
-	// Role-mode matrix Rule 2: a manager is interactive always. Refused first, before
-	// any guard that costs a subprocess and before any side effect — a headless
-	// manager is unreachable by the pane wake and does no manager work while reading
-	// as alive. This covers both a fresh spawn and a resume, since a resume is a
-	// headless-capable spawn_agent call.
-	//
-	// ⚠️ A resume often carries no `role` (the keep-alive path-A call passes only the
-	// session id), so the request's role alone would let a manager resume headless.
-	// The role is then read from the session's own spawn-ledger row, which recorded
-	// what the original spawn ran under.
-	if err := RefuseManagerHeadless(ctx, s.roleForHeadlessSpawn(ctx, body), true); err != nil {
-		return nil, "", "", err
+	if !body.PreflightDone {
+		if err := s.headlessPreflight(ctx, body, sessionID, probeAnswerPath); err != nil {
+			return nil, "", "", err
+		}
 	}
 	cwd, err := s.headlessCwd(ctx, body)
 	if err != nil {
-		return nil, "", "", err
-	}
-	// The vault-family guard, after the cwd resolves and before any side effect:
-	// a spawn or resume whose vault is outside this daemon's family would be held
-	// by a daemon whose manager never queries its parks. Covers spawn_agent and the
-	// open endpoint's SpawnOpenHeadless, which both call this.
-	if err := s.refuseForeignVault(ctx, body, cwd); err != nil {
-		return nil, "", "", err
-	}
-	// Terminal first: a resume of a finished task must say so, not send the caller
-	// away to add a prompt and then refuse them for the task state on the retry.
-	// The vault scan this costs is paid only on a refusal path.
-	if err := s.refuseTerminalResume(ctx, body, cwd); err != nil {
-		return nil, "", "", err
-	}
-	if err := refusePromptlessResume(ctx, body); err != nil {
-		return nil, "", "", err
-	}
-	// The answer-path guard, after every free refusal and before any side effect.
-	// A headless worker's permission gates park with the spawning session and no
-	// other session can release them, so a spawner whose probe reads non-OK must
-	// not open one — its first park would die on the 15-minute deny.
-	if probeAnswerPath {
-		if refusal := s.answerPathRefusal(ctx, sessionID); refusal != "" {
-			return nil, "", "", refuseUnansweredSpawn(ctx, refusal)
-		}
-	}
-	if err := s.enforceCaps(ctx, body, SpawnModeHeadless); err != nil {
 		return nil, "", "", err
 	}
 	mode, modeSource := headlessPermissionMode(body.Shipping)
@@ -115,6 +79,71 @@ func (s *RosterToolServer) startHeadless(
 	}
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
+}
+
+// headlessPreflight runs every guard of a headless spawn, in the order a refusal
+// must fire, and reserves the start slot.
+//
+// It is separate from startHeadless so a restart can run it BEFORE killing the
+// target: a refused resume must not leave a dead session behind. startHeadless
+// skips it when spawnAgentArgs.PreflightDone is set, so the slot is reserved once.
+func (s *RosterToolServer) headlessPreflight(
+	ctx context.Context,
+	body spawnAgentArgs,
+	sessionID string,
+	probeAnswerPath bool,
+) error {
+	if s.Supervisor == nil {
+		return errors.Errorf(ctx, "spawn_agent is not wired")
+	}
+	// Role-mode matrix Rule 2: a manager is interactive always. Refused first, before
+	// any guard that costs a subprocess and before any side effect — a headless
+	// manager is unreachable by the pane wake and does no manager work while reading
+	// as alive. This covers both a fresh spawn and a resume, since a resume is a
+	// headless-capable spawn_agent call.
+	//
+	// ⚠️ A resume often carries no `role` (the keep-alive path-A call passes only the
+	// session id), so the request's role alone would let a manager resume headless.
+	// The role is then read from the session's own spawn-ledger row, which recorded
+	// what the original spawn ran under.
+	if !body.AllowRule2Override {
+		if err := RefuseManagerHeadless(ctx, s.roleForHeadlessSpawn(ctx, body), true); err != nil {
+			return err
+		}
+	}
+	cwd, err := s.headlessCwd(ctx, body)
+	if err != nil {
+		return err
+	}
+	// The vault-family guard, after the cwd resolves and before any side effect:
+	// a spawn or resume whose vault is outside this daemon's family would be held
+	// by a daemon whose manager never queries its parks. Covers spawn_agent and the
+	// open endpoint's SpawnOpenHeadless, which both call this.
+	if err := s.refuseForeignVault(ctx, body, cwd); err != nil {
+		return err
+	}
+	// Terminal first: a resume of a finished task must say so, not send the caller
+	// away to add a prompt and then refuse them for the task state on the retry.
+	// The vault scan this costs is paid only on a refusal path.
+	if err := s.refuseTerminalResume(ctx, body, cwd); err != nil {
+		return err
+	}
+	if err := refusePromptlessResume(ctx, body); err != nil {
+		return err
+	}
+	// The answer-path guard, after every free refusal and before any side effect.
+	// A headless worker's permission gates park with the spawning session and no
+	// other session can release them, so a spawner whose probe reads non-OK must
+	// not open one — its first park would die on the 15-minute deny.
+	if probeAnswerPath {
+		if refusal := s.answerPathRefusal(ctx, sessionID); refusal != "" {
+			return refuseUnansweredSpawn(ctx, refusal)
+		}
+	}
+	if err := s.enforceCaps(ctx, body, SpawnModeHeadless); err != nil {
+		return err
+	}
+	return nil
 }
 
 // refuseForeignVault refuses a headless spawn or resume whose vault is outside
