@@ -12,17 +12,23 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// These specs pin the TAB BIND — the half that writes an opened goal manager's
-// session id onto its own page at open time, so the stamp does not depend on the
-// `/vault-cli:work-on-goal` start command landing.
+// These specs pin the TAB BIND — the half that writes an opened row's session id
+// onto its own page at open time, so the stamp does not depend on the start
+// command landing.
 //
-// ⚠️ The load-bearing case is the ownership branch: a goal page another session
+// ⚠️ The load-bearing case is the ownership branch: a page another session
 // already owns must be left intact and the bind must report `appended`. A spec
 // that only covered the unowned page would pass on an unconditional overwrite,
 // which is exactly the defect this branch exists to prevent. The ordered call
 // lists are deliberate: they pin that the owner is READ before the stamp, and
 // that the foreign owner is never written back.
-var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its page", func() {
+//
+// ⚠️ The TASK arm is pinned as its own case. A `role: human` task opened as a
+// tab takes no headless spawn, so before that arm existed nothing stamped its
+// page and the board showed `Start` while the session was live (measured
+// 2026-12-01). A spec that only exercised the goal arm would pass on the
+// regression.
+var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its page", func() {
 	const (
 		vault      = "test-vault"
 		subject    = "Some Goal"
@@ -80,6 +86,40 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its 
 		})
 	})
 
+	ginkgo.Context("an unowned task page", func() {
+		ginkgo.BeforeEach(func() {
+			request.Kind = OpenKindTask
+			request.PagePath = "/vault/25 Tasks/Some Task.md"
+		})
+
+		ginkgo.It("stamps the session through the task verb and reports stamped", func() {
+			bind, err := binder.BindOpenedPage(ctx, request, sessionID)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(bind).NotTo(gomega.BeNil())
+			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindStamped))
+			gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+				{"vault-cli", "--vault", vault, "task", "get", subject, "claude_session_id"},
+				{"vault-cli", "--vault", vault, "task", "set", subject, "claude_session_id", sessionID},
+			}))
+		})
+	})
+
+	ginkgo.Context("a task page another session already owns", func() {
+		ginkgo.BeforeEach(func() {
+			request.Kind = OpenKindTask
+			request.PagePath = "/vault/25 Tasks/Some Task.md"
+			runner.owner = foreignOwn
+		})
+
+		ginkgo.It("leaves the owner intact and reports appended", func() {
+			bind, err := binder.BindOpenedPage(ctx, request, sessionID)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindAppended))
+			gomega.Expect(runner.countSub("set")).To(gomega.Equal(0),
+				"a foreign owner must never be overwritten")
+		})
+	})
+
 	ginkgo.Context("a row the binder must not write", func() {
 		ginkgo.DescribeTable("writes nothing",
 			func(mutate func(*OpenTabRequest, *string)) {
@@ -90,9 +130,6 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its 
 				gomega.Expect(bind).To(gomega.BeNil())
 				gomega.Expect(runner.calls).To(gomega.BeEmpty())
 			},
-			ginkgo.Entry("a task row — the headless spawn binds it", func(r *OpenTabRequest, _ *string) {
-				r.Kind = OpenKindTask
-			}),
 			ginkgo.Entry("a topic row — a separate defect with its own start command",
 				func(r *OpenTabRequest, _ *string) { r.Kind = OpenKindTopic }),
 			ginkgo.Entry("an empty session id — registration timed out",
@@ -117,7 +154,7 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened goal manager to its 
 	})
 })
 
-// goalBindRunner fakes `vault-cli --vault <v> goal <sub> …`.
+// goalBindRunner fakes `vault-cli --vault <v> <goal|task> <sub> …`.
 type goalBindRunner struct {
 	owner string
 	errOn map[string]error
@@ -127,8 +164,8 @@ type goalBindRunner struct {
 func (r *goalBindRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	r.calls = append(r.calls, call)
-	// argv layout: [vault-cli, --vault, <vault>, goal, <sub>, ...]
-	if len(call) >= 5 && call[3] == "goal" {
+	// argv layout: [vault-cli, --vault, <vault>, <goal|task>, <sub>, ...]
+	if len(call) >= 5 && (call[3] == "goal" || call[3] == "task") {
 		if err, ok := r.errOn[call[4]]; ok {
 			return nil, err
 		}
@@ -139,11 +176,11 @@ func (r *goalBindRunner) Run(_ context.Context, name string, args ...string) ([]
 	return nil, nil
 }
 
-// countSub counts calls whose goal subcommand is `sub`.
+// countSub counts calls whose page subcommand is `sub`.
 func (r *goalBindRunner) countSub(sub string) int {
 	n := 0
 	for _, call := range r.calls {
-		if len(call) >= 5 && call[3] == "goal" && call[4] == sub {
+		if len(call) >= 5 && (call[3] == "goal" || call[3] == "task") && call[4] == sub {
 			n++
 		}
 	}

@@ -14,12 +14,20 @@ import (
 // OpenPageBinder records an opened tab's session on the row's own page, the way a
 // headless spawn binds its task. A nil binder writes nothing and reports no bind.
 //
-// ⚠️ This exists because a manager's page stamp cannot be left to its start
-// command. The start command is typed into a freshly spawned pane and may never
-// take effect: observed 2026-11-23 20:51:49, where SendWhenReadyWithin returned
-// "the Enter did not take effect", `/vault-cli:work-on-goal` was never submitted,
-// and the goal page kept no `claude_session_id` while its manager ran. Binding at
+// ⚠️ This exists because a row's page stamp cannot be left to its start command.
+// The start command is typed into a freshly spawned pane and may never take
+// effect: observed 2026-11-23 20:51:49, where SendWhenReadyWithin returned "the
+// Enter did not take effect", `/vault-cli:work-on-goal` was never submitted, and
+// the goal page kept no `claude_session_id` while its manager ran. Binding at
 // open time removes that dependency.
+//
+// ⚠️ It covers TASK rows too, and that arm is not redundant with the headless
+// spawn's bind: a `role: human` (or `manager`) task never takes the spawn path,
+// so nothing else stamps it at open. Measured 2026-12-01: three flagged
+// `role: human` rows opened as tabs at 10:43 and the board showed `Start` for
+// each until `/vault-cli:work-on-task` ran behind the readiness gate ~9 minutes
+// later — and one row never got the stamp at all, leaving it `Start` while its
+// session was live.
 type OpenPageBinder interface {
 	BindOpenedPage(
 		ctx context.Context,
@@ -40,20 +48,18 @@ func NewVaultCLIPageBinder(runner CommandRunner) OpenPageBinder {
 	return &vaultCLIPageBinder{runner: runner}
 }
 
-// BindOpenedPage stamps the goal page's `claude_session_id` when it is empty and
+// BindOpenedPage stamps the row page's `claude_session_id` when it is empty and
 // reports the action, mirroring bindSpawnedTask's ownership rule.
 //
-// It writes nothing — returning a nil bind — for a task row (the headless spawn
-// binds that), for a topic row (a topic manager opens through a different start
-// command and is a separate defect), for an empty session id (a create whose
-// registration timed out must not stamp an empty string), or when the row names
-// no page.
+// It writes nothing — returning a nil bind — for a topic row (a topic manager
+// opens through a different start command and is a separate defect), for an
+// empty session id (a create whose registration timed out must not stamp an
+// empty string), or when the row names no page.
 //
-// ⚠️ There is no `vault-cli goal append-metrics-session` (the subcommands are
-// add approve clear complete defer get lint list remove search set show work-on),
-// so unlike the task path this records no metrics row. That asymmetry is
-// deliberate: reusing the task subcommand on a goal would write to the wrong
-// page.
+// ⚠️ No metrics row is recorded here. `vault-cli goal` has no
+// `append-metrics-session` subcommand at all, and on the task arm the metrics
+// entry stays with `/vault-cli:work-on-task` — one writer per field, so the two
+// cannot disagree about when the session started.
 func (b *vaultCLIPageBinder) BindOpenedPage(
 	ctx context.Context,
 	request OpenTabRequest,
@@ -69,21 +75,22 @@ func (b *vaultCLIPageBinder) BindOpenedPage(
 		vault == "" || subject == "" {
 		return nil, nil
 	}
-	if request.Kind != OpenKindGoal {
+	verb, ok := bindVerb(request.Kind)
+	if !ok {
 		return nil, nil
 	}
-	owner, err := b.goalClaudeSessionID(ctx, vault, subject)
+	owner, err := b.pageClaudeSessionID(ctx, vault, verb, subject)
 	if err != nil {
 		return nil, err
 	}
 	// ⚠️ Accepted last-write-wins race, the same one vault-cli's work-on path and
-	// bindSpawnedTask document: two opens onto the same unowned goal can both read
+	// bindSpawnedTask document: two opens onto the same unowned page can both read
 	// empty and both stamp, and the later write wins. vault-cli offers no
 	// compare-and-set, so a fix belongs there rather than in a second
 	// implementation here.
 	action := OpenBindAppended
 	if strings.TrimSpace(owner) == "" {
-		if err := b.stampGoal(ctx, vault, subject, sessionID); err != nil {
+		if err := b.stampPage(ctx, vault, verb, subject, sessionID); err != nil {
 			return nil, err
 		}
 		action = OpenBindStamped
@@ -91,28 +98,44 @@ func (b *vaultCLIPageBinder) BindOpenedPage(
 	return &OpenBind{Task: subject, SessionID: sessionID, Action: action}, nil
 }
 
-// goalClaudeSessionID reads a goal page's recorded session id.
-func (b *vaultCLIPageBinder) goalClaudeSessionID(
+// bindVerb maps an open kind to the vault-cli verb whose page carries the
+// session id. A topic row has no verb: its manager opens through its own start
+// command and stays unbound — a separate defect.
+func bindVerb(kind string) (string, bool) {
+	switch kind {
+	case OpenKindGoal:
+		return "goal", true
+	case OpenKindTask:
+		return "task", true
+	default:
+		return "", false
+	}
+}
+
+// pageClaudeSessionID reads a page's recorded session id.
+func (b *vaultCLIPageBinder) pageClaudeSessionID(
 	ctx context.Context,
 	vault string,
-	goal string,
+	verb string,
+	subject string,
 ) (string, error) {
-	out, err := b.run(ctx, vault, "goal", "get", goal, "claude_session_id")
+	out, err := b.run(ctx, vault, verb, "get", subject, "claude_session_id")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// stampGoal writes the session id onto a goal page that carries none.
-func (b *vaultCLIPageBinder) stampGoal(
+// stampPage writes the session id onto a page that carries none.
+func (b *vaultCLIPageBinder) stampPage(
 	ctx context.Context,
 	vault string,
-	goal string,
+	verb string,
+	subject string,
 	sessionID string,
 ) error {
-	if _, err := b.run(ctx, vault, "goal", "set", goal, "claude_session_id", sessionID); err != nil {
-		return errors.Wrapf(ctx, err, "stamp claude_session_id of goal %q", goal)
+	if _, err := b.run(ctx, vault, verb, "set", subject, "claude_session_id", sessionID); err != nil {
+		return errors.Wrapf(ctx, err, "stamp claude_session_id of %s %q", verb, subject)
 	}
 	return nil
 }

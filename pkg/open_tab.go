@@ -80,9 +80,9 @@ type OpenTabResult struct {
 	// Note reports a start command that was not sent; empty when every one landed.
 	Note string
 	// Bind reports the page write the open performed itself, nil when it wrote
-	// nothing (a task row, a topic row, or an empty session id). It is written
-	// BEFORE the start commands run, so a start command that never lands cannot
-	// change it.
+	// nothing (a topic row, an empty session id, or a row naming no page). It is
+	// written BEFORE the start commands run, so a start command that never lands
+	// cannot change it.
 	Bind *OpenBind
 }
 
