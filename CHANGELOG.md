@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: **a board answer now settles only the gate it names, so an answer meant for an earlier park can never release or block a later one.** The delivery arm joined an answered card to its producer's *current* park and never read the card's own `request_id`; a producer runs many parks over its life, so a card answering an earlier gate could settle a later one. `BoardDelivery.deliver` now refuses a card whose `RequestID` differs from the current park's, before it builds an answer, and records the refusal through the existing store as `failed` with a `:park-gone` carrier — distinct from a retryable failure, and terminal so the card is dropped rather than re-watched. A card that names no gate (one that predates the route) keeps the existing freshness join, and the message and permission arms both inherit the check. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`.
 ## v0.81.1
 
 - test: **the relayed-card routing is pinned against a real store record, not a hand-built struct.** Every delivery spec built `BoardItem` by hand, so none exercised the `json:"liveness_ref"` decode — the only link between the store and the routing decision, and the one a wrong tag or dropped field would break while leaving every other spec green. `pkg/testdata/board-item-relay.json` is the store's own record for a fleet-triage relay (producer `a360843f…`, a manager; subject `c04f622a…`, a worker); the new spec unmarshals it, asserts `LivenessRef == "owner:c04f622a-0a75-4c19-a027-f745a1733a7b"`, then drives `deliver` and asserts `Answer` targets the subject rather than the producer. Change set: `pkg/board_test.go`, `pkg/testdata/board-item-relay.json` (new), `CHANGELOG.md`.

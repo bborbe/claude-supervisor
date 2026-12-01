@@ -350,6 +350,9 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		return nil
 	}
 	question := *session.Question
+	if d.refusesOtherPark(ctx, item, question) {
+		return nil
+	}
 	answer, ok := answerFor(item, mechanism, question, session)
 	if !ok {
 		return nil
@@ -375,6 +378,34 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 	}
 	log.Printf("board delivery: %s settled %s (%s)", mechanism, question.RequestID, item.ItemID)
 	return nil
+}
+
+// refusesOtherPark reports whether an item names a gate other than the current
+// park, and records that refusal before returning.
+//
+// ⚠️ A card that names its gate settles only that gate. The session lookup in
+// deliver joins by producer, and one producer runs many parks over its life, so
+// without this an answer for an EARLIER park would release or block this one. The
+// request id is the only per-request identity the store carries, so it decides
+// alone when present.
+//
+// The mismatch is permanent, so the refusal is recorded as a terminal attempt and
+// the caller drops the card: returning an error would re-watch it and retry it
+// forever.
+func (d *BoardDelivery) refusesOtherPark(ctx context.Context, item BoardItem, question Question) bool {
+	if item.RequestID == "" || item.RequestID == question.RequestID {
+		return false
+	}
+	log.Printf(
+		"board delivery: item %s names gate %s but the current park is %s — refusing to settle",
+		item.ItemID, item.RequestID, question.RequestID,
+	)
+	if d.Store != nil {
+		if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed"); recordErr != nil {
+			log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
+		}
+	}
+	return true
 }
 
 // answerFor builds the answer one answered item settles its park with.
