@@ -191,6 +191,7 @@ func (r *flaggedReopener) reopenHeadless(
 		PermissionMode: mode,
 		Label:          row.Name,
 		Role:           row.Role,
+		Vault:          row.Vault,
 		Resume:         resume,
 		MCPConfigs:     launcherMCPConfigs(target.Launcher),
 	})

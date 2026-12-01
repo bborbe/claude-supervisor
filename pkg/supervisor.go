@@ -64,6 +64,10 @@ type SpawnOptions struct {
 	// Label is the agent's human name, carried into the permissions record so a
 	// decision is attributable without a second lookup.
 	Label string `json:"label"`
+	// Vault is the vault the spawn is bound to. It decides which family state
+	// root the session's directory is created under, so a spawn for a seibert task
+	// lands in the seibert root. Empty means the primary root.
+	Vault string `json:"vault,omitempty"`
 	// Policy is a per-spawn policy overlay path, evaluated ahead of the user
 	// overlay and the bundled defaults.
 	//
@@ -824,6 +828,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		ID:        id,
 		Cwd:       options.Cwd,
 		Options:   options,
+		Vault:     options.Vault,
 		StartedAt: s.now.Now().Time().UTC(),
 	})
 	if err != nil {

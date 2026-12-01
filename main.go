@@ -385,7 +385,19 @@ func main() {
 	// records through the same writer or `permissions.jsonl` interleaves two
 	// half-open files.
 	decider := &pkg.PermissionDecider{Log: pkg.NewPermissionLog(*permissionLog, now), Now: now}
-	store := pkg.NewSessionStore(*stateDir)
+	// The family list is built before the session store, because the store routes
+	// each session to its own family's state root: a seibert spawn must land under
+	// the seibert root, and the mapping is only knowable once the families are.
+	families, familiesErr := pkg.BuildFamilyConfigs(
+		ctx, familyFlags,
+		*daemonVaultFlag, *sweepGate.vault,
+		*stateDir, *flagged.interval, pkg.SplitTopics(*sweepGate.topics),
+		*fleetPusher.interval > 0,
+	)
+	if familiesErr != nil {
+		log.Fatalf("family config: %v", familiesErr)
+	}
+	store := pkg.NewSessionStoreWithFamilies(*stateDir, familySessionRoots(families))
 	parkedGate := newParkedGate(*stateDir, *attentionURL, now)
 	supervisor, ledger := newSupervisor(
 		ctx, *claudeBin, *listen, *attentionURL, store, decider, *permissionTimeout, now,
@@ -416,16 +428,6 @@ func main() {
 		sweepGateConfigFromFlags(sweepGate),
 		*listen, *mcpTurnTimeout,
 	)
-
-	families, familiesErr := pkg.BuildFamilyConfigs(
-		ctx, familyFlags,
-		*daemonVaultFlag, *sweepGate.vault,
-		*stateDir, *flagged.interval, pkg.SplitTopics(*sweepGate.topics),
-		*fleetPusher.interval > 0,
-	)
-	if familiesErr != nil {
-		log.Fatalf("family config: %v", familiesErr)
-	}
 
 	startFleetFaces(
 		ctx, mux, supervisor, decider, ledger, locks, *attentionURL, *heartbeatInterval,
@@ -984,6 +986,25 @@ func startFleetFaces(
 		ctx, registry, attentionURL, fleetPusherHeartbeat,
 		fleetPusherInterval, fleetPusherWatchInterval, fleetPusherWatchMaxAge, now,
 	)
+}
+
+// familySessionRoots maps each family to the sessions root its children are
+// created under.
+//
+// A family that names no state dir is left out on purpose: it then resolves to
+// the primary root, which is the same default the single-family store already
+// uses. The map is keyed by the family prefix of the vault name, because that is
+// what a spawn's vault resolves to.
+func familySessionRoots(families []pkg.FamilyConfig) map[string]string {
+	roots := make(map[string]string, len(families))
+	for _, family := range families {
+		name := family.Vault.Family()
+		if name == "" || family.StateDir == "" {
+			continue
+		}
+		roots[name] = family.StateDir
+	}
+	return roots
 }
 
 // daemonVaultForLog resolves the vault family this daemon serves and logs whether

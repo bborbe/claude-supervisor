@@ -52,6 +52,7 @@ func (s *RosterToolServer) startHeadless(
 		PermissionMode: mode,
 		Label:          body.Label,
 		Role:           body.Role,
+		Vault:          body.Vault,
 		Policy:         body.Policy,
 		Resume:         body.Resume,
 		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
