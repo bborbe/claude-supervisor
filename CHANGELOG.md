@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- fix: **a card whose session holds no park now records a terminal `park-gone` attempt instead of dropping silently.** `deliver`'s `session == nil || session.Question == nil` branch returned with no attempt record, so an answer whose park was gone read as `never_attempted` — the same shape as an answer no carrier ever tried, and invisible to the SC4 misroute probe. The branch is split: `session == nil` (not this process's session) still stays silent so non-owners cannot outvote the owner; `session.Question == nil` (this process's session, no park) records `failed` with a `:park-gone` carrier and drops the card. Tests: a no-park owner records the attempt; a missing session records nothing.
+
 ## v0.81.2
 
 - fix: **a board answer now settles only the gate it names, so an answer meant for an earlier park can never release or block a later one.** The delivery arm joined an answered card to its producer's *current* park and never read the card's own `request_id`; a producer runs many parks over its life, so a card answering an earlier gate could settle a later one. `BoardDelivery.deliver` now refuses a card whose `RequestID` differs from the current park's, before it builds an answer, and records the refusal through the existing store as `failed` with a `:park-gone` carrier — distinct from a retryable failure, and terminal so the card is dropped rather than re-watched. A card that names no gate (one that predates the route) keeps the existing freshness join, and the message and permission arms both inherit the check. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`.

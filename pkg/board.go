@@ -343,10 +343,21 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		return errors.Wrapf(ctx, err, "list sessions for %s", item.ItemID)
 	}
 	session := findSession(sessions, subjectSessionID(item))
-	if session == nil || session.Question == nil {
-		// Not this process's park, or nothing parked. Only the owner records an
-		// attempt; every other reader stays silent so ~N non-owners cannot
+	if session == nil {
+		// Not this process's session: stay silent so ~N non-owners cannot
 		// outvote the owner's real outcome.
+		return nil
+	}
+	if session.Question == nil {
+		// This process owns the session and it holds no park, so the park the
+		// card answers is gone. Record a terminal attempt before dropping the
+		// card: a silent drop is indistinguishable from an answer no carrier
+		// ever tried, which is the gap SC4's probe cannot see.
+		if d.Store != nil {
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed"); recordErr != nil {
+				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
+			}
+		}
 		return nil
 	}
 	question := *session.Question
