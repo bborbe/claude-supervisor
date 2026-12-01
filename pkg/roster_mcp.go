@@ -742,7 +742,9 @@ func (s *RosterToolServer) answerPermission(
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
 	// The settle instant, captured before the bookkeeping below so `latency_ms`
-	// measures park-to-settle and excludes both the probe and the post-settle work.
+	// measures park-to-settle and excludes the post-settle work. ⚠️ It DOES include
+	// the tier probe above, which must precede the refusal decision — enforcement
+	// moves that latency onto the answer path by design.
 	settledAt := s.currentDateTime().Now()
 	// Record WHO answered, for the child's own hook to stamp on the close it
 	// writes. The close line's `answerer_kind` has no other source: by the time

@@ -82,4 +82,43 @@ var _ = ginkgo.Describe("answer_permission tier enforcement", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
 	})
+
+	ginkgo.It("returns answer_tier on a successful answer", func() {
+		scripts.results[answerTierEnforceScript] = ScriptResult{
+			ExitCode: 0,
+			Stdout: `{"allowed":true,"expected":"mgr-1","tier":"goal",` +
+				`"answerer":"mgr-1","reason":"the goal manager owns it"}`,
+		}
+		reply, err := server.answerPermission(
+			ctx, json.RawMessage(answerTierEnforceBody), "mgr-1",
+		)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(reply).To(gomega.ContainSubstring("answer_tier"))
+		gomega.Expect(reply).To(gomega.ContainSubstring("mgr-1"))
+	})
+
+	ginkgo.It("refuses a non-tier caller on a permission park too", func() {
+		supervisor.question = &Question{
+			RequestID: "r1",
+			Kind:      AnswerKindPermission,
+			ToolName:  "Bash",
+			Input:     map[string]any{"command": "ls"},
+		}
+		server.PermissionTierScript = "/scripts/permission-tier.py"
+		scripts.results["/scripts/permission-tier.py"] = ScriptResult{
+			Stdout: `{"tier":"manager","form":null,"reason":"manager"}`,
+		}
+		scripts.results[answerTierEnforceScript] = ScriptResult{
+			ExitCode: 1,
+			Stdout: `{"allowed":false,"expected":"mgr-1","tier":"goal",` +
+				`"answerer":"spawner","reason":"the goal manager owns it"}`,
+		}
+		_, err := server.answerPermission(
+			ctx, json.RawMessage(`{"agent_id":"w1","request_id":"r1","behavior":"allow"}`),
+			"spawner",
+		)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("expected tier"))
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+	})
 })
