@@ -5,9 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
 ## Unreleased
 
 - feat: **`answer_permission` records which manager tier must answer a worker's park.** `RosterToolServer.AnswerTierScript` wires claude-supervisor's new `answer-tier.py`, which resolves the worker's expected tier (goal manager → declaring topic → Fleet Manager) from `owner.py`'s ladder over the vault index. `answer_permission` logs a mismatch and adds an `answer_tier` field to its reply; it does **not** refuse on a mismatch — refusing the spawner before a non-spawner answer can be delivered through this daemon's stdin would strand the worker on the 15-minute deny. A probe that cannot run is `cannot-tell`, never a refusal. Change set: `pkg/answer_tier.go`, `pkg/answer_tier_test.go`, `pkg/roster_mcp.go`, `main.go`, `CHANGELOG.md`.
+
+## v0.82.0
+
+- fix: **a `role: human` task opened as a tab now stamps its `claude_session_id` at open, so the board shows Live instead of Start.** `BindOpenedPage` returned a nil bind for every kind but `goal`, on the stated assumption that "the headless spawn binds" a task row — false for a tab, because a `role: human` task never takes the spawn path and its start command may not land. Measured 2026-12-01: three flagged rows opened as tabs at 10:43 and the board showed `Start` until `/vault-cli:work-on-task` ran behind the readiness gate ~9 minutes later, and one row never got the stamp at all. The binder now resolves the page verb from the kind (`goal`/`task`), still refuses a topic row, and keeps the write-only-when-empty rule. Tests: `pkg/open_page_bind_test.go` pins the task stamp argv and the no-overwrite case.
+- feat: **The board arm records which session it typed into.** `BoardStore.RecordAttempt` carried the arm and the outcome but not the target, so every `claude-wrapper:board` attempt was permanently unjoinable: the attention store's `target_session` field (attention-controller v0.117.0) stayed empty for this arm, and a wrong-pane delivery was indistinguishable from a correct one — both read `delivered` with only a carrier named. `RecordAttempt` gains a required `targetSession`, `boardStore` sends it in the POST body, and `deliver` passes the session it resolved (`subjectSessionID` → the session it actually answered), including the two refusal paths that record a terminal `:park-gone` attempt. Tests: the delivered spec now asserts the recorded target (`session-1`), and the client contract test pins the exact POST body including `target_session`. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`.
 
 ## v0.81.6
 

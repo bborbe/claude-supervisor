@@ -61,6 +61,7 @@ type fakeBoardStore struct {
 	// carriers records the carrier of each recorded attempt, so a spec can assert
 	// the reason suffix (`:park-gone`) rather than only the outcome.
 	carriers  []string
+	targets   []string
 	openCalls int
 	answers   []string
 	// answerRequestIDs records the request id each close named, so a spec can
@@ -105,9 +106,11 @@ func (s *fakeBoardStore) RecordAttempt(
 	itemID string,
 	carrier string,
 	outcome string,
+	targetSession string,
 ) error {
 	s.attempts = append(s.attempts, itemID+"="+outcome)
 	s.carriers = append(s.carriers, carrier)
+	s.targets = append(s.targets, targetSession)
 	return nil
 }
 
@@ -232,6 +235,9 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+			// The record names the session the arm actually typed into: without it a
+			// wrong-pane delivery is indistinguishable from a right one.
+			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
 		})
 
 		ginkgo.It("records a terminal park-gone attempt when the owner holds no park", func() {
@@ -612,14 +618,15 @@ var _ = ginkgo.Describe("boardStore", func() {
 
 		store := NewBoardStore(server.URL, nil)
 		gomega.Expect(store.RecordAttempt(
-			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed",
+			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed", "session-1",
 		)).To(gomega.Succeed())
 
 		gomega.Expect(method).To(gomega.Equal(http.MethodPost))
 		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/attempt"))
 		gomega.Expect(got).To(gomega.Equal(map[string]string{
-			"carrier": "claude-wrapper:board:park-gone",
-			"outcome": "failed",
+			"carrier":        "claude-wrapper:board:park-gone",
+			"outcome":        "failed",
+			"target_session": "session-1",
 		}))
 	})
 
