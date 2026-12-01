@@ -512,6 +512,8 @@ measured 2026-10-29, when an answer was recorded and never delivered and a worke
 sat on its modal for three hours. See
 [`docs/regression-2026-10-29-answer-recorded-not-delivered.md`](docs/regression-2026-10-29-answer-recorded-not-delivered.md).
 
+⚠️ A board card settles only the park its `request_id` names. `deliver` joins the card to its producer's **current** park, and a producer runs many parks over its life, so a card answering an earlier gate is refused rather than allowed to release the later one. The refusal is recorded as a `failed` attempt whose carrier ends `:park-gone`, and the card is dropped instead of re-watched. A card with no `request_id` (one that predates the route) keeps the freshness join.
+
 ## License
 
 BSD-style, see [LICENSE](LICENSE). Copyright (c) Benjamin Borbe.

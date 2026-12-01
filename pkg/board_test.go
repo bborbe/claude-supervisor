@@ -54,10 +54,13 @@ func (b *boardSupervisor) Answer(
 
 // boardStore is the attention store in memory.
 type fakeBoardStore struct {
-	items     []BoardItem
-	getErr    error
-	openErr   error
-	attempts  []string
+	items    []BoardItem
+	getErr   error
+	openErr  error
+	attempts []string
+	// carriers records the carrier of each recorded attempt, so a spec can assert
+	// the reason suffix (`:park-gone`) rather than only the outcome.
+	carriers  []string
 	openCalls int
 	answers   []string
 	// answerRequestIDs records the request id each close named, so a spec can
@@ -104,6 +107,7 @@ func (s *fakeBoardStore) RecordAttempt(
 	outcome string,
 ) error {
 	s.attempts = append(s.attempts, itemID+"="+outcome)
+	s.carriers = append(s.carriers, carrier)
 	return nil
 }
 
@@ -194,6 +198,69 @@ var _ = ginkgo.Describe("board delivery", func() {
 			_, ok := answerFor(item, "permission", *session.Question, session)
 
 			gomega.Expect(ok).To(gomega.BeTrue())
+		})
+	})
+
+	ginkgo.Describe("request identity", func() {
+		// ⚠️ A producer runs many parks over its life. A card answering an earlier
+		// gate must never settle the current one, and the current-park lookup alone
+		// is a producer-level join that cannot tell them apart.
+		ginkgo.It("refuses a card that names a gate other than the current park", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+		})
+
+		ginkgo.It("settles a card that names the current gate", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		ginkgo.It("settles a card that names no gate exactly as before", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), permissionItem(""), "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		ginkgo.It("refuses a message card that names a gate other than the current park", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.RequestID = "req-old"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "use the staging bucket"}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
 		})
 	})
 
@@ -497,6 +564,48 @@ var _ = ginkgo.Describe("answer close", func() {
 			store := NewBoardStore(server.URL, nil)
 			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).ToNot(gomega.Succeed())
 		})
+	})
+})
+
+var _ = ginkgo.Describe("boardStore", func() {
+	ginkgo.It("RecordAttempt posts the carrier and outcome to the attempt route", func() {
+		var got map[string]string
+		var path, method string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			method = r.Method
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		store := NewBoardStore(server.URL, nil)
+		gomega.Expect(store.RecordAttempt(
+			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed",
+		)).To(gomega.Succeed())
+
+		gomega.Expect(method).To(gomega.Equal(http.MethodPost))
+		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/attempt"))
+		gomega.Expect(got).To(gomega.Equal(map[string]string{
+			"carrier": "claude-wrapper:board:park-gone",
+			"outcome": "failed",
+		}))
+	})
+
+	// The guard is a silent no-op if the single-item read omits request_id, so the
+	// decode is pinned against the wire shape the store sends.
+	ginkgo.It("Get decodes request_id from the single-item read", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"answered","request_id":"req-1"}`))
+		}))
+		defer server.Close()
+
+		store := NewBoardStore(server.URL, nil)
+		item, err := store.Get(context.Background(), "item-1")
+
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(item.RequestID).To(gomega.Equal("req-1"))
 	})
 })
 
