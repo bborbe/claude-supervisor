@@ -23,6 +23,12 @@ const (
 // tick would act on this cycle, using the tick's own reason tokens, so a manager
 // reads one deterministic verdict instead of re-deriving it from the vault and
 // the wrapper log.
+// ReasonForeignVault is the token a tick reports for a row of a vault family it
+// does not serve. A consolidated daemon runs one tick per family, so each tick
+// sees the other families' rows as foreign; the merged endpoint drops them,
+// because the owning tick reports the same row.
+const ReasonForeignVault = "foreign-vault"
+
 type OpenableEntry struct {
 	Vault     string `json:"vault"`
 	Kind      string `json:"kind"`
