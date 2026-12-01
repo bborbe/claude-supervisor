@@ -158,3 +158,40 @@ var _ = ginkgo.Describe("family-routed session store", func() {
 		gomega.Expect(statErr).NotTo(gomega.HaveOccurred())
 	})
 })
+
+var _ = ginkgo.Describe("family store existing-session placement", func() {
+	var (
+		ctx         context.Context
+		dir         string
+		primary     string
+		seibertRoot string
+		store       SessionStore
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		dir = ginkgo.GinkgoT().TempDir()
+		primary = filepath.Join(dir, "claude-wrapper", "sessions")
+		seibertRoot = filepath.Join(dir, "claude-wrapper-brogrammers", "sessions")
+		store = NewSessionStoreWithFamilies(primary, map[string]string{"seibert": seibertRoot})
+	})
+
+	ginkgo.It("keeps a session that already lies under the primary root there", func() {
+		files, err := store.Create(ctx, SessionRecord{ID: "legacy"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_ = files.Stdin.Close()
+		_ = files.ChildStdin.Close()
+		_ = files.EventsWriter.Close()
+
+		// A later save that learns the vault must not migrate the session.
+		gomega.Expect(store.Save(ctx, SessionRecord{
+			ID:    "legacy",
+			Vault: "seibert-brogrammers",
+		})).To(gomega.Succeed())
+
+		_, statErr := os.Stat(filepath.Join(primary, "legacy", sessionRecordName))
+		gomega.Expect(statErr).NotTo(gomega.HaveOccurred())
+		_, statErr = os.Stat(filepath.Join(seibertRoot, "legacy"))
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue())
+	})
+})

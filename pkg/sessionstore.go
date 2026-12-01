@@ -177,16 +177,23 @@ func (s *sessionStore) familyRoots() []string {
 	return roots
 }
 
-// dirForRecord resolves the directory a record belongs in: its vault family's
-// root when the vault is mapped, otherwise wherever the session already lies
-// (and the primary root for a new session with no vault).
+// dirForRecord resolves the directory a record belongs in.
+//
+// An existing session keeps the directory it already lies in — a record written
+// before the vault was recorded must not be rewritten into another root, which
+// would leave its FIFO and event file behind. Only a session that exists nowhere
+// yet is placed under its vault family's root.
 func (s *sessionStore) dirForRecord(record SessionRecord) string {
+	existing := s.dirFor(record.ID)
+	if _, err := os.Stat(existing); err == nil {
+		return existing
+	}
 	if family := vaultFamily(record.Vault); family != "" {
 		if root, ok := s.byFamily[family]; ok && root != "" {
 			return filepath.Join(root, record.ID)
 		}
 	}
-	return s.dirFor(record.ID)
+	return existing
 }
 
 // dirFor finds the directory an existing session lives in, searching the primary

@@ -313,3 +313,10 @@ var _ = ginkgo.Describe("DaemonVaultForFamilies", func() {
 		gomega.Expect(DaemonVaultForFamilies(base, nil)).To(gomega.Equal(base))
 	})
 })
+
+var _ = ginkgo.Describe("ResolveDaemonVault with an empty list", func() {
+	ginkgo.It("does not panic on -vault \",\" and disables the guard", func() {
+		resolved := ResolveDaemonVault(context.Background(), nil, ",", "")
+		gomega.Expect(resolved.Enabled()).To(gomega.BeFalse())
+	})
+})

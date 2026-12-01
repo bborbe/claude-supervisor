@@ -52,8 +52,13 @@ const (
 	// asks it to take the next unchecked subtask on its anchored task, and it has
 	// none, so the wake is unactionable by construction.
 	OutcomeSkipUnanchored = "skip:unanchored"
-	OutcomeDryRun         = "dry-run"
-	OutcomeDelivered      = "delivered"
+	// OutcomeSkipForeignFamily is a session whose vault family this pusher does
+	// not wake. It is the per-family gate: the consolidated daemon's private
+	// family keeps its wakes and the seibert family keeps none, exactly as the two
+	// separate daemons behaved.
+	OutcomeSkipForeignFamily = "skip:foreign-family"
+	OutcomeDryRun            = "dry-run"
+	OutcomeDelivered         = "delivered"
 )
 
 // FleetPusherRow is one session's outcome in one tick.
@@ -122,6 +127,15 @@ type FleetPusher struct {
 	// Sessions scopes the tick to explicit session ids. Empty means every live
 	// session.
 	Sessions []string
+	// Families is the set of vault families whose sessions this tick may wake.
+	// Nil means every family, which is the single-family deployment.
+	//
+	// A session's family comes from VaultOf; a session whose vault is unknown (a
+	// tab spawned outside the wrapper, or a record written before the vault was
+	// recorded) is never skipped on this ground.
+	Families map[string]bool
+	// VaultOf resolves a session's vault. Nil disables the family gate.
+	VaultOf func(ctx context.Context, sessionID string) string
 	// Send opts in to typing. The default is a dry run, so the tick can be
 	// exercised against the live fleet without waking anyone.
 	Send bool
@@ -283,6 +297,14 @@ func (p *FleetPusher) rowFor(
 	if listed && strings.HasPrefix(strings.TrimSpace(entry.Name), PusherNamePrefix) {
 		row.Outcome = OutcomeSkipPusher
 		return row
+	}
+	// The per-family gate runs before liveness: a session of a family this tick
+	// does not wake is not this tick's to consider, whatever its state.
+	if p.Families != nil && p.VaultOf != nil {
+		if family := vaultFamily(p.VaultOf(ctx, id)); family != "" && !p.Families[family] {
+			row.Outcome = OutcomeSkipForeignFamily
+			return row
+		}
 	}
 	if !listed {
 		row.Outcome = OutcomeSkipNotLive

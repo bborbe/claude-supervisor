@@ -35,6 +35,11 @@ type FamilyConfig struct {
 	// wakes. Today only the private family does; the seibert daemon runs with
 	// the pusher off, and a consolidated process must not change that.
 	FleetPusher bool
+	// fleetPusherSet records that the `-family` value named `fleet-pusher`
+	// explicitly, so inherit can tell "false" from "omitted". Without it a family
+	// that says nothing about the pusher would silently disable a wake its
+	// globals enable.
+	fleetPusherSet bool
 }
 
 // ParseFamilyConfig parses one `-family` value.
@@ -83,6 +88,7 @@ func ParseFamilyConfig(ctx context.Context, value string) (FamilyConfig, error) 
 				)
 			}
 			config.FleetPusher = enabled
+			config.fleetPusherSet = true
 		default:
 			return FamilyConfig{}, errors.Errorf(
 				ctx, "family config %q: unknown key %q", value, key,
@@ -145,6 +151,9 @@ func inherit(base FamilyConfig, parsed FamilyConfig) FamilyConfig {
 	if len(config.Topics) == 0 {
 		config.Topics = append([]string(nil), base.Topics...)
 	}
+	if !config.fleetPusherSet {
+		config.FleetPusher = base.FleetPusher
+	}
 	return config
 }
 
@@ -163,4 +172,23 @@ func splitTopics(raw string) []string {
 		}
 	}
 	return topics
+}
+
+// FamilySessionRoots maps each family to the sessions root its children are
+// created under.
+//
+// A family that names no state dir is left out on purpose: it then resolves to
+// the primary root, which is the same default the single-family store already
+// uses. The map is keyed by the family prefix of the vault name, because that is
+// what a spawn's vault resolves to.
+func FamilySessionRoots(families []FamilyConfig) map[string]string {
+	roots := make(map[string]string, len(families))
+	for _, family := range families {
+		name := family.Vault.Family()
+		if name == "" || family.StateDir == "" {
+			continue
+		}
+		roots[name] = family.StateDir
+	}
+	return roots
 }

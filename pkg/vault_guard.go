@@ -182,17 +182,26 @@ func ResolveDaemonVault(
 	}
 	if name != "" {
 		names := splitVaultNames(name)
-		primary := resolveVault(list, names[0])
-		resolved := DaemonVault{Name: primary.Name, Path: primary.Path}
-		for _, extra := range names[1:] {
-			resolved.Also = append(resolved.Also, resolveVault(list, extra))
+		if len(names) == 0 {
+			// `-vault ","` names nothing; fall through to the sweep path rather
+			// than indexing an empty slice at startup.
+			name = ""
+		} else {
+			primary := resolveVault(list, names[0])
+			resolved := DaemonVault{Name: primary.Name, Path: primary.Path}
+			for _, extra := range names[1:] {
+				resolved.Also = append(resolved.Also, resolveVault(list, extra))
+			}
+			return resolved
 		}
-		return resolved
 	}
 	for _, vault := range list {
 		if vault.Path != "" && sameVaultPath(vault.Path, sweepPath) {
 			return DaemonVault{Name: vault.Name, Path: vault.Path}
 		}
+	}
+	if strings.TrimSpace(sweepPath) == "" {
+		return DaemonVault{}
 	}
 	return DaemonVault{Name: filepath.Base(sweepPath), Path: sweepPath}
 }

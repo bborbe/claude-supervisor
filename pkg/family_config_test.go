@@ -94,3 +94,45 @@ var _ = ginkgo.Describe("family config", func() {
 		})
 	})
 })
+
+var _ = ginkgo.Describe("FamilySessionRoots", func() {
+	ginkgo.It("maps each family with a state dir to that dir", func() {
+		roots := FamilySessionRoots([]FamilyConfig{
+			{Vault: DaemonVault{Name: "private-personal"}, StateDir: "/state/private"},
+			{Vault: DaemonVault{Name: "seibert-brogrammers"}, StateDir: "/state/seibert"},
+		})
+		gomega.Expect(roots).To(gomega.Equal(map[string]string{
+			"private": "/state/private",
+			"seibert": "/state/seibert",
+		}))
+	})
+
+	ginkgo.It("leaves out a family with no state dir", func() {
+		roots := FamilySessionRoots([]FamilyConfig{
+			{Vault: DaemonVault{Name: "private-personal"}},
+		})
+		gomega.Expect(roots).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("family fleet-pusher inheritance", func() {
+	ginkgo.It("keeps the global pusher value when a family omits it", func() {
+		families, err := BuildFamilyConfigs(
+			context.Background(),
+			[]string{"vault=seibert-brogrammers"},
+			"private-personal", "", "", time.Minute, nil, true,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(families[0].FleetPusher).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("honours an explicit fleet-pusher=false", func() {
+		families, err := BuildFamilyConfigs(
+			context.Background(),
+			[]string{"vault=seibert-brogrammers,fleet-pusher=false"},
+			"private-personal", "", "", time.Minute, nil, true,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(families[0].FleetPusher).To(gomega.BeFalse())
+	})
+})
