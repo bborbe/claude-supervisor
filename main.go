@@ -530,6 +530,13 @@ func installParkWaker(
 		Recorder: &pkg.FileWakeRecorder{
 			Path: pkg.ParkWakeRecordPath(stateDir),
 		},
+		// Wake the manager that MUST answer, not the spawner: the answer path
+		// refuses a non-tier caller, so the spawner's wake would leave the expected
+		// tier unwoken and strand the worker on the 15-minute deny.
+		ExpectedTier: &pkg.ExecAnswerTierResolver{
+			Scripts: pkg.ExecScriptRunner{},
+			Script:  expandHome(pkg.DefaultAnswerTierScript),
+		},
 	})
 }
 
