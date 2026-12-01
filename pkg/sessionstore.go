@@ -47,6 +47,11 @@ type SessionRecord struct {
 	Cwd       string       `json:"cwd"`
 	Options   SpawnOptions `json:"options"`
 	StartedAt time.Time    `json:"started_at"`
+	// Vault is the vault the spawn was bound to. It decides which family state
+	// root the session's directory is created under, so a seibert session lands in
+	// the seibert root instead of the primary's. Empty on a record written before
+	// the field existed; such a record is found where it already lies.
+	Vault string `json:"vault,omitempty"`
 	// ChildStartedAt is the child process's own start time, captured at spawn and
 	// preserved across adoption. A pid alone cannot identify a process — the
 	// kernel reuses it — so a successor compares this against the pid's current
@@ -124,12 +129,83 @@ func NewSessionStore(dir string) SessionStore {
 	return &sessionStore{root: dir}
 }
 
+// NewSessionStoreWithFamilies routes each session to its own family's root.
+//
+// byFamily maps a family to that family's sessions root; an unmapped record, or
+// one written before the vault was recorded, lands under dir. Reads search the
+// primary root and every family root.
+func NewSessionStoreWithFamilies(dir string, byFamily map[string]string) SessionStore {
+	return &sessionStore{root: dir, byFamily: byFamily}
+}
+
 type sessionStore struct {
 	root string
+	// byFamily maps a vault family to its own sessions root. Nil or empty means
+	// one root, which is exactly the pre-consolidation behaviour.
+	byFamily map[string]string
 	// mu serialises record writes. Callers persist from different goroutines — a
 	// question from an HTTP handler, an interruption verdict from the drain — and
 	// both do a read-modify-write of the same file.
 	mu sync.Mutex
+}
+
+// familyRoots returns the distinct family roots, in a stable order, so a read
+// searches each one exactly once.
+func (s *sessionStore) familyRoots() []string {
+	if len(s.byFamily) == 0 {
+		return nil
+	}
+	families := make([]string, 0, len(s.byFamily))
+	for family := range s.byFamily {
+		families = append(families, family)
+	}
+	sort.Strings(families)
+	roots := make([]string, 0, len(families))
+	seen := map[string]bool{}
+	for _, family := range families {
+		root := s.byFamily[family]
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		roots = append(roots, root)
+	}
+	return roots
+}
+
+// dirForRecord resolves a record's directory: an existing session keeps where it
+// lies (moving it would strand its FIFO and event file); a new one goes under its
+// family's root.
+func (s *sessionStore) dirForRecord(record SessionRecord) string {
+	existing := s.dirFor(record.ID)
+	if _, err := os.Stat(existing); err == nil {
+		return existing
+	}
+	if family := vaultFamily(record.Vault); family != "" {
+		if root, ok := s.byFamily[family]; ok && root != "" {
+			return filepath.Join(root, record.ID)
+		}
+	}
+	return existing
+}
+
+// dirFor finds an existing session's directory, primary root first. A session
+// that exists nowhere resolves to the primary root.
+func (s *sessionStore) dirFor(id string) string {
+	primary, err := SessionRoot(context.Background(), s.root, "", nil)
+	if err != nil {
+		return ""
+	}
+	if _, statErr := os.Stat(filepath.Join(primary, id)); statErr == nil {
+		return filepath.Join(primary, id)
+	}
+	for _, root := range s.familyRoots() {
+		dir := filepath.Join(root, id)
+		if _, statErr := os.Stat(dir); statErr == nil {
+			return dir
+		}
+	}
+	return filepath.Join(primary, id)
 }
 
 func (s *sessionStore) sessionsRoot(ctx context.Context) (string, error) {
@@ -170,19 +246,14 @@ func SessionRoot(ctx context.Context, dir, home string, getenv func(string) stri
 	return filepath.Join(home, ".claude", "state", "claude-wrapper", "sessions"), nil
 }
 
+// Dir returns the directory an existing session lives in, or the primary root's
+// candidate path when the session exists nowhere yet.
 func (s *sessionStore) Dir(id string) string {
-	root, err := s.sessionsRoot(context.Background())
-	if err != nil {
-		// A home directory that cannot be resolved leaves no sensible place to
-		// write; the empty string makes Create fail loudly instead of writing into
-		// the process's working directory.
-		return ""
-	}
-	return filepath.Join(root, id)
+	return s.dirFor(id)
 }
 
 func (s *sessionStore) Create(ctx context.Context, record SessionRecord) (*SessionFiles, error) {
-	dir := s.Dir(record.ID)
+	dir := s.dirForRecord(record)
 	if dir == "" {
 		return nil, errors.Errorf(ctx, "session state directory is not resolvable")
 	}
@@ -257,7 +328,7 @@ func (s *sessionStore) Save(ctx context.Context, record SessionRecord) error {
 // and its event history orphaned. Rename is atomic, so the last writer wins
 // whole.
 func (s *sessionStore) saveLocked(ctx context.Context, record SessionRecord) error {
-	dir := s.Dir(record.ID)
+	dir := s.dirForRecord(record)
 	if dir == "" {
 		return errors.Errorf(ctx, "session state directory is not resolvable")
 	}
@@ -322,36 +393,46 @@ func (s *sessionStore) Load(ctx context.Context, id string) (*SessionRecord, err
 	return &record, nil
 }
 
+// List returns every record under the primary root and every family root,
+// deduplicated: adoption must find the children started under each family.
 func (s *sessionStore) List(ctx context.Context) ([]SessionRecord, error) {
-	root, err := s.sessionsRoot(ctx)
+	primary, err := s.sessionsRoot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+	roots := append([]string{primary}, s.familyRoots()...)
+	records := make([]SessionRecord, 0, 128)
+	seen := map[string]bool{}
+	for _, root := range roots {
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			if os.IsNotExist(readErr) {
+				continue
+			}
+			return nil, errors.Wrapf(ctx, readErr, "read session root %q failed", root)
 		}
-		return nil, errors.Wrapf(ctx, err, "read session root %q failed", root)
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() {
+				names = append(names, entry.Name())
+			}
 		}
-	}
-	sort.Strings(names)
-	records := make([]SessionRecord, 0, len(names))
-	for _, name := range names {
-		record, loadErr := s.Load(ctx, name)
-		if loadErr != nil {
-			// A directory with no readable record is not a session; it is either a
-			// half-written spawn or debris. Skipping it is the difference between a
-			// restart that adopts what it can and one that refuses to start.
-			continue
+		sort.Strings(names)
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			record, loadErr := s.Load(ctx, name)
+			if loadErr != nil {
+				// A directory with no readable record is not a session; it is either a
+				// half-written spawn or debris. Skipping it is the difference between a
+				// restart that adopts what it can and one that refuses to start.
+				continue
+			}
+			seen[name] = true
+			record.Dir = name
+			records = append(records, *record)
 		}
-		record.Dir = name
-		records = append(records, *record)
 	}
 	return records, nil
 }

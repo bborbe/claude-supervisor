@@ -53,12 +53,36 @@ type flaggedTickFlags struct {
 var flaggedTickVaultAPIURL = flag.String("vault-api-url", "http://localhost:9091/api/v1",
 	"base URL of the local vault-api the flagged tick reads its rows from")
 
-// daemonVaultFlag names the vault this daemon serves, so a spawn or open into
-// another vault family is refused. Package-level because main is at its funlen
-// ceiling; it defaults to the vault of -sweep-gate-vault when empty.
+// daemonVaultFlag names the vault(s) this daemon serves, so a spawn or open into
+// another vault family is refused. A comma-separated list makes one daemon serve
+// several families — the consolidated deployment, where a row has exactly one
+// owner. Package-level because main is at its funlen ceiling; it defaults to the
+// vault of -sweep-gate-vault when empty.
 var daemonVaultFlag = flag.String("vault", "",
-	"vault name this daemon serves; a spawn or open into another vault family is refused. "+
-		"Defaults to the vault of -sweep-gate-vault")
+	"vault name(s) this daemon serves, comma-separated; a spawn or open into another "+
+		"vault family is refused. Defaults to the vault of -sweep-gate-vault")
+
+// familyFlag collects the repeated -family values that give a consolidated
+// daemon one config per vault family. Empty means the global flags describe the
+// single family — every deployment that predates consolidation.
+type familyFlag []string
+
+// String renders the collected values for the flag package's usage output.
+func (f *familyFlag) String() string { return strings.Join(*f, " | ") }
+
+// Set appends one -family value.
+func (f *familyFlag) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+var familyFlags familyFlag
+
+func init() {
+	flag.Var(&familyFlags, "family",
+		"one vault family this daemon serves: vault=<name>,state-dir=<path>,interval=<dur>,"+
+			"topics=<a;b>,fleet-pusher=<bool>; repeatable. Omitted fields inherit the global flags")
+}
 
 // managerDriveLineFlag is the line the unblock drive types into a waiting
 // manager's pane. It is daemon configuration and never a request field, so a
@@ -361,7 +385,19 @@ func main() {
 	// records through the same writer or `permissions.jsonl` interleaves two
 	// half-open files.
 	decider := &pkg.PermissionDecider{Log: pkg.NewPermissionLog(*permissionLog, now), Now: now}
-	store := pkg.NewSessionStore(*stateDir)
+	// The family list is built before the session store, because the store routes
+	// each session to its own family's state root: a seibert spawn must land under
+	// the seibert root, and the mapping is only knowable once the families are.
+	families, familiesErr := pkg.BuildFamilyConfigs(
+		ctx, familyFlags,
+		*daemonVaultFlag, *sweepGate.vault,
+		*stateDir, *flagged.interval, pkg.SplitTopics(*sweepGate.topics),
+		*fleetPusher.interval > 0,
+	)
+	if familiesErr != nil {
+		log.Fatalf("family config: %v", familiesErr)
+	}
+	store := pkg.NewSessionStoreWithFamilies(*stateDir, pkg.FamilySessionRoots(families))
 	parkedGate := newParkedGate(*stateDir, *attentionURL, now)
 	supervisor, ledger := newSupervisor(
 		ctx, *claudeBin, *listen, *attentionURL, store, decider, *permissionTimeout, now,
@@ -394,8 +430,8 @@ func main() {
 	)
 
 	startFleetFaces(
-		ctx, mux, supervisor, decider, ledger, locks, *attentionURL, *heartbeatInterval,
-		*flagged.interval,
+		ctx, mux, supervisor, decider, ledger, store, locks, *attentionURL, *heartbeatInterval,
+		families,
 		*fleetPusher.interval, *fleetPusher.watchInterval, *fleetPusher.watchMaxAge,
 		*fleetPusher.heartbeat, parkedGate, *stateDir, *keepalive,
 		openPathsFromFlags(open), *daemonVaultFlag, *sweepGate.vault,
@@ -859,11 +895,14 @@ func startFleetFaces(
 	// than being built here because the supervisor writes the turn-end verdict
 	// through the same client — one writer, one timeout, one attribution line.
 	ledger pkg.LedgerReader,
+	// sessions is the one session store: the fleet pusher reads a session's vault
+	// from it to gate wakes per family, the same store the supervisor writes.
+	sessions pkg.SessionStore,
 	// locks is the one per-session lock set; set_agent_permission_mode fails fast on it.
 	locks *pkg.SessionLocks,
 	attentionURL string,
 	heartbeatInterval time.Duration,
-	flaggedTickInterval time.Duration,
+	families []pkg.FamilyConfig,
 	fleetPusherInterval time.Duration,
 	fleetPusherWatchInterval time.Duration,
 	fleetPusherWatchMaxAge time.Duration,
@@ -886,7 +925,7 @@ func startFleetFaces(
 	// refused by name.
 	tabs := pkg.NewTabClient("")
 	vaults := pkg.NewVaultCLILister()
-	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath)
+	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
@@ -914,28 +953,41 @@ func startFleetFaces(
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
 	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now)
 
-	flaggedTick := newFlaggedTick(
-		supervisor, heartbeats,
-		openExecutor,
-		pkg.NewFlaggedReopener(supervisor, tabSpawner, vaults, ledger, now),
-		caps,
-		registry,
-		ledger,
-		now,
-		parked,
-		ownVault,
-		stateDir,
-		flaggedTickInterval,
-		attentionURL,
-	)
-	// The read half of the same decision: GET /api/1.0/openable reports what the
-	// tick would open or hold, from the tick's own gates. Mounted only when the
-	// tick runs — a disabled tick has no verdict to report.
-	if flaggedTickInterval > 0 {
-		mux.Handle("/api/1.0/openable", handler.Openable(flaggedTick))
+	// One flagged tick per vault family. Each carries its own vault, its own row
+	// cache and its own cadence, so a consolidated daemon keeps every family's
+	// value instead of inheriting the primary's; with no -family the list holds
+	// the single family the global flags describe, which is today's behaviour.
+	//
+	// The loops partition the row set by vault family, so no two ticks can select
+	// the same row — the one-owner guarantee the family gate used to police.
+	openableSources := make([]handler.OpenableSource, 0, len(families))
+	for _, family := range families {
+		if family.Interval <= 0 {
+			continue
+		}
+		familyTick := newFlaggedTick(
+			supervisor, heartbeats,
+			openExecutor,
+			pkg.NewFlaggedReopener(supervisor, tabSpawner, vaults, ledger, now),
+			caps,
+			registry,
+			ledger,
+			now,
+			parked,
+			family.Vault,
+			family.StateDir,
+			family.Interval,
+			attentionURL,
+		)
+		openableSources = append(openableSources, familyTick)
+		go startFlaggedTick(ctx, family.Interval, familyTick, ledger, registry, now)
 	}
-
-	go startFlaggedTick(ctx, flaggedTickInterval, flaggedTick, ledger, registry, now)
+	// The read half of the same decision: GET /api/1.0/openable reports what
+	// every family's tick would open or hold, from the ticks' own gates. One
+	// merged payload, so the board keeps its single URL.
+	if len(openableSources) > 0 {
+		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
+	}
 
 	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
 	startTickJobs(ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open, stateDir, now)
@@ -943,7 +995,46 @@ func startFleetFaces(
 	startFleetPusherJobs(
 		ctx, registry, attentionURL, fleetPusherHeartbeat,
 		fleetPusherInterval, fleetPusherWatchInterval, fleetPusherWatchMaxAge, now,
+		families, sessions,
 	)
+}
+
+// pusherFamilies is the set of vault families the fleet pusher may wake.
+//
+// Nil means every family, which is the single-family deployment: with one
+// `-family`-less daemon there is nothing to gate and the tick behaves exactly as
+// it did before. A family that disables the pusher is left out, so the seibert
+// family keeps its zero wakes when the consolidated daemon runs.
+func pusherFamilies(families []pkg.FamilyConfig) map[string]bool {
+	if len(families) <= 1 {
+		return nil
+	}
+	woken := make(map[string]bool, len(families))
+	for _, family := range families {
+		if !family.FleetPusher {
+			continue
+		}
+		if name := family.Vault.Family(); name != "" {
+			woken[name] = true
+		}
+	}
+	return woken
+}
+
+// sessionVault reads a session's vault from the store, so the pusher can gate a
+// wake by family. An unreadable record resolves to "", which the pusher treats as
+// "not gated" rather than as a foreign family.
+func sessionVault(sessions pkg.SessionStore) func(context.Context, string) string {
+	if sessions == nil {
+		return nil
+	}
+	return func(ctx context.Context, sessionID string) string {
+		record, err := sessions.Load(ctx, sessionID)
+		if err != nil {
+			return ""
+		}
+		return record.Vault
+	}
 }
 
 // daemonVaultForLog resolves the vault family this daemon serves and logs whether
@@ -956,12 +1047,16 @@ func daemonVaultForLog(
 	vaults pkg.VaultLister,
 	daemonVault string,
 	sweepVaultPath string,
+	families []pkg.FamilyConfig,
 ) pkg.DaemonVault {
-	ownVault := pkg.ResolveDaemonVault(ctx, vaults, daemonVault, sweepVaultPath)
+	ownVault := pkg.DaemonVaultForFamilies(
+		pkg.ResolveDaemonVault(ctx, vaults, daemonVault, sweepVaultPath),
+		families,
+	)
 	if ownVault.Enabled() {
 		log.Printf(
-			"vault guard: this daemon serves vault %q (family %q); spawns and opens into another family are refused",
-			ownVault.Name, ownVault.Family(),
+			"vault guard: this daemon serves vault %q (families %s); spawns and opens into another family are refused",
+			ownVault.Name, strings.Join(ownVault.Families(), ", "),
 		)
 		return ownVault
 	}
@@ -1121,12 +1216,16 @@ func startFleetPusherJobs(
 	watchInterval time.Duration,
 	watchMaxAge time.Duration,
 	now libtime.CurrentDateTimeGetter,
+	families []pkg.FamilyConfig,
+	sessions pkg.SessionStore,
 ) {
 	tabs := pkg.NewTabClient("")
 	store := pkg.NewBoardStore(attentionURL, nil)
 
 	if tickInterval > 0 {
 		pusher := newFleetPusher(registry, tabs, store, now)
+		pusher.Families = pusherFamilies(families)
+		pusher.VaultOf = sessionVault(sessions)
 		pusher.HeartbeatPath = heartbeatPath
 		pusher.Interval = tickInterval
 		// ⚠️ The long-running job's whole purpose is to TYPE. `Send` defaults to

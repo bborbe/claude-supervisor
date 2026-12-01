@@ -217,6 +217,30 @@ var _ = ginkgo.Describe("FleetPusher", func() {
 			gomega.Expect(row.Outcome).To(gomega.Equal(OutcomeSkipOpenCard))
 		})
 
+		ginkgo.It("skips a session of a family this pusher does not wake", func() {
+			pusher := pusherFor(
+				&fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "s1", PID: 1}}},
+				&fakeJoiner{panes: map[int]string{1: "11"}},
+				&fakeTabs{before: "❯ \n"}, &fakeCards{},
+			)
+			pusher.Families = map[string]bool{"private": true}
+			pusher.VaultOf = func(context.Context, string) string { return "seibert-brogrammers" }
+			row := pusher.Tick(context.Background()).Rows[0]
+			gomega.Expect(row.Outcome).To(gomega.Equal(OutcomeSkipForeignFamily))
+		})
+
+		ginkgo.It("wakes a session of a family it does wake", func() {
+			pusher := pusherFor(
+				&fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "s1", PID: 1}}},
+				&fakeJoiner{panes: map[int]string{1: "11"}},
+				&fakeTabs{before: "❯ \n"}, &fakeCards{},
+			)
+			pusher.Families = map[string]bool{"private": true}
+			pusher.VaultOf = func(context.Context, string) string { return "private-personal" }
+			row := pusher.Tick(context.Background()).Rows[0]
+			gomega.Expect(row.Outcome).NotTo(gomega.Equal(OutcomeSkipForeignFamily))
+		})
+
 		ginkgo.It("fails closed on every session when the board cannot be read", func() {
 			pusher := pusherFor(
 				&fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "s1", PID: 1}}},

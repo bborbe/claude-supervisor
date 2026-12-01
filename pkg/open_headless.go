@@ -46,12 +46,22 @@ func (s *RosterToolServer) startHeadless(
 		return nil, "", "", err
 	}
 	mode, modeSource := headlessPermissionMode(body.Shipping)
+	// The record carries the vault the spawn actually runs in, not just the one
+	// the caller typed: a cwd-only spawn names no vault, and without resolving it
+	// here a seibert worker would be filed under the primary family's state root.
+	vaultName := strings.TrimSpace(body.Vault)
+	if vaultName == "" {
+		if vault, vaultErr := s.vaultFor(ctx, body, cwd); vaultErr == nil && vault != nil {
+			vaultName = vault.Name
+		}
+	}
 	session, err := s.Supervisor.Spawn(ctx, SpawnOptions{
 		Cwd:            cwd,
 		Model:          s.headlessModel(ctx, body, cwd),
 		PermissionMode: mode,
 		Label:          body.Label,
 		Role:           body.Role,
+		Vault:          vaultName,
 		Policy:         body.Policy,
 		Resume:         body.Resume,
 		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
