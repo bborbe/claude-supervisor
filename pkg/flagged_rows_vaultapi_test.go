@@ -373,6 +373,249 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 	})
 })
 
+var _ = ginkgo.Describe("bounded admission path for absent goal managers", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() { ctx = context.Background() })
+
+	// Nothing recorded is live, so every recorded session reads ABSENT — the
+	// crash this path exists to restart. A live topic manager is added per test
+	// where the resume branch needs a live chain.
+	source := func(client VaultAPIClient, registry SessionRegistry) VaultAPIFlaggedRowsSource {
+		return VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Registry:   registry,
+		}
+	}
+
+	// liveTopic registers a topic manager by name, so the goal's owner chain is
+	// live and ResolveBranch reaches `resume` rather than `open-manager`.
+	liveTopic := func(topic string) SessionRegistry {
+		return &fakeFleetRegistry{entries: []RegistryEntry{
+			{SessionID: "topic-mgr", Name: topic, PID: 1},
+		}}
+	}
+
+	ginkgo.It("resumes an unflagged, topic-declared goal whose recorded manager is absent", func() {
+		// The gap: the operator never flagged this goal, so the provenance rule
+		// refused it and nothing restarted its crashed manager. The admission path
+		// must clear that refusal and let the tick resume the recorded session.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {{
+					ID: "g1", Title: "Crashed Goal", Status: "in_progress",
+					Vault: "v", SessionID: "s-crashed", Priority: 1,
+				}},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Crashed Goal]]"},
+				}},
+			},
+		}
+
+		rows, err := source(client, liveTopic("A Topic")).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Liveness).To(gomega.Equal("ABSENT"))
+		gomega.Expect(rows[0].Refused).To(gomega.BeEmpty(),
+			"the admission path must clear the provenance refusal, or the tick refuses the row")
+		gomega.Expect(rows[0].Branch).To(gomega.Equal("resume"))
+	})
+
+	ginkgo.It("admits at most the cap and marks the rest admission-capped", func() {
+		// The ruling's written rule: 3 absent rows yield exactly 2 admissions. The
+		// third is held for the next tick (admission-capped), not dropped — the
+		// separate re-check case below covers a row that resumed itself.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Low", Status: "in_progress", Vault: "v",
+						SessionID: "s-low", Priority: 1},
+					{ID: "g2", Title: "High", Status: "in_progress", Vault: "v",
+						SessionID: "s-high", Priority: 3},
+					{ID: "g3", Title: "Mid", Status: "in_progress", Vault: "v",
+						SessionID: "s-mid", Priority: 2},
+				},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Low]]", "[[High]]", "[[Mid]]"},
+				}},
+			},
+		}
+
+		rows, err := source(client, liveTopic("A Topic")).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(3))
+
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["High"].Refused).To(gomega.BeEmpty(), "highest priority admitted")
+		gomega.Expect(byName["Mid"].Refused).To(gomega.BeEmpty(), "second priority admitted")
+		gomega.Expect(byName["Low"].Refused).To(gomega.Equal([]string{RefusalAdmissionCapped}),
+			"the third is held for the next tick, not dropped")
+	})
+
+	ginkgo.It("does not admit a goal whose manager resumed itself between sweep and tick", func() {
+		// The still-absent re-check. A manager that came back after the sweep reads
+		// LIVE on this tick's own liveness probe, so it is neither admitted nor
+		// capped — admitting it would put a second writer on a live process. Delete
+		// the `Liveness != "ABSENT"` guard and this case fails: the row would be
+		// admitted and its provenance refusal cleared.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Back Already", Status: "in_progress", Vault: "v",
+						SessionID: "s-live", Priority: 9},
+					{ID: "g2", Title: "Still Down", Status: "in_progress", Vault: "v",
+						SessionID: "s-crashed", Priority: 1},
+				},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Back Already]]", "[[Still Down]]"},
+				}},
+			},
+		}
+		registry := &fakeFleetRegistry{entries: []RegistryEntry{
+			{SessionID: "topic-mgr", Name: "A Topic", PID: 1},
+			{SessionID: "s-live", PID: 2},
+		}}
+
+		rows, err := source(client, registry).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+
+		live, ok := byName["Back Already"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(live.Liveness).To(gomega.Equal("LIVE"))
+		gomega.Expect(live.Refused).To(gomega.ContainElement(
+			gomega.ContainSubstring(RefusalProvenanceUnrecorded)),
+			"a resumed manager is not admitted: its provenance refusal stays")
+		gomega.Expect(live.Refused).ToNot(gomega.ContainElement(RefusalAdmissionCapped),
+			"it is not capped either — it is simply not this path's subject")
+
+		down, ok := byName["Still Down"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(down.Refused).To(gomega.BeEmpty(),
+			"the absent manager is still admitted, even at lower priority")
+	})
+
+	ginkgo.It("does not admit an absent topicless goal — that one is keepalive's", func() {
+		// A topicless goal belongs to topicless-goal-keepalive.py. Admitting it here
+		// would double-spawn it, so it stays refused.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {{
+					ID: "g1", Title: "Topicless Goal", Status: "in_progress",
+					Vault: "v", SessionID: "s-topicless",
+				}},
+			},
+			all: map[string][]VaultAPIRow{},
+		}
+
+		rows, err := source(client, &fakeFleetRegistry{}).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Refused).To(gomega.ContainElement(
+			gomega.ContainSubstring(RefusalProvenanceUnrecorded)),
+			"a topicless goal is not the admission path's subject")
+	})
+})
+
+var _ = ginkgo.Describe("SC4 probe: crash versus deliberate close", func() {
+	// The probe runs THROUGH the source adapter, not the resolver alone: it builds
+	// two goal rows from the vault-api payload and lets the adapter populate the
+	// stand-down marker. The test never sets Stopped on a row after construction —
+	// that is the whole point, because the defect was the adapter leaving it false
+	// for every goal.
+	ginkgo.It("leaves a deliberately stopped manager and resumes a crashed one", func() {
+		ctx := context.Background()
+		stopAt := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{
+						ID: "g-retired", Title: "Retired Goal", Status: "in_progress",
+						Vault: "v", SessionID: "s-retired", Flag: true, FlagSetBy: "operator",
+						Stopped: true, StopDate: &stopAt, Priority: 1,
+					},
+					{
+						ID: "g-crashed", Title: "Crashed Goal", Status: "in_progress",
+						Vault: "v", SessionID: "s-crashed", Priority: 1,
+					},
+				},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Retired Goal]]", "[[Crashed Goal]]"},
+				}},
+			},
+		}
+		src := VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Registry: &fakeFleetRegistry{entries: []RegistryEntry{
+				{SessionID: "topic-mgr", Name: "A Topic", PID: 1},
+			}},
+		}
+
+		rows, err := src.Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		retired, ok := byName["Retired Goal"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+		crashed, ok := byName["Crashed Goal"]
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// The adapter itself populated the marker from the payload.
+		gomega.Expect(retired.Stopped).To(gomega.BeTrue(),
+			"the adapter must read a goal's stand-down from the list projection")
+		gomega.Expect(retired.StopDate).ToNot(gomega.BeNil())
+		gomega.Expect(crashed.Stopped).To(gomega.BeFalse())
+
+		// verdictWord projects `decision`'s three-way outcome onto the criterion's
+		// vocabulary. The distinction that matters is leave vs refuse: on the
+		// pre-fix tree the crashed row is refused, which is the broken state this
+		// task exists to remove.
+		verdictWord := func(row FlaggedRow) string {
+			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false)
+			switch {
+			case refused:
+				return "refuse"
+			case skipped:
+				return "leave"
+			default:
+				return "resume"
+			}
+		}
+
+		stoppedVerdict := verdictWord(retired)
+		absentVerdict := verdictWord(crashed)
+		ginkgo.GinkgoWriter.Println("verdict(stopped)=" + stoppedVerdict +
+			" verdict(absent)=" + absentVerdict)
+
+		gomega.Expect(stoppedVerdict).To(gomega.Equal("leave"),
+			"a deliberate stand-down is left alone, never reopened")
+		gomega.Expect(absentVerdict).To(gomega.Equal("resume"),
+			"a crashed manager with a recorded session is resumed")
+	})
+})
+
 var _ = ginkgo.Describe("populates the stand-down marker from the record frontmatter", func() {
 	var ctx context.Context
 

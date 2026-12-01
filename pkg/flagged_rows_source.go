@@ -108,6 +108,18 @@ type FlaggedRow struct {
 	// still opens it — that IS the drive action — so the flag exists only so the
 	// census can name the state.
 	DeadPark bool `json:"-"`
+	// Flag is the page's own `flag` value as the index served it. It is the
+	// admission path's precondition: an unflagged goal with a recorded but absent
+	// manager session is exactly the row nothing restarts, so the admission pass
+	// selects on `Flag == false` rather than inferring it from provenance (a page
+	// that carries a stale `flag_set_by` after its flag was cleared would otherwise
+	// look flagged).
+	Flag bool `json:"-"`
+	// Priority is the page's frontmatter priority as the index served it (0 when
+	// absent). It orders the bounded admission path: the highest-priority absent
+	// goal manager is resumed first, so the per-tick cap spends on the work that
+	// matters rather than on map iteration order.
+	Priority int `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.

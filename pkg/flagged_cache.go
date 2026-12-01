@@ -81,6 +81,8 @@ type flaggedCacheRow struct {
 	DeferDate    string     `json:"defer_date"`
 	Deferred     bool       `json:"deferred"`
 	DeadPark     bool       `json:"dead_park"`
+	Flag         bool       `json:"flag"`
+	Priority     int        `json:"priority"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an

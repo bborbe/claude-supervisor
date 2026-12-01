@@ -68,6 +68,11 @@ type VaultAPIRow struct {
 	// deliberately stood-down goal manager was resumed on ABSENT.
 	Stopped  bool       `json:"stopped"`
 	StopDate *time.Time `json:"stop_date,omitempty"`
+	// Priority is the page's frontmatter priority as an integer, 0 when absent.
+	// vault-api serves it on every list projection (`model.go`), so a consumer can
+	// order rows without reading the page. The bounded admission path uses it to
+	// pick which absent goal managers a tick may resume.
+	Priority int `json:"priority"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
