@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.397.0
 - feat: **the measured progress window gains the four verdicts the worker task left out.** `WAITING-OK` and `WAITING-STALE` read the session's declared wait through `declared-wait.py` (the one home for the `⏰ Ends:` read) and apply the 2× rule from the clock the slot names; `BLOCKED-OPERATOR` reads an open `production-touching` task line (class D) or a `pick —` / `approve:` / TDR marker in the last Progress line (class C); `DRIFT` is a `BUSY-NO-MOVE` subtype for A/B movement whose changed paths all sit under a path the anchor's `# Out of Scope` names, and never fires on a pathless anchor. Adds `drive_stuck_order(rows)` — production or irreversible gate first, then closest to closure, then sessions blocked, then minutes since last A/B — and records changed paths in `code_observations`. Eleven fixtures pin the set. Change set: `scripts/progress-window.py`, `scripts/tests/test_progress_window.py`, `CHANGELOG.md`.
 
 
