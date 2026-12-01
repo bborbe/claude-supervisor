@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.394.0
 
 - feat: **restarts go through `claude-wrapper`'s `restart_session` verb, not a shell script.** `commands/restart.md` (and its `worker-restart.md` alias) invoke `claude-wrapper --restart-session <sid> --restart-mode carried`: a manager's loop prompt is built from its own subject record, a worker's is built by the wrapper from the task claiming its session, and the reply's JSON (`session_id`, `resumed_from`, `mode`, `mode_source`, `pane_id`) replaces the script's `✅ killed pid … resumed …` line. `scripts/fleet-keeper.py`'s two call sites move to the same CLI — the live lapse (`--restart-prompt <loop> --restart-reason lapse --restart-allow-busy`) and the absent resume (`--restart-absent --restart-prompt <loop>`). `scripts/restart-worker.py` loses its resume path (`main`, `resume_command`, `resume_absent`, `__main__`) and survives only as the guard library `close-idle-tab.py` and `resolve-launcher.py` import; `test_restart_worker.py` goes with it, since the resume behaviour now lives in `claude-wrapper/pkg/restart_test.go`. Requires claude-wrapper ≥ v0.81.1 (absent mode, prompt generation, refusals surfaced as 400). Change set: `commands/restart.md`, `commands/worker-restart.md`, `scripts/fleet-keeper.py`, `scripts/restart-worker.py`, `scripts/tests/test_fleet_keeper.py`, `scripts/tests/test_restart_worker.py` (removed), `CHANGELOG.md`.
 
