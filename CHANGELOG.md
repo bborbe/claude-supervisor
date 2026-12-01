@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.81.1
 
 - test: **the relayed-card routing is pinned against a real store record, not a hand-built struct.** Every delivery spec built `BoardItem` by hand, so none exercised the `json:"liveness_ref"` decode — the only link between the store and the routing decision, and the one a wrong tag or dropped field would break while leaving every other spec green. `pkg/testdata/board-item-relay.json` is the store's own record for a fleet-triage relay (producer `a360843f…`, a manager; subject `c04f622a…`, a worker); the new spec unmarshals it, asserts `LivenessRef == "owner:c04f622a-0a75-4c19-a027-f745a1733a7b"`, then drives `deliver` and asserts `Answer` targets the subject rather than the producer. Change set: `pkg/board_test.go`, `pkg/testdata/board-item-relay.json` (new), `CHANGELOG.md`.
 
