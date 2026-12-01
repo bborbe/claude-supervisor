@@ -87,17 +87,11 @@ func ParseFamilyConfig(ctx context.Context, value string) (FamilyConfig, error) 
 	return config, nil
 }
 
-// BuildFamilyConfigs returns one config per family the flags describe.
-//
-// A `-family` value inherits any field it omits from the globals. With no
-// `-family` at all, a comma-separated `-vault` yields one family per vault —
-// otherwise the guard would admit a vault no tick ever opens — and a single
-// vault yields exactly the config the globals describe, so every existing
-// deployment is unchanged.
-//
-// Two entries of the same family prefix are refused. The ticks partition the row
-// set by family, so two private families would each admit every private row and
-// both could open it; the duplication is invisible until a row opens twice.
+// BuildFamilyConfigs returns one config per family the flags describe. A
+// `-family` value inherits what it omits; with none, a comma-separated `-vault`
+// yields one family per vault, and a single vault yields exactly the config the
+// globals describe. Two entries of one family prefix are refused: their ticks
+// would each admit the same rows and both could open one.
 func BuildFamilyConfigs(
 	ctx context.Context,
 	values []string,
