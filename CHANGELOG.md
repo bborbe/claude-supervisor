@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.81.4
 
 - fix: **the flagged tick opens an operator-flagged `phase: todo` row instead of holding it as `awaiting-approval`.** `heldStateReason` held every `todo` row before any liveness check, so a flag clicked on a task filed at `todo` posted a card and never opened — the deterministic tick and `/supervisor:open --flagged` disagreed on the same row, and the model-driven leg is the one measured at 54 of 100 rounds not running. The hold now applies only when `ProvenanceClass(FlagSetBy)` is not `ProvenanceOperator`, so an `operator`/`legacy` flag falls through and the row opens; the worker's entry path (`vault-cli task work-on`) performs the `todo → planning` flip with no `approved_*` write. An agent-set or unrecorded flag is still refused before this point, and an operator-flagged `todo` row with a future `defer_date` now holds as `deferred` rather than as the inbox. Tests: `pkg/flagged_states_test.go` pins the hold for unflagged, agent-set and unrecorded provenance and the open for operator/legacy; the fixture oracle's `Task Waiting Approval` becomes `Task Flagged Todo Opens` with `expected_decision: open`.
 
