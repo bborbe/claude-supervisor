@@ -79,6 +79,23 @@ def fleet_manager_session(registry):
     return ""
 
 
+def _managed_by_owner(vault, index, managed_by):
+    """`(kind, Ownership|None)` for a task's `managed_by` subject, or `(None, None)`.
+
+    ⚠️ **`managed_by` may name a goal OR a topic** — `docs/fleet-surface.md` § Which
+    manager owns a subject tier 1. It is tier 1, so it is resolved BEFORE the goal
+    chain, and its kind decides which page is read: a topic-valued `managed_by`
+    passed into `keeper_detail`'s goals slot reads the wrong page and falls through
+    to `cannot-tell`/`fleet`, refusing the true topic manager's answer. That was a
+    real CHANGES_REQUESTED on this script (2026-12-01).
+    """
+    found = index.subject(managed_by) if managed_by else None
+    if not found:
+        return None, None
+    kind, title = found
+    return kind, owner.of_subject(vault, title, kind)
+
+
 def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None):
     """`(tier, expected_session_id, reason)` for one worker.
 
@@ -105,8 +122,17 @@ def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None
     goals = index.goals_of(title)
     managed_by = index.managed_by_of(title)
     task_topics = index.topics_of_task(title)
-    chain = ([managed_by] if managed_by else []) + list(goals)
-    tier, own, _fell = owner.keeper_detail(vault, chain, task_topics)
+    # Tier 1 — the task's own `managed_by`, which may name a goal OR a topic. It is
+    # resolved first and by its own kind; a topic-valued `managed_by` must reach its
+    # topic manager, not be read as a goal name and fall through.
+    if managed_by:
+        kind, managed_own = _managed_by_owner(vault, index, managed_by)
+        if managed_own is not None and managed_own.is_owner:
+            return kind, managed_own.session_id, f"the {kind} manager owns {title!r} via managed_by"
+        if managed_own is not None and managed_own.is_cannot_tell:
+            return CANNOT_TELL, "", f"the managed_by {kind} rung is undecidable: {managed_own.reason}"
+    # Tiers 2-4 — the goal chain, then the task's own topic, then the fleet.
+    tier, own, _fell = owner.keeper_detail(vault, goals, task_topics)
     if own is not None and own.is_owner:
         return tier, own.session_id, f"the {tier} manager owns {title!r}"
     if own is not None and own.is_cannot_tell:

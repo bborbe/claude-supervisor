@@ -13,6 +13,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 import importlib.util
 import os
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "answer-tier.py")
@@ -69,6 +70,80 @@ class ResolveTest(unittest.TestCase):
             titles={}, meta=meta, roots=["/v"])
         self.assertEqual(tier, at.CANNOT_TELL)
         self.assertEqual(expected, "")
+
+
+class _Own:
+    """A minimal `owner.Ownership` stand-in for the managed_by tests."""
+
+    def __init__(self, verdict, session_id="", reason=""):
+        self._owner = verdict == "owner"
+        self._cannot_tell = verdict == "cannot-tell"
+        self.session_id = session_id
+        self.reason = reason
+
+    @property
+    def is_owner(self):
+        return self._owner
+
+    @property
+    def is_cannot_tell(self):
+        return self._cannot_tell
+
+
+class _Index:
+    def __init__(self, subject_kind, subject_title, goals=(), task_topics=()):
+        self._subject = (subject_kind, subject_title) if subject_kind else None
+        self._goals = list(goals)
+        self._task_topics = list(task_topics)
+
+    def subject(self, name):
+        return self._subject
+
+    def goals_of(self, title):
+        return self._goals
+
+    def managed_by_of(self, title):
+        return self._subject[1] if self._subject else None
+
+    def topics_of_task(self, title):
+        return self._task_topics
+
+
+class ManagedByTest(unittest.TestCase):
+    """Tier 1 — `managed_by` may name a goal OR a topic (the CHANGES_REQUESTED fix)."""
+
+    def _resolve(self, index, own):
+        meta = {"w1": {"title": "T", "path": "/v/tasks/T.md"}}
+        registry = {"fleet": {"name": at.fb.ROOT_NAME}}
+        with mock.patch.object(at.owner, "of_subject", return_value=own):
+            return at.resolve(
+                "w1", registry, titles={}, meta=meta, roots=["/v"],
+                index_for=lambda _vault: index,
+            )
+
+    def test_a_topic_valued_managed_by_resolves_to_that_topic_manager(self):
+        tier, expected, _reason = self._resolve(
+            _Index("topic", "Fleet Ops"), _Own("owner", session_id="topic-mgr"))
+        self.assertEqual(tier, "topic")
+        self.assertEqual(expected, "topic-mgr")
+
+    def test_a_goal_valued_managed_by_resolves_to_that_goal_manager(self):
+        tier, expected, _reason = self._resolve(
+            _Index("goal", "Ship It"), _Own("owner", session_id="goal-mgr"))
+        self.assertEqual(tier, "goal")
+        self.assertEqual(expected, "goal-mgr")
+
+    def test_a_cannot_tell_managed_by_is_not_escalated_past_its_rung(self):
+        tier, expected, _reason = self._resolve(
+            _Index("topic", "Fleet Ops"), _Own("cannot-tell", reason="loop-unread"))
+        self.assertEqual(tier, at.CANNOT_TELL)
+        self.assertEqual(expected, "")
+
+    def test_an_unresolvable_managed_by_falls_through_to_the_fleet(self):
+        tier, expected, _reason = self._resolve(
+            _Index(None, None), _Own("owner", session_id="ignored"))
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
 
 
 class VerdictTest(unittest.TestCase):
