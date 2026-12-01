@@ -722,20 +722,6 @@ func (s *RosterToolServer) answerPermission(
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
-	// Resolve the manager tier that MUST answer this worker's park, and record a
-	// mismatch. Observation only: the answer has already landed, and refusing the
-	// spawner here would strand the worker on the 15-minute deny until a
-	// non-spawner answer can be delivered through this daemon's stdin. A probe
-	// that cannot run is cannot-tell, never a refusal.
-	tier, tierReadFailure := s.answerTier(ctx, session.ID, sessionID)
-	if tierReadFailure != "" {
-		log.Printf("WARNING: answer-tier probe for %q unavailable: %s", session.ID, tierReadFailure)
-	} else if tier.Mismatch() {
-		log.Printf(
-			"WARNING: answer_permission for %q answered by %q, expected tier %q (%s): %s",
-			session.ID, sessionID, tier.Expected, tier.Tier, tier.Reason,
-		)
-	}
 	// Record WHO answered, for the child's own hook to stamp on the close it
 	// writes. The close line's `answerer_kind` has no other source: by the time
 	// the hook runs, the answering keystroke is gone from the payload.
@@ -772,6 +758,23 @@ func (s *RosterToolServer) answerPermission(
 		s.Decider.RecordSettled(
 			ctx, body.AgentID, PolicyContext{Cwd: session.Cwd}, *session.Question,
 			body.Behavior, DecidedByManager, "", &latency,
+		)
+	}
+	// Resolve the manager tier that MUST answer this worker's park, and record a
+	// mismatch. Observation only, and deliberately AFTER settling: the answer has
+	// landed and both the answerer stamp and `latency_ms` are already recorded, so
+	// the probe can neither delay `recordQuestionAnswerer` (the only source of
+	// `answerer_kind`) nor inflate the latency the answer-speed reading is built
+	// from. Refusing the spawner here would strand the worker on the 15-minute deny
+	// until a non-spawner answer can be delivered through this daemon's stdin; a
+	// probe that cannot run is cannot-tell, never a refusal.
+	tier, tierReadFailure := s.answerTier(ctx, session.ID, sessionID)
+	if tierReadFailure != "" {
+		log.Printf("WARNING: answer-tier probe for %q unavailable: %s", session.ID, tierReadFailure)
+	} else if tier.Mismatch() {
+		log.Printf(
+			"WARNING: answer_permission for %q answered by %q, expected tier %q (%s): %s",
+			session.ID, sessionID, tier.Expected, tier.Tier, tier.Reason,
 		)
 	}
 	// Deliberately no per-argument log line: the caller-supplied strings are
