@@ -147,6 +147,12 @@ type ParkWake struct {
 	Liveness Liveness
 	Clock    libtime.CurrentDateTimeGetter
 	Recorder WakeRecorder
+	// ExpectedTier resolves the manager that MUST answer the park (goal → topic →
+	// fleet). The wake targets it, not the spawner: the answer path refuses a
+	// non-tier caller, so waking the spawner would leave the expected tier
+	// unwoken and strand the worker on the 15-minute deny. Nil keeps the spawner
+	// wake, which is the pre-enforcement behaviour.
+	ExpectedTier AnswerTierResolver
 	// Window defaults to ParkWakeWindow when zero.
 	Window time.Duration
 
@@ -228,6 +234,15 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 // resolveManager returns the live manager of the parked session, or the result
 // token that explains why there is none. An empty result means "wake this id".
 func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (string, string, error) {
+	// The manager that MUST answer the park is the wake target. Waking the spawner
+	// is what let it answer, and the answer path now refuses it, so an unresolved
+	// tier falls back to the spawner below rather than waking the wrong session.
+	if w.ExpectedTier != nil {
+		tier, readFailure := w.ExpectedTier.Resolve(ctx, parkedSessionID, parkedSessionID)
+		if readFailure == "" && tier.Expected != "" {
+			return tier.Expected, "", nil
+		}
+	}
 	if w.Roster == nil {
 		// No roster at all is "cannot say", not "no manager": a manager may
 		// exist and this waker simply has no way to look.

@@ -38,6 +38,17 @@ type staticRoster struct {
 
 func (r *staticRoster) List(context.Context) ([]AgentRow, error) { return r.rows, r.err }
 
+// stubAnswerTier is a fixed AnswerTierResolver: the wake only reads Expected and
+// the read-failure reason.
+type stubAnswerTier struct {
+	expected    string
+	readFailure string
+}
+
+func (s stubAnswerTier) Resolve(context.Context, string, string) (AnswerTier, string) {
+	return AnswerTier{Expected: s.expected}, s.readFailure
+}
+
 func (r *staticRoster) Get(_ context.Context, agentID string) (*AgentRow, error) {
 	for index := range r.rows {
 		if r.rows[index].AgentID == agentID {
@@ -99,6 +110,33 @@ var _ = ginkgo.Describe("ParkWake", func() {
 		id := "manager-1"
 		return &id
 	}
+
+	ginkgo.It("wakes the expected tier instead of the spawner", func() {
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "goal-mgr"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("goal-mgr"))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+	})
+
+	ginkgo.It("falls back to the spawner when the tier cannot be resolved", func() {
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{readFailure: "the registry could not be read"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("manager-1"))
+	})
 
 	ginkgo.It("wakes a live manager and records the delivery", func() {
 		wake := newWake(
