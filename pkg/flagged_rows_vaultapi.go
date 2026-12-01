@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -145,7 +146,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			}
 		}
 	}
-	return rows, nil
+	return s.admitAbsentGoalManagers(rows, index), nil
 }
 
 // subjectIndex builds the goal → topic map and every subject's recorded manager
@@ -411,6 +412,8 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		DeferDate:    deferDate,
 		Deferred:     deferred,
 		DeadPark:     task.DeferDate != "" && !deferred,
+		Flag:         item.Flag,
+		Priority:     item.Priority,
 	}, true, nil
 }
 
@@ -619,17 +622,122 @@ func frontmatterStrings(frontmatter map[string]any, key string) []string {
 // refusalsFor is the provenance refusal for a row whose flag_set_by the record
 // endpoint reported.
 //
-// It mirrors Refusals' rule without a frontmatter block to parse: the row is
-// already known flagged (the eligibility query selected it), so only the
-// provenance half remains. An absent value admits nothing, exactly as
-// flagSetByOf's empty string does — and, like `unknown` and `none`, it is classed
-// UNRECORDED rather than agent-set, so the tick line names the missing actor and
-// the one command that records it.
+// It mirrors Refusals' rule without a frontmatter block to parse, so only the
+// provenance half remains. The eligibility query no longer implies the flag for
+// goals: it selects `status=in_progress`, so an unflagged goal arrives here too
+// and an absent `flag_set_by` refuses it — which is why the crash-restart case
+// needs the separate admission pass below rather than a change to this rule. An
+// absent value admits nothing, exactly as flagSetByOf's empty string does — and,
+// like `unknown` and `none`, it is classed UNRECORDED rather than agent-set, so
+// the tick line names the missing actor and the one command that records it.
 func refusalsFor(flagSetBy, name string) []string {
 	if reason := ProvenanceRefusal(flagSetBy, name); reason != "" {
 		return []string{reason}
 	}
 	return []string{}
+}
+
+// admissionCap bounds how many absent goal managers one tick may resume.
+//
+// It is the ruling's written rule: the crash-restart path is separate from the
+// flagged path, and it is bounded so a vault full of dead goal managers cannot
+// turn one tick into a fleet-wide respawn storm. Two is deliberately small — the
+// next tick admits the next two, so recovery is paced, never refused.
+const admissionCap = 2
+
+// RefusalAdmissionCapped marks an absent goal manager the admission path found
+// but did not resume because the per-tick cap was already spent. The tick prints
+// the reason and holds the row; the next tick re-evaluates it, so nothing is
+// dropped — only paced.
+const RefusalAdmissionCapped = "admission-capped"
+
+// admitAbsentGoalManagers is the bounded crash-restart path.
+//
+// The provenance rule refuses every unflagged row, and that refusal is also the
+// volume guard: an unflagged goal is not operator-approved work. Loosening
+// `refusalsFor` to admit one would admit all of them (measured 2026-11-30: 17 of
+// 53 in_progress goals carry a recorded session and read ABSENT). So the
+// admission is a SEPARATE pass with its own preconditions and its own cap, and
+// `refusalsFor` is untouched.
+//
+// A row qualifies only when every one of these holds:
+//
+//   - kind goal — a task is never admitted here; the flagged path owns tasks.
+//   - `Flag == false` — the operator did not flag it. That is the gap: nothing
+//     restarts a crashed goal manager the operator never flagged.
+//   - a recorded `claude_session_id` — there is a session to resume. A goal with
+//     no session is a fresh open, which the create path already owns.
+//   - `ABSENT` — the tick's own per-tick liveness probe says the session is not
+//     live. This IS the still-absent re-check: the verdict was read this tick, so
+//     a session that came back between ticks reads LIVE and is left alone.
+//   - topic-declared — a topicless goal belongs to `topicless-goal-keepalive.py`;
+//     admitting it here would double-spawn it.
+//   - not stopped, not deferred — a deliberate stand-down or a future-dated goal
+//     is a close, not a crash. This is the crash-vs-close distinction.
+//
+// Qualifying rows are ordered by priority (highest first), then by name for a
+// stable, deterministic tiebreak — no ended-at is available at this layer, so
+// "longest absent" degrades to a stable order rather than an invented timestamp.
+// The first `admissionCap` are admitted (their provenance refusal cleared); the
+// rest are marked `admission-capped` and held for the next tick. Fail closed: the
+// cap is never exceeded, and the manager hard cap downstream still applies.
+func (s VaultAPIFlaggedRowsSource) admitAbsentGoalManagers(
+	rows []FlaggedRow, index subjectIndex,
+) []FlaggedRow {
+	candidates := make([]int, 0, len(rows))
+	for i, row := range rows {
+		if !isUnflaggedAbsentGoal(row, index) {
+			continue
+		}
+		// Only the provenance refusal may be cleared. A row refused for another
+		// reason (a branch-derived refusal) is not this pass's subject.
+		if len(row.Refused) > 0 && !isProvenanceRefusal(row) {
+			continue
+		}
+		candidates = append(candidates, i)
+	}
+	if len(candidates) == 0 {
+		return rows
+	}
+	sort.SliceStable(candidates, func(a, b int) bool {
+		ra, rb := rows[candidates[a]], rows[candidates[b]]
+		if ra.Priority != rb.Priority {
+			return ra.Priority > rb.Priority
+		}
+		return ra.Name < rb.Name
+	})
+	for rank, i := range candidates {
+		if rank < admissionCap {
+			// Clearing the provenance refusal is what admits the row. It was the
+			// only refusal it carried, so nothing else is being overridden.
+			rows[i].Refused = []string{}
+			continue
+		}
+		rows[i].Refused = []string{RefusalAdmissionCapped}
+	}
+	return rows
+}
+
+// isUnflaggedAbsentGoal reports whether a row is a crashed, unflagged goal
+// manager this path may consider — the preconditions that do not depend on which
+// refusal the row carries. See admitAbsentGoalManagers for why each is there.
+func isUnflaggedAbsentGoal(row FlaggedRow, index subjectIndex) bool {
+	if row.Kind != "goal" || row.Flag {
+		return false
+	}
+	if row.SessionID == "" || row.Liveness != "ABSENT" {
+		return false
+	}
+	if row.Stopped || row.Deferred {
+		return false
+	}
+	return index.TopicOf[vaultSubjectKey(row.Vault, "goal", row.Name)] != ""
+}
+
+// isProvenanceRefusal reports whether the row's sole refusal is the provenance
+// refusal — the one the admission path is allowed to clear.
+func isProvenanceRefusal(row FlaggedRow) bool {
+	return len(row.Refused) == 1 && row.Provenance == ProvenanceUnrecorded
 }
 
 // ownerBlock renders the two frontmatter fields ResolveOwner's task branch reads,

@@ -37,6 +37,38 @@ var _ = ginkgo.Describe("flagged reopen prompt", func() {
 			gomega.Expect(reopenPrompt(FlaggedRow{Kind: "topic", Name: "Some Topic"})).To(gomega.BeEmpty())
 		})
 	})
+
+	ginkgo.Context("an operator-flagged task row", func() {
+		ginkgo.It("carries the gaps instead of carding — the flag is the approval", func() {
+			prompt := reopenPrompt(FlaggedRow{
+				Kind: "task", Name: "Some Task", FlagSetBy: "operator",
+			})
+
+			gomega.Expect(prompt).To(gomega.ContainSubstring("do NOT post a card and do NOT stop"))
+			gomega.Expect(prompt).To(gomega.ContainSubstring("carrying the probe's gap bullets"))
+			gomega.Expect(prompt).NotTo(gomega.ContainSubstring("Do NOT run the command below"))
+			gomega.Expect(prompt).To(gomega.ContainSubstring(`/vault-cli:work-on-task "Some Task"`))
+		})
+
+		ginkgo.It("treats a legacy flag the same way", func() {
+			prompt := reopenPrompt(FlaggedRow{
+				Kind: "task", Name: "Some Task", FlagSetBy: "legacy",
+			})
+
+			gomega.Expect(prompt).To(gomega.ContainSubstring("do NOT post a card and do NOT stop"))
+		})
+	})
+
+	ginkgo.Context("an agent-flagged task row", func() {
+		ginkgo.It("keeps the strict gate — an agent-set flag is not an approval", func() {
+			prompt := reopenPrompt(FlaggedRow{
+				Kind: "task", Name: "Some Task", FlagSetBy: "agent",
+			})
+
+			gomega.Expect(prompt).To(gomega.ContainSubstring("Do NOT run the command below"))
+			gomega.Expect(prompt).NotTo(gomega.ContainSubstring("do NOT post a card"))
+		})
+	})
 })
 
 var _ = ginkgo.Describe("flagged reopen routes by role through the open decision", func() {
