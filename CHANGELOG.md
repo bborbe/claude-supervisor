@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## v0.83.1
+## Unreleased
 
 - feat: **`answer_permission` refuses a caller that is not the worker's expected manager tier.** v0.83.0's resolver reported a mismatch (`answer_tier.allowed:false`) but still settled the park with the caller, so the spawner kept answering — measured 2026-12-01 on three orphaned workers looping with `answer_tier.allowed:false` beside `behavior:allow`. The tier is now resolved **before** settling and a non-tier caller is refused, naming the expected tier; the expected tier is woken by the attention store's manager-wake and answers on this same daemon, which is what delivers it through the child's stdin. `latency_ms` is captured at settle; it includes the tier probe (which must precede the refusal) but excludes the post-settle bookkeeping. A probe that cannot run is `cannot-tell` and never refuses. Change set: `pkg/roster_mcp.go`, `pkg/answer_tier_enforce_test.go`, `CHANGELOG.md`.
+
+## v0.83.1
+
 - fix: **the park wake targets the manager that MUST answer, not the worker's spawner.** `ParkWake.resolveManager` resolved the worker's spawner, so the expected tier was never woken — and with `answer_permission` now refusing a non-tier caller, that stranded the worker on the 15-minute deny. It now resolves the expected tier via `answer-tier.py` (goal manager → declaring topic → Fleet Manager) and wakes that session, falling back to the spawner when the tier cannot be resolved. Change set: `pkg/park_wake.go`, `pkg/park_wake_test.go`, `main.go`, `CHANGELOG.md`.
 
 ## v0.83.0
