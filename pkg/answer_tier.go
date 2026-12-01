@@ -9,7 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// answerTierProbeTimeout bounds the observation on the answer path. The answer has
+// already landed when this runs, so a slow probe must delay the REPLY by at most
+// this much — and a timeout is a read failure (cannot-tell), never a refusal.
+const answerTierProbeTimeout = 10 * time.Second
 
 // DefaultAnswerTierScript resolves the manager tier a worker's park must be
 // answered by. It lives beside permission-tier.py and answer-path-check.py — the
@@ -103,7 +109,9 @@ func (s *RosterToolServer) answerTier(
 	if strings.TrimSpace(s.AnswerTierScript) == "" {
 		return AnswerTier{}, "the answer-tier probe path is not configured"
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
+	defer cancel()
 	return ExecAnswerTierResolver{Scripts: s.Scripts, Script: s.AnswerTierScript}.Resolve(
-		ctx, worker, answerer,
+		probeCtx, worker, answerer,
 	)
 }
