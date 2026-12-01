@@ -883,3 +883,56 @@ LEGACY_VAULT_ALIASES = {
 
 
 
+
+
+# --------------------------------------------------------------------------- #
+# the dry-run entry point
+# --------------------------------------------------------------------------- #
+#
+# This script is a GUARD LIBRARY now: the restart itself belongs to
+# `claude-wrapper --restart-session`, which owns the ledger write, the caps and the
+# refusals. One entry point survives here because `stalled-tab-restart.py` needs a
+# refusal token WITHOUT signalling anything, and the guards below are the same ones it
+# reads in-process elsewhere.
+#
+# ⚠️ Running this script for a real restart must fail loudly. A silent `__main__` that
+# exited 0 made every caller read a no-op as success — `stalled-tab-restart.py` reported
+# `ok` and charged its cap without restarting anything (review round 2, 2026-12-01).
+
+
+def _dry_run_refusal(session_id):
+    """Print the refusal token for one restart, or `would-restart`. Signals nothing."""
+    entries = registry_entries()
+    if entries is None:
+        return refuse("cannot-tell", "the registry is unreadable")
+    target = resolve_owned_target(entries, session_id)
+    if target and target[0] == "ambiguous":
+        return refuse("ambiguous-pid", "two live records claim the id")
+    if not target or target[0] is None:
+        return refuse("unknown-session-id", "the registry does not list the id")
+    record = target[1] or {}
+    status = str(record.get("status") or "").strip()
+    if status and status != "idle":
+        return refuse("busy-target", f"the target is mid-turn (status {status})")
+    reason = held_reason(session_id)
+    if reason:
+        return refuse("held-session", f"held: {reason}")
+    print("would-restart")
+    return 0
+
+
+if __name__ == "__main__":
+    _argv = sys.argv[1:]
+    if "--dry-run" not in _argv:
+        print("restart-not-here")
+        print(
+            "❌ restart-not-here: this script is the guard library — a restart goes through "
+            "`claude-wrapper --restart-session`. Only `--dry-run` is served here."
+        )
+        sys.exit(1)
+    _positional = [a for a in _argv if not a.startswith("--")]
+    if not _positional:
+        print("missing-session-id")
+        print("❌ missing-session-id: a session id is required")
+        sys.exit(1)
+    sys.exit(_dry_run_refusal(_positional[0]))

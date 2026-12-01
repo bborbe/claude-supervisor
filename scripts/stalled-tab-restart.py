@@ -45,7 +45,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
-import importlib.util
 import json
 import os
 import subprocess
@@ -217,16 +216,31 @@ def refusal(session_id, dry_run=True, lift=False):
     printed a constant would pass a criterion that exists to stop exactly that.
     """
     if dry_run:
-        return probe_token(session_id)
-    argv = [WRAPPER, "--restart-session", session_id, "--restart-reason", "lapse"]
-    if lift:
-        argv.append("--restart-allow-busy")
+        # ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run` entry
+        # point for exactly this: it reports the token and signals nothing. The real restart
+        # below goes to the wrapper, because the library no longer performs one.
+        argv = [sys.executable, RESTART, session_id, "--reason", "lapse", "--dry-run"]
+    else:
+        argv = [WRAPPER, "--restart-session", session_id, "--restart-reason", "lapse"]
+        if lift:
+            argv.append("--restart-allow-busy")
     try:
         out = subprocess.run(argv, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as error:
         return None, "cannot-tell", str(error)
     if out.returncode == 0:
-        return 0, "ok", (out.stdout or "").strip()
+        body = (out.stdout or "").strip()
+        if dry_run:
+            return 0, "would-restart", body
+        # The `✅` line is what happened; the header above it names the session that DIED.
+        # A JSON reply (the wrapper's shape) has no such line and is reported verbatim.
+        lines = body.splitlines()
+        ok = next((ln.strip() for ln in reversed(lines) if ln.strip().startswith("✅")), body)
+        return 0, "ok", ok
+    if dry_run:
+        lines = (out.stdout or "").strip().splitlines()
+        return out.returncode, (lines[0].strip() if lines else "cannot-tell"), (
+            lines[1].strip() if len(lines) > 1 else "")
     # A refusal answers `restart: daemon returned 400: {"error": {… "message": "<token>: <detail>"}}`,
     # so the token is the first word of the message. An unparseable body keeps the raw text.
     blob = (out.stdout or "") + (out.stderr or "")
@@ -238,46 +252,6 @@ def refusal(session_id, dry_run=True, lift=False):
     except Exception:  # noqa: BLE001 - an unparseable refusal is still a refusal
         pass
     return out.returncode, token, detail
-
-
-def load_sibling(filename):
-    """Import a sibling script by path — the repo's own convention for sharing code."""
-    name = os.path.basename(filename).replace(".py", "").replace("-", "_")
-    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, filename))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def probe_token(session_id):
-    """`(exit_code, token, detail)` for the UNATTENDED report — signals nothing.
-
-    ⚠️ **Never reports `ok` for a restart it did not run.** This arm used to subprocess
-    `restart-worker.py --dry-run`; once that script became a guard library its `__main__` was
-    gone, so the subprocess exited 0 with no output and the caller read that as success —
-    charging the cap for a restart that never happened. The guards are read from the library
-    in-process instead, and anything the library cannot decide reports `cannot-tell` rather
-    than a confident pass.
-    """
-    try:
-        rw = load_sibling("restart-worker.py")
-    except Exception as error:  # noqa: BLE001 - a probe that cannot load must not pass
-        return None, "cannot-tell", f"guard library unavailable: {error}"
-    try:
-        reason = rw.held_reason(session_id)
-    except Exception:  # noqa: BLE001 - an unreadable hold is not a clear one
-        return None, "cannot-tell", "hold probe failed"
-    if reason:
-        return 1, "held-session", f"held: {reason}"
-    entries = rw.registry_entries()
-    if entries is None:
-        return None, "cannot-tell", "registry unreadable"
-    target = rw.resolve_owned_target(entries, session_id)
-    if target and target[0] == "ambiguous":
-        return 1, "ambiguous-pid", "two live records claim the id"
-    if not target or target[0] is None:
-        return 1, "unknown-session-id", "the registry does not list the id"
-    return 0, "would-restart", ""
 
 
 def card_key(task, state):
