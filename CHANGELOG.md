@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- feat: **`answer_permission` refuses a caller that is not the worker's expected manager tier.** v0.83.0's resolver reported a mismatch (`answer_tier.allowed:false`) but still settled the park with the caller, so the spawner kept answering — measured 2026-12-01 on three orphaned workers looping with `answer_tier.allowed:false` beside `behavior:allow`. The tier is now resolved **before** settling and a non-tier caller is refused, naming the expected tier; the expected tier is woken by the attention store's manager-wake and answers on this same daemon, which is what delivers it through the child's stdin. `latency_ms` is captured at settle so it excludes the probe. A probe that cannot run is `cannot-tell` and never refuses. Change set: `pkg/roster_mcp.go`, `pkg/answer_tier_enforce_test.go`, `CHANGELOG.md`.
+
 ## v0.83.0
 
 - feat: **`answer_permission` records which manager tier must answer a worker's park.** `RosterToolServer.AnswerTierScript` wires claude-supervisor's new `answer-tier.py`, which resolves the worker's expected tier (goal manager → declaring topic → Fleet Manager) from `owner.py`'s ladder over the vault index. `answer_permission` logs a mismatch and adds an `answer_tier` field to its reply; it does **not** refuse on a mismatch — refusing the spawner before a non-spawner answer can be delivered through this daemon's stdin would strand the worker on the 15-minute deny. A probe that cannot run is `cannot-tell`, never a refusal. Change set: `pkg/answer_tier.go`, `pkg/answer_tier_test.go`, `pkg/roster_mcp.go`, `main.go`, `CHANGELOG.md`.
