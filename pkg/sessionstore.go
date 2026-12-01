@@ -129,15 +129,11 @@ func NewSessionStore(dir string) SessionStore {
 	return &sessionStore{root: dir}
 }
 
-// NewSessionStoreWithFamilies creates a store that routes each session to the
-// state root of its own vault family.
+// NewSessionStoreWithFamilies routes each session to its own family's root.
 //
-// byFamily maps a family name (the part of a vault name before its first dash)
-// to that family's sessions root. A record whose Vault belongs to a mapped
-// family is created under that root; every other record — and every record
-// written before the vault was recorded — lands under dir, the primary root.
-// Reads search the primary root and every family root, so a session stays
-// findable wherever it lies.
+// byFamily maps a family to that family's sessions root; an unmapped record, or
+// one written before the vault was recorded, lands under dir. Reads search the
+// primary root and every family root.
 func NewSessionStoreWithFamilies(dir string, byFamily map[string]string) SessionStore {
 	return &sessionStore{root: dir, byFamily: byFamily}
 }
@@ -401,12 +397,8 @@ func (s *sessionStore) Load(ctx context.Context, id string) (*SessionRecord, err
 	return &record, nil
 }
 
-// List returns every session record under the primary root and every family
-// root, deduplicated by directory name.
-//
-// The scan spans roots because a consolidated daemon owns sessions in more than
-// one: adoption after a restart must find the children it started under each
-// family, not only the primary's.
+// List returns every record under the primary root and every family root,
+// deduplicated: adoption must find the children started under each family.
 func (s *sessionStore) List(ctx context.Context) ([]SessionRecord, error) {
 	primary, err := s.sessionsRoot(ctx)
 	if err != nil {

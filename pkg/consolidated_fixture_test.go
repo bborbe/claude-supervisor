@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -58,7 +59,7 @@ var _ = ginkgo.Describe("consolidated daemon family fixture", func() {
 			name := family.Vault.Family()
 			for _, row := range mixedRows() {
 				err := RefuseForeignVault(ctx, family.Vault, row, "")
-				if contains(owned[name], row) {
+				if slices.Contains(owned[name], row) {
 					gomega.Expect(err).NotTo(gomega.HaveOccurred(),
 						"family %q must admit its own row %q", name, row)
 					continue
@@ -86,11 +87,3 @@ var _ = ginkgo.Describe("consolidated daemon family fixture", func() {
 	})
 })
 
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}

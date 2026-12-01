@@ -113,17 +113,13 @@ func (d DaemonVault) Family() string {
 	return vaultFamily(d.Name)
 }
 
-// DaemonVaultForFamilies widens a resolved vault to every family the daemon
-// actually runs a tick for.
+// DaemonVaultForFamilies widens a resolved vault to every family the daemon runs
+// a tick for.
 //
-// ⚠️ Without this the open endpoint keeps the single-family guard: the flags
-// name one vault, the tick list names several, and a request to open a row of a
-// family the daemon runs would be refused `vault-mismatch` even though that
-// family's tick is running right here. The union is built from the tick list, so
-// the two faces of one process cannot disagree about which families it serves.
-//
-// A disabled base (no vault named at all) takes the first family as its primary,
-// which is the same vault its first tick runs under.
+// ⚠️ Without it the open endpoint keeps a single-family guard while the ticks
+// serve several, so opening a row of a family running in this same process would
+// be refused `vault-mismatch`. A disabled base takes the first family as its
+// primary.
 func DaemonVaultForFamilies(base DaemonVault, families []FamilyConfig) DaemonVault {
 	if len(families) == 0 {
 		return base

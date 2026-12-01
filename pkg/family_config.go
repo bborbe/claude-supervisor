@@ -21,24 +21,18 @@ import (
 // cadence and fleet-pusher decision, so every family keeps the value it runs
 // today instead of inheriting the primary's.
 type FamilyConfig struct {
-	// Vault is the family's vault — its name decides the family the row gate
-	// admits, its path the same-vault allowance.
+	// Vault is the family's vault; its name decides the rows the gate admits.
 	Vault DaemonVault
-	// StateDir is the family's own state root: its flagged-row cache and, once
-	// the session store is vault-aware, the sessions it records.
+	// StateDir is the family's own state root: its cache and its sessions.
 	StateDir string
 	// Interval is this family's flagged-tick cadence. Zero disables the tick.
 	Interval time.Duration
 	// Topics are the sweep-gate topics this family's gate watches.
 	Topics []string
-	// FleetPusher reports whether this family's sessions receive fleet-pusher
-	// wakes. Today only the private family does; the seibert daemon runs with
-	// the pusher off, and a consolidated process must not change that.
+	// FleetPusher reports whether this family's sessions receive pusher wakes.
 	FleetPusher bool
-	// fleetPusherSet records that the `-family` value named `fleet-pusher`
-	// explicitly, so inherit can tell "false" from "omitted". Without it a family
-	// that says nothing about the pusher would silently disable a wake its
-	// globals enable.
+	// fleetPusherSet tells inherit "false" from "omitted", so a family that says
+	// nothing keeps the global value instead of silently disabling the wake.
 	fleetPusherSet bool
 }
 

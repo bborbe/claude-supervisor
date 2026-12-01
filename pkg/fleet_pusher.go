@@ -127,12 +127,8 @@ type FleetPusher struct {
 	// Sessions scopes the tick to explicit session ids. Empty means every live
 	// session.
 	Sessions []string
-	// Families is the set of vault families whose sessions this tick may wake.
-	// Nil means every family, which is the single-family deployment.
-	//
-	// A session's family comes from VaultOf; a session whose vault is unknown (a
-	// tab spawned outside the wrapper, or a record written before the vault was
-	// recorded) is never skipped on this ground.
+	// Families is the set of vault families this tick may wake; nil means every
+	// family. A session whose vault is unknown is never skipped on this ground.
 	Families map[string]bool
 	// VaultOf resolves a session's vault. Nil disables the family gate.
 	VaultOf func(ctx context.Context, sessionID string) string
