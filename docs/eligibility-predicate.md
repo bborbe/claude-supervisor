@@ -120,6 +120,26 @@ anything else                                 → agent-set     (refused)
   remedy. Inside single quotes `$`, backtick and backslash are literal, so the only
   escape needed is the quote itself: `'` renders as `'\''`.
 
+## The approval hold — `awaiting-approval`
+
+A `phase: todo` row is the operator's approval inbox. `heldStateReason`
+(`pkg/flagged_states.go`) holds such a row before any liveness check and reports
+`awaiting-approval` — **unless its provenance is operator-set**, because an
+operator-set flag IS the approval (operator ruling 2026-11-15). A flagged `todo`
+row therefore falls through to the ordinary decision and opens; its worker's entry
+path (`vault-cli task work-on`) performs the `todo → planning` flip with no
+`approved_by` / `approved_at` write. An agent-set or unrecorded flag is refused by
+the provenance rule above before this hold is consulted, so what remains in the
+hold's population is a row the operator has not flagged.
+
+An operator-flagged `todo` row carrying a future `defer_date` holds as `deferred`
+rather than as the inbox — the row is already decided, so the date outranks it.
+
+Changed 2026-12-01 (`bborbe/claude-wrapper#265`): the hold used to apply to every
+`todo` row, which made the deterministic tick hold a row that
+`/supervisor:open --flagged` would open, and left a flag set on a `todo` task
+inert.
+
 ## The three refusal tokens — `REFUSAL_REASONS`
 
 ```

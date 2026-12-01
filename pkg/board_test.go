@@ -234,6 +234,37 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
 		})
 
+		ginkgo.It("records a terminal park-gone attempt when the owner holds no park", func() {
+			// The park the card answers is gone: the session exists here but holds
+			// no question. A silent drop is indistinguishable from an answer no
+			// carrier tried, so the refusal must be recorded.
+			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp"}}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+		})
+
+		ginkgo.It("stays silent when the session is not this process's", func() {
+			// Not this process's session: a non-owner must not record an attempt,
+			// or ~N readers outvote the owner's real outcome.
+			supervisor := &boardSupervisor{}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), permissionItem(""), "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(store.attempts).To(gomega.BeEmpty())
+		})
+
 		ginkgo.It("settles a card that names no gate exactly as before", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
 			store := &fakeBoardStore{}
