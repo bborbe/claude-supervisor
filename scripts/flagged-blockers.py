@@ -120,10 +120,12 @@ def _open_blockers(page, index):
         if not name:
             continue
         target = index.get(page.get("vault", ""), name)
-        if target is not None and target.get("status") in CLOSED:
+        # A chain link that resolves to no open page is treated as closed. `completed` pages are
+        # never loaded, so an unresolved link is most often a finished task; keeping it would
+        # make it the chain's end and hide the real blocker behind it. (A *direct* blocker the
+        # census names is different: `chain_ends` keeps it and the card shows it as `check`.)
+        if target is None or target.get("status") in CLOSED:
             continue
-        # An unresolved link is kept: the wrapper reads it as open (`openBlockersOf` drops only
-        # `completed`), so dropping it here would hide what still holds the row.
         out.append(name)
     return out
 
@@ -178,6 +180,10 @@ def action_for(page, census_reason, live, frontmatter_of):
         if fm.get("approved_at") or fm.get("approved_by"):
             return "check", "carries an approval but is still at phase todo"
         return "approve", "unapproved at phase todo"
+    if phase in ("ai_review", "human_review"):
+        return "decide", f"phase {phase}; it waits on a review, not a session"
+    if phase == "done":
+        return "check", "phase done while its status is still open"
     return "open", f"approved (phase {phase}) with no live session"
 
 
@@ -281,23 +287,42 @@ def card_tasks(plan):
 # --------------------------------------------------------------------------- answer
 
 YES = re.compile(r"^\s*(y|yes|ok|all|go|approve( all)?)\s*[.!]?\s*$", re.I)
+# `attention-ask.py poll` prints `ANSWERED: <kind>: <value>` (`describe_answer`), so the text a
+# caller passes carries the kind as a prefix; it is stripped before matching.
+KIND = re.compile(r"^\s*(text|option|options|skip)\s*:\s*", re.I)
+NEGATION = re.compile(r"\b(no|not|none|nothing|don'?t|skip|cancel)\b", re.I)
+NUMBER = re.compile(r"(?<![\w-])(\d{1,3})(?![\w-])")
 
 
 def confirm(plan, answer):
     """The `approve` and `open` rows an answer confirms — never any other action.
 
     `y` (or a plain synonym) confirms every acted row. Otherwise a row is confirmed when the answer
-    names its card number or its full name. An empty or unmatched answer confirms nothing.
+    names its full name or its card number as a standalone token. A `skip` answer, an answer
+    carrying a negation, and an empty or unmatched answer confirm nothing.
     """
-    if not answer or not answer.strip():
+    text = answer or ""
+    m = KIND.match(text)
+    if m:
+        if m.group(1).lower() == "skip":
+            return []
+        text = text[m.end():]
+    if not text.strip() or NEGATION.search(text):
         return []
     acted = [(i, b) for i, b in enumerate(plan["blockers"], 1) if b["action"] in ACTED]
-    if YES.match(answer):
+    if YES.match(text):
         chosen = [b for _, b in acted]
     else:
-        numbers = {int(n) for n in re.findall(r"\b(\d{1,3})\b", answer)}
-        low = answer.lower()
-        chosen = [b for i, b in acted if i in numbers or b["name"].lower() in low]
+        rest, named = text.lower(), set()
+        # Longest names first, each removed once matched, so a short name inside a longer one
+        # is not confirmed by it, and digits inside a name are never read as card numbers.
+        for i, b in sorted(acted, key=lambda ib: -len(ib[1]["name"])):
+            low = b["name"].lower()
+            if low in rest:
+                named.add(i)
+                rest = rest.replace(low, " ")
+        numbers = {int(n) for n in NUMBER.findall(rest)}
+        chosen = [b for i, b in acted if i in named or i in numbers]
     return [{"vault": b["vault"], "name": b["name"], "action": b["action"]} for b in chosen]
 
 

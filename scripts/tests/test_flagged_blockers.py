@@ -166,6 +166,21 @@ class Chains(unittest.TestCase):
         self.assertEqual((plan["raw_blockers"], plan["end_blockers"]), (1, 1))
         self.assertEqual(plan["blockers"][0]["frees"], ["F"])
 
+    def test_completed_link_ends_the_chain(self):
+        # `completed` pages are never loaded, so a link to one is unresolved — and must read as
+        # closed, or it would become the chain's end and hide the real blocker (review, 2026-12-02).
+        plan, _ = run(census(blocked("F", "A")), [task("F", flag=True), task("A", phase="todo", blocked_by=["Done"])])
+        self.assertEqual(actions(plan), {"A": "approve"})
+
+    def test_unresolved_direct_blocker_is_check(self):
+        plan, _ = run(census(blocked("F", "Gone")), [task("F", flag=True)])
+        self.assertEqual(actions(plan), {"Gone": "check"})
+
+    def test_review_phases_are_not_opened(self):
+        plan, _ = run(census(blocked("F", "R", "H", "D")), [
+            task("F", flag=True), task("R", phase="ai_review"), task("H", phase="human_review"), task("D", phase="done")])
+        self.assertEqual(actions(plan), {"R": "decide", "H": "decide", "D": "check"})
+
     def test_closed_link_ends_the_chain(self):
         plan, _ = run(census(blocked("F", "A")), [
             task("F", flag=True), task("A", blocked_by=["Done"]), task("Done", status="aborted")])
@@ -211,6 +226,26 @@ class Answers(unittest.TestCase):
     def test_negative_half_confirms_nothing(self):
         for answer in ("", "   ", "no", "skip", "not now"):
             self.assertEqual(self.names(answer), [], answer)
+
+    def test_poll_shaped_answers(self):
+        # `poll` prints `ANSWERED: <kind>: <value>`; the step passes `<kind>: <value>` on.
+        self.assertEqual(self.names("text: y"), ["Alpha", "Beta"])
+        self.assertEqual(self.names("text: 2"), ["Beta"])
+        self.assertEqual(self.names("skip"), [])
+        self.assertEqual(self.names("skip: later"), [])
+
+    def test_negation_confirms_nothing(self):
+        self.assertEqual(self.names("text: no, not Alpha"), [])
+        self.assertEqual(self.names("text: don't open Beta"), [])
+
+    def test_digits_inside_words_and_dates_are_not_numbers(self):
+        self.assertEqual(self.names("text: as of 2026-12-02 approve Alpha"), ["Alpha"])
+        plan = plan_of(("Fix 2 Things", "approve"), ("Other", "open"))
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: Fix 2 Things")], ["Fix 2 Things"])
+
+    def test_longer_name_does_not_confirm_its_prefix(self):
+        plan = plan_of(("Fix Foo", "approve"), ("Fix Foo Bar", "open"))
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: Fix Foo Bar")], ["Fix Foo Bar"])
 
     def test_confirm_keeps_action(self):
         self.assertEqual(fb.confirm(self.PLAN, "y"),

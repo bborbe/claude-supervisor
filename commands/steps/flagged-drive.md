@@ -78,8 +78,13 @@ with no action.
 2. **Classify the blockers.**
 
    ```bash
-   python3 "$P/flagged-blockers.py" classify --census /tmp/flagged-openable.json --out /tmp/flagged-plan.json
+   rm -f /tmp/flagged-plan.json
+   python3 "$P/flagged-blockers.py" classify --census /tmp/flagged-openable.json --out /tmp/flagged-plan.json \
+     || { echo "flagged drive: classify failed — no card"; exit 0; }
    ```
+
+   ⚠️ **Remove the old plan first and stop on a non-zero exit.** `classify` writes no plan when a
+   read fails, so a plan left by an earlier round would otherwise be keyed and posted as this one's.
 
    It prints the round's own line — `flagged drive: R blocked row(s), U unclaimed blocker(s), E
    end-of-chain blocker(s), C cycle(s)` — where `U` counts the census's direct blockers nobody runs
@@ -103,40 +108,68 @@ with no action.
    card only while the card is open. Once the operator answers, step 4 acts on the answer and
    records it, so the same set is never re-asked.
 
-4. **Act on an answered card — once.** The plan the card was posted from is stored beside its item
-   id, and the answer is matched against **that** plan, never against this round's.
+4. **Act on every answered card — once each.** Each posted card's item id is stored beside the plan
+   it was posted from (`<stem>.item`, `<stem>.plan.json`), and an answer is matched against **that**
+   plan, never against this round's. Every stored card is polled, not only the current key's: the
+   set can change between posting and answering, and a card answered under an old key must still act.
 
    ```bash
-   if [ -f "$STEM.item" ] && [ ! -f "$STEM.acted" ]; then
-     POLL=$(python3 "$P/attention-ask.py" poll "$(cat "$STEM.item")" 2>/dev/null)
+   find "$STATE_DIR" -maxdepth 1 -name '*.item' | while IFS= read -r ITEM; do
+     S="${ITEM%.item}"
+     [ -f "$S.acted" ] && continue
+     POLL=$(python3 "$P/attention-ask.py" poll "$(cat "$ITEM")" </dev/null 2>/dev/null)
+     case "$(printf '%s\n' "$POLL" | head -1)" in
+       ANSWERED:*) ;;
+       DECLINED:*|HIDDEN:*)
+         printf 'declined\n' > "$S.acted"
+         printf 'flagged drive: card %s declined — nothing acted, the set is not re-asked\n' "$(cut -c1-8 "$ITEM")"
+         continue ;;
+       *) continue ;;
+     esac
      ANSWER=$(printf '%s\n' "$POLL" | sed -n 's/^ANSWERED: //p' | head -1)
-     if printf '%s\n' "$POLL" | grep -q '^ANSWERED:'; then
-       python3 "$P/flagged-blockers.py" confirm --plan "$STEM.plan.json" --answer "$ANSWER" > "$STEM.confirmed"
-       APPROVED=0
-       while IFS='|' read -r vault action name; do
-         [ "$action" = approve ] || continue
-         vault-cli --vault "$vault" task approve "$name" --by operator && APPROVED=$((APPROVED+1))
-       done < "$STEM.confirmed"
-       cut -d'|' -f1,3 "$STEM.confirmed" >> "$STATE_DIR/to-open.txt"
-       date -u +%FT%TZ > "$STEM.acted"
-       printf 'flagged drive: card %s answered — approved %s, handed %s row(s) to the tail to open\n' \
-         "$(cat "$STEM.item")" "$APPROVED" "$(wc -l < "$STEM.confirmed" | tr -d ' ')"
-       exit 0
+     if ! python3 "$P/flagged-blockers.py" confirm --plan "$S.plan.json" --answer "$ANSWER" </dev/null > "$S.confirmed"; then
+       printf 'flagged drive: card %s answered but its plan is unreadable — nothing acted\n' "$(cut -c1-8 "$ITEM")"
+       continue
      fi
-   fi
+     APPROVED=0; HANDED=0
+     while IFS='|' read -r vault action name; do
+       if [ "$action" = approve ]; then
+         vault-cli --vault "$vault" task approve "$name" --by operator </dev/null || continue
+         APPROVED=$((APPROVED+1))
+       fi
+       printf '%s|%s\n' "$vault" "$name" >> "$STATE_DIR/to-open.txt"
+       HANDED=$((HANDED+1))
+     done < "$S.confirmed"
+     date -u +%FT%TZ > "$S.acted"
+     if [ "$HANDED" -eq 0 ]; then
+       printf 'flagged drive: card %s answered "%s" — matched no approve or open row, nothing acted\n' "$(cut -c1-8 "$ITEM")" "$ANSWER"
+     else
+       printf 'flagged drive: card %s answered — approved %s, handed %s row(s) to the tail to open\n' \
+         "$(cut -c1-8 "$ITEM")" "$APPROVED" "$HANDED"
+     fi
+   done
    if [ -f "$STEM.acted" ]; then
-     printf 'flagged drive: set already answered (%s) — no card\n' "$(cat "$STEM.item")"
+     printf 'flagged drive: set already answered (%s) — no card\n' "$(cut -c1-8 "$STEM.item")"
      exit 0
    fi
    ```
 
-   ⚠️ **Only the `ANSWERED:` terminal acts.** `DECLINED:`, `HIDDEN:`, `NOT_OPERATOR_ANSWERED:`, an
-   open card and an unreadable poll all fall through and write nothing; a `skip` answer confirms no
-   row, because `confirm` matches only `y` or the rows' own numbers and names. Match `^ANSWERED:`
-   with the colon — `ANSWERED_BY:` / `ANSWERED_AT:` would match a bare `^ANSWERED`.
+   ⚠️ **Only `ANSWERED:` acts.** `poll` prints it as `ANSWERED: <kind>: <value>` (`describe_answer`),
+   so the answer passed on is e.g. `text: y`; `confirm` strips the kind. `DECLINED:` and `HIDDEN:`
+   record the set as decided so it is not re-asked, and write no row. An open card,
+   `NOT_OPERATOR_ANSWERED:` and an unreadable poll fall through and write nothing. A `skip` answer,
+   an answer carrying a negation (`no`, `not`, …) and an answer matching no row confirm nothing.
 
-   ⚠️ **`$STEM.acted` makes the act happen once.** Without it every later round would poll the same
-   answered card and approve and hand back the same rows again.
+   ⚠️ **Every command inside the loops reads `</dev/null`** — both loops read their input on stdin,
+   and a command that read it too would silently swallow the remaining cards or rows.
+
+   ⚠️ **`find`, not a glob** — the round's shell may be zsh, where an unmatched `*.item` aborts.
+
+   ⚠️ **`.acted` makes each card act once.** It is written after the rows are processed, and only
+   when `confirm` ran; a card whose plan is unreadable stays unacted and is reported each round.
+
+   ⚠️ **A row whose approval failed is not handed back** — an `approve` row reaches `to-open.txt`
+   only after `vault-cli task approve` succeeded; an `open` row always does.
 
    ⚠️ **Approve only what `confirm` printed.** It returns `approve` and `open` rows and nothing else,
    so an `approval card`, `stalled`, `drop blocker`, `decide`, `goal` or `check` row is never written
