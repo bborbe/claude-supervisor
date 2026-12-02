@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- fix: **the merged `/api/1.0/openable` payload no longer lists every row twice.** With one tick per family, each tick classifies the other families' rows as `foreign-vault`; concatenating the ticks listed every row once per family and stamped half of them unreachable. `NewMultiOpenableHandler` now drops a source's `foreign-vault` rows, because the tick that owns the row reports it with its real verdict. Measured on the live daemon after the cutover: 226 rows, 113 of them `foreign-vault`. Change set: `pkg/handler/openable.go`, `pkg/handler/openable_test.go`, `pkg/openable.go`, `pkg/flagged_tick.go`, `CHANGELOG.md`.
+
 ## v0.85.0
 
 - feat: **a consolidated daemon routes each session to its own family's state root.** `SessionRecord` gains `vault` and `SpawnOptions` carries it from the spawn request, so `Create` writes a seibert session under `~/.claude/state/claude-wrapper-brogrammers/sessions` while a vaultless or unmapped one lands in the primary root. `NewSessionStoreWithFamilies` takes the family→root map built from the `-family` values; `Load`, `Open`, `Update`, `Remove` and `List` search the primary root and every family root, so an adopted child is found wherever it lies. Without a `-family` the map is empty and the store behaves exactly as the single-root store did. Change set: `pkg/sessionstore.go`, `pkg/sessionstore_family_test.go`, `pkg/supervisor.go`, `pkg/open_headless.go`, `pkg/flagged_reopen.go`, `main.go`, `CHANGELOG.md`.

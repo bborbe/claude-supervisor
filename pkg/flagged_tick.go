@@ -180,7 +180,7 @@ const (
 	// attempt was refused `vault-mismatch` at open time — the foreign daemon won
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
-	reasonForeignVault = "foreign-vault"
+	reasonForeignVault = ReasonForeignVault
 	// reasonStopped marks a row the operator deliberately stood down: its
 	// stop_date is newer than its flag_set_at, so the stand-down outranks the
 	// reopen. A nil stamp is fail-closed.

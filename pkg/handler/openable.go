@@ -41,7 +41,16 @@ func NewMultiOpenableHandler(sources ...OpenableSource) http.Handler {
 				writeError(resp, http.StatusInternalServerError, err)
 				return
 			}
-			entries = append(entries, rows...)
+			// A row this tick does not serve belongs to the tick that does; it is
+			// reported there with its real verdict, so appending it here would
+			// list every row twice and make the payload read as if half of it
+			// were unreachable.
+			for _, row := range rows {
+				if row.Reason == pkg.ReasonForeignVault {
+					continue
+				}
+				entries = append(entries, row)
+			}
 		}
 		writeJSON(resp, http.StatusOK, map[string]any{"rows": entries})
 	})
