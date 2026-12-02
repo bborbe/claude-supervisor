@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- fix: **a mode-override restart skips the `stale-load-path` guard.** `restart_session` with `mode: headless|interactive` now gets past `stale-load-path`: a mode change is a genuine difference even when no plugin-cache or launcher copy is newer than the session, so a live tab whose task reads `mode: headless` can be converted to a headless worker in place instead of being refused. A **carried** restart keeps the guard — it still refuses a restart that would reload identical code. Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`.
+- fix: **a mode-changing restart skips the `stale-load-path` guard.** `restart_session` with `mode: headless|interactive` now gets past `stale-load-path` when the resolved mode genuinely differs from the session's recorded mode: a mode change is a genuine difference even when no plugin-cache or launcher copy is newer than the session, so a live tab whose task reads `mode: headless` can be converted to a headless worker in place instead of being refused. An override that names the **same** recorded mode is a no-op and is still refused, as is a carried restart — both still require something new to load. Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`.
 
 ## v0.85.1
 
