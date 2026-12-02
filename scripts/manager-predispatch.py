@@ -487,6 +487,39 @@ def tasks_index_for_write(tasks_dir: str) -> dict[str, str]:
     return {entry.lower(): entry for entry in entries}
 
 
+def tracked_name(raw: str) -> str:
+    """The ONE name shape a tracked set carries: the task's bare stem.
+
+    Every sweep reader resolves a tracked name against `25 Tasks/` by appending `.md`
+    (`resolve_task_file`) or by comparing it to a task's frontmatter `name`
+    (`resolve_tracked_by_member`), so a set staged with the filename's `.md` suffix —
+    or with a vault-relative page path — matches nothing and every row renders
+    `no task file resolved`.
+
+    ⚠️ **Measured 2026-12-02** on `Development Pipeline Throughput` round
+    `1796192356.7881851` (07:19–07:51): the act leg staged its tracked set with the
+    `.md` suffix, all eight dispatched readers refused on every goal, the leg re-staged
+    bare stems and re-dispatched, and the round went from a 600 s sweep budget to
+    **1906.8 s** wall time — over its own 900 s tick, so the next tick was absorbed.
+
+    ⚠️ **The normalisation lives at the WRITERS, not at the resolver, and that is the
+    fix rather than a detail.** A resolver that accepted both shapes would hide the next
+    mismatch instead of surfacing it: the caller would go on staging whatever its scan
+    happened to produce, and the day a reader resolves by a third rule the two sides
+    drift again with nothing to show. One shape on disk means any caller — a `find`
+    listing, a heredoc of page paths, a hand-typed list — converges on what every reader
+    already resolves, and the writer says on stderr which names it rewrote.
+
+    The stem is taken with `basename`, so a vault-relative path (`25 Tasks/Foo.md`)
+    normalises to the same `Foo` a bare stem does. Only ONE suffix is stripped: a task
+    legitimately named `Foo.md` lives at `Foo.md.md` and keeps its own stem.
+    """
+    base = os.path.basename(raw.strip())
+    if base.lower().endswith(".md"):
+        base = base[:-3]
+    return base.strip()
+
+
 def resolve_task_file(
     tasks_dir: str, name: str, index: dict[str, str] | None = None
 ) -> str:
@@ -3297,16 +3330,42 @@ def main(argv: list[str]) -> int:
         # `python3`, which matches the `Bash(python3:*)` grant all three manager commands
         # already hold — so a 15-minute loop writes its set without a permission prompt,
         # and never needs `Write` (granted by none of them) or a shell redirect.
-        names = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+        raw_names = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+        # Normalise every name to the one shape the readers resolve (`tracked_name`) —
+        # the writer is where the two sides are made to agree, because a resolver that
+        # accepted both shapes would hide the next mismatch. Measured 2026-12-02: an
+        # act leg staged `.md`-suffixed names, every dispatched reader refused, and the
+        # re-dispatch doubled the round.
+        pairs = [(raw, tracked_name(raw)) for raw in raw_names]
+        names = list(dict.fromkeys(n for _raw, n in pairs if n))
         if not names:
             # Same discipline as `--save`'s empty-table guard: a failed read must not
             # clobber a good set, and a set with no names can never be dispatched against.
+            why = (
+                "nothing on stdin"
+                if not raw_names
+                else "every name on stdin normalised away"
+            )
             print(
-                "refusing to write an empty tracked set: nothing on stdin, so the "
+                f"refusing to write an empty tracked set: {why}, so the "
                 "previous file is left unchanged.",
                 file=sys.stderr,
             )
             return EXIT_USAGE
+        rewritten = [(raw, norm) for raw, norm in pairs if raw != norm]
+        if rewritten:
+            # Named, never silent: the rewrite is the fix working, and a caller whose
+            # scan keeps producing the other shape should see it rather than learn it
+            # from a downstream refusal.
+            shown = " · ".join(f"{raw!r} → {norm!r}" for raw, norm in rewritten[:10])
+            more = (
+                f" · … and {len(rewritten) - 10} more" if len(rewritten) > 10 else ""
+            )
+            print(
+                f"note: normalised {len(rewritten)} tracked name(s) to the bare stem: "
+                f"{shown}{more}",
+                file=sys.stderr,
+            )
         path = tracked_path(args.subject)
         tmp = path + ".tmp"
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -3625,7 +3684,9 @@ def main(argv: list[str]) -> int:
             # cause it acted on, not only the result: a healed tick and a tick that
             # happened to find nothing to heal must not render the same first line.
             print(f"⚠️ DIVERGENCE ({kind}): {sentence}")
-            healed = sorted(mine | gate)
+            # Normalised for the same reason `--write-tracked` normalises: this is a
+            # WRITER of the same file, and the readers resolve one shape only.
+            healed = sorted({tracked_name(n) for n in (mine | gate)})
             path = tracked_path(args.subject)
             tmp = path + ".tmp"
             os.makedirs(STATE_DIR, exist_ok=True)

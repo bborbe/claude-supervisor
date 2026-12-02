@@ -1792,6 +1792,44 @@ class TestTrackedArtifacts(Base):
         with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "ATask\n")
 
+    def test_write_tracked_stages_one_name_shape(self):
+        """The writer is where the two sides are made to agree.
+
+        A `.md` filename, a vault-relative page path and a bare stem all land as the
+        one shape every reader resolves — the fix for the measured 2026-12-02 round in
+        which an act leg staged `.md`-suffixed names, every dispatched reader refused,
+        and the re-dispatch took a 600 s budget to 1906.8 s wall time.
+        """
+        rc, out = self.tracked(
+            "ATopic",
+            ["ATask.md", "25 Tasks/AGoalTask.md", "ATask", "  ATask.md  "],
+        )
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "ATask\nAGoalTask\n")
+
+    def test_the_staged_set_resolves_through_the_bare_stem_resolver(self):
+        """SC2's regression, end to end: the staged set is fed to the very resolver
+        `round-readings.py` uses. A `.md` name matches no task's `name` and no task's
+        `goals:`, so before the writer normalised this set produced ZERO rows and every
+        reader refused on every goal.
+        """
+        self.tracked("ATopic", ["ATask.md", "AGoalTask.md"])
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            names = [ln.strip() for ln in fh if ln.strip()]
+        rows, matched = self.m.resolve_tracked_by_member(self.vault, names)
+        self.assertEqual([r["name"] for r in rows], ["AGoalTask", "ATask"])
+        self.assertEqual(matched, ["AGoalTask", "ATask"])
+
+    def test_write_tracked_refuses_a_set_that_normalises_away(self):
+        """A non-empty stdin that yields no name is still an empty set: the previous
+        file must survive, and the refusal must say which case it hit."""
+        self.tracked("ATopic", ["ATask"])
+        rc, _ = self.tracked("ATopic", [".md"])
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "ATask\n")
+
     def test_write_buckets_refuses_a_count_where_names_are_required(self):
         """The shape check that earns its keep: a bucket mapped to a count *looks* like a
         classification and gates nothing."""
