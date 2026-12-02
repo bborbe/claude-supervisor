@@ -88,7 +88,12 @@ tier down. The sweep is the product; everything else is delegated.
      and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
      later leg reads the set off disk. ⚠️ **Without this call the sweep reader has no tracked
-     set and drives nothing** (the round-9 finding).
+     set and drives nothing** (the round-9 finding). ⚠️ **Pipe names in whatever shape your
+     scan produced — the writer normalises them to the one bare stem every reader resolves
+     and names what it rewrote on stderr.** Never re-stage a set because the file holds
+     `Foo.md`, and never teach a reader a second shape: measured 2026-12-02, a `.md`-suffixed
+     set made eight dispatched readers refuse, and the re-dispatch took the round to 1906.8 s
+     wall time — past its tick, so the next tick was absorbed.
    - **Readings** — `round-readings.py --subject "<goal>" --vault "<vault-root>" --tracked
      "<the tracked-set path>" --interval <seconds>`. The sweep reader **refuses** without a
      per-goal readings file (measured 2026-11-24: `REFUSED: no readings for <goal> — … does
