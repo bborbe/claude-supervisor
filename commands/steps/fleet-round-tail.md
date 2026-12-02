@@ -68,6 +68,30 @@ It prints `debt: <step>` per open step and exits **12** while any step is owed, 
 - **Does NOT catch: a round that skipped `--start` itself.** The previous round's `round_started_at` and `fields` survive, the new arm and digest are recorded into that stale receipt, and both predicates resolve against the *previous* window — so one such round can read green. It is bounded: the stale window lapses within `period + 180` (≈18 min at a 15-minute cadence), so at most one round is masked before `skipped: receipt` starts firing. Closing it needs a witness outside the receipt — a per-round id compared against the `.arms` ring — and a wrong guess there produces a false red on a healthy round, which is the failure this whole check exists to prevent. Named here rather than fixed blind.
 - **Does NOT catch: a round that never ran at all** — a hand-assembled substitute never reads this router table, so no tail row fires. That shape is `scripts/fleet-digest.py --check`'s job: it ages the newest digest independently of any round, and re-fires while the age keeps rising (`scripts/fleet-digest.py` § `--check`). Neither check substitutes for the other.
 
+## Open the rows the blocker card confirmed
+
+Row 16b (`commands/steps/flagged-drive.md` step 0) runs in the delegate, which holds no open path. On
+an **answered** blocker card it approves the confirmed `approve` rows and appends every confirmed
+`approve` and `open` row to `flagged-drive/to-open.txt` as `vault|name`. Opening is manager-tier, so
+it happens here, once per row:
+
+```bash
+TO_OPEN="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-drive/to-open.txt"
+TAKEN="$TO_OPEN.$(date -u +%Y%m%dT%H%M%SZ)"
+[ -s "$TO_OPEN" ] && mv "$TO_OPEN" "$TAKEN" && sort -u "$TAKEN"
+```
+
+For each `vault|name` line printed, run `/supervisor:open --task --vault <vault> "<name>"` and add one
+line per row to the render: `flagged drive: opened <name>`, or the refusal the open printed.
+
+⚠️ **Move the file before opening, never after.** A round that dies mid-list must not re-open the
+rows it already opened; the timestamped copy is the record of what this round took.
+⚠️ **A spawn-cap refusal is an outcome, not a failure** — the wrapper logs it as
+`open: row=<vault>/task/<row> … branch=refused … reason=spawn-refused`. Relay it; never raise the
+cap and never retry the open in the same round. Any other refusal reason is a defect to route.
+⚠️ **Never open a row that is not in the file.** The file is the operator's confirmed set; a row
+read off the card or the census is not.
+
 ## The closing liveness beat — so a round that outruns its limit never ends reading `STALE`
 
 The head arm in `commands/steps/re-arm.md` is the round's only liveness write, so a round long enough that its tail sits past `period + SLACK` reaches its own end with the record already aged past the limit — a live, working manager reading `STALE` to every session that checks `--state` mid-round. This section writes the round's second beat.
