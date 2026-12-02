@@ -1331,7 +1331,7 @@ def manager_settleable_only(options, producer_id=""):
         return False
 
 
-def build_batch_payload(tasks):
+def build_batch_payload(tasks, intro=None):
     """Return the ONE batched card's payload, or raise ValueError naming the bad input.
 
     The batch is a single `message` item listing every unapproved ready row, not
@@ -1352,6 +1352,15 @@ def build_batch_payload(tasks):
     if empty is not None:
         raise ValueError(f"--task must not be empty (entry {empty})")
     numbered = "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))
+    if intro is not None:
+        # A caller whose rows are not all "unapproved at todo" states its own lead-in —
+        # the fleet round's blocker card (`commands/steps/flagged-drive.md`) lists rows that
+        # need opening, deciding or dropping, so the default sentence would be false there.
+        # The default below stays byte-identical for every caller that passes no intro.
+        intro = intro.strip()
+        if not intro:
+            raise ValueError("--intro must not be empty")
+        return f"{intro}\n\n{numbered}"
     return (
         f"{len(names)} task(s) are ready but unapproved — each sits at `phase: todo`, so "
         "nothing has been opened and no worker is on them. Reply naming the ones to "
@@ -1947,7 +1956,7 @@ def cmd_post_batch(args, out=sys.stdout):
     if producer is None:
         return 2
     try:
-        payload = build_batch_payload(args.task)
+        payload = build_batch_payload(args.task, getattr(args, "intro", None))
     except ValueError as err:
         print(f"REFUSED: {err}", file=out)
         return 2
@@ -2217,6 +2226,11 @@ def main(argv=None):
     # is the shape the batch needs: a batch of zero rows is not a question.
     batch.add_argument("--task", action="append", default=[], required=True)
     batch.add_argument("--context", default="")
+    batch.add_argument(
+        "--intro",
+        default=None,
+        help="replace the default lead-in sentence; the numbered rows follow it unchanged",
+    )
     batch.add_argument(
         "--producer-id",
         default="",
