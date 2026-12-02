@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- fix: **the board arm no longer settles a question park before its manager can answer.** `BoardDelivery` delivered every answered `message` card as `deny + message`, and because it polls every 2 s while a park exists it won the race against `answer_permission` by construction — so a manager's `allow + answers` never landed and the close record never carried `answerer_kind: manager`. The message arm now resolves the expected manager through the same `AnswerTierResolver` the roster server uses and defers a question park when one is resolved (`Expected` non-empty, `Tier` ≠ `cannot-tell`), delivering when none is; the resolution runs off the tick path, and an unwired resolver or a read failure delivers rather than defers. Change set: `pkg/board.go`, `pkg/board_test.go`, `main.go`, `CHANGELOG.md`.
+
 ## v0.85.1
 
 - fix: **the merged `/api/1.0/openable` payload no longer lists every row twice.** With one tick per family, each tick classifies the other families' rows as `foreign-vault`; concatenating the ticks listed every row once per family and stamped half of them unreachable. `NewMultiOpenableHandler` now drops a source's `foreign-vault` rows, because the tick that owns the row reports it with its real verdict. Measured on the live daemon after the cutover: 226 rows, 113 of them `foreign-vault`. Change set: `pkg/handler/openable.go`, `pkg/handler/openable_test.go`, `pkg/openable.go`, `pkg/flagged_tick.go`, `CHANGELOG.md`.

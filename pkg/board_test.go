@@ -114,6 +114,20 @@ func (s *fakeBoardStore) RecordAttempt(
 	return nil
 }
 
+// fakeAnswerTier is an AnswerTierResolver whose verdict is fixed.
+type fakeAnswerTier struct {
+	tier    AnswerTier
+	failure string
+}
+
+func (f fakeAnswerTier) Resolve(
+	ctx context.Context,
+	worker string,
+	answerer string,
+) (AnswerTier, string) {
+	return f.tier, f.failure
+}
+
 // parkedSession is one headless child holding a permission park.
 func parkedSession(mode string) *Session {
 	return &Session{
@@ -371,6 +385,80 @@ var _ = ginkgo.Describe("board delivery", func() {
 			_, ok := answerFor(item, "message", *session.Question, session)
 
 			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+	})
+
+	// ⚠️ Tested at three ends plus the read-failure arm: a resolved manager
+	// defers, no manager delivers, an unwired resolver delivers, and a probe read
+	// failure delivers. The unwired case is what catches a nil field shipped to
+	// production; "defer when unsure" would strand the worker on a 15-minute
+	// auto-deny.
+	ginkgo.Describe("the tier-aware question rule", func() {
+		questionSession := func() *Session {
+			session := parkedSession("headless")
+			session.Question.Kind = AnswerKindQuestion
+			session.Question.ToolName = "AskUserQuestion"
+			return session
+		}
+		questionItem := func() BoardItem {
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "E2E-ALPHA"}
+			return item
+		}
+		synchronous := func(f func()) { f() }
+
+		ginkgo.It("defers to the manager channel when a manager is resolved", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true}},
+				async:      synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("delivers when no manager is resolved (cannot-tell)", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{Tier: AnswerTierCannotTell}},
+				async:      synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("deny"))
+		})
+
+		ginkgo.It("delivers when the resolver is unwired", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{Supervisor: supervisor, async: synchronous}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("delivers when the probe cannot be read", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{failure: "probe down"},
+				async:      synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
 		})
 	})
 
