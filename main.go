@@ -1711,6 +1711,12 @@ func startBoardDelivery(
 		Supervisor: supervisor,
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
+		// Same resolver the roster server builds per call, so both arms decide
+		// ownership through one type.
+		AnswerTier: pkg.ExecAnswerTierResolver{
+			Scripts: pkg.ExecScriptRunner{},
+			Script:  expandHome(pkg.DefaultAnswerTierScript),
+		},
 	}
 	go func() {
 		defer stopDelivery()

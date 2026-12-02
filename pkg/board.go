@@ -263,6 +263,17 @@ type BoardDelivery struct {
 	Supervisor Supervisor
 	Store      BoardStore
 	Decider    *PermissionDecider
+	// AnswerTier resolves the manager that must answer a question-kind park.
+	//
+	// ⚠️ The zero value DELIVERS rather than defers — an unwired resolver, a read
+	// failure and a cannot-tell verdict all settle the card. "Deliver when unsure"
+	// costs one settle; "defer when unsure" costs a 15-minute auto-deny and a
+	// worker that exits having done nothing.
+	AnswerTier AnswerTierResolver
+	// async runs the question-kind resolution off the tick path; nil means `go`.
+	// The probe's timeout is 10 s against a 2 s interval, so a resolution must
+	// never block the loop. Tests inject a synchronous runner.
+	async func(func())
 	// Interval is the fast cadence, used while anything is parked.
 	Interval time.Duration
 	// IdleInterval is the slow cadence, used with nothing parked. It is not zero:
@@ -380,6 +391,88 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 	if d.refusesOtherPark(ctx, item, question, session.ID) {
 		return nil
 	}
+	if mechanism == "message" && question.Kind == AnswerKindQuestion {
+		// ⚠️ A question park is owned by the manager channel when a manager is
+		// resolved for it. Resolve OFF the tick path: the probe's timeout is 10 s
+		// against a 2 s interval, so a resolution must never block the loop.
+		d.runAsync(func() { d.deliverQuestion(ctx, item, session, question) })
+		return nil
+	}
+	return d.settle(ctx, item, session, question, mechanism)
+}
+
+// deliverQuestion settles a question-kind park only when no manager is resolved
+// for it.
+//
+// ⚠️ A manager is resolved at DELIVERY time, not park time: one that died between
+// the park and the card answer correctly reads "no manager" and delivers, where a
+// park-time read would have deferred and stranded the worker.
+//
+// A failed settle is logged and not retried: `tick` has already dropped the item,
+// and a question park falls through to the manager channel or its own timeout.
+func (d *BoardDelivery) deliverQuestion(
+	ctx context.Context,
+	item BoardItem,
+	session *Session,
+	question Question,
+) {
+	if d.managerOwnsPark(ctx, session.ID) {
+		log.Printf(
+			"board delivery: item %s answers a question park — a manager is resolved; the manager channel owns it; not settling",
+			item.ItemID,
+		)
+		return
+	}
+	if err := d.settle(ctx, item, session, question, "message"); err != nil {
+		log.Printf("board delivery: item %s question delivery failed: %v", item.ItemID, err)
+	}
+}
+
+// managerOwnsPark reports whether a manager is resolved for the worker's park.
+//
+// ⚠️ Fail safe on the zero value: an unwired resolver, a read failure and a
+// cannot-tell verdict all DELIVER. "Deliver when unsure" costs one settle;
+// "defer when unsure" costs a 15-minute auto-deny and a worker that exits having
+// done nothing.
+func (d *BoardDelivery) managerOwnsPark(ctx context.Context, workerID string) bool {
+	if d.AnswerTier == nil {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
+	defer cancel()
+	// ⚠️ The answerer must be NON-EMPTY: `answer-tier.py` exits 2 with no JSON
+	// when either id is blank, which `Resolve` reports as a read failure and the
+	// rule would then always deliver. The board arm is not a session, so it names
+	// itself by its carrier; only `Expected`/`Tier` are read, never `Allowed`.
+	tier, failure := d.AnswerTier.Resolve(probeCtx, workerID, d.carrier())
+	if failure != "" {
+		log.Printf(
+			"board delivery: answer-tier probe for %q unavailable: %s — delivering",
+			workerID, failure,
+		)
+		return false
+	}
+	return tier.Expected != "" && tier.Tier != AnswerTierCannotTell
+}
+
+// runAsync runs f off the delivery loop. Tests inject a synchronous runner so
+// the decision is assertable without racing a goroutine.
+func (d *BoardDelivery) runAsync(f func()) {
+	if d.async != nil {
+		d.async(f)
+		return
+	}
+	go f()
+}
+
+// settle delivers one already-built answer and records the attempt.
+func (d *BoardDelivery) settle(
+	ctx context.Context,
+	item BoardItem,
+	session *Session,
+	question Question,
+	mechanism string,
+) error {
 	answer, ok := answerFor(item, mechanism, question, session)
 	if !ok {
 		return nil
