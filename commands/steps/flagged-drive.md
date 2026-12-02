@@ -82,8 +82,8 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 
    - `ANSWERED:` → `interpret` the answer (`poll` prints it as `<kind>: <value>`, e.g. `text: y`,
      possibly on several lines). **Confirmed** rows: each `approve` row is approved with
-     `vault-cli task approve --by operator` (passing its current `--assignee`, so approval never
-     reassigns it) and, only if that succeeded, appended to `to-open.txt`; each `open` row is
+     `vault-cli task approve --by operator` (no `--assignee`: vault-cli then keeps the task's
+     current assignee) and, only if that succeeded, appended to `to-open.txt`; each `open` row is
      appended. **Declined** (`skip`, or a negation such as `no`/`not` outside the rows' own names)
      → nothing written. Both write `<stem>.acted`, so the card acts once. **Unmatched** (nothing
      recognised, e.g. `yes please`) → the stored card is removed, so step 4 asks again.

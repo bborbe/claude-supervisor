@@ -271,6 +271,11 @@ class Answers(unittest.TestCase):
         self.assertEqual(fb.interpret(self.PLAN, "text: yes please")[0], "unmatched")
         self.assertEqual(fb.interpret(self.PLAN, "text: 3")[0], "unmatched")
 
+    def test_card_with_nothing_to_act_on_is_acknowledged(self):
+        plan = plan_of(("Gam", "decide"), ("Eps", "drop blocker"))
+        for answer in ("text: y", "text: ok, noted"):
+            self.assertEqual(fb.interpret(plan, answer), ("declined", []), answer)
+
     def test_multi_line_answer(self):
         self.assertEqual(self.names("text: 1\n2"), ["Alpha", "Beta"])
 
@@ -362,7 +367,8 @@ class Act(unittest.TestCase):
         self.assertIn("approve failed: Bad", out)
         self.assertEqual(self.to_open(), ["v|Alpha", "v|Beta"])
         approves = [c for c in self.calls if "approve" in c]
-        self.assertIn(["vault-cli", "--vault", V, "task", "approve", "Alpha", "--by", "operator", "--assignee", "agent-x"], approves)
+        self.assertIn(["vault-cli", "--vault", V, "task", "approve", "Alpha", "--by", "operator"], approves)
+        self.assertFalse(any("--assignee" in c for c in approves))
         self.assertTrue(self.exists("s1.acted"))
         self.calls.clear()
         self.run_act(polls)

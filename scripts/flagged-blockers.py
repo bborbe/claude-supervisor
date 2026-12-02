@@ -318,6 +318,10 @@ def interpret(plan, answer):
     if not text.strip():
         return "unmatched", []
     acted = [(i, b) for i, b in enumerate(plan["blockers"], 1) if b["action"] in ACTED]
+    if not acted:
+        # Nothing on this card can be acted on, so any answer is an acknowledgement. Reading it
+        # as `unmatched` would delete the card and re-post the same set every round.
+        return "declined", []
     if YES.match(text):
         rows = [b for _, b in acted]
         return ("confirmed" if rows else "unmatched"), _rows(rows)
@@ -427,9 +431,10 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
         approved = handed = 0
         for row in rows:
             if row["action"] == "approve":
+                # No `--assignee`: without it vault-cli keeps the task's CURRENT assignee and
+                # falls back to the current user only when there is none; passing the value the
+                # plan read at post time would undo a reassignment made since.
                 cmd = ["vault-cli", "--vault", row["vault"], "task", "approve", row["name"], "--by", "operator"]
-                if row.get("assignee"):
-                    cmd += ["--assignee", row["assignee"]]
                 if run(cmd).returncode != 0:
                     print(f"flagged drive: approve failed: {row['name']} — not handed to the tail", file=out)
                     continue
