@@ -407,6 +407,9 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 // ⚠️ A manager is resolved at DELIVERY time, not park time: one that died between
 // the park and the card answer correctly reads "no manager" and delivers, where a
 // park-time read would have deferred and stranded the worker.
+//
+// A failed settle is logged and not retried: `tick` has already dropped the item,
+// and a question park falls through to the manager channel or its own timeout.
 func (d *BoardDelivery) deliverQuestion(
 	ctx context.Context,
 	item BoardItem,
@@ -437,7 +440,11 @@ func (d *BoardDelivery) managerOwnsPark(ctx context.Context, workerID string) bo
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, answerTierProbeTimeout)
 	defer cancel()
-	tier, failure := d.AnswerTier.Resolve(probeCtx, workerID, "")
+	// ⚠️ The answerer must be NON-EMPTY: `answer-tier.py` exits 2 with no JSON
+	// when either id is blank, which `Resolve` reports as a read failure and the
+	// rule would then always deliver. The board arm is not a session, so it names
+	// itself by its carrier; only `Expected`/`Tier` are read, never `Allowed`.
+	tier, failure := d.AnswerTier.Resolve(probeCtx, workerID, d.carrier())
 	if failure != "" {
 		log.Printf(
 			"board delivery: answer-tier probe for %q unavailable: %s — delivering",

@@ -114,10 +114,13 @@ func (s *fakeBoardStore) RecordAttempt(
 	return nil
 }
 
-// fakeAnswerTier is an AnswerTierResolver whose verdict is fixed.
+// fakeAnswerTier is an AnswerTierResolver whose verdict is fixed. `seen` records
+// the answerer the board arm passed, so a blank one — which the real probe
+// rejects — fails a test rather than silently disabling the rule.
 type fakeAnswerTier struct {
 	tier    AnswerTier
 	failure string
+	seen    *string
 }
 
 func (f fakeAnswerTier) Resolve(
@@ -125,6 +128,9 @@ func (f fakeAnswerTier) Resolve(
 	worker string,
 	answerer string,
 ) (AnswerTier, string) {
+	if f.seen != nil {
+		*f.seen = answerer
+	}
 	return f.tier, f.failure
 }
 
@@ -410,16 +416,23 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 		ginkgo.It("defers to the manager channel when a manager is resolved", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			var seen string
 			delivery := &BoardDelivery{
 				Supervisor: supervisor,
-				AnswerTier: fakeAnswerTier{tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true}},
-				async:      synchronous,
+				AnswerTier: fakeAnswerTier{
+					tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true},
+					seen: &seen,
+				},
+				async: synchronous,
 			}
 
 			err := delivery.deliver(context.Background(), questionItem(), "message")
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			// answer-tier.py exits 2 on a blank answerer, so a blank one here would
+			// read as a probe failure and disable the rule in production.
+			gomega.Expect(seen).ToNot(gomega.BeEmpty())
 		})
 
 		ginkgo.It("delivers when no manager is resolved (cannot-tell)", func() {
