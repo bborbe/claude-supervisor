@@ -473,6 +473,39 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
 		})
+
+		// ⚠️ SC2: the two arms must not both settle one park. The board arm sees
+		// the answered message card first and must contribute NOTHING; the single
+		// settle is the manager's `allow + answers`, which is the one that writes
+		// `answerer_kind: manager` (pkg/roster_mcp.go recordQuestionAnswerer). A
+		// second settle would be the deny+message arm overwriting the manager's.
+		ginkgo.It("settles a question park exactly once when the manager channel answers", func() {
+			session := questionSession()
+			supervisor := &boardSupervisor{sessions: []Session{*session}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true}},
+				async:      synchronous,
+			}
+
+			// The board arm sees the answered message card and must not settle it.
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+
+			// The manager channel settles the park with allow + answers.
+			err = supervisor.Answer(context.Background(), session.ID, session.Question.RequestID, Answer{
+				Kind:     AnswerKindQuestion,
+				Behavior: "allow",
+				Answers:  map[string]string{"pick one": "Signal A"},
+			})
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			// Exactly one settle, and it is the manager's — not the board's deny+message.
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("allow"))
+			gomega.Expect(supervisor.answered[0].Answers).ToNot(gomega.BeNil())
+		})
 	})
 
 	ginkgo.Describe("tick", func() {
