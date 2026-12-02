@@ -502,17 +502,23 @@ def tracked_name(raw: str) -> str:
     bare stems and re-dispatched, and the round went from a 600 s sweep budget to
     **1906.8 s** wall time — over its own 900 s tick, so the next tick was absorbed.
 
-    ⚠️ **The normalisation lives at the WRITERS, not at the resolver, and that is the
-    fix rather than a detail.** A resolver that accepted both shapes would hide the next
-    mismatch instead of surfacing it: the caller would go on staging whatever its scan
-    happened to produce, and the day a reader resolves by a third rule the two sides
-    drift again with nothing to show. One shape on disk means any caller — a `find`
-    listing, a heredoc of page paths, a hand-typed list — converges on what every reader
-    already resolves, and the writer says on stderr which names it rewrote.
+    ⚠️ **The normalisation lives at the ONE staging writer, not at the resolver, and
+    that is the fix rather than a detail.** A resolver that accepted both shapes would
+    hide the next mismatch instead of surfacing it: the caller would go on staging
+    whatever its scan happened to produce, and the day a reader resolves by a third rule
+    the two sides drift again with nothing to show. One shape on disk means any caller —
+    a `find` listing, a heredoc of page paths, a hand-typed list — converges on what every
+    reader already resolves, and the writer says on stderr which names it rewrote.
+    `--compare-tracked --heal` deliberately does NOT normalise: both sides of its union
+    are already canonical, and rewriting a gate name there could never converge.
 
     The stem is taken with `basename`, so a vault-relative path (`25 Tasks/Foo.md`)
-    normalises to the same `Foo` a bare stem does. Only ONE suffix is stripped: a task
-    legitimately named `Foo.md` lives at `Foo.md.md` and keeps its own stem.
+    normalises to the same `Foo` a bare stem does. Only ONE suffix is stripped, so a file
+    named `Foo.md.md` survives when the scan emits its filename. ⚠️ **One ambiguity is
+    accepted rather than solved:** a caller that pipes the bare stem `Foo.md` for that
+    task is indistinguishable from the filename form of `Foo` and is stripped. The
+    filename shape is what a scan produces, and telling the two apart would need the
+    task directory — which a pure name helper does not have.
     """
     base = os.path.basename(raw.strip())
     if base.lower().endswith(".md"):
@@ -3362,7 +3368,7 @@ def main(argv: list[str]) -> int:
                 f" · … and {len(rewritten) - 10} more" if len(rewritten) > 10 else ""
             )
             print(
-                f"note: normalised {len(rewritten)} tracked name(s) to the bare stem: "
+                f"note: normalised {len(rewritten)} tracked-set line(s) to the bare stem: "
                 f"{shown}{more}",
                 file=sys.stderr,
             )
@@ -3684,9 +3690,13 @@ def main(argv: list[str]) -> int:
             # cause it acted on, not only the result: a healed tick and a tick that
             # happened to find nothing to heal must not render the same first line.
             print(f"⚠️ DIVERGENCE ({kind}): {sentence}")
-            # Normalised for the same reason `--write-tracked` normalises: this is a
-            # WRITER of the same file, and the readers resolve one shape only.
-            healed = sorted({tracked_name(n) for n in (mine | gate)})
+            # NOT normalised here, and that is deliberate: both sides of this union are
+            # already canonical — `gate` is derived from task names by this script, and
+            # `mine` was written by `--write-tracked`, the one staging point for
+            # caller-supplied names. Normalising here could only REWRITE a gate name into
+            # a different string, which the next firing would read as gate-only and never
+            # converge. `--write-tracked` is the writer that normalises; this one unions.
+            healed = sorted(mine | gate)
             path = tracked_path(args.subject)
             tmp = path + ".tmp"
             os.makedirs(STATE_DIR, exist_ok=True)
