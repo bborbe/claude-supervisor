@@ -120,11 +120,13 @@ def _open_blockers(page, index):
         if not name:
             continue
         target = index.get(page.get("vault", ""), name)
-        # A chain link that resolves to no open page is treated as closed. `completed` pages are
-        # never loaded, so an unresolved link is most often a finished task; keeping it would
-        # make it the chain's end and hide the real blocker behind it. (A *direct* blocker the
-        # census names is different: `chain_ends` keeps it and the card shows it as `check`.)
-        if target is None or target.get("status") in CLOSED:
+        # A link that resolves to no page is treated as finished: `completed` pages are never
+        # loaded, and keeping such a link would make it the chain's end and hide the real
+        # blocker behind it. (A *direct* blocker the census names is different: `chain_ends`
+        # keeps it and the card shows it as `check`.) An `aborted` link stays in the chain —
+        # the wrapper still reads it as open (`openBlockersOf` drops only `completed`), so it
+        # ends the chain as `drop blocker` rather than letting the row it holds look free.
+        if target is None or target.get("status") == "completed":
             continue
         out.append(name)
     return out
@@ -139,7 +141,7 @@ def chain_ends(vault, name, index, path=()):
     if name in path:
         return [], [path[path.index(name):] + (name,)]
     page = index.get(vault, name)
-    if page is None or page.get("kind") != "task":
+    if page is None or page.get("kind") != "task" or page.get("status") in CLOSED:
         return [name], []
     nxt = _open_blockers(page, index)
     if not nxt:
@@ -230,6 +232,7 @@ def classify(census, index, live):
             "vault": vault,
             "name": name,
             "kind": (page or {}).get("kind", "task"),
+            "assignee": (page or {}).get("assignee") or "",
             "action": action,
             "why": why,
             "frees": sorted(freed),
@@ -294,36 +297,154 @@ NEGATION = re.compile(r"\b(no|not|none|nothing|don'?t|skip|cancel)\b", re.I)
 NUMBER = re.compile(r"(?<![\w-])(\d{1,3})(?![\w-])")
 
 
-def confirm(plan, answer):
-    """The `approve` and `open` rows an answer confirms — never any other action.
+def interpret(plan, answer):
+    """Read an answer against the plan its card was posted from.
+
+    Returns (verdict, rows): `rows` holds the confirmed `approve` and `open` rows — never any other
+    action. `verdict` is `confirmed` (rows non-empty), `declined` (a `skip` answer, or an answer
+    whose words outside the named rows carry a negation) or `unmatched` (nothing recognised).
 
     `y` (or a plain synonym) confirms every acted row. Otherwise a row is confirmed when the answer
-    names its full name or its card number as a standalone token. A `skip` answer, an answer
-    carrying a negation, and an empty or unmatched answer confirm nothing.
+    names its full name as whole words, or its card number as a standalone token.
     """
     text = answer or ""
     m = KIND.match(text)
     if m:
         if m.group(1).lower() == "skip":
-            return []
+            return "declined", []
         text = text[m.end():]
-    if not text.strip() or NEGATION.search(text):
-        return []
+    if text.strip().lower() == "skip":
+        return "declined", []
+    if not text.strip():
+        return "unmatched", []
     acted = [(i, b) for i, b in enumerate(plan["blockers"], 1) if b["action"] in ACTED]
     if YES.match(text):
-        chosen = [b for _, b in acted]
-    else:
-        rest, named = text.lower(), set()
-        # Longest names first, each removed once matched, so a short name inside a longer one
-        # is not confirmed by it, and digits inside a name are never read as card numbers.
-        for i, b in sorted(acted, key=lambda ib: -len(ib[1]["name"])):
-            low = b["name"].lower()
-            if low in rest:
-                named.add(i)
-                rest = rest.replace(low, " ")
-        numbers = {int(n) for n in NUMBER.findall(rest)}
-        chosen = [b for i, b in acted if i in named or i in numbers]
-    return [{"vault": b["vault"], "name": b["name"], "action": b["action"]} for b in chosen]
+        rows = [b for _, b in acted]
+        return ("confirmed" if rows else "unmatched"), _rows(rows)
+    # Every row's name is removed before the negation and number reads, longest first, so a
+    # row named "Do not merge drafts" is neither a negation nor a source of card numbers, and
+    # a short name inside a longer one is not confirmed by it.
+    rest, named = text.lower(), set()
+    by_len = sorted(enumerate(plan["blockers"], 1), key=lambda ib: -len(ib[1]["name"]))
+    for i, b in by_len:
+        pat = re.compile(r"(?<!\w)" + re.escape(b["name"].lower()) + r"(?!\w)")
+        if pat.search(rest):
+            named.add(i)
+            rest = pat.sub(" ", rest)
+    if NEGATION.search(rest):
+        return "declined", []
+    numbers = {int(n) for n in NUMBER.findall(rest)}
+    rows = [b for i, b in acted if i in named or i in numbers]
+    return ("confirmed" if rows else "unmatched"), _rows(rows)
+
+
+def _rows(blockers):
+    return [{"vault": b["vault"], "name": b["name"], "action": b["action"],
+             "assignee": b.get("assignee", "")} for b in blockers]
+
+
+def confirm(plan, answer):
+    """The rows an answer confirms (see `interpret`)."""
+    return interpret(plan, answer)[1]
+
+
+# --------------------------------------------------------------------------- act
+
+ANSWER_TAIL = re.compile(r"^(ANSWERED_BY|ANSWERED_CLIENT|ANSWERED_AT):")
+
+
+def parse_poll(out):
+    """`attention-ask.py poll` output → (state, answer). State is the first line's token."""
+    lines = (out or "").splitlines()
+    if not lines:
+        return "unreadable", ""
+    head = lines[0]
+    if head.startswith("ANSWERED:"):
+        body = [head[len("ANSWERED:"):].strip()]
+        for line in lines[1:]:
+            if ANSWER_TAIL.match(line):
+                break
+            body.append(line)
+        return "answered", "\n".join(body).strip()
+    token = head.split(":", 1)[0].strip()
+    if token in ("DECLINED", "HIDDEN"):
+        return "declined", ""
+    if token == "FAILED" and "no such item" in head:
+        return "gone", ""
+    return "open", ""
+
+
+def _run(cmd):
+    import subprocess
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+def act(state_dir, attention_ask, run=_run, out=sys.stdout):
+    """Act once on every stored card that has an answer. Returns the number of cards acted on.
+
+    Per card `<stem>.item` with no `<stem>.acted`: poll it; on an answer, interpret it against
+    `<stem>.plan.json`; approve the confirmed `approve` rows; append each confirmed row whose
+    approval succeeded (and every confirmed `open` row) to `to-open.txt`; write `.acted`.
+    An unmatched answer removes the stored card instead, so the next post asks again.
+    """
+    import glob
+    import os
+    done = 0
+    for item in sorted(glob.glob(os.path.join(state_dir, "*.item"))):
+        stem = item[: -len(".item")]
+        if os.path.exists(stem + ".acted"):
+            continue
+        with open(item, encoding="utf-8") as fh:
+            item_id = fh.read().strip()
+        short = item_id[:8]
+        res = run(["python3", attention_ask, "poll", item_id])
+        state, answer = parse_poll(res.stdout)
+        if state in ("declined", "gone"):
+            with open(stem + ".acted", "w", encoding="utf-8") as fh:
+                fh.write(state + "\n")
+            print(f"flagged drive: card {short} {state} — nothing acted, the set is not re-asked", file=out)
+            done += 1
+            continue
+        if state != "answered":
+            continue
+        try:
+            with open(stem + ".plan.json", encoding="utf-8") as fh:
+                plan = json.load(fh)
+        except (OSError, ValueError):
+            print(f"flagged drive: card {short} answered but its plan is unreadable — nothing acted", file=out)
+            continue
+        verdict, rows = interpret(plan, answer)
+        flat = " ".join(answer.split())
+        if verdict == "unmatched":
+            for suffix in (".item", ".plan.json"):
+                try:
+                    os.remove(stem + suffix)
+                except OSError:
+                    pass
+            print(f'flagged drive: card {short} answered "{flat}" — matched no row; the card will be asked again', file=out)
+            done += 1
+            continue
+        approved = handed = 0
+        for row in rows:
+            if row["action"] == "approve":
+                cmd = ["vault-cli", "--vault", row["vault"], "task", "approve", row["name"], "--by", "operator"]
+                if row.get("assignee"):
+                    cmd += ["--assignee", row["assignee"]]
+                if run(cmd).returncode != 0:
+                    print(f"flagged drive: approve failed: {row['name']} — not handed to the tail", file=out)
+                    continue
+                approved += 1
+            with open(os.path.join(state_dir, "to-open.txt"), "a", encoding="utf-8") as fh:
+                fh.write(f"{row['vault']}|{row['name']}\n")
+            handed += 1
+        with open(stem + ".acted", "w", encoding="utf-8") as fh:
+            fh.write(verdict + "\n")
+        if verdict == "declined":
+            print(f'flagged drive: card {short} answered "{flat}" — declined, nothing acted', file=out)
+        else:
+            print(f"flagged drive: card {short} answered — approved {approved}, handed {handed} row(s) to the tail to open", file=out)
+        done += 1
+    return done
 
 
 # --------------------------------------------------------------------------- cli
@@ -340,6 +461,9 @@ def main(argv=None):
     k = sub.add_parser("card")
     k.add_argument("--plan", required=True)
     k.add_argument("--part", choices=("intro", "tasks", "set"), required=True)
+    a = sub.add_parser("act")
+    a.add_argument("--state-dir", required=True)
+    a.add_argument("--attention-ask", required=True)
     f = sub.add_parser("confirm")
     f.add_argument("--plan", required=True)
     f.add_argument("--answer", required=True)
@@ -363,6 +487,9 @@ def main(argv=None):
         )
         return 0
 
+    if args.cmd == "act":
+        act(args.state_dir, args.attention_ask)
+        return 0
     with open(args.plan, encoding="utf-8") as fh:
         plan = json.load(fh)
     if args.cmd == "card":

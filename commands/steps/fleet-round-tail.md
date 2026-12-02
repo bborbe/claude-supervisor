@@ -70,7 +70,7 @@ It prints `debt: <step>` per open step and exits **12** while any step is owed, 
 
 ## Open the rows the blocker card confirmed
 
-Row 16b (`commands/steps/flagged-drive.md` step 4) runs in the delegate, which holds no open path. On
+Row 16b (`commands/steps/flagged-drive.md` step 0) runs in the delegate, which holds no open path. On
 an **answered** blocker card it approves the confirmed `approve` rows and appends every confirmed
 `approve` and `open` row to `flagged-drive/to-open.txt` as `vault|name`. Opening is manager-tier, so
 it happens here, once per row:

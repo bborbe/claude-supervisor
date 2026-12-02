@@ -61,19 +61,52 @@ with no action.
 
 ## Steps
 
-`$P` is `${CLAUDE_PLUGIN_ROOT}/scripts`.
+`$P` is `${CLAUDE_PLUGIN_ROOT}/scripts`. ⚠️ **Run steps 0–4 as ONE Bash invocation** — they share
+`$P`, `$STATE_DIR`, `$KEY` and `$STEM`, and shell variables do not survive between separate calls.
+Each `exit 0` below ends that invocation, i.e. this step, never the round.
+
+0. **Act on every answered card — before anything else.**
+
+   ```bash
+   STATE_DIR="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-drive"
+   mkdir -p "$STATE_DIR"
+   python3 "$P/flagged-blockers.py" act --state-dir "$STATE_DIR" --attention-ask "$P/attention-ask.py"
+   ```
+
+   Every card this step posted is stored as `<stem>.item` beside the plan it was posted from
+   (`<stem>.plan.json`). `act` polls each one without a `<stem>.acted`, and matches an answer
+   against **that card's own plan** — so a card answered after its blocker set changed still acts,
+   and its row numbers are the ones the operator saw. It runs first because it needs neither the
+   census nor this round's classify: a census blip or an emptied blocker set must not hold an
+   answer back.
+
+   - `ANSWERED:` → `interpret` the answer (`poll` prints it as `<kind>: <value>`, e.g. `text: y`,
+     possibly on several lines). **Confirmed** rows: each `approve` row is approved with
+     `vault-cli task approve --by operator` (passing its current `--assignee`, so approval never
+     reassigns it) and, only if that succeeded, appended to `to-open.txt`; each `open` row is
+     appended. **Declined** (`skip`, or a negation such as `no`/`not` outside the rows' own names)
+     → nothing written. Both write `<stem>.acted`, so the card acts once. **Unmatched** (nothing
+     recognised, e.g. `yes please`) → the stored card is removed, so step 4 asks again.
+   - `DECLINED:` / `HIDDEN` → `<stem>.acted`; the set is not re-asked, and nothing is written.
+   - `FAILED: no such item` → `<stem>.acted` (`gone`); the card is no longer polled.
+   - An open card, `NOT_OPERATOR_ANSWERED:` and an unreadable poll write nothing.
+
+   ⚠️ **Only `approve` and `open` rows are ever written.** An `approval card`, `stalled`,
+   `drop blocker`, `decide`, `goal` or `check` row is never approved or handed back, whatever the
+   answer says. This step never opens: the delegate holds no open path, and `/supervisor:open` is
+   manager-tier — the round tail opens `to-open.txt`.
 
 1. **Read the census.**
 
    ```bash
    WRAPPER="${SUPERVISOR_WRAPPER_URL:-http://127.0.0.1:18090}"
-   curl -fsS --max-time 60 --retry 1 "$WRAPPER/api/1.0/openable" -o /tmp/flagged-openable.json
+   curl -fsS --max-time 60 --retry 1 "$WRAPPER/api/1.0/openable" -o /tmp/flagged-openable.json \
+     || { echo "flagged drive: census unreadable"; exit 0; }
    ```
 
-   ⚠️ **An empty body or a non-zero exit means the census is unreadable.** Print
-   `flagged drive: census unreadable` and post nothing — a card built from an unreadable census
-   names blockers nobody checked. ⚠️ **`--max-time 60`:** the census answers in 5–9 s on a loaded
-   machine (measured 2026-12-02); without a bound a hung read stalls the round.
+   ⚠️ **An unreadable census posts nothing** — a card built from it names blockers nobody checked.
+   ⚠️ **`--max-time 60`:** the census answers in 3–9 s on a loaded machine (measured 2026-12-02);
+   without a bound a hung read stalls the round.
 
 2. **Classify the blockers.**
 
@@ -88,9 +121,8 @@ with no action.
 
    It prints the round's own line — `flagged drive: R blocked row(s), U unclaimed blocker(s), E
    end-of-chain blocker(s), C cycle(s)` — where `U` counts the census's direct blockers nobody runs
-   and `E` the distinct blockers the card lists after following chains. Exit `3` means a page or
-   liveness read failed: it prints why, and the step posts nothing. If `E` and `C` are both `0`,
-   stop here. No card.
+   and `E` the distinct blockers the card lists after following chains. If `E` and `C` are both
+   `0`, stop here. No card.
 
 3. **Dedup by the set, not the row.** The key hashes every listed blocker with its action, so an
    unchanged set re-posts nothing, and a blocker that appears, leaves or changes action changes the
@@ -99,84 +131,18 @@ with no action.
    ```bash
    python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part set > /tmp/flagged-blocked-set.txt
    KEY="flagged-blocked-batch:$(shasum -a 256 /tmp/flagged-blocked-set.txt | cut -c1-16)"
-   STATE_DIR="${XDG_STATE_HOME:-$HOME/.claude/state}/flagged-drive"
-   mkdir -p "$STATE_DIR"
    STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
-   ```
-
-   ⚠️ **Suppression is open-scoped** (`attention-card-lookup.py:6-8`): the key suppresses a second
-   card only while the card is open. Once the operator answers, step 4 acts on the answer and
-   records it, so the same set is never re-asked.
-
-4. **Act on every answered card — once each.** Each posted card's item id is stored beside the plan
-   it was posted from (`<stem>.item`, `<stem>.plan.json`), and an answer is matched against **that**
-   plan, never against this round's. Every stored card is polled, not only the current key's: the
-   set can change between posting and answering, and a card answered under an old key must still act.
-
-   ```bash
-   find "$STATE_DIR" -maxdepth 1 -name '*.item' | while IFS= read -r ITEM; do
-     S="${ITEM%.item}"
-     [ -f "$S.acted" ] && continue
-     POLL=$(python3 "$P/attention-ask.py" poll "$(cat "$ITEM")" </dev/null 2>/dev/null)
-     case "$(printf '%s\n' "$POLL" | head -1)" in
-       ANSWERED:*) ;;
-       DECLINED:*|HIDDEN:*)
-         printf 'declined\n' > "$S.acted"
-         printf 'flagged drive: card %s declined — nothing acted, the set is not re-asked\n' "$(cut -c1-8 "$ITEM")"
-         continue ;;
-       *) continue ;;
-     esac
-     ANSWER=$(printf '%s\n' "$POLL" | sed -n 's/^ANSWERED: //p' | head -1)
-     if ! python3 "$P/flagged-blockers.py" confirm --plan "$S.plan.json" --answer "$ANSWER" </dev/null > "$S.confirmed"; then
-       printf 'flagged drive: card %s answered but its plan is unreadable — nothing acted\n' "$(cut -c1-8 "$ITEM")"
-       continue
-     fi
-     APPROVED=0; HANDED=0
-     while IFS='|' read -r vault action name; do
-       if [ "$action" = approve ]; then
-         vault-cli --vault "$vault" task approve "$name" --by operator </dev/null || continue
-         APPROVED=$((APPROVED+1))
-       fi
-       printf '%s|%s\n' "$vault" "$name" >> "$STATE_DIR/to-open.txt"
-       HANDED=$((HANDED+1))
-     done < "$S.confirmed"
-     date -u +%FT%TZ > "$S.acted"
-     if [ "$HANDED" -eq 0 ]; then
-       printf 'flagged drive: card %s answered "%s" — matched no approve or open row, nothing acted\n' "$(cut -c1-8 "$ITEM")" "$ANSWER"
-     else
-       printf 'flagged drive: card %s answered — approved %s, handed %s row(s) to the tail to open\n' \
-         "$(cut -c1-8 "$ITEM")" "$APPROVED" "$HANDED"
-     fi
-   done
    if [ -f "$STEM.acted" ]; then
-     printf 'flagged drive: set already answered (%s) — no card\n' "$(cut -c1-8 "$STEM.item")"
+     printf 'flagged drive: set already decided (%s) — no card\n' "$(cut -c1-8 "$STEM.item")"
      exit 0
    fi
    ```
 
-   ⚠️ **Only `ANSWERED:` acts.** `poll` prints it as `ANSWERED: <kind>: <value>` (`describe_answer`),
-   so the answer passed on is e.g. `text: y`; `confirm` strips the kind. `DECLINED:` and `HIDDEN:`
-   record the set as decided so it is not re-asked, and write no row. An open card,
-   `NOT_OPERATOR_ANSWERED:` and an unreadable poll fall through and write nothing. A `skip` answer,
-   an answer carrying a negation (`no`, `not`, …) and an answer matching no row confirm nothing.
+   ⚠️ **Suppression is open-scoped** (`attention-card-lookup.py:6-8`): the key suppresses a second
+   card only while the card is open. Once it is answered, declined or hidden, `<stem>.acted` is what
+   stops the same set being asked again.
 
-   ⚠️ **Every command inside the loops reads `</dev/null`** — both loops read their input on stdin,
-   and a command that read it too would silently swallow the remaining cards or rows.
-
-   ⚠️ **`find`, not a glob** — the round's shell may be zsh, where an unmatched `*.item` aborts.
-
-   ⚠️ **`.acted` makes each card act once.** It is written after the rows are processed, and only
-   when `confirm` ran; a card whose plan is unreadable stays unacted and is reported each round.
-
-   ⚠️ **A row whose approval failed is not handed back** — an `approve` row reaches `to-open.txt`
-   only after `vault-cli task approve` succeeded; an `open` row always does.
-
-   ⚠️ **Approve only what `confirm` printed.** It returns `approve` and `open` rows and nothing else,
-   so an `approval card`, `stalled`, `drop blocker`, `decide`, `goal` or `check` row is never written
-   whatever the answer says. This step never opens: the delegate holds no open path, and
-   `/supervisor:open` is manager-tier — the tail opens `to-open.txt`.
-
-5. **Post ONE card naming every blocker and its action.**
+4. **Post ONE card naming every blocker and its action.**
 
    ```bash
    TASK_ARGS=()
@@ -200,7 +166,7 @@ with no action.
    printf 'flagged drive: card %s…\n' "$(printf '%s' "${ID:-$(cat "$STEM.item" 2>/dev/null)}" | cut -c1-8)"
    ```
 
-   ⚠️ **Record the item id and the plan together.** Step 4 matches the answer's numbers against the
+   ⚠️ **Record the item id and the plan together.** Step 0 matches the answer's numbers against the
    plan the card was posted from; a plan rewritten by a later round would renumber the rows under the
    operator's answer. A suppressed post prints no new id, so the stored pair stays the open card's.
 

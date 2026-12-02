@@ -181,10 +181,12 @@ class Chains(unittest.TestCase):
             task("F", flag=True), task("R", phase="ai_review"), task("H", phase="human_review"), task("D", phase="done")])
         self.assertEqual(actions(plan), {"R": "decide", "H": "decide", "D": "check"})
 
-    def test_closed_link_ends_the_chain(self):
+    def test_aborted_link_ends_the_chain_as_drop_blocker(self):
+        # The wrapper still reads an aborted link as open, so A is not free: the card names the
+        # aborted link, never A as `open` (review round 2, 2026-12-02).
         plan, _ = run(census(blocked("F", "A")), [
-            task("F", flag=True), task("A", blocked_by=["Done"]), task("Done", status="aborted")])
-        self.assertEqual(actions(plan), {"A": "open"})
+            task("F", flag=True), task("A", blocked_by=["Gone"]), task("Gone", status="aborted")])
+        self.assertEqual(actions(plan), {"Gone": "drop blocker"})
 
     def test_cycle_is_named_with_no_action(self):
         plan, _ = run(census(blocked("F", "A")), [
@@ -248,9 +250,29 @@ class Answers(unittest.TestCase):
         self.assertEqual([r["name"] for r in fb.confirm(plan, "text: Fix Foo Bar")], ["Fix Foo Bar"])
 
     def test_confirm_keeps_action(self):
-        self.assertEqual(fb.confirm(self.PLAN, "y"),
-                         [{"vault": V, "name": "Alpha", "action": "approve"},
-                          {"vault": V, "name": "Beta", "action": "open"}])
+        self.assertEqual([(r["name"], r["action"]) for r in fb.confirm(self.PLAN, "y")],
+                         [("Alpha", "approve"), ("Beta", "open")])
+
+    def test_name_matches_whole_words_only(self):
+        plan = plan_of(("API", "approve"), ("Other", "open"))
+        self.assertEqual(fb.confirm(plan, "text: rapid please"), [])
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: API")], ["API"])
+
+    def test_negation_inside_a_name_is_not_a_negation(self):
+        plan = plan_of(("Do not merge drafts", "approve"), ("No-op cleanup", "open"), ("Notify X", "open"))
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: Do not merge drafts")], ["Do not merge drafts"])
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: No-op cleanup")], ["No-op cleanup"])
+        self.assertEqual([r["name"] for r in fb.confirm(plan, "text: Notify X")], ["Notify X"])
+
+    def test_verdicts(self):
+        self.assertEqual(fb.interpret(self.PLAN, "text: y")[0], "confirmed")
+        self.assertEqual(fb.interpret(self.PLAN, "skip")[0], "declined")
+        self.assertEqual(fb.interpret(self.PLAN, "text: no")[0], "declined")
+        self.assertEqual(fb.interpret(self.PLAN, "text: yes please")[0], "unmatched")
+        self.assertEqual(fb.interpret(self.PLAN, "text: 3")[0], "unmatched")
+
+    def test_multi_line_answer(self):
+        self.assertEqual(self.names("text: 1\n2"), ["Alpha", "Beta"])
 
 
 class CardBodies(unittest.TestCase):
@@ -281,6 +303,99 @@ class CardBodies(unittest.TestCase):
         b = fb.set_lines(plan_of(("Alpha", "open")))
         self.assertNotEqual(a, b)
         self.assertEqual(a, fb.set_lines(plan_of(("Alpha", "approve"))))
+
+
+class Poll(unittest.TestCase):
+    def test_shapes(self):
+        self.assertEqual(fb.parse_poll("ANSWERED: text: 1\n2\nANSWERED_BY: operator\nANSWERED_AT: x"),
+                         ("answered", "text: 1\n2"))
+        self.assertEqual(fb.parse_poll("HIDDEN"), ("declined", ""))
+        self.assertEqual(fb.parse_poll("DECLINED: by operator"), ("declined", ""))
+        self.assertEqual(fb.parse_poll("FAILED: no such item abc"), ("gone", ""))
+        self.assertEqual(fb.parse_poll("OPEN"), ("open", ""))
+        self.assertEqual(fb.parse_poll("NOT_OPERATOR_ANSWERED: x"), ("open", ""))
+        self.assertEqual(fb.parse_poll(""), ("unreadable", ""))
+
+
+class Act(unittest.TestCase):
+    def setUp(self):
+        import json, tempfile
+        self.dir = tempfile.mkdtemp()
+        self.plan = plan_of(("Alpha", "approve"), ("Bad", "approve"), ("Beta", "open"), ("Gam", "decide"))
+        self.plan["blockers"][0]["assignee"] = "agent-x"
+        self.json = json
+        self.calls = []
+
+    def card(self, stem, item_id):
+        with open(os.path.join(self.dir, stem + ".item"), "w") as fh:
+            fh.write(item_id + "\n")
+        with open(os.path.join(self.dir, stem + ".plan.json"), "w") as fh:
+            self.json.dump(self.plan, fh)
+
+    def run_act(self, polls):
+        import io, types
+
+        def run(cmd):
+            self.calls.append(cmd)
+            if "poll" in cmd:
+                return types.SimpleNamespace(stdout=polls.get(cmd[-1], "OPEN"), returncode=0)
+            return types.SimpleNamespace(stdout="", returncode=1 if "Bad" in cmd else 0)
+        out = io.StringIO()
+        fb.act(self.dir, "aa.py", run=run, out=out)
+        return out.getvalue()
+
+    def exists(self, name):
+        return os.path.exists(os.path.join(self.dir, name))
+
+    def to_open(self):
+        p = os.path.join(self.dir, "to-open.txt")
+        if not os.path.exists(p):
+            return []
+        with open(p, encoding="utf-8") as fh:
+            return fh.read().splitlines()
+
+    def test_yes_approves_hands_back_and_acts_once(self):
+        self.card("s1", "a" * 32)
+        polls = {"a" * 32: "ANSWERED: text: y\nANSWERED_BY: operator"}
+        out = self.run_act(polls)
+        self.assertIn("approved 1, handed 2", out)
+        self.assertIn("approve failed: Bad", out)
+        self.assertEqual(self.to_open(), ["v|Alpha", "v|Beta"])
+        approves = [c for c in self.calls if "approve" in c]
+        self.assertIn(["vault-cli", "--vault", V, "task", "approve", "Alpha", "--by", "operator", "--assignee", "agent-x"], approves)
+        self.assertTrue(self.exists("s1.acted"))
+        self.calls.clear()
+        self.run_act(polls)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.to_open(), ["v|Alpha", "v|Beta"])
+
+    def test_open_and_not_operator_write_nothing(self):
+        self.card("s1", "b" * 32)
+        self.card("s2", "c" * 32)
+        self.run_act({"b" * 32: "OPEN", "c" * 32: "NOT_OPERATOR_ANSWERED: x"})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(self.exists("s1.acted") or self.exists("s2.acted"))
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_hidden_and_declined_are_recorded_not_acted(self):
+        self.card("s1", "d" * 32)
+        self.card("s2", "e" * 32)
+        self.run_act({"d" * 32: "HIDDEN", "e" * 32: "DECLINED: x"})
+        self.assertTrue(self.exists("s1.acted") and self.exists("s2.acted"))
+        self.assertEqual(self.to_open(), [])
+
+    def test_unmatched_answer_re_asks(self):
+        self.card("s1", "f" * 32)
+        out = self.run_act({"f" * 32: "ANSWERED: text: yes please"})
+        self.assertIn("will be asked again", out)
+        self.assertFalse(self.exists("s1.item") or self.exists("s1.acted"))
+        self.assertEqual(self.to_open(), [])
+
+    def test_negated_answer_is_declined(self):
+        self.card("s1", "g" * 32)
+        self.run_act({"g" * 32: "ANSWERED: text: no, not now"})
+        self.assertTrue(self.exists("s1.acted"))
+        self.assertEqual(self.to_open(), [])
 
 
 if __name__ == "__main__":
