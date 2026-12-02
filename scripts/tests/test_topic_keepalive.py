@@ -187,8 +187,29 @@ class KeepAliveTest(unittest.TestCase):
         rc, out = self.run_keepalive(live="LIVE", names={"A Topic"})
         self.assertEqual(1, rc)
         self.assertEqual("page-defect", out[0])
-        self.assertIn("live session carries that name", out[1])
+        self.assertIn("serves it", out[1])
         self.assertNotIn("open", out[0])
+
+    def test_a_tier_qualified_manager_name_is_a_page_defect(self):
+        """The name a real manager registers under is `<subject> Topic Manager`.
+
+        ⚠️ The bare-title test never fires for one — `docs/session-tiers.md` § Manager
+        session names carry their tier mints `<subject> Goal Manager` / `<subject> Topic
+        Manager` and keeps the legacy `<subject> Manager`. A fix that compared `a.subject`
+        alone would be a no-op that still printed the duplicate-spawn line.
+        """
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names={"A Topic Topic Manager"})
+        self.assertEqual(1, rc)
+        self.assertEqual("page-defect", out[0])
+        self.assertIn("A Topic Topic Manager", out[1])
+
+    def test_the_legacy_bare_manager_name_is_a_page_defect(self):
+        """A manager opened before the 2026-11 rename keeps its name — the transition rule."""
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names={"A Topic Manager"})
+        self.assertEqual(1, rc)
+        self.assertEqual("page-defect", out[0])
 
     def test_an_unreadable_roster_is_cannot_tell_not_an_open(self):
         """`None` is not the empty set. A failed roster probe must never read as "nobody is

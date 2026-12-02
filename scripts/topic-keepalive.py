@@ -168,6 +168,32 @@ def live_session_names():
     return _owner().live_session_names()
 
 
+def manager_name_candidates(subject: str) -> list:
+    """Every session name a manager serving `subject` may carry, most specific first.
+
+    ⚠️ **The bare subject is not the name a manager registers under.** The wrapper's open
+    endpoint mints `<subject> Goal Manager` or `<subject> Topic Manager` (`ManagerName` in
+    `bborbe/claude-wrapper`'s `pkg/manager_name.go`), and a manager opened before the
+    2026-11 rename still carries the legacy `<subject> Manager` — `docs/session-tiers.md`
+    § *Manager session names carry their tier* states the transition rule: a live manager
+    keeps its name, and every lookup accepts all three forms. Comparing `a.subject` alone
+    against the roster therefore never fires for a real manager.
+
+    The bare subject stays in the list because `/rename` lets an operator name a session
+    anything, and the cost of a match is a `page-defect` REPORT — never a spawn — so the
+    safe direction is to match.
+    """
+    base = (subject or "").strip()
+    if not base:
+        return []
+    return [
+        f"{base} Goal Manager",
+        f"{base} Topic Manager",
+        f"{base} Manager",
+        base,
+    ]
+
+
 #: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
 #: script runs standalone out of the plugin cache, where `scripts/` is not on `sys.path`.
 _FLAG_SPEC = importlib.util.spec_from_file_location(
@@ -572,18 +598,23 @@ def main(argv: list[str]) -> int:
         # manager whose page lost its id read as unmanaged, and the line it printed — "start
         # one with /supervisor:open …" — is the instruction that produced duplicate managers.
         # The page is the only record of WHICH session serves the subject, so once it is
-        # empty the roster is the only evidence left: a LIVE session carrying this subject's
-        # name means the PAGE is wrong, not that nobody is home. `owner.live_session_names()`
-        # answers that, and `None` (an unreadable roster) is never read as "nobody".
+        # empty the roster is the only evidence left: a LIVE session carrying one of this
+        # subject's MANAGER names means the PAGE is wrong, not that nobody is home.
+        # `owner.live_session_names()` answers the roster half, and `None` (an unreadable
+        # roster) is never read as "nobody".
         names = live_session_names()
         if names is None:
             print("cannot-tell")
             print(f"{a.subject} records no session id and the live roster could not be read "
                   f"— an undecidable read never opens")
             return 1
-        if a.subject in names:
+        # ⚠️ Match the MANAGER names, not the bare subject: a live topic manager registers
+        # as `<subject> Topic Manager` (legacy `<subject> Manager`), so a bare-title test
+        # never fires — a no-op that still printed the duplicate-spawn line.
+        found = next((n for n in manager_name_candidates(a.subject) if n in names), None)
+        if found:
             print("page-defect")
-            print(f"{a.subject} records no session id, but a live session carries that name "
+            print(f"{a.subject} records no session id, but live session {found!r} serves it "
                   f"— the page lost its id; repair the page, do not open a second manager")
             return 1
         if flagged(fm):
