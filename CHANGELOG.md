@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.85.1
 
 - fix: **the merged `/api/1.0/openable` payload no longer lists every row twice.** With one tick per family, each tick classifies the other families' rows as `foreign-vault`; concatenating the ticks listed every row once per family and stamped half of them unreachable. `NewMultiOpenableHandler` now drops a source's `foreign-vault` rows, because the tick that owns the row reports it with its real verdict. Measured on the live daemon after the cutover: 226 rows, 113 of them `foreign-vault`. Change set: `pkg/handler/openable.go`, `pkg/handler/openable_test.go`, `pkg/openable.go`, `pkg/flagged_tick.go`, `CHANGELOG.md`.
 
