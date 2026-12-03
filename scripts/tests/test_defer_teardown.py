@@ -126,6 +126,73 @@ class Tree(unittest.TestCase):
         self.assertEqual(len(res), 6)
 
 
+class ReviewFixes(unittest.TestCase):
+    """PR #1173 review: heading prefix, shared-task parents, unreadable liveness."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        r = self.root = self.tmp.name
+        page(r, "23 Topics", "T", {"status": "in_progress", "claude_session_id": "top"},
+             "\n## Goals\n- [[G1]]\n- [[G2]]\n")
+        page(r, "24 Goals", "G1", {"status": "in_progress", "claude_session_id": "g1"},
+             "\n# Tasks (open)\n- [[Shared]]\n")
+        page(r, "24 Goals", "G2", {"status": "in_progress", "claude_session_id": "g2"},
+             "\n# Tasks\n- [[Shared]]\n")
+        page(r, "25 Tasks", "Shared", {"status": "in_progress", "claude_session_id": "ws"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_heading_matches_by_prefix_like_the_awk_in_step_4(self):
+        rows = dtd.build_tree(self.root, "goal", "G1")
+        self.assertIn("ws", {r[2] for r in rows})
+
+    def test_shared_task_blocks_every_goal_manager_above_it(self):
+        rows = dtd.build_tree(self.root, "topic", "T")
+        worker = [r for r in rows if r[2] == "ws"][0]
+        self.assertEqual(worker[3], frozenset({"G1", "G2"}))
+        live = {r[2]: True for r in rows}
+        res = {r[0]: r[3] for r in dtd.teardown(
+            rows, live, "caller", False,
+            lambda s, d: ("gate-held", "x") if s == "ws" else ("closed", "ok"))}
+        self.assertEqual(res["g1"], "blocked-below")
+        self.assertEqual(res["g2"], "blocked-below")
+        self.assertEqual(res["top"], "blocked-below")
+
+    def test_unreadable_liveness_is_never_skipped_as_idle(self):
+        rows = dtd.build_tree(self.root, "topic", "T")
+        live = {r[2]: True for r in rows}
+        live["ws"] = None
+        calls = []
+        res = {r[0]: r[3] for r in dtd.teardown(
+            rows, live, "caller", False, lambda s, d: (calls.append(s), ("closed", "ok"))[1])}
+        self.assertEqual(res["ws"], "liveness-unknown")
+        self.assertNotIn("ws", calls)
+        self.assertEqual(res["g1"], "blocked-below")
+        self.assertEqual(res["g2"], "blocked-below")
+
+    def test_liveness_word_reads_stderr_where_the_probe_writes_absent(self):
+        self.assertIs(dtd.liveness_word("LIVE — x  heartbeat age 3s", ""), True)
+        self.assertIs(dtd.liveness_word("", "ABSENT — no session id matches abc\n"), False)
+        self.assertIsNone(dtd.liveness_word("", "UNKNOWN — endpoint down"))
+        self.assertIsNone(dtd.liveness_word("", "AMBIGUOUS — two rows"))
+        self.assertIsNone(dtd.liveness_word("", ""))
+
+    def test_main_close_exits_1_when_a_row_stays_up(self):
+        orig_live, orig_close = dtd.is_live, dtd.close_one
+        dtd.is_live = lambda sid: True
+        dtd.close_one = lambda sid, dry: ("gate-held", "x") if sid == "ws" else ("closed", "ok")
+        try:
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = dtd.main(["close", "--subject", "T", "--branch", "topic",
+                               "--vault-root", self.root, "--caller", "top"])
+        finally:
+            dtd.is_live, dtd.close_one = orig_live, orig_close
+        self.assertEqual(rc, 1)
+        self.assertIn("blocking: 3", out.getvalue())
+
+
 class Subject(unittest.TestCase):
     def test_registration_wins_then_anchored_task(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as mdir:

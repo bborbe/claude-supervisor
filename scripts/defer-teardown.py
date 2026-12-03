@@ -111,11 +111,16 @@ def find_page(root, kind, name):
 
 def section_links(body, heading):
     """Wikilinks under `heading` (e.g. `# Tasks`, `## Goals`) up to the next heading of
-    the same or a higher level."""
+    the same or a higher level.
+
+    ⚠️ The heading is matched by PREFIX, exactly as `commands/defer.md` step 4's
+    `awk '/^# Tasks/'` matches it. An exact match would read `# Tasks (open)` as no
+    section at all, so the teardown would see zero workers on a tree the defer step
+    had just walked — an under-close with no error."""
     level = len(heading.split(" ")[0])
     out, on = [], False
     for line in body.splitlines():
-        if line.strip() == heading:
+        if not on and line.startswith(heading):
             on = True
             continue
         if on and re.match(r"^#{1,%d} " % level, line):
@@ -155,9 +160,13 @@ def resolve_subject(session_id, vault_root, manager_dir=None):
 
 
 def build_tree(vault_root, branch, name):
-    """`[(tier, page, session_id, parent_goal)]` for every non-terminal page in the
+    """`[(tier, page, session_id, parent_goals)]` for every non-terminal page in the
     subject's tree that carries a `claude_session_id`, deduped by session. Liveness is
-    not read here."""
+    not read here.
+
+    `parent_goals` is a frozenset: a task listed under two goals has BOTH as parents, so
+    a worker that stays up blocks every goal manager above it, not only the first one
+    the walk happened to reach."""
     rows = []
 
     def add(kind, page, tier, parent):
@@ -185,28 +194,46 @@ def build_tree(vault_root, branch, name):
                 goal_tasks(link, add("goal", link, "goal-manager", None))
             elif find_page(vault_root, "task", link):
                 add("task", link, "worker", None)
-    seen, out = set(), []
-    for r in rows:
-        if r[2] not in seen:
-            seen.add(r[2])
-            out.append(r)
-    return out
+    first, parents = {}, {}
+    for tier, page, sid, parent in rows:
+        first.setdefault(sid, (tier, page))
+        parents.setdefault(sid, set())
+        if parent:
+            parents[sid].add(parent)
+    return [(t, p, sid, frozenset(parents[sid])) for sid, (t, p) in first.items()]
 
 
 def is_live(session_id):
+    """`True` (LIVE), `False` (a definite not-live answer), or `None` (the probe could
+    not answer). ⚠️ `None` is never folded into `False`: an unreadable session may be
+    running, and skipping it as idle would close the manager above it."""
     try:
         res = subprocess.run(
             [sys.executable, os.path.join(HERE, "session-liveness.py"), "--check", session_id],
             capture_output=True, text=True, timeout=40,
         )
     except (OSError, subprocess.TimeoutExpired):
+        return None
+    return liveness_word(res.stdout, res.stderr)
+
+
+def liveness_word(stdout, stderr):
+    """Read `session-liveness.py --check`'s verdict. ⚠️ Only `LIVE` goes to stdout;
+    `ABSENT`, `AMBIGUOUS` and `UNKNOWN` go to STDERR — reading stdout alone turns every
+    dead session into `unknown` and blocks the whole tree."""
+    text = ((stdout or "").strip() or (stderr or "").strip())
+    word = (text.split() or [""])[0]
+    if word == "LIVE":
+        return True
+    if word == "ABSENT":
         return False
-    return (res.stdout or "").strip().startswith("LIVE")
+    return None
 
 
 def plan(rows, live, caller):
-    """Bottom-up close order over the LIVE rows; the caller is never in the plan."""
-    todo = [r for r in rows if live.get(r[2]) and r[2] != caller]
+    """Bottom-up close order over the rows not known to be idle (LIVE, or liveness
+    unknown); the caller is never in the plan."""
+    todo = [r for r in rows if live.get(r[2]) is not False and r[2] != caller]
     return sorted(todo, key=lambda r: ORDER[r[0]])
 
 
@@ -233,20 +260,24 @@ def teardown(rows, live, caller, dry_run, closer=close_one):
     results = []
     up_under = set()
     any_up = False
-    for tier, page, sid, parent in plan(rows, live, caller):
+    for tier, page, sid, parents in plan(rows, live, caller):
         if tier == "goal-manager" and page in up_under:
             results.append((sid, tier, page, "blocked-below", "a worker beneath it stayed up"))
             any_up = True
             continue
         if tier == "topic-manager" and any_up:
             results.append((sid, tier, page, "blocked-below", "a session beneath it stayed up"))
+            any_up = True
             continue
-        verdict, detail = closer(sid, dry_run)
+        if live.get(sid) is None:
+            verdict, detail = "liveness-unknown", "session-liveness could not answer — not closed"
+        else:
+            verdict, detail = closer(sid, dry_run)
         results.append((sid, tier, page, verdict, detail))
         if verdict not in CLOSED:
             any_up = True
-            if tier == "worker" and parent:
-                up_under.add(parent)
+            if tier == "worker":
+                up_under.update(parents)
     return results
 
 
@@ -299,7 +330,7 @@ def main(argv=None):
     print("session\ttier\tpage\tresult\tdetail")
     for sid, tier, page, verdict, detail in results:
         print(f"{sid}\t{tier}\t{page}\t{verdict}\t{detail}")
-    idle = sum(1 for r in rows if not live.get(r[2]))
+    idle = sum(1 for r in rows if live.get(r[2]) is False)
     if idle:
         print(f"not live: {idle} (untouched)")
     caller_in_tree = any(r[2] == a.caller for r in rows)
