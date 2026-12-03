@@ -238,6 +238,10 @@ type supervisor struct {
 	ctx       context.Context
 	claudeBin string
 	now       libtime.CurrentDateTimeGetter
+	// afterFunc arms the deny timer and reports when it fires. Nil means a real
+	// timer; a test injects one so the deadline computation and the answer race
+	// are exercised deterministically instead of against the wall clock.
+	afterFunc func(time.Duration) <-chan time.Time
 	// selfURL is this process's own base URL, handed to every child's
 	// permission tool so it reports its questions HERE.
 	//
@@ -716,12 +720,18 @@ func (s *supervisor) scheduleTimeout(
 		// overdue, and waiting another window would be the same fail-open one
 		// restart later.
 		if wait := deadline.Sub(s.now.Now().Time()); wait > 0 {
-			timer := time.NewTimer(wait)
-			defer timer.Stop()
+			var fired <-chan time.Time
+			if s.afterFunc != nil {
+				fired = s.afterFunc(wait)
+			} else {
+				timer := time.NewTimer(wait)
+				defer timer.Stop()
+				fired = timer.C
+			}
 			select {
 			case <-s.ctx.Done():
 				return
-			case <-timer.C:
+			case <-fired:
 			}
 		}
 		pending, err := s.pending.Peek(question.RequestID)

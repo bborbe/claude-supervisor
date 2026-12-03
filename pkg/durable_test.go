@@ -206,7 +206,7 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 			RequestID:   requestID,
 			Kind:        AnswerKindPermission,
 			ToolName:    "Write",
-			RequestedAt: time.Now().Add(-parkAge),
+			RequestedAt: sup.now.Now().Time().Add(-parkAge),
 		}
 		gomega.Expect(store.Update(ctx, session.ID, func(record *SessionRecord) {
 			record.Question = &question
@@ -236,55 +236,84 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 	}
 
 	ginkgo.It("denies an adopted park at its original deadline, not a full timeout after adoption", func() {
+		// A fixed clock plus an injected timer makes the deadline arithmetic
+		// observable: the spec asserts the duration the timer is ARMED with, not
+		// merely that some deny eventually arrives.
+		base := time.Now()
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 6 * time.Second
-		id, requestID := adoptPark(sup, 2*time.Second)
+		sup.now = fixedNow(base)
+		sup.policy.PermissionTimeout = 10 * time.Minute
+		id, requestID := adoptPark(sup, 9*time.Minute)
 
+		armed := make(chan time.Duration, 1)
+		fired := make(chan time.Time, 1)
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 6 * time.Second
+		successor.now = fixedNow(base)
+		successor.policy.PermissionTimeout = 10 * time.Minute
+		successor.afterFunc = func(wait time.Duration) <-chan time.Time {
+			armed <- wait
+			return fired
+		}
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-		// About 4s of the window is left. Both bounds are asserted, because a
-		// deny that fires at once is no more correct than one that waits a full
-		// fresh timeout: still parked at 400ms, denied by 5s — a fresh 6s timer
-		// could not have fired inside either bound.
-		gomega.Consistently(func() bool {
-			return pendingAnswer(successor, requestID).Answered
-		}, "400ms").Should(gomega.BeFalse())
+		// The remainder, not a fresh window: 10m timeout, park 9m old.
+		var waited time.Duration
+		gomega.Eventually(armed, "1s").Should(gomega.Receive(&waited))
+		gomega.Expect(waited).To(gomega.Equal(time.Minute))
+		gomega.Expect(pendingAnswer(successor, requestID).Answered).To(gomega.BeFalse())
+
+		fired <- base
 		gomega.Eventually(func() bool {
 			return pendingAnswer(successor, requestID).Answered
-		}, "5s").Should(gomega.BeTrue())
+		}, "1s").Should(gomega.BeTrue())
 		gomega.Expect(pendingAnswer(successor, requestID).Answer.Behavior).To(gomega.Equal("deny"))
-		gomega.Eventually(func() bool { return settled(id) }, "2s").Should(gomega.BeTrue())
+		// The adopted deny carries the same text an un-restarted park's timeout
+		// writes, so the child cannot tell the two paths apart.
+		gomega.Expect(pendingAnswer(successor, requestID).Answer.Message).
+			To(gomega.Equal(timeoutDenialMessage("Write", 10*time.Minute)))
+		gomega.Eventually(func() bool { return settled(id) }, "1s").Should(gomega.BeTrue())
 	})
 
 	ginkgo.It("denies an adopted park whose deadline already passed, without waiting", func() {
+		base := time.Now()
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 2 * time.Second
-		id, requestID := adoptPark(sup, 5*time.Second)
+		sup.now = fixedNow(base)
+		sup.policy.PermissionTimeout = 10 * time.Minute
+		id, requestID := adoptPark(sup, 15*time.Minute)
 
+		armed := make(chan time.Duration, 1)
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 2 * time.Second
+		successor.now = fixedNow(base)
+		successor.policy.PermissionTimeout = 10 * time.Minute
+		successor.afterFunc = func(wait time.Duration) <-chan time.Time {
+			armed <- wait
+			return make(chan time.Time)
+		}
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-		// Overdue by three windows: a fresh timer would need 2s, so a deny inside
-		// this bound can only be the immediate path.
+		// Overdue by 5m: the deny must land without a timer being armed at all.
 		gomega.Eventually(func() bool {
 			return pendingAnswer(successor, requestID).Answered
-		}, "300ms").Should(gomega.BeTrue())
+		}, "1s").Should(gomega.BeTrue())
 		gomega.Expect(pendingAnswer(successor, requestID).Answer.Behavior).To(gomega.Equal("deny"))
-		gomega.Eventually(func() bool { return settled(id) }, "2s").Should(gomega.BeTrue())
+		gomega.Consistently(armed, "200ms").ShouldNot(gomega.Receive())
+		gomega.Eventually(func() bool { return settled(id) }, "1s").Should(gomega.BeTrue())
 	})
 
 	ginkgo.It("leaves an answer that wins the race with the timer standing", func() {
+		base := time.Now()
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 5 * time.Second
-		id, requestID := adoptPark(sup, time.Second)
+		sup.now = fixedNow(base)
+		sup.policy.PermissionTimeout = 10 * time.Minute
+		id, requestID := adoptPark(sup, 9*time.Minute)
 
+		fired := make(chan time.Time, 1)
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 5 * time.Second
+		successor.now = fixedNow(base)
+		successor.policy.PermissionTimeout = 10 * time.Minute
+		successor.afterFunc = func(time.Duration) <-chan time.Time { return fired }
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -293,46 +322,54 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 			Behavior: "allow",
 		})).To(gomega.Succeed())
 
-		// The timer is due about 4s after the park, so this window spans its
-		// firing: the park must stay `allow`, proving the timer writes nothing
-		// over an answer that already landed.
+		// Fire the timer the deadline armed: it must find the park answered and
+		// write nothing over it.
+		fired <- base
 		gomega.Consistently(func() string {
 			return pendingAnswer(successor, requestID).Answer.Behavior
-		}, "4500ms").Should(gomega.Equal("allow"))
+		}, "300ms").Should(gomega.Equal("allow"))
 	})
 
 	// A record written before Kind was persisted must still be denied: an empty
 	// kind fails the registry's kind check, and the timer would then fire and
 	// write nothing, handing the verdict back to the tool's default.
 	ginkgo.It("denies an adopted park whose record carries no kind", func() {
+		base := time.Now()
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 2 * time.Second
-		id, requestID := adoptPark(sup, 5*time.Second)
+		sup.now = fixedNow(base)
+		sup.policy.PermissionTimeout = 10 * time.Minute
+		id, requestID := adoptPark(sup, 15*time.Minute)
 		gomega.Expect(store.Update(ctx, id, func(record *SessionRecord) {
 			record.Question.Kind = ""
 		})).To(gomega.Succeed())
 
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 2 * time.Second
+		successor.now = fixedNow(base)
+		successor.policy.PermissionTimeout = 10 * time.Minute
+		successor.afterFunc = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		gomega.Eventually(func() bool {
 			return pendingAnswer(successor, requestID).Answered
-		}, "500ms").Should(gomega.BeTrue())
+		}, "1s").Should(gomega.BeTrue())
 		gomega.Expect(pendingAnswer(successor, requestID).Answer.Behavior).To(gomega.Equal("deny"))
 	})
 
 	// Forget is keyed by request id alone; naming another session must not drop
 	// this session's waiter, or its park loses the daemon-side timeout.
 	ginkgo.It("refuses to forget a request that belongs to another session", func() {
+		base := time.Now()
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 5 * time.Second
-		_, requestID := adoptPark(sup, time.Second)
-		otherID, otherRequestID := adoptParkAs(sup, time.Second, "req-other-2")
+		sup.now = fixedNow(base)
+		sup.policy.PermissionTimeout = 10 * time.Minute
+		_, requestID := adoptPark(sup, time.Minute)
+		otherID, otherRequestID := adoptParkAs(sup, time.Minute, "req-other-2")
 
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 5 * time.Second
+		successor.now = fixedNow(base)
+		successor.policy.PermissionTimeout = 10 * time.Minute
+		successor.afterFunc = func(time.Duration) <-chan time.Time { return make(chan time.Time) }
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
