@@ -72,8 +72,6 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 | 13 | Attention watchers | every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; dispatch the gate answerer on it | `${CLAUDE_PLUGIN_ROOT}/commands/steps/attention-watcher.md` |
 | 14 | Auto-compaction | the hand-back reports `context70` > 0 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/auto-compaction.md` |
 | 15 | Readings | every tick — take all seven readings (commands in the step) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
-| 16 | Flagged batch card | every tick — after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-batch-card.md` |
-| 16b | Flagged drive | every tick — after the flagged batch card | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-drive.md` |
 | 17 | Voice + notification | every tick — run the `{"gates": []}` prune on every round, and publish only the gates the operator must decide (§ Gate triage classes C, D, E) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/voice-notify.md` |
 | 18 | Persist | this round's `.digest` marker is missing — run: `python3 $P/fleet-snapshot.py --digest-path <this round's payload path>` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/persist.md` |
 | 19 | Round tail | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-round-tail.md` |
@@ -81,7 +79,11 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 
 ⚠️ **The table is read more than once per round, and the later reads are the ones that get skipped.** Re-read it once the sweep hand-back exists, and again before the output shape renders, honouring every row whose `When` has newly become decidable **and that has not run this round**. Never re-run a leg — **each `every tick` row is once-per-round**; a second sweep duplicates sends.
 
-**Split:** rows 0, 2–3, 5, 7–10, 12, 15–16, 16b, 18, 20 run in `supervisor:fleet-round`; 1, 11, 13, 14, 17, 19 stay: `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-dispatch.md`
+**Split:** rows 0, 2–3, 5, 7–10, 12, 15, 18, 20 run in `supervisor:fleet-round`; 1, 11, 13, 14, 17, 19 stay: `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-dispatch.md`
+
+## The window — the stuck list, measured
+
+Read it for every stuck row: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. Order the list: prod gate first, then closest to closure (fewest open boxes), then sessions blocked. `progressing` needs A/B movement.
 
 ## INLINE — the hard rules
 
