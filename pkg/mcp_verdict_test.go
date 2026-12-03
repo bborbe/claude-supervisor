@@ -131,4 +131,25 @@ var _ = ginkgo.Describe("question verdict", func() {
 		gomega.Expect(behavior).To(gomega.Equal("deny"))
 		gomega.Expect(message).To(gomega.ContainSubstring("not answered"))
 	})
+
+	ginkgo.It("denies a permission prompt when the wrapper rejects the registration", func() {
+		// A 4xx is not a restart: the tool must not retry it, and the exit is a
+		// denial. This exercises a real rejected registration, not only the
+		// missing-configuration guard above.
+		wrapper := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+			resp.WriteHeader(http.StatusBadRequest)
+		}))
+		defer wrapper.Close()
+
+		server := &MCPServer{
+			Now:        libtime.NewCurrentDateTime(),
+			WrapperURL: wrapper.URL,
+			SessionID:  "s1",
+			Hold:       time.Second,
+		}
+
+		behavior, message := decodeVerdict(server.decide(context.Background(), permissionParams))
+		gomega.Expect(behavior).To(gomega.Equal("deny"))
+		gomega.Expect(message).To(gomega.ContainSubstring("not answered"))
+	})
 })
