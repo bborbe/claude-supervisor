@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.400.1
 - fix: **the sweep payload refuses a table that belongs to another subject.** Two goal managers swept concurrently on 2026-12-01 and one subject's `<slug>.table` ended up holding the other subject's rows while its own `<slug>.buckets.json` held the correct 44 — the path is subject-derived, so a shared FILE is impossible, but the CONTENT is whatever the renderer piped, and nothing compared it to the set it was rendered from. `manager-predispatch.py` now checks the rendered table against the **staged tracked set** (`--write-tracked`'s `<slug>.tracked.txt`) on both doors: `--write-payload` refuses (usage error, previous payload left unchanged) a table that shares no name with it, and `--save` refuses (`⛔ PAYLOAD wrong-subject`, snapshot left unchanged) a stored payload that does. The check is a **20-char prefix** match, not a whole-name substring, because `box-table.py` elides a cell at its column width with `…` — measured 2026-12-03 on a correct 58-row payload: 0/58 matched by whole name, 57/58 by the prefix. Fail-open when no staged set exists (a bare render has nothing to compare against). Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `agents/goal-sweep-reader.md`, `CHANGELOG.md`.
 
 ## v0.400.0
