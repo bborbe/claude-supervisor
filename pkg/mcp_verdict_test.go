@@ -97,8 +97,9 @@ var _ = ginkgo.Describe("question verdict", func() {
 		// tool has nowhere to report, so nothing can ever answer it.
 		server := &MCPServer{Now: libtime.NewCurrentDateTime(), Hold: 50 * time.Millisecond}
 
-		behavior, _ := decodeVerdict(server.decide(context.Background(), permissionParams))
+		behavior, message := decodeVerdict(server.decide(context.Background(), permissionParams))
 		gomega.Expect(behavior).To(gomega.Equal("deny"))
+		gomega.Expect(message).To(gomega.ContainSubstring("not answered"))
 	})
 
 	ginkgo.It("denies a permission prompt when its hold expires unanswered", func() {
