@@ -72,6 +72,29 @@ KILL_SWITCH_ENV = "SUPERVISOR_WORKER_QUESTION_ROUTING"
 STATE_ENV = "SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR"
 ENTRYPOINT_ENV = "CLAUDE_CODE_ENTRYPOINT"
 
+#: The marker directory is the one `~/.claude/hooks/attention-log.py` READS, and
+#: the one `attention-answer.py` / `server/answer-marker.mjs` WRITE. Its override
+#: is `ATTENTION_STATE_DIR` — a different name would point this writer at a
+#: directory no reader consults, a silent no-op in both directions.
+ATTENTION_DIR_ENV = "ATTENTION_STATE_DIR"
+DEFAULT_ATTENTION_DIR = "~/.claude/state/attention"
+ANSWERER_KINDS = ("manager", "operator", "other")
+#: The arms that speak for the operator, mirrored from `attention-answer.py`'s
+#: `OPERATOR_ARM_*` so the marker and the metric agree on who the operator is.
+OPERATOR_ARM_EXACT = ("operator",)
+OPERATOR_ARM_SUBSTR = ("attention-board",)
+OPERATOR_ARM_PREFIX = ("supervisor:attention-next",)
+#: The one non-operator arm whose answer is a MANAGER's, by its own contract.
+GATE_ANSWERER_ARM = "supervisor:gate-answerer"
+
+#: A marker older than this belongs to a question already closed; the reader
+#: (`attention-log.py`'s `ANSWER_TTL`) uses the same bound.
+ANSWER_TTL_S = 900.0
+#: The card outlives the poll by this much, so the store cannot reap it while the
+#: hook is still reading the answer. Without a bound a card nobody answers lives
+#: forever on the board.
+CARD_TTL_GRACE_S = 60.0
+
 #: `hooks/hooks.json` declares 320 s for this hook, and the hook must finish
 #: INSIDE it — a call the harness kills at 320 s returns no verdict at all, which
 #: is worse than an allowed modal. Everything before the poll loop is bounded:
@@ -101,6 +124,13 @@ _OWNERSHIP = None
 def state_dir():
     return os.environ.get(STATE_ENV) or os.path.expanduser(
         "~/.claude/state/worker-question-router"
+    )
+
+
+def attention_dir():
+    """The marker directory — the reader's own resolution, never a second name."""
+    return os.path.expanduser(
+        os.environ.get(ATTENTION_DIR_ENV) or DEFAULT_ATTENTION_DIR
     )
 
 
@@ -206,7 +236,15 @@ def dedup_key(session_id, question, tool_use_id=""):
     return f"worker-question:{digest}"
 
 
-def post_card(session_id, question, options, tool_use_id=""):
+def card_expiry(ttl_s):
+    """The card's deadline: the poll budget plus a grace, as an RFC3339 UTC stamp."""
+    return (
+        datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(seconds=ttl_s + CARD_TTL_GRACE_S)
+    ).isoformat()
+
+
+def post_card(session_id, question, options, tool_use_id="", ttl_s=DEFAULT_TIMEOUT_S):
     """Post the question as an attention card. Returns `(item_id, why)`.
 
     ⚠️ **`post_question` directly, never `attention-ask.py post`.** The CLI's
@@ -217,6 +255,12 @@ def post_card(session_id, question, options, tool_use_id=""):
     posted here is answered by the covering manager's gate feed, which is the
     same routing the gate performs, with a pollable record. It is a routing
     target, not an operator ask.
+
+    ⚠️ **No option is recommended.** Marking the first label as recommended is a
+    nudge the question never carried; the manager picks on the merits.
+
+    ⚠️ **The card is bounded.** `expires_at` is the poll budget plus a grace, so
+    a question nobody answers leaves the board instead of living forever.
     """
     try:
         attn = _load("attention_ask", ASK)
@@ -232,8 +276,8 @@ def post_card(session_id, question, options, tool_use_id=""):
             risk="",
             payload=question,
             context="",
-            options=attn.build_options(options, options[0]),
-            expires_at=None,
+            options=attn.build_options(options, ""),
+            expires_at=card_expiry(ttl_s),
         )
     except Exception as err:  # noqa: BLE001 — an unreachable store must not block
         return None, f"post-failed:{err}"[:200]
@@ -405,7 +449,7 @@ def main():
 
     timeout = _timeout_s()
     item_id, why = post_card(
-        session_id, q["question"], q["options"], payload.get("tool_use_id") or ""
+        session_id, q["question"], q["options"], payload.get("tool_use_id") or "", timeout
     )
     if not item_id:
         record({**base, "decision": "allow", "reason": f"post-failed:{why}"})
@@ -456,6 +500,77 @@ def main():
     return 2
 
 
+def _marker_path(session_id):
+    return os.path.join(attention_dir(), f"{session_id}.answer.json")
+
+
+def _existing_record(path):
+    """The file's dict, `{}` when absent, or None when it exists but cannot be read.
+
+    ⚠️ `None` means DO NOT WRITE: a file this hook cannot parse may be the
+    manager-first carrier `attention-ask.py` keeps under the same name
+    (`{"answers": {…}}`), and clobbering it would destroy state another gate
+    reads.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            record = json.load(fh)
+    except FileNotFoundError:
+        return {}
+    except Exception:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _marker_fresh(record):
+    """True when `record` carries a kind the reader accepts and a live `ts`.
+
+    The reader (`attention-log.py`) applies the same window and the same
+    future-date rejection; a marker outside it is ignored there, so it is safe to
+    replace rather than preserve.
+    """
+    if record.get("answerer_kind") not in ANSWERER_KINDS:
+        return False
+    try:
+        ts = float(record.get("ts") or 0)
+    except (TypeError, ValueError):
+        return False
+    now = time.time()
+    return not (ts > now + 60 or now - ts > ANSWER_TTL_S)
+
+
+def is_operator_arm(arm):
+    """True when `arm` names the operator's own answer surface.
+
+    Mirrors `attention-answer.py`'s `OPERATOR_ARM_*`, so the marker and the
+    metric agree on who the operator is: the board, the operator's own
+    `--by operator`, and the `attention-next` relay are the operator's; every
+    other arm is a lower tier.
+    """
+    by = str(arm or "")
+    return (
+        by in OPERATOR_ARM_EXACT
+        or any(s in by for s in OPERATOR_ARM_SUBSTR)
+        or by.startswith(OPERATOR_ARM_PREFIX)
+    )
+
+
+def answerer_kind_of(arm):
+    """The kind to record for an answer that arrived through `arm`.
+
+    `manager` ONLY for the gate answerer, whose own contract says it answers as a
+    manager; `operator` for the operator's arms; `other` for anything this hook
+    cannot prove. The conservative default is deliberate — an unknown arm is
+    never counted as a manager, because that is the direction that would make
+    the `--by-answerer` reading look better than it is.
+    """
+    if is_operator_arm(arm):
+        return "operator"
+    if str(arm or "").strip() == GATE_ANSWERER_ARM:
+        return "manager"
+    return "other"
+
+
 def write_marker(session_id, answerer):
     """Record WHO answered, where the worker's own attention hook reads it.
 
@@ -463,25 +578,39 @@ def write_marker(session_id, answerer):
     marker per session, `ts` in epoch SECONDS, `answerer_kind` one of the values
     the reader accepts. Best-effort — a missing attribution must never stop the
     answer from being delivered.
+
+    ⚠️ **A FRESH marker is never overwritten.** The answering path
+    (`attention-answer.py`, `server/answer-marker.mjs`) writes the same file with
+    the party it actually served, and that attribution is authoritative. Stamping
+    `manager` over it would turn an operator's board answer into a manager answer
+    and corrupt `recurring-gates.py --by-answerer`.
+
+    ⚠️ **The same path also holds the manager-first carrier** (`{"answers": …}`,
+    written by `attention-ask.py`'s `decline`), so the write MERGES into the
+    existing dict rather than replacing it — a clobber would break the gate that
+    reads those answers.
     """
     if not valid_session_id(session_id):
         return False
+    path = _marker_path(session_id)
+    record = _existing_record(path)
+    if record is None:
+        return False
+    if _marker_fresh(record):
+        return True
+    kind = answerer_kind_of(answerer)
+    # `answerer` here is the ARM, not a session id; only a value that is itself a
+    # session id can name an answering session.
+    record["answerer_session"] = (
+        "" if kind == "operator" else (answerer if valid_session_id(answerer) else "")
+    )
+    record["answerer_kind"] = kind
+    record["ts"] = time.time()
     try:
-        state = os.environ.get("SUPERVISOR_ATTENTION_STATE_DIR") or os.path.expanduser(
-            "~/.claude/state/attention"
-        )
-        os.makedirs(state, exist_ok=True)
-        path = os.path.join(state, f"{session_id}.answer.json")
+        os.makedirs(attention_dir(), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "answerer_session": answerer or "",
-                    "answerer_kind": "manager",
-                    "ts": time.time(),
-                },
-                fh,
-            )
+            json.dump(record, fh)
         os.replace(tmp, path)
         return True
     except Exception:

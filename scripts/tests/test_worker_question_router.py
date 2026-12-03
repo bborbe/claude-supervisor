@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +35,25 @@ FAKE_ASK = textwrap.dedent(
         print("ITEM_ID: " + "a" * 32)
     elif cmd == "poll":
         print(os.environ.get("FAKE_POLL", "OPEN"))
+    """
+)
+
+#: A stand-in module for `post_card`'s `_load("attention_ask", …)`. It records the
+#: kwargs it was called with so a test can assert the card's shape.
+FAKE_ATTENTION_ASK = textwrap.dedent(
+    """\
+    import json, os
+
+    def producer_kind_for(producer_id, declared):
+        return "worker"
+
+    def build_options(labels, recommended):
+        return [{"label": label, "recommended": label == recommended} for label in labels]
+
+    def post_question(**kwargs):
+        with open(os.environ["FAKE_ASK_CALLS"], "w", encoding="utf-8") as fh:
+            json.dump(kwargs, fh)
+        return {"item_id": "a" * 32}
     """
 )
 
@@ -112,6 +132,7 @@ class RouterTest(unittest.TestCase):
         self.old_stdin, self.old_stderr = sys.stdin, sys.stderr
         self.old_env = dict(os.environ)
         os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+        os.environ["ATTENTION_STATE_DIR"] = os.path.join(self.tmp.name, "attn")
 
     def tearDown(self):
         sys.stdin, sys.stderr = self.old_stdin, self.old_stderr
@@ -123,7 +144,7 @@ class RouterTest(unittest.TestCase):
         err = io.StringIO()
         sys.stderr = err
         os.environ["FAKE_POLL"] = poll
-        os.environ["SUPERVISOR_ATTENTION_STATE_DIR"] = os.path.join(self.tmp.name, "attn")
+        os.environ["ATTENTION_STATE_DIR"] = os.path.join(self.tmp.name, "attn")
         for k, v in (env or {}).items():
             os.environ[k] = v
         code = self.router.main()
@@ -290,6 +311,100 @@ class RouterTest(unittest.TestCase):
         two = self.router.dedup_key(SID, "Which branch?", "toolu_02")
         self.assertNotEqual(one, two)
         self.assertEqual(one, self.router.dedup_key(SID, "Which branch?", "toolu_01"))
+
+    def test_dedup_key_without_tool_use_id_uses_a_time_bucket(self):
+        class Clock:
+            def __init__(self, value):
+                self.value = value
+
+            def time(self):
+                return self.value
+
+        old = self.router.time
+        try:
+            self.router.time = Clock(1000.0)
+            same_a = self.router.dedup_key(SID, "Which branch?")
+            same_b = self.router.dedup_key(SID, "Which branch?")
+            self.router.time = Clock(1300.0)
+            later = self.router.dedup_key(SID, "Which branch?")
+        finally:
+            self.router.time = old
+        self.assertEqual(same_a, same_b)
+        self.assertNotEqual(same_a, later)
+
+    # --- the card shape and the marker ----------------------------------
+
+    def test_post_card_bounds_the_card_and_recommends_nothing(self):
+        calls = os.path.join(self.tmp.name, "calls.json")
+        module = os.path.join(self.tmp.name, "fake_attention_ask.py")
+        with open(module, "w") as fh:
+            fh.write(FAKE_ATTENTION_ASK)
+        # A fresh router module: `setUp` stubs `post_card` on the shared one.
+        real = load_router()
+        real.ASK = module
+        os.environ["FAKE_ASK_CALLS"] = calls
+        item_id, why = real.post_card(
+            SID, "Which branch?", ["feat/a", "feat/b"], "toolu_01", 210
+        )
+        self.assertEqual(item_id, "a" * 32)
+        self.assertEqual(why, "")
+        with open(calls) as fh:
+            recorded = json.load(fh)
+        self.assertTrue(recorded["expires_at"])
+        self.assertEqual([o["recommended"] for o in recorded["options"]], [False, False])
+        self.assertTrue(recorded["dedup_key"].startswith("worker-question:"))
+
+    def marker_path(self):
+        return os.path.join(self.tmp.name, "attn", f"{SID}.answer.json")
+
+    def test_existing_marker_is_never_overwritten(self):
+        os.makedirs(os.path.join(self.tmp.name, "attn"), exist_ok=True)
+        with open(self.marker_path(), "w") as fh:
+            json.dump(
+                {"answerer_session": "mgr", "answerer_kind": "operator", "ts": time.time()},
+                fh,
+            )
+        self.assertTrue(self.router.write_marker(SID, "supervisor:gate-answerer"))
+        with open(self.marker_path()) as fh:
+            self.assertEqual(json.load(fh)["answerer_kind"], "operator")
+
+    def test_marker_operator_arm(self):
+        self.assertTrue(self.router.write_marker(SID, "attention-board"))
+        with open(self.marker_path()) as fh:
+            record = json.load(fh)
+        self.assertEqual(record["answerer_kind"], "operator")
+        self.assertEqual(record["answerer_session"], "")
+
+    def test_marker_gate_answerer_is_manager(self):
+        self.assertTrue(self.router.write_marker(SID, "supervisor:gate-answerer"))
+        with open(self.marker_path()) as fh:
+            self.assertEqual(json.load(fh)["answerer_kind"], "manager")
+
+    def test_marker_unknown_arm_is_other(self):
+        self.assertTrue(self.router.write_marker(SID, "someone:else"))
+        with open(self.marker_path()) as fh:
+            self.assertEqual(json.load(fh)["answerer_kind"], "other")
+
+    def test_manager_first_carrier_is_merged_not_clobbered(self):
+        os.makedirs(os.path.join(self.tmp.name, "attn"), exist_ok=True)
+        with open(self.marker_path(), "w") as fh:
+            json.dump({"answers": {"dedup-1": {"verdict": "declined"}}}, fh)
+        self.assertTrue(self.router.write_marker(SID, "supervisor:gate-answerer"))
+        with open(self.marker_path()) as fh:
+            record = json.load(fh)
+        self.assertEqual(record["answers"], {"dedup-1": {"verdict": "declined"}})
+        self.assertEqual(record["answerer_kind"], "manager")
+
+    def test_stale_marker_is_replaced(self):
+        os.makedirs(os.path.join(self.tmp.name, "attn"), exist_ok=True)
+        with open(self.marker_path(), "w") as fh:
+            json.dump(
+                {"answerer_session": "old", "answerer_kind": "manager", "ts": time.time() - 10000},
+                fh,
+            )
+        self.assertTrue(self.router.write_marker(SID, "attention-board"))
+        with open(self.marker_path()) as fh:
+            self.assertEqual(json.load(fh)["answerer_kind"], "operator")
 
 
 if __name__ == "__main__":
