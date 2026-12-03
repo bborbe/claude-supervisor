@@ -2312,6 +2312,55 @@ def payload_path(subject: str) -> str:
     return os.path.join(STATE_DIR, f"{slug(subject)}.table")
 
 
+#: How many leading characters of a tracked name the payload guard compares. `box-table.py`
+#: truncates an over-long cell to its column width with `…` (Topic / Goal / Task is 42
+#: content cells), so a long task name reaches the payload only as a prefix — a whole-name
+#: match would miss every such row. Twenty characters sits well inside that column and is
+#: specific enough that two different subjects' rows cannot collide on it. Measured
+#: 2026-12-03 against a correct 58-row goal payload: 0/58 matched by whole name, 57/58 by
+#: this 20-char prefix.
+PAYLOAD_NAME_PROBE = 20
+
+
+def staged_tracked_names(subject: str) -> list[str]:
+    """The caller's own tracked set, as written by `--write-tracked`; `[]` when absent.
+
+    This is the set the render was produced FROM, so it is the right thing to check a
+    payload against: a table that shares no name with it belongs to another subject. An
+    absent or unreadable file returns `[]` rather than raising — there is nothing to
+    compare against, and `--write-tracked` is the only writer. That absent case is a
+    deliberate fail-open, the same rule `--compare-tracked` applies to an unreadable
+    snapshot: a bare render with no staged set is a legitimate caller, and refusing it
+    would break the one path this guard was never meant to police.
+    """
+    try:
+        with open(tracked_path(subject), encoding="utf-8") as fh:
+            return [ln.strip() for ln in fh if ln.strip()]
+    except OSError:
+        return []
+
+
+def payload_shares_tracked_name(table: str, names: list[str]) -> bool:
+    """True if the rendered table carries at least one name from the tracked set.
+
+    A normalised PREFIX test, not a whole-name substring, for the elision reason stated on
+    `PAYLOAD_NAME_PROBE`. Frame-agnostic: it scans the whole rendered text, so it holds for
+    both the goal and the topic frames without parsing columns. `strip_links` drops the
+    OSC 8 jump escapes first, so the visible row text is what is compared.
+    """
+    hay = re.sub(r"\s+", " ", strip_links(table)).strip().lower()
+    if not hay:
+        return False
+    for name in names:
+        key = re.sub(r"\s+", " ", str(name)).strip().lower()
+        if not key:
+            continue
+        probe = key[:PAYLOAD_NAME_PROBE]
+        if probe and probe in hay:
+            return True
+    return False
+
+
 def loop_snapshot_path(vault: str, subject: str) -> str:
     """The model-free loop's own snapshot for this subject.
 
@@ -3184,7 +3233,8 @@ def main(argv: list[str]) -> int:
         help=(
             "persist the digest + the payload `--write-payload` wrote (a table on stdin is "
             f"refused, and a stdin that does not EOF within {STDIN_WAIT_SECONDS} s exits "
-            f"{EXIT_STDIN_TIMEOUT})"
+            f"{EXIT_STDIN_TIMEOUT}); refuses a payload that shares no name with the staged "
+            "tracked set"
         ),
     )
     mode.add_argument(
@@ -3236,7 +3286,10 @@ def main(argv: list[str]) -> int:
     mode.add_argument(
         "--write-payload",
         action="store_true",
-        help="write the rendered table (on stdin) to <slug>.table, for --save to read",
+        help=(
+            "write the rendered table (on stdin) to <slug>.table, for --save to read; "
+            "refuses a table that shares no name with the staged tracked set"
+        ),
     )
     mode.add_argument(
         "--compare-tracked",
@@ -3533,6 +3586,26 @@ def main(argv: list[str]) -> int:
             print(
                 "refusing to write an empty payload: nothing on stdin, so the previous "
                 "file is left unchanged.",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+        # Refuse a table that belongs to a DIFFERENT subject. The payload path is derived
+        # from the subject, so a shared FILE is impossible — but the CONTENT is whatever
+        # the renderer piped, and a renderer handed the wrong rows (or replaying a stale
+        # one) can write another subject's table into this subject's file. Measured
+        # 2026-12-01: a goal manager's `<slug>.table` held a sibling nuke subject's rows
+        # while its own `<slug>.buckets.json` held the correct 44 — the two artifacts
+        # disagreed and nothing refused. The staged tracked set is the set the render was
+        # produced from, so a table sharing no name with it is provably not this subject's.
+        # Checked only when a staged set exists: a bare render with no `--write-tracked`
+        # has nothing to compare against (fail-open, the same rule `--compare-tracked`
+        # applies to an unreadable snapshot).
+        staged = staged_tracked_names(args.subject)
+        if staged and not payload_shares_tracked_name(table, staged):
+            print(
+                "⛔ refusing to write a payload that shares no name with the staged "
+                f"tracked set for {args.subject!r}: the table belongs to another subject. "
+                "The previous payload is left unchanged.",
                 file=sys.stderr,
             )
             return EXIT_USAGE
@@ -3873,6 +3946,22 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_CHANGE
+        # A payload that shares no name with the subject's tracked set is a wrong-subject
+        # render, and it must be NAMED here rather than saved — otherwise the record's
+        # table and its buckets describe different subjects and nothing says so. Same
+        # prefix rule and same fail-open as `--write-payload`; checked only when the
+        # caller staged a tracked set (the read is reachable without one, and there is
+        # then nothing to compare against).
+        staged = staged_tracked_names(args.subject)
+        if staged and not payload_shares_tracked_name(table, staged):
+            print(
+                "⛔ PAYLOAD wrong-subject — the payload at "
+                f"{payload_path(args.subject)} shares no name with the staged tracked set "
+                f"for {args.subject!r}; refusing to save a record whose table belongs to "
+                "another subject. The snapshot is left unchanged.",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
         bucket_sets = None
         # Default to the gate's own bucket path when the caller names none, the same way
         # the payload half is found without being named. The *producer* writes it now
