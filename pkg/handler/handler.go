@@ -674,15 +674,24 @@ type answerRequest struct {
 // The field the caller filled decides the kind; Resolve then refuses a kind that
 // does not match the pending request, so a selection aimed at a permission
 // request is a 422 rather than a silent default to allow.
-func answerFrom(body answerRequest) pkg.Answer {
+//
+// A permission answer must name `allow` or `deny` explicitly. An omitted or
+// unknown verdict used to default to allow, which made a malformed request an
+// authorisation — the same fail-open class as an unanswered prompt.
+func answerFrom(ctx context.Context, body answerRequest) (pkg.Answer, error) {
 	if len(body.Answers) > 0 {
-		return pkg.Answer{Kind: pkg.AnswerKindQuestion, Answers: body.Answers}
+		return pkg.Answer{Kind: pkg.AnswerKindQuestion, Answers: body.Answers}, nil
 	}
-	behavior := body.Behavior
-	if behavior == "" {
-		behavior = "allow"
+	switch body.Behavior {
+	case "allow", "deny":
+		return pkg.Answer{Kind: pkg.AnswerKindPermission, Behavior: body.Behavior}, nil
 	}
-	return pkg.Answer{Kind: pkg.AnswerKindPermission, Behavior: behavior}
+	return pkg.Answer{}, errors.Wrapf(
+		ctx,
+		pkg.ErrAnswerShapeMismatch,
+		"permission answer must be \"allow\" or \"deny\", got %q",
+		body.Behavior,
+	)
 }
 
 func handleAnswer(
@@ -730,7 +739,12 @@ func handleAnswer(
 			}
 		}
 	}
-	if err := supervisor.Answer(ctx, id, body.RequestID, answerFrom(body)); err != nil {
+	answer, err := answerFrom(ctx, body)
+	if err != nil {
+		writeError(resp, statusFor(err), err)
+		return
+	}
+	if err := supervisor.Answer(ctx, id, body.RequestID, answer); err != nil {
 		writeError(resp, statusFor(err), err)
 		return
 	}

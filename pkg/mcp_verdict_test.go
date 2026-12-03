@@ -75,6 +75,14 @@ var _ = ginkgo.Describe("question verdict", func() {
 		gomega.Expect(permission).To(gomega.Equal(`{"behavior":"deny","message":"denied by claude-wrapper"}`))
 	})
 
+	ginkgo.It("grants only an explicit allow and denies every other behavior", func() {
+		gomega.Expect(verdictForMessage("allow", "")).To(gomega.Equal(`{"behavior":"allow"}`))
+		for _, behavior := range []string{"", "maybe", "deny"} {
+			verdict := verdictForMessage(behavior, "")
+			gomega.Expect(verdict).To(gomega.ContainSubstring(`"behavior":"deny"`))
+		}
+	})
+
 	// The two exits below are the fail-open this suite exists to pin: a
 	// permission prompt that reached no answer must be DENIED. Before the fix
 	// both returned `{"behavior":"allow"}` and the child proceeded unapproved.

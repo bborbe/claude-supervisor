@@ -150,6 +150,13 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			// restart too and is still polling for its answer. Restoring the question
 			// is what keeps that answer deliverable.
 			question := *record.Question
+			if question.Kind == "" {
+				// A record written before Kind was persisted carries none. The park
+				// is a permission prompt, and leaving the kind empty makes the
+				// timeout's deny fail the registry's kind check — so the timer would
+				// fire and write nothing, handing the verdict back to the tool.
+				question.Kind = AnswerKindPermission
+			}
 			c.session.Question = &question
 			c.session.Controls = []Control{ControlAnswer, ControlMessage}
 			s.pending.Register(question.RequestID, question)

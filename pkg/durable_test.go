@@ -197,12 +197,11 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 	// child is idle: computing it before the spawn would let setup time eat the
 	// window and silently turn the spec into the overdue case. It returns the
 	// session id and the request id the deny timer must resolve.
-	adoptPark := func(sup *supervisor, parkAge time.Duration) (string, string) {
+	adoptParkAs := func(sup *supervisor, parkAge time.Duration, requestID string) (string, string) {
 		session := spawn(sup, SpawnOptions{Cwd: dir})
 		gomega.Eventually(func() State {
 			return childFor(sup, session.ID).snapshot().State
 		}, "5s").Should(gomega.Equal(StateIdle))
-		const requestID = "req-adopted-1"
 		question := Question{
 			RequestID:   requestID,
 			Kind:        AnswerKindPermission,
@@ -213,6 +212,10 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 			record.Question = &question
 		})).To(gomega.Succeed())
 		return session.ID, requestID
+	}
+
+	adoptPark := func(sup *supervisor, parkAge time.Duration) (string, string) {
+		return adoptParkAs(sup, parkAge, "req-adopted-1")
 	}
 
 	pendingAnswer := func(sup *supervisor, requestID string) PendingAnswer {
@@ -234,23 +237,24 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 
 	ginkgo.It("denies an adopted park at its original deadline, not a full timeout after adoption", func() {
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 2 * time.Second
-		id, requestID := adoptPark(sup, time.Second)
+		sup.policy.PermissionTimeout = 6 * time.Second
+		id, requestID := adoptPark(sup, 2*time.Second)
 
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 2 * time.Second
+		successor.policy.PermissionTimeout = 6 * time.Second
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-		// About 1s of the window is left. Both bounds are asserted, because a
+		// About 4s of the window is left. Both bounds are asserted, because a
 		// deny that fires at once is no more correct than one that waits a full
-		// fresh timeout: still parked at 400ms, denied well before 2s.
+		// fresh timeout: still parked at 400ms, denied by 5s — a fresh 6s timer
+		// could not have fired inside either bound.
 		gomega.Consistently(func() bool {
 			return pendingAnswer(successor, requestID).Answered
 		}, "400ms").Should(gomega.BeFalse())
 		gomega.Eventually(func() bool {
 			return pendingAnswer(successor, requestID).Answered
-		}, "1800ms").Should(gomega.BeTrue())
+		}, "5s").Should(gomega.BeTrue())
 		gomega.Expect(pendingAnswer(successor, requestID).Answer.Behavior).To(gomega.Equal("deny"))
 		gomega.Eventually(func() bool { return settled(id) }, "2s").Should(gomega.BeTrue())
 	})
@@ -276,11 +280,11 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 
 	ginkgo.It("leaves an answer that wins the race with the timer standing", func() {
 		sup := newSupervisor(echoChild())
-		sup.policy.PermissionTimeout = 2 * time.Second
+		sup.policy.PermissionTimeout = 5 * time.Second
 		id, requestID := adoptPark(sup, time.Second)
 
 		successor := newSupervisor(echoChild())
-		successor.policy.PermissionTimeout = 2 * time.Second
+		successor.policy.PermissionTimeout = 5 * time.Second
 		_, err := successor.Adopt(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -289,12 +293,61 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 			Behavior: "allow",
 		})).To(gomega.Succeed())
 
-		// The timer fires about 1s later. It must find the park answered and
-		// write nothing over it: the pending registry refuses a second resolve,
-		// and this spec pins that a later timer cannot turn an answer into a deny.
+		// The timer is due about 4s after the park, so this window spans its
+		// firing: the park must stay `allow`, proving the timer writes nothing
+		// over an answer that already landed.
 		gomega.Consistently(func() string {
 			return pendingAnswer(successor, requestID).Answer.Behavior
-		}, "600ms").Should(gomega.Equal("allow"))
+		}, "4500ms").Should(gomega.Equal("allow"))
+	})
+
+	// A record written before Kind was persisted must still be denied: an empty
+	// kind fails the registry's kind check, and the timer would then fire and
+	// write nothing, handing the verdict back to the tool's default.
+	ginkgo.It("denies an adopted park whose record carries no kind", func() {
+		sup := newSupervisor(echoChild())
+		sup.policy.PermissionTimeout = 2 * time.Second
+		id, requestID := adoptPark(sup, 5*time.Second)
+		gomega.Expect(store.Update(ctx, id, func(record *SessionRecord) {
+			record.Question.Kind = ""
+		})).To(gomega.Succeed())
+
+		successor := newSupervisor(echoChild())
+		successor.policy.PermissionTimeout = 2 * time.Second
+		_, err := successor.Adopt(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		gomega.Eventually(func() bool {
+			return pendingAnswer(successor, requestID).Answered
+		}, "500ms").Should(gomega.BeTrue())
+		gomega.Expect(pendingAnswer(successor, requestID).Answer.Behavior).To(gomega.Equal("deny"))
+	})
+
+	// Forget is keyed by request id alone; naming another session must not drop
+	// this session's waiter, or its park loses the daemon-side timeout.
+	ginkgo.It("refuses to forget a request that belongs to another session", func() {
+		sup := newSupervisor(echoChild())
+		sup.policy.PermissionTimeout = 5 * time.Second
+		_, requestID := adoptPark(sup, time.Second)
+		otherID, otherRequestID := adoptParkAs(sup, time.Second, "req-other-2")
+
+		successor := newSupervisor(echoChild())
+		successor.policy.PermissionTimeout = 5 * time.Second
+		_, err := successor.Adopt(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		// Request ids are global in the registry, so an unchecked forget would
+		// drop the owner's waiter and its timer.
+		err = successor.ForgetQuestion(ctx, otherID, requestID)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err).To(gomega.MatchError(ErrAnswerUnsupported))
+
+		pending, peekErr := successor.pending.Peek(requestID)
+		gomega.Expect(peekErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending.Question.RequestID).To(gomega.Equal(requestID))
+		pendingOther, peekErr := successor.pending.Peek(otherRequestID)
+		gomega.Expect(peekErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pendingOther.Question.RequestID).To(gomega.Equal(otherRequestID))
 	})
 
 	ginkgo.It("prunes a record whose child is gone", func() {

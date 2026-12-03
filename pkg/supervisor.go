@@ -462,12 +462,13 @@ func (s *supervisor) recordInterruption(ctx context.Context, id string, reason s
 
 // persistQuestion writes the session's current question into its record, so a
 // successor can restore it.
-func (s *supervisor) persistQuestion(ctx context.Context, id string, question *Question) {
+func (s *supervisor) persistQuestion(ctx context.Context, id string, question *Question) error {
 	if err := s.store.Update(ctx, id, func(record *SessionRecord) {
 		record.Question = question
 	}); err != nil {
-		log.Printf("WARNING: persist question for %s failed: %v", id, err)
+		return errors.Wrapf(ctx, err, "persist question for %s failed", id)
 	}
+	return nil
 }
 
 func (s *supervisor) Answer(ctx context.Context, id string, requestID string, answer Answer) error {
@@ -481,7 +482,9 @@ func (s *supervisor) Answer(ctx context.Context, id string, requestID string, an
 		return err
 	}
 	c.clearQuestion(requestID)
-	s.persistQuestion(ctx, id, c.snapshot().Question)
+	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
+		log.Printf("WARNING: %v", err)
+	}
 	return nil
 }
 
@@ -559,8 +562,14 @@ func (s *supervisor) RegisterQuestion(ctx context.Context, id string, question Q
 	// Persisted, because the question has to be answerable after a restart: the
 	// tool that raised it is a grandchild of the child and outlives the daemon, so
 	// a successor that forgot the request would make a deliverable answer
-	// undeliverable.
-	s.persistQuestion(ctx, id, &question)
+	// undeliverable. A park that cannot be persisted is refused rather than held:
+	// a successor would find neither the question nor its timer, and the helper
+	// would fall back to its default — the fail-open this timer exists to prevent.
+	if err := s.persistQuestion(ctx, id, &question); err != nil {
+		s.pending.Forget(question.RequestID)
+		c.clearQuestion(question.RequestID)
+		return err
+	}
 	// A park the policy already released needs no timeout: scheduling one would
 	// leave a goroutine holding a 15-minute timer for the common case.
 	if !s.applyPolicy(ctx, id, c, question) {
@@ -773,9 +782,27 @@ func (s *supervisor) ForgetQuestion(ctx context.Context, id string, requestID st
 	if !ok {
 		return errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
 	}
+	// Bind the request to its owning session before dropping it. Forget is keyed
+	// by request id alone, so without this a caller naming the wrong session
+	// would discard another session's waiter — leaving that park without its
+	// daemon-side timeout and its helper to fall back to its default.
+	current := c.snapshot().Question
+	if current == nil {
+		return nil
+	}
+	if current.RequestID != requestID {
+		return errors.Wrapf(
+			ctx,
+			ErrAnswerUnsupported,
+			"session %q is parked on %q, not %q",
+			id, current.RequestID, requestID,
+		)
+	}
 	s.pending.Forget(requestID)
 	c.clearQuestion(requestID)
-	s.persistQuestion(ctx, id, c.snapshot().Question)
+	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
+		log.Printf("WARNING: %v", err)
+	}
 	return nil
 }
 

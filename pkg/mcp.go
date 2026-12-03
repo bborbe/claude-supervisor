@@ -399,17 +399,20 @@ const unansweredPermissionMessage = "claude-wrapper: the permission prompt was n
 // a board answer arrives with the operator's words and dropping them would tell
 // the worker it was refused without saying what it was told.
 func verdictForMessage(behavior string, message string) string {
-	if behavior != "deny" {
-		return `{"behavior":"allow"}`
+	// Only an explicit `allow` grants. Anything else — an empty string, a typo,
+	// a future kind this build does not know — is a denial, because the failure
+	// of a permission channel must be "refused", never "permitted".
+	if behavior != "allow" {
+		if message == "" {
+			message = "denied by claude-wrapper"
+		}
+		encoded, err := json.Marshal(map[string]any{"behavior": "deny", "message": message})
+		if err != nil {
+			return `{"behavior":"deny","message":"denied by claude-wrapper"}`
+		}
+		return string(encoded)
 	}
-	if message == "" {
-		message = "denied by claude-wrapper"
-	}
-	encoded, err := json.Marshal(map[string]any{"behavior": "deny", "message": message})
-	if err != nil {
-		return `{"behavior":"deny","message":"denied by claude-wrapper"}`
-	}
-	return string(encoded)
+	return `{"behavior":"allow"}`
 }
 
 // verdictForAnswer renders the tool's return value for one recorded answer.
