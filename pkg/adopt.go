@@ -144,6 +144,7 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 				StartedAt: record.StartedAt,
 			},
 		}
+		var adoptedQuestion *Question
 		if record.Question != nil {
 			// The tool that asked is a grandchild of the child, so it survived the
 			// restart too and is still polling for its answer. Restoring the question
@@ -152,10 +153,21 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			c.session.Question = &question
 			c.session.Controls = []Control{ControlAnswer, ControlMessage}
 			s.pending.Register(question.RequestID, question)
+			adoptedQuestion = &question
 		}
 		s.mutex.Lock()
 		s.sessions[record.ID] = c
 		s.mutex.Unlock()
+		if adoptedQuestion != nil {
+			// The deny timer is re-armed here, with the time remaining to the
+			// ORIGINAL deadline (RequestedAt + PermissionTimeout). Without it the
+			// adopted park has no daemon-side timeout at all: the child's own tool
+			// hold runs out and returns its default, which grants an unapproved
+			// permission — the defect this successor exists to prevent. The timer
+			// loses to an answer by construction: the pending registry refuses a
+			// second resolve, so a park already answered is never overwritten.
+			s.scheduleTimeout(record.ID, c, *adoptedQuestion)
+		}
 		//nolint:gosec // the child outlives every request; there is no request ctx to inherit
 		go c.tail()
 		go c.watch()

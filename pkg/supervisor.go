@@ -683,7 +683,7 @@ func (s *supervisor) scheduleTimeout(
 	c *child,
 	question Question,
 ) {
-	if s.policy.PermissionTimeout <= 0 || s.policy.Decider == nil {
+	if s.policy.PermissionTimeout <= 0 {
 		return
 	}
 	if question.ToolName == askUserQuestionToolName {
@@ -691,14 +691,29 @@ func (s *supervisor) scheduleTimeout(
 		// times out a permission park, which is the one the policy can deny.
 		return
 	}
-	requestedAt := s.now.Now().Time()
+	// The deadline belongs to the PARK, not to this process. A park adopted by a
+	// successor has already waited part of its window, and arming a fresh full
+	// timeout would outlast the child tool's hold — handing the verdict back to
+	// the tool's default, which is the fail-open this timer exists to prevent.
+	requestedAt := question.RequestedAt
+	if requestedAt.IsZero() {
+		// A record written before RequestedAt was persisted carries no start
+		// time; treat the park as starting now rather than never expiring.
+		requestedAt = s.now.Now().Time()
+	}
+	deadline := requestedAt.Add(s.policy.PermissionTimeout)
 	go func() {
-		timer := time.NewTimer(s.policy.PermissionTimeout)
-		defer timer.Stop()
-		select {
-		case <-s.ctx.Done():
-			return
-		case <-timer.C:
+		// A park whose deadline has already passed is denied at once: it is
+		// overdue, and waiting another window would be the same fail-open one
+		// restart later.
+		if wait := deadline.Sub(s.now.Now().Time()); wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-timer.C:
+			}
 		}
 		pending, err := s.pending.Peek(question.RequestID)
 		if err != nil || pending.Answered || pending.Question.RequestID == "" {
@@ -714,11 +729,13 @@ func (s *supervisor) scheduleTimeout(
 			return
 		}
 		latency := int(s.now.Now().Time().Sub(requestedAt).Milliseconds())
-		s.policy.Decider.RecordSettled(
-			s.ctx, id, c.policy, question,
-			"deny", DecidedByTimeout,
-			timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
-		)
+		if s.policy.Decider != nil {
+			s.policy.Decider.RecordSettled(
+				s.ctx, id, c.policy, question,
+				"deny", DecidedByTimeout,
+				timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
+			)
+		}
 		log.Printf("permission timeout: denied %s for %s after %s",
 			question.ToolName, id, s.policy.PermissionTimeout)
 	}()

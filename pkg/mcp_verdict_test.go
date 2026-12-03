@@ -5,8 +5,13 @@
 package pkg
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -55,7 +60,7 @@ var _ = ginkgo.Describe("question verdict", func() {
 	})
 
 	ginkgo.It("routes each answer kind to its own verdict", func() {
-		server := &MCPServer{Allow: true}
+		server := &MCPServer{}
 
 		question := server.verdictForAnswer(
 			pollResult{Kind: string(AnswerKindQuestion), Answers: map[string]string{"q": "a"}},
@@ -68,5 +73,53 @@ var _ = ginkgo.Describe("question verdict", func() {
 			params,
 		)
 		gomega.Expect(permission).To(gomega.Equal(`{"behavior":"deny","message":"denied by claude-wrapper"}`))
+	})
+
+	// The two exits below are the fail-open this suite exists to pin: a
+	// permission prompt that reached no answer must be DENIED. Before the fix
+	// both returned `{"behavior":"allow"}` and the child proceeded unapproved.
+	permissionParams := json.RawMessage(`{"name":"permission_prompt","arguments":{
+		"tool_name":"Write",
+		"tool_use_id":"tu-2",
+		"input":{"file_path":"/tmp/inert-marker.txt"}}}`)
+
+	decodeVerdict := func(verdict string) (string, string) {
+		var decoded struct {
+			Behavior string `json:"behavior"`
+			Message  string `json:"message"`
+		}
+		gomega.Expect(json.Unmarshal([]byte(verdict), &decoded)).To(gomega.Succeed())
+		return decoded.Behavior, decoded.Message
+	}
+
+	ginkgo.It("denies a permission prompt when it cannot register at all", func() {
+		// No wrapper URL and no session id is the registration-failure exit: the
+		// tool has nowhere to report, so nothing can ever answer it.
+		server := &MCPServer{Now: libtime.NewCurrentDateTime(), Hold: 50 * time.Millisecond}
+
+		behavior, _ := decodeVerdict(server.decide(context.Background(), permissionParams))
+		gomega.Expect(behavior).To(gomega.Equal("deny"))
+	})
+
+	ginkgo.It("denies a permission prompt when its hold expires unanswered", func() {
+		wrapper := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodPost {
+				resp.WriteHeader(http.StatusOK)
+				return
+			}
+			_, _ = resp.Write([]byte(`{"answered":false}`))
+		}))
+		defer wrapper.Close()
+
+		server := &MCPServer{
+			Now:        libtime.NewCurrentDateTime(),
+			WrapperURL: wrapper.URL,
+			SessionID:  "s1",
+			Hold:       100 * time.Millisecond,
+		}
+
+		behavior, message := decodeVerdict(server.decide(context.Background(), permissionParams))
+		gomega.Expect(behavior).To(gomega.Equal("deny"))
+		gomega.Expect(message).To(gomega.ContainSubstring("not answered"))
 	})
 })

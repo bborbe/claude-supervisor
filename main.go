@@ -780,7 +780,6 @@ func runMCPStdio(logPath, wrapperURL, sessionID string, hold time.Duration) {
 		Now:        libtime.NewCurrentDateTime(),
 		WrapperURL: wrapperURL,
 		SessionID:  sessionID,
-		Allow:      true,
 		Hold:       hold,
 	}
 	if err := server.Run(context.Background()); err != nil {
