@@ -12,8 +12,10 @@ Covers the two decisions that make an answer safe to route:
   * the 409 itself -- the status covers more than one failure, so the body's
     `error.code` names which: ITEM_CLOSED (the card left the queue, so no arm
     can answer it) must read differently from ALREADY_ANSWERED (another arm's
-    verdict landed first). A code the arm cannot read falls back to the generic
-    line, because a body it cannot parse is not evidence of either.
+    verdict landed first), and from MANAGER_TIER_ANSWER_GRACE (the card is open
+    but held for a manager for a bounded window -- a retry, not a dead end). A
+    code the arm cannot read falls back to the generic line, because a body it
+    cannot parse is not evidence of either.
     ⚠️ **ITEM_CLOSED names no cause** — the store does not record why a card
     left, so the line states that rather than picking one; only
     ALREADY_ANSWERED claims a specific fact, and that fact is the verdict's
@@ -220,6 +222,22 @@ class AnswerGateTest(unittest.TestCase):
         self.assertIn("verdict from another arm", out)
         self.assertNotIn("TARGET", out)
 
+    def test_manager_tier_answer_grace_is_named_and_time_bounded(self):
+        # The card is OPEN and answerable; the store holds it for a manager for a
+        # bounded window. Reporting this through the generic `LOST:` line told the
+        # operator the card might already be answered or gone -- a false dead end
+        # for a refusal one retry seconds later clears. The line must name the
+        # code, the arm and the window, and must never read as `LOST:`.
+        item = {"item_id": "i1", "answer_mechanism": "message", "producer_id": "p1"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"))
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertNotIn("LOST:", out)
+        self.assertIn("arm", out)            # the arm that was refused is named
+        self.assertIn("time-bounded", out)   # it is a window, not a terminal refusal
+        self.assertIn("retry after the 120 s grace window", out)
+        self.assertNotIn("TARGET", out)
+
     def test_body_less_409_falls_back_to_the_generic_line(self):
         item = {"item_id": "i1", "answer_mechanism": "message", "producer_id": "p1"}
         rc, out, _ = self._run(item, post=_conflict())
@@ -287,6 +305,19 @@ class AnswerGateTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("ALREADY_ANSWERED:", out)
         self.assertIn("do not deliver", out)
+        self.assertNotIn("DELIVERY", out)
+
+    def test_manager_tier_answer_grace_on_a_permission_card_never_delivers(self):
+        # The live symptom: a manager answering a tier-manager permission card
+        # inside the 120 s window got `LOST:`, read as a dead card. It is a
+        # time-bounded hold, so the line must say so and must not deliver.
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"), decision="allow")
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertIn("do not deliver", out)
+        self.assertNotIn("LOST:", out)
         self.assertNotIn("DELIVERY", out)
 
     def test_ack_item_is_still_refused(self):
