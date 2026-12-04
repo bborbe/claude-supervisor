@@ -34,6 +34,11 @@ rule, so read it there rather than re-deriving it here. Act on line 1, never on 
   live owner.**
 - **`waiting`** — an `open`; this gate never authorises one. Report `WAITING`.
   **Open no new worker** for that goal here; leave opening to `/supervisor:open`.
+- **`page-defect`** — the subject records no session id, but a LIVE session carries its name.
+  The manager exists and the page lost its stamp. Report `Page defect: <subject> — a live
+  session carries this name, the page records none`; **open nothing** and repair the page.
+  ⚠️ Never fold this into `waiting`: an `open` says "nobody is home", and this says the
+  opposite — the only thing missing is the write.
 - **`report`** — a higher tier owns the row. Report the goal and leave its rows to that tier.
 
 ⚠️ **If the script is absent or errors, `hold`** — an unresolved owner is never permission to act.
