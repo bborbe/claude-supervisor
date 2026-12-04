@@ -128,6 +128,21 @@ OPERATOR_ARM_EXACT = ("operator",)
 OPERATOR_ARM_SUBSTR = ("attention-board",)
 OPERATOR_ARM_PREFIX = ("supervisor:attention-next",)
 
+# Operator-reserved ask forms and actions. A MESSAGE-class card carrying one is a hand-over to
+# the operator, so a lower arm may not settle it — the same principle `permission_tier_refusal`
+# enforces on the permission branch, applied to the pick branch, which had no check at all.
+#
+# ⚠️ Deliberately NOT `tier_for_payload`. That classifier fails closed to `operator` for ANY
+# payload naming no tool, which is right for a permission prompt and wrong here: applied to
+# picks it would refuse every manager answer to every pick, because a pick payload names no
+# tool by construction. This list is the narrow complement — the forms that hand work to the
+# operator (`you run:` / `approve:` / `review:`) and the actions the operator's standing rules
+# reserve (merge, deploy/apply, release, secrets, prod), which the goal's own SC2 excludes from
+# the manager-answerable class. A pick carrying none of them stays the manager's to answer.
+OPERATOR_RESERVED_FORMS = ("you run:", "approve:", "review:")
+OPERATOR_RESERVED_ACTIONS = ("merge", "deploy", "apply", "release", "secret", "secrets",
+                             "credential", "credentials", "prod", "production")
+
 
 def write_answer_marker(producer_id, answerer_session, answerer_kind):
     """Record who answered `producer_id`'s item, for its own hook to stamp on close.
@@ -682,6 +697,13 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
     if mech != "message":
         print(f"REFUSED: {item_id} is {mech}-class; it asks nothing, so there is nothing to route", file=out)
         return 2
+    # A message-class card carrying an operator-reserved form or action is the operator's to
+    # settle. Checked HERE, before either branch writes, so the bare settle and the text answer
+    # are closed by one gate rather than only the one the live breach happened to use.
+    refusal = operator_reserved_payload_refusal(item, answered_by)
+    if refusal:
+        print(f"REFUSED: {item_id}: {refusal}", file=out)
+        return 2
     if answer_text:
         return cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, out)
     if resolved_by is None:
@@ -763,6 +785,37 @@ def permission_tier_refusal(item, answered_by):
         return "operator tier: %s" % (reading.get("reason") or "operator-only")
     if tier not in ("allowlist", "manager"):
         return "unknown tier %r reads as operator" % (tier,)
+    return ""
+
+
+def operator_reserved_payload_refusal(item, answered_by):
+    """Why this arm must not answer this message-class card, or "" when it may.
+
+    A pick is normally a manager's to answer — that is the point of the manager tier, and
+    `answer_text_refusal` guards it only against a forged provenance claim. But a pick whose
+    payload carries an operator-reserved form (`you run:` / `approve:` / `review:`) or names an
+    operator-reserved action is a hand-over to the operator, and settling it is the same breach
+    `permission_tier_refusal` refuses one branch over. On this branch nothing refused it at all:
+    measured 2026-12-02 on two live cards (`answered_by: manager`, `target: goal:…`,
+    `options: ["done","not now"]`, zero recommended), both answered by a goal manager through
+    this script — so the operator's decision was taken by a machine with no human in the loop.
+
+    ⚠️ Narrow on purpose, and NOT `tier_for_payload`. That classifier reads any payload naming
+    no tool as `operator`, which is a correct fail-closed default for a permission prompt and a
+    wrong one here: every pick payload names no tool, so applying it verbatim would refuse every
+    manager answer to every pick and cut against the goal's own rule that managers answer picks.
+    This check fires only on the reserved forms and actions; every other message card stays
+    answerable by the arm that owns it.
+    """
+    if is_operator_arm(answered_by):
+        return ""
+    payload = str(item.get("payload") or "").lower()
+    for form in OPERATOR_RESERVED_FORMS:
+        if form in payload:
+            return "operator-only ask: the payload carries `%s`" % form
+    for action in OPERATOR_RESERVED_ACTIONS:
+        if re.search(r"\b%s\b" % re.escape(action), payload):
+            return "operator-only action: the payload names `%s`" % action
     return ""
 
 
