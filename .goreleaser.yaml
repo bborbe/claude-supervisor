@@ -1,0 +1,70 @@
+version: 2
+
+project_name: claude-wrapper
+
+builds:
+  - id: claude-wrapper
+    binary: claude-wrapper
+    main: .
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Tag }}
+
+archives:
+  - id: claude-wrapper
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: bborbe
+    name: claude-wrapper
+
+  # `mode` governs the release NOTES only — it has nothing to do with artifacts.
+  # This workflow is triggered by `release: published`, so the Release already
+  # exists with notes taken from CHANGELOG.md by the promotion step. Keep them;
+  # `append` would stack goreleaser's generated commit list underneath on every
+  # run, leaving one copy per attempt (observed on dark-factory v0.193.0).
+  mode: keep-existing
+
+  # Retry safety. Assets upload before the cask step, so a run that fails at the
+  # cask leaves them behind and the next attempt dies with
+  # `422 Validation Failed [Code:already_exists]` until they are deleted by hand.
+  # This makes goreleaser delete and re-upload on 422. THIS is the artifact-level
+  # setting; `mode` is not.
+  replace_existing_artifacts: true
+
+homebrew_casks:
+  - name: claude-wrapper
+    description: "Supervisor that spawns, drives and answers Claude Code sessions"
+    homepage: "https://github.com/bborbe/claude-wrapper"
+    repository:
+      owner: bborbe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@benjamin-borbe.de
+    # `install_steps` is emitted by goreleaser as Homebrew's `postflight_steps`
+    # stanza (Homebrew cask DSL, cask/dsl.rb builds it via InstallSteps), and
+    # `{{staged_path}}` is a valid install-step template token (install_steps.rb).
+    # This is the same shape vault-cli's cask uses and installs cleanly from. The
+    # binary is unsigned, so this strips the download quarantine and avoids a
+    # Gatekeeper "unidentified developer" prompt on first use.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/claude-wrapper"], must_succeed: false
+          end

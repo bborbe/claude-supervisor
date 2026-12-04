@@ -40,6 +40,12 @@ const shutdownGrace = 500 * time.Millisecond
 // process. The drain bound and the shutdown grace together must fit inside it.
 const launchdExitTimeout = 5 * time.Second
 
+// version is the released tag, stamped at build time by GoReleaser's
+// `-X main.version={{ .Tag }}` ldflag. It stays "dev" for a local
+// `go build` / `go run`, so `claude-wrapper --version` reports the release the
+// binary came from rather than a hand-built copy's guess.
+var version = "dev"
+
 // flaggedTickFlags are the reopen tick's flags, registered together so main
 // stays inside its length budget.
 type flaggedTickFlags struct {
@@ -360,7 +366,13 @@ func main() {
 	drainBound := flag.Duration("drain-bound", 4*time.Second,
 		"overall budget a SIGTERM waits for children to reach a turn boundary before recording each as interrupted; must stay under launchd's ExitTimeOut (5 s) or launchd SIGKILLs the drain before it can report")
 	closeOnTerminalTaskDirs := flag.String("close-on-terminal-task-dirs", "", closeOnTerminalTaskDirsUsage)
+	showVersion := flag.Bool("version", false, "print the release version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	if *mcpStdio {
 		runMCPStdio(*mcpLog, *wrapperURL, *sessionID, *mcpHold)
