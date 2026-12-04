@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- feat: **`claude-wrapper` now ships through GoReleaser and installs from `brew install --cask bborbe/tap/claude-wrapper`.** Adds `.goreleaser.yaml` (darwin/linux × amd64/arm64 archives, `checksums.txt`, and a `homebrew_casks` stanza that pushes the generated cask to `bborbe/homebrew-tap`), a `release: published` workflow that runs `goreleaser release --clean`, and a `--version` flag backed by a `-X main.version` ldflag. Change set: `.goreleaser.yaml`, `.github/workflows/release.yml`, `main.go`, `CHANGELOG.md`.
+
 ## v0.86.1
 
 - test: **a restart is refused at the HARD worker cap even when the caller names the task.** The soft limit carries an operator-named exemption; the hard limit carries none, so a transition must stop there exactly as a spawn does. The new spec's `SpawnCaps` fake always refuses and records what it was told, so the test proves both halves at once: the refusal names `spawn.maxWorkerHard`, and the cap was consulted WITH the caller's assertion — a dropped `operator_named` turns it red (verified by mutation). Change set: `pkg/restart_test.go`, `CHANGELOG.md`.
