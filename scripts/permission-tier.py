@@ -588,9 +588,6 @@ _GREP_LONG_VALUE = frozenset({
 })
 
 
-_REGEX_ONLY = re.compile(r"[\^$\\]")
-
-
 def _is_regex_pattern(token):
     """True when a pattern-position token carries literal text, so it is a regex, not a glob.
 
@@ -602,9 +599,16 @@ def _is_regex_pattern(token):
     ⚠️ "No alphanumeric" is necessary but not sufficient: `^- \\[ \\]` is a regex with no literal
     text, and reading its `[` as a bracket glob made `grep -cE '^- \\[ \\]' f` a whole-tree read of
     `/` — a line count parked operator-tier `secret` (measured 2026-12-04). Regex-only syntax no
-    shell glob uses — an anchor (`^`, `$`) or a backslash escape (`\\[`) — marks it as a pattern.
+    shell glob uses — an anchor (`^` at the start, `$` at the end) or a backslash escape (`\\[`) —
+    marks it as a pattern.
+
+    ⚠️ An anchor must sit where a regex anchor sits. A bare `$` anywhere read the shell expansion
+    `$*` as a pattern, leaving `grep $* f` unprobed though it expands to the caller's positional
+    parameters, i.e. filenames — a fail-open (found in review, 2026-12-04).
     """
-    return any(ch.isalnum() for ch in token) or bool(_REGEX_ONLY.search(token))
+    if any(ch.isalnum() for ch in token):
+        return True
+    return token.startswith("^") or token.endswith("$") or "\\" in token
 
 
 def _grep_path_operands(rest):
@@ -704,28 +708,55 @@ def _whole_tree_read(name, rest):
     return False
 
 
+_GIT_LOCATION_OPTS = ("-C", "--git-dir", "--work-tree")
+_GIT_VALUE_OPTS = _GIT_LOCATION_OPTS + ("-c", "--config-env", "--exec-path", "--namespace")
+
+
+def _git_subcommand_index(rest):
+    """Index of git's subcommand in `rest`, skipping the global options that precede it."""
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if not tok.startswith("-") or tok == "--":
+            return i
+        if tok.startswith("--") and "=" in tok:
+            i += 1
+        elif tok in _GIT_VALUE_OPTS:
+            i += 2
+        else:
+            i += 1
+    return i
+
+
 def _non_location_operands(argv):
-    """`argv[1:]` with git's location options and their values removed.
+    """`argv[1:]` with git's GLOBAL location options and their values removed.
 
     `git -C <dir>` sets a WORKING DIRECTORY; it reads nothing under `<dir>`. Matching that operand
     against `_CLAUDE_DIR` parked `git -C ~/.claude branch -r`, `hash-object` and `grep` as
     operator-tier `secret` — commands that print no credential at all (measured 2026-12-04).
     `--git-dir` and `--work-tree` name locations for the same reason.
 
-    Only git's location options are dropped. Every other head keeps its operands verbatim, so
-    `ls ~/.claude`, `cat ~/.claude/.credentials.json` and `grep -rh token ~/.claude` stay `secret`.
+    ⚠️ Only the global prefix is stripped. `-C` after the subcommand means something else:
+    `git commit -C <commit>` reuses a message and `git diff -C` takes no value at all, so stripping
+    it there swallowed a real operand — `git diff -C ~/.claude` names a path under `~/.claude` and
+    read `manager` because the path was consumed as `-C`'s value (found in review, 2026-12-04).
     """
     rest = argv[1:]
     if os.path.basename(argv[0]) != "git":
         return rest
+    end = _git_subcommand_index(rest)
     out, i = [], 0
-    while i < len(rest):
-        if rest[i] in ("-C", "--git-dir", "--work-tree"):
-            i += 2  # the option and the directory it names
+    while i < end:
+        tok = rest[i]
+        if tok in _GIT_LOCATION_OPTS:
+            i += 2                      # the option and the directory it names
             continue
-        out.append(rest[i])
+        if tok.startswith(("--git-dir=", "--work-tree=")) or (tok.startswith("-C") and tok != "-C"):
+            i += 1                      # glued form: the option carries its own value
+            continue
+        out.append(tok)
         i += 1
-    return out
+    return out + rest[end:]
 
 
 def _files(env, argv):

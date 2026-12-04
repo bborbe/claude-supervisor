@@ -341,6 +341,19 @@ class ReadOnlyCommandsAreNotSecret(unittest.TestCase):
         ):
             self.assertEqual(self._got(cmd).get("form"), "secret", cmd)
 
+    def test_shell_expansion_is_not_a_regex_anchor(self):
+        # `$` is an anchor only at the END of a pattern; mid-token it starts a shell expansion.
+        # `$*` expands to the caller's positional parameters, i.e. filenames, so it stays a probed
+        # path — reading it as a pattern left `grep $* f` unprobed (a fail-open, found in review).
+        self.assertFalse(tier._is_regex_pattern("$*"))
+        self.assertIsNotNone(self._got("grep $* /tmp/x.txt").get("form"))
+
+    def test_git_dash_c_after_the_subcommand_is_not_a_location(self):
+        # `-C` is git's working-directory option only BEFORE the subcommand. After it, `git diff -C`
+        # takes no value and `git commit -C <ref>` names a commit, so stripping it there swallowed
+        # a real operand: this path under `~/.claude` was read as `-C`'s value and read `manager`.
+        self.assertEqual(self._got("git diff -C /Users/bborbe/.claude").get("form"), "secret")
+
 
 if __name__ == "__main__":
     unittest.main()
