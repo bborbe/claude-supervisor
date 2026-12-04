@@ -536,3 +536,56 @@ var _ = ginkgo.Describe("restartSession caps", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	})
 })
+
+// hardCapCaps models the HARD limit: below it an operator-named start passes,
+// at it nothing does — not even an operator-named one.
+//
+// ⚠️ That asymmetry is the whole point. The soft limit has an exemption; the hard
+// limit does not, so a restart must be refused there exactly as a spawn is. A fake
+// that refused both alike would pass this test even if the code ignored the cap.
+type hardCapCaps struct{ named []bool }
+
+func (c *hardCapCaps) CheckWorker(_ context.Context, _ string, operatorNamed bool) error {
+	c.named = append(c.named, operatorNamed)
+	return errors.Errorf(
+		context.Background(),
+		"the worker cap is reached: 6 live, 6 allowed (axis \"worker\", \"spawn.maxWorkerHard\")",
+	)
+}
+
+func (c *hardCapCaps) CheckManager(context.Context, string, []string, bool) error { return nil }
+
+func (c *hardCapCaps) ReserveStart(context.Context) error { return nil }
+
+var _ = ginkgo.Describe("restartSession hard cap", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("refuses a restart at the hard cap even when the caller names it", func() {
+		caps := &hardCapCaps{}
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Label: "task"},
+			}},
+			Caps:        caps,
+			Supervisor:  &toolSupervisor{live: make(chan Event, 8)},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id":     "s1",
+			"prompt":         "continue",
+			"operator_named": true,
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("spawn.maxWorkerHard"))
+		// The cap was consulted WITH the caller's assertion and still refused —
+		// so the refusal is the hard limit, not a dropped flag.
+		gomega.Expect(caps.named).To(gomega.Equal([]bool{true}))
+	})
+})

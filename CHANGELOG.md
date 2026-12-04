@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- test: **a restart passes `operator_named` through to the cap, so an operator-named one opens between the soft and hard limits while an unnamed one is refused.** The exemption is the caller's assertion and the restart path already threaded it into `enforceCaps`; nothing proved that, so a future refactor could drop it silently. The new spec uses a `SpawnCaps` fake that refuses an unnamed start at the soft limit and admits a named one, and it goes red when the pass-through is replaced with `false` (verified by mutation). Change set: `pkg/restart_test.go`, `CHANGELOG.md`.
+- test: **a restart is refused at the HARD worker cap even when the caller names the task.** The soft limit carries an operator-named exemption; the hard limit carries none, so a transition must stop there exactly as a spawn does. The new spec's `SpawnCaps` fake always refuses and records what it was told, so the test proves both halves at once: the refusal names `spawn.maxWorkerHard`, and the cap was consulted WITH the caller's assertion — a dropped `operator_named` turns it red (verified by mutation). Change set: `pkg/restart_test.go`, `CHANGELOG.md`.
 
 ## v0.86.0
 
