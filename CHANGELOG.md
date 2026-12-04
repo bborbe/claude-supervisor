@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **`attention-ask.py poll` gains an opt-in `--target` flag**, printing `TARGET: <value>` — the tier that must answer the card — on every terminal. A woken manager that reads an item had no way to see whose it was, which is the same blind spot the wake line carried. An empty target reads as `operator` (the schema's fail-open default). The default output is byte-identical, following `--answered-at`. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `CHANGELOG.md`. Task: e7321644-3781-4625-8d1c-71d2aefbce7c
+
 - fix: **the busy-composer wake states a per-card instruction instead of telling the manager to handle every queued card.** `scripts/pending-wake-drain.py`'s `render()` opened with one unconditional *"handle them now, before the operator answers"* and each line carried only the item id, the producer and the payload — no target, no class — so a manager handed an operator-targeted card was told to decide it and had nothing on the line saying it was not its own. The header now states only what happened; each card's line carries `target=<value> class=<class>` and its own instruction: `RELAY` for an operator-targeted card (never a manager's to answer, whoever the receiver is) and for any tier other than the receiver's when `ATTENTION_MANAGER_TARGET` names the receiver's own subject, otherwise the unchanged `handle it now`. An empty target reads as `operator` and an empty class as `unknown`, both stated rather than omitted. Change set: `scripts/pending-wake-drain.py`, `scripts/tests/test_pending_wake_drain.py`, `CHANGELOG.md`. Task: e7321644-3781-4625-8d1c-71d2aefbce7c
 
 ## v0.400.3

@@ -791,13 +791,30 @@ ANSWERED_ITEM = {
 
 
 class PollTest(unittest.TestCase):
-    def poll(self, item, answered_at=False):
+    def poll(self, item, answered_at=False, target=False):
         with mock.patch.object(
             ask.urllib.request, "urlopen", lambda req, timeout=None, **kwargs: FakeResponse(item)
         ):
             out = io.StringIO()
-            rc = ask.cmd_poll(STORE_ITEM_ID, out=out, answered_at=answered_at)
+            rc = ask.cmd_poll(STORE_ITEM_ID, out=out, answered_at=answered_at, target=target)
         return rc, out.getvalue()
+
+    def test_poll_default_output_has_no_target_line(self):
+        # Opt-in: an existing consumer's output stays byte-identical.
+        _, text = self.poll(dict(ANSWERED_ITEM))
+        self.assertNotIn("TARGET:", text)
+
+    def test_poll_target_flag_names_the_tier(self):
+        item = dict(ANSWERED_ITEM)
+        item["target"] = "goal:Some Goal"
+        _, text = self.poll(item, target=True)
+        self.assertIn("TARGET: goal:Some Goal", text)
+
+    def test_poll_target_flag_reads_an_empty_target_as_operator(self):
+        # The schema's fail-open default, and the same reading IsOperator() gives
+        # it: a pre-migration card is the operator's, not a tier nobody can name.
+        _, text = self.poll(dict(ANSWERED_ITEM), target=True)
+        self.assertIn("TARGET: operator", text)
 
     def test_open_item_reads_as_open(self):
         rc, text = self.poll({"item_id": STORE_ITEM_ID, "state": "open"})
@@ -1111,16 +1128,21 @@ class PollTest(unittest.TestCase):
         # every test above green while every CLI caller gets the wrong output.
         seen = []
 
-        def record(item_id, out=None, answered_at=False):
-            seen.append((item_id, answered_at))
+        def record(item_id, out=None, answered_at=False, target=False):
+            seen.append((item_id, answered_at, target))
             return 0
 
         with mock.patch.object(ask, "cmd_poll", record):
             ask.main(["poll", STORE_ITEM_ID])
             ask.main(["poll", STORE_ITEM_ID, "--answered-at"])
+            ask.main(["poll", STORE_ITEM_ID, "--target"])
         self.assertEqual(
             seen,
-            [(STORE_ITEM_ID, False), (STORE_ITEM_ID, True)],
+            [
+                (STORE_ITEM_ID, False, False),
+                (STORE_ITEM_ID, True, False),
+                (STORE_ITEM_ID, False, True),
+            ],
         )
 
     def poll_error(self, code, body=b""):
