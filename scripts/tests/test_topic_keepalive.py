@@ -211,6 +211,25 @@ class KeepAliveTest(unittest.TestCase):
         self.assertEqual(1, rc)
         self.assertEqual("page-defect", out[0])
 
+    def test_a_glyph_prefixed_manager_name_is_a_page_defect(self):
+        """A registry label carries the `⚙ ` status marker a page title does not."""
+        self.page(sid="", extra="flag: true\nflag_set_by: operator\n")
+        rc, out = self.run_keepalive(live="LIVE", names={"⚙ A Topic Topic Manager"})
+        self.assertEqual(1, rc)
+        self.assertEqual("page-defect", out[0])
+
+    def test_a_truncated_manager_name_is_a_page_defect(self):
+        """The registry truncates long labels (~46 chars), so the tier suffix can be cut off."""
+        subject = "Development Pipeline Throughput and Delivery Cadence"
+        candidates = self.k.manager_name_candidates(subject)
+        truncated = candidates[1][:46]
+        self.assertEqual(truncated, self.k.live_manager_name({truncated}, subject))
+
+    def test_a_short_unrelated_name_is_not_a_manager(self):
+        """The truncation floor stops a short name that merely opens a title."""
+        subject = "Development Pipeline Throughput and Delivery Cadence"
+        self.assertIsNone(self.k.live_manager_name({"Develop"}, subject))
+
     def test_an_unreadable_roster_is_cannot_tell_not_an_open(self):
         """`None` is not the empty set. A failed roster probe must never read as "nobody is
         home" — that is the answer which licenses the spawn."""

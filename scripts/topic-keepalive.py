@@ -77,6 +77,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -192,6 +193,53 @@ def manager_name_candidates(subject: str) -> list:
         f"{base} Manager",
         base,
     ]
+
+
+#: A registry label is a TRUNCATED title, and the truncation is long — measured 46
+#: characters on 2026-10-07. The floor stops a short name that merely opens a title from
+#: reading as a truncation. Mirrors `fleet-board.py`'s constant of the same name.
+_TRUNCATION_MIN_PREFIX = 20
+
+
+def _norm_session_name(name: str) -> str:
+    """Casefolded, decoration-stripped session label.
+
+    A registry label carries the `⚙ ` status marker a page title does not, so a raw
+    equality test never matches. Mirrors `fleet-board.py`'s and `manager-predispatch.py`'s
+    helper of the same name and job, so every name fallback agrees about what a name *is*.
+    """
+    text = unicodedata.normalize("NFKC", name or "").strip()
+    text = re.sub(r"^[^\w(]+", "", text)
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def live_manager_name(names, subject: str):
+    """The live session that serves `subject`, or `None`.
+
+    ⚠️ **The roster label is neither the bare title nor a clean `<subject> Topic Manager`.**
+    It carries the `⚙ ` status marker and it is TRUNCATED to ~46 characters, so an exact
+    comparison never fires for a real manager — the defect two review rounds found in a
+    row. Normalise both sides, then accept an exact match or a truncation prefix.
+
+    The prefix branch is gated on `_TRUNCATION_MIN_PREFIX` and needs no "exactly one"
+    guard: every candidate is a manager name for THIS subject, so an ambiguous prefix
+    still identifies the same manager. A hit only produces a `page-defect` REPORT, never a
+    spawn, so the safe direction is to match.
+    """
+    candidates = [_norm_session_name(c) for c in manager_name_candidates(subject)]
+    if not candidates:
+        return None
+    for raw in sorted(names or ()):
+        key = _norm_session_name(raw)
+        if not key:
+            continue
+        if key in candidates:
+            return raw
+        if len(key) >= _TRUNCATION_MIN_PREFIX and any(
+            candidate.startswith(key) for candidate in candidates
+        ):
+            return raw
+    return None
 
 
 #: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
@@ -609,9 +657,11 @@ def main(argv: list[str]) -> int:
                   f"— an undecidable read never opens")
             return 1
         # ⚠️ Match the MANAGER names, not the bare subject: a live topic manager registers
-        # as `<subject> Topic Manager` (legacy `<subject> Manager`), so a bare-title test
-        # never fires — a no-op that still printed the duplicate-spawn line.
-        found = next((n for n in manager_name_candidates(a.subject) if n in names), None)
+        # as `<subject> Topic Manager` (legacy `<subject> Manager`), and the registry label
+        # additionally carries the `⚙ ` marker and is truncated — so a bare-title test, or
+        # a raw equality test, never fires. A no-op that still printed the duplicate-spawn
+        # line is exactly what two review rounds rejected.
+        found = live_manager_name(names, a.subject)
         if found:
             print("page-defect")
             print(f"{a.subject} records no session id, but live session {found!r} serves it "
