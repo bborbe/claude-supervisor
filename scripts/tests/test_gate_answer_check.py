@@ -14,6 +14,7 @@ import io
 import json
 import os
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -295,8 +296,11 @@ class Pick(unittest.TestCase):
         self.assertVerdict(run(item=pick(options=opts, payload="what next?")),
                            gac.ESCALATE, "merge/release")
 
-    def test_approve_class_is_not_a_pick(self):
-        self.assertVerdict(run(item=pick(interrupt_class="approve")), gac.ESCALATE, "not a pick")
+    def test_approve_class_without_the_key_is_not_this_paths(self):
+        # Clause 1: an approve-class message card with no `command-approval:` key keeps the
+        # pre-existing refusal — only the approve-run helper's cards widen.
+        self.assertVerdict(run(item=pick(interrupt_class="approve")), gac.ESCALATE,
+                           "command-approval:")
 
     def test_cron_pick_is_left(self):
         self.assertVerdict(run(item=pick(producer_kind="cron")), gac.ESCALATE, "not a worker session")
@@ -831,6 +835,142 @@ class SessionToken(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(lines[0]["verdict"], gac.SKIP)
         self.assertIn("not a store item", lines[0]["why"])
+
+
+class Approve(unittest.TestCase):
+    """The routine approve-run arm: four clauses, each fail-closed.
+
+    Each clause has one test that fails when that clause is deleted from the source, so the
+    suite is the discriminator SC1 asks for — a test that passes with the clause removed is
+    not evidence.
+    """
+
+    SCOPE = types.SimpleNamespace(self_goals=["My Goal"])
+
+    def card(self, **over):
+        base = {
+            "item_id": ITEM, "state": "open", "answer_mechanism": "message",
+            "interrupt_class": "approve", "dedup_key": "command-approval:abc123",
+            "target": "goal:My Goal", "producer_id": WORKER, "producer_kind": "session",
+            "payload": "Run this?\n\n```\ngit status --short\n```\n\ncwd: `/work/repo`",
+            "options": [{"label": "run it", "recommended": True},
+                        {"label": "skip", "recommended": False}],
+            "created_at": CARD_AT,
+        }
+        base.update(over)
+        return base
+
+    # Clause 2 + 3 + 4 all pass → answerable, and the answer carries the recommended label.
+    def test_answerable(self):
+        out = run(item=self.card(), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ANSWERABLE, out)
+        self.assertEqual(out["kind"], "approve")
+        self.assertEqual(out["command"], "git status --short")
+        self.assertEqual(out["cwd"], "/work/repo")
+        self.assertEqual(out["recommended"], "run it")
+        self.assertEqual(out["tier"], "manager")
+
+    def test_answer_argv_carries_recommended(self):
+        out = run(item=self.card(), scope=self.SCOPE)
+        argv = gac.answer_argv(out)
+        self.assertIsNotNone(argv)
+        self.assertIn("Manager answer, via supervisor: run it", argv)
+        self.assertIn("manager", argv)
+
+    def test_kill_switch_skips_approve(self):
+        with mock.patch.object(gac, "PICK_ANSWERING_ENABLED", False):
+            out = run(item=self.card(), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.SKIP)
+        self.assertIn("kill switch", out["why"])
+
+    # Clause 1 — the key. Deleting it makes this card answerable instead of escalated.
+    def test_missing_key_escalates(self):
+        out = run(item=self.card(dedup_key="other:x"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("command-approval:", out["why"])
+
+    # Clause 2 — the target. Deleting it makes both of these answerable.
+    def test_wrong_target_escalates(self):
+        out = run(item=self.card(target="goal:Some Other Goal"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("target", out["why"])
+
+    def test_fleet_target_escalates(self):
+        out = run(item=self.card(target="fleet"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("target", out["why"])
+
+    def test_unresolved_scope_escalates(self):
+        out = run(item=self.card(), scope=None)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("target", out["why"])
+
+    # Clause 3 — the command tier. Deleting it makes this operator-tier command answerable.
+    def test_operator_tier_command_escalates(self):
+        out = run(item=self.card(payload="```\ngit push origin main\n```"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("operator tier", out["why"])
+
+    def test_classifier_error_escalates(self):
+        with mock.patch.object(tier, "tier_for", side_effect=RuntimeError("boom")):
+            out = run(item=self.card(), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("unresolved", out["why"])
+
+    def test_classifier_timeout_escalates(self):
+        with mock.patch.object(tier, "tier_for", side_effect=TimeoutError("timed out")):
+            out = run(item=self.card(), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("unresolved", out["why"])
+
+    def test_no_fenced_command_escalates(self):
+        out = run(item=self.card(payload="Run this? cwd: `/work/repo`"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("no fenced command", out["why"])
+
+    # Clause 4 — exactly one recommended option. Deleting it makes both of these answerable.
+    def test_no_recommended_option_escalates(self):
+        opts = [{"label": "a", "recommended": False}, {"label": "b", "recommended": False}]
+        out = run(item=self.card(options=opts), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("recommended option", out["why"])
+
+    def test_two_recommended_options_escalate(self):
+        opts = [{"label": "a", "recommended": True}, {"label": "b", "recommended": True}]
+        out = run(item=self.card(options=opts), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("recommended option", out["why"])
+
+
+class OperatorOnlyRegression(unittest.TestCase):
+    """SC5 — the widening must not accept an operator-only card."""
+
+    def test_recorded_2026_12_02_shape_escalates(self):
+        # The recorded shape: pick class, hook provenance, zero recommended options.
+        item = {"item_id": ITEM, "state": "open", "answer_mechanism": "message",
+                "interrupt_class": "pick", "provenance_class": "hook",
+                "target": "goal:Build a Character LoRA That Works for Elin",
+                "producer_id": WORKER, "producer_kind": "session",
+                "payload": "you run: resume the batch",
+                "options": [{"label": "done", "recommended": False},
+                            {"label": "not now", "recommended": False}],
+                "created_at": CARD_AT}
+        out = run(item=item)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+
+    def test_payload_tier_gate_still_refuses(self):
+        # A routine-shaped pick (session, no hook, ONE recommended) whose payload names a
+        # reserved action: the only refusal left is pick_deny_refusal, so deleting that gate
+        # flips this to answerable — the discriminating half of SC5.
+        item = {"item_id": ITEM, "state": "open", "answer_mechanism": "message",
+                "interrupt_class": "pick", "target": "goal:My Goal",
+                "producer_id": WORKER, "producer_kind": "session",
+                "payload": "you run: deploy the service",
+                "options": [{"label": "go", "recommended": True}],
+                "created_at": CARD_AT}
+        out = run(item=item, scope=types.SimpleNamespace(self_goals=["My Goal"]))
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("operator-only class", out["why"])
 
 
 if __name__ == "__main__":

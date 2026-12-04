@@ -8,7 +8,7 @@ everything that needs no judgment, so the only thing left to the model is the
 `manager`-tier rubric of `docs/permission-allowlist.md` § How a manager applies it —
 (a) confined, (b) in the brief, (c) not scope-changing.
 
-Two card kinds, one verdict line each — `kind` says which:
+Three card kinds, one verdict line each — `kind` says which:
 
   permission  a wrapper-backed worker's parked tool call (`answer_mechanism: permission`)
   pick        a worker's closer `pick —` card (`answer_mechanism: message`,
@@ -18,6 +18,23 @@ Two card kinds, one verdict line each — `kind` says which:
               `pkg/headless-answer.go` `AnswerTurnText`; claude-wrapper `pkg/board.go`
               `messageAnswer`) delivers it as `Manager answer, via supervisor: …`, never in
               the operator's voice. `PICK_ANSWERING_ENABLED` is the kill switch.
+  approve     a headless worker's routine `command-approval:` card (`answer_mechanism:
+              message`, `interrupt_class: approve`, `dedup_key` starting `command-approval:`).
+              This is the ONE widening that lets a manager release an approve-class card;
+              the four clauses below are the whole of it, and each fails closed.
+
+**Approve checks, in order** (a `command-approval:` message card):
+
+  1. the key — `dedup_key` starts `command-approval:` (the class alone is self-report)
+  2. the target — the stored `target` is `goal:<a goal this manager serves>`, derived from
+     `--self`; a card targeted at another subject, or `fleet`, is not this manager's
+  3. the command tier — the fenced command re-classifies `manager` or `allowlist` through
+     the same `permission-tier.py` `tier_for("Bash", …)` the park path uses; an operator
+     verdict, a failed call or a timeout all fail closed to the operator
+  4. exactly one recommended option — the answer is that option, never another
+
+Ownership (steps 3–5 of the permission list) runs before all four, so a manager still only
+answers a card raised by a worker in its own subject.
 
 One JSON line per `--item`, carrying `verdict`:
 
@@ -239,6 +256,19 @@ PICK_DENY_OPTION = (
 #: How much of a pick's payload and context the verdict line carries.
 PICK_TEXT_CAP = 1500
 
+#: The dedup-key prefix a routine approve-run card carries — `attention-controller`
+#: `cmd/approve-run` builds `command-approval:<key>`. It is the discriminator the store does
+#: NOT give us as a field: `interrupt_class: approve` is self-report, so the key is what
+#: proves the card came from the approve-run helper and not from another approve-class card.
+APPROVE_KEY_PREFIX = "command-approval:"
+
+#: The fenced command and the `cwd: `...`` line of an approve card's payload.
+#: ⚠️ The SAME rule `attention-controller` `pkg/approve-command.go:ParseApprovePayload` uses
+#: (first fenced block, `cwd:` excluded) — a private copy is exactly the drift that lets a
+#: card be tiered on one command and run another.
+APPROVE_FENCE_RE = re.compile(r"(?s)```[a-zA-Z0-9_-]*\n(.*?)\n```")
+APPROVE_CWD_RE = re.compile(r"(?m)^cwd: `([^`]+)`$")
+
 #: Severity order, so the stricter of two readings wins.
 _RANK = {"allowlist": 0, "manager": 1, "operator": 2}
 
@@ -455,7 +485,7 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
            "form": None, "tool": None, "command": None, "command_truncated": False,
            "file_path": None, "session_id": None, "task_file": None, "cwd": None,
            "expect": None, "recommended": None, "options": None, "payload": None,
-           "context": None}
+           "context": None, "target": None}
     seen = seen or {}
     is_human = is_human or _role_human
 
@@ -480,12 +510,25 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
         return done(SKIP, "card not open (%s)" % (item.get("state") or "no state"))
     mech = item.get("answer_mechanism")
     if mech == "message":
-        out["kind"] = "pick"
-        if not PICK_ANSWERING_ENABLED:
-            return done(SKIP, PICK_DISABLED_WHY)
-        refusal = pick_shape_refusal(item)
-        if refusal:
-            return done(ESCALATE, refusal)
+        if item.get("interrupt_class") == "approve":
+            # Ride the SAME kill switch as picks: an operator who has disabled automated
+            # message-card answering must not still get approve cards answered.
+            if not PICK_ANSWERING_ENABLED:
+                return done(SKIP, PICK_DISABLED_WHY)
+            # Clause 1 — the key. An approve-class message card is this path's ONLY when it
+            # carries the approve-run key; a card claiming `approve` without it keeps the
+            # pre-existing refusal, so nothing else widens.
+            if not is_approve_card(item):
+                return done(ESCALATE, "approve card without a %s key — not this path's"
+                            % APPROVE_KEY_PREFIX)
+            out["kind"] = "approve"
+        else:
+            out["kind"] = "pick"
+            if not PICK_ANSWERING_ENABLED:
+                return done(SKIP, PICK_DISABLED_WHY)
+            refusal = pick_shape_refusal(item)
+            if refusal:
+                return done(ESCALATE, refusal)
     elif mech == "permission":
         out["kind"] = "permission"
     else:
@@ -519,6 +562,13 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
                 why = "adopted: spawner %s not live" % spawner[:8]
             else:
                 return done(ESCALATE, "not this session's worker: %s" % why)
+
+    if out["kind"] == "approve":
+        out["expect"] = approve_hash(item)
+        if answering and expect != out["expect"]:
+            return done(SKIP, "expect mismatch: the card changed since it was judged")
+        return decide_approve(item, out, done, why, task_files, producer, scope,
+                              tier_mod, allowlist)
 
     if out["kind"] == "pick":
         out["expect"] = pick_hash(item)
@@ -610,6 +660,53 @@ def pick_shape_refusal(item):
     if item.get("provenance_class") == "hook" or item.get("questions"):
         return "a hook menu (modal) card — answered by keystroke, not by this path"
     return ""
+
+
+def is_approve_card(item):
+    """True for a routine approve-run card: a `message` card carrying the approve-run key.
+
+    `interrupt_class: approve` alone is NOT enough — the class is self-report on the card, so
+    the `command-approval:` dedup key is what proves the card came from `cmd/approve-run`.
+    """
+    return (item.get("answer_mechanism") == "message"
+            and item.get("interrupt_class") == "approve"
+            and str(item.get("dedup_key") or "").startswith(APPROVE_KEY_PREFIX))
+
+
+def approve_hash(item):
+    """The `--expect` hash for an approve card: id, key, target, payload and options."""
+    body = json.dumps({"item_id": item.get("item_id"), "dedup_key": item.get("dedup_key"),
+                       "target": item.get("target"), "payload": item.get("payload"),
+                       "options": item.get("options")}, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def approve_command(payload):
+    """`(command, cwd, ok)` from an approve card's payload — the ONE extraction rule.
+
+    Mirrors `attention-controller` `pkg/approve-command.go:ParseApprovePayload`: the first
+    fenced block is the command, and a `cwd: `...`` line is excluded from it. `ok` is False
+    when the payload carries no fenced block, which is a refusal (no command to tier).
+    """
+    body = str(payload or "")
+    match = APPROVE_FENCE_RE.search(body)
+    if not match:
+        return "", "", False
+    command = match.group(1).strip()
+    if not command:
+        return "", "", False
+    found = APPROVE_CWD_RE.search(body)
+    return command, (found.group(1).strip() if found else ""), True
+
+
+def manager_subjects(scope):
+    """The kinded subjects this manager answers for, derived from `--self`.
+
+    A goal manager's scope carries its goal titles; an unresolved scope carries none, and an
+    empty set refuses (fail closed) rather than matching every card.
+    """
+    goals = getattr(scope, "self_goals", None) or []
+    return {"goal:%s" % g for g in goals}
 
 
 def option_labels(item):
@@ -734,6 +831,57 @@ def decide_question(question, item, out, done, own_why, task_files, producer):
     return done(ANSWERABLE, "%s; one recommended option, no operator-only class" % own_why)
 
 
+def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_mod, allowlist):
+    """A routine approve-run card, gated by the four clauses. Every failure names its clause.
+
+    The widening this arm is: a manager may now release a `command-approval:` card, a class
+    only the operator could answer before. The four clauses are the WHOLE of that widening,
+    and each fails closed — a card that misses any one is the operator's, as it was.
+    """
+    # Clause 2 — the target names this manager's OWN kinded subject, derived from `--self`.
+    target = item.get("target")
+    subjects = manager_subjects(scope)
+    if not subjects or target not in subjects:
+        return done(ESCALATE, "target %r is not this manager's subject" % (target or "unset"))
+    out["target"] = target
+
+    # Clause 4 — exactly one recommended option, and it is the one the answer will carry.
+    choice = recommended_option(item)
+    if choice is None:
+        return done(ESCALATE, "no single recommended option")
+    out["recommended"] = choice
+    out["options"] = option_labels(item)
+    out["payload"] = str(item.get("payload") or "")[:PICK_TEXT_CAP]
+    out["context"] = str(item.get("context") or "")[:PICK_TEXT_CAP]
+
+    # Clause 3 — the fenced command classifies manager or allowlist, fail closed. An exec
+    # error, a timeout or any other classifier failure is the operator's, never an allow.
+    command, cwd, ok = approve_command(item.get("payload"))
+    if not ok:
+        return done(ESCALATE, "approve card carries no fenced command")
+    out["command"] = command[:COMMAND_CAP]
+    out["command_truncated"] = len(command) > COMMAND_CAP
+    out["cwd"] = cwd or None
+    if out["command_truncated"]:
+        return done(ESCALATE, "command truncated at %d chars — not judgeable in full" % COMMAND_CAP)
+    try:
+        reading = tier_mod.tier_for("Bash", {"command": command}, allowlist)
+    except Exception as err:  # a failed or timed-out classifier fails CLOSED
+        return done(ESCALATE, "command tier unresolved (%s) — fail closed" % type(err).__name__)
+    reading = reading if isinstance(reading, dict) else {}
+    if reading.get("tier") not in ("allowlist", "manager"):
+        return done(ESCALATE, "operator tier: %s" % (reading.get("reason") or "unclassified"))
+    out["tier"], out["form"] = reading.get("tier"), reading.get("form")
+
+    if task_files is None:
+        return done(ESCALATE, "brief unreadable: vault pages could not be walked")
+    if len(task_files) != 1:
+        return done(ESCALATE, "brief unreadable: %d vault pages stamp %s" % (len(task_files), producer[:8]))
+    out["task_file"] = str(task_files[0])
+    return done(ANSWERABLE, "%s; approve card, target matches, %s tier, one recommended option"
+                % (own_why, reading.get("tier")))
+
+
 def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
     """`attention-answer.py` argv for an `answerable` verdict, or None for anything else."""
     if verdict.get("verdict") != ANSWERABLE:
@@ -747,6 +895,9 @@ def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
         # and wait ~11 minutes before the worker exits unanswered (`commands/goal-answer.md`).
         return base + ["--decision", "deny",
                        "--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
+                       "--answerer", "manager"]
+    if verdict.get("kind") == "approve" and verdict.get("recommended"):
+        return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
                        "--answerer", "manager"]
     if verdict.get("kind") == "pick" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
         return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
