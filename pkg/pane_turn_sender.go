@@ -95,7 +95,12 @@ func (s *paneTurnSender) Send(ctx context.Context, id string, text string) error
 	if !ok || pane == "" {
 		return errors.Wrapf(ctx, ErrKeepaliveNoPane, "session %q has no pane", id)
 	}
-	if err := SendWhenReady(ctx, s.tabs, pane, text, s.now); err != nil {
+	// ⚠️ The wake pair, not SendWhenReady's spawn pair: a long-idle manager pane
+	// carries the dim next-prompt suggestion, which `ComposerReady` refuses (an
+	// 8 s stall and a false `send-failed`), and its confirmation is a spinner over
+	// an empty composer, not the echoed text on a raw escaped screen. This is the
+	// same pair `FleetPusher` sends its wake with.
+	if err := SendWhenReadyWith(ctx, s.tabs, pane, text, s.now, PaneIsReady, WakeConfirmed); err != nil {
 		return errors.Wrapf(ctx, err, "send the wake to pane %s failed", pane)
 	}
 	return nil

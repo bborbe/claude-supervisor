@@ -81,9 +81,30 @@ var _ = ginkgo.Describe("FallbackTurnSender", func() {
 var _ = ginkgo.Describe("NewPaneTurnSender", func() {
 	ctx := context.Background()
 
+	// The wake confirmation is a spinner over an empty composer — the same
+	// evidence FleetPusher's wake path accepts.
 	readyTabs := func() *fakeTabs {
-		return &fakeTabs{before: "❯ \n", after: "wake\n❯ \n"}
+		return &fakeTabs{before: "❯ \n", after: "✻ Thinking… (3s\n❯ \n"}
 	}
+
+	// ⚠️ A long-idle manager pane carries the dim next-prompt suggestion, which
+	// `ComposerReady` refuses and `PaneIsReady` accepts. The spawn pair would
+	// stall the full composer deadline and then report a false `send-failed`.
+	ginkgo.It("types into a long-idle pane whose composer holds the dim suggestion", func() {
+		tabs := &fakeTabs{
+			before: "❯ \x1b[2mTry \"fix the tests\"\x1b[0m\n",
+			after:  "✻ Thinking… (3s\n❯ \n",
+		}
+		sender := NewPaneTurnSender(
+			stubRegistry{entries: []RegistryEntry{{SessionID: "mgr-1", PID: 42}}},
+			stubPaneJoiner{panes: map[int]string{42: "pane-7"}},
+			tabs,
+			libtime.NewCurrentDateTime(),
+		)
+
+		gomega.Expect(sender.Send(ctx, "mgr-1", "wake")).To(gomega.Succeed())
+		gomega.Expect(tabs.sent).To(gomega.Equal(map[string]int{"pane-7": 1}))
+	})
 
 	ginkgo.It("writes the turn into the pane of a live tab session", func() {
 		tabs := readyTabs()
