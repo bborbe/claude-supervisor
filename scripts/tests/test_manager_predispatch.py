@@ -4117,5 +4117,102 @@ class TestFrozenTree(Base):
         self.assertFalse(v["live_stable"], v)
 
 
+class TestPayloadSubjectGuard(Base):
+    """A payload must belong to the subject whose path it is written to.
+
+    Measured 2026-12-01: two goal managers swept concurrently and one subject's
+    `<slug>.table` ended up holding the other subject's rows while its own
+    `<slug>.buckets.json` held the correct 44 — the buckets and the payload disagreed and
+    nothing refused. The path is subject-derived, so the corruption is in the CONTENT. The
+    fix refuses it on both doors: `--write-payload` will not store a table that shares no
+    name with the staged tracked set, and `--save` will not record one.
+    """
+
+    WRONG = (
+        "┌──────────────────────────────┐\n"
+        "│ Periodic Nuke Workloads Run │\n"
+        "└──────────────────────────────┘\n"
+    )
+    RIGHT = "┌───────┐\n│ ATask │\n└───────┘\n"
+
+    def run_gate_both(self, *argv, stdin=""):
+        """-> (rc, stdout, stderr) — `run_gate` drops stderr, which the refusals use."""
+        import sys
+
+        old_in, old_out, old_err = sys.stdin, sys.stdout, sys.stderr
+        out, err = io.StringIO(), io.StringIO()
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO(stdin), out, err
+        try:
+            rc = self.m.main(list(argv) + ["--vault", self.vault])
+            return rc, out.getvalue(), err.getvalue()
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = old_in, old_out, old_err
+
+    def test_write_payload_refuses_a_table_from_another_subject(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, _, err = self.run_gate_both(
+            "--subject", "ATopic", "--write-payload", stdin=self.WRONG
+        )
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        self.assertIn("another subject", err)
+        self.assertFalse(os.path.exists(self.m.payload_path("ATopic")))
+
+    def test_write_payload_refusal_leaves_the_previous_payload_unchanged(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, _ = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK)
+        with open(self.m.payload_path("ATopic"), encoding="utf-8") as fh:
+            before = fh.read()
+        rc, _, _ = self.run_gate_both(
+            "--subject", "ATopic", "--write-payload", stdin=self.WRONG
+        )
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        with open(self.m.payload_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_write_payload_accepts_a_table_carrying_a_tracked_name(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        self.assertTrue(os.path.exists(self.m.payload_path("ATopic")))
+
+    def test_write_payload_without_a_staged_set_is_unpoliced(self):
+        """A bare render with no `--write-tracked` has nothing to compare against."""
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.WRONG)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+
+    def test_write_payload_accepts_an_elided_long_name_by_prefix(self):
+        """The column elides at 42 cells; a 20-char prefix still identifies the row."""
+        long_name = (
+            "A Very Long Task Name That Exceeds The Forty Two Character Column Width"
+        )
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin=long_name + "\n")
+        table = (
+            "┌───────────────────────────────────────────┐\n"
+            "│ A Very Long Task Name That Exceeds The Fo… │\n"
+            "└───────────────────────────────────────────┘\n"
+        )
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=table)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+
+    def test_save_refuses_a_payload_from_another_subject(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        # Write the wrong-subject payload directly, as a build without the write guard would.
+        with open(self.m.payload_path("ATopic"), "w", encoding="utf-8") as fh:
+            fh.write(self.WRONG)
+        rc, _, err = self.run_gate_both("--subject", "ATopic", "--save")
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        self.assertIn("wrong-subject", err)
+        self.assertFalse(os.path.exists(self.m.state_path("ATopic")))
+
+    def test_save_accepts_a_matching_payload(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        rc, out = self.run_gate("--subject", "ATopic", "--save")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)  # the first save is a CHANGE
+        self.assertTrue(os.path.exists(self.m.state_path("ATopic")))
+
+
 if __name__ == "__main__":
     unittest.main()

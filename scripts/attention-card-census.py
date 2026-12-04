@@ -18,7 +18,7 @@ answerer split trivially correlated with the class.
 
 | class | matched when (first match wins) |
 |---|---|
-| `operator-only` | `interrupt_class == decision`, a `you run:` hand-over, or production / registry / secret / trade / live-restart text |
+| `operator-only` | `interrupt_class == decision`, a `you run:` hand-over, a payload matching the irreversible-verb pattern, or an **answerable** card whose payload/option labels match the shared operator-word set (`scripts/attention_operator_words.py`: prod, deploy / make apply / make buca, merge, release, secret / credential / token, live trade, TDR, `approve:`) |
 | `routine-permission` | a tool-permission prompt (`Bash:` / `Write(` / `Edit(` / `Monitor:` …), or an approve card whose option is `run it` |
 | `noise` | no `options` and no choice listed in the payload — informational/status |
 | `scope` | text names a scope or plan choice |
@@ -31,6 +31,19 @@ on purpose: a permission prompt describes a *command*, not the decision's owner 
 `Bash: rm -rf …` is a routine tool permission, while "deploy this to prod" is an
 operator decision. Classification reads the payload **and the option labels**,
 because the intent usually lives in the option, not the body.
+
+## The operator-word exclusion (operator's ruling, 2026-12-03)
+
+`manager-answerable` is narrowed by payload: a card asking to merge, deploy / apply,
+release, or touch a secret, credential or token, prod, a live trade or a TDR ack is
+**not** a manager's routine call — the standing rules reserve those to the operator and
+`operatorTier` routes them there on purpose, so counting them here measured a bar the
+routing can never reach. The word set is defined once, in
+`scripts/attention_operator_words.py`, and is the same set the Personal vault's
+`attention-placement.py` uses to place a worker pick; a re-typed copy is caught by
+`scripts/tests/test_attention_card_census.py`. The exclusion reads payload text and
+option labels only — the census cannot read `target` (its ledger resolves no tier), and
+**every report must state the pattern it used** so two readings are comparable.
 
 ## Completeness
 
@@ -62,6 +75,11 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+
+# The shared operator-word table lives beside this script; loading by path keeps the
+# import working whether the script is run directly or loaded by the test harness.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from attention_operator_words import OPERATOR_WORD_PATTERN, OPERATOR_WORDS  # noqa: E402
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 STORE_TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "20"))
@@ -242,7 +260,14 @@ def classify(item):
     # 5. A genuine scope/plan choice.
     if SCOPE.search(text):
         return "scope"
-    # 6. Everything else answerable is a manager's routine call.
+    # 6. An answerable card whose payload asks for an operator-only decision — merge,
+    #    deploy / apply, release, a secret / credential / token, prod, a live trade, a
+    #    TDR ack, an `approve:` verb — is not a manager's routine call. Checked HERE,
+    #    not in step 3: a tool-permission prompt and a `run it` card describe a command,
+    #    not the decision's owner, and a status/noise card is not a decision at all.
+    if OPERATOR_WORDS.search(text):
+        return "operator-only"
+    # 7. Everything else answerable is a manager's routine call.
     if interrupt in ("approve", "pick", "routine", "ack") or options:
         return "manager-answerable"
     return "unclear"
@@ -411,7 +436,12 @@ def render_markdown(rows, meta):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Classify every attention card in a window and report by class."
+        description="Classify every attention card in a window and report by class.",
+        epilog=(
+            "manager-answerable excludes any card whose payload or option labels match "
+            "the operator-only word set (scripts/attention_operator_words.py): "
+            f"{OPERATOR_WORD_PATTERN}"
+        ),
     )
     parser.add_argument("--start", required=True, help="window start, ISO date or datetime")
     parser.add_argument("--days", type=int, default=7, help="window length in days (default 7)")
