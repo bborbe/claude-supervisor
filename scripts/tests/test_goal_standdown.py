@@ -14,6 +14,12 @@ Each case guards one claim:
     field exists (the tick already checks `row.Stopped`; it was starved of input for
     goals). A script that wrote only the state file would leave the defect.
   * **an unreadable goal list is `cannot-tell`, never `no-goal`** — the third state.
+  * **a stopped goal still resolves** — `goal list` retires it by design, so the
+    resolution falls back to `goal show`, which uses the same lookup the writers do.
+    This is the `--clear`-cannot-find-what-`--subject`-stamped defect.
+  * **`--vault` takes a name or a path** — `vault-cli` matches a registry name only, so
+    a path is translated here and an unregistered path is a usage error.
+  * **`--check` writes nothing** — the read-only mode.
   * **`--clear` removes both keys**, and a clear that cannot run is reported, not
     swallowed.
 """
@@ -36,7 +42,14 @@ class GoalStanddownTest(unittest.TestCase):
     def setUp(self):
         self.writes = []
         self.removals = []
-        self._orig = (gs.goals, gs.set_field, gs.clear_field, gs.field_present)
+        self._orig = (
+            gs.goals,
+            gs.set_field,
+            gs.clear_field,
+            gs.field_present,
+            gs.goal_show,
+            gs.config_vaults,
+        )
         gs.goals = lambda vault: ["A Goal"]
         gs.set_field = lambda name, key, value, vault: (
             self.writes.append((name, key, value, vault)) or None
@@ -45,9 +58,19 @@ class GoalStanddownTest(unittest.TestCase):
             self.removals.append((name, key, vault)) or None
         )
         gs.field_present = lambda name, key, vault: False
+        # The fallback lookup: a readable vault with no match by default.
+        gs.goal_show = lambda subject, vault: ("", {}, True)
+        gs.config_vaults = lambda: []
 
     def tearDown(self):
-        (gs.goals, gs.set_field, gs.clear_field, gs.field_present) = self._orig
+        (
+            gs.goals,
+            gs.set_field,
+            gs.clear_field,
+            gs.field_present,
+            gs.goal_show,
+            gs.config_vaults,
+        ) = self._orig
 
     def run_main(self, argv):
         out = io.StringIO()
@@ -96,6 +119,27 @@ class GoalStanddownTest(unittest.TestCase):
         self.assertEqual("cannot-tell\t", out[0])
         self.assertEqual([], self.writes)
 
+    def test_an_empty_goal_list_rendered_as_null_is_not_unreadable(self):
+        """`vault-cli goal list --output json` prints `null` for an empty result, not `[]`.
+
+        Reading that as unreadable made every operation on a vault whose only goal is
+        stopped report `cannot-tell` — the same false negative this script exists to
+        remove, one layer down. The command exited 0, so the vault was readable.
+        """
+        class Proc:
+            returncode = 0
+            stdout = "null"
+            stderr = ""
+
+        # `gs.goals` is stubbed in setUp; test the real one against a faked CLI.
+        real_goals = self._orig[0]
+        original = gs.run
+        gs.run = lambda cmd, timeout=60: Proc()
+        try:
+            self.assertEqual([], real_goals("v"))
+        finally:
+            gs.run = original
+
     def test_a_failed_stop_write_is_reported_not_swallowed(self):
         gs.set_field = lambda name, key, value, vault: "boom"
         code, out = self.run_main(["--subject", "A Goal"])
@@ -114,6 +158,91 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\tA Goal", out[0])
+
+    # -- a stopped goal still resolves ------------------------------------
+
+    def test_a_stopped_goal_absent_from_the_list_resolves_via_goal_show(self):
+        """`goal list` retires a stopped goal by design, so it cannot be the only source.
+
+        The defect: `--clear` on the goal `--subject` just stamped returned `no-goal`,
+        because the stamp makes the row disappear from `goal list`.
+        """
+        gs.goals = lambda vault: []
+        gs.goal_show = lambda subject, vault: ("A Goal", {"stopped": "true"}, True)
+        code, out = self.run_main(["--clear", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("cleared\tA Goal", out[0])
+        self.assertEqual([r[1] for r in self.removals], [gs.STOPPED, gs.STOP_DATE])
+
+    def test_a_stamp_onto_an_already_stopped_goal_resolves(self):
+        gs.goals = lambda vault: []
+        gs.goal_show = lambda subject, vault: ("A Goal", {"stopped": "true"}, True)
+        code, out = self.run_main(["--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("stopped\tA Goal", out[0])
+
+    def test_an_unreadable_goal_show_is_cannot_tell(self):
+        gs.goals = lambda vault: []
+        gs.goal_show = lambda subject, vault: ("", {}, False)
+        code, out = self.run_main(["--clear", "--subject", "A Goal"])
+
+        self.assertEqual(1, code)
+        self.assertEqual("cannot-tell\t", out[0])
+        self.assertEqual([], self.removals)
+
+    # -- --vault: name or absolute path -----------------------------------
+
+    def test_an_absolute_path_resolves_to_the_registered_name(self):
+        gs.config_vaults = lambda: [("v", os.path.realpath("/tmp/v"))]
+        code, out = self.run_main(["--subject", "A Goal", "--vault", "/tmp/v"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("v", self.writes[0][3])
+
+    def test_an_unregistered_absolute_path_is_a_usage_error(self):
+        gs.config_vaults = lambda: [("v", os.path.realpath("/tmp/v"))]
+        with self.assertRaises(SystemExit):
+            gs.main(["--subject", "A Goal", "--vault", "/tmp/elsewhere"])
+
+    def test_a_name_is_forwarded_unchanged(self):
+        code, out = self.run_main(["--subject", "A Goal", "--vault", "explicit"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("explicit", self.writes[0][3])
+
+    # -- --check ----------------------------------------------------------
+
+    def test_check_reports_would_stamp_without_writing(self):
+        gs.goal_show = lambda subject, vault: ("A Goal", {}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-stamp\tA Goal", out[0])
+        self.assertEqual([], self.writes)
+        self.assertEqual([], self.removals)
+
+    def test_check_reports_would_clear_on_a_stamped_goal(self):
+        gs.goal_show = lambda subject, vault: ("A Goal", {"stopped": "true"}, True)
+        code, out = self.run_main(["--check", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("would-clear\tA Goal", out[0])
+        self.assertEqual([], self.writes)
+        self.assertEqual([], self.removals)
+
+    def test_check_of_an_unknown_name_is_no_goal(self):
+        gs.goals = lambda vault: []
+        gs.goal_show = lambda subject, vault: ("", {}, True)
+        code, out = self.run_main(["--check", "--subject", "Nope"])
+
+        self.assertEqual(1, code)
+        self.assertEqual("no-goal\t", out[0])
+
+    def test_check_and_clear_together_is_a_usage_error(self):
+        with self.assertRaises(SystemExit):
+            gs.main(["--check", "--clear", "--subject", "A Goal"])
 
     # -- clear ------------------------------------------------------------
 
