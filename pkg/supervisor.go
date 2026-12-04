@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bborbe/attention-controller/pkg/windows"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 )
@@ -1026,9 +1027,13 @@ func writeMCPConfig(
 // DefaultPermissionTimeout is how long an unanswered headless park waits before
 // it is denied.
 //
-// The node server's value, kept because it is the number operators and runbooks
-// already reason about.
-const DefaultPermissionTimeout = 15 * time.Minute
+// ⚠️ READ from windows.Default, never a literal here. Rule R17 requires a
+// channel's window to outlast the card's route to its last answerer, and a
+// headless permission card climbs goal (120 s) → topic (300 s) → fleet (600 s)
+// → operator. The definition is `attention-controller`'s
+// `pkg/windows/windows.json`; a second copy of the number is what let it sit
+// below that route.
+var DefaultPermissionTimeout = windows.Default.HeadlessPark()
 
 // childHoldMargin keeps the child's own hold just past the daemon's timeout, so
 // the daemon's deny is the verdict the tool reads rather than the tool giving up
