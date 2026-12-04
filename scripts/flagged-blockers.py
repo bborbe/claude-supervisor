@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The fleet round's blocker card — classify every unclaimed blocker, and map the answer to acts.
 
-Called by `commands/steps/flagged-drive.md` (router row 16b). Three subcommands:
+Called by `commands/steps/flagged-drive.md` (router row 16b). Four subcommands:
 
     flagged-blockers.py classify --census <openable.json> --out <plan.json>
-    flagged-blockers.py card     --plan <plan.json> --part intro|tasks|set
+    flagged-blockers.py card     --plan <plan.json> --part rowcards|routing|render
     flagged-blockers.py confirm  --plan <plan.json> --answer "<the operator's answer text>"
+    flagged-blockers.py act      --state-dir <dir> --attention-ask <attention-ask.py>
 
-`classify` reads three sources and writes the plan the card is posted from:
+`classify` reads three sources and writes the plan the round acts from:
 
 - the wrapper's census (`GET /api/1.0/openable`) — the ONLY decider of which flagged rows are
   `blocked`, and the source of the `reason` of every flagged row;
@@ -16,9 +17,16 @@ Called by `commands/steps/flagged-drive.md` (router row 16b). Three subcommands:
   flag, `approved_at`, `blocked_by` and the recorded session;
 - the wrapper's liveness endpoint (`GET /api/1.0/liveness`) — whether that session is live.
 
-It never writes a vault field. `confirm` prints the rows an answer confirms; the step approves
-them with `vault-cli task approve` and hands them to the manager's round tail, which opens them
-with `/supervisor:open`.
+`classify` never writes a vault field. `act` writes only what an **answered** operator card
+authorises, and only through `vault-cli`: `approve` for an `approve` row, `task set … status
+in_progress` for a `decide` row the operator started. Both are then appended to `to-open.txt`;
+the manager's round tail opens them with `/supervisor:open`, since this script holds no open path.
+
+⚠️ **Every operator row gets its own card; the other kinds are routed, not carded.** An `open`
+row is opened by the tail under the standing spawn mandate, a `goal` or `drop blocker` row is one
+`SendMessage` to the manager that owns it, and `stalled` / `approval card` rows are already carded
+elsewhere. Packing them onto one card was the defect this split removes: a single free-text reply
+over 19 rows, labelled with a blast radius taken from one row's title.
 
 Python rather than Go: this ships inside the plugin, which has no build step, and it runs beside
 the per-round scripts it is called with (`attention-ask.py`, `flagged-rows.py`).
@@ -30,6 +38,7 @@ classifier (`flagged-drive.md` § the census rule).
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -228,14 +237,27 @@ def classify(census, index, live):
         if action is None:
             claimed += 1
             continue
+        own = (page or {}).get("claude_session_id") or ""
         blockers.append({
             "vault": vault,
             "name": name,
             "kind": (page or {}).get("kind", "task"),
+            "status": (page or {}).get("status") or "",
             "assignee": (page or {}).get("assignee") or "",
             "action": action,
             "why": why,
             "frees": sorted(freed),
+            # Routing targets for the non-operator kinds. `own_manager` is the blocker's own
+            # recorded session (a goal's manager); `freed_managers` are the live sessions of the
+            # blocked rows it holds — the managers that own the edge a `drop blocker` asks them to
+            # remove. Both are filtered to LIVE sessions here, so the step never messages a
+            # session it would have to re-verify.
+            "own_manager": own if own in live else "",
+            "freed_managers": sorted({
+                s for f in sorted(freed)
+                for s in [((index.get(vault, f) or {}).get("claude_session_id") or "")]
+                if s and s in live
+            }),
         })
     blockers.sort(key=lambda b: (ACTIONS.index(b["action"]), b["name"]))
     seen, uniq_cycles = set(), []
@@ -254,37 +276,125 @@ def classify(census, index, live):
     }
 
 
-def set_lines(plan):
-    """The dedup set: every listed blocker with its action, and every cycle."""
-    lines = [f"{b['vault']}|{b['name']}|{b['action']}" for b in plan["blockers"]]
-    lines += [f"{c['vault']}|cycle|{' -> '.join(c['loop'])}" for c in plan["cycles"]]
-    return sorted(lines)
-
-
 # --------------------------------------------------------------------------- card
 
-INTRO = (
-    "{n} blocker(s) hold {rows} flagged row(s), and nobody is working them. Each line names what "
-    "it needs. Reply `y` to approve every `approve` row and open every `approve` and `open` row, "
-    "or name the numbers to act on only those. Nothing else here is acted on: an `approval card` "
-    "row is approved on the flagged batch card, and `drop blocker`, `decide`, `stalled`, `goal` "
-    "and `check` rows are yours to act on directly."
-)
+# The two actions that become an operator card, and the option pair each offers. `decide`'s
+# second option names the row's own status, so the answer reads as "leave it where it is"
+# rather than an abstract "no" — and the operator can tell what they are declining.
+OPERATOR_KINDS = ("approve", "decide")
 
 
-def card_intro(plan):
-    return INTRO.format(n=plan["end_blockers"], rows=plan["blocked_rows"])
+def row_card_options(row):
+    """The option pair for one operator row, and which of them is recommended."""
+    if row["action"] == "approve":
+        return ["approve and open", "not now"], "approve and open"
+    return ["start now", f"leave as {row['status'] or 'it is'}"], "start now"
 
 
-def card_tasks(plan):
-    """One `--task` entry per blocker, the name verbatim first; cycles last, with no action."""
+def row_card_payload(row):
+    """One row's card body: what it is, what answering frees, and what each option does."""
+    options, recommended = row_card_options(row)
+    n = len(row["frees"])
+    freed = ", ".join(row["frees"][:3]) + (f" +{n - 3} more" if n > 3 else "")
+    effect = "approves it and opens it" if row["action"] == "approve" else "sets it in_progress and opens it"
+    return (
+        f"{row['name']} — {row['action']}: {row['why']}.\n"
+        f"`{recommended}` {effect}, freeing {n} blocked row{'' if n == 1 else 's'}"
+        + (f": {freed}." if freed else ".")
+        + f"\n`{options[1]}` leaves the row and its {n} blocked row{'' if n == 1 else 's'} as they are."
+    )
+
+
+def row_card_key(row):
+    """One dedup key per row, so the same row's card is never re-posted while it is open.
+
+    Keyed on the row and its action, never on the whole set: a second round over the same
+    set must not re-ask a row whose card is still open, and must not suppress a row whose
+    card was answered.
+    """
+    raw = f"{row['vault']}|{row['name']}|{row['action']}"
+    return "flagged-row-card:" + hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def row_cards(plan):
+    """The operator cards this plan posts — one per `approve` / `decide` row, ranked.
+
+    Ranked rows-freed-first then by name. The page projection vault-api serves carries no
+    creation date, so name is the stable tiebreak where the Design says "then age"; a row's
+    age cannot be read without a second per-row fetch, which this ranking does not spend.
+    """
+    rows = [b for b in plan["blockers"] if b["action"] in OPERATOR_KINDS]
+    rows.sort(key=lambda b: (-len(b["frees"]), b["name"]))
     out = []
-    for b in plan["blockers"]:
-        n = len(b["frees"])
-        out.append(f"{b['name']} — {b['action']}: {b['why']} (frees {n} row{'' if n == 1 else 's'})")
-    for c in plan["cycles"]:
-        out.append(f"cycle, no action: {' → '.join(c['loop'])}")
+    for b in rows:
+        options, recommended = row_card_options(b)
+        out.append({
+            "vault": b["vault"],
+            "name": b["name"],
+            "action": b["action"],
+            "options": options,
+            "recommend": recommended,
+            "payload": row_card_payload(b),
+            "frees": b["frees"],
+            "dedup_key": row_card_key(b),
+            # The liveness ref names the blocked row's own session, so the board can tell the
+            # operator which live worker this answer unblocks. Empty when nothing is live.
+            "liveness_ref": f"owner:{b['freed_managers'][0]}" if b["freed_managers"] else "",
+        })
     return out
+
+
+def routing(plan):
+    """What the round does with every non-operator row.
+
+    `open` rows carry no card — the round tail opens them under the standing spawn mandate.
+    `message` rows are one `SendMessage` each, to the managers that own them. `fallback` rows
+    are `goal` / `drop blocker` rows with no live manager — the only non-operator rows that
+    become an operator card. `silent` rows are already carded elsewhere. `render_only` rows
+    are reported in the render and carded only after a second unresolved round.
+    """
+    out = {"open": [], "message": [], "fallback": [], "silent": [], "render_only": []}
+    for b in plan["blockers"]:
+        action = b["action"]
+        if action in OPERATOR_KINDS:
+            # Carded one-per-row by step 4 — never routed, and never a `check` row.
+            continue
+        if action == "open":
+            out["open"].append({"vault": b["vault"], "name": b["name"]})
+        elif action in ("goal", "drop blocker"):
+            targets = [b["own_manager"]] if action == "goal" else list(b["freed_managers"])
+            targets = sorted({t for t in targets if t})
+            row = {"vault": b["vault"], "name": b["name"], "action": action,
+                   "why": b["why"], "frees": b["frees"]}
+            if targets:
+                out["message"].append(dict(row, to=targets))
+            else:
+                out["fallback"].append(row)
+        elif action in ("stalled", "approval card"):
+            out["silent"].append({"vault": b["vault"], "name": b["name"], "action": action})
+        else:  # check
+            out["render_only"].append({"vault": b["vault"], "name": b["name"], "why": b["why"]})
+    return out
+
+
+def render_lines(plan):
+    """The round's own `flagged drive:` line, plus every row it did not card.
+
+    One line for the whole set — the operator gets a pointer, never a notification per row.
+    """
+    r = routing(plan)
+    lines = [
+        f"flagged drive: {len(row_cards(plan))} operator card(s), {len(r['open'])} open request(s), "
+        f"{len(r['message'])} message(s), {len(r['fallback'])} fallback card(s), "
+        f"{len(r['render_only'])} check row(s)"
+    ]
+    for b in r["render_only"]:
+        lines.append(f"  check: {b['name']} — {b['why']}")
+    for b in r["fallback"]:
+        lines.append(f"  no manager: {b['name']} — {b['action']}, needs an operator card")
+    for c in plan["cycles"]:
+        lines.append(f"  cycle, no action: {' -> '.join(c['loop'])}")
+    return lines
 
 
 # --------------------------------------------------------------------------- answer
@@ -304,8 +414,10 @@ def interpret(plan, answer):
     action. `verdict` is `confirmed` (rows non-empty), `declined` (a `skip` answer, or an answer
     whose words outside the named rows carry a negation) or `unmatched` (nothing recognised).
 
-    `y` (or a plain synonym) confirms every acted row. Otherwise a row is confirmed when the answer
-    names its full name as whole words, or its card number as a standalone token.
+    A **row card** (`plan["row_card"]`) is read by its option pair instead: the answer is the
+    option label the operator clicked, so a `decide` row's `start now` and a `approve` row's
+    `approve and open` are the same read, and its "no" option is the exact label the card
+    offered rather than a generic negation.
     """
     text = answer or ""
     m = KIND.match(text)
@@ -317,6 +429,8 @@ def interpret(plan, answer):
         return "declined", []
     if not text.strip():
         return "unmatched", []
+    if plan.get("row_card"):
+        return _interpret_row_card(plan["blockers"][0], text)
     acted = [(i, b) for i, b in enumerate(plan["blockers"], 1) if b["action"] in ACTED]
     if not acted:
         # Nothing on this card can be acted on, so any answer is an acknowledgement. Reading it
@@ -340,6 +454,29 @@ def interpret(plan, answer):
     numbers = {int(n) for n in NUMBER.findall(rest)}
     rows = [b for i, b in acted if i in named or i in numbers]
     return ("confirmed" if rows else "unmatched"), _rows(rows)
+
+
+def _interpret_row_card(row, text):
+    """One row card's answer: the option the operator picked, or the row's own name.
+
+    The option labels are matched before anything else, so `not now` declines and `start now`
+    confirms without either being read as a negation or a bare affirmative. A free-text answer
+    still works — a plain `y` confirms, a negation declines, and the row's name confirms — so
+    the card does not require a click to be answerable.
+    """
+    options, _ = row_card_options(row)
+    norm = " ".join(text.split()).lower().rstrip(".!")
+    if norm == options[0].lower():
+        return "confirmed", _rows([row])
+    if norm == options[1].lower():
+        return "declined", []
+    if YES.match(text):
+        return "confirmed", _rows([row])
+    if NEGATION.search(text):
+        return "declined", []
+    if row["name"].lower() in norm:
+        return "confirmed", _rows([row])
+    return "unmatched", []
 
 
 def _rows(blockers):
@@ -428,7 +565,7 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
             print(f'flagged drive: card {short} answered "{flat}" — matched no row; the card will be asked again', file=out)
             done += 1
             continue
-        approved = handed = 0
+        approved = started = handed = 0
         for row in rows:
             if row["action"] == "approve":
                 # No `--assignee`: without it vault-cli keeps the task's CURRENT assignee and
@@ -439,6 +576,16 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
                     print(f"flagged drive: approve failed: {row['name']} — not handed to the tail", file=out)
                     continue
                 approved += 1
+            elif row["action"] == "decide":
+                # `start now` on a `hold` / `backlog` / `next` row: the operator has answered, so
+                # promoting it to `in_progress` is the scheduling call the row was waiting on.
+                # Only then is it handed to the tail — a row the set failed on stays where it was.
+                cmd = ["vault-cli", "--vault", row["vault"], "task", "set", row["name"],
+                       "status", "in_progress"]
+                if run(cmd).returncode != 0:
+                    print(f"flagged drive: start failed: {row['name']} — not handed to the tail", file=out)
+                    continue
+                started += 1
             with open(os.path.join(state_dir, "to-open.txt"), "a", encoding="utf-8") as fh:
                 fh.write(f"{row['vault']}|{row['name']}\n")
             handed += 1
@@ -447,7 +594,11 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
         if verdict == "declined":
             print(f'flagged drive: card {short} answered "{flat}" — declined, nothing acted', file=out)
         else:
-            print(f"flagged drive: card {short} answered — approved {approved}, handed {handed} row(s) to the tail to open", file=out)
+            print(
+                f"flagged drive: card {short} answered — approved {approved}, started {started}, "
+                f"handed {handed} row(s) to the tail to open",
+                file=out,
+            )
         done += 1
     return done
 
@@ -465,7 +616,7 @@ def main(argv=None):
     c.add_argument("--wrapper", default=WRAPPER)
     k = sub.add_parser("card")
     k.add_argument("--plan", required=True)
-    k.add_argument("--part", choices=("intro", "tasks", "set"), required=True)
+    k.add_argument("--part", choices=("rowcards", "routing", "render"), required=True)
     a = sub.add_parser("act")
     a.add_argument("--state-dir", required=True)
     a.add_argument("--attention-ask", required=True)
@@ -498,8 +649,13 @@ def main(argv=None):
     with open(args.plan, encoding="utf-8") as fh:
         plan = json.load(fh)
     if args.cmd == "card":
-        part = {"intro": [card_intro(plan)], "tasks": card_tasks(plan), "set": set_lines(plan)}[args.part]
-        print("\n".join(part))
+        if args.part == "rowcards":
+            for c in row_cards(plan):
+                print(json.dumps(c))
+        elif args.part == "routing":
+            print(json.dumps(routing(plan)))
+        else:
+            print("\n".join(render_lines(plan)))
         return 0
     for row in confirm(plan, args.answer):
         print(f"{row['vault']}|{row['action']}|{row['name']}")
