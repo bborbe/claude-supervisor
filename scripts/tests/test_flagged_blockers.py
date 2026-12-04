@@ -478,7 +478,7 @@ class Act(unittest.TestCase):
         with open(os.path.join(self.dir, stem + ".plan.json"), "w") as fh:
             self.json.dump(row_plan(name, action, status=status), fh)
 
-    def run_act(self, polls):
+    def run_act(self, polls, pages=None):
         import io, types
 
         def run(cmd):
@@ -486,8 +486,14 @@ class Act(unittest.TestCase):
             if "poll" in cmd:
                 return types.SimpleNamespace(stdout=polls.get(cmd[-1], "OPEN"), returncode=0)
             return types.SimpleNamespace(stdout="", returncode=1 if "Bad" in cmd else 0)
+
+        # The row as it stands when the answer is read. Defaults to the state each card asked
+        # about, so the stale check passes; a test overrides it to prove SC3 drops the answer.
+        unchanged = {"phase": "todo", "status": "hold", "flag": False, "claude_session_id": ""}
+        pages = pages or {}
         out = io.StringIO()
-        fb.act(self.dir, "aa.py", run=run, out=out)
+        fb.act(self.dir, "aa.py", run=run, out=out,
+               read_row=lambda vault, name: pages.get(name, unchanged))
         return out.getvalue()
 
     def exists(self, name):
@@ -562,6 +568,67 @@ class Act(unittest.TestCase):
         self.card("s1", "g" * 32)
         self.run_act({"g" * 32: "ANSWERED: text: no"})
         self.assertTrue(self.exists("s1.acted"))
+        self.assertEqual(self.to_open(), [])
+
+    # --- SC3: an answer to a row that moved is dropped, not applied -------------------------
+
+    def test_answer_to_an_already_approved_row_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        out = self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                           pages={"Alpha": {"phase": "execution", "status": "in_progress",
+                                            "flag": False, "claude_session_id": ""}})
+        self.assertIn("changed since it was posted", out)
+        self.assertIn("phase execution", out)
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+        self.assertTrue(self.exists("s1.acted"))
+
+    def test_answer_to_a_row_that_went_live_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": False, "claude_session_id": "s-live"}})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_answer_to_a_row_that_became_flagged_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": True, "claude_session_id": ""}})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_answer_to_a_started_decide_row_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Held", action="decide", status="hold")
+        self.run_act({"a" * 32: "ANSWERED: option: start now"},
+                     pages={"Held": {"phase": "execution", "status": "in_progress",
+                                     "flag": False, "claude_session_id": ""}})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("set" in c for c in self.calls))
+
+    def test_a_row_that_no_longer_resolves_is_stale(self):
+        self.card("s1", "a" * 32, name="Gone", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"}, pages={"Gone": None})
+        self.assertEqual(self.to_open(), [])
+        self.assertTrue(self.exists("s1.acted"))
+
+    def test_an_unreadable_row_writes_nothing_and_stays_for_a_retry(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        import io, types
+
+        def boom(vault, name):
+            raise OSError("vault-api down")
+
+        out = io.StringIO()
+
+        def run(cmd):
+            self.calls.append(cmd)
+            return types.SimpleNamespace(stdout="ANSWERED: option: approve and open", returncode=0)
+
+        fb.act(self.dir, "aa.py", run=run, out=out, read_row=boom)
+        self.assertIn("could not be re-read", out.getvalue())
+        self.assertFalse(self.exists("s1.acted"))
         self.assertEqual(self.to_open(), [])
 
 

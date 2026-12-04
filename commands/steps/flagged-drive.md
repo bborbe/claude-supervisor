@@ -109,6 +109,11 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
    - `DECLINED:` / `HIDDEN` → `<stem>.acted`; the row is not re-asked, and nothing is written.
    - `FAILED: no such item` → `<stem>.acted` (`gone`); the card is no longer polled.
    - An open card, `NOT_OPERATOR_ANSWERED:` and an unreadable poll write nothing.
+   - **An answered row is re-read before anything is written.** If it moved since the card was
+     posted — already approved, now flagged, now at another phase, now live, its `hold`/`next`/
+     `backlog` status gone, or no longer resolvable open — the answer is recorded as `stale` and
+     nothing is written, because the state it asked about no longer exists. If the row cannot be
+     read at all, nothing is written and no `.acted` is set, so the next round polls it again.
 
    ⚠️ **Only the row the card named is ever written.** A per-row card cannot approve, start or hand
    back any other row, whatever the answer says. This step never opens: the delegate holds no open

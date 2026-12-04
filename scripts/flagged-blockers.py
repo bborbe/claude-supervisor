@@ -19,8 +19,10 @@ Called by `commands/steps/flagged-drive.md` (router row 16b). Four subcommands:
 
 `classify` never writes a vault field. `act` writes only what an **answered** operator card
 authorises, and only through `vault-cli`: `approve` for an `approve` row, `task set … status
-in_progress` for a `decide` row the operator started. Both are then appended to `to-open.txt`;
-the manager's round tail opens them with `/supervisor:open`, since this script holds no open path.
+in_progress` for a `decide` row the operator started. Before either, it re-reads the row and drops
+the answer when the row has moved since the card was posted (`stale_reason`) — a late answer never
+approves or starts a row somebody already resolved. Both are then appended to `to-open.txt`; the
+manager's round tail opens them with `/supervisor:open`, since this script holds no open path.
 
 ⚠️ **Every operator row gets its own card; the other kinds are routed, not carded.** An `open`
 row is opened by the tail under the standing spawn mandate, a `goal` or `drop blocker` row is one
@@ -523,16 +525,56 @@ def _run(cmd):
     return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
-def act(state_dir, attention_ask, run=_run, out=sys.stdout):
+def stale_reason(row, page):
+    """Why an answered row must NOT be acted on, or "" when it is still the row the card asked about.
+
+    The card was posted from a snapshot; a manager (or the operator, elsewhere) can resolve the
+    row before the answer is read. Applying a late answer would approve a row somebody already
+    approved, or open one already running — so the row is re-read and the answer is dropped when
+    the state it asked about is gone.
+
+    `page is None` counts as changed: a row vault-api can no longer resolve open is not the row
+    the card named.
+    """
+    if page is None:
+        return "the row no longer resolves open"
+    if row["action"] == "approve":
+        if page.get("flag"):
+            return "it is now flagged, so the flagged batch card owns its approval"
+        if (page.get("claude_session_id") or ""):
+            return "it now has a live session"
+        if page.get("phase") not in ("todo", ""):
+            return f"it is now at phase {page.get('phase')}"
+        return ""
+    if row["action"] == "decide":
+        status = page.get("status") or ""
+        if status not in ("hold", "backlog", "next"):
+            return f"its status is now {status or '(none)'}"
+        return ""
+    return ""
+
+
+def _vault_reader():
+    """A `(vault, name) -> page` reader backed by vault-api, built once per `act` run."""
+    index = Index()
+
+    def read(vault, name):
+        return index.get(vault, name)
+    return read
+
+
+def act(state_dir, attention_ask, run=_run, out=sys.stdout, read_row=None):
     """Act once on every stored card that has an answer. Returns the number of cards acted on.
 
-    Per card `<stem>.item` with no `<stem>.acted`: poll it; on an answer, interpret it against
-    `<stem>.plan.json`; approve the confirmed `approve` rows; append each confirmed row whose
-    approval succeeded (and every confirmed `open` row) to `to-open.txt`; write `.acted`.
-    An unmatched answer removes the stored card instead, so the next post asks again.
+    Per card `<stem>.item` with no `<stem>.acted`: poll it; on an answer, re-read the row and
+    drop the answer when the row has moved since the card was posted (SC3); otherwise interpret
+    it against `<stem>.plan.json`, approve or start the confirmed row, append it to
+    `to-open.txt`, and write `.acted`. An unmatched answer removes the stored card instead, so
+    the next post asks again.
     """
     import glob
     import os
+    reader = read_row or _vault_reader()
     done = 0
     for item in sorted(glob.glob(os.path.join(state_dir, "*.item"))):
         stem = item[: -len(".item")]
@@ -569,7 +611,31 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
             done += 1
             continue
         approved = started = handed = 0
+        retry = False
         for row in rows:
+            try:
+                page = reader(row["vault"], row["name"])
+            except Exception as err:  # noqa: BLE001 — an unreadable row must not be written blind
+                print(
+                    f"flagged drive: card {short} answered but the row could not be re-read "
+                    f"({err}) — nothing acted, the card stays for a retry",
+                    file=out,
+                )
+                retry = True
+                break
+            why_stale = stale_reason(row, page)
+            if why_stale:
+                # SC3: the row moved after the card was posted, so this answer is about a state
+                # that no longer exists. Record it as acted so it is not re-asked, and say why.
+                with open(stem + ".acted", "w", encoding="utf-8") as fh:
+                    fh.write("stale\n")
+                print(
+                    f"flagged drive: card {short} answered but {row['name']} changed since it was "
+                    f"posted — {why_stale}; nothing written",
+                    file=out,
+                )
+                done += 1
+                break
             if row["action"] == "approve":
                 # No `--assignee`: without it vault-cli keeps the task's CURRENT assignee and
                 # falls back to the current user only when there is none; passing the value the
@@ -592,6 +658,13 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout):
             with open(os.path.join(state_dir, "to-open.txt"), "a", encoding="utf-8") as fh:
                 fh.write(f"{row['vault']}|{row['name']}\n")
             handed += 1
+        if retry:
+            # The row could not be re-read, so nothing was written and `.acted` stays absent —
+            # the next round polls this card again rather than losing the answer.
+            continue
+        if os.path.exists(stem + ".acted"):
+            # The stale branch above already recorded this card and printed its own line.
+            continue
         with open(stem + ".acted", "w", encoding="utf-8") as fh:
             fh.write(verdict + "\n")
         if verdict == "declined":
