@@ -360,7 +360,7 @@ answer marker, so neither is counted as the operator's.
 **Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
-a TDR, any `approve:`. Also left: an `approve`-class card, a pick with no recommended option or
+a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
 with several, a hook menu (an `AskUserQuestion` modal — answered by keystroke, never by text), a
 pick whose producer is not a worker session, and any pick whose scope the answerer cannot tie to
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
@@ -375,6 +375,24 @@ supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answe
 tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, of the store
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
+
+## A routine approve-run card — the third row the answerer takes
+
+A headless worker's parked command reaches the operator as a `command-approval:` card, and
+`attention-controller#413` targets it at `goal:<the manager's subject>` so the goal manager can
+answer it. `scripts/gate-answer-check.py` answers it only when all four mechanical clauses hold —
+there is no rubric here, because the command tier is the classifier's answer, not the model's:
+
+| Clause | Enforced by | Fails as |
+|---|---|---|
+| the key | `dedup_key` starts `command-approval:` (the class alone is self-report) | `escalate` |
+| the target | the stored `target` is `goal:<a goal this manager serves>`, from `--self` | `escalate`, naming `target` |
+| the command tier | the fenced command re-classifies `manager`/`allowlist` via `permission-tier.py` `tier_for("Bash", …)` and runs no script file | `escalate` — `operator tier`, `script file`, or `unresolved` on error/timeout |
+| the option | exactly one `recommended` option | `escalate`, naming the option |
+
+⚠️ The answer is the **bare** label (`run it`), not `Manager answer, via supervisor: run it`:
+`attention-controller` `cmd/approve-run` `verdict()` releases only when the stored `answer.value`
+starts with `run it`. `--answerer manager` carries the manager voice, not the text.
 
 ## Standing grants — asking once for a permission you will keep hitting
 

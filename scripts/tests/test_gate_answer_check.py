@@ -870,12 +870,33 @@ class Approve(unittest.TestCase):
         self.assertEqual(out["recommended"], "run it")
         self.assertEqual(out["tier"], "manager")
 
-    def test_answer_argv_carries_recommended(self):
+    def test_answer_argv_sends_the_bare_label(self):
+        # ⚠️ BARE `run it`: attention-controller cmd/approve-run `verdict()` releases only
+        # when the stored answer.value starts with the label; the prefixed form reads
+        # `unanswered` and the helper never releases the command.
         out = run(item=self.card(), scope=self.SCOPE)
         argv = gac.answer_argv(out)
         self.assertIsNotNone(argv)
-        self.assertIn("Manager answer, via supervisor: run it", argv)
+        self.assertIn("run it", argv)
+        self.assertNotIn("Manager answer, via supervisor: run it", argv)
         self.assertIn("manager", argv)
+
+    def test_answer_argv_none_when_kill_switch_off(self):
+        out = run(item=self.card(), scope=self.SCOPE)
+        with mock.patch.object(gac, "PICK_ANSWERING_ENABLED", False):
+            self.assertIsNone(gac.answer_argv(out))
+
+    def test_script_file_command_escalates(self):
+        # The permission arm refuses a script file; the same command must not ride an
+        # approve card instead.
+        out = run(item=self.card(payload="```\nbash /tmp/x.sh\n```"), scope=self.SCOPE)
+        self.assertEqual(out["verdict"], gac.ESCALATE)
+        self.assertIn("script file", out["why"])
+
+    def test_above_ceiling_skips(self):
+        out = run(item=self.card(), scope=self.SCOPE, max_tier="allowlist")
+        self.assertEqual(out["verdict"], gac.SKIP)
+        self.assertIn("ceiling", out["why"])
 
     def test_kill_switch_skips_approve(self):
         with mock.patch.object(gac, "PICK_ANSWERING_ENABLED", False):

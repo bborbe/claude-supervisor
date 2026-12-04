@@ -29,12 +29,14 @@ Three card kinds, one verdict line each — `kind` says which:
   2. the target — the stored `target` is `goal:<a goal this manager serves>`, derived from
      `--self`; a card targeted at another subject, or `fleet`, is not this manager's
   3. the command tier — the fenced command re-classifies `manager` or `allowlist` through
-     the same `permission-tier.py` `tier_for("Bash", …)` the park path uses; an operator
-     verdict, a failed call or a timeout all fail closed to the operator
+     the same `permission-tier.py` `tier_for("Bash", …)` the park path uses, and runs no
+     script file; an operator verdict, a failed call or a timeout all fail closed to the
+     operator
   4. exactly one recommended option — the answer is that option, never another
 
-Ownership (steps 3–5 of the permission list) runs before all four, so a manager still only
-answers a card raised by a worker in its own subject.
+Clause 1 runs at the routing site, before ownership; clauses 2–4 run after it. Ownership
+(steps 3–5 of the permission list) still gates every clause, so a manager only answers a
+card raised by a worker in its own subject.
 
 One JSON line per `--item`, carrying `verdict`:
 
@@ -568,7 +570,7 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
         if answering and expect != out["expect"]:
             return done(SKIP, "expect mismatch: the card changed since it was judged")
         return decide_approve(item, out, done, why, task_files, producer, scope,
-                              tier_mod, allowlist)
+                              tier_mod, allowlist, max_tier=max_tier)
 
     if out["kind"] == "pick":
         out["expect"] = pick_hash(item)
@@ -704,6 +706,11 @@ def manager_subjects(scope):
 
     A goal manager's scope carries its goal titles; an unresolved scope carries none, and an
     empty set refuses (fail closed) rather than matching every card.
+
+    ⚠️ Goal subjects ONLY, by design: `attention-controller` `resolveTarget` falls through to
+    the goal owner, so a routine approve card is targeted `goal:<title>`. A topic manager's
+    `topic:<title>` card is not this arm's and escalates — the topic tier answers no approve
+    card today.
     """
     goals = getattr(scope, "self_goals", None) or []
     return {"goal:%s" % g for g in goals}
@@ -831,12 +838,17 @@ def decide_question(question, item, out, done, own_why, task_files, producer):
     return done(ANSWERABLE, "%s; one recommended option, no operator-only class" % own_why)
 
 
-def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_mod, allowlist):
+def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_mod, allowlist,
+                   max_tier="operator"):
     """A routine approve-run card, gated by the four clauses. Every failure names its clause.
 
     The widening this arm is: a manager may now release a `command-approval:` card, a class
     only the operator could answer before. The four clauses are the WHOLE of that widening,
     and each fails closed — a card that misses any one is the operator's, as it was.
+
+    Clause 1 (the key) is enforced at the routing site, BEFORE ownership; clauses 2–4 run here,
+    after it. Ownership still gates every clause, so a manager only answers a card raised by a
+    worker in its own subject.
     """
     # Clause 2 — the target names this manager's OWN kinded subject, derived from `--self`.
     target = item.get("target")
@@ -844,15 +856,6 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
     if not subjects or target not in subjects:
         return done(ESCALATE, "target %r is not this manager's subject" % (target or "unset"))
     out["target"] = target
-
-    # Clause 4 — exactly one recommended option, and it is the one the answer will carry.
-    choice = recommended_option(item)
-    if choice is None:
-        return done(ESCALATE, "no single recommended option")
-    out["recommended"] = choice
-    out["options"] = option_labels(item)
-    out["payload"] = str(item.get("payload") or "")[:PICK_TEXT_CAP]
-    out["context"] = str(item.get("context") or "")[:PICK_TEXT_CAP]
 
     # Clause 3 — the fenced command classifies manager or allowlist, fail closed. An exec
     # error, a timeout or any other classifier failure is the operator's, never an allow.
@@ -869,9 +872,26 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
     except Exception as err:  # a failed or timed-out classifier fails CLOSED
         return done(ESCALATE, "command tier unresolved (%s) — fail closed" % type(err).__name__)
     reading = reading if isinstance(reading, dict) else {}
-    if reading.get("tier") not in ("allowlist", "manager"):
+    tier = reading.get("tier")
+    if tier not in ("allowlist", "manager"):
         return done(ESCALATE, "operator tier: %s" % (reading.get("reason") or "unclassified"))
-    out["tier"], out["form"] = reading.get("tier"), reading.get("form")
+    if _RANK.get(tier, 3) > _RANK.get(max_tier, 3):
+        return done(SKIP, "tier %r is above this path's ceiling %r — left for the gate-answerer"
+                    % (tier, max_tier))
+    if runs_script_file(command, tier_mod):
+        # The permission arm refuses this at its own step; the same command must not ride an
+        # approve card instead, where its body is code no check here has read.
+        return done(ESCALATE, "Bash runs a script file — unseen code")
+    out["tier"], out["form"] = tier, reading.get("form")
+
+    # Clause 4 — exactly one recommended option, and it is the one the answer will carry.
+    choice = recommended_option(item)
+    if choice is None:
+        return done(ESCALATE, "no single recommended option")
+    out["recommended"] = choice
+    out["options"] = option_labels(item)
+    out["payload"] = str(item.get("payload") or "")[:PICK_TEXT_CAP]
+    out["context"] = str(item.get("context") or "")[:PICK_TEXT_CAP]
 
     if task_files is None:
         return done(ESCALATE, "brief unreadable: vault pages could not be walked")
@@ -879,7 +899,7 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
         return done(ESCALATE, "brief unreadable: %d vault pages stamp %s" % (len(task_files), producer[:8]))
     out["task_file"] = str(task_files[0])
     return done(ANSWERABLE, "%s; approve card, target matches, %s tier, one recommended option"
-                % (own_why, reading.get("tier")))
+                % (own_why, tier))
 
 
 def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
@@ -896,9 +916,12 @@ def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
         return base + ["--decision", "deny",
                        "--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
                        "--answerer", "manager"]
-    if verdict.get("kind") == "approve" and verdict.get("recommended"):
-        return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
-                       "--answerer", "manager"]
+    if verdict.get("kind") == "approve" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
+        # ⚠️ BARE label, never MANAGER_PREFIX: `attention-controller` `cmd/approve-run`
+        # `verdict()` releases only when `answer.value` starts with `run it`; the prefixed
+        # form reads `unanswered`, the helper polls to PENDING, and the command never runs.
+        # The manager voice rides `--answerer manager` (answer.answerer), not the text.
+        return base + ["--answer-text", verdict["recommended"], "--answerer", "manager"]
     if verdict.get("kind") == "pick" and verdict.get("recommended") and PICK_ANSWERING_ENABLED:
         return base + ["--answer-text", "%s %s" % (MANAGER_PREFIX, verdict["recommended"]),
                        "--answerer", "manager"]
