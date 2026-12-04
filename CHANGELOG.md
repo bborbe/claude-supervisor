@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.87.2
 
 - fix: **the headless permission park waits long enough for its card to reach the operator.** Rule R17 — a channel's window must outlast the card's route to its last answerer — was violated by the park: a manager-tier permission card climbs goal (120 s) → topic (300 s) → fleet (600 s) → operator, and the park denied at 900 s (15 min), inside that route. `DefaultPermissionTimeout` is now READ from `attention-controller`'s `pkg/windows` (`windows.Default.HeadlessPark()`), the single definition of every escalation delay and channel window, so the value is 1020 s and a second copy of the number cannot drift below the route again. `DefaultPendingTurnStaleAfter` moves with it (a `var`, since the definition is read at init). Change set: `pkg/supervisor.go`, `pkg/idle_reaper.go`, `pkg/idle_reaper_test.go`, `go.mod`, `go.sum`, `CHANGELOG.md`. Task: c70d4c79-3976-4280-a06a-4c9c425f1f38
 
