@@ -16,7 +16,7 @@ A card the manager answers does not reach a worker sitting on a rendered modal. 
 
 ## The path
 
-`hooks/hooks.json` declares `scripts/worker-question-router.py` as a second `PreToolUse: AskUserQuestion` hook, after `manager-menu-guard.py`, with a 320 s timeout.
+`hooks/hooks.json` declares `scripts/worker-question-router.py` as a second `PreToolUse: AskUserQuestion` hook, after `manager-menu-guard.py`, with a 1100 s timeout.
 
 1. **Only a session the spawn ledger proves is a worker is routed.** `session-ownership.py` is the one definition: a supervisor-spawned session has a ledger record, and only a record declaring `role: manager` or `role: human` excludes it. **Absence from the ledger is a manager** — a session started by hand (`/supervisor:open` in a plain wezterm tab) and the operator's own Direct window write no record — so their `AskUserQuestion` renders its modal untouched. A manager's menu is `manager-menu-guard.py`'s business; routing it back would loop.
 2. **Only a tab worker is routed.** A headless worker (`entrypoint: sdk-cli`) already has a decided path — its question parks for the manager through `claude-wrapper` — so anything but `entrypoint: cli` falls through.
@@ -25,7 +25,7 @@ A card the manager answers does not reach a worker sitting on a rendered modal. 
 5. On a match the hook writes the `<sid>.answer.json` marker — the file `~/.claude/hooks/attention-log.py` reads when it stamps the close line — and exits 2 with `Manager answer, via supervisor: <option>`, which the worker adopts as the answer. ⚠️ **A fresh marker is never overwritten**: the answering path (`attention-answer.py`, `server/answer-marker.mjs`) writes the same file with the party it actually served, and that attribution is authoritative. When the hook must fill a gap it records `operator` for the operator's arms (the board, `--by operator`, the `attention-next` relay), `manager` only for `supervisor:gate-answerer`, and `other` for anything it cannot prove — so an operator's board answer can never be counted as a manager's. The same path also holds the manager-first carrier (`{"answers": …}` written by `attention-ask.py`'s `decline`), so the write merges into the existing dict rather than replacing it; a stale marker (older than the reader's 900 s window) is replaced.
 6. Anything else lets the modal render as it does today.
 
-The poll budget is clamped below the manifest's 320 s: the ledger read, the card post and the loop's last subprocess call are bounded at 75 s, so the default budget is 210 s and the cap is 240 s. A `SUPERVISOR_WORKER_QUESTION_TIMEOUT_S` above the cap is clamped, never obeyed.
+The poll budget is clamped below the manifest's 1100 s: the ledger read, the card post and the loop's last subprocess call are bounded at 75 s, rounded to an 80 s overhead, so the budget is 1020 s. A `SUPERVISOR_WORKER_QUESTION_TIMEOUT_S` above the cap is clamped, never obeyed. ⚠️ 1020 s is not a local choice — it is `worker_question_seconds` in `attention-controller`'s `pkg/windows/windows.json`, and rule R17 requires it to be at least the card's route to the operator (goal → topic → fleet → operator = 120 + 300 + 600 s).
 
 The card itself is bounded: `expires_at` is the poll budget plus a 60 s grace, so a question nobody answers leaves the board instead of living forever. No option is marked recommended — the question carried no recommendation, and a first-option default would be a nudge.
 
@@ -49,6 +49,10 @@ Two reasons are recorded distinctly so a count cannot hide a defect:
 Records land in `~/.claude/state/worker-question-router/<session_id>.jsonl`; `SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR` overrides the directory.
 
 Kill switch: `SUPERVISOR_WORKER_QUESTION_ROUTING=off` — allows every call and records its own line, so a switched-off hook is distinguishable from a dead one.
+
+## Delivery reach
+
+The carrier this path uses is `scripts/deliver-message.py`, and its reach is stated in the text its own `--help` prints: a session in the wrapper roster, a session only in the daemon's MCP `list_agents` (a live tab manager), and a session in neither — read that text rather than restating it here.
 
 ## What this does not do
 

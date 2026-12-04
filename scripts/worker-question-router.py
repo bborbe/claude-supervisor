@@ -95,17 +95,24 @@ ANSWER_TTL_S = 900.0
 #: forever on the board.
 CARD_TTL_GRACE_S = 60.0
 
-#: `hooks/hooks.json` declares 320 s for this hook, and the hook must finish
-#: INSIDE it — a call the harness kills at 320 s returns no verdict at all, which
-#: is worse than an allowed modal. Everything before the poll loop is bounded:
-#: the ledger read (2 × 15 s), the card post (2 × 15 s) and the loop's own last
-#: subprocess call (15 s) come to 75 s of overhead, so the poll budget is capped
-#: at 240 s and the default sits below it. A manager answering inside the
-#: documented ≤60 s target never sees the difference.
-MANIFEST_TIMEOUT_S = 320.0
+#: `hooks/hooks.json` declares 1100 s for this hook, and the hook must finish
+#: INSIDE it — a call the harness kills at its timeout returns no verdict at all,
+#: which is worse than an allowed modal. Everything before the poll loop is
+#: bounded: the ledger read (2 × 15 s), the card post (2 × 15 s) and the loop's
+#: own last subprocess call (15 s) come to 75 s of overhead, rounded to 80 s, so
+#: the poll budget is capped at 1020 s.
+#:
+#: ⚠️ 1020 s is not a local choice: it is `worker_question_seconds` in
+#: `attention-controller`'s `pkg/windows/windows.json`, the single definition of
+#: every escalation delay and channel window. Rule R17 requires a question's
+#: channel to outlast the card's route to the operator (goal → topic → fleet →
+#: operator = 120 + 300 + 600 s), and the card this hook posts is a `pick` card
+#: that climbs that route. A budget below it abandons the worker's question
+#: before the operator can ever see it. Change it in the definition, not here.
+MANIFEST_TIMEOUT_S = 1100.0
 OVERHEAD_S = 80.0
 MAX_BUDGET_S = MANIFEST_TIMEOUT_S - OVERHEAD_S
-DEFAULT_TIMEOUT_S = 210.0
+DEFAULT_TIMEOUT_S = 1020.0
 POLL_INTERVAL_S = 2.0
 POLL_CALL_TIMEOUT_S = 15.0
 
