@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "if [ -x \"$HOME/.local/bin/attention-controller-permission-answer-hook\" ]; then exec \"$HOME/.local/bin/attention-controller-permission-answer-hook\"; fi; echo 'permission-answer-hook: not installed — allowing the prompt to reach the operator' >&2; exit 0",
-            "timeout": 590
+            "timeout": 1080
           }
         ]
       }
@@ -26,7 +26,7 @@
             "type": "command",
             "command": "python3",
             "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/worker-question-router.py"],
-            "timeout": 320
+            "timeout": 1100
           }
         ]
       },
