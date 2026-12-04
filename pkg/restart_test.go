@@ -476,3 +476,63 @@ var _ = ginkgo.Describe("resolveRestartMode", func() {
 		gomega.Expect(strings.Contains(err.Error(), "not a restart mode")).To(gomega.BeTrue())
 	})
 })
+
+// sc3Caps refuses an UNNAMED worker start at the soft limit and admits an
+// operator-named one — the soft-to-hard exemption SC3's second clause is about.
+//
+// ⚠️ The exemption is the caller's assertion, never inferred: this fake exists so
+// the test can prove the restart passes `operator_named` through to the cap
+// rather than swallowing it.
+type sc3Caps struct{}
+
+func (sc3Caps) CheckWorker(_ context.Context, _ string, operatorNamed bool) error {
+	if operatorNamed {
+		return nil
+	}
+	return errors.Errorf(
+		context.Background(),
+		"the worker cap is reached: 3 live, 3 allowed (axis \"worker\", \"spawn.maxWorkerSoft\")",
+	)
+}
+
+func (sc3Caps) CheckManager(context.Context, string, []string, bool) error { return nil }
+
+func (sc3Caps) ReserveStart(context.Context) error { return nil }
+
+var _ = ginkgo.Describe("restartSession caps", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	ginkgo.It("refuses an unnamed restart at the soft cap and admits an operator-named one", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Label: "task"},
+			}},
+			Caps:        sc3Caps{},
+			Supervisor:  &toolSupervisor{live: make(chan Event, 8)},
+			KillProcess: func(int) error { return nil },
+		}
+		// Unnamed: the cap refuses, and the preflight runs BEFORE the kill, so the
+		// target is still alive when this returns.
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("cap is reached"))
+
+		// Operator-named: the same restart passes the soft cap.
+		_, err = server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id":     "s1",
+			"prompt":         "continue",
+			"operator_named": true,
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+})
