@@ -56,7 +56,11 @@ homebrew_casks:
     commit_author:
       name: goreleaser-bot
       email: goreleaser@benjamin-borbe.de
-    # The binary is unsigned; strip the download quarantine so it runs without a
+    # `install_steps` is emitted by goreleaser as Homebrew's `postflight_steps`
+    # stanza (Homebrew cask DSL, cask/dsl.rb builds it via InstallSteps), and
+    # `{{staged_path}}` is a valid install-step template token (install_steps.rb).
+    # This is the same shape vault-cli's cask uses and installs cleanly from. The
+    # binary is unsigned, so this strips the download quarantine and avoids a
     # Gatekeeper "unidentified developer" prompt on first use.
     hooks:
       post:
