@@ -458,6 +458,29 @@ class Routing(unittest.TestCase):
         plan["cycles"] = [{"vault": V, "loop": ["A", "B", "A"]}]
         self.assertTrue(any("cycle, no action: A -> B -> A" in ln for ln in fb.render_lines(plan)))
 
+    def test_render_fallback_line_escalates_rather_than_cards(self):
+        """A manager-less goal row is escalated; the render must never say it needs an operator."""
+        lines = fb.render_lines(plan_of(("G", "goal")))
+        fallback = [ln for ln in lines if ln.startswith("  no manager:")]
+        self.assertEqual(len(fallback), 1)
+        self.assertIn("escalate to the Fleet Manager", fallback[0])
+        self.assertNotIn("operator card", fallback[0])
+
+    def test_check_lines_are_pipe_separated_and_survive_spaces(self):
+        """The step reads these with IFS='|'; a space-separated form would tear a name apart."""
+        name = "A Task With Spaces In Its Name"
+        lines = fb.check_lines(plan_of((name, "check")))
+        self.assertEqual(lines, [f"{V}|{name}|"])
+
+    def test_check_lines_are_empty_when_nothing_is_a_check_row(self):
+        self.assertEqual(fb.check_lines(plan_of(("Alpha", "approve"))), [])
+
+    def test_check_lines_carry_no_pipe_inside_a_field(self):
+        plan = plan_of(("Ghost", "check"))
+        plan["blockers"][0]["why"] = "no page"
+        vault, name, why = fb.check_lines(plan)[0].split("|")
+        self.assertEqual((vault, name, why), (V, "Ghost", "no page"))
+
 
 class RowCardAnswers(unittest.TestCase):
     """SC1/SC3 — a per-row card is read by its own option pair."""
@@ -671,10 +694,13 @@ class Act(unittest.TestCase):
         self.assertEqual(fb.row_cards(plan)[0]["options"], ["start now", "leave as ai_review"])
 
     def test_an_approval_since_the_card_is_stale(self):
+        """`task approve` moves the row `todo → planning` in the same write, so the phase is the
+        signal. The list projection carries no `approved_at`, which is why the guard reads phase."""
         self.card("s1", "a" * 32, name="Alpha", action="approve")
-        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
-                     pages={"Alpha": {"phase": "todo", "status": "in_progress", "flag": False,
-                                      "claude_session_id": "", "approved_at": "2026-12-04T14:00:00Z"}})
+        out = self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                           pages={"Alpha": {"phase": "planning", "status": "in_progress",
+                                            "flag": False, "claude_session_id": ""}})
+        self.assertIn("phase is now planning", out)
         self.assertEqual(self.to_open(), [])
         self.assertFalse(any("approve" in c for c in self.calls))
 
@@ -713,7 +739,7 @@ class Act(unittest.TestCase):
             self.calls.append(cmd)
             return types.SimpleNamespace(stdout="ANSWERED: option: approve and open", returncode=0)
 
-        fb.act(self.dir, "aa.py", run=run, out=out, read_row=boom)
+        fb.act(self.dir, "aa.py", run=run, out=out, read_row=boom, live_of=lambda: set())
         self.assertIn("could not be re-read", out.getvalue())
         self.assertFalse(self.exists("s1.acted"))
         self.assertEqual(self.to_open(), [])

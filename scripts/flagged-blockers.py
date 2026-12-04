@@ -365,8 +365,9 @@ def routing(plan):
 
     `open` rows carry no card — the round tail opens them under the standing spawn mandate.
     `message` rows are one `SendMessage` each, to the managers that own them. `fallback` rows
-    are `goal` / `drop blocker` rows with no live manager — the only non-operator rows that
-    become an operator card. `silent` rows are already carded elsewhere. `render_only` rows
+    are `goal` / `drop blocker` rows with no live manager: they are **escalated to the Fleet
+    Manager**, never carded for the operator, because there is no answer the operator could give
+    that this step can act on. `silent` rows are already carded elsewhere. `render_only` rows
     are reported in the render and carded only after a second unresolved round.
     """
     out = {"open": [], "message": [], "fallback": [], "silent": [], "render_only": []}
@@ -417,7 +418,7 @@ def render_lines(plan):
     for b in r["render_only"]:
         lines.append(f"  check: {b['name']} — {b['why']}")
     for b in r["fallback"]:
-        lines.append(f"  no manager: {b['name']} — {b['action']}, needs an operator card")
+        lines.append(f"  no manager: {b['name']} — {b['action']}, escalate to the Fleet Manager")
     for c in plan["cycles"]:
         lines.append(f"  cycle, no action: {' -> '.join(c['loop'])}")
     return lines
@@ -577,8 +578,11 @@ def stale_reason(row, page, live):
     if row["action"] == "approve":
         if page.get("flag"):
             return "it is now flagged, so the flagged batch card owns its approval"
-        if page.get("approved_at") or page.get("approved_by"):
-            return "it has since been approved"
+        # ⚠️ No `approved_at` read here, deliberately. The `?status=` list projection this reader
+        # uses carries no `approved_at` / `approved_by` — `classify` has to fetch those separately
+        # through `Index.frontmatter` — so a branch on them would never fire. It is also
+        # unnecessary: `vault-cli task approve` moves the row `todo → planning` in the same write,
+        # so the phase comparison below is the guard that catches an approval made since the card.
         if (page.get("phase") or "") != (row.get("phase") or ""):
             return f"its phase is now {page.get('phase') or '(none)'}"
         return ""

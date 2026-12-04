@@ -20,7 +20,7 @@ The step reads the census, sorts every unclaimed blocker into one action, and ro
 |---|---|---|
 | `approve`, `decide` | the operator | one card each, with options — the only operator cards |
 | `open` | the round tail | `to-open.txt`, opened under the standing spawn mandate — no card |
-| `goal`, `drop blocker` | that row's manager | one `SendMessage`; an operator card only when no manager is live |
+| `goal`, `drop blocker` | that row's manager | one `SendMessage`; **escalated to the Fleet Manager** when no manager is live — never an operator card |
 | `stalled`, `approval card` | already carded elsewhere | nothing — no second mention |
 | `check` | the render | reported, carded only after a second unresolved round |
 
@@ -70,8 +70,8 @@ One per listed blocker, chosen by `scripts/flagged-blockers.py` (`action_for`):
 | `approve` | an unflagged task at `phase: todo` with no `approved_at` | one operator card; on `approve and open` → approved (`vault-cli task approve --by operator`), then opened by the tail |
 | `open` | an approved task with no live session, not `progress-stalled` | opened by the tail from `to-open.txt` — **no card, no answer needed** |
 | `decide` | a task at `hold`, `backlog` or `next`, or one parked at `ai_review` / `human_review` | one operator card (`start now` / `leave as <its status or review phase>`); on `start now` → status `in_progress`, then opened by the tail |
-| `goal` | a goal page | one `SendMessage` to its own manager; an operator card only when no manager is live |
-| `drop blocker` | an `aborted` task | one `SendMessage` to the managers of the rows it holds; an operator card only when none is live |
+| `goal` | a goal page | one `SendMessage` to its own manager; **escalated to the Fleet Manager** when no manager is live — never an operator card |
+| `drop blocker` | an `aborted` task | one `SendMessage` to the managers of the rows it holds; **escalated to the Fleet Manager** when none is live — never an operator card |
 | `approval card` | a flagged task awaiting approval | nothing — `flagged-batch-card.md` owns it |
 | `stalled` | a flagged blocker whose census reason is `progress-stalled` | nothing — the wrapper's stall card owns it |
 | `check` | a name vault-api cannot resolve open, or an approved row still at `todo` | reported in the render; carded only after a second unresolved round |
@@ -178,12 +178,16 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 
      ```bash
      python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part checks > /tmp/flagged-checks.txt
+     # The marker is keyed on `vault|name` ONLY — never on the `why` text. The reason is a
+     # classification detail that can change between rounds while the row is still unresolved,
+     # and keying on it would reset the two-round count every time the wording moved.
+     cut -d'|' -f1,2 /tmp/flagged-checks.txt > /tmp/flagged-check-keys.txt
      # Drop markers for rows that are no longer `check`, so a row that resolves and later returns
      # starts a fresh two-round count rather than carding on its first sight.
      if [ -d "$STATE_DIR" ]; then
        for m in "$STATE_DIR"/check-*.seen; do
          [ -e "$m" ] || continue
-         grep -qxF "$(cat "$m")" /tmp/flagged-checks.txt || rm -f "$m"
+         grep -qxF "$(cat "$m")" /tmp/flagged-check-keys.txt || rm -f "$m"
        done
      fi
      while IFS='|' read -r vault name why; do
@@ -196,7 +200,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
            --risk routine)
          printf '%s\n' "$OUT"
        else
-         printf '%s|%s|%s\n' "$vault" "$name" "$why" > "$MARK"
+         printf '%s|%s\n' "$vault" "$name" > "$MARK"
        fi
      done < /tmp/flagged-checks.txt
      ```
@@ -217,13 +221,29 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
    ```bash
    python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part rowcards > /tmp/flagged-rowcards.jsonl
    while IFS= read -r row; do
-     KEY=$(printf '%s' "$row" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dedup_key"])')
+     # ONE interpreter per row, not six: every field the loop needs — key, liveness ref,
+     # recommendation, payload, the stored one-row plan and the option labels — comes back in a
+     # single NUL-separated read.
+     # ⚠️ Read into named variables, never an indexed array: this step runs under bash AND under
+     # zsh (a manager session's Bash tool is zsh on macOS), and zsh indexes arrays from 1 while
+     # bash indexes from 0 — `${F[0]}` silently reads the wrong field in one of them. `read -d ''`
+     # and `OPT+=(...)` behave identically in both.
+     OPT=()
+     {
+       IFS= read -r -d '' KEY
+       IFS= read -r -d '' LREF
+       IFS= read -r -d '' REC
+       IFS= read -r -d '' PAY
+       IFS= read -r -d '' PLAN
+       while IFS= read -r -d '' o; do OPT+=(--option "$o"); done
+     } < <(printf '%s' "$row" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+fields = [r["dedup_key"], r["liveness_ref"], r["recommend"], r["payload"],
+          json.dumps({"row_card": True, "blockers": [r]})] + list(r["options"])
+sys.stdout.write("\0".join(fields) + "\0")')
      STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
      [ -f "$STEM.acted" ] && continue
-     LREF=$(printf '%s' "$row" | python3 -c 'import json,sys; print(json.load(sys.stdin)["liveness_ref"])')
-     OPT=(); while IFS= read -r o; do OPT+=(--option "$o"); done < <(printf '%s' "$row" | python3 -c 'import json,sys; [print(o) for o in json.load(sys.stdin)["options"]]')
-     REC=$(printf '%s' "$row" | python3 -c 'import json,sys; print(json.load(sys.stdin)["recommend"])')
-     PAY=$(printf '%s' "$row" | python3 -c 'import json,sys; print(json.load(sys.stdin)["payload"])')
      OUT=$(python3 "$P/attention-ask.py" post \
        --producer-kind manager \
        --dedup-key "$KEY" \
@@ -235,7 +255,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
      ID=$(printf '%s\n' "$OUT" | sed -n 's/^ITEM_ID: //p')
      if [ -n "$ID" ]; then
        printf '%s\n' "$ID" > "$STEM.item"
-       printf '%s' "$row" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(json.dumps({"row_card": True, "blockers": [r]}))' > "$STEM.plan.json"
+       printf '%s' "$PLAN" > "$STEM.plan.json"
      fi
    done < /tmp/flagged-rowcards.jsonl
    ```
