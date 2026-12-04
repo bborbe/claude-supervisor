@@ -179,6 +179,16 @@ check: check-manager-allowlist check-topic-goal-row-legend
 	@python3 -c "import json;[json.load(open(f)) for f in ['.claude-plugin/plugin.json','.claude-plugin/marketplace.json','server/package.json','server/policy.json','server/manager-allowlist.json']]" && echo "  manifests parse"
 	@test ! -e .mcp.json && test -f README.md && echo "  plugin files present"
 
+# The plugin's hook windows are copies of attention-controller's one definition
+# (`pkg/windows/windows.json`) because a hook manifest is static JSON and cannot
+# import Go. This target reads the canonical file at the pinned release and fails
+# when the copies disagree, so a definition change without a plugin update is a
+# red check rather than a silent regression. Needs network: an unreadable
+# definition FAILS here (`WINDOWS_CHECK_OFFLINE=1` is the knowing opt-out).
+.PHONY: check-windows
+check-windows:
+	@python3 -m unittest discover -s scripts/tests -p "test_windows_definition.py" && echo "  hook windows match the shared definition"
+
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
 # in the worst direction — the doc is the half a reader trusts, the JSON is the half that decides.

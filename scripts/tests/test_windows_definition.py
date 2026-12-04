@@ -37,10 +37,21 @@ CANONICAL_URL = (
     + "/pkg/windows/windows.json"
 )
 
-#: The hook's own startup/teardown allowance. The manifest `timeout` is the kill
-#: deadline, so it must exceed the window by at least this much or the hook is
-#: cancelled before it can return a verdict.
-OVERHEAD_S = 60
+#: The hooks' own startup/teardown allowances, per hook — they are not the same
+#: hook and do not carry the same overhead. The router's is its own
+#: `OVERHEAD_S` (80 s: the ledger read, the card post and the loop's last
+#: subprocess call, rounded up); the permission hook's is its two 10 s graces
+#: plus process startup, rounded to 60 s. The manifest `timeout` is the kill
+#: deadline, so it must exceed the window by at least its own allowance or the
+#: hook is cancelled before it can return a verdict.
+ROUTER_OVERHEAD_S = 80
+PERMISSION_OVERHEAD_S = 60
+
+#: Set to `1` to allow an offline run to pass. Unset (the default, and what CI
+#: and `make check-windows` use) makes an unreadable definition a FAILURE — a
+#: skip that exits 0 is indistinguishable from a pass, which is the defect this
+#: whole module exists to remove.
+OFFLINE_ENV = "WINDOWS_CHECK_OFFLINE"
 
 ROUTE_S = 120 + 300 + 600
 
@@ -63,12 +74,24 @@ class WindowsDefinitionTest(unittest.TestCase):
         try:
             cls.definition = fetch_definition()
         except Exception as err:  # noqa: BLE001 — any failure is "cannot read"
-            raise unittest.SkipTest(
-                "SKIP IS NOT A PASS: could not read the canonical definition at "
+            if os.environ.get(OFFLINE_ENV) == "1":
+                raise unittest.SkipTest(
+                    "offline run ("
+                    + OFFLINE_ENV
+                    + "=1) — the definition at "
+                    + CANONICAL_URL
+                    + " was not read ("
+                    + str(err)
+                    + "). This pass says NOTHING about whether the copies agree."
+                )
+            raise AssertionError(
+                "could not read the canonical definition at "
                 + CANONICAL_URL
                 + " ("
                 + str(err)
-                + "). Run `make check-windows` with network access."
+                + "). A skip that exits 0 is not a pass; set "
+                + OFFLINE_ENV
+                + "=1 only when you knowingly want an unverified run."
             )
         cls.router = load_router()
         with open(HOOKS, encoding="utf-8") as handle:
@@ -112,14 +135,14 @@ class WindowsDefinitionTest(unittest.TestCase):
     def test_the_permission_hook_manifest_outlasts_the_definition(self):
         self.assertGreaterEqual(
             self.permission_hook_timeout(),
-            self.definition["tab_hook_seconds"] + OVERHEAD_S,
+            self.definition["tab_hook_seconds"] + PERMISSION_OVERHEAD_S,
             "the permission hook's manifest timeout would kill it before its window closes",
         )
 
     def test_the_question_hook_manifest_outlasts_the_router_budget(self):
         self.assertGreaterEqual(
             self.worker_question_timeout(),
-            self.router.MAX_BUDGET_S + OVERHEAD_S,
+            self.router.MAX_BUDGET_S + ROUTER_OVERHEAD_S,
             "the question hook's manifest timeout would kill it before its budget closes",
         )
 
