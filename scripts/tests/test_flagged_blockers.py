@@ -26,8 +26,9 @@ aa = load("attention_ask", "attention-ask.py")
 V = "v"
 
 
-def task(title, status="in_progress", phase="execution", flag=False, blocked_by=(), session="", tid=None):
-    return {
+def task(title, status="in_progress", phase="execution", flag=False, blocked_by=(), session="", tid=None,
+         goals=(), defer_date=None):
+    page = {
         "id": tid or title,
         "title": title,
         "vault": V,
@@ -36,7 +37,11 @@ def task(title, status="in_progress", phase="execution", flag=False, blocked_by=
         "flag": flag,
         "blocked_by": [f"[[{b}]]" for b in blocked_by],
         "claude_session_id": session,
+        "goals": [f"[[{g}]]" for g in goals],
     }
+    if defer_date is not None:
+        page["defer_date"] = defer_date
+    return page
 
 
 def goal(title):
@@ -79,10 +84,15 @@ def held(name, reason):
     return {"vault": V, "kind": "task", "name": name, "reason": reason}
 
 
-def run(cen, tasks, goals=(), live=(), frontmatter=None):
+def run(cen, tasks, goals=(), live=(), frontmatter=None, manager_of=None, now=None):
+    """Classify one fixture. `manager_of` defaults to "every subject has a live manager", so a
+    test that does not model the fleet keeps the pre-`needs manager` behaviour; pass a resolver
+    returning None to exercise that split."""
     api = FakeAPI(tasks, goals, frontmatter)
     index = fb.Index(fetch=api, base="http://localhost:9091")
-    return fb.classify(cen, index, set(live)), api
+    if manager_of is None:
+        manager_of = lambda vault, subject: "some-manager"
+    return fb.classify(cen, index, set(live), manager_of=manager_of, now=now), api
 
 
 def actions(plan):
@@ -200,6 +210,125 @@ class Chains(unittest.TestCase):
         self.assertIn("A", lines[0])
         self.assertIn("B", lines[0])
         self.assertEqual(fb.confirm(plan, "y"), [])
+
+
+class NeedsManager(unittest.TestCase):
+    """SC1/SC2 — an unapproved row the vault's gate would refuse is never offered for approval.
+
+    `vault-cli task approve` refuses a row whose subjects all resolve no live manager
+    (`require_manager_on_approve`), so an `approve and open` card for such a row spends the
+    operator's answer on nothing. The row is `needs manager` instead — escalated, never carded.
+    """
+
+    def test_a_goal_that_resolves_no_manager_is_needs_manager(self):
+        plan, _ = run(
+            census(blocked("F", "Todo")),
+            [task("F", flag=True), task("Todo", phase="todo", goals=["A Goal"])],
+            manager_of=lambda vault, subject: None,
+        )
+        self.assertEqual(actions(plan), {"Todo": "needs manager"})
+        self.assertIn("A Goal", plan["blockers"][0]["why"])
+        self.assertEqual(fb.row_cards(plan), [])
+
+    def test_a_goalless_row_probes_the_literal_no_goal(self):
+        """The gate probes `(no goal)` for a row with neither `managed_by` nor `goals:`."""
+        seen = []
+
+        def manager_of(vault, subject):
+            seen.append(subject)
+            return None
+
+        plan, _ = run(census(blocked("F", "Todo")), [task("F", flag=True), task("Todo", phase="todo")],
+                      manager_of=manager_of)
+        self.assertEqual(actions(plan), {"Todo": "needs manager"})
+        self.assertEqual(seen, ["(no goal)"])
+        self.assertEqual(fb.row_cards(plan), [])
+
+    def test_a_needs_manager_row_is_escalated_never_carded(self):
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", goals=["A Goal"])],
+                      manager_of=lambda vault, subject: None)
+        r = fb.routing(plan)
+        self.assertEqual([b["name"] for b in r["fallback"]], ["Todo"])
+        self.assertEqual(r["open"], [])
+        self.assertEqual(r["render_only"], [])
+        self.assertIn("escalate to the Fleet Manager",
+                      [ln for ln in fb.render_lines(plan) if ln.startswith("  no manager:")][0])
+
+    def test_a_live_goal_manager_keeps_approve(self):
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", goals=["A Goal"])],
+                      manager_of=lambda vault, subject: "m-1" if subject == "A Goal" else None)
+        self.assertEqual(actions(plan), {"Todo": "approve"})
+
+    def test_a_live_managed_by_keeps_approve_over_a_manageless_goal(self):
+        """`managed_by` is read from the frontmatter and wins — the gate's own precedence."""
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", tid="t1", goals=["A Goal"])],
+                      frontmatter={"t1": {"managed_by": "[[Some Manager]]"}},
+                      manager_of=lambda vault, subject: "m-1" if subject == "Some Manager" else None)
+        self.assertEqual(actions(plan), {"Todo": "approve"})
+
+    def test_managed_by_wins_even_when_its_goal_is_managerless(self):
+        """The gate returns the FIRST live subject; `managed_by` precedes `goals:`."""
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", tid="t1", goals=["A Goal"])],
+                      frontmatter={"t1": {"managed_by": "[[Some Manager]]"}},
+                      manager_of=lambda vault, subject: None if subject == "A Goal" else "m-1")
+        self.assertEqual(actions(plan), {"Todo": "approve"})
+
+
+class Parked(unittest.TestCase):
+    """SC4 — a row whose `defer_date` is still in the future is never offered or opened."""
+
+    NOW = "2026-12-04T12:00:00+00:00"
+
+    def test_future_defer_parks_an_otherwise_open_row(self):
+        plan, _ = run(census(blocked("F", "B")),
+                      [task("F", flag=True), task("B", phase="planning", defer_date="2026-12-10")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"B": "parked"})
+        self.assertIn("2026-12-10", plan["blockers"][0]["why"])
+        self.assertEqual(fb.row_cards(plan), [])
+        r = fb.routing(plan)
+        self.assertEqual(r["open"], [])
+        self.assertEqual(r["render_only"], [])
+        self.assertEqual([b["name"] for b in r["silent"]], ["B"])
+
+    def test_future_defer_parks_an_otherwise_approve_row(self):
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", defer_date="2026-12-10")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"Todo": "parked"})
+        self.assertEqual(fb.row_cards(plan), [])
+
+    def test_past_defer_keeps_the_row_open(self):
+        plan, _ = run(census(blocked("F", "B")),
+                      [task("F", flag=True), task("B", phase="planning", defer_date="2026-12-01")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"B": "open"})
+
+    def test_absent_defer_keeps_the_row_approve(self):
+        plan, _ = run(census(blocked("F", "Todo")), [task("F", flag=True), task("Todo", phase="todo")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"Todo": "approve"})
+
+    def test_render_names_the_parked_row_and_its_recheck_time(self):
+        plan, _ = run(census(blocked("F", "B")),
+                      [task("F", flag=True), task("B", phase="planning", defer_date="2026-12-10")],
+                      now=self.NOW)
+        parked = [ln for ln in fb.render_lines(plan) if ln.startswith("  parked:")]
+        self.assertEqual(len(parked), 1)
+        self.assertIn("B", parked[0])
+        self.assertIn("2026-12-10", parked[0])
+
+    def test_a_deferred_decide_row_is_not_parked(self):
+        """The defer read only changes a row that would otherwise be `open` or `approve`."""
+        plan, _ = run(census(blocked("F", "H")),
+                      [task("F", flag=True), task("H", status="hold", phase="todo",
+                                                  defer_date="2026-12-10")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"H": "decide"})
 
 
 def plan_of(*pairs):

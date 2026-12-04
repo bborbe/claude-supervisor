@@ -14,8 +14,15 @@ Called by `commands/steps/flagged-drive.md` (router row 16b). Four subcommands:
   `blocked`, and the source of the `reason` of every flagged row;
 - each blocker's page through vault-api (`GET /api/v1/tasks?status=…`, `GET /api/v1/goals`,
   and `GET /api/v1/tasks/<id>` for the frontmatter of an `approve` candidate) — status, phase,
-  flag, `approved_at`, `blocked_by` and the recorded session;
-- the wrapper's liveness endpoint (`GET /api/1.0/liveness`) — whether that session is live.
+  flag, `approved_at`, `blocked_by`, `defer_date` and the recorded session;
+- the wrapper's liveness endpoint (`GET /api/1.0/liveness`) — whether that session is live;
+- `scripts/manager-for.py` (through `vault-cli config list`) — whether an unapproved row's own
+  manager subjects resolve a live manager, which decides `approve` vs `needs manager`.
+
+⚠️ **`classify` never offers an action that cannot land.** A row the vault's approval gate
+would refuse is `needs manager` (escalated, never carded), and a row whose `defer_date` is still
+in the future is `parked` (silent). Both exist so the operator's answer is never spent on a
+click nothing can act on.
 
 `classify` never writes a vault field. `act` writes only what an **answered** operator card
 authorises, and only through `vault-cli`: `approve` for an `approve` row, `task set … status
@@ -42,6 +49,7 @@ classifier (`flagged-drive.md` § the census rule).
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import urllib.parse
@@ -49,6 +57,23 @@ import urllib.request
 
 VAULT_API = "http://localhost:9091"
 WRAPPER = "http://127.0.0.1:18090"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _sibling(name, filename):
+    """Load a sibling script by path — these filenames carry a hyphen, so no `import`."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The one `defer_date` parser in this repo. A row deferred to a future instant is `parked`,
+# never offered or opened, and the comparison must be an aware datetime — a `[:10]` slice
+# surfaces a task deferred to 02:00 at midnight.
+defer_date = _sibling("defer_date", "defer-date.py")
 
 # Fetched on every run. `completed` is never fetched (~45k rows, ~30 MB): the census already
 # drops a completed blocker, and a chain link that resolves to nothing open ends there.
@@ -58,7 +83,11 @@ LAZY_STATUSES = ("aborted",)
 CLOSED = ("completed", "aborted")
 
 # The actions, in the order the card lists them. Only `approve` and `open` are ever acted on.
-ACTIONS = ("approve", "open", "approval card", "stalled", "drop blocker", "decide", "goal", "check")
+# `needs manager` and `parked` are the two the round never offers: the first has no live
+# manager to route an approval to (the vault's own gate would refuse it), the second is not
+# due yet — offering either would spend an operator answer on a row nothing can do with.
+ACTIONS = ("approve", "needs manager", "open", "parked", "approval card", "stalled",
+           "drop blocker", "decide", "goal", "check")
 ACTED = ("approve", "open")
 
 WIKILINK = re.compile(r"^\[\[(.*?)(?:\|.*)?\]\]$")
@@ -120,6 +149,66 @@ def live_sessions(rows):
     return {r["session_id"] for r in rows if r.get("liveness") == "live" and r.get("session_id")}
 
 
+def _run_bounded(cmd, timeout=30):
+    """`subprocess.run` with a timeout — a hung `vault-cli` must not stall the round."""
+    import subprocess
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, timeout=timeout)
+
+
+def vault_paths():
+    """`{vault name: absolute path}` from `vault-cli config list`; raises when unreadable.
+
+    A plan row carries the vault's NAME, while `manager-for.py --vault` needs its absolute
+    path. vault-cli's own config is the single source for that mapping — a sibling guess would
+    resolve the wrong tree for a vault it does not know.
+    """
+    res = _run_bounded(["vault-cli", "--output", "json", "config", "list"])
+    if res.returncode != 0:
+        raise RuntimeError(f"vault-cli config list exited {res.returncode}")
+    try:
+        entries = json.loads(res.stdout)
+    except ValueError as exc:
+        raise RuntimeError(f"vault-cli config list is not JSON: {exc}")
+    if not isinstance(entries, list):
+        raise RuntimeError("vault-cli config list returned something other than a list")
+    return {e["name"]: e["path"] for e in entries if e.get("name") and e.get("path")}
+
+
+def manager_resolver(paths):
+    """A `(vault, subject) -> live manager or None` reader, backed by `scripts/manager-for.py`.
+
+    That script is the one vault-cli's own gate runs (`pkg/ops/manager_resolver.go:77`), so the
+    round and the gate cannot disagree about who owns a goal.
+
+    ⚠️ **Exit 2 is UNKNOWN, not "no manager".** `manager-for.py`'s contract says so, and the
+    point of this read is to keep the operator's answer from being spent on a row the vault will
+    refuse: a read that never happened must refuse the plan (`main`'s unreadable-source branch),
+    never classify the row `needs manager` — or `approve` — on a guess.
+    """
+    script = os.path.join(HERE, "manager-for.py")
+    cache = {}
+
+    def resolve(vault, subject):
+        path = paths.get(vault)
+        if not path:
+            raise RuntimeError(f"vault {vault!r} is not in vault-cli's config")
+        key = (path, subject)
+        if key not in cache:
+            res = _run_bounded([sys.executable, script, "--goal", subject,
+                                "--vault", path, "--json"])
+            if res.returncode != 0:
+                raise RuntimeError(
+                    f"manager-for.py exited {res.returncode} for {subject!r}: {res.stderr.strip()}")
+            try:
+                cache[key] = (json.loads(res.stdout) or {}).get("manager") or None
+            except ValueError as exc:
+                raise RuntimeError(f"manager-for.py printed unparseable JSON: {exc}")
+        return cache[key]
+
+    return resolve
+
+
 # --------------------------------------------------------------------------- classification
 
 
@@ -165,11 +254,68 @@ def chain_ends(vault, name, index, path=()):
     return ends, cycles
 
 
-def action_for(page, census_reason, live, frontmatter_of):
+def approval_subjects(page, frontmatter):
+    """The subjects vault-cli's approval gate tries, in order: `managed_by`, then `goals:`.
+
+    Mirrors `approvalSubjects` (`pkg/ops/task_approve.go:300`): `managed_by` comes from the
+    page's frontmatter (the `?status=` list projection carries none), each `goals:` entry from
+    the list item, and an empty list becomes the literal `(no goal)` the gate itself probes.
+
+    ⚠️ **The gate is the source of this list, not this function.** The round must refuse to
+    offer an approval the vault will refuse, so the subjects it checks are exactly the subjects
+    the gate checks — a second, slightly different list would read as "approved here, refused
+    there", which is the defect this whole read removes.
+    """
+    out = []
+    managed_by = frontmatter.get("managed_by")
+    if not isinstance(managed_by, str):
+        managed_by = page.get("managed_by")
+    if isinstance(managed_by, str):
+        name = strip_link(managed_by)
+        if name:
+            out.append(name)
+    goals = page.get("goals") or []
+    if isinstance(goals, str):
+        goals = [goals]
+    for goal in goals:
+        name = strip_link(goal)
+        if name:
+            out.append(name)
+    return out or ["(no goal)"]
+
+
+def _any_live_manager(page, subjects, manager_of):
+    """True when one of `subjects` resolves a live manager — the gate's own first-wins read."""
+    vault = page.get("vault", "")
+    for subject in subjects:
+        if manager_of(vault, subject):
+            return True
+    return False
+
+
+def _parked(page, now):
+    """The `why` for a row whose `defer_date` is a future instant, or None.
+
+    Read from the row's own task-list item — `GET /api/v1/tasks?status=<status>` carries
+    `defer_date`, so no per-row fetch is spent — and decided by `scripts/defer-date.py`, the
+    one date parser in this repo.
+    """
+    state, _ = defer_date.defer_state(page.get("defer_date"), now)
+    if state != "deferred":
+        return None
+    return f"deferred until {defer_date.display(page.get('defer_date'))}"
+
+
+def action_for(page, census_reason, live, frontmatter_of, manager_of=None, now=None):
     """One action per end-of-chain blocker: (action, why), or (None, why) when it is claimed.
 
     `census_reason` is None for an unflagged blocker — the census lists flagged rows only, so
     `stalled` can only ever be a flagged blocker's action.
+
+    `manager_of` is the live-manager resolver `classify` supplies the way it supplies
+    `frontmatter_of`. It is `None` in a unit fixture that does not model the fleet, and then the
+    manager read is skipped rather than guessed — a caller with no resolver has not asked for
+    the `needs manager` split.
     """
     if page is None:
         return "check", "no open page of that name in vault-api, while the census reads it open"
@@ -192,15 +338,34 @@ def action_for(page, census_reason, live, frontmatter_of):
         fm = frontmatter_of(page)
         if fm.get("approved_at") or fm.get("approved_by"):
             return "check", "carries an approval but is still at phase todo"
+        # A deferred row is not due yet: neither carding it nor opening it can land, so it is
+        # parked before the approval question is even asked.
+        parked = _parked(page, now)
+        if parked:
+            return "parked", parked
+        subjects = approval_subjects(page, fm)
+        if manager_of is not None and not _any_live_manager(page, subjects, manager_of):
+            # The vault refuses `task approve` for this row (`require_manager_on_approve`), so a
+            # card offering `approve and open` would spend the operator's answer on nothing.
+            return "needs manager", f"no live manager for {subjects[0]}"
         return "approve", "unapproved at phase todo"
     if phase in ("ai_review", "human_review"):
         return "decide", f"phase {phase}; it waits on a review, not a session"
     if phase == "done":
         return "check", "phase done while its status is still open"
+    parked = _parked(page, now)
+    if parked:
+        return "parked", parked
     return "open", f"approved (phase {phase}) with no live session"
 
 
-def classify(census, index, live):
+def classify(census, index, live, manager_of=None, now=None):
+    """One plan per census: every end-of-chain blocker, its action, and the rows it frees.
+
+    `manager_of` is `(vault, subject) -> manager or None`, backed in `main` by
+    `scripts/manager-for.py`. It raises when the fleet cannot be read, which refuses the whole
+    plan — never a `needs manager` classification on a read that did not happen.
+    """
     rows = census.get("rows", [])
     reasons = {(r.get("vault"), r.get("name")): r.get("reason") for r in rows}
     census_live = {(r.get("vault"), r.get("name")) for r in rows if r.get("reason") == "not-absent"}
@@ -235,7 +400,8 @@ def classify(census, index, live):
             claimed += 1
             continue
         page = index.get(vault, name)
-        action, why = action_for(page, reasons.get((vault, name)), live, frontmatter_of)
+        action, why = action_for(page, reasons.get((vault, name)), live, frontmatter_of,
+                                 manager_of, now)
         if action is None:
             claimed += 1
             continue
@@ -365,9 +531,11 @@ def routing(plan):
 
     `open` rows carry no card — the round tail opens them under the standing spawn mandate.
     `message` rows are one `SendMessage` each, to the managers that own them. `fallback` rows
-    are `goal` / `drop blocker` rows with no live manager: they are **escalated to the Fleet
-    Manager**, never carded for the operator, because there is no answer the operator could give
-    that this step can act on. `silent` rows are already carded elsewhere. `render_only` rows
+    are `goal` / `drop blocker` rows with no live manager, plus every `needs manager` row — a
+    task whose own goal resolves no live manager, so there is nobody to message: they are
+    **escalated to the Fleet Manager**, never carded for the operator, because there is no
+    answer the operator could give that this step can act on (the vault refuses the approval).
+    `silent` rows are already carded elsewhere, or not due yet (`parked`). `render_only` rows
     are reported in the render and carded only after a second unresolved round.
     """
     out = {"open": [], "message": [], "fallback": [], "silent": [], "render_only": []}
@@ -387,7 +555,11 @@ def routing(plan):
                 out["message"].append(dict(row, to=targets))
             else:
                 out["fallback"].append(row)
-        elif action in ("stalled", "approval card"):
+        elif action == "needs manager":
+            # No live manager resolved for ANY of its subjects, so there is nobody to message.
+            out["fallback"].append({"vault": b["vault"], "name": b["name"], "action": action,
+                                    "why": b["why"], "frees": b["frees"]})
+        elif action in ("stalled", "approval card", "parked"):
             out["silent"].append({"vault": b["vault"], "name": b["name"], "action": action})
         else:  # check
             out["render_only"].append({"vault": b["vault"], "name": b["name"], "why": b["why"]})
@@ -419,6 +591,9 @@ def render_lines(plan):
         lines.append(f"  check: {b['name']} — {b['why']}")
     for b in r["fallback"]:
         lines.append(f"  no manager: {b['name']} — {b['action']}, escalate to the Fleet Manager")
+    for b in plan["blockers"]:
+        if b["action"] == "parked":
+            lines.append(f"  parked: {b['name']} — {b['why']}")
     for c in plan["cycles"]:
         lines.append(f"  cycle, no action: {' -> '.join(c['loop'])}")
     return lines
@@ -765,7 +940,7 @@ def main(argv=None):
         try:
             index = Index(base=args.vault_api)
             live = live_sessions(_get_json(args.wrapper.rstrip("/") + "/api/1.0/liveness"))
-            plan = classify(census, index, live)
+            plan = classify(census, index, live, manager_of=manager_resolver(vault_paths()))
         except Exception as err:  # noqa: BLE001 — any unreadable source refuses the card
             print(f"flagged drive: page or liveness read failed ({err}) — no card")
             return 3

@@ -21,7 +21,9 @@ The step reads the census, sorts every unclaimed blocker into one action, and ro
 | `approve`, `decide` | the operator | one card each, with options — the only operator cards |
 | `open` | the round tail | `to-open.txt`, opened under the standing spawn mandate — no card |
 | `goal`, `drop blocker` | that row's manager | one `SendMessage`; **escalated to the Fleet Manager** when no manager is live — never an operator card |
+| `needs manager` | the Fleet Manager | one `SendMessage` — the row's own subjects resolve no live manager, so no approval can land and there is no operator card to post |
 | `stalled`, `approval card` | already carded elsewhere | nothing — no second mention |
+| `parked` | nobody — not due yet | nothing, but one `parked:` line in the render |
 | `check` | the render | reported, carded only after a second unresolved round |
 
 On an **answered** card the step approves a confirmed `approve` row (`vault-cli task approve --by
@@ -67,8 +69,10 @@ One per listed blocker, chosen by `scripts/flagged-blockers.py` (`action_for`):
 
 | Action | When | What the round does |
 |---|---|---|
-| `approve` | an unflagged task at `phase: todo` with no `approved_at` | one operator card; on `approve and open` → approved (`vault-cli task approve --by operator`), then opened by the tail |
-| `open` | an approved task with no live session, not `progress-stalled` | opened by the tail from `to-open.txt` — **no card, no answer needed** |
+| `approve` | an unflagged task at `phase: todo` with no `approved_at`, whose manager subjects resolve a live manager | one operator card; on `approve and open` → approved (`vault-cli task approve --by operator`), then opened by the tail |
+| `needs manager` | an unflagged task at `phase: todo` with no `approved_at`, whose manager subjects (`managed_by`, then each `goals:` entry, `(no goal)` when it has neither) **all resolve no live manager** | one `SendMessage` to the Fleet Manager; **never an operator card** — `vault-cli task approve` refuses such a row under `require_manager_on_approve`, so an `approve and open` card would spend the answer on nothing |
+| `open` | an approved task with no live session, not `progress-stalled`, not deferred | opened by the tail from `to-open.txt` — **no card, no answer needed** |
+| `parked` | a row whose `defer_date` is still in the future, which would otherwise be `open` or `approve` | nothing — no card, no open, no message; one `parked: <name> — deferred until <date>` line in the render |
 | `decide` | a task at `hold`, `backlog` or `next`, or one parked at `ai_review` / `human_review` | one operator card (`start now` / `leave as <its status or review phase>`); on `start now` → status `in_progress`, then opened by the tail |
 | `goal` | a goal page | one `SendMessage` to its own manager; **escalated to the Fleet Manager** when no manager is live — never an operator card |
 | `drop blocker` | an `aborted` task | one `SendMessage` to the managers of the rows it holds; **escalated to the Fleet Manager** when none is live — never an operator card |
@@ -166,13 +170,17 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
      `to[]`, naming the row, its action and what it frees. A `goal` row goes to that goal's own
      manager; a `drop blocker` row goes to the managers of the rows it holds, because they own the
      edge it asks them to remove. Read-only from the row's side: the message asks, it does not act.
-   - `.fallback[]` — a `goal` / `drop blocker` row with **no live manager**. Escalate it to the
-     Fleet Manager: one `mcp__supervisor__send_agent_message` naming the row, its action and that
-     no manager resolved it. ⚠️ **No operator card.** There is no answer the operator could give
-     that this step can act on — the fleet manager is the one who can own or spawn the row — so a
-     card here would be a click that changes nothing. Never fold these into one card either.
+   - `.fallback[]` — a `goal` / `drop blocker` row with **no live manager**, or a `needs manager`
+     row whose own subjects all resolve none. Escalate it to the Fleet Manager: one
+     `mcp__supervisor__send_agent_message` naming the row, its action and that no manager
+     resolved it. ⚠️ **No operator card.** There is no answer the operator could give that this
+     step can act on — the fleet manager is the one who can own or spawn the row — so a card
+     here would be a click that changes nothing. Never fold these into one card either. For a
+     `needs manager` row the card is worse than useless: `vault-cli task approve` refuses it
+     under `require_manager_on_approve`, so the answer would be spent on a write that cannot land.
    - `.silent[]` — nothing. `stalled` is the wrapper's stall card, `approval card` is
-     `flagged-batch-card.md`.
+     `flagged-batch-card.md`, and `parked` is not due yet (its one `parked:` render line is the
+     whole mention).
    - `.render_only[]` — nothing on the first round; **carded on the second**. One marker per row,
      written on first sight, keyed on the row itself:
 
