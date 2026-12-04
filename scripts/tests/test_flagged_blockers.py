@@ -443,6 +443,15 @@ class RowCardAnswers(unittest.TestCase):
         plan = row_plan("Alpha", "approve")
         self.assertEqual(fb.interpret(plan, "text: Beta"), ("unmatched", []))
 
+    def test_the_stored_plan_round_trips_through_act(self):
+        """The one-row plan `act` reads back is the rowcards JSON itself, so it must carry
+        everything `interpret` re-derives — `status` included, or a `decide` card raises."""
+        emitted = fb.row_cards(plan_of(("Held", "decide")))
+        stored = {"row_card": True, "blockers": emitted}
+        self.assertEqual(fb.interpret(stored, "option: start now")[0], "confirmed")
+        self.assertEqual(fb.interpret(stored, "option: leave as hold"), ("declined", []))
+        self.assertEqual(emitted[0]["status"], "hold")
+
 
 class Poll(unittest.TestCase):
     def test_shapes(self):

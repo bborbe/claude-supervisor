@@ -288,7 +288,7 @@ def row_card_options(row):
     """The option pair for one operator row, and which of them is recommended."""
     if row["action"] == "approve":
         return ["approve and open", "not now"], "approve and open"
-    return ["start now", f"leave as {row['status'] or 'it is'}"], "start now"
+    return ["start now", f"leave as {row.get('status') or 'it is'}"], "start now"
 
 
 def row_card_payload(row):
@@ -332,6 +332,9 @@ def row_cards(plan):
             "vault": b["vault"],
             "name": b["name"],
             "action": b["action"],
+            # `status` is carried so the stored one-row plan is self-describing: `act` re-derives
+            # a `decide` row's "leave as <status>" option from this record alone.
+            "status": b.get("status") or "",
             "options": options,
             "recommend": recommended,
             "payload": row_card_payload(b),
