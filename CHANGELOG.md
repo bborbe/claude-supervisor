@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.400.3
 - fix: **a tier-manager answer inside the 120 s grace window now names `MANAGER_TIER_ANSWER_GRACE` instead of printing `LOST:`.** `attention-answer.py`'s `answer_conflict_line()` knew only `ITEM_CLOSED` and `ALREADY_ANSWERED`; every other 409 fell through to the generic `LOST:` line, which tells the operator the card "already had a verdict or had left the queue". `MANAGER_TIER_ANSWER_GRACE` is neither — the card is open and answerable, the store merely holds it for a manager for a bounded window (`ManagerTierAnswerGrace` = 120 s), so one retry seconds later succeeds. An automated arm answering a tier-manager park read `LOST:` — an unknown fault — where the truth was "too early, retry after the window". The line now names the code, the refused arm and that the refusal is time-bounded, and never reads as `LOST:`; `gate-answer-check.py` runs the arm with no output capture, so the line propagates unchanged. Change set: `scripts/attention-answer.py`, `scripts/tests/test_attention_answer.py`, `CHANGELOG.md`.
 
 ## v0.400.2
