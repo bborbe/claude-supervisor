@@ -41,7 +41,7 @@ const shutdownGrace = 500 * time.Millisecond
 const launchdExitTimeout = 5 * time.Second
 
 // version is the released tag, stamped at build time by GoReleaser's
-// `-X main.version={{ .Version }}` ldflag. It stays "dev" for a local
+// `-X main.version={{ .Tag }}` ldflag. It stays "dev" for a local
 // `go build` / `go run`, so `claude-wrapper --version` reports the release the
 // binary came from rather than a hand-built copy's guess.
 var version = "dev"
