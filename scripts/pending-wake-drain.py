@@ -70,21 +70,70 @@ def drain(session: str) -> list:
 
 
 def render(items: list) -> str:
+    """Render the drained set, one instruction per item.
+
+    ⚠️ The instruction is per ITEM, never a header for the batch. A batch can
+    carry a card at another tier, and a single "handle them now" told a manager
+    to decide an operator-targeted card it had no business answering — measured
+    2026-12-03, the Fleet Manager answered six cards inside their escalation
+    window, two of them task approvals whose own text said the approval was the
+    operator's alone.
+
+    The header states only what happened (the composer was busy); what to DO
+    with a card is on the card's own line.
+    """
     lines = [
         f"wake: {len(items)} gate(s) were queued while this session's composer "
-        "was busy — handle them now, before the operator answers:",
+        "was busy:",
     ]
     for item in items:
         if not isinstance(item, dict):
             continue
-        lines.append(
-            "- {item_id} from {producer}: {payload}".format(
-                item_id=item.get("item_id", "?"),
-                producer=item.get("producer_id", "?"),
-                payload=(item.get("payload") or "").strip(),
-            )
-        )
+        lines.append(render_item(item))
     return "\n".join(lines)
+
+
+def render_item(item: dict) -> str:
+    """Render one item's line: its id, producer, tier, class and instruction."""
+    item_id = item.get("item_id", "?")
+    producer = item.get("producer_id", "?")
+    # An empty target reads as the operator: the schema's fail-open default, and
+    # the same reading the controller's IsOperator() gives it.
+    target = (item.get("target") or "").strip() or "operator"
+    # An empty class is a pre-field card; `unknown` is stated rather than
+    # omitted, because a missing token reads as "not applicable".
+    klass = (item.get("interrupt_class") or "").strip() or "unknown"
+    head = f"- {item_id} from {producer} target={target} class={klass}"
+    instruction = instruction_for(target)
+    payload = (item.get("payload") or "").strip()
+    if payload:
+        return f"{head}: {instruction} {payload}"
+    return f"{head}: {instruction}"
+
+
+def instruction_for(target: str) -> str:
+    """What this session should do with a card at `target`.
+
+    `ATTENTION_MANAGER_TARGET` names the receiving manager's own subject
+    (`goal:<slug>` / `topic:<slug>` / `fleet`), set by the launcher that opened
+    the session. Without it a non-operator card is treated as the manager's own
+    — the pre-change behaviour, and the direction that cannot silence a card.
+
+    ⚠️ The operator branch does not depend on that variable: an operator-targeted
+    card is never a manager's to answer, whoever the receiver is.
+    """
+    if target == "operator":
+        return (
+            "RELAY — this card is the operator's; leave it for the operator, "
+            "do not answer it."
+        )
+    own = os.environ.get("ATTENTION_MANAGER_TARGET", "").strip()
+    if own and target != own:
+        return (
+            f"RELAY — this card is targeted at {target}, not at you; leave it, "
+            "do not answer it."
+        )
+    return "handle it now, before the operator answers."
 
 
 def main(argv=None) -> int:

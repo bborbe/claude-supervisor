@@ -19,6 +19,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import unittest
 import urllib.error
 from pathlib import Path
@@ -133,6 +134,105 @@ class PendingWakeDrainTest(unittest.TestCase):
         self.assertEqual(seen[0].get_method(), "POST")
         self.assertIn("/api/1.0/pending-wakes/drain", seen[0].full_url)
         self.assertIn("session=s-1", seen[0].full_url)
+
+
+class InstructionTest(unittest.TestCase):
+    """What this session should DO with a card, per the card's own target.
+
+    ⚠️ The defect this pins: one unconditional "handle them now, before the
+    operator answers" told a manager to decide an operator-targeted card it had
+    no business answering. Measured 2026-12-03 — the Fleet Manager answered six
+    cards inside their escalation window, two of them task approvals whose own
+    text said the approval was the operator's alone.
+    """
+
+    def setUp(self):
+        self.pwd = load_module()
+
+    def test_operator_card_relays_regardless_of_receiver(self):
+        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
+            self.assertIn("RELAY", self.pwd.instruction_for("operator"))
+            self.assertNotIn("handle it now", self.pwd.instruction_for("operator"))
+
+    def test_own_subject_card_is_handled_now(self):
+        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
+            self.assertIn("handle it now", self.pwd.instruction_for("goal:mine"))
+
+    def test_foreign_tier_card_relays(self):
+        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
+            instruction = self.pwd.instruction_for("topic:other")
+            self.assertIn("RELAY", instruction)
+            self.assertIn("topic:other", instruction)
+            self.assertNotIn("handle it now", instruction)
+
+    def test_unset_manager_target_treats_non_operator_as_own(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIn("handle it now", self.pwd.instruction_for("goal:mine"))
+            self.assertIn("RELAY", self.pwd.instruction_for("operator"))
+
+
+class RenderTest(unittest.TestCase):
+    """The rendered wake: one instruction per item, never one for the batch."""
+
+    def setUp(self):
+        self.pwd = load_module()
+
+    def test_three_item_fixture_states_each_instruction_separately(self):
+        items = [
+            {
+                "item_id": "own1",
+                "producer_id": "sess-a",
+                "target": "goal:mine",
+                "interrupt_class": "pick",
+                "payload": "Pick a deploy target",
+            },
+            {
+                "item_id": "op1",
+                "producer_id": "sess-b",
+                "target": "operator",
+                "interrupt_class": "approve",
+                "payload": "Approve the prod deploy",
+            },
+            {
+                "item_id": "for1",
+                "producer_id": "sess-c",
+                "target": "topic:other",
+                "interrupt_class": "ack",
+                "payload": "Acknowledge the topic update",
+            },
+        ]
+        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
+            text = self.pwd.render(items)
+
+        header = text.splitlines()[0]
+        self.assertNotIn("handle them now", header)
+        self.assertNotIn("before the operator answers", header)
+
+        for expected in (
+            "target=goal:mine class=pick",
+            "target=operator class=approve",
+            "target=topic:other class=ack",
+        ):
+            self.assertIn(expected, text)
+
+        own_line = next(line for line in text.splitlines() if "own1" in line)
+        op_line = next(line for line in text.splitlines() if "op1" in line)
+        for_line = next(line for line in text.splitlines() if "for1" in line)
+        self.assertIn("handle it now", own_line)
+        self.assertIn("RELAY", op_line)
+        self.assertIn("RELAY", for_line)
+        self.assertNotIn("handle it now", op_line)
+        self.assertNotIn("handle it now", for_line)
+
+    def test_empty_target_and_class_are_stated_not_omitted(self):
+        text = self.pwd.render([{"item_id": "x1", "producer_id": "s", "payload": "p"}])
+        self.assertIn("target=operator", text)
+        self.assertIn("class=unknown", text)
+
+    def test_non_dict_items_are_skipped(self):
+        text = self.pwd.render(["not-a-dict", {"item_id": "x1", "payload": "p"}])
+        self.assertIn("x1", text)
+        self.assertNotIn("not-a-dict", text)
 
 
 if __name__ == "__main__":
