@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.87.0
 
 - feat: **`claude-wrapper` now ships through GoReleaser and installs from `brew install --cask bborbe/tap/claude-wrapper`.** Adds `.goreleaser.yaml` (darwin/linux × amd64/arm64 archives, `checksums.txt`, and a `homebrew_casks` stanza that pushes the generated cask to `bborbe/homebrew-tap`), a `release: published` workflow that runs `goreleaser release --clean`, and a `--version` flag backed by a `-X main.version` ldflag. Change set: `.goreleaser.yaml`, `.github/workflows/release.yml`, `main.go`, `CHANGELOG.md`.
 
