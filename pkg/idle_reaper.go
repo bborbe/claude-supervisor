@@ -39,22 +39,26 @@ const (
 	DefaultIdleReaperInterval = 900 * time.Second
 	// IdleReaperJobName is the name the reaper writes in its `job=` lines.
 	IdleReaperJobName = "idle-reaper"
-	// DefaultPendingTurnStaleAfter bounds how long a written-but-unstarted turn
-	// keeps a session out of this job's population.
-	//
-	// A turn is counted before it is written (`child.send`), and the counter is
-	// cleared only by the turn's own `result` event or by the child's exit
-	// (`apply`, `reap`) — nothing clears it when the write is never consumed. Left
-	// unbounded, one lost turn makes a headless session immortal: `StateIdle` plus
-	// `PendingTurns > 0` is exactly the `turn-pending` skip, for the life of the
-	// process.
-	//
-	// The bound is the one legitimate reason a written turn stays unstarted — a
-	// child parked on a permission gate — plus the margin that keeps this from
-	// racing the gate's own timeout. After it, a turn that has not started never
-	// will.
-	DefaultPendingTurnStaleAfter = DefaultPermissionTimeout + childHoldMargin
 )
+
+// DefaultPendingTurnStaleAfter bounds how long a written-but-unstarted turn
+// keeps a session out of this job's population.
+//
+// A turn is counted before it is written (`child.send`), and the counter is
+// cleared only by the turn's own `result` event or by the child's exit
+// (`apply`, `reap`) — nothing clears it when the write is never consumed. Left
+// unbounded, one lost turn makes a headless session immortal: `StateIdle` plus
+// `PendingTurns > 0` is exactly the `turn-pending` skip, for the life of the
+// process.
+//
+// The bound is the one legitimate reason a written turn stays unstarted — a
+// child parked on a permission gate — plus the margin that keeps this from
+// racing the gate's own timeout. After it, a turn that has not started never
+// will.
+//
+// ⚠️ A var, not a const: DefaultPermissionTimeout is read from the shared
+// windows definition, so this cannot be evaluated at compile time.
+var DefaultPendingTurnStaleAfter = DefaultPermissionTimeout + childHoldMargin
 
 // SenderNamer is implemented by a supervisor that can name the job closing a
 // session, so the exit record attributes the kill instead of reporting an
