@@ -304,5 +304,43 @@ class RemainingUnverifiableCauses(unittest.TestCase):
         self.assertEqual(self._got('echo "abc').get("form"), "unverifiable")
 
 
+class ReadOnlyCommandsAreNotSecret(unittest.TestCase):
+    """A read-only command must not be parked `operator-tier (operator-only form: secret)`.
+
+    Measured 2026-12-04: the goal manager's `answer_permission` refused four parks of its own
+    workers as `operator-tier (operator-only form: secret)` on commands that print no credential —
+    a line count, and three `git -C ~/.claude` reads. Two rules fired: a grep PATTERN probed as a
+    path glob, and `git -C <dir>`'s working directory read as a whole-directory read of `<dir>`.
+    The controls are the other half of the contract: neither rule may be removed.
+    """
+
+    def _got(self, cmd):
+        return tier.tier_for("Bash", {"command": cmd}, ENTRIES, {"runnerConfigClean": True})
+
+    def test_grep_pattern_with_a_regex_anchor_is_not_a_path(self):
+        # `'^- \[ \]'` carries no alphanumeric character, so `_is_regex_pattern` called it a shell
+        # glob, `_grep_path_operands` kept it as a path, and `_globs_broad` read its `[` as a glob
+        # into a broad directory — turning a line count into a whole-tree read.
+        self.assertIsNone(self._got("grep -cE '^- \\[ \\]' /tmp/x.txt").get("form"))
+
+    def test_git_dash_c_working_directory_is_not_a_read_of_it(self):
+        # `-C <dir>` sets a working directory; it reads nothing under it.
+        for cmd in (
+            "git -C /Users/bborbe/.claude branch -r --contains 388e869",
+            "git -C /Users/bborbe/.claude hash-object hooks/attention-log.py",
+            "git -C /Users/bborbe/.claude grep -cE 'x' origin/master -- hooks/attention-log.py",
+        ):
+            self.assertIsNone(self._got(cmd).get("form"), cmd)
+
+    def test_reading_the_claude_directory_stays_secret(self):
+        # The rule these two fixes narrow exists to catch exactly these three.
+        for cmd in (
+            "ls /Users/bborbe/.claude",
+            "cat /Users/bborbe/.claude/.credentials.json",
+            "grep -rh token /Users/bborbe/.claude",
+        ):
+            self.assertEqual(self._got(cmd).get("form"), "secret", cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

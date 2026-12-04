@@ -588,6 +588,9 @@ _GREP_LONG_VALUE = frozenset({
 })
 
 
+_REGEX_ONLY = re.compile(r"[\^$\\]")
+
+
 def _is_regex_pattern(token):
     """True when a pattern-position token carries literal text, so it is a regex, not a glob.
 
@@ -595,8 +598,13 @@ def _is_regex_pattern(token):
     glob look identical. Fail closed: a token with NO alphanumeric character (`*`, `.*`,
     `[[:space:]]`) is a shell glob that expands in the cwd — probe it as a path — while only a
     token carrying literal text (`down[^.]*hold`) is treated as a pattern and left unprobed.
+
+    ⚠️ "No alphanumeric" is necessary but not sufficient: `^- \\[ \\]` is a regex with no literal
+    text, and reading its `[` as a bracket glob made `grep -cE '^- \\[ \\]' f` a whole-tree read of
+    `/` — a line count parked operator-tier `secret` (measured 2026-12-04). Regex-only syntax no
+    shell glob uses — an anchor (`^`, `$`) or a backslash escape (`\\[`) — marks it as a pattern.
     """
-    return any(ch.isalnum() for ch in token)
+    return any(ch.isalnum() for ch in token) or bool(_REGEX_ONLY.search(token))
 
 
 def _grep_path_operands(rest):
@@ -696,6 +704,30 @@ def _whole_tree_read(name, rest):
     return False
 
 
+def _non_location_operands(argv):
+    """`argv[1:]` with git's location options and their values removed.
+
+    `git -C <dir>` sets a WORKING DIRECTORY; it reads nothing under `<dir>`. Matching that operand
+    against `_CLAUDE_DIR` parked `git -C ~/.claude branch -r`, `hash-object` and `grep` as
+    operator-tier `secret` — commands that print no credential at all (measured 2026-12-04).
+    `--git-dir` and `--work-tree` name locations for the same reason.
+
+    Only git's location options are dropped. Every other head keeps its operands verbatim, so
+    `ls ~/.claude`, `cat ~/.claude/.credentials.json` and `grep -rh token ~/.claude` stay `secret`.
+    """
+    rest = argv[1:]
+    if os.path.basename(argv[0]) != "git":
+        return rest
+    out, i = [], 0
+    while i < len(rest):
+        if rest[i] in ("-C", "--git-dir", "--work-tree"):
+            i += 2  # the option and the directory it names
+            continue
+        out.append(rest[i])
+        i += 1
+    return out
+
+
 def _files(env, argv):
     if not argv:
         return None
@@ -703,7 +735,7 @@ def _files(env, argv):
     rest = argv[1:]
     if _whole_tree_read(name, rest):
         return "secret"
-    if name not in _NO_READ_HEADS and any(_CLAUDE_DIR.match(x) for x in rest):
+    if name not in _NO_READ_HEADS and any(_CLAUDE_DIR.match(x) for x in _non_location_operands(argv)):
         return "secret"
     if name == "rm":
         targets = [x for x in rest if not x.startswith("-")]
