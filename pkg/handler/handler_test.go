@@ -273,6 +273,28 @@ var _ = Describe("handler", func() {
 		Expect(rec.Code).To(Equal(http.StatusOK))
 	})
 
+	// A permission answer must name its verdict. An omitted one used to default
+	// to `allow`, which turned a malformed request into an authorisation.
+	It("refuses a permission answer that names no verdict", func() {
+		sup := &fakeSupervisor{}
+		rec := httptest.NewRecorder()
+		body := strings.NewReader(`{"request_id":"r1"}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
+		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))
+		Expect(sup.answerCalls).To(Equal(0))
+	})
+
+	It("refuses a permission answer whose verdict is unknown", func() {
+		sup := &fakeSupervisor{}
+		rec := httptest.NewRecorder()
+		body := strings.NewReader(`{"request_id":"r1","behavior":"maybe"}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
+		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))
+		Expect(sup.answerCalls).To(Equal(0))
+	})
+
 	// A registration with an out-of-set kind would create a request no answer
 	// shape can ever match, so it would 422 forever while the child sat until
 	// its hold expired. Reject it at the door instead.

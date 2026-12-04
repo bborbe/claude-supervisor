@@ -43,12 +43,15 @@ type MCPServer struct {
 	Now        libtime.CurrentDateTimeGetter
 	WrapperURL string
 	SessionID  string
-	// Allow is the verdict returned when nobody answers. It is allow on
-	// purpose: a child that stalls forever on an unanswered prompt is the
-	// failure this whole channel exists to avoid.
-	Allow bool
 	// Hold is how long a request waits for a REST answer before the default
 	// verdict is returned.
+	//
+	// The default is a DENY, never an allow. An unanswered prompt used to be
+	// allowed so a stalled child could never hang forever; that rationale is
+	// served by denying instead — the child reads the refusal and carries on,
+	// while an allow grants a permission nobody approved. There is deliberately
+	// no field to flip it back: a park the daemon never released must not become
+	// an authorisation.
 	Hold time.Duration
 }
 
@@ -195,7 +198,11 @@ func (s *MCPServer) unansweredVerdict(requestID string, params json.RawMessage) 
 	if toolNameOf(params) == askUserQuestionToolName {
 		return `{"behavior":"deny","message":"claude-wrapper: the question was not answered in time"}`
 	}
-	return s.verdictFor(s.defaultBehavior())
+	// Both exits — the hold expiring and the registration failing — land here,
+	// and both must DENY. Allowing is how a park that survived a restart became
+	// an unapproved permission: the daemon-side timer is the path that should
+	// have denied it, and this is the last line when that timer is gone.
+	return verdictForMessage("deny", unansweredPermissionMessage)
 }
 
 // askUserQuestionToolName is the child-side tool whose answer is a selection.
@@ -379,16 +386,10 @@ func (s *MCPServer) poll(ctx context.Context, requestID string) (pollResult, boo
 	}, body.Answered, nil
 }
 
-func (s *MCPServer) defaultBehavior() string {
-	if s.Allow {
-		return "allow"
-	}
-	return "deny"
-}
-
-func (s *MCPServer) verdictFor(behavior string) string {
-	return verdictForMessage(behavior, "")
-}
+// unansweredPermissionMessage is the verdict text when no answer reached the
+// tool at all. It is deliberately distinct from the daemon's timeout message:
+// a proof that a deny was DELIVERED must be able to tell the two apart.
+const unansweredPermissionMessage = "claude-wrapper: the permission prompt was not answered; denying"
 
 // verdictForMessage renders one permission verdict, carrying the answer's own
 // text when it has any.
@@ -398,17 +399,20 @@ func (s *MCPServer) verdictFor(behavior string) string {
 // a board answer arrives with the operator's words and dropping them would tell
 // the worker it was refused without saying what it was told.
 func verdictForMessage(behavior string, message string) string {
-	if behavior != "deny" {
-		return `{"behavior":"allow"}`
+	// Only an explicit `allow` grants. Anything else — an empty string, a typo,
+	// a future kind this build does not know — is a denial, because the failure
+	// of a permission channel must be "refused", never "permitted".
+	if behavior != "allow" {
+		if message == "" {
+			message = "denied by claude-wrapper"
+		}
+		encoded, err := json.Marshal(map[string]any{"behavior": "deny", "message": message})
+		if err != nil {
+			return `{"behavior":"deny","message":"denied by claude-wrapper"}`
+		}
+		return string(encoded)
 	}
-	if message == "" {
-		message = "denied by claude-wrapper"
-	}
-	encoded, err := json.Marshal(map[string]any{"behavior": "deny", "message": message})
-	if err != nil {
-		return `{"behavior":"deny","message":"denied by claude-wrapper"}`
-	}
-	return string(encoded)
+	return `{"behavior":"allow"}`
 }
 
 // verdictForAnswer renders the tool's return value for one recorded answer.
