@@ -209,9 +209,9 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn("before the operator answers", header)
 
         for expected in (
-            "target=goal:mine class=pick",
-            "target=operator class=approve",
-            "target=topic:other class=ack",
+            "target=\"goal:mine\" class=\"pick\"",
+            "target=\"operator\" class=\"approve\"",
+            "target=\"topic:other\" class=\"ack\"",
         ):
             self.assertIn(expected, text)
 
@@ -226,8 +226,8 @@ class RenderTest(unittest.TestCase):
 
     def test_empty_target_and_class_are_stated_not_omitted(self):
         text = self.pwd.render([{"item_id": "x1", "producer_id": "s", "payload": "p"}])
-        self.assertIn("target=operator", text)
-        self.assertIn("class=unknown", text)
+        self.assertIn('target="operator"', text)
+        self.assertIn('class="unknown"', text)
 
     def test_non_dict_items_are_skipped(self):
         text = self.pwd.render(["not-a-dict", {"item_id": "x1", "payload": "p"}])

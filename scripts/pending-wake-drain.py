@@ -103,7 +103,7 @@ def render_item(item: dict) -> str:
     # An empty class is a pre-field card; `unknown` is stated rather than
     # omitted, because a missing token reads as "not applicable".
     klass = (item.get("interrupt_class") or "").strip() or "unknown"
-    head = f"- {item_id} from {producer} target={target} class={klass}"
+    head = f'- {item_id} from {producer} target="{target}" class="{klass}"'
     instruction = instruction_for(target)
     payload = (item.get("payload") or "").strip()
     if payload:
