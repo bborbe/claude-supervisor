@@ -16,6 +16,19 @@ import (
 var _ = ginkgo.Describe("IdleReaperJob", func() {
 	age := func(seconds int) *int { return &seconds }
 
+	// ⚠️ The boundary entries below derive BOTH sides from the same value, so
+	// they cannot notice the value shrinking. This spec is the floor: R17
+	// requires the park to outlast the card's route to the operator
+	// (goal 120 s + topic 300 s + fleet 600 s = 17 min), and a zero or
+	// partially-initialised definition would silently disable the deny.
+	ginkgo.It("keeps the permission park at or above the R17 route", func() {
+		gomega.Expect(DefaultPermissionTimeout).To(gomega.BeNumerically(">", 0))
+		gomega.Expect(DefaultPermissionTimeout).To(gomega.BeNumerically(">=", 17*time.Minute))
+		gomega.Expect(DefaultPendingTurnStaleAfter).To(
+			gomega.BeNumerically(">", DefaultPermissionTimeout),
+		)
+	})
+
 	ginkgo.Describe("idleReapSkipReason", func() {
 		floor := DefaultIdleFloor
 
