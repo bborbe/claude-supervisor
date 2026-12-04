@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- test: **a restart passes `operator_named` through to the cap, so an operator-named one opens between the soft and hard limits while an unnamed one is refused.** The exemption is the caller's assertion and the restart path already threaded it into `enforceCaps`; nothing proved that, so a future refactor could drop it silently. The new spec uses a `SpawnCaps` fake that refuses an unnamed start at the soft limit and admits a named one, and it goes red when the pass-through is replaced with `false` (verified by mutation). Change set: `pkg/restart_test.go`, `CHANGELOG.md`.
+
 ## v0.86.0
 
 - fix: **a permission park adopted across a wrapper restart is denied at its original deadline instead of resolving to allow.** `Adopt` re-registered the park and armed no timer, so the child's permission tool outlived its hold and returned its `Allow: true` default — an unapproved permission about 16 minutes after the park. `scheduleTimeout` now derives the deadline from the park (`RequestedAt + PermissionTimeout`), waits only the remainder and denies at once when it has already passed; `Adopt` re-arms it; `unansweredVerdict` denies a permission prompt on both exits and the `Allow` field is gone, so a park the daemon never released can never become an authorisation. Change set: `pkg/supervisor.go`, `pkg/adopt.go`, `pkg/mcp.go`, `main.go`, `pkg/durable_test.go`, `pkg/mcp_verdict_test.go`, `CHANGELOG.md`.
