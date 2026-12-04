@@ -8,6 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: `topic-keepalive.py` no longer proposes an open when a live manager already serves the subject. A page that lost its `claude_session_id` now answers `page-defect` — "repair the page, do not open a second manager" — instead of "start one with /supervisor:open", the line that produced duplicate managers. The roster match normalises both sides (`_norm_session_name`, mirroring `fleet-board.py`), accepts a truncation prefix, and compares against the MANAGER names — `<subject> Goal Manager` / `<subject> Topic Manager` and the legacy `<subject> Manager` (`docs/session-tiers.md` § Manager session names carry their tier). A bare-title test, or a raw equality test against the registry label, never fires for a real manager: the label carries the `⚙ ` status marker and is truncated to ~46 characters.
+- feat: `owner.live_session_names()` — the roster read behind that verdict. It returns `None` when the roster cannot be read, never an empty set, because "no live session carries this name" is the answer that licenses a spawn.
+- feat: `agents/topic-drive-act.md` maps the new `page-defect` action to a report, never to `waiting`.
+
 ## v0.400.3
 - fix: **a tier-manager answer inside the 120 s grace window now names `MANAGER_TIER_ANSWER_GRACE` instead of printing `LOST:`.** `attention-answer.py`'s `answer_conflict_line()` knew only `ITEM_CLOSED` and `ALREADY_ANSWERED`; every other 409 fell through to the generic `LOST:` line, which tells the operator the card "already had a verdict or had left the queue". `MANAGER_TIER_ANSWER_GRACE` is neither — the card is open and answerable, the store merely holds it for a manager for a bounded window (`ManagerTierAnswerGrace` = 120 s), so one retry seconds later succeeds. An automated arm answering a tier-manager park read `LOST:` — an unknown fault — where the truth was "too early, retry after the window". The line now names the code, the refused arm and that the refusal is time-bounded, and never reads as `LOST:`; `gate-answer-check.py` runs the arm with no output capture, so the line propagates unchanged. Change set: `scripts/attention-answer.py`, `scripts/tests/test_attention_answer.py`, `CHANGELOG.md`.
 
