@@ -805,19 +805,23 @@ def _ps_table(refresh=False):
 
 
 def _resume_targets(command):
-    """The session ids one process's argv names via `--resume <id>` or `--resume=<id>`.
+    """The session ids one process's argv names via `--resume <id>`, `--resume=<id>` or `--session-id <id>`.
 
-    ⚠️ **Only the `--resume` form is read.** `--continue` names no id, so a resumed-by-continue
-    session is invisible here — it is also invisible to the registry's record-pid check, and
-    that shape is the one this channel exists to widen. Keep the parse to the measured form
-    rather than guessing at `-r`/`--resume` variants no caller in this tree emits.
+    ⚠️ **Both spellings are read, and `--session-id` is not an afterthought.** Measured on this
+    host 2026-12-04: the fleet's headless workers are started with `--session-id <uuid>` (the
+    `claude-wrapper` daemon's spawn form) while resumed tab sessions use `--resume <uuid>`. A
+    parser that read only `--resume` would leave the whole headless population invisible to this
+    channel — the population whose registry record is most likely to lag.
+
+    `--continue` names no id and is deliberately not matched; a session resumed that way is
+    still invisible here, and this function does not guess.
     """
     tokens = (command or "").split()
     targets = []
     for index, token in enumerate(tokens):
-        if token == "--resume" and index + 1 < len(tokens):
+        if token in ("--resume", "--session-id") and index + 1 < len(tokens):
             targets.append(tokens[index + 1])
-        elif token.startswith("--resume="):
+        elif token.startswith("--resume=") or token.startswith("--session-id="):
             targets.append(token.split("=", 1)[1])
     return targets
 

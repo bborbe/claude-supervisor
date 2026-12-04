@@ -149,6 +149,15 @@ class LiveHolder(unittest.TestCase):
         rc, out = self.check(sid, [])
         self.assertEqual(rc, LIVE, out)
 
+    def test_a_session_id_form_is_read(self):
+        """`--session-id <sid>` is the headless spawn form and holds the session just the same."""
+        sid = "feedface-1111-2222-3333-444455556666"
+        self.plant(sid)
+        self.transcript(sid, DEAD_TRANSCRIPT_IDLE_SECONDS)
+        self.table(("81001", "claude --print --session-id %s --permission-mode acceptEdits" % sid))
+        rc, out = self.check(sid, [])
+        self.assertEqual(rc, LIVE, out)
+
     def test_an_unreadable_table_is_unknown_never_absent(self):
         """A wedged `ps` must not become permission to resume."""
         sid = "deadbeef-1111-2222-3333-444455556666"
