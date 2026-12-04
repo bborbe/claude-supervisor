@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.87.1
 
 - fix: **a park wake now reaches a tab manager, so the wake turn is written instead of recorded `send-failed`.** `ParkWake`'s sender was the supervisor, which holds only the children this daemon spawned; a goal or fleet manager running as a plain tab is live in Claude Code's registry with a pid and a WezTerm pane but is not one of them, so `Send` answered `ErrSessionNotFound` and the turn was lost. `installParkWaker` now wires a `FallbackTurnSender`: the supervisor first, then `NewPaneTurnSender` (registry pid → tty → pane, `SendWhenReady`) when — and only when — the answer is `ErrSessionNotFound`; any other error is the primary sender's own and is reported unchanged. Measured 2026-12-04: `park-wake/wakes.jsonl` held 2 179 `send-failed` against 883 `no-manager`, and the managers they named (`c651e42e` 970, `0817a46b` 431, `d8f4586e` 262) are tab sessions with panes. Change set: `main.go`, `pkg/pane_turn_sender.go`, `pkg/pane_turn_sender_test.go`, `CHANGELOG.md`.
 
