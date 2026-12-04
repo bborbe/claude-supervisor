@@ -571,7 +571,18 @@ func installParkWaker(
 		return
 	}
 	waker.SetParkWaker(&pkg.ParkWake{
-		Sender:   supervisor,
+		// The supervisor holds only the children this daemon spawned. A tab
+		// manager is live in the registry with a pane but is not one of them, so
+		// the wake falls through to the pane rather than recording send-failed.
+		Sender: &pkg.FallbackTurnSender{
+			Primary: supervisor,
+			Fallback: pkg.NewPaneTurnSender(
+				registry,
+				pkg.NewWeztermPaneJoiner(""),
+				pkg.NewTabClient(""),
+				now,
+			),
+		},
 		Roster:   roster,
 		Liveness: pkg.NewRegistryLiveness(registry, heartbeats),
 		Clock:    now,
