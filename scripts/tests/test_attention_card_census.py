@@ -8,6 +8,9 @@ Pins the three claims the task's SCs rest on:
   * SC4 — an unresolvable producer is `unknown`, never defaulted to a tier.
 
 Plus the completeness assertion: a duplicate page and a max-pages hit both refuse.
+And the narrowed class: an operator-word payload (merge / deploy / release / secret /
+token / prod) is operator-only, a routine approve stays `manager-answerable`, and the
+word set is the one shared module the placement probe also resolves.
 """
 
 import importlib.util
@@ -75,6 +78,74 @@ class Classify(unittest.TestCase):
         a = card(answered_by="manager")
         b = card(answered_by="attention-board")
         self.assertEqual(CENSUS.classify(a), CENSUS.classify(b))
+
+
+class OperatorOnlyPayload(unittest.TestCase):
+    """SC1 — an operator-only payload is not counted `manager-answerable`."""
+
+    def test_operator_word_payloads_are_operator_only(self):
+        for payload in (
+            "Merge PR #418 to master",
+            "deploy the fix to staging",
+            "cut a release for v0.400.1",
+            "rotate the token and update the secret",
+            "make buca frontend develop",
+        ):
+            self.assertEqual(CENSUS.classify(card(payload=payload)), "operator-only", payload)
+
+    def test_operator_word_in_an_option_label_is_operator_only(self):
+        item = card(payload="next step", options=[{"label": "merge it", "value": "yes"}])
+        self.assertEqual(CENSUS.classify(item), "operator-only")
+
+    def test_permission_prompt_is_not_pulled_to_operator_only(self):
+        # A `run it` card describes a command; the decision's owner is not the verb's.
+        item = card(
+            interrupt_class="approve",
+            payload="gh pr merge 418 --merge",
+            options=[{"value": "run it"}],
+        )
+        self.assertEqual(CENSUS.classify(item), "routine-permission")
+
+    def test_status_card_mentioning_an_operator_word_stays_noise(self):
+        # The exclusion narrows `manager-answerable`, not the informational class.
+        self.assertEqual(CENSUS.classify(card(options=[], payload="the merge is done")), "noise")
+
+    def test_routine_approve_still_manager_answerable(self):
+        self.assertEqual(
+            CENSUS.classify(card(interrupt_class="approve", payload="continue?")),
+            "manager-answerable",
+        )
+
+    def test_known_positive_control_stays_manager_answerable(self):
+        # The exclusion must not pass by classifying everything operator-only.
+        item = card(interrupt_class="approve", payload="Open the kafka consumer PR (draft)")
+        self.assertEqual(CENSUS.classify(item), "manager-answerable")
+
+
+PLACEMENT = os.environ.get("ATTENTION_PLACEMENT_SCRIPT", "")
+
+
+class SharedWordSource(unittest.TestCase):
+    """SC1 — one word set, not a re-typed copy.
+
+    The placement probe lives in the Personal vault, not this repo, so its path is
+    taken from `ATTENTION_PLACEMENT_SCRIPT` rather than hard-coded: a machine-local
+    path would resolve for exactly one reader. Without the variable the probe check
+    skips; the census half always runs.
+    """
+
+    def test_census_uses_the_shared_module(self):
+        self.assertEqual(CENSUS.OPERATOR_WORDS.pattern, CENSUS.OPERATOR_WORD_PATTERN)
+
+    def test_placement_probe_resolves_the_same_word_set(self):
+        if not PLACEMENT:
+            self.skipTest("set ATTENTION_PLACEMENT_SCRIPT to the placement probe to run this")
+        if not os.path.exists(PLACEMENT):
+            self.fail(f"ATTENTION_PLACEMENT_SCRIPT does not exist: {PLACEMENT}")
+        spec = importlib.util.spec_from_file_location("attention_placement_probe", PLACEMENT)
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        self.assertEqual(probe.OPERATOR_WORDS.pattern, CENSUS.OPERATOR_WORDS.pattern)
 
 
 class Aggregate(unittest.TestCase):
