@@ -135,6 +135,17 @@ fallback rather than relaxed there.
 ⚠️ **The predicate is `alive is not False`, the SAME one `_absent_licensed`, `coverage()` and
 `unstamped()` use**, so the fallback and the primary path cannot disagree about what death is.
 
+⚠️ **EVERY ABSENT licence runs `_holder_verdict` first, and the process table is the channel
+that settles it.** `alive` is a statement about the RECORD's pid, so a record that is missing (a
+session resumed before its entry was rewritten) or whose pid the OS recycled reads as death for
+a session that is still running — measured 2026-12-01: `--check 4202db3e-…` answered ABSENT
+while pid 64531 ran `claude --resume 4202db3e-…`, and `4046cac2` showed the same split. A
+completed scan finding a live `--resume <sid>` holder licenses LIVE; an unreadable table or an
+ambiguous prefix is UNKNOWN/AMBIGUOUS; only a completed scan that finds no holder lets the
+wording-specific ABSENT through. The two ABSENT shapes keep distinct messages — "no
+identity-registry record" vs "the registry holds it as dead" — so a reader can tell which
+absence they are looking at.
+
 ⚠️ **`--list` degrades instead of refusing, and its consumer must degrade with it.** With the
 endpoint unreadable the list is built from the two on-disk channels, every row carrying
 `degraded: true`, and it exits 0 — a refusal blanks every caller, which is the outage. But a
@@ -157,6 +168,7 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -201,6 +213,30 @@ TRANSCRIPT_IDLE_SECONDS = 15 * 60
 # 120 s after its last write, against a fleet round of 15 min — at most one round's delay on a
 # reap, and only for a session that exited less than two minutes ago.
 TRANSCRIPT_RECENT_SECONDS = 120
+
+# The process table is the one channel that answers "is a live process holding this session?".
+# ⚠️ **The registry's `alive` is a statement about the RECORD's pid, not the session.** A record
+# that is missing (a session resumed before its registry entry was written) or whose pid the OS
+# recycled reads as death for a session that is still running — measured 2026-12-01:
+# `--check 4202db3e-…` answered ABSENT while pid 64531 ran `claude --resume 4202db3e-…`, and a
+# second session reported the same split for `4046cac2`. No source above asks the process table,
+# so this is the channel that licenses LIVE for the shape the other three cannot see.
+# ⚠️ **ABSENT is only ever emitted after a COMPLETED scan finds no holder.** An unreadable table
+# is UNKNOWN, never ABSENT — "I could not measure the precondition" is not "the precondition
+# holds", the same rule the unreadable-registry and unreadable-endpoint arms already carry.
+HOLDER_HELD = "held"
+HOLDER_NONE = "none"
+HOLDER_AMBIGUOUS = "ambiguous"
+HOLDER_UNREADABLE = "unreadable"
+
+# A wedged `ps` must not turn a `--check` into a hang. 5 s is far above the measured ~30 ms a
+# full `ps -A` costs on this host, so the timeout only ever fires on a genuinely stuck table.
+_PS_TIMEOUT_SECONDS = 5
+
+# One `ps` read per process run. `--list` asks `_verdict_for` once per row, and every not-live
+# row reaches the ABSENT licence — without this cache a fleet-sized list would shell out once
+# per row. This file is a CLI, so "per process run" is exactly one invocation.
+_PS_TABLE_CACHE = None
 
 
 def _projects_dir(projects_dir=None):
@@ -624,6 +660,14 @@ def _absent_licensed(sid, registry_dir=None, endpoint_state="holds no row for it
     Returns `(ABSENT, "no session id matches <sid>", None)` — the original wording, byte for
     byte, so no caller's message parsing moves — or `(UNKNOWN, <why>, None)`.
     """
+    # ⚠️ **The process table runs FIRST, before the registry read.** A live `--resume <sid>`
+    # holder outranks a missing, dead, or unreadable record: `alive` describes the RECORD's pid,
+    # so it cannot disprove a running process. An unreadable table or an ambiguous prefix stops
+    # the licence here as UNKNOWN/AMBIGUOUS; only `(None, None)` — a completed scan finding no
+    # holder — lets the arms below reach ABSENT.
+    verdict, message = _holder_verdict(sid)
+    if verdict is not None:
+        return verdict, message, None
     identity = _identity().read_registry(registry_dir)
     if identity is None:
         return UNKNOWN, (
@@ -638,7 +682,11 @@ def _absent_licensed(sid, registry_dir=None, endpoint_state="holds no row for it
         if _stale_heartbeat_row(row):
             # The exited shape: Claude Code deleted the registry entry on exit, and the endpoint
             # still holds a record it calls not live. Nothing here is "spawned moments ago".
-            return ABSENT, "no session id matches %s" % sid, None
+            # ⚠️ **But "no record" is not "no holder".** A session resumed before its registry
+            # entry was rewritten has exactly this shape while a live `claude --resume <sid>`
+            # runs; `_holder_verdict` above has already ruled that out, so this wording is
+            # reached only after a completed scan found no holder.
+            return ABSENT, "no identity-registry record and no live process holds %s" % sid, None
         # ⚠️ **The expired-row shape.** No registry entry and the endpoint's row has expired
         # (404 or all-null), so neither source tells "exited long ago" from "spawned moments
         # ago". The session's own transcript does: one idle past the threshold disproves the
@@ -648,8 +696,8 @@ def _absent_licensed(sid, registry_dir=None, endpoint_state="holds no row for it
             idle = _transcript_idle_seconds(sid, projects_dir)
             if idle is not None and idle > TRANSCRIPT_IDLE_SECONDS:
                 return ABSENT, (
-                    "no session id matches %s (licensed by: no identity registry entry, no "
-                    "heartbeat row, transcript idle for %d minutes)" % (sid, int(idle // 60))
+                    "no identity-registry record, no heartbeat row, and no live process holds "
+                    "%s (transcript idle for %d minutes)" % (sid, int(idle // 60))
                 ), None
         # ⚠️ **The startup shape, and the whole point of this branch.** A session spawned
         # moments ago is absent from the registry until it is written; an id that no entry
@@ -688,7 +736,7 @@ def _absent_licensed(sid, registry_dir=None, endpoint_state="holds no row for it
             "was written %ds ago — a live session whose record's pid was recycled reads this "
             "way, so ABSENT cannot be licensed (cause: %s)" % (matched[0], int(idle), cause)
         ), None
-    return ABSENT, "no session id matches %s" % sid, None
+    return ABSENT, "the identity registry holds %s as dead and no live process holds it" % matched[0], None
 
 
 def _headless_live_ids():
@@ -722,6 +770,122 @@ def _headless_live_ids():
         return None
 
 
+def _ps_table(refresh=False):
+    """`[(pid, command)]` from one `ps -A -o pid=,command=`, or `None` when it cannot be read.
+
+    ⚠️ **One call, cached for the process run.** `--list` reaches the ABSENT licence once per
+    not-live row, so an uncached table would shell out once per row. The cache is deliberately
+    per-process: this file is a CLI, and a fresh `ps` on every invocation is what keeps a
+    session that started *after* the last read visible.
+
+    `None` (not `[]`) on failure — an empty list would read as "no process holds anything",
+    which is the direction that licenses a wrong ABSENT.
+    """
+    global _PS_TABLE_CACHE
+    if _PS_TABLE_CACHE is not None and not refresh:
+        return _PS_TABLE_CACHE
+    try:
+        out = subprocess.run(
+            ["ps", "-A", "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=_PS_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    rows = []
+    for line in out.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            rows.append((parts[0], parts[1]))
+    _PS_TABLE_CACHE = rows
+    return rows
+
+
+def _resume_targets(command):
+    """The session ids one process's argv names via `--resume <id>`, `--resume=<id>` or `--session-id <id>`.
+
+    ⚠️ **Both spellings are read, and `--session-id` is not an afterthought.** Measured on this
+    host 2026-12-04: the fleet's headless workers are started with `--session-id <uuid>` (the
+    `claude-wrapper` daemon's spawn form) while resumed tab sessions use `--resume <uuid>`. A
+    parser that read only `--resume` would leave the whole headless population invisible to this
+    channel — the population whose registry record is most likely to lag.
+
+    `--continue` names no id and is deliberately not matched; a session resumed that way is
+    still invisible here, and this function does not guess.
+    """
+    tokens = (command or "").split()
+    targets = []
+    for index, token in enumerate(tokens):
+        if token in ("--resume", "--session-id") and index + 1 < len(tokens):
+            targets.append(tokens[index + 1])
+        elif token.startswith("--resume=") or token.startswith("--session-id="):
+            targets.append(token.split("=", 1)[1])
+    return targets
+
+
+def _live_holder(sid, ps_reader=None):
+    """`(state, detail)` — whether a live process holds `sid`.
+
+    `state` is one of `HOLDER_HELD` (exactly one id matching `sid` is held), `HOLDER_AMBIGUOUS`
+    (a prefix names more than one held id), `HOLDER_NONE` (the table was read and nothing holds
+    it), or `HOLDER_UNREADABLE` (the table could not be read).
+
+    ⚠️ **`sid` is a prefix as well as a full id**, because `_check` accepts both and this gate
+    sits behind the same argument. A prefix that matches two live holders is AMBIGUOUS rather
+    than a guess — the same refusal `_check` already makes against the endpoint's list.
+
+    `ps_reader` is the test seam: the suite substitutes a synthetic table so a fixture's verdict
+    does not depend on which sessions happen to be running on the host.
+    """
+    sid = (sid or "").strip().lower()
+    if not sid:
+        return HOLDER_UNREADABLE, "no session id given"
+    reader = ps_reader or _ps_table
+    rows = reader()
+    if rows is None:
+        return HOLDER_UNREADABLE, "the process table could not be read"
+    hits = {}
+    for pid, command in rows:
+        for target in _resume_targets(command):
+            low = target.lower()
+            if low == sid or low.startswith(sid):
+                hits.setdefault(target, pid)
+    if not hits:
+        return HOLDER_NONE, "no live process holds it"
+    if len(hits) > 1:
+        return HOLDER_AMBIGUOUS, "%d live processes hold ids matching it (%s)" % (
+            len(hits),
+            ", ".join(sorted(hits)[:3]),
+        )
+    target, pid = next(iter(hits.items()))
+    return HOLDER_HELD, "live process %s holds %s" % (pid, target)
+
+
+def _holder_verdict(sid):
+    """`(verdict, message)` from the process table, or `(None, None)` when no holder is found.
+
+    ⚠️ **This is the guard that separates "no record" from "the session is gone", and it runs
+    FIRST in both ABSENT licences — before the registry read.** A proven live holder outranks a
+    missing, dead, or unreadable record: `alive` describes the RECORD's pid, so it cannot
+    disprove a live `--resume <sid>` process. Returning `(None, None)` is what lets the caller
+    continue to its own wording-specific ABSENT once a completed scan finds no holder.
+
+    ⚠️ **An unreadable table and an ambiguous prefix stop the licence here**, as UNKNOWN and
+    AMBIGUOUS — neither is ABSENT, and only ABSENT authorises a resume.
+    """
+    state, detail = _live_holder(sid)
+    if state == HOLDER_HELD:
+        return LIVE, "%s — %s, so the record's death is not believed" % (sid, detail)
+    if state == HOLDER_AMBIGUOUS:
+        return AMBIGUOUS, "%s — %s, so ABSENT cannot be licensed" % (sid, detail)
+    if state == HOLDER_UNREADABLE:
+        return UNKNOWN, "%s — %s, so ABSENT cannot be licensed" % (sid, detail)
+    return None, None
+
+
 def _local_verdict(sid, registry_dir=None, why="", projects_dir=None):
     """`(verdict, message, row)` from the on-disk channels, for when the endpoint cannot be read.
 
@@ -747,6 +911,12 @@ def _local_verdict(sid, registry_dir=None, why="", projects_dir=None):
     The `row` returned is `None` on every branch: there is no heartbeat row to carry, and
     `_check`'s callers unpack three values.
     """
+    # ⚠️ **The process table runs FIRST here too.** The fallback's other channels are all
+    # record-shaped, so a live `--resume <sid>` holder must outrank them — the same rule
+    # `_absent_licensed` carries, so the two ABSENT licences cannot disagree.
+    verdict, message = _holder_verdict(sid)
+    if verdict is not None:
+        return verdict, message, None
     identity = _identity().read_registry(registry_dir)
     if identity is None:
         return UNKNOWN, (
@@ -811,7 +981,7 @@ def _local_verdict(sid, registry_dir=None, why="", projects_dir=None):
                 "whose record's pid was recycled reads this way, so ABSENT cannot be licensed"
                 % (why, matched[0], int(idle))
             ), None
-        return ABSENT, "%s (identity registry reports the pid gone for %s)" % (
+        return ABSENT, "%s (identity registry reports the pid gone for %s, and no live process holds it)" % (
             why, matched[0]
         ), None
     return UNKNOWN, (

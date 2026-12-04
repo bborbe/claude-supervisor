@@ -72,9 +72,15 @@ SITE_LIST = {
     # transport call `session-liveness.py` held: before the identity fix that file only globbed
     # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
     # identity machinery** on 2026-10-08, when the registry read was extracted into
-    # `session-identity.py` — the walk derives the site from that file now, and
-    # `session-liveness.py` holds no `subprocess` call at all.
+    # `session-identity.py` — the walk derives the site from that file now.
     ("session-identity.py", "_ps_starts"),
+    # added 2026-12-04 — `session-liveness.py`'s process-table read, the channel that licenses
+    # LIVE for a session a live pid holds while its record is missing or dead. It carries the
+    # three-state contract for the same reason as every other `ps` read here: `None` means the
+    # table could not be read (UNKNOWN, never ABSENT), `[]` means read-and-empty (the only
+    # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
+    # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
+    ("session-liveness.py", "_ps_table"),
     ("stop-probe.py", "gate_processes"),
     # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
     # `ps -o args=` per child, asking whether a backgrounded command is still running.
