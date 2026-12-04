@@ -50,6 +50,10 @@ Records land in `~/.claude/state/worker-question-router/<session_id>.jsonl`; `SU
 
 Kill switch: `SUPERVISOR_WORKER_QUESTION_ROUTING=off` — allows every call and records its own line, so a switched-off hook is distinguishable from a dead one.
 
+## Delivery reach
+
+The carrier this path uses is `scripts/deliver-message.py`, and its reach is stated in the text its own `--help` prints: a session in the wrapper roster, a session only in the daemon's MCP `list_agents` (a live tab manager), and a session in neither — read that text rather than restating it here.
+
 ## What this does not do
 
 - It does not exercise the topic or fleet rungs. The ladder fallback is wired but unproven; that work belongs to [[Prove the Remaining Answer-Path Ladder Rungs (Topic, Fleet, Deadline)]].

@@ -208,5 +208,89 @@ class DeliveryCallShapeTest(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], [])
 
 
+class RosterFallbackTest(unittest.TestCase):
+    """A session absent from the wrapper roster but present in `list_agents` is delivered.
+
+    Measured 2026-12-04: the wrapper's `GET /api/1.0/sessions` held 37 rows with no
+    manager, while the daemon's MCP `list_agents` held 52 including the goal manager
+    `d8f4586e`. The two are different rosters, so the old refusal was terminal for a live
+    tab manager. These four cases pin the second lookup: the wrapper row keeps the first
+    source, a roster-less session is delivered only on a positive hand-back, a session in
+    neither roster refuses, and a `sent: false` hand-back is a refusal rather than a
+    delivery.
+    """
+
+    def _run(self, roster_row_value, hand_back, daemon_rows=None):
+        mod = load()
+        calls = []
+        rows = daemon_rows if daemon_rows is not None else [
+            {"agent_id": FOREIGN_HANDLE, "session_id": SESSION}]
+
+        def record(name, arguments):
+            calls.append((name, arguments))
+            if name == "list_agents":
+                return roster_payload(rows), None, False
+            return {"content": [{"type": "text", "text": json.dumps(hand_back)}]}, None, False
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "post",
+                                  return_value=(202, {"status": "sent"}, False)), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=roster_row_value), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hi"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        return code, out.getvalue(), err.getvalue(), calls
+
+    def test_wrapper_row_still_delivers_through_the_first_source(self):
+        """A roster row still delivers, and the wrapper's own gate is what admits it."""
+        code, out, _, _ = self._run(({"controls": ["message"]}, None), {"sent": True})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])["delivery"], "delivered")
+
+    def test_wrapper_row_without_the_message_control_still_refuses(self):
+        """The wrapper roster stays first and authoritative — its control gate still applies."""
+        code, _, err, calls = self._run(({"controls": []}, None), {"sent": True})
+        self.assertEqual(code, 1, err)
+        self.assertIn("offers no message control", err)
+        self.assertNotIn("send_agent_message", [c[0] for c in calls])
+
+    def test_roster_less_session_is_delivered_through_list_agents(self):
+        code, out, _, calls = self._run((None, None), {"sent": True, "pane_id": "559"})
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(payload["channel"], "send_agent_message")
+        self.assertEqual(payload["delivery"], "delivered")
+        self.assertIn("send_agent_message", [c[0] for c in calls])
+
+    def test_roster_less_session_in_neither_roster_refuses(self):
+        code, _, err, calls = self._run((None, None), {"sent": True}, daemon_rows=[])
+        self.assertEqual(code, 1, err)
+        self.assertIn("REFUSED:", err)
+        self.assertNotIn("send_agent_message", [c[0] for c in calls])
+
+    def test_roster_less_session_with_sent_false_refuses(self):
+        code, out, _, _ = self._run((None, None), {"sent": False, "name": "agent-x"})
+        self.assertEqual(code, 1, out)
+        self.assertIn('"delivered": false', out)
+
+    def test_nudge_still_refuses_a_roster_less_session(self):
+        """`--nudge` is the REST arm and has no fallback, so it must still refuse."""
+        mod = load()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=(None, None)), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hi", "--nudge"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        self.assertEqual(code, 1, err.getvalue())
+        self.assertIn("the wrapper holds no row", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
