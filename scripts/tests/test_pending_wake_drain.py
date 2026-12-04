@@ -144,31 +144,31 @@ class InstructionTest(unittest.TestCase):
     no business answering. Measured 2026-12-03 — the Fleet Manager answered six
     cards inside their escalation window, two of them task approvals whose own
     text said the approval was the operator's alone.
+
+    ⚠️ Only an EXPLICIT `operator` relays. A missing target reads as `unknown`
+    and is handled: the controller's `keeps()` already drops an operator-targeted
+    card, so treating "field absent" as "the operator's" would silence a manager
+    for every card rather than protect it from one.
     """
 
     def setUp(self):
         self.pwd = load_module()
 
-    def test_operator_card_relays_regardless_of_receiver(self):
-        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
-            self.assertIn("RELAY", self.pwd.instruction_for("operator"))
-            self.assertNotIn("handle it now", self.pwd.instruction_for("operator"))
+    def test_operator_card_relays(self):
+        self.assertIn("RELAY", self.pwd.instruction_for("operator"))
+        self.assertNotIn("handle it now", self.pwd.instruction_for("operator"))
 
     def test_own_subject_card_is_handled_now(self):
-        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
-            self.assertIn("handle it now", self.pwd.instruction_for("goal:mine"))
+        self.assertIn("handle it now", self.pwd.instruction_for("goal:mine"))
 
-    def test_foreign_tier_card_relays(self):
-        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
-            instruction = self.pwd.instruction_for("topic:other")
-            self.assertIn("RELAY", instruction)
-            self.assertIn("topic:other", instruction)
-            self.assertNotIn("handle it now", instruction)
+    def test_foreign_tier_card_is_handled_now(self):
+        # The controller never delivers one — `keeps()` drops a card whose target
+        # is not the receiver's tier. If one arrives anyway, handling it is the
+        # pre-change behaviour and the direction that cannot silence the manager.
+        self.assertIn("handle it now", self.pwd.instruction_for("topic:other"))
 
-    def test_unset_manager_target_treats_non_operator_as_own(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertIn("handle it now", self.pwd.instruction_for("goal:mine"))
-            self.assertIn("RELAY", self.pwd.instruction_for("operator"))
+    def test_missing_target_is_unknown_and_is_handled(self):
+        self.assertIn("handle it now", self.pwd.instruction_for("unknown"))
 
 
 class RenderTest(unittest.TestCase):
@@ -201,17 +201,16 @@ class RenderTest(unittest.TestCase):
                 "payload": "Acknowledge the topic update",
             },
         ]
-        with mock.patch.dict(os.environ, {"ATTENTION_MANAGER_TARGET": "goal:mine"}):
-            text = self.pwd.render(items)
+        text = self.pwd.render(items)
 
         header = text.splitlines()[0]
         self.assertNotIn("handle them now", header)
         self.assertNotIn("before the operator answers", header)
 
         for expected in (
-            "target=\"goal:mine\" class=\"pick\"",
-            "target=\"operator\" class=\"approve\"",
-            "target=\"topic:other\" class=\"ack\"",
+            'target="goal:mine" class="pick"',
+            'target="operator" class="approve"',
+            'target="topic:other" class="ack"',
         ):
             self.assertIn(expected, text)
 
@@ -220,17 +219,28 @@ class RenderTest(unittest.TestCase):
         for_line = next(line for line in text.splitlines() if "for1" in line)
         self.assertIn("handle it now", own_line)
         self.assertIn("RELAY", op_line)
-        self.assertIn("RELAY", for_line)
         self.assertNotIn("handle it now", op_line)
-        self.assertNotIn("handle it now", for_line)
+        self.assertIn("handle it now", for_line)
 
-    def test_empty_target_and_class_are_stated_not_omitted(self):
+    def test_the_instruction_is_the_last_thing_on_the_line(self):
+        # A relay line that ended with the card's question would leave a model
+        # reading an ask it was just told not to answer.
+        text = self.pwd.render(
+            [{"item_id": "op1", "target": "operator", "payload": "Approve prod"}]
+        )
+        line = next(l for l in text.splitlines() if "op1" in l)
+        self.assertTrue(line.rstrip().endswith("do not answer it."))
+        self.assertIn("Approve prod", line)
+
+    def test_missing_target_and_class_are_stated_not_omitted(self):
         text = self.pwd.render([{"item_id": "x1", "producer_id": "s", "payload": "p"}])
-        self.assertIn('target="operator"', text)
+        self.assertIn('target="unknown"', text)
         self.assertIn('class="unknown"', text)
+        self.assertIn("handle it now", text)
 
-    def test_non_dict_items_are_skipped(self):
+    def test_non_dict_items_are_skipped_and_not_counted(self):
         text = self.pwd.render(["not-a-dict", {"item_id": "x1", "payload": "p"}])
+        self.assertIn("1 gate(s)", text)
         self.assertIn("x1", text)
         self.assertNotIn("not-a-dict", text)
 

@@ -802,19 +802,29 @@ class PollTest(unittest.TestCase):
     def test_poll_default_output_has_no_target_line(self):
         # Opt-in: an existing consumer's output stays byte-identical.
         _, text = self.poll(dict(ANSWERED_ITEM))
-        self.assertNotIn("TARGET:", text)
+        self.assertNotIn("CARD_TARGET:", text)
 
     def test_poll_target_flag_names_the_tier(self):
         item = dict(ANSWERED_ITEM)
         item["target"] = "goal:Some Goal"
         _, text = self.poll(item, target=True)
-        self.assertIn("TARGET: goal:Some Goal", text)
+        self.assertIn("CARD_TARGET: goal:Some Goal", text)
 
     def test_poll_target_flag_reads_an_empty_target_as_operator(self):
         # The schema's fail-open default, and the same reading IsOperator() gives
         # it: a pre-migration card is the operator's, not a tier nobody can name.
         _, text = self.poll(dict(ANSWERED_ITEM), target=True)
-        self.assertIn("TARGET: operator", text)
+        self.assertIn("CARD_TARGET: operator", text)
+
+    def test_poll_target_flag_covers_the_open_terminal(self):
+        # OPEN is the state a manager faces when it needs to know whose card it
+        # is reading, so the flag must cover it — not only the answered terminals.
+        _, text = self.poll(
+            {"item_id": STORE_ITEM_ID, "state": "open", "target": "goal:Some Goal"},
+            target=True,
+        )
+        self.assertIn("OPEN", text)
+        self.assertIn("CARD_TARGET: goal:Some Goal", text)
 
     def test_open_item_reads_as_open(self):
         rc, text = self.poll({"item_id": STORE_ITEM_ID, "state": "open"})

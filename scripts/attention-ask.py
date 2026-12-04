@@ -2095,6 +2095,10 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         and item.get("state") == "open"
     ):
         print("OPEN", file=out)
+        # OPEN is exactly the state a manager faces when it needs to know whose
+        # card it is looking at, so the flag covers this terminal too.
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     answered_by = item.get("answered_by") or ""
     # The client evidence rides with the actor on every terminal that names an
@@ -2118,7 +2122,7 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         if answered_at and item.get("answered_at"):
             print(f"ANSWERED_AT: {item.get('answered_at')}", file=out)
         if target:
-            print(f"TARGET: {describe_target(item)}", file=out)
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Two terminals of their own, from 2026-10-20. Both are answers the
     # operator GAVE, so neither is `NOT_OPERATOR_ANSWERED`, and neither is
@@ -2137,7 +2141,7 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
         if target:
-            print(f"TARGET: {describe_target(item)}", file=out)
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     if verdict == attribution.HIDDEN:
         print("HIDDEN", file=out)
@@ -2146,7 +2150,7 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
         if target:
-            print(f"TARGET: {describe_target(item)}", file=out)
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Not a failure of the poll — the poll succeeded and the item DID move.
     # It is a refusal to treat that movement as the operator's answer, so a
@@ -2159,7 +2163,7 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     if answered_client:
         print(f"ANSWERED_CLIENT: {answered_client}", file=out)
     if target:
-        print(f"TARGET: {describe_target(item)}", file=out)
+        print(f"CARD_TARGET: {describe_target(item)}", file=out)
     return 0
 
 
@@ -2292,7 +2296,7 @@ def main(argv=None):
                       help="also print `ANSWERED_AT: <rfc3339>` for an answered item (opt-in; "
                            "the default output is unchanged)")
     poll.add_argument("--target", action="store_true",
-                      help="also print `TARGET: <value>` — the tier that must answer the card "
+                      help="also print `CARD_TARGET: <value>` — the tier that must answer the card "
                            "(opt-in; the default output is unchanged)")
 
     args = parser.parse_args(argv)
