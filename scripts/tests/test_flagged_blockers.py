@@ -277,6 +277,21 @@ class NeedsManager(unittest.TestCase):
                       manager_of=lambda vault, subject: None if subject == "A Goal" else "m-1")
         self.assertEqual(actions(plan), {"Todo": "approve"})
 
+    def test_the_first_live_subject_short_circuits_the_read(self):
+        """A live `managed_by` means the goal is never resolved — the gate's own order."""
+        seen = []
+
+        def manager_of(vault, subject):
+            seen.append(subject)
+            return "m-1"
+
+        plan, _ = run(census(blocked("F", "Todo")),
+                      [task("F", flag=True), task("Todo", phase="todo", tid="t1", goals=["A Goal"])],
+                      frontmatter={"t1": {"managed_by": "[[Some Manager]]"}},
+                      manager_of=manager_of)
+        self.assertEqual(actions(plan), {"Todo": "approve"})
+        self.assertEqual(seen, ["Some Manager"])
+
 
 class Parked(unittest.TestCase):
     """SC4 — a row whose `defer_date` is still in the future is never offered or opened."""
@@ -329,6 +344,126 @@ class Parked(unittest.TestCase):
                                                   defer_date="2026-12-10")],
                       now=self.NOW)
         self.assertEqual(actions(plan), {"H": "decide"})
+
+    def test_an_unreadable_defer_date_withholds_the_row(self):
+        """`defer-date.py` says an unparseable value is never "available now"."""
+        plan, _ = run(census(blocked("F", "B")),
+                      [task("F", flag=True), task("B", phase="planning", defer_date="someday")],
+                      now=self.NOW)
+        self.assertEqual(actions(plan), {"B": "parked"})
+        self.assertIn("unreadable", plan["blockers"][0]["why"])
+        self.assertEqual(fb.routing(plan)["open"], [])
+
+
+class ApprovalSubjects(unittest.TestCase):
+    """The subjects must be the gate's subjects — `normaliseGoalLink` ported, not re-derived."""
+
+    def test_managed_by_comes_first_then_each_goal(self):
+        page = {"goals": ["[[A Goal]]", "[[B Goal]]"]}
+        self.assertEqual(fb.approval_subjects(page, {"managed_by": "[[M]]"}),
+                         ["M", "A Goal", "B Goal"])
+
+    def test_a_goalless_row_probes_no_goal(self):
+        self.assertEqual(fb.approval_subjects({"goals": []}, {}), ["(no goal)"])
+        self.assertEqual(fb.approval_subjects({}, {}), ["(no goal)"])
+
+    def test_links_normalise_as_vault_cli_normalises_them(self):
+        """`[[24 Goals/Foo#H|alias]]` is `Foo` — a raw link matches no goal and reads as
+        `needs manager` while the gate would have found the manager."""
+        page = {"goals": ["[[24 Goals/Foo#Section|shown]]", "[[23 Topics/Bar]]", "[[Baz]]"]}
+        self.assertEqual(fb.approval_subjects(page, {}), ["Foo", "Bar", "Baz"])
+
+    def test_an_empty_managed_by_does_not_become_a_subject(self):
+        self.assertEqual(fb.approval_subjects({"goals": ["[[A Goal]]"]}, {"managed_by": "  "}),
+                         ["A Goal"])
+
+    def test_the_frontmatter_managed_by_wins_over_the_list_item(self):
+        self.assertEqual(fb.approval_subjects({"goals": [], "managed_by": "[[Listed]]"},
+                                              {"managed_by": "[[Frontmatter]]"}),
+                         ["Frontmatter"])
+
+
+class ManagerResolver(unittest.TestCase):
+    """`manager-for.py`'s exit codes are a contract: only exit 0 with a name is a manager."""
+
+    @staticmethod
+    def result(rc=0, stdout='{"manager": "m-1"}', stderr=""):
+        import types
+        return types.SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
+
+    def with_fake(self, results):
+        import unittest.mock as mock
+        calls = []
+        queue = list(results)
+
+        def fake(cmd, timeout=30):
+            calls.append(cmd)
+            return queue.pop(0)
+
+        patcher = mock.patch.object(fb, "_run_bounded", side_effect=fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_a_name_is_returned_and_cached(self):
+        calls = self.with_fake([self.result()])
+        resolve = fb.manager_resolver({"v": "/tmp/v"})
+        self.assertEqual(resolve("v", "A Goal"), "m-1")
+        self.assertEqual(resolve("v", "A Goal"), "m-1")
+        self.assertEqual(len(calls), 1)
+
+    def test_exit_2_raises_rather_than_reading_as_no_manager(self):
+        self.with_fake([self.result(rc=2, stdout="", stderr="live session read failed")])
+        resolve = fb.manager_resolver({"v": "/tmp/v"})
+        with self.assertRaises(RuntimeError):
+            resolve("v", "A Goal")
+
+    def test_a_null_manager_is_no_manager(self):
+        self.with_fake([self.result(stdout='{"manager": null}')])
+        self.assertIsNone(fb.manager_resolver({"v": "/tmp/v"})("v", "A Goal"))
+
+    def test_unparseable_output_raises(self):
+        self.with_fake([self.result(stdout="not json")])
+        with self.assertRaises(RuntimeError):
+            fb.manager_resolver({"v": "/tmp/v"})("v", "A Goal")
+
+    def test_an_unknown_vault_raises(self):
+        calls = self.with_fake([])
+        with self.assertRaises(RuntimeError):
+            fb.manager_resolver({"other": "/tmp/o"})("v", "A Goal")
+        self.assertEqual(calls, [])
+
+    def test_vault_paths_are_read_lazily(self):
+        """No manager read is needed for an `open` / `decide` row, so no config read either."""
+        calls = self.with_fake([self.result(stdout='[{"name": "v", "path": "/tmp/v"}]'),
+                                self.result()])
+        resolve = fb.manager_resolver()
+        self.assertEqual(calls, [])
+        self.assertEqual(resolve("v", "A Goal"), "m-1")
+        self.assertEqual(calls[0], ["vault-cli", "--output", "json", "config", "list"])
+
+    def test_vault_paths_parses_the_config(self):
+        self.with_fake([self.result(stdout='[{"name": "v", "path": "/tmp/v"}, {"name": "x"}]')])
+        self.assertEqual(fb.vault_paths(), {"v": "/tmp/v"})
+
+    def test_vault_paths_refuses_an_unreadable_config(self):
+        self.with_fake([self.result(rc=1, stdout="")])
+        with self.assertRaises(RuntimeError):
+            fb.vault_paths()
+        self.with_fake([self.result(stdout="{}")])
+        with self.assertRaises(RuntimeError):
+            fb.vault_paths()
+
+
+class ClassifyRefusal(unittest.TestCase):
+    def test_an_unreadable_fleet_refuses_the_whole_plan(self):
+        """Never `needs manager`, never `approve` — `main`'s unreadable-source branch."""
+        def boom(vault, subject):
+            raise RuntimeError("fleet unreadable")
+
+        with self.assertRaises(RuntimeError):
+            run(census(blocked("F", "Todo")), [task("F", flag=True), task("Todo", phase="todo")],
+                manager_of=boom)
 
 
 def plan_of(*pairs):

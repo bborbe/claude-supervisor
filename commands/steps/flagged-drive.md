@@ -80,6 +80,12 @@ One per listed blocker, chosen by `scripts/flagged-blockers.py` (`action_for`):
 | `stalled` | a flagged blocker whose census reason is `progress-stalled` | nothing — the wrapper's stall card owns it |
 | `check` | a name vault-api cannot resolve open, or an approved row still at `todo` | reported in the render; carded only after a second unresolved round |
 
+⚠️ **`needs manager` assumes `require_manager_on_approve` is on.** That is a top-level
+vault-cli setting (`pkg/config/config.go:26`), off by default and on for the vaults this fleet
+drives; `vault-cli config list` does not expose it, so the round cannot read it and does not
+guess at it. Where the flag is off the vault would have accepted the approval and the row is
+escalated instead of carded — a false escalation, never a spent answer.
+
 A blocker that is itself blocked is replaced by the end of its chain; a cycle is named in the
 render with no action.
 

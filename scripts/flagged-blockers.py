@@ -24,6 +24,13 @@ would refuse is `needs manager` (escalated, never carded), and a row whose `defe
 in the future is `parked` (silent). Both exist so the operator's answer is never spent on a
 click nothing can act on.
 
+⚠️ **The `needs manager` split assumes `require_manager_on_approve` is on.** That flag is a
+top-level vault-cli setting (`pkg/config/config.go:26`), off by default and on for the vaults
+this fleet drives; `vault-cli config list` does not expose it, so the round cannot read it and
+does not guess at it. Where the flag is off the vault would have accepted the approval, and the
+row is escalated instead of carded — a false escalation, never a spent answer. If the flag is
+ever turned off, this split must be turned off with it.
+
 `classify` never writes a vault field. `act` writes only what an **answered** operator card
 authorises, and only through `vault-cli`: `approve` for an `approve` row, `task set … status
 in_progress` for a `decide` row the operator started. Before either, it re-reads the row and drops
@@ -48,9 +55,11 @@ classifier (`flagged-drive.md` § the census rule).
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -63,7 +72,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def _sibling(name, filename):
     """Load a sibling script by path — these filenames carry a hyphen, so no `import`."""
-    import importlib.util
     spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, filename))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -97,6 +105,30 @@ def strip_link(name):
     name = (name or "").strip()
     m = WIKILINK.match(name)
     return m.group(1).strip() if m else name
+
+
+def normalise_goal_link(link):
+    """vault-cli's `normaliseGoalLink` (`pkg/ops/closure_gate.go:536`), ported in its order.
+
+    `[[`/`]]` removed, then everything from `|`, then from `#`, then the last `/` segment — in
+    that order. A port rather than a new rule: the subjects this script checks must be the
+    subjects the gate checks. A `[[24 Goals/Foo]]` link resolved here as the literal
+    `24 Goals/Foo` would match no goal, so the row would read `needs manager` here and be
+    approvable there — the same split this read exists to remove.
+    """
+    name = (link or "").strip()
+    if name.startswith("[["):
+        name = name[2:]
+    if name.endswith("]]"):
+        name = name[:-2]
+    for sep in ("|", "#"):
+        index = name.find(sep)
+        if index >= 0:
+            name = name[:index]
+    index = name.rfind("/")
+    if index >= 0:
+        name = name[index + 1:]
+    return name.strip()
 
 
 # --------------------------------------------------------------------------- sources
@@ -151,7 +183,6 @@ def live_sessions(rows):
 
 def _run_bounded(cmd, timeout=30):
     """`subprocess.run` with a timeout — a hung `vault-cli` must not stall the round."""
-    import subprocess
     return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                           text=True, timeout=timeout)
 
@@ -169,13 +200,13 @@ def vault_paths():
     try:
         entries = json.loads(res.stdout)
     except ValueError as exc:
-        raise RuntimeError(f"vault-cli config list is not JSON: {exc}")
+        raise RuntimeError(f"vault-cli config list is not JSON: {exc}") from exc
     if not isinstance(entries, list):
         raise RuntimeError("vault-cli config list returned something other than a list")
     return {e["name"]: e["path"] for e in entries if e.get("name") and e.get("path")}
 
 
-def manager_resolver(paths):
+def manager_resolver(paths=None):
     """A `(vault, subject) -> live manager or None` reader, backed by `scripts/manager-for.py`.
 
     That script is the one vault-cli's own gate runs (`pkg/ops/manager_resolver.go:77`), so the
@@ -185,12 +216,20 @@ def manager_resolver(paths):
     point of this read is to keep the operator's answer from being spent on a row the vault will
     refuse: a read that never happened must refuse the plan (`main`'s unreadable-source branch),
     never classify the row `needs manager` — or `approve` — on a guess.
+
+    ⚠️ **`vault_paths()` is read on the first resolution, not up front.** Eager, a failing
+    `vault-cli config list` would refuse a round whose rows never needed a manager read at all
+    (every `open` / `decide` / `check` row). `paths` is injectable so a fixture needs no config.
     """
     script = os.path.join(HERE, "manager-for.py")
+    resolved_paths = paths
     cache = {}
 
     def resolve(vault, subject):
-        path = paths.get(vault)
+        nonlocal resolved_paths
+        if resolved_paths is None:
+            resolved_paths = vault_paths()
+        path = resolved_paths.get(vault)
         if not path:
             raise RuntimeError(f"vault {vault!r} is not in vault-cli's config")
         key = (path, subject)
@@ -203,7 +242,7 @@ def manager_resolver(paths):
             try:
                 cache[key] = (json.loads(res.stdout) or {}).get("manager") or None
             except ValueError as exc:
-                raise RuntimeError(f"manager-for.py printed unparseable JSON: {exc}")
+                raise RuntimeError(f"manager-for.py printed unparseable JSON: {exc}") from exc
         return cache[key]
 
     return resolve
@@ -271,14 +310,14 @@ def approval_subjects(page, frontmatter):
     if not isinstance(managed_by, str):
         managed_by = page.get("managed_by")
     if isinstance(managed_by, str):
-        name = strip_link(managed_by)
+        name = normalise_goal_link(managed_by)
         if name:
             out.append(name)
     goals = page.get("goals") or []
     if isinstance(goals, str):
         goals = [goals]
     for goal in goals:
-        name = strip_link(goal)
+        name = normalise_goal_link(goal)
         if name:
             out.append(name)
     return out or ["(no goal)"]
@@ -294,16 +333,22 @@ def _any_live_manager(page, subjects, manager_of):
 
 
 def _parked(page, now):
-    """The `why` for a row whose `defer_date` is a future instant, or None.
+    """The `why` for a row that must not be offered or opened yet, or None.
 
     Read from the row's own task-list item — `GET /api/v1/tasks?status=<status>` carries
-    `defer_date`, so no per-row fetch is spent — and decided by `scripts/defer-date.py`, the
-    one date parser in this repo.
+    `defer_date`, so this costs no fetch of its own — and decided by `scripts/defer-date.py`,
+    the one date parser in this repo.
+
+    ⚠️ **`invalid` is withheld, not read as due.** `defer-date.py`'s contract says an
+    unparseable value is never "available now"; a row whose schedule cannot be read must not be
+    offered for approval or opened on the assumption that it was not deferred.
     """
     state, _ = defer_date.defer_state(page.get("defer_date"), now)
-    if state != "deferred":
-        return None
-    return f"deferred until {defer_date.display(page.get('defer_date'))}"
+    if state == "deferred":
+        return f"deferred until {defer_date.display(page.get('defer_date'))}"
+    if state == "invalid":
+        return f"defer_date {page.get('defer_date')!r} is unreadable — withheld"
+    return None
 
 
 def action_for(page, census_reason, live, frontmatter_of, manager_of=None, now=None):
@@ -940,9 +985,9 @@ def main(argv=None):
         try:
             index = Index(base=args.vault_api)
             live = live_sessions(_get_json(args.wrapper.rstrip("/") + "/api/1.0/liveness"))
-            plan = classify(census, index, live, manager_of=manager_resolver(vault_paths()))
+            plan = classify(census, index, live, manager_of=manager_resolver())
         except Exception as err:  # noqa: BLE001 — any unreadable source refuses the card
-            print(f"flagged drive: page or liveness read failed ({err}) — no card")
+            print(f"flagged drive: page, liveness or manager read failed ({err}) — no card")
             return 3
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(plan, fh, indent=1)
