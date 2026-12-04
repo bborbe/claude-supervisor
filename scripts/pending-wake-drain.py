@@ -70,21 +70,68 @@ def drain(session: str) -> list:
 
 
 def render(items: list) -> str:
+    """Render the drained set, one instruction per item.
+
+    ⚠️ The instruction is per ITEM, never a header for the batch. A batch can
+    carry a card at another tier, and a single "handle them now" told a manager
+    to decide an operator-targeted card it had no business answering — measured
+    2026-12-03, the Fleet Manager answered six cards inside their escalation
+    window, two of them task approvals whose own text said the approval was the
+    operator's alone.
+
+    The header states only what happened (the composer was busy); what to DO
+    with a card is on the card's own line.
+    """
+    rendered = [render_item(item) for item in items if isinstance(item, dict)]
     lines = [
-        f"wake: {len(items)} gate(s) were queued while this session's composer "
-        "was busy — handle them now, before the operator answers:",
+        f"wake: {len(rendered)} gate(s) were queued while this session's composer "
+        "was busy:",
     ]
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        lines.append(
-            "- {item_id} from {producer}: {payload}".format(
-                item_id=item.get("item_id", "?"),
-                producer=item.get("producer_id", "?"),
-                payload=(item.get("payload") or "").strip(),
-            )
-        )
+    lines.extend(rendered)
     return "\n".join(lines)
+
+
+def render_item(item: dict) -> str:
+    """Render one item's line: its id, producer, tier, class, ask and instruction.
+
+    ⚠️ The ask comes BEFORE the instruction so the instruction is the last thing
+    read. A relay line that ended with the card's question would leave a model
+    reading an ask it was just told not to answer.
+    """
+    item_id = item.get("item_id", "?")
+    producer = item.get("producer_id", "?")
+    # ⚠️ A MISSING target is `unknown`, never `operator`. The store always writes
+    # `target`, but a projection that dropped it would otherwise render every
+    # wake as the operator's and a manager would stop handling all its cards —
+    # a far worse failure than the one this line fixes. Only an EXPLICIT
+    # `operator` relays.
+    target = (item.get("target") or "").strip() or "unknown"
+    klass = (item.get("interrupt_class") or "").strip() or "unknown"
+    head = f'- {item_id} from {producer} target="{target}" class="{klass}"'
+    payload = (item.get("payload") or "").strip()
+    instruction = instruction_for(target)
+    if payload:
+        return f"{head}: {payload} — {instruction}"
+    return f"{head}: {instruction}"
+
+
+def instruction_for(target: str) -> str:
+    """What this session should do with a card at `target`.
+
+    ⚠️ Only `operator` relays. Every other value — including `unknown` for a
+    record with no target — reads as the manager's own, because the controller
+    already decides who a card is for: `keeps()` in `bborbe/attention-controller`
+    drops a card whose target is the operator, and re-reads the live item on
+    drain, so a foreign tier is never delivered to a manager's wake. Handling a
+    card the controller did not filter is the pre-change behaviour; refusing one
+    it did deliver would silence the manager, which is the worse direction.
+    """
+    if target == "operator":
+        return (
+            "RELAY — this card is the operator's; leave it for the operator, "
+            "do not answer it."
+        )
+    return "handle it now, before the operator answers."
 
 
 def main(argv=None) -> int:
