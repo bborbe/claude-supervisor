@@ -6,6 +6,7 @@ Every case is a fixture — none reads the live census, vault-api or the livenes
 
 import importlib.util
 import os
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -194,16 +195,28 @@ class Chains(unittest.TestCase):
         self.assertEqual(plan["blockers"], [])
         self.assertEqual(len(plan["cycles"]), 1)
         self.assertEqual(set(plan["cycles"][0]["loop"]), {"A", "B"})
-        lines = fb.card_tasks(plan)
+        lines = [ln for ln in fb.render_lines(plan) if ln.startswith("  cycle, no action:")]
         self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith("cycle, no action:"))
+        self.assertIn("A", lines[0])
+        self.assertIn("B", lines[0])
         self.assertEqual(fb.confirm(plan, "y"), [])
 
 
 def plan_of(*pairs):
     return {"blocked_rows": 3, "raw_blockers": len(pairs), "end_blockers": len(pairs), "claimed": 0,
             "cycles": [],
-            "blockers": [{"vault": V, "name": n, "action": a, "why": "", "frees": ["F"]} for n, a in pairs]}
+            "blockers": [{"vault": V, "name": n, "action": a, "why": "", "frees": ["F"],
+                          "status": "hold", "phase": "todo" if a == "approve" else "",
+                          "assignee": "", "own_manager": "",
+                          "freed_managers": []} for n, a in pairs]}
+
+
+def row_plan(name, action, status="hold", phase="", frees=("F",), freed_managers=()):
+    """One row card's stored plan — the shape `act` reads back."""
+    return {"row_card": True, "blockers": [{
+        "vault": V, "name": name, "action": action, "why": "", "status": status,
+        "phase": phase, "assignee": "", "own_manager": "",
+        "freed_managers": list(freed_managers), "frees": list(frees)}]}
 
 
 class Answers(unittest.TestCase):
@@ -281,15 +294,6 @@ class Answers(unittest.TestCase):
 
 
 class CardBodies(unittest.TestCase):
-    def test_blocker_card_body_drops_the_unapproved_claim(self):
-        plan = plan_of(("Alpha", "approve"), ("Beta", "open"))
-        body = aa.build_batch_payload(fb.card_tasks(plan), fb.card_intro(plan))
-        self.assertNotIn("ready but unapproved", body)
-        self.assertNotIn("each sits at `phase: todo`", body)
-        self.assertIn("Reply `y`", body)
-        self.assertIn("1. Alpha — approve", body)
-        self.assertIn("2. Beta — open", body)
-
     def test_default_body_is_unchanged(self):
         body = aa.build_batch_payload(["One", "Two"])
         self.assertEqual(body, (
@@ -303,11 +307,219 @@ class CardBodies(unittest.TestCase):
         with self.assertRaises(ValueError):
             aa.build_batch_payload(["One"], "  ")
 
-    def test_set_lines_change_with_action(self):
-        a = fb.set_lines(plan_of(("Alpha", "approve")))
-        b = fb.set_lines(plan_of(("Alpha", "open")))
-        self.assertNotEqual(a, b)
-        self.assertEqual(a, fb.set_lines(plan_of(("Alpha", "approve"))))
+
+class RowCards(unittest.TestCase):
+    """SC1 — one card per operator row, ranked, with its own key and options."""
+
+    PLAN = plan_of(("Alpha", "approve"), ("Beta", "open"), ("Gamma", "approval card"),
+                   ("Delta", "decide"), ("Eps", "drop blocker"), ("Zeta", "stalled"))
+
+    def test_one_card_per_operator_row_only(self):
+        cards = fb.row_cards(self.PLAN)
+        self.assertEqual([c["name"] for c in cards], ["Alpha", "Delta"])
+        self.assertFalse(any(c["name"] in ("Beta", "Gamma", "Eps", "Zeta") for c in cards))
+
+    def test_each_card_names_exactly_one_row(self):
+        for card in fb.row_cards(self.PLAN):
+            self.assertNotIn("\n", card["payload"].split("—")[0])
+            self.assertNotIn("Beta", card["payload"])
+            self.assertNotIn("Delta" if card["name"] == "Alpha" else "Alpha", card["payload"])
+
+    def test_options_are_the_design_pair_per_kind(self):
+        by = {c["name"]: c for c in fb.row_cards(self.PLAN)}
+        self.assertEqual(by["Alpha"]["options"], ["approve and open", "not now"])
+        self.assertEqual(by["Alpha"]["recommend"], "approve and open")
+        self.assertEqual(by["Delta"]["options"], ["start now", "leave as hold"])
+        self.assertEqual(by["Delta"]["recommend"], "start now")
+
+    def test_decide_option_names_the_rows_own_status(self):
+        plan = plan_of(("Back", "decide"), ("Nxt", "decide"))
+        plan["blockers"][0]["status"] = "backlog"
+        plan["blockers"][1]["status"] = "next"
+        by = {c["name"]: c for c in fb.row_cards(plan)}
+        self.assertEqual(by["Back"]["options"][1], "leave as backlog")
+        self.assertEqual(by["Nxt"]["options"][1], "leave as next")
+
+    def test_key_is_per_row_and_stable(self):
+        a = fb.row_cards(plan_of(("Alpha", "approve")))[0]["dedup_key"]
+        b = fb.row_cards(plan_of(("Alpha", "approve")))[0]["dedup_key"]
+        c = fb.row_cards(plan_of(("Alpha", "decide")))[0]["dedup_key"]
+        d = fb.row_cards(plan_of(("Other", "approve")))[0]["dedup_key"]
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+        self.assertNotEqual(a, d)
+        self.assertTrue(a.startswith("flagged-row-card:"))
+
+    def test_ranked_rows_freed_first(self):
+        plan = plan_of(("Small", "approve"), ("Big", "approve"))
+        plan["blockers"][0]["frees"] = ["A"]
+        plan["blockers"][1]["frees"] = ["A", "B", "C"]
+        self.assertEqual([c["name"] for c in fb.row_cards(plan)], ["Big", "Small"])
+
+    def test_liveness_ref_names_the_blocked_rows_session(self):
+        plan = plan_of(("Alpha", "approve"))
+        plan["blockers"][0]["freed_managers"] = ["s-owner"]
+        self.assertEqual(fb.row_cards(plan)[0]["liveness_ref"], "owner:s-owner")
+        plan["blockers"][0]["freed_managers"] = []
+        self.assertEqual(fb.row_cards(plan)[0]["liveness_ref"], "")
+
+
+class BlastRadius(unittest.TestCase):
+    """SC4 — one title can only label its own card.
+
+    The board derives "irreversible infrastructure change" by matching the card's TEXT
+    (`attention-controller` `pkg/consequence.go` § `irreversibleInfraPatterns`), not a stored
+    field. So the probe runs that pattern over each card's stored payload — the exact text the
+    board receives — and separately asserts neither payload names the other row. A test that
+    only read a stored field would pass with the classifier untouched and the packing back.
+    """
+
+    INFRA = re.compile(
+        r"(?i)\b(?:migrat|mov|relocat|transfer)\w*\b[^.\n]{0,100}"
+        r"\b(?:vm|vms|virtual machine|virtual machines|cluster|clusters|host|hosts"
+        r"|node|nodes|k3s|kubernetes|k8s|workload|workloads)\b")
+
+    A = "Migrate Kafka to Per-Env Clusters"
+    B = "Seven Approvals Bypassed the Manager Gate in Its First Week"
+
+    def payloads(self):
+        plan = plan_of((self.A, "approve"), (self.B, "approve"))
+        return {c["name"]: c["payload"] for c in fb.row_cards(plan)}
+
+    def test_the_infra_title_matches_and_the_other_does_not(self):
+        p = self.payloads()
+        self.assertTrue(self.INFRA.search(p[self.A]), "the Kafka title must trip the classifier")
+        self.assertFalse(self.INFRA.search(p[self.B]), "the approvals title must not")
+
+    def test_neither_payload_names_the_other_row(self):
+        p = self.payloads()
+        self.assertNotIn(self.B, p[self.A])
+        self.assertNotIn(self.A, p[self.B])
+
+    def test_the_split_is_what_removes_the_shared_label(self):
+        """The pre-split card named both rows in one body, so the infra title labelled both."""
+        p = self.payloads()
+        combined = "\n".join(p.values())
+        self.assertTrue(self.INFRA.search(combined))
+        self.assertEqual(sum(1 for t in p.values() if self.INFRA.search(t)), 1)
+
+
+class Routing(unittest.TestCase):
+    """SC2 — non-operator rows are routed, never carded."""
+
+    def test_open_rows_go_to_the_tail_with_no_card(self):
+        r = fb.routing(plan_of(("Beta", "open")))
+        self.assertEqual(r["open"], [{"vault": V, "name": "Beta"}])
+        self.assertEqual(fb.row_cards(plan_of(("Beta", "open"))), [])
+
+    def test_stalled_and_approval_card_are_silent(self):
+        r = fb.routing(plan_of(("Gamma", "approval card"), ("Zeta", "stalled")))
+        self.assertEqual([b["name"] for b in r["silent"]], ["Gamma", "Zeta"])
+        self.assertEqual(r["fallback"], [])
+
+    def test_goal_goes_to_its_own_manager(self):
+        plan = plan_of(("G", "goal"))
+        plan["blockers"][0]["own_manager"] = "s-goal"
+        r = fb.routing(plan)
+        self.assertEqual(r["message"][0]["to"], ["s-goal"])
+        self.assertEqual(r["fallback"], [])
+
+    def test_drop_blocker_goes_to_the_blocked_rows_managers(self):
+        plan = plan_of(("Eps", "drop blocker"))
+        plan["blockers"][0]["freed_managers"] = ["s-b", "s-a"]
+        r = fb.routing(plan)
+        self.assertEqual(r["message"][0]["to"], ["s-a", "s-b"])
+
+    def test_no_manager_falls_back_to_one_operator_card(self):
+        r = fb.routing(plan_of(("G", "goal"), ("Eps", "drop blocker")))
+        self.assertEqual(r["message"], [])
+        self.assertEqual([b["name"] for b in r["fallback"]], ["G", "Eps"])
+
+    def test_check_rows_are_render_only(self):
+        r = fb.routing(plan_of(("Ghost", "check")))
+        self.assertEqual([b["name"] for b in r["render_only"]], ["Ghost"])
+        self.assertEqual(r["fallback"], [])
+
+    def test_operator_rows_are_never_routed(self):
+        """An `approve` / `decide` row is carded, not routed — it must not leak into `check`."""
+        r = fb.routing(plan_of(("Alpha", "approve"), ("Delta", "decide"), ("Ghost", "check")))
+        routed = {b["name"] for kind in r.values() for b in kind}
+        self.assertEqual(routed, {"Ghost"})
+        self.assertEqual([b["name"] for b in r["render_only"]], ["Ghost"])
+
+    def test_render_is_one_line_plus_its_notes(self):
+        plan = plan_of(("Alpha", "approve"), ("Beta", "open"), ("Ghost", "check"))
+        lines = fb.render_lines(plan)
+        self.assertTrue(lines[0].startswith("flagged drive: 1 operator card(s), 1 open request(s)"))
+        self.assertTrue(any("check: Ghost" in ln for ln in lines[1:]))
+
+    def test_render_names_cycles(self):
+        plan = plan_of(("Alpha", "approve"))
+        plan["cycles"] = [{"vault": V, "loop": ["A", "B", "A"]}]
+        self.assertTrue(any("cycle, no action: A -> B -> A" in ln for ln in fb.render_lines(plan)))
+
+    def test_render_fallback_line_escalates_rather_than_cards(self):
+        """A manager-less goal row is escalated; the render must never say it needs an operator."""
+        lines = fb.render_lines(plan_of(("G", "goal")))
+        fallback = [ln for ln in lines if ln.startswith("  no manager:")]
+        self.assertEqual(len(fallback), 1)
+        self.assertIn("escalate to the Fleet Manager", fallback[0])
+        self.assertNotIn("operator card", fallback[0])
+
+    def test_check_lines_are_pipe_separated_and_survive_spaces(self):
+        """The step reads these with IFS='|'; a space-separated form would tear a name apart."""
+        name = "A Task With Spaces In Its Name"
+        lines = fb.check_lines(plan_of((name, "check")))
+        self.assertEqual(lines, [f"{V}|{name}|"])
+
+    def test_check_lines_are_empty_when_nothing_is_a_check_row(self):
+        self.assertEqual(fb.check_lines(plan_of(("Alpha", "approve"))), [])
+
+    def test_check_lines_carry_no_pipe_inside_a_field(self):
+        plan = plan_of(("Ghost", "check"))
+        plan["blockers"][0]["why"] = "no page"
+        vault, name, why = fb.check_lines(plan)[0].split("|")
+        self.assertEqual((vault, name, why), (V, "Ghost", "no page"))
+
+
+class RowCardAnswers(unittest.TestCase):
+    """SC1/SC3 — a per-row card is read by its own option pair."""
+
+    def test_yes_option_confirms(self):
+        verdict, rows = fb.interpret(row_plan("Alpha", "approve"), "option: approve and open")
+        self.assertEqual(verdict, "confirmed")
+        self.assertEqual([(r["vault"], r["name"], r["action"]) for r in rows],
+                         [(V, "Alpha", "approve")])
+        # The snapshot fields survive, so `stale_reason` can compare them after the answer.
+        self.assertEqual(rows[0]["phase"], "")
+
+    def test_no_option_declines(self):
+        self.assertEqual(fb.interpret(row_plan("Alpha", "approve"), "option: not now"), ("declined", []))
+
+    def test_decide_options_read_the_same_way(self):
+        plan = row_plan("Delta", "decide")
+        self.assertEqual(fb.interpret(plan, "option: start now")[0], "confirmed")
+        self.assertEqual(fb.interpret(plan, "option: leave as hold"), ("declined", []))
+
+    def test_free_text_still_answers(self):
+        plan = row_plan("Alpha", "approve")
+        self.assertEqual(fb.interpret(plan, "text: y")[0], "confirmed")
+        self.assertEqual(fb.interpret(plan, "text: Alpha")[0], "confirmed")
+        self.assertEqual(fb.interpret(plan, "text: no")[0], "declined")
+        self.assertEqual(fb.interpret(plan, "text: maybe later")[0], "unmatched")
+
+    def test_a_row_card_never_confirms_another_row(self):
+        plan = row_plan("Alpha", "approve")
+        self.assertEqual(fb.interpret(plan, "text: Beta"), ("unmatched", []))
+
+    def test_the_stored_plan_round_trips_through_act(self):
+        """The one-row plan `act` reads back is the rowcards JSON itself, so it must carry
+        everything `interpret` re-derives — `status` included, or a `decide` card raises."""
+        emitted = fb.row_cards(plan_of(("Held", "decide")))
+        stored = {"row_card": True, "blockers": emitted}
+        self.assertEqual(fb.interpret(stored, "option: start now")[0], "confirmed")
+        self.assertEqual(fb.interpret(stored, "option: leave as hold"), ("declined", []))
+        self.assertEqual(emitted[0]["status"], "hold")
 
 
 class Poll(unittest.TestCase):
@@ -326,18 +538,20 @@ class Act(unittest.TestCase):
     def setUp(self):
         import json, tempfile
         self.dir = tempfile.mkdtemp()
-        self.plan = plan_of(("Alpha", "approve"), ("Bad", "approve"), ("Beta", "open"), ("Gam", "decide"))
-        self.plan["blockers"][0]["assignee"] = "agent-x"
         self.json = json
         self.calls = []
+        self.rows = {}
 
-    def card(self, stem, item_id):
+    def card(self, stem, item_id, name="Alpha", action="approve", status="hold", phase=None):
+        if phase is None:
+            phase = "todo" if action == "approve" else ""
+        self.rows[name] = {"status": status, "phase": phase}
         with open(os.path.join(self.dir, stem + ".item"), "w") as fh:
             fh.write(item_id + "\n")
         with open(os.path.join(self.dir, stem + ".plan.json"), "w") as fh:
-            self.json.dump(self.plan, fh)
+            self.json.dump(row_plan(name, action, status=status, phase=phase), fh)
 
-    def run_act(self, polls):
+    def run_act(self, polls, pages=None, live=()):
         import io, types
 
         def run(cmd):
@@ -345,8 +559,18 @@ class Act(unittest.TestCase):
             if "poll" in cmd:
                 return types.SimpleNamespace(stdout=polls.get(cmd[-1], "OPEN"), returncode=0)
             return types.SimpleNamespace(stdout="", returncode=1 if "Bad" in cmd else 0)
+
+        # The row as it stands when the answer is read. Defaults to exactly the state the card was
+        # posted from, so the stale check passes; a test overrides `pages` to prove SC3 drops it.
+        pages = pages or {}
+
+        def read_row(vault, name):
+            if name in pages:
+                return pages[name]
+            return dict(self.rows.get(name, {}), flag=False, claude_session_id="")
+
         out = io.StringIO()
-        fb.act(self.dir, "aa.py", run=run, out=out)
+        fb.act(self.dir, "aa.py", run=run, out=out, read_row=read_row, live_of=lambda: set(live))
         return out.getvalue()
 
     def exists(self, name):
@@ -359,13 +583,12 @@ class Act(unittest.TestCase):
         with open(p, encoding="utf-8") as fh:
             return fh.read().splitlines()
 
-    def test_yes_approves_hands_back_and_acts_once(self):
+    def test_yes_option_approves_and_hands_back_once(self):
         self.card("s1", "a" * 32)
-        polls = {"a" * 32: "ANSWERED: text: y\nANSWERED_BY: operator"}
+        polls = {"a" * 32: "ANSWERED: option: approve and open\nANSWERED_BY: operator"}
         out = self.run_act(polls)
-        self.assertIn("approved 1, handed 2", out)
-        self.assertIn("approve failed: Bad", out)
-        self.assertEqual(self.to_open(), ["v|Alpha", "v|Beta"])
+        self.assertIn("approved 1, started 0, handed 1", out)
+        self.assertEqual(self.to_open(), ["v|Alpha"])
         approves = [c for c in self.calls if "approve" in c]
         self.assertIn(["vault-cli", "--vault", V, "task", "approve", "Alpha", "--by", "operator"], approves)
         self.assertFalse(any("--assignee" in c for c in approves))
@@ -373,7 +596,28 @@ class Act(unittest.TestCase):
         self.calls.clear()
         self.run_act(polls)
         self.assertEqual(self.calls, [])
-        self.assertEqual(self.to_open(), ["v|Alpha", "v|Beta"])
+        self.assertEqual(self.to_open(), ["v|Alpha"])
+
+    def test_start_now_promotes_the_decide_row_and_hands_it_back(self):
+        self.card("s1", "a" * 32, name="Held", action="decide", status="hold")
+        out = self.run_act({"a" * 32: "ANSWERED: option: start now"})
+        self.assertIn("approved 0, started 1, handed 1", out)
+        self.assertIn(["vault-cli", "--vault", V, "task", "set", "Held", "status", "in_progress"],
+                      self.calls)
+        self.assertEqual(self.to_open(), ["v|Held"])
+
+    def test_leave_as_status_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Held", action="decide", status="hold")
+        self.run_act({"a" * 32: "ANSWERED: option: leave as hold"})
+        self.assertTrue(self.exists("s1.acted"))
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("set" in c for c in self.calls))
+
+    def test_failed_approval_is_never_handed_to_the_tail(self):
+        self.card("s1", "a" * 32, name="Bad", action="approve")
+        out = self.run_act({"a" * 32: "ANSWERED: option: approve and open"})
+        self.assertIn("approve failed: Bad", out)
+        self.assertEqual(self.to_open(), [])
 
     def test_open_and_not_operator_write_nothing(self):
         self.card("s1", "b" * 32)
@@ -399,8 +643,105 @@ class Act(unittest.TestCase):
 
     def test_negated_answer_is_declined(self):
         self.card("s1", "g" * 32)
-        self.run_act({"g" * 32: "ANSWERED: text: no, not now"})
+        self.run_act({"g" * 32: "ANSWERED: text: no"})
         self.assertTrue(self.exists("s1.acted"))
+        self.assertEqual(self.to_open(), [])
+
+    # --- SC3: an answer to a row that moved is dropped, not applied -------------------------
+
+    def test_answer_to_an_already_approved_row_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        out = self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                           pages={"Alpha": {"phase": "execution", "status": "in_progress",
+                                            "flag": False, "claude_session_id": ""}})
+        self.assertIn("changed since it was posted", out)
+        self.assertIn("phase is now execution", out)
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+        self.assertTrue(self.exists("s1.acted"))
+
+    def test_answer_to_a_row_that_went_live_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": False, "claude_session_id": "s-live"}},
+                     live=("s-live",))
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_a_dead_session_id_does_not_block_the_answer(self):
+        """A recorded session that is NOT live is still an answerable row — the repo measures
+        ~23% of rows carrying a dead id, and treating presence as liveness would strand them."""
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": False, "claude_session_id": "s-dead"}},
+                     live=())
+        self.assertEqual(self.to_open(), ["v|Alpha"])
+
+    def test_a_decide_row_at_review_phase_can_be_started(self):
+        """`action_for` gives `decide` to an `ai_review` / `human_review` row; the stale check
+        must not reject it for not being hold/backlog/next."""
+        self.card("s1", "a" * 32, name="Reviewing", action="decide",
+                  status="in_progress", phase="ai_review")
+        out = self.run_act({"a" * 32: "ANSWERED: option: start now"})
+        self.assertIn("started 1", out)
+        self.assertEqual(self.to_open(), ["v|Reviewing"])
+
+    def test_the_review_phase_decide_option_names_the_phase(self):
+        plan = plan_of(("Reviewing", "decide"))
+        plan["blockers"][0].update(status="in_progress", phase="ai_review")
+        self.assertEqual(fb.row_cards(plan)[0]["options"], ["start now", "leave as ai_review"])
+
+    def test_an_approval_since_the_card_is_stale(self):
+        """`task approve` moves the row `todo → planning` in the same write, so the phase is the
+        signal. The list projection carries no `approved_at`, which is why the guard reads phase."""
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        out = self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                           pages={"Alpha": {"phase": "planning", "status": "in_progress",
+                                            "flag": False, "claude_session_id": ""}})
+        self.assertIn("phase is now planning", out)
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_answer_to_a_row_that_became_flagged_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": True, "claude_session_id": ""}})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_answer_to_a_started_decide_row_writes_nothing(self):
+        self.card("s1", "a" * 32, name="Held", action="decide", status="hold")
+        self.run_act({"a" * 32: "ANSWERED: option: start now"},
+                     pages={"Held": {"phase": "execution", "status": "in_progress",
+                                     "flag": False, "claude_session_id": ""}})
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("set" in c for c in self.calls))
+
+    def test_a_row_that_no_longer_resolves_is_stale(self):
+        self.card("s1", "a" * 32, name="Gone", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"}, pages={"Gone": None})
+        self.assertEqual(self.to_open(), [])
+        self.assertTrue(self.exists("s1.acted"))
+
+    def test_an_unreadable_row_writes_nothing_and_stays_for_a_retry(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        import io, types
+
+        def boom(vault, name):
+            raise OSError("vault-api down")
+
+        out = io.StringIO()
+
+        def run(cmd):
+            self.calls.append(cmd)
+            return types.SimpleNamespace(stdout="ANSWERED: option: approve and open", returncode=0)
+
+        fb.act(self.dir, "aa.py", run=run, out=out, read_row=boom, live_of=lambda: set())
+        self.assertIn("could not be re-read", out.getvalue())
+        self.assertFalse(self.exists("s1.acted"))
         self.assertEqual(self.to_open(), [])
 
 
