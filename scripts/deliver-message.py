@@ -313,8 +313,22 @@ def resolve_agent_handle(session_id):
     return None, "the roster holds no row for %s" % session_id
 
 
+REACH = """\
+Reach — which sessions this script delivers to:
+  1. wrapper roster — a session in GET /api/1.0/sessions takes the wrapper's own route,
+     and --text needs that row to carry the `message` control;
+  2. list_agents only — a session the wrapper roster does not hold but the daemon's MCP
+     list_agents does (a live tab manager is this case) takes the send_agent_message
+     fallback, and is delivered only when the hand-back says sent/delivered;
+  3. neither roster — a session in neither is refused, exit 1, with a REFUSED: line.
+--answer and --nudge have no fallback: they still refuse a session absent from the
+wrapper roster.
+"""
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0],
+                                     epilog=REACH)
     parser.add_argument("--session-id", required=True, help="the session uuid to deliver to")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--text", help="a message to hand the running worker as one turn")
@@ -366,14 +380,23 @@ def main():
     if why is not None:
         print(f"REFUSED: {why}; nothing sent", file=sys.stderr)
         return 2
-    if row is None:
+    # ⚠️ **A session the wrapper roster does not hold is not a dead end.** The wrapper's
+    # `GET /api/1.0/sessions` and the supervisor daemon's MCP `list_agents` are two
+    # different rosters, and a live tab manager (started by hand, no wrapper ledger row)
+    # appears only in the second — measured 2026-12-04: the goal manager `d8f4586e` was
+    # absent from the 37-row wrapper roster and present in the 52-row daemon roster, this
+    # branch refused it, and `send_agent_message` reached it (`sent: true`, `pane_id: 559`).
+    # The fallback below is a second lookup, not a reconciliation: the wrapper roster stays
+    # first and authoritative, and the daemon registry is consulted only when it holds no
+    # row. `--answer` and `--nudge` have no MCP arm, so they still refuse here.
+    if row is None and (is_answer or args.nudge):
         print(f"REFUSED: the wrapper holds no row for {args.session_id}; nothing sent",
               file=sys.stderr)
         return 1
 
-    controls = row.get("controls")
+    controls = row.get("controls") if row is not None else []
     controls = controls if isinstance(controls, list) else []
-    if not is_answer and "message" not in controls:
+    if not is_answer and row is not None and "message" not in controls:
         print(
             f"REFUSED: {args.session_id} is live but offers no message control "
             f"(controls={controls}); nothing sent",
