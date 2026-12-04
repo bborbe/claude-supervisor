@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.86.0
 
 - fix: **a permission park adopted across a wrapper restart is denied at its original deadline instead of resolving to allow.** `Adopt` re-registered the park and armed no timer, so the child's permission tool outlived its hold and returned its `Allow: true` default — an unapproved permission about 16 minutes after the park. `scheduleTimeout` now derives the deadline from the park (`RequestedAt + PermissionTimeout`), waits only the remainder and denies at once when it has already passed; `Adopt` re-arms it; `unansweredVerdict` denies a permission prompt on both exits and the `Allow` field is gone, so a park the daemon never released can never become an authorisation. Change set: `pkg/supervisor.go`, `pkg/adopt.go`, `pkg/mcp.go`, `main.go`, `pkg/durable_test.go`, `pkg/mcp_verdict_test.go`, `CHANGELOG.md`.
 
