@@ -245,6 +245,7 @@ def classify(census, index, live):
             "name": name,
             "kind": (page or {}).get("kind", "task"),
             "status": (page or {}).get("status") or "",
+            "phase": (page or {}).get("phase") or "",
             "assignee": (page or {}).get("assignee") or "",
             "action": action,
             "why": why,
@@ -287,10 +288,18 @@ OPERATOR_KINDS = ("approve", "decide")
 
 
 def row_card_options(row):
-    """The option pair for one operator row, and which of them is recommended."""
+    """The option pair for one operator row, and which of them is recommended.
+
+    A `decide` row is one of two shapes, and the "leave it" label names whichever field actually
+    holds the row: a `hold` / `backlog` / `next` STATUS, or an `ai_review` / `human_review` PHASE
+    (whose status is already `in_progress`, so naming the status would read as "leave it running").
+    """
     if row["action"] == "approve":
         return ["approve and open", "not now"], "approve and open"
-    return ["start now", f"leave as {row.get('status') or 'it is'}"], "start now"
+    status = row.get("status") or ""
+    phase = row.get("phase") or ""
+    label = phase if phase in ("ai_review", "human_review") else (status or phase or "it is")
+    return ["start now", f"leave as {label}"], "start now"
 
 
 def row_card_payload(row):
@@ -334,9 +343,11 @@ def row_cards(plan):
             "vault": b["vault"],
             "name": b["name"],
             "action": b["action"],
-            # `status` is carried so the stored one-row plan is self-describing: `act` re-derives
-            # a `decide` row's "leave as <status>" option from this record alone.
+            # `status` and `phase` are carried so the stored one-row plan is self-describing:
+            # `act` re-derives both the `decide` option label and the staleness comparison from
+            # this record alone, without a second fetch.
             "status": b.get("status") or "",
+            "phase": b.get("phase") or "",
             "options": options,
             "recommend": recommended,
             "payload": row_card_payload(b),
@@ -380,6 +391,16 @@ def routing(plan):
         else:  # check
             out["render_only"].append({"vault": b["vault"], "name": b["name"], "why": b["why"]})
     return out
+
+
+def check_lines(plan):
+    """One `vault|name|why` line per `check` row, for the step's second-round marker loop.
+
+    `|`-separated and read with `IFS='|'`, never space-separated: a task name routinely contains
+    spaces, and a `for x in $(...)` loop would tear it into fragments and then key the marker file
+    on a fragment — marking one row and carding another.
+    """
+    return [f"{b['vault']}|{b['name']}|{b['why']}" for b in routing(plan)["render_only"]]
 
 
 def render_lines(plan):
@@ -485,8 +506,15 @@ def _interpret_row_card(row, text):
 
 
 def _rows(blockers):
+    """The confirmed rows, carrying the snapshot fields `stale_reason` compares against.
+
+    `status` and `phase` are the row's state AT POST TIME; dropping them here would make every
+    row look changed the moment it is answered, because `stale_reason` would compare a missing
+    value against the live page.
+    """
     return [{"vault": b["vault"], "name": b["name"], "action": b["action"],
-             "assignee": b.get("assignee", "")} for b in blockers]
+             "assignee": b.get("assignee", ""), "status": b.get("status") or "",
+             "phase": b.get("phase") or ""} for b in blockers]
 
 
 def confirm(plan, answer):
@@ -525,7 +553,7 @@ def _run(cmd):
     return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
-def stale_reason(row, page):
+def stale_reason(row, page, live):
     """Why an answered row must NOT be acted on, or "" when it is still the row the card asked about.
 
     The card was posted from a snapshot; a manager (or the operator, elsewhere) can resolve the
@@ -533,23 +561,35 @@ def stale_reason(row, page):
     approved, or open one already running — so the row is re-read and the answer is dropped when
     the state it asked about is gone.
 
+    ⚠️ **Liveness, not the mere presence of a session id.** `action_for` only calls a row claimed
+    when its recorded session is in `live`; a row carrying a DEAD session id is still a legitimate
+    `approve` / `decide` candidate. Testing `claude_session_id` for truthiness here would make
+    every such row permanently unanswerable — measured at ~23% of rows by this repo's own figures.
+
     `page is None` counts as changed: a row vault-api can no longer resolve open is not the row
     the card named.
     """
     if page is None:
         return "the row no longer resolves open"
+    session = page.get("claude_session_id") or ""
+    if session and session in live:
+        return "it now has a live session"
     if row["action"] == "approve":
         if page.get("flag"):
             return "it is now flagged, so the flagged batch card owns its approval"
-        if (page.get("claude_session_id") or ""):
-            return "it now has a live session"
-        if page.get("phase") not in ("todo", ""):
-            return f"it is now at phase {page.get('phase')}"
+        if page.get("approved_at") or page.get("approved_by"):
+            return "it has since been approved"
+        if (page.get("phase") or "") != (row.get("phase") or ""):
+            return f"its phase is now {page.get('phase') or '(none)'}"
         return ""
     if row["action"] == "decide":
-        status = page.get("status") or ""
-        if status not in ("hold", "backlog", "next"):
-            return f"its status is now {status or '(none)'}"
+        # A `decide` row is a scheduling call over a `hold`/`backlog`/`next` status OR a row
+        # parked at `ai_review`/`human_review`. Both are live states for this action, so the test
+        # is "did either field move", never "is the status one of three values".
+        if (page.get("status") or "") != (row.get("status") or ""):
+            return f"its status is now {page.get('status') or '(none)'}"
+        if (page.get("phase") or "") != (row.get("phase") or ""):
+            return f"its phase is now {page.get('phase') or '(none)'}"
         return ""
     return ""
 
@@ -563,7 +603,20 @@ def _vault_reader():
     return read
 
 
-def act(state_dir, attention_ask, run=_run, out=sys.stdout, read_row=None):
+def _live_reader():
+    """The set of live session ids, read once per `act` run.
+
+    An unreadable liveness endpoint returns an empty set, which makes `stale_reason` fall back to
+    the phase/status comparison alone — never to "everything is stale", which would drop every
+    answer on a probe outage.
+    """
+    try:
+        return live_sessions(_get_json(WRAPPER.rstrip("/") + "/api/1.0/liveness"))
+    except Exception:  # noqa: BLE001 — see the docstring
+        return set()
+
+
+def act(state_dir, attention_ask, run=_run, out=sys.stdout, read_row=None, live_of=None):
     """Act once on every stored card that has an answer. Returns the number of cards acted on.
 
     Per card `<stem>.item` with no `<stem>.acted`: poll it; on an answer, re-read the row and
@@ -575,6 +628,7 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout, read_row=None):
     import glob
     import os
     reader = read_row or _vault_reader()
+    live = live_of() if live_of else _live_reader()
     done = 0
     for item in sorted(glob.glob(os.path.join(state_dir, "*.item"))):
         stem = item[: -len(".item")]
@@ -623,7 +677,7 @@ def act(state_dir, attention_ask, run=_run, out=sys.stdout, read_row=None):
                 )
                 retry = True
                 break
-            why_stale = stale_reason(row, page)
+            why_stale = stale_reason(row, page, live)
             if why_stale:
                 # SC3: the row moved after the card was posted, so this answer is about a state
                 # that no longer exists. Record it as acted so it is not re-asked, and say why.
@@ -692,7 +746,7 @@ def main(argv=None):
     c.add_argument("--wrapper", default=WRAPPER)
     k = sub.add_parser("card")
     k.add_argument("--plan", required=True)
-    k.add_argument("--part", choices=("rowcards", "routing", "render"), required=True)
+    k.add_argument("--part", choices=("rowcards", "routing", "render", "checks"), required=True)
     a = sub.add_parser("act")
     a.add_argument("--state-dir", required=True)
     a.add_argument("--attention-ask", required=True)
@@ -730,6 +784,8 @@ def main(argv=None):
                 print(json.dumps(c))
         elif args.part == "routing":
             print(json.dumps(routing(plan)))
+        elif args.part == "checks":
+            print("\n".join(check_lines(plan)))
         else:
             print("\n".join(render_lines(plan)))
         return 0

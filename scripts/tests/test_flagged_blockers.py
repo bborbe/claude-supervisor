@@ -6,6 +6,7 @@ Every case is a fixture — none reads the live census, vault-api or the livenes
 
 import importlib.util
 import os
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -205,16 +206,17 @@ def plan_of(*pairs):
     return {"blocked_rows": 3, "raw_blockers": len(pairs), "end_blockers": len(pairs), "claimed": 0,
             "cycles": [],
             "blockers": [{"vault": V, "name": n, "action": a, "why": "", "frees": ["F"],
-                          "status": "hold", "assignee": "", "own_manager": "",
+                          "status": "hold", "phase": "todo" if a == "approve" else "",
+                          "assignee": "", "own_manager": "",
                           "freed_managers": []} for n, a in pairs]}
 
 
-def row_plan(name, action, status="hold", frees=("F",), freed_managers=()):
+def row_plan(name, action, status="hold", phase="", frees=("F",), freed_managers=()):
     """One row card's stored plan — the shape `act` reads back."""
     return {"row_card": True, "blockers": [{
         "vault": V, "name": name, "action": action, "why": "", "status": status,
-        "assignee": "", "own_manager": "", "freed_managers": list(freed_managers),
-        "frees": list(frees)}]}
+        "phase": phase, "assignee": "", "own_manager": "",
+        "freed_managers": list(freed_managers), "frees": list(frees)}]}
 
 
 class Answers(unittest.TestCase):
@@ -362,6 +364,46 @@ class RowCards(unittest.TestCase):
         self.assertEqual(fb.row_cards(plan)[0]["liveness_ref"], "")
 
 
+class BlastRadius(unittest.TestCase):
+    """SC4 — one title can only label its own card.
+
+    The board derives "irreversible infrastructure change" by matching the card's TEXT
+    (`attention-controller` `pkg/consequence.go` § `irreversibleInfraPatterns`), not a stored
+    field. So the probe runs that pattern over each card's stored payload — the exact text the
+    board receives — and separately asserts neither payload names the other row. A test that
+    only read a stored field would pass with the classifier untouched and the packing back.
+    """
+
+    INFRA = re.compile(
+        r"(?i)\b(?:migrat|mov|relocat|transfer)\w*\b[^.\n]{0,100}"
+        r"\b(?:vm|vms|virtual machine|virtual machines|cluster|clusters|host|hosts"
+        r"|node|nodes|k3s|kubernetes|k8s|workload|workloads)\b")
+
+    A = "Migrate Kafka to Per-Env Clusters"
+    B = "Seven Approvals Bypassed the Manager Gate in Its First Week"
+
+    def payloads(self):
+        plan = plan_of((self.A, "approve"), (self.B, "approve"))
+        return {c["name"]: c["payload"] for c in fb.row_cards(plan)}
+
+    def test_the_infra_title_matches_and_the_other_does_not(self):
+        p = self.payloads()
+        self.assertTrue(self.INFRA.search(p[self.A]), "the Kafka title must trip the classifier")
+        self.assertFalse(self.INFRA.search(p[self.B]), "the approvals title must not")
+
+    def test_neither_payload_names_the_other_row(self):
+        p = self.payloads()
+        self.assertNotIn(self.B, p[self.A])
+        self.assertNotIn(self.A, p[self.B])
+
+    def test_the_split_is_what_removes_the_shared_label(self):
+        """The pre-split card named both rows in one body, so the infra title labelled both."""
+        p = self.payloads()
+        combined = "\n".join(p.values())
+        self.assertTrue(self.INFRA.search(combined))
+        self.assertEqual(sum(1 for t in p.values() if self.INFRA.search(t)), 1)
+
+
 class Routing(unittest.TestCase):
     """SC2 — non-operator rows are routed, never carded."""
 
@@ -421,8 +463,12 @@ class RowCardAnswers(unittest.TestCase):
     """SC1/SC3 — a per-row card is read by its own option pair."""
 
     def test_yes_option_confirms(self):
-        self.assertEqual(fb.interpret(row_plan("Alpha", "approve"), "option: approve and open"),
-                         ("confirmed", [{"vault": V, "name": "Alpha", "action": "approve", "assignee": ""}]))
+        verdict, rows = fb.interpret(row_plan("Alpha", "approve"), "option: approve and open")
+        self.assertEqual(verdict, "confirmed")
+        self.assertEqual([(r["vault"], r["name"], r["action"]) for r in rows],
+                         [(V, "Alpha", "approve")])
+        # The snapshot fields survive, so `stale_reason` can compare them after the answer.
+        self.assertEqual(rows[0]["phase"], "")
 
     def test_no_option_declines(self):
         self.assertEqual(fb.interpret(row_plan("Alpha", "approve"), "option: not now"), ("declined", []))
@@ -471,14 +517,18 @@ class Act(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.json = json
         self.calls = []
+        self.rows = {}
 
-    def card(self, stem, item_id, name="Alpha", action="approve", status="hold"):
+    def card(self, stem, item_id, name="Alpha", action="approve", status="hold", phase=None):
+        if phase is None:
+            phase = "todo" if action == "approve" else ""
+        self.rows[name] = {"status": status, "phase": phase}
         with open(os.path.join(self.dir, stem + ".item"), "w") as fh:
             fh.write(item_id + "\n")
         with open(os.path.join(self.dir, stem + ".plan.json"), "w") as fh:
-            self.json.dump(row_plan(name, action, status=status), fh)
+            self.json.dump(row_plan(name, action, status=status, phase=phase), fh)
 
-    def run_act(self, polls, pages=None):
+    def run_act(self, polls, pages=None, live=()):
         import io, types
 
         def run(cmd):
@@ -487,13 +537,17 @@ class Act(unittest.TestCase):
                 return types.SimpleNamespace(stdout=polls.get(cmd[-1], "OPEN"), returncode=0)
             return types.SimpleNamespace(stdout="", returncode=1 if "Bad" in cmd else 0)
 
-        # The row as it stands when the answer is read. Defaults to the state each card asked
-        # about, so the stale check passes; a test overrides it to prove SC3 drops the answer.
-        unchanged = {"phase": "todo", "status": "hold", "flag": False, "claude_session_id": ""}
+        # The row as it stands when the answer is read. Defaults to exactly the state the card was
+        # posted from, so the stale check passes; a test overrides `pages` to prove SC3 drops it.
         pages = pages or {}
+
+        def read_row(vault, name):
+            if name in pages:
+                return pages[name]
+            return dict(self.rows.get(name, {}), flag=False, claude_session_id="")
+
         out = io.StringIO()
-        fb.act(self.dir, "aa.py", run=run, out=out,
-               read_row=lambda vault, name: pages.get(name, unchanged))
+        fb.act(self.dir, "aa.py", run=run, out=out, read_row=read_row, live_of=lambda: set(live))
         return out.getvalue()
 
     def exists(self, name):
@@ -578,7 +632,7 @@ class Act(unittest.TestCase):
                            pages={"Alpha": {"phase": "execution", "status": "in_progress",
                                             "flag": False, "claude_session_id": ""}})
         self.assertIn("changed since it was posted", out)
-        self.assertIn("phase execution", out)
+        self.assertIn("phase is now execution", out)
         self.assertEqual(self.to_open(), [])
         self.assertFalse(any("approve" in c for c in self.calls))
         self.assertTrue(self.exists("s1.acted"))
@@ -587,7 +641,40 @@ class Act(unittest.TestCase):
         self.card("s1", "a" * 32, name="Alpha", action="approve")
         self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
                      pages={"Alpha": {"phase": "todo", "status": "in_progress",
-                                      "flag": False, "claude_session_id": "s-live"}})
+                                      "flag": False, "claude_session_id": "s-live"}},
+                     live=("s-live",))
+        self.assertEqual(self.to_open(), [])
+        self.assertFalse(any("approve" in c for c in self.calls))
+
+    def test_a_dead_session_id_does_not_block_the_answer(self):
+        """A recorded session that is NOT live is still an answerable row — the repo measures
+        ~23% of rows carrying a dead id, and treating presence as liveness would strand them."""
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress",
+                                      "flag": False, "claude_session_id": "s-dead"}},
+                     live=())
+        self.assertEqual(self.to_open(), ["v|Alpha"])
+
+    def test_a_decide_row_at_review_phase_can_be_started(self):
+        """`action_for` gives `decide` to an `ai_review` / `human_review` row; the stale check
+        must not reject it for not being hold/backlog/next."""
+        self.card("s1", "a" * 32, name="Reviewing", action="decide",
+                  status="in_progress", phase="ai_review")
+        out = self.run_act({"a" * 32: "ANSWERED: option: start now"})
+        self.assertIn("started 1", out)
+        self.assertEqual(self.to_open(), ["v|Reviewing"])
+
+    def test_the_review_phase_decide_option_names_the_phase(self):
+        plan = plan_of(("Reviewing", "decide"))
+        plan["blockers"][0].update(status="in_progress", phase="ai_review")
+        self.assertEqual(fb.row_cards(plan)[0]["options"], ["start now", "leave as ai_review"])
+
+    def test_an_approval_since_the_card_is_stale(self):
+        self.card("s1", "a" * 32, name="Alpha", action="approve")
+        self.run_act({"a" * 32: "ANSWERED: option: approve and open"},
+                     pages={"Alpha": {"phase": "todo", "status": "in_progress", "flag": False,
+                                      "claude_session_id": "", "approved_at": "2026-12-04T14:00:00Z"}})
         self.assertEqual(self.to_open(), [])
         self.assertFalse(any("approve" in c for c in self.calls))
 

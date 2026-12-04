@@ -69,7 +69,7 @@ One per listed blocker, chosen by `scripts/flagged-blockers.py` (`action_for`):
 |---|---|---|
 | `approve` | an unflagged task at `phase: todo` with no `approved_at` | one operator card; on `approve and open` → approved (`vault-cli task approve --by operator`), then opened by the tail |
 | `open` | an approved task with no live session, not `progress-stalled` | opened by the tail from `to-open.txt` — **no card, no answer needed** |
-| `decide` | a task at `hold`, `backlog` or `next`, or one in `ai_review` / `human_review` | one operator card; on `start now` → status `in_progress`, then opened by the tail |
+| `decide` | a task at `hold`, `backlog` or `next`, or one parked at `ai_review` / `human_review` | one operator card (`start now` / `leave as <its status or review phase>`); on `start now` → status `in_progress`, then opened by the tail |
 | `goal` | a goal page | one `SendMessage` to its own manager; an operator card only when no manager is live |
 | `drop blocker` | an `aborted` task | one `SendMessage` to the managers of the rows it holds; an operator card only when none is live |
 | `approval card` | a flagged task awaiting approval | nothing — `flagged-batch-card.md` owns it |
@@ -166,29 +166,46 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
      `to[]`, naming the row, its action and what it frees. A `goal` row goes to that goal's own
      manager; a `drop blocker` row goes to the managers of the rows it holds, because they own the
      edge it asks them to remove. Read-only from the row's side: the message asks, it does not act.
-   - `.fallback[]` — a `goal` / `drop blocker` row with no live manager. These, and only these,
-     are posted as an operator card: same per-row shape as step 4, with options `send to its
-     manager` / `leave it`. ⚠️ Never fold them back into one card.
+   - `.fallback[]` — a `goal` / `drop blocker` row with **no live manager**. Escalate it to the
+     Fleet Manager: one `mcp__supervisor__send_agent_message` naming the row, its action and that
+     no manager resolved it. ⚠️ **No operator card.** There is no answer the operator could give
+     that this step can act on — the fleet manager is the one who can own or spawn the row — so a
+     card here would be a click that changes nothing. Never fold these into one card either.
    - `.silent[]` — nothing. `stalled` is the wrapper's stall card, `approval card` is
      `flagged-batch-card.md`.
-   - `.render_only[]` — nothing this round, **unless the same row was already `check` last
-     round**. One marker per row, written on first sight and left in place while the row stays
-     `check`:
+   - `.render_only[]` — nothing on the first round; **carded on the second**. One marker per row,
+     written on first sight, keyed on the row itself:
 
      ```bash
-     for row in $(python3 -c 'import json;print(" ".join(f"{b[\"vault\"]}|{b[\"name\"]}" for b in json.load(open("/tmp/flagged-routing.json"))["render_only"]))'); do
-       MARK="$STATE_DIR/check-$(printf '%s' "$row" | shasum -a 256 | cut -c1-16).seen"
+     python3 "$P/flagged-blockers.py" card --plan /tmp/flagged-plan.json --part checks > /tmp/flagged-checks.txt
+     # Drop markers for rows that are no longer `check`, so a row that resolves and later returns
+     # starts a fresh two-round count rather than carding on its first sight.
+     if [ -d "$STATE_DIR" ]; then
+       for m in "$STATE_DIR"/check-*.seen; do
+         [ -e "$m" ] || continue
+         grep -qxF "$(cat "$m")" /tmp/flagged-checks.txt || rm -f "$m"
+       done
+     fi
+     while IFS='|' read -r vault name why; do
+       [ -n "$name" ] || continue
+       MARK="$STATE_DIR/check-$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16).seen"
        if [ -f "$MARK" ]; then
-         echo "flagged drive: check row still unresolved — card it: ${row#*|}"
+         OUT=$(python3 "$P/attention-ask.py" post --producer-kind manager \
+           --dedup-key "flagged-check-row:$(printf '%s|%s' "$vault" "$name" | shasum -a 256 | cut -c1-16)" \
+           --payload "$name — check: $why. This row has been unresolved for two rounds; read it by hand and resolve it." \
+           --risk routine)
+         printf '%s\n' "$OUT"
        else
-         : > "$MARK"
+         printf '%s|%s|%s\n' "$vault" "$name" "$why" > "$MARK"
        fi
-     done
+     done < /tmp/flagged-checks.txt
      ```
 
-     ⚠️ **A row that stops being `check` drops its marker.** Remove every `check-*.seen` whose row
-     is absent from this round's `.render_only[]` before the loop, so a row that resolves and later
-     returns to `check` starts a fresh two-round count rather than carding on its first sight.
+     ⚠️ **`IFS='|'`, never `for row in $(...)`.** A task name routinely contains spaces, and a
+     word-split loop keys the marker on a fragment — marking one row while carding another. The
+     `checks` part emits `vault|name|why` precisely so the name survives intact.
+     ⚠️ The second-round card carries **no options**: a `check` row is "read it by hand", and
+     offering a choice would be inventing one. It is a message card, answered by doing the work.
 
    ⚠️ **Dedup is per row, not per set.** Each operator card carries its own `dedup_key`
    (`flagged-row-card:<hash>`), so an unchanged row re-posts nothing while its card is open, and a
