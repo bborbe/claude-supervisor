@@ -1999,7 +1999,18 @@ def describe_client(item):
     return rendered
 
 
-def cmd_poll(item_id, out=sys.stdout, answered_at=False):
+def describe_target(item):
+    """The item's target, with the schema's fail-open reading of an empty one.
+
+    ⚠️ An empty `target` reads as `operator`: that is the schema's own default
+    and the same reading the controller's `IsOperator()` gives it. Printing the
+    raw value would leave a pre-migration card looking like a tier the reader
+    could not name — the ambiguity a woken manager needs resolved, not restated.
+    """
+    return (item.get("target") or "").strip() or "operator"
+
+
+def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     if not is_store_item_id(item_id):
         # ⚠️ Refused here rather than at the store's 404, and that placement is
         # the whole point: a short id and an unknown full id both printed
@@ -2084,6 +2095,10 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         and item.get("state") == "open"
     ):
         print("OPEN", file=out)
+        # OPEN is exactly the state a manager faces when it needs to know whose
+        # card it is looking at, so the flag covers this terminal too.
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     answered_by = item.get("answered_by") or ""
     # The client evidence rides with the actor on every terminal that names an
@@ -2106,6 +2121,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         # hours-old answer a fresh window.
         if answered_at and item.get("answered_at"):
             print(f"ANSWERED_AT: {item.get('answered_at')}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Two terminals of their own, from 2026-10-20. Both are answers the
     # operator GAVE, so neither is `NOT_OPERATOR_ANSWERED`, and neither is
@@ -2123,6 +2140,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
             print(f"ANSWERED_BY: {answered_by}", file=out)
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     if verdict == attribution.HIDDEN:
         print("HIDDEN", file=out)
@@ -2130,6 +2149,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
             print(f"ANSWERED_BY: {answered_by}", file=out)
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Not a failure of the poll — the poll succeeded and the item DID move.
     # It is a refusal to treat that movement as the operator's answer, so a
@@ -2141,6 +2162,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         print(f"ANSWERED_BY: {answered_by}", file=out)
     if answered_client:
         print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+    if target:
+        print(f"CARD_TARGET: {describe_target(item)}", file=out)
     return 0
 
 
@@ -2272,6 +2295,9 @@ def main(argv=None):
     poll.add_argument("--answered-at", action="store_true",
                       help="also print `ANSWERED_AT: <rfc3339>` for an answered item (opt-in; "
                            "the default output is unchanged)")
+    poll.add_argument("--target", action="store_true",
+                      help="also print `CARD_TARGET: <value>` — the tier that must answer the card "
+                           "(opt-in; the default output is unchanged)")
 
     args = parser.parse_args(argv)
     try:
@@ -2281,7 +2307,7 @@ def main(argv=None):
             return cmd_post_batch(args)
         if args.cmd == "decline":
             return cmd_decline(args)
-        return cmd_poll(args.item_id, answered_at=args.answered_at)
+        return cmd_poll(args.item_id, answered_at=args.answered_at, target=args.target)
     except urllib.error.HTTPError as err:
         # Each command handles its own HTTP errors, so reaching here means the
         # failure predates the item lookup — which is why no item is named: this
