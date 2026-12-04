@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.401.0
 
 - fix: `topic-keepalive.py` no longer proposes an open when a live manager already serves the subject. A page that lost its `claude_session_id` now answers `page-defect` — "repair the page, do not open a second manager" — instead of "start one with /supervisor:open", the line that produced duplicate managers. The roster match normalises both sides (`_norm_session_name`, mirroring `fleet-board.py`), accepts a truncation prefix, and compares against the MANAGER names — `<subject> Goal Manager` / `<subject> Topic Manager` and the legacy `<subject> Manager` (`docs/session-tiers.md` § Manager session names carry their tier). A bare-title test, or a raw equality test against the registry label, never fires for a real manager: the label carries the `⚙ ` status marker and is truncated to ~46 characters.
 - feat: `owner.live_session_names()` — the roster read behind that verdict. It returns `None` when the roster cannot be read, never an empty set, because "no live session carries this name" is the answer that licenses a spawn.
