@@ -338,44 +338,16 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
-	listen := flag.String("listen", "localhost:18090", "HTTP listen address")
-	claudeBin := flag.String("claude-bin", "claude", "path to the claude binary")
-	mcpStdio := flag.Bool("mcp-stdio", false, "serve the permission MCP tool on stdio instead of HTTP")
-	mcpLog := flag.String("mcp-log", "", "path to append raw permission requests to")
-	wrapperURL := flag.String("wrapper-url", "", "base URL of the wrapper this tool reports to")
-	sessionID := flag.String("session-id", "", "session id this tool answers for")
-	mcpTurnTimeout := flag.Duration("mcp-turn-timeout", 120*time.Second,
-		"how long an MCP send_message waits for the child's turn to close")
-	mcpHold := flag.Duration("mcp-hold", 90*time.Second,
-		"how long the child-facing permission tool waits for an answer before returning its default")
-	permissionTimeout := flag.Duration("permission-timeout", pkg.DefaultPermissionTimeout,
-		"how long an unanswered headless park waits before it is denied; 0 disables the timeout")
-	permissionLog := flag.String("permission-log", "",
-		"path to append permissions.jsonl to; defaults to $SUPERVISOR_PERMISSION_LOG or ~/.local/state/claude-supervisor/permissions.jsonl")
-	attentionURL := flag.String("attention-url", "http://localhost:18080",
-		"base URL of attention-controller, which serves the spawn ledger and the session-heartbeat store")
-	heartbeatInterval := flag.Duration("heartbeat-interval", pkg.DefaultHeartbeatInterval,
-		"how often to stamp a heartbeat for every live session")
-	flagged := registerFlaggedTickFlags()
-	open := registerOpenFlags()
-	fleetPusher := registerFleetPusherFlags()
-	sweepGate := registerSweepGateFlags()
-	stateDir := flag.String("state-dir", "",
-		"directory holding session state; defaults to ~/.claude/state/claude-wrapper/sessions")
-	keepalive := flag.Bool("keepalive", false, "run the keepalive tick; only :18090 sets this")
-	drainBound := flag.Duration("drain-bound", 4*time.Second,
-		"overall budget a SIGTERM waits for children to reach a turn boundary before recording each as interrupted; must stay under launchd's ExitTimeOut (5 s) or launchd SIGKILLs the drain before it can report")
-	closeOnTerminalTaskDirs := flag.String("close-on-terminal-task-dirs", "", closeOnTerminalTaskDirsUsage)
-	showVersion := flag.Bool("version", false, "print the release version and exit")
+	f := registerMainFlags()
 	flag.Parse()
 
-	if *showVersion {
+	if *f.showVersion {
 		fmt.Println(version)
 		return
 	}
 
-	if *mcpStdio {
-		runMCPStdio(*mcpLog, *wrapperURL, *sessionID, *mcpHold)
+	if *f.mcpStdio {
+		runMCPStdio(*f.mcpLog, *f.wrapperURL, *f.sessionID, *f.mcpHold)
 		return
 	}
 
@@ -388,7 +360,7 @@ func main() {
 
 	// Both one-shot modes run before the supervisor is built, so they never bind
 	// the listener and can be invoked beside the live daemon.
-	if runOneShotMode(ctx, sweepGate, fleetPusher, *attentionURL) {
+	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
 
@@ -396,24 +368,24 @@ func main() {
 	// One decider, shared: the policy path and the board path must write their
 	// records through the same writer or `permissions.jsonl` interleaves two
 	// half-open files.
-	decider := &pkg.PermissionDecider{Log: pkg.NewPermissionLog(*permissionLog, now), Now: now}
+	decider := &pkg.PermissionDecider{Log: pkg.NewPermissionLog(*f.permissionLog, now), Now: now}
 	// The family list is built before the session store, because the store routes
 	// each session to its own family's state root: a seibert spawn must land under
 	// the seibert root, and the mapping is only knowable once the families are.
 	families, familiesErr := pkg.BuildFamilyConfigs(
 		ctx, familyFlags,
-		*daemonVaultFlag, *sweepGate.vault,
-		*stateDir, *flagged.interval, pkg.SplitTopics(*sweepGate.topics),
-		*fleetPusher.interval > 0,
+		*daemonVaultFlag, *f.sweepGate.vault,
+		*f.stateDir, *f.flagged.interval, pkg.SplitTopics(*f.sweepGate.topics),
+		*f.fleetPusher.interval > 0,
 	)
 	if familiesErr != nil {
 		log.Fatalf("family config: %v", familiesErr)
 	}
-	store := pkg.NewSessionStoreWithFamilies(*stateDir, pkg.FamilySessionRoots(families))
-	parkedGate := newParkedGate(*stateDir, *attentionURL, now)
+	store := pkg.NewSessionStoreWithFamilies(*f.stateDir, pkg.FamilySessionRoots(families))
+	parkedGate := newParkedGate(*f.stateDir, *f.attentionURL, now)
 	supervisor, ledger := newSupervisor(
-		ctx, *claudeBin, *listen, *attentionURL, store, decider, *permissionTimeout, now,
-		taskResolverFromFlag(*closeOnTerminalTaskDirs),
+		ctx, *f.claudeBin, *f.listen, *f.attentionURL, store, decider, *f.permissionTimeout, now,
+		taskResolverFromFlag(*f.closeOnTerminalTaskDirs),
 	)
 	// Re-adoption runs before the listener opens, so a supervisor that connects the
 	// instant the port is up already sees the sessions that survived the restart.
@@ -436,22 +408,22 @@ func main() {
 
 	mux := newMux(
 		supervisor, sequencer, locks,
-		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*attentionURL, nil),
-		sweepGateConfigFromFlags(sweepGate),
-		*listen, *mcpTurnTimeout,
+		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*f.attentionURL, nil),
+		sweepGateConfigFromFlags(f.sweepGate),
+		*f.listen, *f.mcpTurnTimeout,
 	)
 
 	startFleetFaces(
-		ctx, mux, supervisor, decider, ledger, store, locks, *attentionURL, *heartbeatInterval,
+		ctx, mux, supervisor, decider, ledger, store, locks, *f.attentionURL, *f.heartbeatInterval,
 		families,
-		*fleetPusher.interval, *fleetPusher.watchInterval, *fleetPusher.watchMaxAge,
-		*fleetPusher.heartbeat, parkedGate, *stateDir, *keepalive,
-		openPathsFromFlags(open), *daemonVaultFlag, *sweepGate.vault,
+		*f.fleetPusher.interval, *f.fleetPusher.watchInterval, *f.fleetPusher.watchMaxAge,
+		*f.fleetPusher.heartbeat, parkedGate, *f.stateDir, *f.keepalive,
+		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, sweepGate)
+	startDaemonJobs(ctx, supervisor, f.sweepGate)
 
-	serveUntilStopped(ctx, mux, *listen, supervisor, *drainBound, stop)
+	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
 
 // serveUntilStopped runs the HTTP server and drains it once the signal arrives.
@@ -982,12 +954,8 @@ func startFleetFaces(
 	//
 	// The loops partition the row set by vault family, so no two ticks can select
 	// the same row — the one-owner guarantee the family gate used to police.
-	openableSources := make([]handler.OpenableSource, 0, len(families))
-	for _, family := range families {
-		if family.Interval <= 0 {
-			continue
-		}
-		familyTick := newFlaggedTick(
+	startFamilyTicks(ctx, mux, families, func(family pkg.FamilyConfig) *pkg.FlaggedTick {
+		return newFlaggedTick(
 			supervisor, heartbeats,
 			openExecutor,
 			pkg.NewFlaggedReopener(supervisor, tabSpawner, vaults, ledger, now),
@@ -1001,15 +969,7 @@ func startFleetFaces(
 			family.Interval,
 			attentionURL,
 		)
-		openableSources = append(openableSources, familyTick)
-		go startFlaggedTick(ctx, family.Interval, familyTick, ledger, registry, now)
-	}
-	// The read half of the same decision: GET /api/1.0/openable reports what
-	// every family's tick would open or hold, from the ticks' own gates. One
-	// merged payload, so the board keeps its single URL.
-	if len(openableSources) > 0 {
-		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
-	}
+	}, ledger, registry, now)
 
 	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
 	startTickJobs(ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open, stateDir, now)
@@ -1019,6 +979,34 @@ func startFleetFaces(
 		fleetPusherInterval, fleetPusherWatchInterval, fleetPusherWatchMaxAge, now,
 		families, sessions,
 	)
+}
+
+// startFamilyTicks starts one flagged tick per vault family and mounts the
+// merged openable read when any tick is live.
+//
+// The read half reports what every family's tick would open or hold, from the
+// ticks' own gates: one merged payload, so the board keeps its single URL.
+func startFamilyTicks(
+	ctx context.Context,
+	mux *http.ServeMux,
+	families []pkg.FamilyConfig,
+	makeTick func(pkg.FamilyConfig) *pkg.FlaggedTick,
+	ledger pkg.LedgerReader,
+	registry pkg.SessionRegistry,
+	now libtime.CurrentDateTimeGetter,
+) {
+	openableSources := make([]handler.OpenableSource, 0, len(families))
+	for _, family := range families {
+		if family.Interval <= 0 {
+			continue
+		}
+		tick := makeTick(family)
+		openableSources = append(openableSources, tick)
+		go startFlaggedTick(ctx, family.Interval, tick, ledger, registry, now)
+	}
+	if len(openableSources) > 0 {
+		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
+	}
 }
 
 // pusherFamilies is the set of vault families the fleet pusher may wake.
