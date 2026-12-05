@@ -699,6 +699,59 @@ FLEET_UNOWNED = ("UNARMED", "STOPPED", "EXITED")
 FLEET_UNKNOWN = ("INVALID",)
 
 
+#: The dedup-key prefix an approve-run card carries — `attention-controller`
+#: `cmd/approve-run` builds `command-approval:<key>`. It is what proves the cited
+#: card came from the approve-run helper rather than from another approve-class
+#: card, and it is the first thing the decline verifier checks.
+APPROVE_DEDUP_PREFIX = "command-approval:"
+
+#: The `target` prefixes that mean MANAGER tier. `attention-controller` PR #418
+#: splits a manager decline from the operator's on exactly this field, and its own
+#: body records why: `answered_by` / `resolved_by` carry the answerer's identity
+#: (`supervisor:gate-answerer`) and the answering session id, not the kinded
+#: subject, so neither can say which tier the card was aimed at.
+MANAGER_TARGET_PREFIXES = ("goal:", "topic:", "fleet")
+
+#: An answer whose value starts here RELEASES the command. `cmd/approve-run`'s
+#: `verdict()` is the authority; this mirrors it narrowly for the decline check.
+RELEASING_ANSWER_PREFIX = "run it"
+
+
+def manager_decline_verdict(card):
+    """`(declined, refusal)` for a cited approve card, from its stored record.
+
+    Pure: the caller fetches, this decides. `(True, "")` only when the card is a
+    real store item, approve-class, manager-tier and NOT released — every other
+    shape returns `(False, <clause naming the failed check>)`.
+
+    ⚠️ Fail closed on every branch. A worker passes this id as a string it typed,
+    so an unverified input would let any worker skip its manager by naming a card
+    it holds no decline for — the provenance hole `cmd_decline`'s docstring exists
+    to close ("This is the only producer of those files"). Unknown is not consent:
+    an absent field, an unreadable record and a non-item id all refuse.
+    """
+    if not isinstance(card, dict) or not card.get("item_id"):
+        return False, "the cited card did not resolve in the store"
+    item_id = card.get("item_id")
+    key = str(card.get("dedup_key") or "")
+    if not key.startswith(APPROVE_DEDUP_PREFIX):
+        return False, (
+            f"card {item_id} is not approve-class: its dedup_key does not start "
+            f"{APPROVE_DEDUP_PREFIX!r}")
+    target = str(card.get("target") or "")
+    if not target.startswith(MANAGER_TARGET_PREFIXES):
+        return False, (
+            f"card {item_id} is not manager-tier: its target is {target[:40]!r}, "
+            "which is not goal:/topic:/fleet")
+    answer = card.get("answer") if isinstance(card.get("answer"), dict) else {}
+    value = str(answer.get("value") or "")
+    if value.startswith(RELEASING_ANSWER_PREFIX):
+        return False, (
+            f"card {item_id} was approved, not declined: its stored answer "
+            f"releases ({RELEASING_ANSWER_PREFIX!r})")
+    return True, ""
+
+
 def manager_first_verdict(*, is_worker, operator_only, declined, answered,
                           asked_at, round_seconds, now, tier, manager_sid,
                           fleet_state):
@@ -949,8 +1002,16 @@ def keeper_tag(tier, manager_sid, fleet_state):
     return " ".join(parts)
 
 
-def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_only=False):
+def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_only=False,
+                         manager_declined=False):
     """Resolve every input `manager_first_verdict` needs, then decide.
+
+    `manager_declined` is the STORE-VERIFIED decline a caller passes after
+    `manager_decline_verdict` accepted the card it cited. It is ORed with the
+    carrier-derived answer, never substituted for it: a manager that declined an
+    approve card writes no `.answer.json` (only `cmd_decline` writes those, and it
+    never sees an approve card), so without this input condition (b) is
+    unreachable for the one card class the split exists for.
 
     Returns `(accept, reason, manager_sid, round_seconds, keeper_tag)`.
     """
@@ -980,8 +1041,9 @@ def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_onl
     accept, reason = manager_first_verdict(
         is_worker=True,
         operator_only=operator_only,
-        declined=bool(answer_matches and answer.get("verdict") == "declined"),
-        answered=bool(answer_matches),
+        declined=bool(manager_declined or (
+            answer_matches and answer.get("verdict") == "declined")),
+        answered=bool(answer_matches or manager_declined),
         asked_at=(entry.get("asked_at") if entry else None),
         round_seconds=round_seconds,
         now=time.time(),
@@ -1760,13 +1822,57 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
         print(f"REFUSED: {err}", file=out)
         return 2
 
+    # ── A cited manager decline is VERIFIED against the store ──────────────
+    # ⚠️ The id arrives as a string the caller typed, so trusting it would let
+    # any worker skip its manager by naming a card it holds no decline for —
+    # exactly the provenance hole `cmd_decline`'s docstring exists to close.
+    # Fail closed on every branch: an unreadable store REFUSES rather than
+    # falling through to the manager-live arm, because a fall-through would
+    # quietly re-route the question to the manager the caller says declined it.
+    manager_declined = False
+    cited = getattr(args, "manager_declined", "") or ""
+    # ⚠️ `cmd_post_batch` shares this helper and its parser has no such flag, and
+    # the test harness passes a `Mock` namespace whose attributes auto-exist.
+    # Neither is a string, and neither is a decline: read only a real one.
+    if not isinstance(cited, str):
+        cited = ""
+    cited = cited.strip()
+    if cited:
+        if not is_store_item_id(cited):
+            print(f"REFUSED: --manager-declined {cited!r} is not a store item id",
+                  file=out)
+            return 2
+        try:
+            card = fetch_item(cited)
+        except urllib.error.HTTPError as err:
+            # ⚠️ Above the URLError clause: HTTPError is its subclass.
+            print(f"REFUSED: --manager-declined {cited}: the store answered "
+                  f"{err.code}; a decline must be verifiable", file=out)
+            return 2
+        except (urllib.error.URLError, TimeoutError, OSError) as err:
+            print(f"REFUSED: --manager-declined {cited}: the store could not be "
+                  f"read ({err}); a decline must be verifiable", file=out)
+            return 2
+        except ValueError as err:
+            # `json.JSONDecodeError` is a `ValueError`; a malformed reply is not
+            # a card and must not be read as one.
+            print(f"REFUSED: --manager-declined {cited}: the store's reply did "
+                  f"not parse ({err})", file=out)
+            return 2
+        declined, refusal = manager_decline_verdict(card)
+        if not declined:
+            print(f"REFUSED: {refusal}", file=out)
+            return 2
+        manager_declined = True
+
     # ── The manager-first gate — one helper, both posting arms ─────────────
     # ⚠️ `--force` does NOT bypass this. The other refusals in this file honour
     # it; a rule a worker can switch off with a flag is advisory, and this one
     # is the operator's ruling.
     accept, reason, manager_sid, round_seconds, tag = manager_first_inputs(
         producer_id, args.dedup_key, getattr(args, "vault", "") or "",
-        operator_only=operator_only_by_form(args, payload))
+        operator_only=operator_only_by_form(args, payload),
+        manager_declined=manager_declined)
     if not accept:
         code = _refuse_and_route(args, producer_id, reason, manager_sid,
                                  round_seconds, payload, out, tag)
@@ -2241,6 +2347,19 @@ def main(argv=None):
         default="",
         help="the session this card is about (id or prefix); required when an "
              "option or payload names /reload-plugins",
+    )
+    # The worker-side half of the manager-decline split. `attention-controller`
+    # `cmd/approve-run` exits 6 with `DECLINED (manager): <id>` when a MANAGER
+    # declined an approve card; the worker re-posts the question here with that
+    # id, and the gate's `manager-declined` arm accepts it. ⚠️ The id is
+    # VERIFIED against the store before it can lift the gate — see
+    # `manager_decline_verdict`; a self-asserted id would be a provenance forge.
+    post.add_argument(
+        "--manager-declined",
+        default="",
+        help="the store item id of an approve card a MANAGER declined (the id "
+             "in `DECLINED (manager): <id>`, exit 6). Verified against the "
+             "store: approve-class, manager-tier by target, and not released",
     )
 
     batch = sub.add_parser("post-batch")
