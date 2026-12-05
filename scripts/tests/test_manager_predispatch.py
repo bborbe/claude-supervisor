@@ -593,6 +593,11 @@ class TestActionablePassThrough(Base):
         local midnight — the exact boundary the measured round crossed (23:58 -> 00:02).
         Pinning the clock either side of it must flip the classification; the gate reads
         the clock, never a caller's stale date.
+
+        ⚠️ The probe is derived from LOCAL midnight, never a fixed `+01:00` instant: the
+        runner's timezone decides what `_local_midnight` returns, so a fixed-offset probe
+        passes in CET and reads "still deferred" on a UTC runner (measured on CI, which
+        runs UTC: `['AGoalTask'] != []`).
         """
         row = {
             "name": "AGoalTask",
@@ -601,14 +606,11 @@ class TestActionablePassThrough(Base):
             "session": "",
             "defer_date": "2026-12-05",
         }
-        self.assertEqual(
-            sorted(self.m.deferred_names([row], now="2026-12-04T23:58:00+01:00")),
-            ["AGoalTask"],
-        )
-        self.assertEqual(
-            sorted(self.m.deferred_names([row], now="2026-12-05T00:02:00+01:00")),
-            [],
-        )
+        midnight = datetime(2026, 12, 5).astimezone()
+        before = (midnight - timedelta(minutes=2)).isoformat()
+        after = (midnight + timedelta(minutes=2)).isoformat()
+        self.assertEqual(sorted(self.m.deferred_names([row], now=before)), ["AGoalTask"])
+        self.assertEqual(sorted(self.m.deferred_names([row], now=after)), [])
 
     def test_the_predicate_names_an_expired_defer_instead_of_reporting_frozen(self):
         """A defer that came due is named by the predicate, not folded into FROZEN.
