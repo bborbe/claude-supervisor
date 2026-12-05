@@ -1936,5 +1936,69 @@ class PaneAskRefusalTest(unittest.TestCase):
         self.assertIsNone(ask.pane_ask_refusal("", ""))
 
 
+class ManagerDeclinePostTest(unittest.TestCase):
+    """SC1 at the `cmd_post` level: fetch, verify, then POST instead of refusing.
+
+    The predicate and the four gate arms are pinned elsewhere; this pins the JOIN
+    between them — that `--manager-declined` reaches `fetch_item`, its verdict
+    reaches `manager_first_verdict`, and the accepted gate posts the card rather
+    than taking the refuse-and-route path. The negative control is the same call
+    with no flag: identical setup, and it must refuse.
+    """
+
+    CARD_ID = "7fa7e14bafea9025a8f663631e885d51"
+    CARD = {
+        "item_id": CARD_ID,
+        "dedup_key": "command-approval:abc123",
+        "target": "goal:Some Goal",
+        "answer": {"kind": "text", "value": "no"},
+    }
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_post(self, cited=""):
+        captured, refused = {}, {}
+
+        def fake_urlopen(req, timeout=None, **kwargs):
+            # `fetch_item` GETs the cited card; the post PUTs a new one.
+            if req.full_url.rstrip("/").endswith(self.CARD_ID):
+                return FakeResponse(self.CARD)
+            captured["body"] = json.loads(req.data.decode())
+            return FakeResponse({"item_id": STORE_ITEM_ID})
+
+        def fake_refuse(*args, **kwargs):
+            refused["called"] = True
+            return 2
+
+        out = io.StringIO()
+        with mock.patch.object(ask.urllib.request, "urlopen", fake_urlopen), \
+             mock.patch.object(ask, "is_worker_poster", return_value=True), \
+             mock.patch.object(ask, "_self_goals", return_value=["Goal A"]), \
+             mock.patch.object(ask, "resolve_vault", return_value="/vault"), \
+             mock.patch.object(ask, "_keeper", return_value=("goal", "mgr")), \
+             mock.patch.object(ask, "STATE_DIR", self.tmp), \
+             mock.patch.object(ask, "_refuse_and_route", fake_refuse):
+            rc = ask.cmd_post(post_args(manager_declined=cited), out=out)
+        return rc, out.getvalue(), captured, refused
+
+    def test_a_verified_decline_posts_instead_of_refusing(self):
+        rc, text, captured, refused = self.run_post(self.CARD_ID)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("called", refused)
+        self.assertEqual(captured["body"]["dedup_key"], "q1")
+        self.assertEqual(captured["body"]["payload"], "Which surface?")
+        self.assertIn(f"ITEM_ID: {STORE_ITEM_ID}", text)
+
+    def test_without_the_flag_the_gate_refuses_and_routes(self):
+        # The control: the same live manager, the same card in the store — only
+        # the flag is missing. A test that passed this too would not be reading
+        # the flag at all.
+        rc, _, _, refused = self.run_post()
+        self.assertEqual(rc, 2)
+        self.assertIn("called", refused)
+
+
 if __name__ == "__main__":
     unittest.main()
