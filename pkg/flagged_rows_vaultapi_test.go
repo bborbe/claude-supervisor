@@ -238,6 +238,44 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 			To(gomega.Equal("2026-11-29T12:00:00Z"))
 	})
 
+	ginkgo.It("carries a goal's and topic's phase, so the approval inbox holds an unapproved todo subject", func() {
+		// vault-api serves phase on GoalItem/TopicItem. Before this the row's Phase
+		// was populated only for tasks, so heldStateReason never saw a `todo` goal:
+		// an agent-flagged todo goal opened a manager. Now an operator flag opens a
+		// subject below execution (its manager runs the gate) and anything else in
+		// the inbox holds.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Operator Todo Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "operator", Phase: "todo"},
+					{ID: "g2", Title: "Agent Todo Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "agent", Phase: "todo"},
+					{ID: "g3", Title: "Planning Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "operator", Phase: "planning"},
+				},
+				"topic": {{ID: "p1", Title: "Operator Todo Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Phase: "todo"}},
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(4))
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Operator Todo Goal"].Phase).To(gomega.Equal("todo"))
+		gomega.Expect(byName["Planning Goal"].Phase).To(gomega.Equal("planning"))
+		gomega.Expect(byName["Operator Todo Topic"].Phase).To(gomega.Equal("todo"))
+
+		gomega.Expect(heldStateReason(byName["Operator Todo Goal"])).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Operator Todo Topic"])).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Planning Goal"])).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Agent Todo Goal"])).To(gomega.Equal("awaiting-approval"))
+	})
+
 	ginkgo.It("keys the goal→topic map by the case-preserving title", func() {
 		// ResolveOwner looks the goal up with the page's own Title-Case title, so a
 		// folded key made the declaring-topic rung unreachable for every Title-Case

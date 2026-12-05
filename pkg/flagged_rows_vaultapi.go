@@ -356,6 +356,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		// record endpoint and is read through taskFields above. Without this the tick
 		// had no input for a goal and resumed a stood-down goal manager on ABSENT.
 		stopped, stopDate = item.Stopped, item.StopDate
+		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
 

@@ -135,6 +135,19 @@ hold's population is a row the operator has not flagged.
 An operator-flagged `todo` row carrying a future `defer_date` holds as `deferred`
 rather than as the inbox — the row is already decided, so the date outranks it.
 
+**Goals and topics take the same rule.** Their phase is read off the list
+projection (vault-api serves `phase` on `GoalItem` / `TopicItem`; it is decoded
+into `VaultAPIRow.Phase`), while a task's comes from its record endpoint. The tick
+**opens** an operator-flagged goal or topic below `execution` and never holds it
+for its phase: the manager it opens runs `vault-cli goal work-on` /
+`topic work-on` (the flagged `todo → planning` flip) and then the
+`planning → execution` gate itself. A `todo` goal or topic without an operator
+flag holds as `awaiting-approval`, exactly like a task.
+
+Changed 2026-12-05: a goal's and topic's `Phase` used to be populated only for
+`kind == "task"`, so the hold never saw a `todo` subject and the tick could not
+tell a flagged subject below `execution` from one already running.
+
 Changed 2026-12-01 (`bborbe/claude-wrapper#265`): the hold used to apply to every
 `todo` row, which made the deterministic tick hold a row that
 `/supervisor:open --flagged` would open, and left a flag set on a `todo` task
