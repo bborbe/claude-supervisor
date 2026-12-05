@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.87.3
 
 - chore: **clear the repo's pre-existing lint findings so `make precommit` can pass.** 15 findings across eight files, all mechanical or structural: checked type assertions in `pkg/handler/openable_test.go`; `main` and `startFleetFaces` split into helpers (`registerMainFlags`, `startFamilyTicks`) and the flagged-tick loop extracted; `Adopt`'s child construction and question restore moved into `adoptedChild` / `restoreAdoptedQuestion`; `answerPermission` moved to `pkg/roster_mcp_answer.go` with argument decoding and the reach record extracted, so `pkg/roster_mcp.go` is back under the 2000-line limit; `writeMCPConfig` moved to `pkg/mcp_config.go` so `pkg/supervisor.go` is under the limit; the `vault_guard` dead assignment and `family_config` nested blocks flattened. The three `G703` and one `G706` gosec findings carry scoped `//nolint:gosec` directives with the rationale the trust boundary implies. Change set: `main.go`, `pkg/adopt.go`, `pkg/family_config.go`, `pkg/mcp_config.go`, `pkg/roster_mcp.go`, `pkg/roster_mcp_answer.go`, `pkg/sessionstore.go`, `pkg/supervisor.go`, `pkg/vault_guard.go`, `pkg/handler/openable_test.go`, `CHANGELOG.md`.
 
