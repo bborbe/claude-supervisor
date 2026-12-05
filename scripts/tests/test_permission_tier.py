@@ -354,6 +354,14 @@ class ReadOnlyCommandsAreNotSecret(unittest.TestCase):
         # a real operand: this path under `~/.claude` was read as `-C`'s value and read `manager`.
         self.assertEqual(self._got("git diff -C /Users/bborbe/.claude").get("form"), "secret")
 
+    def test_a_value_option_as_the_final_token_does_not_raise(self):
+        # `_git_subcommand_index` advances by TWO for a value-taking option, so one as the FINAL
+        # token returns an index one past the list. `_non_location_operands` scanned to that index
+        # and raised IndexError on a perfectly valid command (found in review, 2026-12-04).
+        for cmd in ("git -c", "git --exec-path", "git --namespace", "git --config-env"):
+            with self.subTest(cmd=cmd):
+                self._got(cmd)  # must not raise
+
 
 if __name__ == "__main__":
     unittest.main()

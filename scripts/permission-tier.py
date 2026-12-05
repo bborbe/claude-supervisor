@@ -744,7 +744,11 @@ def _non_location_operands(argv):
     rest = argv[1:]
     if os.path.basename(argv[0]) != "git":
         return rest
-    end = _git_subcommand_index(rest)
+    # ⚠️ Clamped: `_git_subcommand_index` advances by TWO for a value-taking option, so a value
+    # option as the FINAL token (`git -c`, `git --exec-path`, `git --namespace`, `git --config-env`)
+    # returns an index one past the list. Unclamped, the scan below reads past the end and raises
+    # IndexError on a command that is perfectly valid (found in review, 2026-12-04).
+    end = min(_git_subcommand_index(rest), len(rest))
     out, i = [], 0
     while i < end:
         tok = rest[i]
