@@ -171,8 +171,17 @@ func (p *DeadWorkerProcedure) tryResume(
 	ctx context.Context,
 	decision DeadWorkerDecision,
 ) (bool, *KeepaliveEffect, error) {
-	if decision.Verdict != "resume" || decision.SessionID == "" {
+	if decision.Verdict != "resume" {
 		return false, nil, nil
+	}
+	if decision.SessionID == "" {
+		// A resume row naming no session has nothing to resume. Report it as a skip:
+		// falling through would map the verdict word `resume` to `result=resumed`
+		// with an empty id, which the job turns into a false `result=error`.
+		return false, &KeepaliveEffect{
+			Result: KeepaliveResultSkipped,
+			Reason: "no-session",
+		}, nil
 	}
 	// hold → claim → act: a held (or unknown) candidate is skipped before the claim.
 	skip, holdErr := p.holdSkip(ctx, decision)

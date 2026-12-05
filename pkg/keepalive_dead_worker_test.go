@@ -332,15 +332,19 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 	})
 
 	// A resume row naming no session has nothing to resume — skip it, do not claim
-	// or act on an empty id.
+	// or act on an empty id. ⚠️ The effect must be `skipped`, not the `resume`
+	// verdict's own mapping: that would report `resumed` with an empty id, which the
+	// job turns into a false `result=error`.
 	ginkgo.It("skips a resume row with no session id without acting", func() {
 		procedure, acts := fixture(
 			DeadWorkerDecision{Vault: "v", Task: "t1", SessionID: "", Verdict: "resume"},
 		)
 
-		_, err := procedure.Run(ctx)
+		effect, err := procedure.Run(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultSkipped))
+		gomega.Expect(effect.Reason).To(gomega.Equal("no-session"))
 		gomega.Expect(*acts).To(gomega.BeEmpty())
 	})
 

@@ -120,10 +120,29 @@ func keepaliveOpener(surface *pkg.OpenSurface) pkg.KeepaliveOpener {
 		if len(response.Verdicts) != 1 {
 			return errors.Errorf(ctx, "open of %s/%s returned %d verdicts, want 1", row.Vault, row.Name, len(response.Verdicts))
 		}
+		verdict := response.Verdicts[0]
 		// A refusal is answered in the body, not as an error. Surface it so the
 		// procedure logs `skipped reason=open-refused:<reason>` and never `resumed`.
-		if reason := response.Verdicts[0].Reason; reason != "" {
-			return &pkg.OpenRefusedError{Reason: reason, Message: response.Verdicts[0].Message}
+		if verdict.Reason != "" {
+			return &pkg.OpenRefusedError{Reason: verdict.Reason, Message: verdict.Message}
+		}
+		// ⚠️ "Not refused" is NOT "opened". `yours`, `live`, and a tick-mode `jump`
+		// all return with an EMPTY reason and start no session, so a check on the
+		// reason alone would log `resumed` for a row that never got one. Only
+		// `resume` and `create` produce a session, and they must name it.
+		switch verdict.Branch {
+		case pkg.OpenBranchResume, pkg.OpenBranchCreate:
+		default:
+			return &pkg.OpenRefusedError{
+				Reason:  "not-opened-" + verdict.Branch,
+				Message: "the open decided " + verdict.Branch + ", which starts no session",
+			}
+		}
+		if verdict.SessionID == "" {
+			return &pkg.OpenRefusedError{
+				Reason:  "not-opened-no-session",
+				Message: "the open produced no session id",
+			}
 		}
 		return nil
 	}
@@ -320,6 +339,15 @@ func newPendingDrain(
 	record := func(ctx context.Context, pending pkg.PendingRecord) error {
 		switch pending.Kind {
 		case "manager":
+			// ⚠️ A record written by v0.87.4 or earlier carries NO vault and NO
+			// subject — the old adapter passed only the session id. Re-recording it
+			// would fail every drain pass and, because the drain returns on the first
+			// error, block every entry behind it until the 45-minute max age. Drop it
+			// instead: its cap cannot arm, and one un-armed legacy resume is better
+			// than a wedged drain.
+			if pending.Vault == "" || pending.Task == "" {
+				return nil
+			}
 			return pkg.NewKeepaliveRecordResume(keepaliveScript("topic-keepalive.py"))(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
