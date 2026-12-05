@@ -75,7 +75,11 @@ type flaggedCacheRow struct {
 	StopDate     *time.Time `json:"stop_date"`
 	FlagSetAt    *time.Time `json:"flag_set_at"`
 	ProgressHash string     `json:"progress_hash"`
-	ProgressTail string     `json:"progress_tail"`
+	// BlockedUnresolvable mirrors FlaggedRow's field of the same name, in the same
+	// position: the conversion above is a plain struct cast, so the two must stay
+	// field-for-field identical.
+	BlockedUnresolvable bool   `json:"blocked_unresolvable"`
+	ProgressTail        string `json:"progress_tail"`
 	Met          string     `json:"met"`
 	Phase        string     `json:"phase"`
 	DeferDate    string     `json:"defer_date"`

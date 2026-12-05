@@ -1,0 +1,460 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// RowState is the answer to "what is this flagged row doing", and the whole of
+// what the broken-row count reports.
+//
+// It exists because the tick line's three buckets (`opened`, `refused`,
+// `skipped`) answer "what did the tick do", not "is this row running". A row can
+// skip every tick for six different reasons, three of which mean it is working
+// fine and three of which mean nothing will ever move it — and the buckets
+// cannot tell them apart. Measured 2026-12-02: 39 of 56 operator-flagged
+// in-progress rows were not running, and no line said so.
+type RowState string
+
+const (
+	// RowStateRunning is a row with a live session that is making progress, or a
+	// row this tick just started or nudged.
+	RowStateRunning RowState = "running"
+	// RowStateWaitingOnOperator is a row an open attention card names: it is not
+	// running, and it is not broken either — the operator is the next actor.
+	RowStateWaitingOnOperator RowState = "waiting-on-operator"
+	// RowStateWaiting is a row with no live session and a named observable that can
+	// still change: a non-terminal blocker, a future date, an open PR, a host, an
+	// open in flight.
+	RowStateWaiting RowState = "waiting"
+	// RowStateBroken is everything else: no live session and nothing that can move
+	// the row without an operator or a fix.
+	RowStateBroken RowState = "broken"
+	// RowStateExcluded is a row this loop does not count at all — another vault
+	// family's row, which its own loop classifies.
+	RowStateExcluded RowState = "excluded"
+)
+
+// AvailableRowStates is the counted set, in the order the line and the card
+// print. It excludes RowStateExcluded, which is never counted.
+var AvailableRowStates = []RowState{
+	RowStateRunning,
+	RowStateWaitingOnOperator,
+	RowStateWaiting,
+	RowStateBroken,
+}
+
+// The reasons the classifier names for the two positive outcomes, so the card
+// and the log use one vocabulary rather than a sentence per call site.
+const (
+	// rowReasonOpened / rowReasonNudged are the two positive buckets: the tick
+	// itself is the proof the row is running, so no session probe is consulted.
+	rowReasonOpened = "opened-this-tick"
+	rowReasonNudged = "nudged-this-tick"
+	// rowReasonLiveProgress is a live session whose progress moved inside the
+	// window.
+	rowReasonLiveProgress = "live-progress"
+	// rowReasonLiveNoChange is a live session that has produced nothing for
+	// progressStallThreshold: it holds a process but is doing no work.
+	rowReasonLiveNoChange = "live-no-change"
+	// reasonAwaitingApproval is the operator-approval inbox hold. It is a bare
+	// literal in heldStateReason; named here so the classifier and the hold cannot
+	// drift apart on its spelling.
+	reasonAwaitingApproval = "awaiting-approval"
+	// reasonInFlight is the open endpoint's "an open is already running for this
+	// row" refusal.
+	reasonInFlight = OpenReasonInFlight
+)
+
+// RowStateInput is everything the classifier may consult for ONE row.
+//
+// It is a plain struct rather than the FlaggedRow itself because the tick has
+// already spent its reads by the time it classifies: the bucket, the reason and
+// the live verdict are its own results, and a classifier that re-probed would
+// disagree with the tick that acted on the row.
+type RowStateInput struct {
+	// Reason is the reason CLASS the tick recorded (`blocked`, `parked-on-pr`, …),
+	// already cut from the `key: reason` entry. Empty for an eligible row.
+	Reason string
+	// Opened and Nudged are set by the caller from the tick's own result lists.
+	Opened bool
+	Nudged bool
+	// Live is whether the row has a live session, as the tick's liveness verdict
+	// reported it.
+	Live bool
+	// ChangedInWindow is whether the live session's progress moved inside
+	// progressStallThreshold.
+	ChangedInWindow bool
+	// CardOpen is whether an open attention card names the row.
+	CardOpen bool
+	// BlockedNonTerminal is whether the row's blocker is still in progress. A
+	// blocker that is aborted or missing reads false — it will never complete, so
+	// the row cannot move without an operator.
+	BlockedNonTerminal bool
+	// Deferred is a future `defer_date` — a row the eligibility query hides.
+	Deferred bool
+	// ForeignVault is a row another vault family's loop owns.
+	ForeignVault bool
+}
+
+// ClassifyRowState maps one row to exactly one state, and names the reason.
+//
+// The order is the operator-facing contract, not an implementation detail: a
+// LIVE session decides before any hold, because a busy session is running
+// whatever the tick's hold says, and counting it broken would make "broken = 0"
+// unreachable during every long turn — which trains the reader to ignore the
+// card, the exact failure this measure exists to end.
+func ClassifyRowState(in RowStateInput) (RowState, string) {
+	if in.ForeignVault {
+		return RowStateExcluded, reasonForeignVault
+	}
+	// Case 0: the tick itself started or nudged the row. No probe needed, and no
+	// probe could be more current than the action.
+	if in.Opened {
+		return RowStateRunning, rowReasonOpened
+	}
+	if in.Nudged {
+		return RowStateRunning, rowReasonNudged
+	}
+	// Case 1: a live session making progress is running, whatever the hold says.
+	if in.Live && in.ChangedInWindow {
+		return RowStateRunning, rowReasonLiveProgress
+	}
+	// Case 2: a live session that has produced nothing for the window is a stuck
+	// process, not a working one.
+	if in.Live {
+		return RowStateBroken, rowReasonLiveNoChange
+	}
+	// Case 3: no live session — the hold reason decides.
+	return classifyHeldRow(in)
+}
+
+// classifyHeldRow is case 3: the row has no live session, so what the tick held
+// it for is the whole answer.
+//
+// The test every `waiting` arm must pass: does the row carry a NAMED observable
+// that can still change without an operator? A capacity hold, a throttle or a
+// stall clock does not — nothing on the row moves those — so they are broken
+// here even though they are not the row's fault.
+func classifyHeldRow(in RowStateInput) (RowState, string) {
+	if in.Deferred {
+		// A future `defer_date` is a date that will pass on its own.
+		return RowStateWaiting, "deferred"
+	}
+	switch in.Reason {
+	case reasonBlocked:
+		if in.BlockedNonTerminal {
+			return RowStateWaiting, reasonBlocked
+		}
+		// An aborted blocker or a blocker title that does not exist: nothing will
+		// ever complete it, so the row waits on an operator, not on time.
+		return RowStateBroken, "blocked-never-clears"
+	case string(ParkedOnCard):
+		return RowStateWaitingOnOperator, string(ParkedOnCard)
+	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):
+		return RowStateWaiting, in.Reason
+	case reasonInFlight:
+		return RowStateWaiting, reasonInFlight
+	case reasonAwaitingApproval:
+		// A non-operator flag on a `todo` row: the approval inbox is the operator's
+		// move, but only while a card actually names the row.
+		if in.CardOpen {
+			return RowStateWaitingOnOperator, reasonAwaitingApproval
+		}
+		return RowStateBroken, reasonAwaitingApproval + "-uncarded"
+	}
+	// Everything else has no observable that can move it without an operator or a
+	// fix: `progress-stalled`, `caps refused`, `unconsidered`, `row budget`,
+	// `admission-capped`, `recently-spawned`, `stopped`, the provenance refusals,
+	// the unreadable stores, the page/config defects, and a `parked-*` whose probe
+	// errored.
+	return RowStateBroken, brokenReason(in.Reason)
+}
+
+// brokenReason keeps the tick's own reason on the card when it has one, so a
+// broken row is diagnosable from the card alone.
+func brokenReason(reason string) string {
+	if reason == "" {
+		return "eligible-but-not-opened"
+	}
+	return reason
+}
+
+// RowStateEntry is one row's classification, as the card and the read endpoint
+// carry it.
+type RowStateEntry struct {
+	// Key is the row's vault/kind/name key, the same one the tick line names.
+	Key string
+	// State and Reason are the classifier's answer.
+	State  RowState
+	Reason string
+}
+
+// RowStateCounts is the per-state tally published on every tick.
+type RowStateCounts struct {
+	Running           int `json:"running"`
+	WaitingOnOperator int `json:"waiting_on_operator"`
+	Waiting           int `json:"waiting"`
+	Broken            int `json:"broken"`
+}
+
+// Total is the number of counted rows, excluded ones not included.
+func (c RowStateCounts) Total() int {
+	return c.Running + c.WaitingOnOperator + c.Waiting + c.Broken
+}
+
+// Count adds one entry's state.
+func (c *RowStateCounts) Count(state RowState) {
+	switch state {
+	case RowStateRunning:
+		c.Running++
+	case RowStateWaitingOnOperator:
+		c.WaitingOnOperator++
+	case RowStateWaiting:
+		c.Waiting++
+	case RowStateBroken:
+		c.Broken++
+	}
+}
+
+// AggregateRowStates tallies a set of entries.
+func AggregateRowStates(entries []RowStateEntry) RowStateCounts {
+	var counts RowStateCounts
+	for _, entry := range entries {
+		counts.Count(entry.State)
+	}
+	return counts
+}
+
+// formatRowStateCounts renders the tally in a fixed order so the line is stable
+// across runs of the same tick. A state with no rows is still printed: a zero is
+// the reading a reader most needs ("nothing is broken"), and omitting it would
+// make "absent" and "zero" indistinguishable.
+func formatRowStateCounts(c RowStateCounts) string {
+	return strings.Join([]string{
+		fmt.Sprintf("%s=%d", RowStateRunning, c.Running),
+		fmt.Sprintf("%s=%d", RowStateWaitingOnOperator, c.WaitingOnOperator),
+		fmt.Sprintf("%s=%d", RowStateWaiting, c.Waiting),
+		fmt.Sprintf("%s=%d", RowStateBroken, c.Broken),
+	}, ",")
+}
+
+// BrokenEntries returns only the broken rows, in the input order, which is what
+// the card names.
+func BrokenEntries(entries []RowStateEntry) []RowStateEntry {
+	out := make([]RowStateEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.State == RowStateBroken {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// rowStateChangeFileName is the file the per-row progress clock is persisted to.
+//
+// It sits beside `progress-stall.json` and for the same reason: the daemon
+// restarts on every deploy, and a change clock that reset on each restart could
+// never age past its window.
+//
+// ⚠️ It is a SEPARATE file from the stall clock, deliberately. The stall clock
+// decides whether the tick HOLDS a row; stamping it from the classifier would
+// change what the tick opens, and this task observes only.
+const rowStateChangeFileName = "row-state-change.json"
+
+// rowStateChangeStamp is one row's progress clock.
+type rowStateChangeStamp struct {
+	// Hash is the progress reading the clock was started for.
+	Hash string `json:"hash"`
+	// Since is when that hash was first seen.
+	Since time.Time `json:"since"`
+}
+
+// rowStateChangeTracker answers whether a live row's progress moved inside the
+// window.
+//
+// It is a clock, not a verdict: the caller supplies `now` and the window, so a
+// test can drive it without sleeping.
+type rowStateChangeTracker struct {
+	dir string
+
+	mu     sync.Mutex
+	mem    map[string]rowStateChangeStamp
+	loaded bool
+}
+
+// newRowStateChangeTracker builds a tracker over dir. An empty dir keeps the
+// clock in memory only, which is what a fixture gets.
+func newRowStateChangeTracker(dir string) *rowStateChangeTracker {
+	return &rowStateChangeTracker{dir: dir}
+}
+
+// Changed reports whether key's progress reading differs from the one its clock
+// was started for, or the clock is younger than window.
+//
+// First sight — no prior stamp — reports CHANGED. It fails OPEN to `running`, the
+// same direction progressStallTracker.Stalled fails open to "not stalled": a row
+// the daemon has just met must not be reported broken on no evidence, and the
+// count's job is to name rows that are provably stuck, not to punish a restart.
+func (t *rowStateChangeTracker) Changed(key, hash string, now time.Time, window time.Duration) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.load()
+	prev, ok := t.mem[key]
+	if !ok || prev.Hash != hash {
+		t.mem[key] = rowStateChangeStamp{Hash: hash, Since: now}
+		t.save()
+		return true
+	}
+	return now.Sub(prev.Since) < window
+}
+
+// load reads the persisted clock once per process.
+func (t *rowStateChangeTracker) load() {
+	if t.loaded {
+		return
+	}
+	t.loaded = true
+	t.mem = map[string]rowStateChangeStamp{}
+	if t.dir == "" {
+		return
+	}
+	body, err := os.ReadFile(filepath.Join(t.dir, rowStateChangeFileName))
+	if err != nil {
+		return
+	}
+	_ = json.Unmarshal(body, &t.mem)
+}
+
+// save persists the clock. A failed write leaves the in-memory clock correct for
+// this process, so it is not an error the caller can act on.
+func (t *rowStateChangeTracker) save() {
+	if t.dir == "" {
+		return
+	}
+	body, err := json.Marshal(t.mem)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(t.dir, 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(t.dir, rowStateChangeFileName), body, 0o644)
+}
+
+// progressReading is the progress signal a row's change clock is keyed on: the
+// `# Progress` content hash plus the checkbox reading.
+//
+// Ticking a box is progress too, and a page with no `# Progress` section would
+// otherwise hash a constant empty string and read as stuck on that absence
+// alone. It is the same reading the stall clock uses, so the two clocks cannot
+// disagree about what "progress" means.
+func progressReading(row FlaggedRow) string {
+	return row.ProgressHash + "|" + row.Met
+}
+
+// rowStateChangeTrackerFor returns this tick's change clock, built once.
+func (t *FlaggedTick) rowStateChangeTrackerFor(ctx context.Context) *rowStateChangeTracker {
+	t.rowStateChangeOnce.Do(func() {
+		t.rowStateChange = newRowStateChangeTracker(t.flaggedCacheDir(ctx))
+	})
+	return t.rowStateChange
+}
+
+// classifyRowStates builds one entry per considered row, in the tick's own order.
+//
+// It runs AFTER the decision pass, so the bucket it reads is the one the tick
+// acted on rather than a second opinion.
+func (t *FlaggedTick) classifyRowStates(
+	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
+) []RowStateEntry {
+	opened := stringSet(result.Opened)
+	nudged := stringSet(result.Nudged)
+	// `key: reason` entries are the only place a skipped or refused row's cause
+	// survives, so both lists are indexed once.
+	skipped := reasonByKey(result.Skipped)
+	refused := reasonByKey(result.Refused)
+	change := t.rowStateChangeTrackerFor(ctx)
+	entries := make([]RowStateEntry, 0, len(rows))
+	for _, row := range rows {
+		key := row.Key()
+		in := RowStateInput{
+			Reason:       firstNonEmpty(skipped[key], refused[key]),
+			Opened:       opened[key],
+			Nudged:       nudged[key],
+			Deferred:     row.Deferred,
+			ForeignVault: inReason(skipped, refused, key, reasonForeignVault),
+		}
+		// Only the two not-absent reasons are a live SESSION. `already-live` is the
+		// manager-chain probe or an asserted registry match, neither of which is
+		// this row's session doing work, so it stays on the hold path.
+		if isNotAbsentReason(in.Reason) {
+			in.Live = true
+			in.ChangedInWindow = t.liveRowChanged(ctx, row, now, change)
+		}
+		if in.Reason == reasonBlocked {
+			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
+		}
+		state, reason := ClassifyRowState(in)
+		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
+	}
+	return entries
+}
+
+// liveRowChanged reports whether a live row's progress moved inside the window:
+// a transcript write, or a `# Progress` / checkbox change.
+func (t *FlaggedTick) liveRowChanged(
+	ctx context.Context, row FlaggedRow, now time.Time, change *rowStateChangeTracker,
+) bool {
+	if mtime, err := t.transcriptMtime(row); err == nil && !mtime.IsZero() {
+		if now.Sub(mtime) < progressStallThreshold {
+			return true
+		}
+	}
+	return change.Changed(row.Key(), progressReading(row), now, progressStallThreshold)
+}
+
+// stringSet indexes a list of row keys.
+func stringSet(keys []string) map[string]bool {
+	out := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		out[key] = true
+	}
+	return out
+}
+
+// reasonByKey turns `key: reason` entries into a lookup.
+func reasonByKey(entries []string) map[string]string {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		key, reason, ok := strings.Cut(entry, ": ")
+		if !ok {
+			continue
+		}
+		out[key] = reason
+	}
+	return out
+}
+
+// inReason reports whether either bucket recorded reason for key.
+func inReason(skipped, refused map[string]string, key, reason string) bool {
+	return skipped[key] == reason || refused[key] == reason
+}
+
+// firstNonEmpty returns a when it is set, else b.
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

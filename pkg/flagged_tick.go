@@ -255,6 +255,13 @@ type FlaggedTickResult struct {
 	// RowsStale names why this tick's row set is a cached one —
 	// `vault-api-unavailable` or `read-error`; empty means the read succeeded.
 	RowsStale string
+	// RowStates is one entry per counted row: the answer to "is this row running",
+	// which the three action buckets above cannot give. It is what the card names
+	// and what the read endpoint serves.
+	RowStates []RowStateEntry
+	// RowStateCounts is the per-state tally over RowStates, published on the tick
+	// line so the broken count needs no detail-line parsing.
+	RowStateCounts RowStateCounts
 }
 
 // liveCountSourceReporter is the narrow half of SpawnCaps the tick logs.
@@ -334,6 +341,15 @@ func (r FlaggedTickResult) Line() string {
 	// the idle rows: the two-minute bar applies to `resume_delay=` alone.
 	if len(r.ResumeDelaysWaited) > 0 {
 		line += " resume_delay_waited=" + strings.Join(r.ResumeDelaysWaited, ",")
+	}
+	// `row_states=` answers "is this row running", which no bucket above can: a
+	// skipped row may be working fine or may be stuck forever. The four counts sum
+	// to the number of counted rows, so a row cannot go missing from the measure.
+	if r.RowStateCounts.Total() > 0 {
+		line += fmt.Sprintf(
+			" row_states=%s total=%d",
+			formatRowStateCounts(r.RowStateCounts), r.RowStateCounts.Total(),
+		)
 	}
 	return line
 }
@@ -492,6 +508,11 @@ type FlaggedTick struct {
 	// per tick. In-process only; the board lookup is the cross-restart guarantee.
 	stallEscalatedOnce sync.Once
 	stallEscalated     *stallEscalatedTracker
+	// rowStateChange is the per-row progress clock the state classifier reads. It is
+	// a SEPARATE clock from progressStall: that one decides whether the tick HOLDS a
+	// row, and stamping it here would change what the tick opens.
+	rowStateChangeOnce sync.Once
+	rowStateChange     *rowStateChangeTracker
 	Now                libtime.CurrentDateTimeGetter
 	// Interval defaults to DefaultFlaggedTickInterval.
 	Interval time.Duration
@@ -1361,7 +1382,68 @@ func (t *FlaggedTick) tickFromRows(
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	// The state pass runs LAST, on the finished result: it reads the buckets the
+	// tick actually acted on, so it cannot report a verdict the tick did not
+	// implement.
+	result.RowStates = t.classifyRowStates(ctx, ordered, &result, now)
+	// The rows the eligibility query HIDES are counted too. Without this the four
+	// counts would silently omit every future-deferred row — measured 2026-12-05,
+	// 30 of 77 flagged in-progress tasks never reached the tick at all.
+	result.RowStates = t.appendDeferredStates(ctx, result.RowStates, now)
+	result.RowStateCounts = AggregateRowStates(result.RowStates)
 	return result
+}
+
+// DeferredRowSource lists the flagged rows the eligibility query hides because
+// their `defer_date` is in the future.
+//
+// Optional on purpose: it is a count-only read, so a source that cannot answer it
+// (a fixture, the exec source) still ticks — its deferred rows are simply not
+// counted, which the line shows as a smaller total rather than a silent zero.
+type DeferredRowSource interface {
+	DeferredRows(ctx context.Context) ([]FlaggedRow, error)
+}
+
+// appendDeferredStates adds one entry per deferred row not already counted.
+//
+// A deferred row with a live session still goes through the live check: the date
+// says when the row was meant to start, not whether something is already working
+// on it.
+func (t *FlaggedTick) appendDeferredStates(
+	ctx context.Context, entries []RowStateEntry, now time.Time,
+) []RowStateEntry {
+	source, ok := t.Source.(DeferredRowSource)
+	if !ok {
+		return entries
+	}
+	rows, err := source.DeferredRows(ctx)
+	if err != nil {
+		// A failed count-only read must not fail the tick: the rows it would have
+		// named are the ones that are NOT being opened, so dropping the tick over
+		// them would be strictly worse than under-reporting them.
+		t.logf("flagged-tick: deferred count read failed: %v", err)
+		return entries
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		seen[entry.Key] = true
+	}
+	for _, row := range rows {
+		key := row.Key()
+		if seen[key] {
+			continue
+		}
+		in := RowStateInput{Deferred: true}
+		if row.SessionID != "" {
+			if mtime, mErr := t.transcriptMtime(row); mErr == nil && !mtime.IsZero() &&
+				now.Sub(mtime) < progressStallThreshold {
+				in.Live, in.ChangedInWindow = true, true
+			}
+		}
+		state, reason := ClassifyRowState(in)
+		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
+	}
+	return entries
 }
 
 // openPending opens the batch the tick admitted, once through OpenTick when an

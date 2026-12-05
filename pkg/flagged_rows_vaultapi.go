@@ -149,6 +149,63 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 	return s.admitAbsentGoalManagers(rows, index), nil
 }
 
+// DeferredRows lists the flagged in-progress rows the eligibility query HIDES
+// because their `defer_date` is in the future.
+//
+// It is a COUNT-ONLY read: these rows are never opened, handed to a gate or
+// written to. The tick's own query filters `due=now`, so without this read a
+// future-deferred row is not merely skipped — it is invisible, and the four state
+// counts would silently omit it. Measured 2026-12-05: 30 of 77 flagged
+// in-progress tasks never reached the tick for exactly this reason.
+//
+// The rows carry only what the state classifier reads — key, session, cwd, the
+// defer flag — because nothing downstream of the count may act on them.
+func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
+	rows := make([]FlaggedRow, 0)
+	for _, kind := range kindDirs {
+		all, err := s.Client.ListAll(ctx, kind.Kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range all {
+			if !item.Flag || item.Status != "in_progress" {
+				continue
+			}
+			if !deferInFuture(s.now(), item.DeferDate) {
+				continue
+			}
+			rows = append(rows, FlaggedRow{
+				Kind:      kind.Kind,
+				Vault:     item.Vault,
+				Name:      item.Title,
+				Role:      item.Role,
+				Mode:      item.Mode,
+				SessionID: item.SessionID,
+				DeferDate: item.DeferDate,
+				Deferred:  true,
+				Flag:      true,
+			})
+		}
+	}
+	return rows, nil
+}
+
+// deferInFuture reports whether a raw `defer_date` is still ahead.
+//
+// An unparseable value is NOT counted: a date the index could not read is not
+// evidence that the row is parked on it, and inventing a waiting row from a
+// broken field would inflate the waiting count on a page defect.
+func deferInFuture(now time.Time, deferDate string) bool {
+	if deferDate == "" {
+		return false
+	}
+	date, err := time.Parse("2006-01-02", deferDate[:min(len(deferDate), 10)])
+	if err != nil {
+		return false
+	}
+	return date.After(now)
+}
+
 // subjectIndex builds the goal → topic map and every subject's recorded manager
 // session from the unfiltered goal and topic lists.
 //
@@ -260,6 +317,25 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	return out
 }
 
+// blockersUnresolvable reports whether any blocker can never complete: its status
+// is `aborted`, or its title resolves to no task in the index.
+//
+// An absent key is read as "no such task", which is safe only because the
+// caller has already failed the whole read when the status map could not be
+// built — so a missing entry here is absence, not an unreadable store.
+func blockersUnresolvable(blockers []string, vault, kind string, statuses map[string]string) bool {
+	if len(blockers) == 0 || kind != "task" {
+		return false
+	}
+	for _, name := range blockers {
+		status, ok := statuses[vaultSubjectKey(vault, "task", blockerName(name))]
+		if !ok || status == "aborted" {
+			return true
+		}
+	}
+	return false
+}
+
 // taskFields is the page-only enrichment rowForItem applies to a task row.
 //
 // Only a task carries enrichment frontmatter — role, mode, blocked_by,
@@ -359,6 +435,10 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
+	// A blocker that is `aborted` or whose title resolves to no task will never
+	// complete, so the row reads `blocked` forever. The state classifier reports
+	// that as broken rather than waiting; see FlaggedRow.BlockedUnresolvable.
+	blockersGone := blockersUnresolvable(blockedBy, item.Vault, kind, statuses)
 
 	task := sweepgate.Task{
 		Name:      item.Title,
@@ -407,7 +487,10 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		StopDate:     stopDate,
 		FlagSetAt:    flagSetAt,
 		ProgressHash: progressHash,
-		ProgressTail: progressTail,
+		// Position matters: FlaggedRow and flaggedCacheRow convert by plain struct
+		// cast, so this field sits in the same slot in both.
+		BlockedUnresolvable: blockersGone,
+		ProgressTail:        progressTail,
 		Met:          met,
 		Phase:        phase,
 		DeferDate:    deferDate,
