@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.87.4
 
 - fix: **a goal or topic row carries its `phase`, so an admitted absent goal still in the approval inbox is held, not resumed.** `rowForItem` populated `Phase` only for `kind == "task"`, so every goal and topic row read an empty phase. Flagged rows behave as before — an operator-flagged subject below `execution` opens (its manager runs the gate), and an agent-flagged one is refused by provenance before any hold is read. What changes is the absent-manager admission path (`admitAbsentGoalManagers`): it clears the provenance refusal of an unflagged, topic-declared goal, and at `phase: todo` such a goal now holds as `awaiting-approval` instead of being resumed into a manager that would refuse below `execution` and stand straight back down. `/openable` now also reports `phase` for goals and topics. `VaultAPIRow` decodes `phase` (vault-api serves it raw on `GoalItem` / `TopicItem`). Change set: `pkg/vaultapi_client.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_vaultapi_test.go`, `docs/eligibility-predicate.md`, `CHANGELOG.md`. Task: 731ecf8e-838a-4d25-b3e8-9fc26bad07fb
 
