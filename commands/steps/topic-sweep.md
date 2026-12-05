@@ -60,6 +60,8 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 
    ⚠️ **Pass the payload path — the reader is required to write the rendered table and has nowhere to put it otherwise.** Its constraint says *"Your one write is the rendered payload, at the path the caller's gate reads"*, but this step passed no path, so the write had no destination and the leg's only artifact could not exist. Name `~/.claude/state/manager-receipts/<slug>.sweep`, where `<slug>` is the receipt's own slug (`scripts/manager-receipt.py`), so the file sits beside the receipt it belongs to.
 
+   ⚠️ **Read `today` at dispatch, never at round start, and guard the midnight crossing.** A round that starts before local midnight and finishes after it classifies every bare-date `defer_date` for that day as still-future (measured 2026-12-04T23:58 → 2026-12-05T00:02). Compute `today` (`date +%F`) immediately before this dispatch; after the reader returns, re-read `date +%F` and, if it differs from the value passed, re-dispatch the reader once with the fresh date before you act on its classification.
+
    ⚠️ **The `supervisor:` prefix is required** — a bare name resolves to a personal
    `~/.claude/agents/` copy, never the plugin agent. The agent owns the goal-row read, the
    per-goal classification and the table render; it returns one compact report.
