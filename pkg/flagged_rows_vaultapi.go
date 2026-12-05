@@ -142,6 +142,11 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 				return nil, rowErr
 			}
 			if ok {
+				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy
+				// is already the filtered list, so this sees exactly what the tick holds.
+				row.BlockedUnresolvable = blockersUnresolvable(
+					row.BlockedBy, item.Vault, kind.Kind, statuses,
+				)
 				rows = append(rows, row)
 			}
 		}
@@ -435,10 +440,6 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
-	// A blocker that is `aborted` or whose title resolves to no task will never
-	// complete, so the row reads `blocked` forever. The state classifier reports
-	// that as broken rather than waiting; see FlaggedRow.BlockedUnresolvable.
-	blockersGone := blockersUnresolvable(blockedBy, item.Vault, kind, statuses)
 
 	task := sweepgate.Task{
 		Name:      item.Title,
@@ -487,10 +488,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		StopDate:     stopDate,
 		FlagSetAt:    flagSetAt,
 		ProgressHash: progressHash,
-		// Position matters: FlaggedRow and flaggedCacheRow convert by plain struct
-		// cast, so this field sits in the same slot in both.
-		BlockedUnresolvable: blockersGone,
-		ProgressTail:        progressTail,
+		ProgressTail: progressTail,
 		Met:          met,
 		Phase:        phase,
 		DeferDate:    deferDate,

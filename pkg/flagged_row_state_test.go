@@ -70,8 +70,27 @@ var _ = ginkgo.Describe("row state", func() {
 			RowStateInput{Reason: string(ParkedOnHost)}, RowStateWaiting, string(ParkedOnHost)),
 		ginkgo.Entry("parked-until is waiting",
 			RowStateInput{Reason: string(ParkedUntil)}, RowStateWaiting, string(ParkedUntil)),
+		// The open endpoint's refusals reach the tick as `<reason>: <message>`
+		// (recordOpenVerdict), never bare — so these entries use that real shape. A
+		// bare-string entry would pass while the live path misclassified the row.
 		ginkgo.Entry("an open in flight is waiting",
-			RowStateInput{Reason: reasonInFlight}, RowStateWaiting, reasonInFlight),
+			RowStateInput{Reason: "in-flight: another open of this row is running"},
+			RowStateWaiting, "in-flight: another open of this row is running"),
+		ginkgo.Entry("a park on a .sleeping window is waiting",
+			RowStateInput{Reason: `parked: "Row" is parked: row.sleeping 2026-12-29 — open it with force: true to override`},
+			RowStateWaiting, `parked: "Row" is parked: row.sleeping 2026-12-29 — open it with force: true to override`),
+		ginkgo.Entry("a park on a future defer_date is waiting",
+			RowStateInput{Reason: `parked: "Row" is parked: defer_date 2026-12-20 — open it with force: true to override`},
+			RowStateWaiting, `parked: "Row" is parked: defer_date 2026-12-20 — open it with force: true to override`),
+		ginkgo.Entry("a park on a .stopped marker is broken",
+			RowStateInput{Reason: `parked: "Row" is parked: goal--row.stopped 2026-10-28 — open it with force: true to override`},
+			RowStateBroken, `parked: "Row" is parked: goal--row.stopped 2026-10-28 — open it with force: true to override`),
+		ginkgo.Entry("a park whose marker could not be read is broken — fail closed",
+			RowStateInput{Reason: `parked: read park state for "Row" failed: permission denied`},
+			RowStateBroken, `parked: read park state for "Row" failed: permission denied`),
+		ginkgo.Entry("another open-endpoint refusal is broken",
+			RowStateInput{Reason: "target-unsupported: cluster target is not served locally"},
+			RowStateBroken, "target-unsupported: cluster target is not served locally"),
 		ginkgo.Entry("awaiting approval with a card is waiting on the operator",
 			RowStateInput{Reason: reasonAwaitingApproval, CardOpen: true},
 			RowStateWaitingOnOperator, reasonAwaitingApproval),
@@ -103,8 +122,6 @@ var _ = ginkgo.Describe("row state", func() {
 			RowStateBroken, reasonChainUnreadable),
 		ginkgo.Entry("indeterminate is broken",
 			RowStateInput{Reason: reasonIndeterminate}, RowStateBroken, reasonIndeterminate),
-		ginkgo.Entry("already-live with no live session is broken",
-			RowStateInput{Reason: reasonAlreadyLive}, RowStateBroken, reasonAlreadyLive),
 		ginkgo.Entry("a parked probe error is broken",
 			RowStateInput{Reason: string(ParkedOnPR) + ": probe error"},
 			RowStateBroken, string(ParkedOnPR)+": probe error"),
@@ -207,6 +224,20 @@ var _ = ginkgo.Describe("row state", func() {
 			gomega.Expect(progressReading(before)).To(gomega.Equal(progressReading(after)))
 		})
 	})
+
+	ginkgo.DescribeTable("which tick reasons mean a live session",
+		func(reason string, want bool) {
+			gomega.Expect(isLiveReason(reason)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("not-absent", reasonNotAbsent, true),
+		ginkgo.Entry("not-absent-dead", reasonNotAbsentDead, true),
+		// The open endpoint found the recorded session live, or a manager chain is
+		// live: a running manager must not be counted broken on its hold.
+		ginkgo.Entry("already-live", reasonAlreadyLive, true),
+		ginkgo.Entry("recently-spawned is NOT live — liveness ran first and found none",
+			reasonRecentlySpawned, false),
+		ginkgo.Entry("blocked", reasonBlocked, false),
+	)
 
 	ginkgo.Describe("the deferred read", func() {
 		now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)

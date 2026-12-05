@@ -71,9 +71,6 @@ const (
 	// literal in heldStateReason; named here so the classifier and the hold cannot
 	// drift apart on its spelling.
 	reasonAwaitingApproval = "awaiting-approval"
-	// reasonInFlight is the open endpoint's "an open is already running for this
-	// row" refusal.
-	reasonInFlight = OpenReasonInFlight
 )
 
 // RowStateInput is everything the classifier may consult for ONE row.
@@ -163,8 +160,6 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
 	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):
 		return RowStateWaiting, in.Reason
-	case reasonInFlight:
-		return RowStateWaiting, reasonInFlight
 	case reasonAwaitingApproval:
 		// A non-operator flag on a `todo` row: the approval inbox is the operator's
 		// move, but only while a card actually names the row.
@@ -173,12 +168,46 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		}
 		return RowStateBroken, reasonAwaitingApproval + "-uncarded"
 	}
+	if state, ok := classifyOpenRefusal(in.Reason); ok {
+		return state, in.Reason
+	}
 	// Everything else has no observable that can move it without an operator or a
 	// fix: `progress-stalled`, `caps refused`, `unconsidered`, `row budget`,
 	// `admission-capped`, `recently-spawned`, `stopped`, the provenance refusals,
 	// the unreadable stores, the page/config defects, and a `parked-*` whose probe
 	// errored.
 	return RowStateBroken, brokenReason(in.Reason)
+}
+
+// classifyOpenRefusal handles the open endpoint's refusals, which reach the tick
+// as `<reason>: <message>` rather than a bare reason — so an exact match on the
+// reason string never fires for them. It reports ok=false for any reason it does
+// not own, leaving the caller's default to decide.
+//
+// Only two open refusals are a wait: an open already in flight for this row, and
+// a `parked` refusal whose marker is a `.sleeping` window or a future
+// `defer_date` — both clear on their own. A `parked` refusal from a `.stopped`
+// marker, or from a marker read that failed, is broken: nothing clears it
+// without an operator. The marker is read from the message the open decision
+// writes (`open_decision.go`, `decideOpenPark`): `"<name>" is parked: <marker>
+// <instant> — …`.
+func classifyOpenRefusal(reason string) (RowState, bool) {
+	class, message, _ := strings.Cut(reason, ": ")
+	switch class {
+	case OpenReasonInFlight:
+		return RowStateWaiting, true
+	case OpenReasonParked:
+		_, marker, found := strings.Cut(message, " is parked: ")
+		if !found {
+			// The marker read failed (`read park state … failed`): fail closed.
+			return RowStateBroken, true
+		}
+		if strings.HasPrefix(marker, "defer_date ") || strings.Contains(marker, ".sleeping ") {
+			return RowStateWaiting, true
+		}
+		return RowStateBroken, true
+	}
+	return "", false
 }
 
 // brokenReason keeps the tick's own reason on the card when it has one, so a
@@ -336,20 +365,38 @@ func (t *rowStateChangeTracker) load() {
 	_ = json.Unmarshal(body, &t.mem)
 }
 
-// save persists the clock. A failed write leaves the in-memory clock correct for
-// this process, so it is not an error the caller can act on.
+// save persists the clock atomically — temp file, then rename — the same way
+// progressStallTracker.persistLocked does, so a crash mid-write cannot leave a
+// truncated file that reloads as an empty clock. A failed write leaves the
+// in-memory clock correct for this process, so it is not an error the caller can
+// act on.
 func (t *rowStateChangeTracker) save() {
 	if t.dir == "" {
+		return
+	}
+	if err := os.MkdirAll(t.dir, 0o700); err != nil {
 		return
 	}
 	body, err := json.Marshal(t.mem)
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(t.dir, 0o755); err != nil {
+	tmp, err := os.CreateTemp(t.dir, "*.json.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(t.dir, rowStateChangeFileName), body, 0o644)
+	name := tmp.Name()
+	// A successful rename removes the temp name, so this only cleans up a failed
+	// write.
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	_ = os.Rename(name, filepath.Join(t.dir, rowStateChangeFileName))
 }
 
 // progressReading is the progress signal a row's change clock is keyed on: the
@@ -361,6 +408,89 @@ func (t *rowStateChangeTracker) save() {
 // disagree about what "progress" means.
 func progressReading(row FlaggedRow) string {
 	return row.ProgressHash + "|" + row.Met
+}
+
+// attachRowStates classifies every counted row and writes the entries and the
+// tally onto the tick result.
+//
+// The rows the eligibility query HIDES are counted too: without them the four
+// counts would silently omit every future-deferred row — measured 2026-12-05,
+// 30 of 77 flagged in-progress tasks never reached the tick at all.
+func (t *FlaggedTick) attachRowStates(
+	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
+) {
+	entries := t.classifyRowStates(ctx, rows, result, now)
+	entries = t.appendDeferredStates(ctx, entries, now)
+	result.RowStates = entries
+	result.RowStateCounts = AggregateRowStates(entries)
+}
+
+// DeferredRowSource lists the flagged rows the eligibility query hides because
+// their `defer_date` is in the future.
+//
+// Optional on purpose: it is a count-only read, so a source that cannot answer it
+// (a fixture, the exec source) still ticks — its deferred rows are simply not
+// counted, which the line shows as a smaller total rather than a silent zero.
+type DeferredRowSource interface {
+	DeferredRows(ctx context.Context) ([]FlaggedRow, error)
+}
+
+// appendDeferredStates adds one entry per deferred row not already counted.
+//
+// A deferred row with a live session still goes through the live check: the date
+// says when the row was meant to start, not whether something is already working
+// on it.
+func (t *FlaggedTick) appendDeferredStates(
+	ctx context.Context, entries []RowStateEntry, now time.Time,
+) []RowStateEntry {
+	source, ok := t.Source.(DeferredRowSource)
+	if !ok {
+		return entries
+	}
+	rows, err := source.DeferredRows(ctx)
+	if err != nil {
+		// A failed count-only read must not fail the tick: the rows it would have
+		// named are the ones that are NOT being opened, so dropping the tick over
+		// them would be strictly worse than under-reporting them.
+		t.logf("flagged-tick: deferred count read failed: %v", err)
+		return entries
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		seen[entry.Key] = true
+	}
+	for _, row := range rows {
+		key := row.Key()
+		if seen[key] {
+			continue
+		}
+		in := RowStateInput{Deferred: true}
+		if row.SessionID != "" {
+			if mtime, mErr := t.transcriptMtime(row); mErr == nil && !mtime.IsZero() &&
+				now.Sub(mtime) < progressStallThreshold {
+				in.Live, in.ChangedInWindow = true, true
+			}
+		}
+		state, reason := ClassifyRowState(in)
+		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
+	}
+	return entries
+}
+
+// rowStatesField renders the `row_states=` tick-line field, or "" when no row was
+// counted.
+//
+// It answers "is this row running", which no action bucket can: a skipped row may
+// be working fine or stuck forever. The four counts sum to `total`, so a row
+// cannot go missing from the measure unnoticed.
+func (r FlaggedTickResult) rowStatesField() string {
+	if r.RowStateCounts.Total() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(
+		" row_states=%s total=%d",
+		formatRowStateCounts(r.RowStateCounts), r.RowStateCounts.Total(),
+	)
 }
 
 // rowStateChangeTrackerFor returns this tick's change clock, built once.
@@ -395,12 +525,15 @@ func (t *FlaggedTick) classifyRowStates(
 			Deferred:     row.Deferred,
 			ForeignVault: inReason(skipped, refused, key, reasonForeignVault),
 		}
-		// Only the two not-absent reasons are a live SESSION. `already-live` is the
-		// manager-chain probe or an asserted registry match, neither of which is
-		// this row's session doing work, so it stays on the hold path.
-		if isNotAbsentReason(in.Reason) {
+		// A live SESSION is any of: the two not-absent reasons (liveness could not
+		// prove the session gone), and `already-live` — the open endpoint found the
+		// row's recorded session in the live registry, or a goal/topic's manager
+		// chain is live. All of them take the case 1/2 change check; none is a hold.
+		// Sending `already-live` down the hold path reported every live manager as
+		// broken.
+		if isLiveReason(in.Reason) {
 			in.Live = true
-			in.ChangedInWindow = t.liveRowChanged(ctx, row, now, change)
+			in.ChangedInWindow = t.liveRowChanged(row, now, change)
 		}
 		if in.Reason == reasonBlocked {
 			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
@@ -414,7 +547,7 @@ func (t *FlaggedTick) classifyRowStates(
 // liveRowChanged reports whether a live row's progress moved inside the window:
 // a transcript write, or a `# Progress` / checkbox change.
 func (t *FlaggedTick) liveRowChanged(
-	ctx context.Context, row FlaggedRow, now time.Time, change *rowStateChangeTracker,
+	row FlaggedRow, now time.Time, change *rowStateChangeTracker,
 ) bool {
 	if mtime, err := t.transcriptMtime(row); err == nil && !mtime.IsZero() {
 		if now.Sub(mtime) < progressStallThreshold {
@@ -422,6 +555,12 @@ func (t *FlaggedTick) liveRowChanged(
 		}
 	}
 	return change.Changed(row.Key(), progressReading(row), now, progressStallThreshold)
+}
+
+// isLiveReason reports whether the tick's reason means the row has a live
+// session, so the change check — not the hold reason — decides its state.
+func isLiveReason(reason string) bool {
+	return isNotAbsentReason(reason) || reason == reasonAlreadyLive
 }
 
 // stringSet indexes a list of row keys.

@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -342,15 +340,7 @@ func (r FlaggedTickResult) Line() string {
 	if len(r.ResumeDelaysWaited) > 0 {
 		line += " resume_delay_waited=" + strings.Join(r.ResumeDelaysWaited, ",")
 	}
-	// `row_states=` answers "is this row running", which no bucket above can: a
-	// skipped row may be working fine or may be stuck forever. The four counts sum
-	// to the number of counted rows, so a row cannot go missing from the measure.
-	if r.RowStateCounts.Total() > 0 {
-		line += fmt.Sprintf(
-			" row_states=%s total=%d",
-			formatRowStateCounts(r.RowStateCounts), r.RowStateCounts.Total(),
-		)
-	}
+	line += r.rowStatesField()
 	return line
 }
 
@@ -1382,68 +1372,10 @@ func (t *FlaggedTick) tickFromRows(
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
-	// The state pass runs LAST, on the finished result: it reads the buckets the
-	// tick actually acted on, so it cannot report a verdict the tick did not
-	// implement.
-	result.RowStates = t.classifyRowStates(ctx, ordered, &result, now)
-	// The rows the eligibility query HIDES are counted too. Without this the four
-	// counts would silently omit every future-deferred row — measured 2026-12-05,
-	// 30 of 77 flagged in-progress tasks never reached the tick at all.
-	result.RowStates = t.appendDeferredStates(ctx, result.RowStates, now)
-	result.RowStateCounts = AggregateRowStates(result.RowStates)
+	// LAST, on the finished result, so the state pass cannot report a verdict the
+	// tick did not act on. See flagged_row_state.go.
+	t.attachRowStates(ctx, ordered, &result, now)
 	return result
-}
-
-// DeferredRowSource lists the flagged rows the eligibility query hides because
-// their `defer_date` is in the future.
-//
-// Optional on purpose: it is a count-only read, so a source that cannot answer it
-// (a fixture, the exec source) still ticks — its deferred rows are simply not
-// counted, which the line shows as a smaller total rather than a silent zero.
-type DeferredRowSource interface {
-	DeferredRows(ctx context.Context) ([]FlaggedRow, error)
-}
-
-// appendDeferredStates adds one entry per deferred row not already counted.
-//
-// A deferred row with a live session still goes through the live check: the date
-// says when the row was meant to start, not whether something is already working
-// on it.
-func (t *FlaggedTick) appendDeferredStates(
-	ctx context.Context, entries []RowStateEntry, now time.Time,
-) []RowStateEntry {
-	source, ok := t.Source.(DeferredRowSource)
-	if !ok {
-		return entries
-	}
-	rows, err := source.DeferredRows(ctx)
-	if err != nil {
-		// A failed count-only read must not fail the tick: the rows it would have
-		// named are the ones that are NOT being opened, so dropping the tick over
-		// them would be strictly worse than under-reporting them.
-		t.logf("flagged-tick: deferred count read failed: %v", err)
-		return entries
-	}
-	seen := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		seen[entry.Key] = true
-	}
-	for _, row := range rows {
-		key := row.Key()
-		if seen[key] {
-			continue
-		}
-		in := RowStateInput{Deferred: true}
-		if row.SessionID != "" {
-			if mtime, mErr := t.transcriptMtime(row); mErr == nil && !mtime.IsZero() &&
-				now.Sub(mtime) < progressStallThreshold {
-				in.Live, in.ChangedInWindow = true, true
-			}
-		}
-		state, reason := ClassifyRowState(in)
-		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
-	}
-	return entries
 }
 
 // openPending opens the batch the tick admitted, once through OpenTick when an
@@ -1963,103 +1895,6 @@ func decision(
 // `done` at 19:14:19, pid alive until 20:13:30). And a missing child record
 // proves nothing — a registry-only session has already been proved live by the
 // registry — so only an explicit dead pid admits the row.
-// liveWindow is the transcript-mtime window inside which a session is live.
-const liveWindow = 5 * time.Minute
-
-// livenessVerdict is the wrapper's own liveness classification for a session.
-type livenessVerdict int
-
-const (
-	livenessLive livenessVerdict = iota
-	livenessAbsent
-	livenessIndeterminate
-)
-
-// classifyLiveness reads the wrapper's own stores — a live child, the transcript
-// mtime against liveWindow, and the ledger's ended set — so the tick no longer
-// holds a row `not-absent-dead` merely because the ledger says its session ended.
-func (t *FlaggedTick) classifyLiveness(
-	ctx context.Context, row FlaggedRow, dead map[string]struct{}, childLive map[string]bool,
-	childErr error, now time.Time,
-) livenessVerdict {
-	if t.Idle != nil && t.Idle.HoldsIdleChild(ctx, row) {
-		return livenessLive
-	}
-	// The source's registry read is the next signal: LIVE is proof, UNKNOWN is an
-	// unreadable store and must never be auto-opened.
-	switch row.Liveness {
-	case "LIVE":
-		return livenessLive
-	case "UNKNOWN":
-		return livenessIndeterminate
-	}
-	if row.SessionID == "" {
-		return livenessAbsent
-	}
-	if alive, known := childLive[row.SessionID]; known {
-		if alive {
-			return livenessLive
-		}
-		return livenessAbsent
-	}
-	// A failed child-store read cannot prove absence: a transient error would
-	// otherwise reopen a live conversation. Same rule as the childLiveness comment.
-	if childErr != nil {
-		return livenessIndeterminate
-	}
-	mtime, err := t.transcriptMtime(row)
-	if err != nil {
-		return livenessIndeterminate
-	}
-	if !mtime.IsZero() {
-		if now.Sub(mtime) < liveWindow {
-			return livenessLive
-		}
-		return livenessAbsent
-	}
-	if _, ended := dead[row.SessionID]; ended {
-		return livenessAbsent
-	}
-	// The stores are readable and the session is not among them: that is absence,
-	// not an indeterminate read. Only a failed read is indeterminate.
-	return livenessAbsent
-}
-
-// transcriptMtime is the session transcript's mtime, zero when it does not exist.
-func (t *FlaggedTick) transcriptMtime(row FlaggedRow) (time.Time, error) {
-	if row.Cwd == "" {
-		return time.Time{}, nil
-	}
-	dir := t.ProjectsDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}, err
-		}
-		dir = filepath.Join(home, ".claude", "projects")
-	}
-	slug := strings.NewReplacer("/", "-", ".", "-").Replace(row.Cwd)
-	info, err := os.Stat(filepath.Join(dir, slug, row.SessionID+".jsonl"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return time.Time{}, nil
-		}
-		return time.Time{}, err
-	}
-	return info.ModTime(), nil
-}
-
-func skipNotAbsent(verdict livenessVerdict) (reason string, skip bool) {
-	switch verdict {
-	case livenessLive:
-		return reasonNotAbsent, true
-	case livenessIndeterminate:
-		return reasonIndeterminate, true
-	default:
-		return "", false
-	}
-}
-
 // orderFlaggedRows puts Direct (`role: human`) rows first.
 //
 // The operator ruling of 2026-11-07 is explicit about the order, and it is not
