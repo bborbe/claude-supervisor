@@ -304,5 +304,64 @@ class RemainingUnverifiableCauses(unittest.TestCase):
         self.assertEqual(self._got('echo "abc').get("form"), "unverifiable")
 
 
+class ReadOnlyCommandsAreNotSecret(unittest.TestCase):
+    """A read-only command must not be parked `operator-tier (operator-only form: secret)`.
+
+    Measured 2026-12-04: the goal manager's `answer_permission` refused four parks of its own
+    workers as `operator-tier (operator-only form: secret)` on commands that print no credential —
+    a line count, and three `git -C ~/.claude` reads. Two rules fired: a grep PATTERN probed as a
+    path glob, and `git -C <dir>`'s working directory read as a whole-directory read of `<dir>`.
+    The controls are the other half of the contract: neither rule may be removed.
+    """
+
+    def _got(self, cmd):
+        return tier.tier_for("Bash", {"command": cmd}, ENTRIES, {"runnerConfigClean": True})
+
+    def test_grep_pattern_with_a_regex_anchor_is_not_a_path(self):
+        # `'^- \[ \]'` carries no alphanumeric character, so `_is_regex_pattern` called it a shell
+        # glob, `_grep_path_operands` kept it as a path, and `_globs_broad` read its `[` as a glob
+        # into a broad directory — turning a line count into a whole-tree read.
+        self.assertIsNone(self._got("grep -cE '^- \\[ \\]' /tmp/x.txt").get("form"))
+
+    def test_git_dash_c_working_directory_is_not_a_read_of_it(self):
+        # `-C <dir>` sets a working directory; it reads nothing under it.
+        for cmd in (
+            "git -C /Users/bborbe/.claude branch -r --contains 388e869",
+            "git -C /Users/bborbe/.claude hash-object hooks/attention-log.py",
+            "git -C /Users/bborbe/.claude grep -cE 'x' origin/master -- hooks/attention-log.py",
+        ):
+            self.assertIsNone(self._got(cmd).get("form"), cmd)
+
+    def test_reading_the_claude_directory_stays_secret(self):
+        # The rule these two fixes narrow exists to catch exactly these three.
+        for cmd in (
+            "ls /Users/bborbe/.claude",
+            "cat /Users/bborbe/.claude/.credentials.json",
+            "grep -rh token /Users/bborbe/.claude",
+        ):
+            self.assertEqual(self._got(cmd).get("form"), "secret", cmd)
+
+    def test_shell_expansion_is_not_a_regex_anchor(self):
+        # `$` is an anchor only at the END of a pattern; mid-token it starts a shell expansion.
+        # `$*` expands to the caller's positional parameters, i.e. filenames, so it stays a probed
+        # path — reading it as a pattern left `grep $* f` unprobed (a fail-open, found in review).
+        self.assertFalse(tier._is_regex_pattern("$*"))
+        self.assertIsNotNone(self._got("grep $* /tmp/x.txt").get("form"))
+
+    def test_git_dash_c_after_the_subcommand_is_not_a_location(self):
+        # `-C` is git's working-directory option only BEFORE the subcommand. After it, `git diff -C`
+        # takes no value and `git commit -C <ref>` names a commit, so stripping it there swallowed
+        # a real operand: this path under `~/.claude` was read as `-C`'s value and read `manager`.
+        self.assertEqual(self._got("git diff -C /Users/bborbe/.claude").get("form"), "secret")
+
+    def test_a_value_option_as_the_final_token_does_not_raise(self):
+        # `_git_subcommand_index` advances by TWO for a value-taking option, so one as the FINAL
+        # token returns an index one past the list. `_non_location_operands` scanned to that index
+        # and raised IndexError on a perfectly valid command (found in review, 2026-12-04).
+        for cmd in ("git -c", "git --exec-path", "git --namespace", "git --config-env"):
+            with self.subTest(cmd=cmd):
+                self._got(cmd)  # must not raise
+
+
 if __name__ == "__main__":
     unittest.main()

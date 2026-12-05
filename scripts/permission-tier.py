@@ -595,8 +595,20 @@ def _is_regex_pattern(token):
     glob look identical. Fail closed: a token with NO alphanumeric character (`*`, `.*`,
     `[[:space:]]`) is a shell glob that expands in the cwd — probe it as a path — while only a
     token carrying literal text (`down[^.]*hold`) is treated as a pattern and left unprobed.
+
+    ⚠️ "No alphanumeric" is necessary but not sufficient: `^- \\[ \\]` is a regex with no literal
+    text, and reading its `[` as a bracket glob made `grep -cE '^- \\[ \\]' f` a whole-tree read of
+    `/` — a line count parked operator-tier `secret` (measured 2026-12-04). Regex-only syntax no
+    shell glob uses — an anchor (`^` at the start, `$` at the end) or a backslash escape (`\\[`) —
+    marks it as a pattern.
+
+    ⚠️ An anchor must sit where a regex anchor sits. A bare `$` anywhere read the shell expansion
+    `$*` as a pattern, leaving `grep $* f` unprobed though it expands to the caller's positional
+    parameters, i.e. filenames — a fail-open (found in review, 2026-12-04).
     """
-    return any(ch.isalnum() for ch in token)
+    if any(ch.isalnum() for ch in token):
+        return True
+    return token.startswith("^") or token.endswith("$") or "\\" in token
 
 
 def _grep_path_operands(rest):
@@ -696,6 +708,61 @@ def _whole_tree_read(name, rest):
     return False
 
 
+_GIT_LOCATION_OPTS = ("-C", "--git-dir", "--work-tree")
+_GIT_VALUE_OPTS = _GIT_LOCATION_OPTS + ("-c", "--config-env", "--exec-path", "--namespace")
+
+
+def _git_subcommand_index(rest):
+    """Index of git's subcommand in `rest`, skipping the global options that precede it."""
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if not tok.startswith("-") or tok == "--":
+            return i
+        if tok.startswith("--") and "=" in tok:
+            i += 1
+        elif tok in _GIT_VALUE_OPTS:
+            i += 2
+        else:
+            i += 1
+    return i
+
+
+def _non_location_operands(argv):
+    """`argv[1:]` with git's GLOBAL location options and their values removed.
+
+    `git -C <dir>` sets a WORKING DIRECTORY; it reads nothing under `<dir>`. Matching that operand
+    against `_CLAUDE_DIR` parked `git -C ~/.claude branch -r`, `hash-object` and `grep` as
+    operator-tier `secret` — commands that print no credential at all (measured 2026-12-04).
+    `--git-dir` and `--work-tree` name locations for the same reason.
+
+    ⚠️ Only the global prefix is stripped. `-C` after the subcommand means something else:
+    `git commit -C <commit>` reuses a message and `git diff -C` takes no value at all, so stripping
+    it there swallowed a real operand — `git diff -C ~/.claude` names a path under `~/.claude` and
+    read `manager` because the path was consumed as `-C`'s value (found in review, 2026-12-04).
+    """
+    rest = argv[1:]
+    if os.path.basename(argv[0]) != "git":
+        return rest
+    # ⚠️ Clamped: `_git_subcommand_index` advances by TWO for a value-taking option, so a value
+    # option as the FINAL token (`git -c`, `git --exec-path`, `git --namespace`, `git --config-env`)
+    # returns an index one past the list. Unclamped, the scan below reads past the end and raises
+    # IndexError on a command that is perfectly valid (found in review, 2026-12-04).
+    end = min(_git_subcommand_index(rest), len(rest))
+    out, i = [], 0
+    while i < end:
+        tok = rest[i]
+        if tok in _GIT_LOCATION_OPTS:
+            i += 2                      # the option and the directory it names
+            continue
+        if tok.startswith(("--git-dir=", "--work-tree=")) or (tok.startswith("-C") and tok != "-C"):
+            i += 1                      # glued form: the option carries its own value
+            continue
+        out.append(tok)
+        i += 1
+    return out + rest[end:]
+
+
 def _files(env, argv):
     if not argv:
         return None
@@ -703,7 +770,7 @@ def _files(env, argv):
     rest = argv[1:]
     if _whole_tree_read(name, rest):
         return "secret"
-    if name not in _NO_READ_HEADS and any(_CLAUDE_DIR.match(x) for x in rest):
+    if name not in _NO_READ_HEADS and any(_CLAUDE_DIR.match(x) for x in _non_location_operands(argv)):
         return "secret"
     if name == "rm":
         targets = [x for x in rest if not x.startswith("-")]
