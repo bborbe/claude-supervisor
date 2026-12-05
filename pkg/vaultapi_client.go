@@ -68,12 +68,13 @@ type VaultAPIRow struct {
 	// deliberately stood-down goal manager was resumed on ABSENT.
 	Stopped  bool       `json:"stopped"`
 	StopDate *time.Time `json:"stop_date,omitempty"`
-	// Phase is a goal's or topic's workflow phase, served on the list projection
-	// (vault-api `GoalItem` / `TopicItem`). A task's phase is read through
-	// taskFields instead. Without it a goal or topic row carried an empty phase,
-	// so the approval-inbox hold never saw a `todo` subject: an agent-flagged
-	// `todo` goal opened a manager, and the tick could not tell an operator-flagged
-	// subject below `execution` from one already running.
+	// Phase is a goal's or topic's `phase:` frontmatter, served raw on the list
+	// projection (vault-api `GoalItem` / `TopicItem`) — a legacy page may carry a
+	// non-canonical value, so never treat a mismatch with "execution" as proof of
+	// a non-running subject. A task's phase is read through taskFields instead.
+	// Without it every goal and topic row read an empty phase, so the
+	// approval-inbox hold (heldStateReason) never saw a `todo` goal that the
+	// absent-manager admission path had cleared of its provenance refusal.
 	Phase string `json:"phase"`
 	// Priority is the page's frontmatter priority as an integer, 0 when absent.
 	// vault-api serves it on every list projection (`model.go`), so a consumer can

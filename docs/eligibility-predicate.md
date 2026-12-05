@@ -135,18 +135,22 @@ hold's population is a row the operator has not flagged.
 An operator-flagged `todo` row carrying a future `defer_date` holds as `deferred`
 rather than as the inbox — the row is already decided, so the date outranks it.
 
-**Goals and topics take the same rule.** Their phase is read off the list
-projection (vault-api serves `phase` on `GoalItem` / `TopicItem`; it is decoded
-into `VaultAPIRow.Phase`), while a task's comes from its record endpoint. The tick
-**opens** an operator-flagged goal or topic below `execution` and never holds it
-for its phase: the manager it opens runs `vault-cli goal work-on` /
-`topic work-on` (the flagged `todo → planning` flip) and then the
-`planning → execution` gate itself. A `todo` goal or topic without an operator
-flag holds as `awaiting-approval`, exactly like a task.
+**Goals and topics carry their phase too.** It is read off the list projection
+(vault-api serves `phase` on `GoalItem` / `TopicItem`; it is decoded into
+`VaultAPIRow.Phase`), while a task's comes from its record endpoint. An
+operator-flagged goal or topic below `execution` is **opened**, never held for
+its phase — its manager runs the `planning → execution` gate itself
+(claude-supervisor `docs/subject-resolution.md` § The phase precondition). A goal
+or topic flagged by anyone else never reaches this hold: `decision()` reads the
+provenance refusal first. The one row the hold changes is a goal the
+absent-manager admission path (`admitAbsentGoalManagers`) cleared of its
+refusal — an unflagged, topic-declared goal whose recorded manager is ABSENT. At
+`phase: todo` it now holds as `awaiting-approval` instead of being resumed into a
+manager whose loop would refuse below `execution` and stand straight back down.
 
 Changed 2026-12-05: a goal's and topic's `Phase` used to be populated only for
-`kind == "task"`, so the hold never saw a `todo` subject and the tick could not
-tell a flagged subject below `execution` from one already running.
+`kind == "task"`, so the hold never saw an admitted `todo` goal and `/openable`
+reported no phase for goals and topics.
 
 Changed 2026-12-01 (`bborbe/claude-wrapper#265`): the hold used to apply to every
 `todo` row, which made the deterministic tick hold a row that
