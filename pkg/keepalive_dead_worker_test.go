@@ -21,6 +21,17 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		decision LapsedManagerDecision
 	}
 
+	type claimCall struct {
+		vaultPath string
+		subject   string
+		branch    string
+		sessionID string
+	}
+
+	granting := func() KeepaliveClaim {
+		return func(context.Context, string, string, string, string) (bool, error) { return true, nil }
+	}
+
 	// fixture wires the procedure with the three collaborators a test observes:
 	// the per-task decisions the script answered, the claims it is granted and the
 	// acts it actually performed.
@@ -28,13 +39,46 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		acts := &[]actCall{}
 		return &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) { return decisions, nil },
-			Claim:     func(context.Context, string) (bool, error) { return true, nil },
+			Claim:     granting(),
 			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
 				*acts = append(*acts, actCall{verdict: verdict, decision: decision})
 				return nil
 			},
 		}, acts
 	}
+
+	// ⚠️ THE CLAIM ARGUMENTS ARE THE REGRESSION. `topic-keepalive.py` requires
+	// `--vault` and `--subject`; a claim carrying only the session id exits 2, so
+	// no dead worker was ever resumed (1085 `result=error` lines, 0 resumes).
+	ginkgo.It("passes the vault PATH, the task and the branch to the claim", func() {
+		var got claimCall
+		procedure := &DeadWorkerProcedure{
+			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
+				return []DeadWorkerDecision{{
+					Vault:     "private-personal",
+					VaultPath: "/Users/x/Documents/Obsidian/private-personal",
+					Task:      "Some Task",
+					SessionID: "s1",
+					Verdict:   "resume",
+				}}, nil
+			},
+			Claim: func(_ context.Context, vaultPath, subject, branch, sessionID string) (bool, error) {
+				got = claimCall{vaultPath: vaultPath, subject: subject, branch: branch, sessionID: sessionID}
+				return true, nil
+			},
+			Act: func(context.Context, string, LapsedManagerDecision) error { return nil },
+		}
+
+		_, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got).To(gomega.Equal(claimCall{
+			vaultPath: "/Users/x/Documents/Obsidian/private-personal",
+			subject:   "Some Task",
+			branch:    "topic",
+			sessionID: "s1",
+		}))
+	})
 
 	// ⚠️ The decision is the SCRIPT's per-task verdict, and the resume opens the
 	// worker BY TASK — so the act must carry the vault and task name, not just the
@@ -88,7 +132,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 					{Vault: "v", Task: "t2", SessionID: "s2", Verdict: "resume"},
 				}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) {
+			Claim: func(context.Context, string, string, string, string) (bool, error) {
 				claims++
 				return claims > 1, nil // first lost, second won
 			},
@@ -103,6 +147,84 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: "s2"}))
 		gomega.Expect((*acts)[0].decision.SessionID).To(gomega.Equal("s2"))
+	})
+
+	// ⚠️ SC4. A claim ERROR on one row must leave the remaining rows processed. Before
+	// 2026-12-06 the first error returned immediately, so with a permanently-failing
+	// claim the scan stopped at row 1 every tick and no row behind it was attempted.
+	ginkgo.It("continues past a claim error and resumes the next row", func() {
+		acts := &[]actCall{}
+		calls := 0
+		procedure := &DeadWorkerProcedure{
+			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
+				return []DeadWorkerDecision{
+					{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"},
+					{Vault: "v", Task: "t2", SessionID: "s2", Verdict: "resume"},
+				}, nil
+			},
+			Claim: func(context.Context, string, string, string, string) (bool, error) {
+				calls++
+				if calls == 1 {
+					return false, errors.New(ctx, "claim s1 printed no verdict (exit 2)")
+				}
+				return true, nil
+			},
+			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
+				*acts = append(*acts, actCall{verdict: verdict, decision: decision})
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: "s2"}))
+		gomega.Expect((*acts)[0].decision.SessionID).To(gomega.Equal("s2"))
+	})
+
+	// A claim error on every row is reported as `error` — loud, not a quiet `none`.
+	ginkgo.It("reports a claim error as the error effect when nothing acts", func() {
+		procedure := &DeadWorkerProcedure{
+			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
+				return []DeadWorkerDecision{
+					{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"},
+					{Vault: "v", Task: "t2", SessionID: "s2", Verdict: "resume"},
+				}, nil
+			},
+			Claim: func(context.Context, string, string, string, string) (bool, error) {
+				return false, errors.New(ctx, "claim failed")
+			},
+			Act: func(context.Context, string, LapsedManagerDecision) error { return nil },
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultError))
+		gomega.Expect(effect.Reason).To(gomega.ContainSubstring("claim failed"))
+	})
+
+	// ⚠️ SC3. A refused open is answered in the body, not as an error. The procedure
+	// must log it as refused WITH its reason, never as `resumed`.
+	ginkgo.It("reports a refused open as skipped with the refusal reason", func() {
+		procedure := &DeadWorkerProcedure{
+			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
+				return []DeadWorkerDecision{{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"}}, nil
+			},
+			Claim: granting(),
+			Act: func(context.Context, string, LapsedManagerDecision) error {
+				return &OpenRefusedError{Reason: "parked", Message: "has a .stopped marker"}
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultSkipped,
+			SessionID: "s1",
+			Reason:    "open-refused:parked",
+		}))
 	})
 
 	// ⚠️ hold → claim → act: a held candidate is skipped (reason=hold) and the scan
@@ -122,7 +244,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 				}
 				return HoldNotHeld, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: granting(),
 			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
 				*acts = append(*acts, actCall{verdict: verdict, decision: decision})
 				return nil
@@ -136,15 +258,22 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		gomega.Expect((*acts)[0].decision.SessionID).To(gomega.Equal("s2"))
 	})
 
-	// A resume enqueues a later-tick record carrying the worker's Vault + Task, so the
-	// drain records through `worker-keepalive.py --vault --task --record-resume`.
+	// A resume enqueues a later-tick record carrying the worker's vault PATH + Task,
+	// so the drain records through `worker-keepalive.py --vault --task
+	// --record-resume` — and the script resolves `--vault` as a directory.
 	ginkgo.It("enqueues a worker pending record on resume", func() {
 		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
 		procedure := &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
-				return []DeadWorkerDecision{{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"}}, nil
+				return []DeadWorkerDecision{{
+					Vault:     "v",
+					VaultPath: "/vaults/v",
+					Task:      "t1",
+					SessionID: "s1",
+					Verdict:   "resume",
+				}}, nil
 			},
-			Claim:   func(context.Context, string) (bool, error) { return true, nil },
+			Claim:   granting(),
 			Act:     func(context.Context, string, LapsedManagerDecision) error { return nil },
 			Pending: store,
 			Now:     libtime.NewCurrentDateTime(),
@@ -156,10 +285,11 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		records, listErr := store.List(ctx)
 		gomega.Expect(listErr).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(records).To(gomega.HaveLen(1))
-		gomega.Expect(records[0].Vault).To(gomega.Equal("v"))
+		gomega.Expect(records[0].Vault).To(gomega.Equal("/vaults/v"))
 		gomega.Expect(records[0].Task).To(gomega.Equal("t1"))
 		gomega.Expect(records[0].Kind).To(gomega.Equal("worker"))
 	})
+
 	ginkgo.It("reports the first hold skip when every candidate is held", func() {
 		procedure := &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
@@ -169,7 +299,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 				}, nil
 			},
 			Hold:  func(context.Context, string) (HoldState, error) { return HoldUnknown, nil },
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: granting(),
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -180,6 +310,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Result: KeepaliveResultSkipped, SessionID: "s1", Reason: "hold-unknown",
 		}))
 	})
+
 	ginkgo.It("reports skipped claimed when every candidate's claim is lost", func() {
 		procedure := &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
@@ -188,7 +319,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 					{Vault: "v", Task: "t2", SessionID: "s2", Verdict: "resume"},
 				}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return false, nil },
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return false, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -244,7 +375,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return []DeadWorkerDecision{{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"}}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return false, nil },
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return false, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -263,7 +394,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return nil, errors.New(ctx, "script crashed")
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: granting(),
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -272,20 +403,25 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	ginkgo.It("surfaces an act failure rather than reporting a resume", func() {
+	// A non-refusal act failure (a script error, not a refusal verdict) is reported
+	// as the error effect — never as `resumed`, and never as a returned error that
+	// would stop the tick.
+	ginkgo.It("reports a non-refusal act failure as the error effect", func() {
 		procedure := &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return []DeadWorkerDecision{{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"}}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: granting(),
 			Act: func(context.Context, string, LapsedManagerDecision) error {
-				return errors.New(ctx, "open refused")
+				return errors.New(ctx, "open surface exploded")
 			},
 		}
 
-		_, err := procedure.Run(ctx)
+		effect, err := procedure.Run(ctx)
 
-		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultError))
+		gomega.Expect(effect.Reason).To(gomega.ContainSubstring("open surface exploded"))
 	})
 
 	ginkgo.DescribeTable("refuses a procedure wired without a collaborator",
@@ -294,7 +430,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			gomega.Expect(err).To(gomega.HaveOccurred())
 		},
 		ginkgo.Entry("no decision source", &DeadWorkerProcedure{
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: granting(),
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}),
 		ginkgo.Entry("no claim source", &DeadWorkerProcedure{
@@ -303,7 +439,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		}),
 		ginkgo.Entry("no act", &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) { return nil, nil },
-			Claim:     func(context.Context, string) (bool, error) { return true, nil },
+			Claim:     granting(),
 		}),
 	)
 })
