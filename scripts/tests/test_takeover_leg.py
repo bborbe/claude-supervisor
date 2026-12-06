@@ -307,6 +307,7 @@ class TheDocsInvocationRuns(unittest.TestCase):
         cmd = cmd.replace('"<vault-root>"', '"%s"' % vault)
         cmd = cmd.replace('"<vault>"', '"%s"' % vault)
         cmd = cmd.replace("<this leg's tier>", tier)
+        cmd = cmd.replace("<the tier your dispatch named: topic, else goal>", tier)
         cmd = cmd.replace("<nudge|reap|open>", action)
         cmd = cmd.replace("<reap|nudge>", action)
         cmd = cmd.replace('"<goal>"', '"A Goal"')
