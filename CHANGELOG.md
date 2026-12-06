@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.88.0
 
 - feat: **each family tick keeps ONE attention card naming its broken rows, each with its reason, and closes it at zero.** Producer id `claude-wrapper-broken-rows-<family>`, dedup key `broken-rows`, so the store collapses every push onto the open item; the card is re-pushed only when the broken set changes, never per tick. At count 0 the tick closes its card with an empty-body close (the store's producer-withdrawal form, not an operator answer) and posts no empty card. After a restart the first tick at 0 finds a card the previous build left open through the open-only board lookup and closes it. A post, lookup or close failure is logged and never changes the tick. Change set: `pkg/flagged_broken_card.go`, `pkg/flagged_broken_card_test.go`, `pkg/attention_post.go`, `pkg/flagged_row_state.go`, `pkg/flagged_tick.go`, `main.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
