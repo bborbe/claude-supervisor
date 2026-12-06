@@ -165,7 +165,7 @@ class AnswerGateTest(unittest.TestCase):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
                 "payload": "Bash: git status"}
         rc, out, _ = self._run(
-            item, post=lambda *_: {"answered_at": "t", "answered_by": "arm"}, decision="allow"
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"}, decision="allow"
         )
         self.assertEqual(rc, 0)
         self.assertIn("ANSWERED:", out)
@@ -180,10 +180,35 @@ class AnswerGateTest(unittest.TestCase):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
                 "payload": "Bash: git status"}
         rc, _, posted = self._run(
-            item, post=lambda *_: {"answered_at": "t", "answered_by": "arm"}, decision="deny"
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"}, decision="deny"
         )
         self.assertEqual(rc, 0)
         self.assertEqual(posted.call_args.args[3], "deny")
+
+    def test_permission_answer_names_the_live_invocation(self):
+        # A card whose hook invocation is live is settled by NAMING that
+        # invocation. Posting the answering session instead is refused 409 by the
+        # claim guard, which is what closed 102 of 110 woken gates unanswered.
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status", "can_release": True,
+                "invocation_id": "abc123"}
+        rc, out, posted = self._run(
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"},
+            decision="allow"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "abc123")
+        self.assertIn("RESOLVED_BY: invocation:abc123", out)
+
+    def test_permission_answer_without_a_claim_keeps_the_old_resolver(self):
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status"}
+        rc, _, posted = self._run(
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"},
+            decision="allow"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "")
 
     def test_lost_permission_race_never_delivers(self):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
