@@ -13,6 +13,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
 var _ = ginkgo.Describe("row state", func() {
@@ -302,6 +304,27 @@ var _ = ginkgo.Describe("row state", func() {
 
 		ginkgo.It("reads an RFC3339 stamp, not only a bare date", func() {
 			gomega.Expect(deferInFuture(now, "2026-12-20T09:00:00Z")).To(gomega.BeTrue())
+		})
+
+		// Defect C, found live on v0.89.1: a row deferred to a time later TODAY was
+		// hidden by the time-aware eligible query AND dropped here (only the date
+		// was read), so it was counted by neither set.
+		ginkgo.It("counts a defer_date later TODAY as deferred", func() {
+			gomega.Expect(deferInFuture(now, "2026-12-06T22:26:09Z")).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("does not count a defer_date earlier today — the tick's own query returns it", func() {
+			gomega.Expect(deferInFuture(now, "2026-12-06T09:00:00Z")).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("agrees with sweepgate.IsDeferred on every shape, so the two sets cannot drift", func() {
+			for _, value := range []string{
+				"", "not-a-date", "2026-12-01", "2026-12-20", "2026-12-06",
+				"2026-12-06T09:00:00Z", "2026-12-06T22:26:09Z", "2026-12-06T23:09:43+01:00",
+			} {
+				gomega.Expect(deferInFuture(now, value)).
+					To(gomega.Equal(sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: value})), value)
+			}
 		})
 
 		ginkgo.It("still runs the live check for a deferred row that has a session", func() {

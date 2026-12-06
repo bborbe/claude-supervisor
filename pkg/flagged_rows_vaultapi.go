@@ -199,18 +199,23 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 
 // deferInFuture reports whether a raw `defer_date` is still ahead.
 //
+// It is `sweepgate.IsDeferred`, the rule the row source already uses to set
+// `FlaggedRow.Deferred`, so the count's deferred set and the tick's own hold can
+// never disagree about which rows are deferred. That rule compares a timestamped
+// value as an instant and a date-only value by local calendar date.
+//
+// ⚠️ It used to be a second copy that kept only the first 10 characters. A row
+// deferred to a time later TODAY then read as not-deferred here while the
+// eligible query (`due=now`, time-aware) also hid it, so the row was counted by
+// neither set. Measured live on v0.89.1 (2026-12-06 22:01): two such rows
+// missing from the private family's count. The copy also compared a UTC
+// midnight against a local instant, the bug IsDeferred's own comment describes.
+//
 // An unparseable value is NOT counted: a date the index could not read is not
 // evidence that the row is parked on it, and inventing a waiting row from a
 // broken field would inflate the waiting count on a page defect.
 func deferInFuture(now time.Time, deferDate string) bool {
-	if deferDate == "" {
-		return false
-	}
-	date, err := time.Parse("2006-01-02", deferDate[:min(len(deferDate), 10)])
-	if err != nil {
-		return false
-	}
-	return date.After(now)
+	return sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: deferDate})
 }
 
 // subjectIndex builds the goal → topic map and every subject's recorded manager
