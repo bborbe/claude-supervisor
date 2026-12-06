@@ -173,6 +173,56 @@ var _ = ginkgo.Describe("ParkWake", func() {
 		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
 	})
 
+	ginkgo.It("falls back to the fleet answer when the recorded spawner is dead", func() {
+		// A dead spawner is the STRONGEST argument for the fleet rung, not against it:
+		// `answer-tier.py` answers `fleet` precisely when the goal/topic rung is not live.
+		// Recording `dead-manager` and waking nobody would discard the resolver's correct
+		// answer in the one case the fleet rung exists for (found in review, 2026-12-05).
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{}, // nothing live
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+	})
+
+	ginkgo.It("falls back to the fleet answer when the roster row records no spawner", func() {
+		// The `ParentSessionUnrecorded` sentinel: the row exists but the ledger never
+		// captured its spawner. That is "cannot say", and the resolver's fleet answer is
+		// the only one available.
+		unrecorded := ParentSessionUnrecorded
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: &unrecorded}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("still wakes the recorded parent when the resolver answered cannot-tell", func() {
+		// A non-fleet verdict with no Expected must not populate the fallback: the roster
+		// remains the only source, and a live parent still wins.
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "", tier: AnswerTierCannotTell}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("manager-1"))
+	})
+
 	ginkgo.It("wakes a live manager and records the delivery", func() {
 		wake := newWake(
 			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},

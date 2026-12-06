@@ -233,73 +233,78 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 
 // resolveManager returns the live manager of the parked session, or the result
 // token that explains why there is none. An empty result means "wake this id".
+// noParentAnswer is the verdict when the roster yields no usable parent: the resolver's
+// fleet session when it produced one, else the given result token with no manager.
+func noParentAnswer(fleetFallback, result string) (string, string, error) {
+	if fleetFallback != "" {
+		return fleetFallback, "", nil
+	}
+	return "", result, nil
+}
+
+// rosterParent returns the roster row's recorded spawner, and whether a row was found.
+// A nil roster and an absent row are both "cannot say", which the caller records as
+// ParkWakeUnrecorded rather than as "no manager".
+func (w *ParkWake) rosterParent(ctx context.Context, parkedSessionID string) (*string, bool, error) {
+	if w.Roster == nil {
+		return nil, false, nil
+	}
+	rows, err := w.Roster.List(ctx)
+	if err != nil {
+		return nil, false, errors.Wrapf(ctx, err, "list roster for park wake failed")
+	}
+	for _, row := range rows {
+		if row.SessionID == parkedSessionID {
+			return row.ParentSession, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (string, string, error) {
 	// The manager that MUST answer the park is the wake target. Waking the spawner
 	// is what let it answer, and the answer path now refuses it, so an unresolved
 	// tier falls back to the spawner below rather than waking the wrong session.
 	//
-	// ⚠️ A `fleet` answer is the resolver's FALLBACK, not a measurement of ownership: it
-	// means no task row names the worker (`worker not in meta`). When the roster records a
-	// spawner, that spawner owns the park and the fleet session is the wrong tier — measured
-	// 2026-12-04 on worker `bd67ad5c`, whose spawn named a vault and a label but no task, so
-	// its row gained `claude_session_id` only 16 minutes later and the fleet answer won
-	// before the roster was ever consulted. The fleet session is therefore held and returned
-	// only when the roster records no parent.
+	// ⚠️ A `fleet` answer from the resolver is a FALLBACK, not a measurement of ownership.
+	// `resolve()` answers `fleet` on three different inputs — no task row names the worker,
+	// a row exists but no goal or topic manager keeps it, and the goal/topic rung is not
+	// live — so it never proves the fleet tier is right. The roster's recorded spawner is
+	// the better answer whenever there is a usable one: measured 2026-12-04 on worker
+	// `bd67ad5c`, whose spawn named a vault and a label but no task, so its row gained
+	// `claude_session_id` only 16 minutes later and the fleet answer won before the roster
+	// was ever consulted. The fleet session is therefore held and used wherever the roster
+	// yields no usable parent — including a DEAD spawner, which is the strongest argument
+	// for the fleet rung rather than against it.
 	fleetFallback := ""
 	if w.ExpectedTier != nil {
 		tier, readFailure := w.ExpectedTier.Resolve(ctx, parkedSessionID, parkedSessionID)
 		if readFailure == "" && tier.Expected != "" {
-			if tier.Tier != ManagerKindFleet {
+			if tier.Tier != AnswerTierFleet {
 				return tier.Expected, "", nil
 			}
 			fleetFallback = tier.Expected
 		}
 	}
-	if w.Roster == nil {
-		// No roster at all is "cannot say", not "no manager": a manager may
-		// exist and this waker simply has no way to look. The resolver's fleet
-		// answer is the only one available, so it stands.
-		if fleetFallback != "" {
-			return fleetFallback, "", nil
-		}
-		return "", ParkWakeUnrecorded, nil
-	}
-	rows, err := w.Roster.List(ctx)
+	parent, found, err := w.rosterParent(ctx, parkedSessionID)
 	if err != nil {
-		return "", "", errors.Wrapf(ctx, err, "list roster for park wake failed")
-	}
-	var parent *string
-	found := false
-	for _, row := range rows {
-		if row.SessionID == parkedSessionID {
-			parent = row.ParentSession
-			found = true
-			break
-		}
+		return "", "", err
 	}
 	if !found {
-		// No roster row at all: the parent cannot be resolved, which is not the
-		// same as knowing there is none.
-		return "", ParkWakeUnrecorded, nil
+		// No roster row, or no roster to read: the parent cannot be resolved, which is
+		// not the same as knowing there is none.
+		return noParentAnswer(fleetFallback, ParkWakeUnrecorded)
 	}
 	if parent == nil {
-		// A present row with no parent is genuinely parentless — nobody to wake,
-		// and that is a measurement rather than a gap. The resolver's fleet answer
-		// is then the correct tier.
-		if fleetFallback != "" {
-			return fleetFallback, "", nil
-		}
-		return "", ParkWakeNoManager, nil
+		// A present row with no parent is genuinely parentless — nobody to wake, and
+		// that is a measurement rather than a gap.
+		return noParentAnswer(fleetFallback, ParkWakeNoManager)
 	}
 	if *parent == ParentSessionUnrecorded {
-		// The roster holds the row but the ledger never recorded its spawner.
-		// That is not "no manager" — one may well exist — it is "cannot say",
-		// and folding it into no-manager is what hid this defect behind a 100 %
-		// share.
-		if fleetFallback != "" {
-			return fleetFallback, "", nil
-		}
-		return "", ParkWakeUnrecorded, nil
+		// The roster holds the row but the ledger never recorded its spawner. That is
+		// not "no manager" — one may well exist — it is "cannot say", and folding it
+		// into no-manager is what hid this defect behind a 100 % share.
+		return noParentAnswer(fleetFallback, ParkWakeUnrecorded)
 	}
 	if *parent == parkedSessionID {
 		return *parent, ParkWakeSelfManager, nil
@@ -312,7 +317,7 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 		// blind probe would silence the whole mechanism during a store outage.
 		if liveErr == nil && live != nil {
 			if _, ok := live[*parent]; !ok {
-				return *parent, ParkWakeDeadManager, nil
+				return noParentAnswer(fleetFallback, ParkWakeDeadManager)
 			}
 		}
 	}
