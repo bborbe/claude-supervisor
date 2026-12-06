@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.2
 
 - fix: **a permission answer names the card's live `invocation_id` instead of posting the answering session as `resolved_by`, so a woken manager's answer settles the gate instead of being refused `409`.** `attention-answer` read the card and sent `resolved_by = CLAUDE_CODE_SESSION_ID`, which the store's claim guard refuses whenever a hook invocation holds the item — the resolver must EQUAL the live claim's `invocation:`. The answer was refused, the gate then closed unanswered, and a closed permission gate reads as a DENY to the pane-less worker that raised it: measured 2026-12-06 on **102 of 110** woken tier-manager gates, with **zero** answered by a manager. The item read now carries the claim as `can_release` + `invocation_id` (`bborbe/attention-controller`), and `post_answer` sends that id, from which the store derives `resolved_by` — the only value the waiting hook releases on. The two fields are mutually exclusive on the wire and the invocation wins, because a caller sending both names a different invocation and is refused 400. `RESOLVED_BY:` now prints the resolver the store actually recorded rather than the one this arm would have sent. A store that predates the field reports neither, and the old resolver path is kept unchanged. Change set: `scripts/attention-answer.py`, `scripts/tests/test_attention_answer.py`, `CHANGELOG.md`. Task: a99ad53a-bdb4-493e-b285-e569ff3e3206
 
