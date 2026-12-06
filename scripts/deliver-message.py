@@ -441,9 +441,23 @@ def main():
     channel = "send_agent_message" if use_mcp else "rest"
 
     if args.dry_run:
-        print(json.dumps({"session_id": args.session_id, "liveness": verdict,
-                          "controls": controls, "path": path, "channel": channel,
-                          "delivered": False, "dry_run": True}))
+        payload = {"session_id": args.session_id, "liveness": verdict,
+                   "controls": controls, "path": path, "channel": channel,
+                   "delivered": False, "dry_run": True}
+        # ⚠️ **The dry-run resolves the CHANNEL, and for a roster-less session the channel is
+        # only real if the daemon registry holds a row.** Printing `send_agent_message` for a
+        # session in NEITHER roster is the false success this file exists to remove: the real
+        # send refuses it at `resolve_agent_handle`, so a dry-run that reported a channel would
+        # promise a delivery that cannot happen. A session in neither roster therefore refuses
+        # here too, with the exit code the send would use.
+        if use_mcp and row is None:
+            handle, why = resolve_agent_handle(args.session_id)
+            if handle is None:
+                print(json.dumps({**payload, "error": why}))
+                print(f"REFUSED: {why}", file=sys.stderr)
+                return 1
+            payload["agent_id"] = handle
+        print(json.dumps(payload))
         return 0
 
     if use_mcp:

@@ -292,5 +292,38 @@ class RosterFallbackTest(unittest.TestCase):
         self.assertIn("the wrapper holds no row", err.getvalue())
 
 
+    def _dry_run(self, roster_row_value, daemon_rows):
+        mod = load()
+
+        def record(name, arguments):
+            if name == "list_agents":
+                return roster_payload(daemon_rows), None, False
+            return {"content": [{"type": "text", "text": json.dumps({"sent": True})}]}, None, False
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(mod, "mcp_call", side_effect=record), \
+                mock.patch.object(mod, "liveness", return_value=("LIVE", "stub")), \
+                mock.patch.object(mod, "roster_row", return_value=roster_row_value), \
+                mock.patch.object(sys, "argv",
+                                  ["deliver-message.py", "--session-id", SESSION,
+                                   "--text", "hi", "--dry-run"]), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mod.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dry_run_reports_the_handle_for_a_roster_less_session(self):
+        """The dry-run resolves the channel, so a reachable session reports its handle."""
+        code, out, _ = self._dry_run(
+            (None, None), [{"agent_id": FOREIGN_HANDLE, "session_id": SESSION}])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out.strip())["agent_id"], FOREIGN_HANDLE)
+
+    def test_dry_run_refuses_a_session_in_neither_roster(self):
+        """A channel reported for a session in neither roster would promise a delivery that cannot happen."""
+        code, _, err = self._dry_run((None, None), [])
+        self.assertEqual(code, 1, err)
+        self.assertIn("REFUSED:", err)
+
+
 if __name__ == "__main__":
     unittest.main()
