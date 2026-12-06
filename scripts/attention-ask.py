@@ -1027,7 +1027,10 @@ def operator_only_by_form(args, payload):
             "permission_tier", os.path.join(_scripts_dir(), "permission-tier.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        verdict = module.tier_for_payload(payload)
+        # `capped=False`: this payload is the producer's own, handed straight to `post` — no
+        # store has copied or truncated it, so the store-cap refusal would fire on length alone
+        # (measured 2026-12-06: a 2500-character ask refused as "truncated at the store cap").
+        verdict = module.tier_for_payload(payload, capped=False)
     except Exception:
         return False
     if not isinstance(verdict, dict):

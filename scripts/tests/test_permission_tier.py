@@ -304,6 +304,67 @@ class RemainingUnverifiableCauses(unittest.TestCase):
         self.assertEqual(self._got('echo "abc').get("form"), "unverifiable")
 
 
+class TheStoreCapBelongsToTheStore(unittest.TestCase):
+    """The ≥`PAYLOAD_CAP` refusal applies only to a copy the store actually cut.
+
+    The cap is `attention-controller`'s `eventIngestPayloadLimit` (2000 runes) applied on
+    ingest, so a payload READ BACK from the store at that length may be missing its tail.
+    `attention-ask.py post` classifies the producer's OWN payload, which no store touched:
+    measured 2026-12-06, a 2500-character ask was refused as `payload truncated at the store
+    cap` when nothing had truncated it, and five cards that day (2087–4000 runes) were refused
+    on length alone. The default stays fail-closed, so the store-backed caller is unchanged.
+    """
+
+    def _payload(self):
+        return "Bash: echo " + "x" * (tier.PAYLOAD_CAP + 400)
+
+    def test_a_full_payload_is_classified_not_refused_on_length(self):
+        got = tier.tier_for_payload(self._payload(), ENTRIES, capped=False)
+        self.assertEqual(got["tier"], "manager")
+        self.assertNotEqual(got.get("reason"), "payload truncated at the store cap")
+
+    def test_the_default_stays_fail_closed_for_a_store_copy(self):
+        # An unmodified caller keeps the safe reading — the store's copy may be cut.
+        got = tier.tier_for_payload(self._payload(), ENTRIES)
+        self.assertEqual(got["form"], "unverifiable")
+        self.assertEqual(got["reason"], "payload truncated at the store cap")
+
+    def test_a_full_payload_naming_an_operator_form_still_reads_operator(self):
+        # Dropping the cap must not drop the classification: the content still decides.
+        payload = "Bash: git push --force origin x " + "x" * tier.PAYLOAD_CAP
+        got = tier.tier_for_payload(payload, ENTRIES, capped=False)
+        self.assertEqual(got["tier"], "operator")
+        self.assertEqual(got["form"], "force-push/ref-delete")
+
+
+class GhPrCommentIsTheDocumentedExemption(unittest.TestCase):
+    """`gh pr comment` is `manager`; the other publish subcommands are untouched.
+
+    `~/.claude/CLAUDE.md` § Never Reply As Operator exempts a comment on a PR you are working
+    on by name, and the classifier parked it `operator-tier (operator-only form: publish)`
+    until 2026-12-06 (measured on `bborbe/claude-supervisor#1192` and `#1193`). A comment is
+    reversible and reaches no secret, merge or deploy; a review submits a verdict and an issue
+    comment replies outside the PR's diff, so both stay `publish`.
+    """
+
+    def _got(self, cmd):
+        return tier.tier_for("Bash", {"command": cmd}, ENTRIES, {"runnerConfigClean": True})
+
+    def test_pr_comment_is_not_operator_tier(self):
+        got = self._got('gh -R bborbe/claude-supervisor pr comment 1193 --body "review round 1"')
+        self.assertEqual(got["tier"], "manager")
+
+    def test_pr_review_stays_publish(self):
+        got = self._got('gh -R bborbe/claude-supervisor pr review 1193 --approve')
+        self.assertEqual(got["form"], "publish")
+
+    def test_issue_comment_stays_publish(self):
+        self.assertEqual(self._got('gh issue comment 12 --body "hi"').get("form"), "publish")
+
+    def test_issue_create_stays_publish(self):
+        self.assertEqual(self._got('gh issue create --title t --body b').get("form"), "publish")
+
+
 class ReadOnlyCommandsAreNotSecret(unittest.TestCase):
     """A read-only command must not be parked `operator-tier (operator-only form: secret)`.
 
