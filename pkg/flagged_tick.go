@@ -1100,10 +1100,12 @@ func (t *FlaggedTick) classify(
 	if t.StopMarkers != nil {
 		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
 		if err != nil {
-			t.logf("flagged-tick: stop marker read failed row=%s: %v", row.Key(), err)
-		} else {
-			markerStop = stop
+			// Fail closed, matching the open path: Park refuses on the same read,
+			// so reopening here would hand the row an open that is then refused.
+			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonStopped, rowSkipped, false
 		}
+		markerStop = stop
 	}
 	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
 		if refused {

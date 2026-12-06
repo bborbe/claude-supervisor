@@ -28,11 +28,17 @@ import "time"
 // sources: the marker file and the page field cannot disagree, which is what let
 // the tick report a row `open` while the open endpoint refused it `parked`.
 func standDownHolds(row FlaggedRow, marker *time.Time) bool {
-	if row.Stopped && row.StopDate == nil {
-		// A page stand-down with no readable instant is fail-closed.
-		return true
+	// The page's `stop_date` counts only while `stopped` is true: a leftover
+	// instant on a page the operator already resumed is not a stand-down.
+	var pageStop *time.Time
+	if row.Stopped {
+		if row.StopDate == nil {
+			// A page stand-down with no readable instant is fail-closed.
+			return true
+		}
+		pageStop = row.StopDate
 	}
-	return stopOutranksFlag(latestStop(row.StopDate, marker), row.FlagSetAt)
+	return stopOutranksFlag(latestStop(pageStop, marker), row.FlagSetAt)
 }
 
 // stopOutranksFlag reports whether a stop instant outranks the row's flag: a

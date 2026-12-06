@@ -123,23 +123,39 @@ func (r *sweepGateParkReader) Park(
 	if err != nil {
 		return OpenPark{}, err
 	}
+	var markerRaw string
+	var markerAt *time.Time
 	if marker != "" {
-		instant, err := markerInstant(ctx, dir, marker)
+		markerRaw, err = markerInstant(ctx, dir, marker)
 		if err != nil {
 			return OpenPark{}, err
 		}
-		// The SAME rule the tick applies: a flag strictly newer than the stop
-		// reopens the row. Before this the marker ignored flag recency, so a row
-		// the operator re-flagged was refused `parked` on every open while the tick
-		// reported it open.
-		if stopOutranksFlag(parseStopInstant(instant), pageFlagSetAt(page)) {
-			return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: instant}, nil
+		markerAt = parseStopInstant(markerRaw)
+	}
+	pageStopped := truthy(page.Fields["stopped"])
+	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
+	var pageAt *time.Time
+	if pageStopped {
+		pageAt = parseStopInstant(pageStopRaw)
+	}
+	// ONE rule over BOTH sources, the same one the tick runs: the later stop
+	// instant decides against the page's `flag_set_at`. Before this the marker
+	// ignored flag recency and the page field was ignored outright, so the open
+	// endpoint could refuse `parked` a row the tick reported `open` — and could
+	// open a row the tick held.
+	//
+	// An unreadable stop is fail-closed from either source: a `stopped: true`
+	// page with no parseable `stop_date`, and a `.stopped` marker whose content
+	// does not parse, both hold.
+	if (pageStopped && pageAt == nil) || (marker != "" && markerAt == nil) {
+		return OpenPark{Kind: OpenParkStopped, Marker: stopMarkerName(marker), Instant: stopInstantRaw(
+			marker, markerRaw, pageStopped, pageStopRaw)}, nil
+	}
+	if stopOutranksFlag(latestStop(pageAt, markerAt), pageFlagSetAt(page)) {
+		if pageAt != nil && (markerAt == nil || !markerAt.After(*pageAt)) {
+			return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}, nil
 		}
-	} else if stop, held := pageStandDown(page); held {
-		// The other half of the same rule: a page stand-down with no marker file.
-		// Before this the open endpoint ignored `stopped` entirely, so a row the
-		// tick held could still be opened by name.
-		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: stop}, nil
+		return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}, nil
 	}
 	sleepSlug := branch + "--" + slug
 	until, ok, err := readSleepMarker(ctx, dir, sleepSlug)
@@ -240,18 +256,26 @@ func (r *sweepGateParkReader) StopInstant(
 	return parseStopInstant(raw), nil
 }
 
-// pageStandDown reports a page `stopped: true` that outranks the page's own
-// `flag_set_at`, returning the raw `stop_date` as the instant.
-//
-// It is the page half of the one stand-down rule. A `stopped` page with no
-// readable `stop_date` is fail-closed: it reports held with an empty instant,
-// exactly as `standDownHolds` does.
-func pageStandDown(page OpenPage) (string, bool) {
-	if !truthy(page.Fields["stopped"]) {
-		return "", false
+// stopMarkerName names the source of a fail-closed stop for the refusal text:
+// the marker file when one exists, otherwise the page field.
+func stopMarkerName(marker string) string {
+	if marker != "" {
+		return marker
 	}
-	stop := strings.TrimSpace(page.Fields["stop_date"])
-	return stop, stopOutranksFlag(parseStopInstant(stop), pageFlagSetAt(page))
+	return "stopped"
+}
+
+// stopInstantRaw returns the instant to carry in a fail-closed refusal: the
+// marker's verbatim content when a marker exists, otherwise the page's
+// `stop_date` (which may be empty, and is what the refusal should name).
+func stopInstantRaw(marker, markerRaw string, pageStopped bool, pageStopRaw string) string {
+	if marker != "" {
+		return markerRaw
+	}
+	if pageStopped {
+		return pageStopRaw
+	}
+	return ""
 }
 
 // pageFlagSetAt parses the page's `flag_set_at`, or nil when absent/unparseable.

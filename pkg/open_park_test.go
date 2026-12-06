@@ -155,6 +155,52 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		gomega.Expect(park.Kind).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("parks a page stopped field with no readable stop_date (fail-closed)", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{"stopped": "true"}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
+	ginkgo.It("parks an unparseable .stopped marker (fail-closed)", func() {
+		dir := parkStateDir(map[string]string{
+			"topic--echo-sky-run.stopped": "not-an-instant",
+		})
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTopic, Name: "Echo Sky Run"},
+			OpenPage{Found: true},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("topic--echo-sky-run.stopped"))
+	})
+
+	ginkgo.It("merges a stale marker with a newer page stop_date", func() {
+		dir := parkStateDir(map[string]string{
+			"topic--echo-sky-run.stopped": "2026-11-30T12:08:21+0100",
+		})
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		// The marker predates the flag (so the marker alone would reopen), but the
+		// page carries a newer stop that outranks the flag.
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTopic, Name: "Echo Sky Run"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":     "true",
+				"stop_date":   "2026-11-30T12:45:00+01:00",
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
 	ginkgo.It("StopInstant returns the marker instant the tick reads", func() {
 		dir := parkStateDir(map[string]string{
 			"goal--some-goal.stopped": "2026-11-30T12:08:21+0100",
