@@ -448,51 +448,81 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
     """
 
     CARD_ID = "7fa7e14bafea9025a8f663631e885d51"
+    WORKER_ID = "session-a"
+    CARD_KEY = "command-approval:abc123"
 
     def card(self, **overrides):
         base = {
             "item_id": self.CARD_ID,
-            "dedup_key": "command-approval:abc123",
+            "producer_id": self.WORKER_ID,
+            "dedup_key": self.CARD_KEY,
             "target": "goal:Some Goal",
             "answer": {"kind": "text", "value": "no"},
         }
         base.update(overrides)
         return base
 
+    def verdict(self, **overrides):
+        """The predicate, called the way `_post_and_report` calls it."""
+        card = self.card(**overrides)
+        return ask.manager_decline_verdict(
+            card, self.WORKER_ID, card.get("dedup_key") or self.CARD_KEY)
+
     def test_a_declined_manager_card_is_accepted(self):
-        declined, refusal = ask.manager_decline_verdict(self.card())
+        declined, refusal = self.verdict()
         self.assertTrue(declined, refusal)
         self.assertEqual(refusal, "")
 
     def test_every_manager_tier_prefix_is_accepted(self):
         for target in ("goal:G", "topic:T", "fleet"):
             with self.subTest(target=target):
-                declined, refusal = ask.manager_decline_verdict(
-                    self.card(target=target))
+                declined, refusal = self.verdict(target=target)
                 self.assertTrue(declined, refusal)
 
     def test_an_unresolved_card_is_refused(self):
         for card in ({}, None, {"dedup_key": "command-approval:x"}):
             with self.subTest(card=card):
-                declined, refusal = ask.manager_decline_verdict(card)
+                declined, refusal = ask.manager_decline_verdict(
+                    card, self.WORKER_ID, self.CARD_KEY)
                 self.assertFalse(declined)
                 self.assertIn("did not resolve", refusal)
 
     def test_a_non_approve_class_card_is_refused(self):
-        declined, refusal = ask.manager_decline_verdict(
-            self.card(dedup_key="closer:abc123"))
+        declined, refusal = self.verdict(dedup_key="closer:abc123")
         self.assertFalse(declined)
         self.assertIn("not approve-class", refusal)
 
     def test_an_operator_targeted_card_is_refused(self):
-        declined, refusal = ask.manager_decline_verdict(
-            self.card(target="operator"))
+        declined, refusal = self.verdict(target="operator")
         self.assertFalse(declined)
         self.assertIn("not manager-tier", refusal)
 
-    def test_a_releasing_answer_is_refused(self):
+    def test_another_producers_card_is_refused(self):
+        # The binding that stops one worker citing another worker's decline.
+        declined, refusal = self.verdict(producer_id="some-other-session")
+        self.assertFalse(declined)
+        self.assertIn("belongs to another producer", refusal)
+
+    def test_a_card_answering_another_question_is_refused(self):
+        # The binding that stops ONE decline lifting the gate on every later
+        # post: the cited card must answer THIS post's question.
         declined, refusal = ask.manager_decline_verdict(
-            self.card(answer={"kind": "text", "value": "run it"}))
+            self.card(), self.WORKER_ID, "command-approval:a-different-key")
+        self.assertFalse(declined)
+        self.assertIn("answers a different question", refusal)
+
+    def test_an_unbound_call_is_refused(self):
+        # Fail closed when the caller supplies nothing to bind to.
+        for producer, key in (("", self.CARD_KEY), (self.WORKER_ID, "")):
+            with self.subTest(producer=producer, key=key):
+                declined, refusal = ask.manager_decline_verdict(
+                    self.card(), producer, key)
+                self.assertFalse(declined)
+                self.assertIn("cannot be bound", refusal)
+
+    def test_a_releasing_answer_is_refused(self):
+        declined, refusal = self.verdict(
+            answer={"kind": "text", "value": "run it"})
         self.assertFalse(declined)
         self.assertIn("was approved, not declined", refusal)
 
@@ -502,8 +532,7 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
         # would let a worker cite a settled card to bypass its manager.
         for answer in (None, {}):
             with self.subTest(answer=answer):
-                declined, refusal = ask.manager_decline_verdict(
-                    self.card(answer=answer))
+                declined, refusal = self.verdict(answer=answer)
                 self.assertFalse(declined)
                 self.assertIn("no recorded answer", refusal)
 
@@ -511,8 +540,7 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
         # `skip` is a decline (the answered-attribution rule says so) and it
         # carries a `kind` with no `value` — so the absent-answer test must not
         # swallow it.
-        declined, refusal = ask.manager_decline_verdict(
-            self.card(answer={"kind": "skip"}))
+        declined, refusal = self.verdict(answer={"kind": "skip"})
         self.assertTrue(declined, refusal)
 
 

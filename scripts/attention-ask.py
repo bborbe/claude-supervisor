@@ -717,12 +717,20 @@ MANAGER_TARGET_PREFIXES = ("goal:", "topic:", "fleet")
 RELEASING_ANSWER_PREFIX = "run it"
 
 
-def manager_decline_verdict(card):
+def manager_decline_verdict(card, producer_id, dedup_key):
     """`(declined, refusal)` for a cited approve card, from its stored record.
 
     Pure: the caller fetches, this decides. `(True, "")` only when the card is a
-    real store item, approve-class, manager-tier and NOT released — every other
-    shape returns `(False, <clause naming the failed check>)`.
+    real store item, approve-class, manager-tier, NOT released, and **bound to
+    this post** — every other shape returns `(False, <clause naming the check>)`.
+
+    ⚠️ The binding is load-bearing, not decoration. Without it a worker that once
+    held a single genuine `DECLINED (manager): <id>` could pass that same id on
+    every later post and lift the gate each time — the id would be verified as
+    real while the guarantee it was verified FOR (this decline, this question)
+    was not. So the cited card must be the posting worker's own
+    (`producer_id`) and must answer the same question (`dedup_key`), which is
+    why a re-post reuses the approve card's own key.
 
     ⚠️ Fail closed on every branch. A worker passes this id as a string it typed,
     so an unverified input would let any worker skip its manager by naming a card
@@ -743,6 +751,19 @@ def manager_decline_verdict(card):
         return False, (
             f"card {item_id} is not manager-tier: its target is {target[:40]!r}, "
             "which is not goal:/topic:/fleet")
+    if not producer_id or not dedup_key:
+        return False, (
+            f"card {item_id} cannot be bound: the post names no producer or no "
+            "dedup key to bind it to")
+    owner = str(card.get("producer_id") or "")
+    if owner != producer_id:
+        return False, (
+            f"card {item_id} belongs to another producer ({owner[:20]!r}), not "
+            "the session citing it")
+    if key != dedup_key:
+        return False, (
+            f"card {item_id} answers a different question: its dedup_key is "
+            f"{key[:40]!r}, not {dedup_key[:40]!r}")
     answer = card.get("answer") if isinstance(card.get("answer"), dict) else {}
     kind = str(answer.get("kind") or "")
     value = str(answer.get("value") or "")
@@ -1871,7 +1892,8 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
             print(f"REFUSED: --manager-declined {cited}: the store's reply did "
                   f"not parse ({err})", file=out)
             return 2
-        declined, refusal = manager_decline_verdict(card)
+        declined, refusal = manager_decline_verdict(
+            card, producer_id, args.dedup_key)
         if not declined:
             print(f"REFUSED: {refusal}", file=out)
             return 2

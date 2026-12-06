@@ -1949,6 +1949,7 @@ class ManagerDeclinePostTest(unittest.TestCase):
     CARD_ID = "7fa7e14bafea9025a8f663631e885d51"
     CARD = {
         "item_id": CARD_ID,
+        "producer_id": "session-a",
         "dedup_key": "command-approval:abc123",
         "target": "goal:Some Goal",
         "answer": {"kind": "text", "value": "no"},
@@ -1980,14 +1981,17 @@ class ManagerDeclinePostTest(unittest.TestCase):
              mock.patch.object(ask, "_keeper", return_value=("goal", "mgr")), \
              mock.patch.object(ask, "STATE_DIR", self.tmp), \
              mock.patch.object(ask, "_refuse_and_route", fake_refuse):
-            rc = ask.cmd_post(post_args(manager_declined=cited), out=out)
+            rc = ask.cmd_post(
+                post_args(manager_declined=cited,
+                          dedup_key=self.CARD["dedup_key"]), out=out)
         return rc, out.getvalue(), captured, refused
 
     def test_a_verified_decline_posts_instead_of_refusing(self):
         rc, text, captured, refused = self.run_post(self.CARD_ID)
         self.assertEqual(rc, 0)
         self.assertNotIn("called", refused)
-        self.assertEqual(captured["body"]["dedup_key"], "q1")
+        self.assertEqual(captured["body"]["dedup_key"],
+                         self.CARD["dedup_key"])
         self.assertEqual(captured["body"]["payload"], "Which surface?")
         self.assertIn(f"ITEM_ID: {STORE_ITEM_ID}", text)
 
