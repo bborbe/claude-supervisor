@@ -357,6 +357,7 @@ other side.
 | `/supervisor:topic-spawn` | topic manager — keeps a topic's declared goals driven | worker — this verb belongs to the topic tier |
 | `/supervisor:goal-loop` | topic manager — goal scope | worker — arming it collapses the two roles silently |
 | `/supervisor:goal-status` | topic manager — goal scope | worker |
+| `/supervisor:task-status` | **any** — a read-only drill-down into ONE task, the row `goal-status` lists | — (read-only, and it reports the task's **owning** session, never the caller) |
 | `/supervisor:goal-drive` | topic manager — goal scope | worker |
 | `/supervisor:goal-verify` | topic manager — goal scope | worker |
 | `/supervisor:goal-spawn` | topic manager — goal scope, spawns a worker | worker — workers never start sessions |
