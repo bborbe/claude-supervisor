@@ -98,9 +98,10 @@ type RowStateInput struct {
 	// blocker that is aborted or missing reads false — it will never complete, so
 	// the row cannot move without an operator.
 	BlockedNonTerminal bool
-	// BlockedNeverClears names the blocker behind a non-terminal-free row and why
-	// it cannot clear, when the row source computed it. Empty falls back to the
-	// bare class, which a cache written by an older build still restores.
+	// BlockedNeverClears names the blocker behind a row that cannot clear, and
+	// why, when the row source computed it. It is set together with a false
+	// BlockedNonTerminal and empty only for a cache written by an older build,
+	// which then falls back to the bare class.
 	BlockedNeverClears string
 	// Deferred is a future `defer_date` — a row the eligibility query hides.
 	Deferred bool

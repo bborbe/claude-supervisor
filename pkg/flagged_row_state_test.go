@@ -5,6 +5,7 @@
 package pkg
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -371,6 +372,34 @@ var _ = ginkgo.Describe("row state", func() {
 		ginkgo.It("index a skipped row's reason by its key", func() {
 			gomega.Expect(reasonByKey([]string{"a: blocked", "b: deferred"})).
 				To(gomega.Equal(map[string]string{"a": "blocked", "b": "deferred"}))
+		})
+	})
+
+	// The wiring from a source-built FlaggedRow into the classified reason. The
+	// producer (blockersUnresolvable) and the consumer (classifyHeldRow) are each
+	// tested alone; this drives one row through the seam between them, so a field
+	// dropped in classifyRowStates cannot leave the suite green.
+	ginkgo.Describe("the row-to-reason wiring", func() {
+		ginkgo.It("carries the blocker detail into the classified reason", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			rows := []FlaggedRow{{
+				Vault:               "personal",
+				Kind:                "task",
+				Name:                "held-row",
+				BlockedBy:           []string{"[[Backstop Epoch Scan]]"},
+				BlockedUnresolvable: true,
+				BlockedNeverClears:  `"Backstop Epoch Scan" is aborted`,
+			}}
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/held-row: blocked"},
+			}
+
+			entries := tick.classifyRowStates(context.Background(), rows, result, time.Now())
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(
+				`blocked-never-clears: "Backstop Epoch Scan" is aborted`))
 		})
 	})
 
