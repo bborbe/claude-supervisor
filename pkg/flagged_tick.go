@@ -507,6 +507,12 @@ type FlaggedTick struct {
 	// from another goroutine. nil until the first tick classifies.
 	statesMu   sync.Mutex
 	lastStates *FlaggedStatesSnapshot
+	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
+	// lookup — unlike Cards, which reads history for the stall card — because the
+	// broken card asks "is my card still open", only to close it after a restart.
+	OpenCards  CardLookup
+	CardCloser AttentionCloser
+	brokenCard brokenCardState
 	Now        libtime.CurrentDateTimeGetter
 	// Interval defaults to DefaultFlaggedTickInterval.
 	Interval time.Duration

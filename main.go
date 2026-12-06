@@ -1827,7 +1827,14 @@ func newFlaggedTick(
 	// board to write to, so the escalation stays disabled rather than posting into
 	// a relative path — the hold itself is unchanged either way.
 	if strings.TrimSpace(attentionURL) != "" {
-		tick.Poster = pkg.NewAttentionPoster(attentionURL, nil)
+		poster := pkg.NewAttentionPoster(attentionURL, nil)
+		tick.Poster = poster
+		// The broken-rows card closes itself at count 0, and after a restart it finds
+		// the card the previous build left open through the OPEN-only lookup.
+		if closer, ok := poster.(pkg.AttentionCloser); ok {
+			tick.CardCloser = closer
+		}
+		tick.OpenCards = pkg.NewBoardCardLookup(pkg.NewBoardStore(attentionURL, nil))
 		// ⚠️ The escalation asks "have I EVER carded this episode", not "is my card still
 		// open". The open-only lookup cannot answer that once the operator replies — the
 		// card closes, the lookup finds nothing, and a restart re-posts a duplicate.

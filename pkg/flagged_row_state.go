@@ -473,6 +473,7 @@ func (t *FlaggedTick) attachRowStates(
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
 	t.storeStates(entries, result.RowStateCounts, now)
+	t.publishBrokenCard(ctx, entries)
 }
 
 // DeferredRowSource lists the flagged rows the eligibility query hides because
