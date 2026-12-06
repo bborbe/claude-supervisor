@@ -181,6 +181,7 @@ docs/sweep-output.md                             the manager sweep's output fram
 docs/fleet-drive-rationale.md                    the evidence behind the drive leg's rules — the agent body states them and points here
 docs/session-tiers.md                            session tiers + command → tier table (canonical)
 docs/subject-resolution.md                      the four-source subject chain the eight manager commands share
+scripts/phase-precondition.py                    its phase precondition as one verdict — `arm` / `run-gate` (operator-flagged subject at `todo`/`planning`: the manager runs the level's gate) / `refuse`
 scripts/topic-spawn.py                           the topic manager ceiling check (`--topic-open`) — the goal start gate and its refusals retired with the per-goal-manager slot
 scripts/topic-keepalive.py                       the topic tier's keep-alive — resume-not-respawn, 3 resumes per goal per 30 min, crash-loop line
 scripts/topicless-goal-keepalive.py              the keeper for a goal manager whose goal no topic declares — answers `jump` / `resume` / `leave` / `absent` / `cannot-tell`, refuses a declared goal with `not-topicless`, never opens

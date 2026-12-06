@@ -1034,8 +1034,24 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     stored_live = snapshot["prev"].get("live_digest")
     live_stable = isinstance(stored_live, str) and stored_live == snapshot["live_digest"]
     render_current = render_postdates(snapshot["recorded_at"], newest)
+    # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
+    # is named rather than folded into `live_stable` so the predicate can say WHICH row's
+    # defer moved instead of only that something did.
+    stored_deferred = snapshot["prev"].get("deferred")
+    deferred_now = sorted(
+        deferred_names(tracked, datetime.fromtimestamp(now).astimezone())
+    )
+    deferred_stable = (
+        isinstance(stored_deferred, list)
+        and sorted(str(n) for n in stored_deferred) == deferred_now
+    )
+    stored_deferred = stored_deferred if isinstance(stored_deferred, list) else []
+    deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
+    defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
     return {
-        "frozen": bool(quiet and not asks and live_stable and render_current),
+        "frozen": bool(
+            quiet and not asks and live_stable and render_current and deferred_stable
+        ),
         "tracked": len(tracked),
         "newest_mtime": newest,
         "quiet_seconds": None if newest is None else int(now - newest),
@@ -1043,6 +1059,9 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "open_asks": [i.get("text", "") for i in asks],
         "live_stable": live_stable,
         "render_current": render_current,
+        "deferred_moved": deferred_moved,
+        "defer_map": defer_map,
+        "now": now,
     }
 
 
@@ -1135,7 +1154,12 @@ def predicate(vault: str, subject: str, persist: bool = False) -> int:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
     if not v["live_stable"]:
         why.append(
-            "the stored sweep's live inputs moved (death, stuck, hold, parked or membership)"
+            "the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership)"
+        )
+    for name in v.get("deferred_moved", []):
+        stamp = datetime.fromtimestamp(v["now"]).astimezone().isoformat(timespec="seconds")
+        why.append(
+            f"defer moved for {name!r} (defer_date {v['defer_map'].get(name)!r}, now {stamp})"
         )
     if not v["render_current"]:
         why.append("the stored render predates a tracked write (or cannot be dated)")
@@ -1974,6 +1998,30 @@ def parked_replay_reason(stored: object, now: list[str]) -> str | None:
     return None
 
 
+def defer_replay_reason(stored: object, now: list[str]) -> str | None:
+    """`None` when the stored table's deferred set is still the set that would render.
+
+    ⚠️ **A `defer_date` crossing `now` moves no `digest_of` input.** That function hashes
+    the tracked set's *rendered state*, and a defer's state (`deferred` vs `due`) is a clock
+    fact, not a file fact — the `defer_date` value is unchanged when the instant passes it.
+    So without this clause a row that sat in a NON-actionable bucket (where
+    `actionable_names` never looks) would keep the gate answering NOCHANGE while the
+    frozen-tree predicate answered FROZEN, for the whole life of the defer and past its
+    expiry — the exact suppression the cited incident measured.
+
+    Mirrors `parked_replay_reason` exactly: a record that predates the field (or holds a
+    malformed value) is a CHANGE, self-healed by the next `--save`; a set that differs is a
+    CHANGE, which is what wakes the round that re-renders the cell.
+    """
+    if stored is None:
+        return "record predates the deferred set — this replay cannot be trusted"
+    if not isinstance(stored, list):
+        return "record's deferred set is malformed — this replay cannot be trusted"
+    if sorted(str(n) for n in stored) != now:
+        return "a row's defer came due or was set since the stored table"
+    return None
+
+
 def digest_of(tracked: list[dict]) -> str:
     """What the sweep would render, plus the Progress signal it reports.
 
@@ -2071,7 +2119,7 @@ def digest_of(tracked: list[dict]) -> str:
     return h.hexdigest()
 
 
-def live_digest_of(tracked: list[dict]) -> str:
+def live_digest_of(tracked: list[dict], now=None) -> str:
     """The digest's NON-FILE half: liveness death, stuck, hold, and the member set.
 
     ⚠️ **This exists because the frozen-tree predicate cannot see any of it.** Its two
@@ -2104,6 +2152,12 @@ def live_digest_of(tracked: list[dict]) -> str:
     # sets equal and replay a table whose Status cell still shows the row live. Hashing it
     # makes such a flip NOT-FROZEN, so the legs run and the cell is re-rendered.
     for name in parked_names(tracked):
+        h.update(f"{name}\n".encode())
+    # A `defer_date` crossing `now` is the same class of non-file input: the row's rendered
+    # cell flips from `⏸️ deferred` to ordinary work, and a settle past it would replay a
+    # table whose cell is no longer true. Hashing the deferred set makes the flip
+    # NOT-FROZEN, so the legs run and the row re-renders — see `defer_replay_reason`.
+    for name in sorted(deferred_names(tracked, now)):
         h.update(f"{name}\n".encode())
     return h.hexdigest()
 
@@ -2592,6 +2646,15 @@ def save_stored(
         # introduced here, and named because the obvious reading of this field is stronger
         # than the code delivers.
         "parked": parked_names(tracked),
+        # The rows whose rendered cell reads `⏸️ deferred`. The digest is time-blind to a
+        # defer (the value is unchanged when the instant passes it), so a flip to `due`
+        # moves no digest input — and the exit-0 branch would replay a table whose cell is
+        # no longer true. This field makes that replay refusable, and it is read by a
+        # SEPARATE clause in `evaluate` rather than hashed into `digest_of`, so that
+        # function stays a pure function of the tracked set. A record written before this
+        # field existed carries no key, which `defer_replay_reason` reads as "cannot say" —
+        # a CHANGE, self-healed by the next `--save`, on the same fail-open rule.
+        "deferred": sorted(deferred_names(tracked)),
         # Dated from the payload's own mtime whenever the caller read the table back from
         # `payload_path`, so a record can never postdate the render it stores — the
         # invariant that turns a stale payload into a visible old date instead of a
@@ -2683,7 +2746,7 @@ def actionable_names(bucket_sets, tracked: list[dict] | None = None) -> list[str
     return live
 
 
-def deferred_names(tracked: list[dict]) -> set:
+def deferred_names(tracked: list[dict], now=None) -> set:
     """The rows whose `defer_date` names an instant still in the FUTURE.
 
     A future defer is a deliberate park, not work the act leg can do. The sweep reader
@@ -2699,7 +2762,7 @@ def deferred_names(tracked: list[dict]) -> set:
     so the row is actionable again on the first tick after it expires.
     """
     mod = _defer_date()
-    now = mod.as_now()
+    now = mod.as_now(now)
     names = set()
     for row in tracked:
         state, _detail = mod.defer_state(row.get("defer_date"), now)
@@ -2751,11 +2814,18 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     # reclassify it.
     actionable = actionable_names(stored_bucket_sets, tracked)
     parked_reason = parked_replay_reason(prev.get("parked"), parked_names(tracked))
+    # The deferred set is the same class of non-file input as `parked`: a defer crossing
+    # `now` moves no `digest_of` input, so a row in a NON-actionable bucket would otherwise
+    # stay gated past its expiry — see `defer_replay_reason`.
+    defer_reason = defer_replay_reason(
+        prev.get("deferred"), sorted(deferred_names(tracked))
+    )
     changed = (
         fail_reason is not None
         or digest_moved
         or bool(actionable)
         or parked_reason is not None
+        or defer_reason is not None
     )
     if fail_reason:
         reason = fail_reason
@@ -2768,6 +2838,8 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
         reason = f"{len(actionable)} actionable row(s) waiting: {shown}"
     elif parked_reason:
         reason = parked_reason
+    elif defer_reason:
+        reason = defer_reason
     else:
         reason = "digest equal"
     payload = {
