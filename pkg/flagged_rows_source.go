@@ -87,6 +87,12 @@ type FlaggedRow struct {
 	// row whose blocker is gone still reads `blocked` every tick and nothing will
 	// ever clear it, which is a broken row rather than a waiting one.
 	BlockedUnresolvable bool `json:"-"`
+	// BlockedNeverClears names the blocker behind BlockedUnresolvable and why it
+	// cannot clear — `"<title>" is aborted` or `"<title>" resolves to no task`.
+	//
+	// It is the card's reason text: the class alone says the row cannot move but
+	// not what to fix. Empty when no blocker is unresolvable.
+	BlockedNeverClears string `json:"-"`
 	// ProgressTail is the last non-empty line of the page's `# Progress` section —
 	// what the row last said it was doing. The stall escalation quotes it so the
 	// card names the wait rather than only its hash. Populated by

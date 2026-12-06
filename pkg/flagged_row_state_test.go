@@ -5,6 +5,7 @@
 package pkg
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,14 @@ var _ = ginkgo.Describe("row state", func() {
 		ginkgo.Entry("an aborted or missing blocker is broken",
 			RowStateInput{Reason: reasonBlocked, BlockedNonTerminal: false},
 			RowStateBroken, "blocked-never-clears"),
+		ginkgo.Entry("a broken blocker names the blocker and why it cannot clear",
+			RowStateInput{
+				Reason:             reasonBlocked,
+				BlockedNonTerminal: false,
+				BlockedNeverClears: `"Backstop Epoch Scan" is aborted`,
+			},
+			RowStateBroken,
+			`blocked-never-clears: "Backstop Epoch Scan" is aborted`),
 		ginkgo.Entry("parked-on-card is waiting on the operator",
 			RowStateInput{Reason: string(ParkedOnCard)},
 			RowStateWaitingOnOperator, string(ParkedOnCard)),
@@ -324,23 +333,31 @@ var _ = ginkgo.Describe("row state", func() {
 		})
 
 		ginkgo.It("does not call a row unresolvable when its blocker is in progress", func() {
-			gomega.Expect(blockersUnresolvable(
-				[]string{"live-blocker"}, "personal", "task", statuses)).To(gomega.BeFalse())
+			detail, dead := blockersUnresolvable(
+				[]string{"live-blocker"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("calls a row unresolvable when its blocker is aborted", func() {
-			gomega.Expect(blockersUnresolvable(
-				[]string{"aborted-blocker"}, "personal", "task", statuses)).To(gomega.BeTrue())
+		ginkgo.It("names the blocker and the reason it cannot clear when aborted", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"aborted-blocker"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(detail).To(gomega.Equal(`"aborted-blocker" is aborted`))
 		})
 
-		ginkgo.It("calls a row unresolvable when its blocker title does not exist", func() {
-			gomega.Expect(blockersUnresolvable(
-				[]string{"no-such-task"}, "personal", "task", statuses)).To(gomega.BeTrue())
+		ginkgo.It("names the missing title when the blocker resolves to no task", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"[[No-Such-Task]]"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(detail).To(gomega.Equal(`"No-Such-Task" resolves to no task`))
 		})
 
 		ginkgo.It("never calls a goal or topic unresolvable", func() {
-			gomega.Expect(blockersUnresolvable(
-				[]string{"no-such-task"}, "personal", "goal", statuses)).To(gomega.BeFalse())
+			detail, dead := blockersUnresolvable(
+				[]string{"no-such-task"}, "personal", "goal", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
 		})
 	})
 
@@ -355,6 +372,34 @@ var _ = ginkgo.Describe("row state", func() {
 		ginkgo.It("index a skipped row's reason by its key", func() {
 			gomega.Expect(reasonByKey([]string{"a: blocked", "b: deferred"})).
 				To(gomega.Equal(map[string]string{"a": "blocked", "b": "deferred"}))
+		})
+	})
+
+	// The wiring from a source-built FlaggedRow into the classified reason. The
+	// producer (blockersUnresolvable) and the consumer (classifyHeldRow) are each
+	// tested alone; this drives one row through the seam between them, so a field
+	// dropped in classifyRowStates cannot leave the suite green.
+	ginkgo.Describe("the row-to-reason wiring", func() {
+		ginkgo.It("carries the blocker detail into the classified reason", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			rows := []FlaggedRow{{
+				Vault:               "personal",
+				Kind:                "task",
+				Name:                "held-row",
+				BlockedBy:           []string{"[[Backstop Epoch Scan]]"},
+				BlockedUnresolvable: true,
+				BlockedNeverClears:  `"Backstop Epoch Scan" is aborted`,
+			}}
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/held-row: blocked"},
+			}
+
+			entries := tick.classifyRowStates(context.Background(), rows, result, time.Now())
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(
+				`blocked-never-clears: "Backstop Epoch Scan" is aborted`))
 		})
 	})
 

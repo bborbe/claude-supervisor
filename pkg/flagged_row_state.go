@@ -98,6 +98,11 @@ type RowStateInput struct {
 	// blocker that is aborted or missing reads false — it will never complete, so
 	// the row cannot move without an operator.
 	BlockedNonTerminal bool
+	// BlockedNeverClears names the blocker behind a row that cannot clear, and
+	// why, when the row source computed it. It is set together with a false
+	// BlockedNonTerminal and empty only for a cache written by an older build,
+	// which then falls back to the bare class.
+	BlockedNeverClears string
 	// Deferred is a future `defer_date` — a row the eligibility query hides.
 	Deferred bool
 	// ForeignVault is a row another vault family's loop owns.
@@ -154,7 +159,12 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 			return RowStateWaiting, reasonBlocked
 		}
 		// An aborted blocker or a blocker title that does not exist: nothing will
-		// ever complete it, so the row waits on an operator, not on time.
+		// ever complete it, so the row waits on an operator, not on time. The
+		// blocker's name and the reason it cannot clear ride on the card, so the
+		// reader does not have to re-derive which blocker is dead.
+		if in.BlockedNeverClears != "" {
+			return RowStateBroken, "blocked-never-clears: " + in.BlockedNeverClears
+		}
 		return RowStateBroken, "blocked-never-clears"
 	case string(ParkedOnCard):
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
@@ -584,6 +594,7 @@ func (t *FlaggedTick) classifyRowStates(
 		}
 		if in.Reason == reasonBlocked {
 			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
+			in.BlockedNeverClears = row.BlockedNeverClears
 		}
 		state, reason := ClassifyRowState(in)
 		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})

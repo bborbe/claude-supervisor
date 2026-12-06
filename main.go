@@ -1810,6 +1810,10 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
+		// The same `.stopped` marker the by-name open reads, so the tick's
+		// stand-down rule and the open endpoint's park rule are one decision
+		// rather than two that can disagree.
+		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.

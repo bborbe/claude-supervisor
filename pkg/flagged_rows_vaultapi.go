@@ -144,7 +144,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			if ok {
 				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy
 				// is already the filtered list, so this sees exactly what the tick holds.
-				row.BlockedUnresolvable = blockersUnresolvable(
+				row.BlockedNeverClears, row.BlockedUnresolvable = blockersUnresolvable(
 					row.BlockedBy, item.Vault, kind.Kind, statuses,
 				)
 				rows = append(rows, row)
@@ -324,23 +324,35 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	return out
 }
 
-// blockersUnresolvable reports whether any blocker can never complete: its status
-// is `aborted`, or its title resolves to no task in the index.
+// blockersUnresolvable reports whether any blocker can never complete, naming
+// the blocker and why: its status is `aborted`, or its title resolves to no
+// task in the index.
+//
+// The detail is what the broken-row card prints. A bare class name
+// (`blocked-never-clears`) tells the reader the row cannot move but not which
+// blocker to fix, and the row's page still shows the blocker looking
+// satisfied — so the card is the only place the cause is named.
 //
 // An absent key is read as "no such task", which is safe only because the
 // caller has already failed the whole read when the status map could not be
 // built — so a missing entry here is absence, not an unreadable store.
-func blockersUnresolvable(blockers []string, vault, kind string, statuses map[string]string) bool {
+func blockersUnresolvable(
+	blockers []string, vault, kind string, statuses map[string]string,
+) (string, bool) {
 	if len(blockers) == 0 || kind != "task" {
-		return false
+		return "", false
 	}
 	for _, name := range blockers {
+		title := wikilinkTitle(name)
 		status, ok := statuses[vaultSubjectKey(vault, "task", blockerName(name))]
-		if !ok || status == "aborted" {
-			return true
+		if !ok {
+			return fmt.Sprintf("%q resolves to no task", title), true
+		}
+		if status == "aborted" {
+			return fmt.Sprintf("%q is aborted", title), true
 		}
 	}
-	return false
+	return "", false
 }
 
 // taskFields is the page-only enrichment rowForItem applies to a task row.
@@ -369,15 +381,18 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
-		stopped:      frontmatterString(page.Frontmatter, "stopped") == "true",
-		stopDate:     frontmatterTime(page.Frontmatter, "stop_date"),
-		flagSetAt:    frontmatterTime(page.Frontmatter, "flag_set_at"),
+		role:      frontmatterString(page.Frontmatter, "role"),
+		mode:      frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy: frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:       frontmatterString(page.Frontmatter, "cwd"),
+		deferDate: frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy: frontmatterStrings(page.Frontmatter, "blocked_by"),
+		stopped:   truthy(frontmatterString(page.Frontmatter, "stopped")),
+		// parseStopInstant, not frontmatterTime: the by-name open reads these same
+		// fields with the same parser, and a page value in the marker's `+0100`
+		// layout must not be "no instant" to the tick and a real one to the open.
+		stopDate:     parseStopInstant(frontmatterString(page.Frontmatter, "stop_date")),
+		flagSetAt:    parseStopInstant(frontmatterString(page.Frontmatter, "flag_set_at")),
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
@@ -660,21 +675,6 @@ func frontmatterString(frontmatter map[string]any, key string) string {
 	default:
 		return strings.Trim(strings.TrimSpace(fmt.Sprint(value)), `"'`)
 	}
-}
-
-// frontmatterTime reads one timestamp out of the record endpoint's frontmatter
-// map, returning nil when the key is absent or the value does not parse. nil is
-// the "no readable instant" signal the reopen decision treats as fail-closed.
-func frontmatterTime(frontmatter map[string]any, key string) *time.Time {
-	raw := frontmatterString(frontmatter, key)
-	if raw == "" {
-		return nil
-	}
-	at, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return nil
-	}
-	return &at
 }
 
 // frontmatterStrings reads one list out of the frontmatter map. A single scalar is
