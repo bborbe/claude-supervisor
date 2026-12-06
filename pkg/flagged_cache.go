@@ -79,6 +79,7 @@ type flaggedCacheRow struct {
 	// position: the conversion above is a plain struct cast, so the two must stay
 	// field-for-field identical.
 	BlockedUnresolvable bool   `json:"blocked_unresolvable"`
+	BlockedNeverClears  string `json:"blocked_never_clears"`
 	ProgressTail        string `json:"progress_tail"`
 	Met                 string `json:"met"`
 	Phase               string `json:"phase"`

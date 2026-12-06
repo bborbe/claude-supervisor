@@ -144,7 +144,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			if ok {
 				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy
 				// is already the filtered list, so this sees exactly what the tick holds.
-				row.BlockedUnresolvable = blockersUnresolvable(
+				row.BlockedNeverClears, row.BlockedUnresolvable = blockersUnresolvable(
 					row.BlockedBy, item.Vault, kind.Kind, statuses,
 				)
 				rows = append(rows, row)
@@ -324,23 +324,35 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	return out
 }
 
-// blockersUnresolvable reports whether any blocker can never complete: its status
-// is `aborted`, or its title resolves to no task in the index.
+// blockersUnresolvable reports whether any blocker can never complete, naming
+// the blocker and why: its status is `aborted`, or its title resolves to no
+// task in the index.
+//
+// The detail is what the broken-row card prints. A bare class name
+// (`blocked-never-clears`) tells the reader the row cannot move but not which
+// blocker to fix, and the row's page still shows the blocker looking
+// satisfied — so the card is the only place the cause is named.
 //
 // An absent key is read as "no such task", which is safe only because the
 // caller has already failed the whole read when the status map could not be
 // built — so a missing entry here is absence, not an unreadable store.
-func blockersUnresolvable(blockers []string, vault, kind string, statuses map[string]string) bool {
+func blockersUnresolvable(
+	blockers []string, vault, kind string, statuses map[string]string,
+) (string, bool) {
 	if len(blockers) == 0 || kind != "task" {
-		return false
+		return "", false
 	}
 	for _, name := range blockers {
+		title := wikilinkTitle(name)
 		status, ok := statuses[vaultSubjectKey(vault, "task", blockerName(name))]
-		if !ok || status == "aborted" {
-			return true
+		if !ok {
+			return fmt.Sprintf("%q resolves to no task", title), true
+		}
+		if status == "aborted" {
+			return fmt.Sprintf("%q is aborted", title), true
 		}
 	}
-	return false
+	return "", false
 }
 
 // taskFields is the page-only enrichment rowForItem applies to a task row.
