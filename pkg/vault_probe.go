@@ -123,7 +123,15 @@ func vaultProbePath(vault Vault) string {
 // lookup is the guarantee across restarts (the daemon restarts on every deploy);
 // the in-process `carded` flag only saves the store read on the ticks between.
 type VaultProbeJob struct {
-	// Vaults is the configured set.
+	// Lister returns the configured vaults each tick.
+	//
+	// ⚠️ Read per tick, not frozen at startup: a vault added to the config later
+	// must be probed, and a transient `vault-cli config list` failure must be
+	// retried next tick rather than disabling the probe for the process's whole
+	// life — the restart after a cask upgrade is exactly when this job matters.
+	Lister VaultLister
+	// Vaults is a fixed set used when Lister is nil. Tests use it; the daemon
+	// always sets Lister.
 	Vaults []Vault
 	// ReadDir is the directory read. Nil means os.ReadDir.
 	ReadDir func(path string) ([]os.DirEntry, error)
@@ -162,11 +170,17 @@ func (j *VaultProbeJob) Run(ctx context.Context) error {
 
 // TickAndLog runs one probe and writes its line.
 func (j *VaultProbeJob) TickAndLog(ctx context.Context) {
-	probe := &VaultReadProbe{Vaults: j.Vaults, ReadDir: j.ReadDir}
+	vaults, err := j.vaults(ctx)
+	if err != nil {
+		j.logf(JobLine(VaultProbeJobName, "probe",
+			"result", "list-failed", "reason", err.Error()))
+		return
+	}
+	probe := &VaultReadProbe{Vaults: vaults, ReadDir: j.ReadDir}
 	failures := probe.Probe(ctx)
 	denied := permissionDeniedFailures(failures)
 	if len(denied) == 0 {
-		j.logRecoveredOrQuiet(failures)
+		j.logRecoveredOrQuiet(failures, len(vaults))
 		return
 	}
 	j.logf(JobLine(VaultProbeJobName, "probe",
@@ -177,8 +191,20 @@ func (j *VaultProbeJob) TickAndLog(ctx context.Context) {
 	j.escalate(ctx, denied)
 }
 
+// vaults returns the set to probe this tick.
+func (j *VaultProbeJob) vaults(ctx context.Context) ([]Vault, error) {
+	if j.Lister == nil {
+		return j.Vaults, nil
+	}
+	return j.Lister.List(ctx)
+}
+
 // logRecoveredOrQuiet reports a clean tick, naming a recovery once.
-func (j *VaultProbeJob) logRecoveredOrQuiet(failures []VaultProbeFailure) {
+//
+// `probed` is the count this tick actually read — taken from the lister's answer,
+// not from a field, so a line that says `vaults=0` really means the lister
+// returned nothing rather than the job having been built without a set.
+func (j *VaultProbeJob) logRecoveredOrQuiet(failures []VaultProbeFailure, probed int) {
 	if len(failures) > 0 {
 		// A non-permission failure is still a vault the daemon cannot read, so it
 		// is named — but it does not card, and it does not count as a recovery of a
@@ -197,7 +223,7 @@ func (j *VaultProbeJob) logRecoveredOrQuiet(failures []VaultProbeFailure) {
 		return
 	}
 	j.logf(JobLine(VaultProbeJobName, "probe",
-		"result", "none", "vaults", strconv.Itoa(len(j.Vaults))))
+		"result", "none", "vaults", strconv.Itoa(probed)))
 }
 
 // escalate posts one card for an outage episode.
@@ -218,6 +244,13 @@ func (j *VaultProbeJob) escalate(ctx context.Context, denied []VaultProbeFailure
 	if err != nil {
 		// Fail closed: posting on a lookup error would re-post every tick during a
 		// store outage, which is the spam this dedupe exists to prevent.
+		//
+		// ⚠️ Accepted gap, stated rather than hidden: while the attention store
+		// cannot be read, an outage is logged but NOT carded. The trade is
+		// deliberate — a store that is down is its own alarm, and one card per tick
+		// is worse than a silent probe. The `result=lookup-failed` line is the
+		// fallback evidence, and it is greppable:
+		//   grep 'job=vault-probe action=probe result=lookup-failed' stderr.log
 		j.logf(JobLine(VaultProbeJobName, "probe", "result", "lookup-failed",
 			"reason", err.Error()))
 		return

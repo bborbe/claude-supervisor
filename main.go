@@ -754,18 +754,25 @@ func lifecycleJobs(
 	// running daemon, macOS re-evaluates the grant against the new one, and every
 	// vault read then returns EPERM — logged to stderr and read by nobody. The
 	// probe turns that into an attention card, once per outage-day.
+	//
+	// The lister is handed over rather than a snapshot: the job re-reads it each
+	// tick, so a vault added later is probed and a transient list failure is
+	// retried instead of disabling the probe for the process's life.
 	if vaultProbeInterval > 0 {
-		if configured, listErr := vaults.List(ctx); listErr != nil {
-			log.Printf("WARNING: vault probe not started, vault list failed: %v", listErr)
-		} else {
-			jobs = append(jobs, &pkg.VaultProbeJob{
-				Vaults:   configured,
-				Poster:   pkg.NewAttentionPoster(attentionURL, nil),
-				Cards:    pkg.NewBoardCardHistory(attentionURL, nil),
-				Interval: vaultProbeInterval,
-				Now:      func() time.Time { return now.Now().Time() },
-			})
+		probeJob := &pkg.VaultProbeJob{
+			Lister:   vaults,
+			Interval: vaultProbeInterval,
+			Now:      func() time.Time { return now.Now().Time() },
 		}
+		// With no attention URL there is no board to write to, so carding stays
+		// disabled and the probe logs only — the same rule the stall escalation
+		// applies. Building a poster over "" would make every tick read
+		// `lookup-failed` and never card, which looks like a working probe.
+		if strings.TrimSpace(attentionURL) != "" {
+			probeJob.Poster = pkg.NewAttentionPoster(attentionURL, nil)
+			probeJob.Cards = pkg.NewBoardCardHistory(attentionURL, nil)
+		}
+		jobs = append(jobs, probeJob)
 	}
 	// The one ReaperJob replaces IdleReaperJob and the round's four reap rows.
 	reaperJob, err := newReaperJob(ctx, supervisor, registry, heartbeats, vaults, now)
