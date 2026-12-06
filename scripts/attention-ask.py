@@ -716,6 +716,11 @@ MANAGER_TARGET_PREFIXES = ("goal:", "topic:", "fleet")
 #: `verdict()` is the authority; this mirrors it narrowly for the decline check.
 RELEASING_ANSWER_PREFIX = "run it"
 
+#: The `decision` value that means declined. `attention-answer.py`'s vocabulary is
+#: `DECISIONS = ("allow", "deny")`, and it writes the value into the card's
+#: `decision` field rather than into `answer`.
+DECLINING_DECISION = "deny"
+
 
 def manager_decline_verdict(card, producer_id, dedup_key):
     """`(declined, refusal)` for a cited approve card, from its stored record.
@@ -767,6 +772,18 @@ def manager_decline_verdict(card, producer_id, dedup_key):
     answer = card.get("answer") if isinstance(card.get("answer"), dict) else {}
     kind = str(answer.get("kind") or "")
     value = str(answer.get("value") or "")
+    decision = str(card.get("decision") or "")
+    # ⚠️ The verdict is stored in ONE OF TWO FIELDS, and both must be read.
+    # `attention-answer.py` writes `--decision allow|deny` into `decision` and
+    # `--decision 'run it'` (an option label) into `answer: {kind, value}` —
+    # measured 2026-12-06 on the fixed script (v0.407.3, `DECISIONS =
+    # ("allow", "deny")`). Reading only `answer` would refuse every `--decision
+    # deny` card, which is the shape a manager's decline actually takes.
+    if decision:
+        if decision != DECLINING_DECISION:
+            return False, (
+                f"card {item_id} was decided {decision!r}, not denied: only "
+                f"{DECLINING_DECISION!r} is a manager decline")
     # ⚠️ A card can sit `closed` with NO answer recorded — that is a CLEAR
     # (filed elsewhere / settled), not a decline. `attention-card-lookup.py`
     # draws the same distinction: "a card can sit in `closed` with no answer
@@ -774,7 +791,7 @@ def manager_decline_verdict(card, producer_id, dedup_key):
     # An absent answer is therefore UNKNOWN, and unknown never licences the
     # bypass. `skip` is a decline and carries a `kind` with no value, so this
     # tests for an ABSENT answer, not for an empty one.
-    if not kind and not value:
+    elif not kind and not value:
         return False, (
             f"card {item_id} carries no recorded answer: a cleared or unanswered "
             "card is not a manager decline")
