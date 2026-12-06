@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.406.2
 
 - fix: **`deliver-message.py --dry-run` refuses a session that is in neither roster, instead of reporting a channel it cannot deliver on.** The roster-less fallback returns before `resolve_agent_handle`, so `--dry-run` printed `"channel": "send_agent_message"` and exited 0 for an id the wrapper roster does not hold and the daemon registry does not know — the real send refuses that same id at the handle lookup, so the dry-run promised a delivery that could not happen. The dry-run now resolves the handle for a roster-less session, prints it when found, and refuses with `REFUSED: the roster holds no row for <sid>` and exit 1 when the session is in neither roster. Found by running SC1's own third probe after the first merge — the check the task file names, which the local suite and the bot review both pass over. Change set: `scripts/deliver-message.py`, `scripts/tests/test_deliver_message.py`, `CHANGELOG.md`.
 
