@@ -51,15 +51,16 @@ Usage
 Output contract — one line on stdout, `<verdict>` TAB `<path-or-empty>`, where `<verdict>`:
 
   stopped      the anchored task was stamped `stopped: true` + `stop_date`
-  cleared      both keys were removed
+  cleared      both keys were removed, and the `task--<slug>.stopped` marker with them
   no-task      no task page carries this session id as `claude_session_id`
   handed-off   the id appears only in `metrics_sessions` — the session gave the task away,
                so it is not this session's to stop. ⚠️ NOT treated as `no-task`: a
                handed-off session that stamped the row would stop a task another session
                now owns.
-  cannot-tell  the read failed (unreadable vault config, unresolvable name). ⚠️ Never
-               collapsed into `no-task`: "no task claims me" and "I could not look" license
-               opposite acts, and only one of them is a fact.
+  cannot-tell  the read failed (unreadable vault config, unresolvable name), or a
+               `--clear` could not remove the stand-down marker — the row would still be
+               held. ⚠️ Never collapsed into `no-task`: "no task claims me" and "I could
+               not look" license opposite acts, and only one of them is a fact.
   ambiguous    the name matched more than one task; the candidates are on stderr
 
 Exit codes: 0 for `stopped`/`cleared`, 1 for every refusal, 2 for usage.
@@ -183,6 +184,11 @@ def clear_state_marker(task):
     `/supervisor:stop` ran by name; the self-stop limb never writes it. The path is never
     re-composed here — `--clear-standdown` resolves the prefixed record and its legacy
     twin, which a local `<branch>--<slug>` guess would miss.
+
+    ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
+    including a same-titled task in another vault, and a legacy unprefixed `<slug>.stopped`
+    that may have been written for a goal or topic of that name. That is the accepted cost
+    of a machine-local marker file, and the reason the page field stays the primary stop.
     """
     cmd = [sys.executable, manager_liveness_script(),
            "--clear-standdown", "--subject", task, "--branch", "task"]

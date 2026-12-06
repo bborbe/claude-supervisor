@@ -227,11 +227,19 @@ def clear_state_marker(name, branch):
     `None` on success, a reason string on failure. The path is never re-composed here:
     `manager-liveness.py --clear-standdown` resolves the prefixed record AND its legacy
     twin, which a local `<branch>--<slug>` guess would miss.
+
+    ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
+    including a same-titled subject in another vault, and a legacy unprefixed
+    `<slug>.stopped` that may have been written for a goal or topic of that name. That is
+    the accepted cost of a machine-local marker file, and the reason the page field stays
+    the primary stop.
     """
     proc = run([sys.executable, manager_liveness_script(),
                 "--clear-standdown", "--subject", name, "--branch", branch], timeout=30)
     if proc is None:
-        return "manager-liveness.py timed out"
+        # `run()` collapses OSError and TimeoutExpired into None, so the message must
+        # not claim a timeout: a missing or unexecutable sibling lands here too.
+        return "could not run manager-liveness.py (missing, unexecutable or timed out)"
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         return detail[-1] if detail else "exit %d" % proc.returncode
