@@ -159,6 +159,11 @@ const (
 	// reasonSpawnNotLanded marks a spawn whose child exited inside the 10-min
 	// window without writing the row's claude_session_id. It is retried once.
 	reasonSpawnNotLanded = "spawn-not-landed"
+	// reasonTransientRetry marks an open that failed for a reason that clears on
+	// its own — a terminal not up yet, the attention store unreachable. The row
+	// is retried on the next tick, up to transientOpenRetryLimit attempts, and
+	// only then named in the broken count.
+	reasonTransientRetry = "transient-retry"
 	reasonRowBudget      = "row budget"
 	reasonCapsRefused    = "caps refused"
 	reasonRateRefused    = "rate refused"
@@ -538,6 +543,15 @@ type FlaggedTick struct {
 	// tick inside the 90-min window would retry the same failed spawn again.
 	// Guarded by openedMutex.
 	spawnNotLandedRetried map[string]bool
+	// openRetries counts, per row key, consecutive transient open failures. It
+	// is what bounds the retry: a row is tried again on later ticks until the
+	// count reaches transientOpenRetryLimit, then named in the broken count.
+	// Guarded by openedMutex.
+	openRetries map[string]int
+	// OpenRetryDisabled names the row keys whose transient retry is switched off.
+	// Empty is the daemon's normal state; the probe that measures the broken-count
+	// path sets one key so that path fires on its first failure.
+	OpenRetryDisabled map[string]bool
 
 	// skippedMutex guards skipped.
 	skippedMutex sync.Mutex
@@ -1083,7 +1097,7 @@ func (t *FlaggedTick) classify(
 	// caps/rate, must not burn its one retry without a spawn.
 	retryNotLanded := t.spawnNotLandedDue(ctx, row)
 	if retryNotLanded {
-		t.logf("flagged-tick: spawn-not-landed row=%s — retrying once", row.Name)
+		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
 	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn); refused || skipped {
@@ -1450,9 +1464,9 @@ func (t *FlaggedTick) recordOpenVerdict(
 		result.Skipped = append(result.Skipped, row.Key()+": "+reasonAlreadyLive)
 		t.rememberSkipped(row, now)
 	case OpenBranchRefused:
-		result.Refused = append(result.Refused, row.Key()+": "+verdict.Reason+": "+verdict.Message)
+		t.recordOpenFailure(row, verdict.Reason, verdict.Message, result)
 	default:
-		result.Refused = append(result.Refused, row.Key()+": spawn failed: open returned branch "+verdict.Branch)
+		t.recordOpenFailure(row, "spawn failed", "open returned branch "+verdict.Branch, result)
 	}
 }
 
@@ -1467,7 +1481,7 @@ func (t *FlaggedTick) reopenPending(
 ) {
 	for i, row := range pending {
 		if err := t.Reopener.Reopen(ctx, row); err != nil {
-			result.Refused = append(result.Refused, row.Key()+": spawn failed: "+err.Error())
+			t.recordOpenFailure(row, "spawn failed", err.Error(), result)
 			continue
 		}
 		t.commitOpened(ctx, row, retry[i], now)
@@ -1488,6 +1502,10 @@ func (t *FlaggedTick) commitOpened(
 	if retryNotLanded {
 		t.rememberSpawnNotLanded(row)
 	}
+	// The open succeeded, so any transient-failure count this row carried is
+	// spent: the next failure starts a fresh episode instead of inheriting an
+	// old count and landing in the broken count early.
+	t.clearOpenRetry(row.Key())
 	if neverOpened(row) || neverOpenedManager(row) {
 		t.rememberOpened(row, now)
 	}
