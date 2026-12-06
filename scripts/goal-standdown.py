@@ -11,9 +11,11 @@ that file for goals — it populates `Stopped`/`StopDate` only for `kind == "tas
 stood-down goal manager was **resumed** on ABSENT. This writes the page field, the same
 read path the task tier uses, so a deliberately stopped goal stays stopped.
 
-The manager marker is not removed: `manager-liveness.py --stop` still writes
-`<branch>--<base>.stopped` (a deliberate stand-down must not read as a lapse). This adds
-the page field on top, exactly as the task tier does.
+`manager-liveness.py --stop` still writes `<branch>--<base>.stopped` (a deliberate
+stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
+marker. Since claude-wrapper's flagged tick reads the marker for every kind, the marker
+is a consumer too — so `--clear` removes both. Clearing only the page field left the row
+held by the marker, which is the disagreement this module's clear verb exists to end.
 
 Usage
 -----
@@ -214,6 +216,28 @@ def clear_field(name, key, vault):
     return None
 
 
+def manager_liveness_script():
+    """The sibling script that owns the stand-down marker's path."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+
+
+def clear_state_marker(name, branch):
+    """Remove `<branch>--<slug>.stopped` via the script that owns its path.
+
+    `None` on success, a reason string on failure. The path is never re-composed here:
+    `manager-liveness.py --clear-standdown` resolves the prefixed record AND its legacy
+    twin, which a local `<branch>--<slug>` guess would miss.
+    """
+    proc = run([sys.executable, manager_liveness_script(),
+                "--clear-standdown", "--subject", name, "--branch", branch], timeout=30)
+    if proc is None:
+        return "manager-liveness.py timed out"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
 def field_present(name, key, vault):
     """Whether `key` still resolves on the goal — the clear's own verification."""
     cmd = ["vault-cli", "goal", "get", name, key]
@@ -295,6 +319,14 @@ def clear(args):
             print("cannot-tell\t%s" % name)
             print("could not clear %s: %s" % (key, reason), file=sys.stderr)
             return 1
+    # The sweep-gate marker is a consumer as well as a record (claude-wrapper's flagged
+    # tick reads it for every kind), so a clear that leaves it behind does not clear the
+    # stand-down. Failure here is `cannot-tell`: the row would still be held.
+    reason = clear_state_marker(name, "goal")
+    if reason:
+        print("cannot-tell\t%s" % name)
+        print("could not clear the stand-down marker: %s" % reason, file=sys.stderr)
+        return 1
     print("cleared\t%s" % name)
     return 0
 
