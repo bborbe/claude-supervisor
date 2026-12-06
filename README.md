@@ -143,6 +143,30 @@ the mode on a session already running.
 
 Every business route is under `/api/1.0/`. `/healthz` touches no child.
 
+### A2A worker gate answers
+
+A worker the daemon spawned over A2A parks a gated tool call in its own
+in-process registry and waits on its `POST /permission` route. The daemon polls
+each live worker's `GET /permission` every five seconds and answers a pending
+item through the same `permission-tier.py` guard every other answer surface
+uses.
+
+A tool the guard classifies `operator`, or cannot classify, is left pending —
+the poll never pre-empts an operator-tier gate. A non-operator item is answered
+only when its tool is named in the `gateAnswerAllowlist` array of
+`~/.config/claude-supervisor/config.json`; an item off the list is denied. The
+list is empty by default, so the operator must opt a tool in explicitly:
+
+```json
+{
+  "gateAnswerAllowlist": ["NotebookEdit"]
+}
+```
+
+Every answer is logged as
+`gate-answered item=<id> daemon=claude-wrapper-<pid> tool=<name> allow=<bool>`,
+so a real answer is distinguishable from the worker's own fail-closed expiry.
+
 ### GET /api/1.0/sessions
 
 Lists every child this process spawned. Each row carries `id`, `state`, `model`,

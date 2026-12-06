@@ -46,6 +46,11 @@ type Config struct {
 	RelaySecret string
 	// ConfigPath is where URLs came from, so a refusal can name the file.
 	ConfigPath string
+	// GateAnswerAllowlist is the tools the daemon may allow when it answers a
+	// parked A2A worker permission gate. It is `gateAnswerAllowlist` in the
+	// supervisor config file. Empty means every non-operator gate is denied: the
+	// operator must opt a tool in explicitly.
+	GateAnswerAllowlist []string
 }
 
 // ControllerConfig is one resolved controller endpoint plus its bearer token.
@@ -115,6 +120,7 @@ func (c *Config) readSupervisorConfig(ctx context.Context) error {
 			DefaultCluster string          `json:"defaultCluster"`
 			Token          json.RawMessage `json:"token"`
 		} `json:"a2a"`
+		GateAnswerAllowlist []string `json:"gateAnswerAllowlist"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return errors.Wrapf(ctx, err, "parse %s failed", c.ConfigPath)
@@ -146,6 +152,7 @@ func (c *Config) readSupervisorConfig(ctx context.Context) error {
 		)
 	}
 	c.DefaultCluster = strings.TrimSpace(file.A2A.DefaultCluster)
+	c.GateAnswerAllowlist = file.GateAnswerAllowlist
 	return nil
 }
 
