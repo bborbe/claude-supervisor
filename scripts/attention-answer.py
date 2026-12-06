@@ -76,6 +76,17 @@ voice. ⚠️ It is REFUSED while `gate-answer-check.py`'s `PICK_ANSWERING_ENABL
 and the gate answerer's arm may answer only as `manager` (see `answer_text_refusal`).
 `--answerer` has no default and must be stated.
 
+A `message` answer may also carry a `--decision`: `allow` / `deny` is stored as the
+item's verdict, and any other value is matched against the card's own `options` and
+stored as `answer: {kind: "option", value: <label>}`. A value that is neither is
+REFUSED before the write -- and so is a bare settle by any arm but the operator's own,
+because a bare settle stores nothing and an empty answer cannot be told from a lost one.
+
+Every answer derives its PARTY from `--by` (`answerer_for_arm`), so a manager's answer
+can never be written with the operator's marker. Every successful answer prints a
+`FINAL:` line: the store's compare-and-set refuses a second verdict
+(ALREADY_ANSWERED), so a wrong or empty answer consumes the card.
+
 Run: python3 attention-answer.py next | answer ITEM_ID [--by ARM] [--decision allow|deny]
                                   [--answer-text TEXT] [--answerer operator|manager]
      python3 attention-answer.py attempt ITEM_ID --outcome delivered|failed [--by ARM]
@@ -698,8 +709,13 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
             # from a successful POST.
             print(f"UNDELIVERABLE: {reason}", file=out)
             return 0
-        write_answer_marker(producer, "", "operator")
+        # Same derivation as the store path: a mirror card's party comes from the ARM.
+        # It was hardcoded `operator` here too, so a manager answering a mirror wrote the
+        # operator's marker -- the same misattribution one branch over.
+        mirror_session, mirror_kind = answerer_for_arm(answered_by, resolved_session_id())
+        write_answer_marker(producer, mirror_session, mirror_kind)
         print(f"ANSWERED: {item_id} (no store record)", file=out)
+        print_finality(item_id, out)
         print(f"TARGET: {name}", file=out)
         return 0
     mech = item.get("answer_mechanism")
@@ -718,10 +734,34 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
         return 2
     if answer_text:
         return cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, out)
+    # ⚠️ The message branch used to call `post_answer` with NEITHER a decision nor an
+    # answer, so every `--decision` on a message card was accepted, dropped and reported
+    # as `ANSWERED`. Measured 2026-12-06: `--decision deny` and `--decision 'run it'`
+    # both printed success and both stored `decision: null · answer: null`.
+    fields, refusal = message_answer_fields(item, decision)
+    if refusal:
+        print(f"REFUSED: {item_id}: {refusal}", file=out)
+        return 2
+    # A bare settle by a lower arm stores nothing AND delivers nothing: this branch's
+    # delivery is the CALLER's SendMessage, and only the operator's relay has words to
+    # send. So an empty answer is refused for every arm but the operator's own.
+    if not fields and not is_operator_arm(answered_by):
+        print(
+            f"REFUSED: {item_id} is message-class and this arm gave no answer — pass "
+            f"--decision <{'|'.join(DECISIONS)}|option label> or --answer-text TEXT. "
+            "A bare settle stores no answer, which downstream cannot tell from an "
+            "answer that was lost.",
+            file=out,
+        )
+        return 2
     if resolved_by is None:
         resolved_by = resolved_session_id()
+    # `answer` is passed only when the caller named an option: an absent answer must stay
+    # absent, the same rule `resolved_by` and `decision` follow.
+    extra = {"answer": fields["answer"]} if "answer" in fields else {}
     try:
-        answered = post_answer(item_id, answered_by, resolved_by)
+        answered = post_answer(item_id, answered_by, resolved_by,
+                               fields.get("decision", ""), **extra)
     except urllib.error.HTTPError as err:
         if err.code == 409:
             # 409 covers more than one failure; only the body's code says which,
@@ -738,18 +778,17 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
     # answer, never before: a marker for an answer that failed to land would attribute a
     # question nobody answered.
     #
-    # ⚠️ `operator`, not `manager`. This arm is `/supervisor:attention-next`, which
-    # `commands/attention-next.md` defines as relaying the operator's own words — *"This
-    # command relays an operator answer; it is not a channel for a manager's own decisions."*
-    # Hardcoding `manager` here would inflate the count this marker exists to produce, in the
-    # exact direction that makes SC8 look better than it is. A manager answering a park goes
-    # through `answer_permission`, which is a different writer.
-    #
-    # The session is `resolved_by` — the session that RAN the relay — but the party is the
-    # operator, so `answerer_session` stays empty: the board and the operator are arms, not
-    # sessions, and naming the relaying session as the answerer would be the same
-    # misattribution one field over.
-    write_answer_marker(item.get("producer_id", ""), "", "operator")
+    # ⚠️ The party is DERIVED FROM THE ARM, never hardcoded. It used to be the literal
+    # `operator` here, on the reading that this branch's only caller is
+    # `/supervisor:attention-next` relaying the operator's words. Measured 2026-12-06: a
+    # goal manager answering `--by goal-manager` wrote an `answerer_kind: operator`
+    # marker, which counts a manager's answer as operator load and makes any "zero
+    # answered by a manager" criterion unable to fail. The session is `resolved_by` only
+    # for a lower arm; the board and the operator are arms, not sessions, so the
+    # operator's marker keeps `answerer_session` empty.
+    answerer_session, answerer_kind = answerer_for_arm(answered_by, resolved_by)
+    write_answer_marker(item.get("producer_id", ""), answerer_session, answerer_kind)
+    print_finality(item_id, out)
     print(target_line(item.get("producer_id", ""), registry), file=out)
     return 0
 
@@ -775,6 +814,70 @@ def is_operator_arm(answered_by):
     return (by in OPERATOR_ARM_EXACT
             or any(s in by for s in OPERATOR_ARM_SUBSTR)
             or by.startswith(OPERATOR_ARM_PREFIX))
+
+
+def answerer_for_arm(answered_by, resolved_by):
+    """The `(session, kind)` marker pair for the arm that answered, derived from the arm.
+
+    Derived, never defaulted. The message path hardcoded `operator` for every settle,
+    on the reading that its only caller is `/supervisor:attention-next` relaying the
+    operator's words -- so a goal manager answering with `--by goal-manager` wrote an
+    `answerer_kind: operator` marker. Measured 2026-12-06 on cards `2e7379e0...` and
+    `be4c0716...`: both answered by a manager, both recorded as the operator, which
+    counts a manager's answer as operator load and makes any "zero answered by a
+    manager" criterion unable to fail. The arm is the only evidence this script has,
+    and it already separates the operator's own surfaces from every lower one.
+    """
+    if is_operator_arm(answered_by):
+        # The board and the operator are arms, not sessions: naming the relaying
+        # session as the answerer would be the same misattribution one field over.
+        return "", "operator"
+    return (resolved_by or ""), "manager"
+
+
+def message_answer_fields(item, decision):
+    """The store-body fields a message-class `--decision` names, or a refusal.
+
+    A `message` card's answer is the option label that was picked, not a permission
+    verdict: the store records the label as `answer: {kind, value}` and a verdict as
+    `decision`. Before this the message branch passed NEITHER, so every `--decision`
+    on a message card was accepted, dropped and reported as `ANSWERED`.
+    """
+    if not decision:
+        return {}, ""
+    if decision in DECISIONS:
+        return {"decision": decision}, ""
+    labels = [
+        str(option.get("label"))
+        for option in (item.get("options") or [])
+        if isinstance(option, dict) and option.get("label")
+    ]
+    if decision in labels:
+        return {"answer": {"kind": "option", "value": decision}}, ""
+    if labels:
+        return {}, (
+            "%r is neither a decision (%s) nor one of this card's options (%s)"
+            % (decision, "|".join(DECISIONS), ", ".join(labels))
+        )
+    return {}, (
+        "%r is not a decision (%s), and this card declares no options to match it "
+        "against" % (decision, "|".join(DECISIONS))
+    )
+
+
+def print_finality(item_id, out):
+    """Say, at write time, that the record this command just made cannot be corrected.
+
+    The store's answer is a compare-and-set: a second verdict on the same card is
+    refused with ALREADY_ANSWERED, so a wrong or empty answer consumes the card.
+    Saying so on the success path is the only moment the caller can still act.
+    """
+    print(
+        f"FINAL: {item_id} is now answered -- the store refuses a second verdict "
+        "(ALREADY_ANSWERED), so a wrong or empty answer cannot be corrected. "
+        "Read the record back before reporting this gate settled.",
+        file=out,
+    )
 
 
 def permission_tier_refusal(item, answered_by):
@@ -907,6 +1010,13 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
     print(f"RESOLVED_BY: {recorded_resolver}" if recorded_resolver else
           "RESOLVED_BY: unknown -- CLAUDE_CODE_SESSION_ID unset, so this item will read as unresolved", file=out)
     print(f"DECISION: {decision}", file=out)
+    # The same attribution marker the message path writes. This branch wrote none at all,
+    # so the hook stamped `no_answerer` and a manager's verdict was as unattributed as an
+    # operator's — the ledger could not tell the two apart, which is the one thing the
+    # manager-answered share is computed from. Derived from the arm, never defaulted.
+    answerer_session, answerer_kind = answerer_for_arm(answered_by, resolved_by)
+    write_answer_marker(item.get("producer_id", ""), answerer_session, answerer_kind)
+    print_finality(item_id, out)
     by = carrier or "unknown carrier"
     if status == "delivered":
         print(f"DELIVERY: delivered by {by} -- do NOT SendMessage", file=out)

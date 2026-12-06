@@ -123,7 +123,7 @@ class AnswerGateTest(unittest.TestCase):
              mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
              mock.patch.object(aa, "ATTENTION_STATE_DIR", tempfile.mkdtemp()), \
              mock.patch.object(aa, "_sleep", lambda _s: None):
-            rc = aa.cmd_answer("i1", "arm", self.REG, out=out, decision=decision)
+            rc = aa.cmd_answer("i1", aa.DEFAULT_ARM, self.REG, out=out, decision=decision)
         return rc, out.getvalue(), posted
 
     def test_winner_prints_target(self):
@@ -258,7 +258,7 @@ class AnswerGateTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
         self.assertNotIn("LOST:", out)
-        self.assertIn("arm", out)            # the arm that was refused is named
+        self.assertIn(aa.DEFAULT_ARM, out)   # the arm that was refused is named
         self.assertIn("time-bounded", out)   # it is a window, not a terminal refusal
         self.assertIn("retry after the 120 s grace window", out)
         self.assertNotIn("TARGET", out)
@@ -1231,6 +1231,154 @@ class OperatorReservedPickTest(unittest.TestCase):
 
     def test_bare_settle_is_refused_too(self):
         self.assertRefused("operator-only ask", answer_text="")
+
+
+class MessageAnswerDecisionAndPartyTest(unittest.TestCase):
+    """A message-class answer stores what it was given, and names who gave it.
+
+    Measured 2026-12-06 on two live cards (`2e7379e0…`, `be4c0716…`): each was
+    answered with `--by goal-manager --decision deny` and `--decision 'run it'`,
+    each printed `ANSWERED`, and each stored `decision: null · answer: null`
+    with an `answerer_kind: operator` marker beside it. Three defects in one
+    branch -- the decision never reached the body, the party was hardcoded, and
+    neither was announced as final.
+    """
+
+    # A UUID, because `write_answer_marker` refuses anything else (it validates before
+    # interpolating the value into a path). The registry names it, so the operator-arm
+    # case still resolves a TARGET.
+    PRODUCER = "11111111-2222-4333-8444-555555555555"
+    REG = [_session(PRODUCER, "Asker")]
+    ITEM = {"item_id": "i1", "answer_mechanism": "message", "producer_id": PRODUCER,
+            "options": [{"label": "run it", "recommended": True},
+                        {"label": "no", "recommended": False}]}
+
+    def _run(self, by="goal-manager", decision="", item=None, post=None):
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        if post is None:
+            post = lambda *_a, **_k: {"answered_at": "t", "answered_by": by}
+        with mock.patch.object(aa, "fetch_item", return_value=item or self.ITEM), \
+             mock.patch.object(aa, "post_answer", side_effect=post) as posted, \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out, decision=decision)
+        return rc, out.getvalue(), posted, state
+
+    def _marker(self, state):
+        with open(os.path.join(state, self.PRODUCER + ".answer.json")) as fh:
+            return json.load(fh)
+
+    # SC1 -- a decision that is given is stored.
+    def test_a_verdict_reaches_the_decision_field(self):
+        rc, _, posted, _ = self._run(decision="deny")
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.args[3], "deny")
+
+    def test_an_option_label_reaches_the_answer_field(self):
+        rc, _, posted, _ = self._run(decision="run it")
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["answer"],
+                         {"kind": "option", "value": "run it"})
+
+    def test_an_unrecognised_decision_is_refused_before_the_write(self):
+        rc, out, posted, _ = self._run(decision="maybe")
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn("run it", out)  # the refusal names the card's own options
+        posted.assert_not_called()
+
+    def test_a_bare_settle_by_a_manager_is_refused_before_the_write(self):
+        # A manager's bare settle stores nothing and delivers nothing: the message
+        # path's delivery is the CALLER's SendMessage, and a manager has no words of
+        # the operator's to relay. Storing nothing is the defect, so refuse instead.
+        rc, out, posted, _ = self._run(by="goal-manager")
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn("no answer", out)
+        posted.assert_not_called()
+
+    def test_a_bare_settle_by_the_operator_arm_is_still_allowed(self):
+        # `/supervisor:attention-next` settles a message card and delivers the
+        # operator's own words by SendMessage. Refusing that would delete the relay.
+        rc, out, posted, _ = self._run(by=aa.DEFAULT_ARM)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("TARGET: Asker", out)
+        posted.assert_called_once()
+
+    # SC2 -- the party is the party that answered.
+    def test_a_manager_arm_is_marked_a_manager(self):
+        rc, _, _, state = self._run(decision="run it")
+        self.assertEqual(rc, 0)
+        marker = self._marker(state)
+        self.assertEqual(marker["answerer_kind"], "manager")
+        self.assertEqual(marker["answerer_session"], "mgr-1")
+
+    # SC3 -- omitting the party cannot read as success.
+    def test_omitting_the_party_cannot_produce_an_operator_marker(self):
+        rc, _, _, state = self._run(decision="allow", by="goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertNotEqual(self._marker(state)["answerer_kind"], "operator")
+
+    def test_the_operator_arm_still_marks_the_operator(self):
+        rc, _, _, state = self._run(by="operator", decision="allow")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self._marker(state)["answerer_kind"], "operator")
+
+    # SC4 -- finality is announced at write time.
+    def test_a_successful_answer_announces_finality(self):
+        rc, out, _, _ = self._run(decision="deny")
+        self.assertEqual(rc, 0)
+        self.assertIn("FINAL:", out)
+
+
+class PermissionAnswerMarkerTest(unittest.TestCase):
+    """A permission answer writes the same attribution marker the message path does.
+
+    The permission branch wrote no marker at all, so the hook stamped
+    `no_answerer` -- an answer given by a manager and one given by the operator
+    were equally unattributed. Derived from the arm, never defaulted.
+    """
+
+    REG = [_session("p1", "Asker")]
+    PRODUCER = "22222222-3333-4444-8555-666666666666"
+    ITEM = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": PRODUCER,
+            "payload": "Bash: git status"}
+
+    def _run(self, by):
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        delivery = {"item_id": "i1", "status": "delivered", "carrier": "supervisor:attention-poll"}
+        with mock.patch.object(aa, "fetch_item", return_value=self.ITEM), \
+             mock.patch.object(aa, "post_answer",
+                               return_value={"answered_at": "t", "answered_by": by}), \
+             mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"), \
+             mock.patch.object(aa, "_sleep", lambda _s: None):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out, decision="allow")
+        path = os.path.join(state, self.PRODUCER + ".answer.json")
+        marker = None
+        if os.path.exists(path):
+            with open(path) as fh:
+                marker = json.load(fh)
+        return rc, out.getvalue(), marker
+
+    def test_a_manager_arm_is_marked_a_manager(self):
+        rc, _, marker = self._run("goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertIsNotNone(marker)
+        self.assertEqual(marker["answerer_kind"], "manager")
+
+    def test_the_operator_arm_is_marked_the_operator(self):
+        rc, _, marker = self._run("operator")
+        self.assertEqual(rc, 0)
+        self.assertEqual(marker["answerer_kind"], "operator")
+
+    def test_a_permission_answer_announces_finality(self):
+        rc, out, _ = self._run("goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertIn("FINAL:", out)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ Print the output verbatim, then stop. Each item shows its `item_id`, its questio
    ```bash
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-answer.py answer <ITEM_ID> [--decision allow|deny]
    ```
-   A `permission`-class item **needs** the flag and is refused without it. A `message`-class item ignores it, so passing it for a message whose answer happens to be the word "allow" changes nothing.
+   A `permission`-class item **needs** the flag and is refused without it. On a `message`-class item `allow` / `deny` is stored as the item's verdict, and any other value is stored as the chosen option's label -- so pass the card's own label when the operator picked one, and a value that is neither a verdict nor one of the card's options is refused before anything is written.
 2. Branch on the output — never on anything else:
    - `ANSWERED:` then `TARGET: <name>` → call `SendMessage` with `to` = `<name>` exactly, and `message` = `Operator answer, via attention stack (item <ITEM_ID>): <ANSWER>`. Report the item id and the recipient.
    - `ANSWERED:` then `DELIVERY: delivered by <carrier>` → do **not** send anything. Report: the verdict was delivered and the store recorded the carrier's attempt. **There is no session to message here**, and messaging one would be a relay — a session cannot release another session's parked gate.
