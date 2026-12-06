@@ -206,9 +206,13 @@ func standingGrantAllows(
 	if !ok {
 		return nil, false
 	}
-	// The session id is not in scope on this path: a standing grant is matched against
-	// the question, not a caller. The refusal record still carries the gate id, tier and
-	// form, which is what the timeout denial reads.
+	// ⚠️ The recorder is dropped on THIS path deliberately. A standing grant is
+	// re-classified at the park site, where no manager has been asked anything — writing
+	// a refusal record here would make the timeout denial tell the worker "your manager
+	// was refused" when no manager was ever involved, and because a refusal outranks the
+	// wake line it would also mask a `send-failed` / `no-manager` wake. Only the answer
+	// path (RefuseSettledAnswer) records a refusal.
+	guard.Recorder = nil
 	if guard.Refusal(ctx, &question, "") != "" {
 		return nil, false
 	}
