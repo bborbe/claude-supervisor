@@ -122,6 +122,15 @@ var servedVaultFamiliesFlag = flag.String("served-vault-families", "",
 	"comma-separated vault families a running daemon serves, e.g. 'private,seibert'; "+
 		"required by -vault-coverage-check")
 
+// vaultProbeIntervalFlag is the cadence of the Full Disk Access probe.
+//
+// The probe exists because `brew upgrade --cask claude-wrapper` replaces the
+// binary under a running daemon and macOS re-evaluates the Full Disk Access
+// grant against the new one: every vault read then returns EPERM and the daemon
+// says so only on stderr. 0 disables the probe.
+var vaultProbeIntervalFlag = flag.Duration("vault-probe-interval", pkg.DefaultVaultProbeInterval,
+	"how often to check that the daemon can still read each configured vault; 0 disables the probe")
+
 func registerFlaggedTickFlags() flaggedTickFlags {
 	return flaggedTickFlags{
 		interval: flag.Duration("flagged-tick-interval", pkg.DefaultFlaggedTickInterval,
@@ -696,8 +705,12 @@ func startLifecycleJobs(
 	registry pkg.SessionRegistry,
 	heartbeats pkg.HeartbeatReader,
 	vaults pkg.VaultLister,
+	attentionURL string,
+	vaultProbeInterval time.Duration,
 ) {
-	jobs := lifecycleJobs(ctx, supervisor, now, registry, heartbeats, vaults)
+	jobs := lifecycleJobs(
+		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
+	)
 	for _, job := range jobs {
 		go func(j interface {
 			Run(context.Context) error
@@ -718,6 +731,8 @@ func lifecycleJobs(
 	registry pkg.SessionRegistry,
 	heartbeats pkg.HeartbeatReader,
 	vaults pkg.VaultLister,
+	attentionURL string,
+	vaultProbeInterval time.Duration,
 ) []interface{ Run(context.Context) error } {
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
@@ -734,6 +749,23 @@ func lifecycleJobs(
 		// last launchd tick of this row: its reading ran from outside the fleet,
 		// over a store this process owns.
 		&pkg.SessionExitDailyJob{Now: now},
+	}
+	// The Full Disk Access probe. A cask upgrade replaces the binary under the
+	// running daemon, macOS re-evaluates the grant against the new one, and every
+	// vault read then returns EPERM — logged to stderr and read by nobody. The
+	// probe turns that into an attention card, once per outage-day.
+	if vaultProbeInterval > 0 {
+		if configured, listErr := vaults.List(ctx); listErr != nil {
+			log.Printf("WARNING: vault probe not started, vault list failed: %v", listErr)
+		} else {
+			jobs = append(jobs, &pkg.VaultProbeJob{
+				Vaults:   configured,
+				Poster:   pkg.NewAttentionPoster(attentionURL, nil),
+				Cards:    pkg.NewBoardCardHistory(attentionURL, nil),
+				Interval: vaultProbeInterval,
+				Now:      func() time.Time { return now.Now().Time() },
+			})
+		}
 	}
 	// The one ReaperJob replaces IdleReaperJob and the round's four reap rows.
 	reaperJob, err := newReaperJob(ctx, supervisor, registry, heartbeats, vaults, now)
@@ -972,7 +1004,10 @@ func startFleetFaces(
 	}, ledger, registry, now)
 
 	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
-	startTickJobs(ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open, stateDir, now)
+	startTickJobs(
+		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
+		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
+	)
 
 	startFleetPusherJobs(
 		ctx, registry, attentionURL, fleetPusherHeartbeat,
