@@ -5,11 +5,32 @@
 package pkg
 
 import (
+	"context"
+	stderrors "errors"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+// erroringStopMarkerReader stands in for an unreadable sweep-gate state dir.
+type erroringStopMarkerReader struct{}
+
+func (erroringStopMarkerReader) StopInstant(
+	context.Context, string, string,
+) (*time.Time, error) {
+	return nil, stderrors.New("state dir unreadable")
+}
+
+// fixedStopMarkerReader returns one marker instant for every row.
+type fixedStopMarkerReader struct{ at time.Time }
+
+func (r fixedStopMarkerReader) StopInstant(
+	context.Context, string, string,
+) (*time.Time, error) {
+	at := r.at
+	return &at, nil
+}
 
 // The stand-down rule is ordering, not presence: a row the operator stopped is
 // reopened only when the operator flagged it again strictly after the stop. The
@@ -127,5 +148,51 @@ var _ = ginkgo.Describe("the sweep-gate marker is the same stand-down as the pag
 		)
 		gomega.Expect(refused).To(gomega.BeFalse())
 		gomega.Expect(skipped).To(gomega.BeFalse())
+	})
+})
+
+// The tick's own marker read and its fail-closed branch. Without this, dropping
+// the StopMarkers wiring or swallowing the read error would leave the suite
+// green: the decision-level tests above pass the marker instant directly and
+// never exercise classify's read.
+var _ = ginkgo.Describe("the tick reads the marker itself and holds when it cannot", func() {
+	now := time.Date(2026, 11, 24, 20, 0, 0, 0, time.UTC)
+
+	ginkgo.It("holds a row on the marker instant it read", func() {
+		tick := &FlaggedTick{
+			OwnVault: DaemonVault{Name: "private-personal"},
+			StopMarkers: fixedStopMarkerReader{
+				at: time.Date(2026, 11, 24, 18, 5, 33, 0, time.UTC),
+			},
+			Logf: func(string, ...any) {},
+		}
+		reason, action, _ := tick.classify(
+			context.Background(),
+			FlaggedRow{
+				Vault: "private-personal", Kind: "task", Name: "marker-held",
+				Liveness: "ABSENT",
+			},
+			nil, nil, nil, nil, now, false, taskSessionLiveness{},
+		)
+		gomega.Expect(action).To(gomega.Equal(rowSkipped))
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("holds a row when the stop-marker read fails", func() {
+		tick := &FlaggedTick{
+			OwnVault:    DaemonVault{Name: "private-personal"},
+			StopMarkers: erroringStopMarkerReader{},
+			Logf:        func(string, ...any) {},
+		}
+		reason, action, _ := tick.classify(
+			context.Background(),
+			FlaggedRow{
+				Vault: "private-personal", Kind: "task", Name: "marker-read-fails",
+				Liveness: "ABSENT",
+			},
+			nil, nil, nil, nil, now, false, taskSessionLiveness{},
+		)
+		gomega.Expect(action).To(gomega.Equal(rowSkipped))
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
 	})
 })

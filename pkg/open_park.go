@@ -37,8 +37,8 @@ type OpenPark struct {
 	// Kind is "stopped", "sleeping" or "defer"; empty means not parked.
 	Kind string
 	// Marker is the marker FILE name that holds the subject
-	// (`topic--echo-sky-run.sleeping`), or the page field for a defer
-	// (`defer_date`).
+	// (`topic--echo-sky-run.sleeping`), the page field `stopped` for a page-only
+	// stand-down, or the page field for a defer (`defer_date`).
 	Marker string
 	// Instant is the marker's own instant, verbatim: the stand-down time, the
 	// sleep-until, or the page's `defer_date`. Never re-derived from a timestamp

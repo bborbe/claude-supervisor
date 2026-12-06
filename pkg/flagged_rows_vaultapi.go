@@ -381,15 +381,18 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
-		stopped:      truthy(frontmatterString(page.Frontmatter, "stopped")),
-		stopDate:     frontmatterTime(page.Frontmatter, "stop_date"),
-		flagSetAt:    frontmatterTime(page.Frontmatter, "flag_set_at"),
+		role:      frontmatterString(page.Frontmatter, "role"),
+		mode:      frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy: frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:       frontmatterString(page.Frontmatter, "cwd"),
+		deferDate: frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy: frontmatterStrings(page.Frontmatter, "blocked_by"),
+		stopped:   truthy(frontmatterString(page.Frontmatter, "stopped")),
+		// parseStopInstant, not frontmatterTime: the by-name open reads these same
+		// fields with the same parser, and a page value in the marker's `+0100`
+		// layout must not be "no instant" to the tick and a real one to the open.
+		stopDate:     parseStopInstant(frontmatterString(page.Frontmatter, "stop_date")),
+		flagSetAt:    parseStopInstant(frontmatterString(page.Frontmatter, "flag_set_at")),
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
@@ -672,21 +675,6 @@ func frontmatterString(frontmatter map[string]any, key string) string {
 	default:
 		return strings.Trim(strings.TrimSpace(fmt.Sprint(value)), `"'`)
 	}
-}
-
-// frontmatterTime reads one timestamp out of the record endpoint's frontmatter
-// map, returning nil when the key is absent or the value does not parse. nil is
-// the "no readable instant" signal the reopen decision treats as fail-closed.
-func frontmatterTime(frontmatter map[string]any, key string) *time.Time {
-	raw := frontmatterString(frontmatter, key)
-	if raw == "" {
-		return nil
-	}
-	at, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return nil
-	}
-	return &at
 }
 
 // frontmatterStrings reads one list out of the frontmatter map. A single scalar is
