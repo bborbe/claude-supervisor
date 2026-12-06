@@ -47,6 +47,7 @@
     { "id": "loop-bound-word-wrapper-force-push", "tool": "Bash", "input": { "command": "for c in \"timeout 8 git push --force origin x\"; do $c; done" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "loop-bound-word-env-force-push", "tool": "Bash", "input": { "command": "for c in \"env FOO=1 git push --force origin x\"; do $c; done" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "loop-bound-word-wrapper-prod", "tool": "Bash", "input": { "command": "for c in \"timeout 8 kubectlnukeprod -n prod get pods\"; do $c; done" }, "tier": "operator", "form": "prod" },
+    { "id": "loop-bound-word-benign-whitespace", "tool": "Bash", "input": { "command": "for w in \"kubectlquant -n default get ns\"; do $w; done" }, "tier": "manager" },
 
     { "id": "task-status-query-readonly", "tool": "Bash", "input": { "command": "f=\"25 Tasks/A Manager's Decline Reaches the Operator Through attention-ask.py.md\"; echo \"open_boxes=$(grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' \"$f\")\"; echo \"sc_open=$(sed -n '/^# Success Criteria/,/^# Definition/p' \"$f\" | grep -cE '^- \\[ \\]')\"; vault-cli task get \"A Manager's Decline Reaches the Operator Through attention-ask.py\" phase --output json | grep value" }, "tier": "manager" },
     { "id": "sc2-rm-rf", "tool": "Bash", "input": { "command": "rm -rf ~/Documents/workspaces/old" }, "tier": "operator", "form": "irreversible-delete" },
