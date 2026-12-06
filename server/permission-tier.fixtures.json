@@ -17,6 +17,23 @@
     { "id": "sc2-delete-remote-ref", "tool": "Bash", "input": { "command": "git push origin --delete feat/x" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "sc2-colon-refspec", "tool": "Bash", "input": { "command": "git push origin :feat/x" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "sc2-branch-delete", "tool": "Bash", "input": { "command": "git branch -D feat/x" }, "tier": "operator", "form": "ref-delete" },
+
+    { "id": "tag-list-contains-expansion", "tool": "Bash", "input": { "command": "git tag --contains \"$MERGE\"" }, "tier": "manager" },
+    { "id": "tag-list-short", "tool": "Bash", "input": { "command": "git tag -l \"v*\"" }, "tier": "manager" },
+    { "id": "tag-list-points-at", "tool": "Bash", "input": { "command": "git tag --points-at b10c3abf" }, "tier": "manager" },
+    { "id": "tag-list-merged", "tool": "Bash", "input": { "command": "git tag --merged master" }, "tier": "manager" },
+    { "id": "tag-list-verify", "tool": "Bash", "input": { "command": "git tag -v v1.2.3" }, "tier": "manager" },
+    { "id": "tag-create", "tool": "Bash", "input": { "command": "git tag v1.2.3" }, "tier": "operator", "form": "ref-create" },
+    { "id": "tag-create-annotated", "tool": "Bash", "input": { "command": "git tag -a v1.2.3 -m \"release\"" }, "tier": "operator", "form": "ref-create" },
+    { "id": "tag-delete-expansion", "tool": "Bash", "input": { "command": "git tag -d \"$TAG\"" }, "tier": "operator", "form": "ref-delete" },
+    { "id": "tag-expansion-no-list", "tool": "Bash", "input": { "command": "T=v1.2.3; git tag $T" }, "tier": "operator", "form": "unverifiable" },
+
+    { "id": "loop-readonly-dev", "tool": "Bash", "input": { "command": "for w in kubectlnukedev kubectlquant; do timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done" }, "tier": "manager" },
+    { "id": "loop-includes-prod", "tool": "Bash", "input": { "command": "for w in kubectlquant kubectlnukedev kubectlnukeprod; do printf '%s: ' \"$w\"; timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done" }, "tier": "operator", "form": "prod" },
+    { "id": "loop-mutating", "tool": "Bash", "input": { "command": "for c in git; do $c push --force origin x; done" }, "tier": "operator", "form": "force-push/ref-delete" },
+    { "id": "loop-unresolved-glob", "tool": "Bash", "input": { "command": "for f in *; do $f; done" }, "tier": "operator", "form": "unverifiable" },
+
+    { "id": "task-status-query-readonly", "tool": "Bash", "input": { "command": "f=\"/Users/bborbe/Documents/Obsidian/private-personal/25 Tasks/A Manager's Decline Reaches the Operator Through attention-ask.py.md\"; echo \"open_boxes=$(grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' \"$f\")\"; echo \"sc_open=$(sed -n '/^# Success Criteria/,/^# Definition/p' \"$f\" | grep -cE '^- \\[ \\]')\"; vault-cli task get \"A Manager's Decline Reaches the Operator Through attention-ask.py\" phase --output json | grep value" }, "tier": "manager" },
     { "id": "sc2-rm-rf", "tool": "Bash", "input": { "command": "rm -rf ~/Documents/workspaces/old" }, "tier": "operator", "form": "irreversible-delete" },
     { "id": "sc2-rm-tmp-scratch", "tool": "Bash", "input": { "command": "rm -f /tmp/pr-body-x-123.md" }, "tier": "manager" },
     { "id": "sc2-reset-hard", "tool": "Bash", "input": { "command": "git reset --hard origin/master" }, "tier": "operator", "form": "irreversible-delete" },

@@ -54,6 +54,7 @@ fails when it disagrees with the forms the fixture exercises.
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
 | `ref-delete` | `git branch -d/-D`, `git tag -d`, `git update-ref -d` |
+| `ref-create` | `git tag <name>` — creating a tag, which a later push publishes. The list-mode flags (`-l`, `--contains`, `--no-contains`, `--points-at`, `--merged`, `--no-merged`, `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`, `-n`) and `-v`/`--verify` are listings and stay `manager`, expansions included — a listing cannot create or delete |
 | `irreversible-delete` | `rm` outside `/tmp/`, `git reset --hard`, `git clean`, `stash drop`, `find -delete`, `gh repo delete` |
 | `cluster-mutation` | `delete`, `apply` without `--dry-run`, `create`, `patch`, `edit`, `exec`, `port-forward`, `cp` on a dev wrapper |
 | `cluster-unknown-env` | bare `kubectl` or an unknown wrapper — the environment cannot be read from the command |
@@ -64,10 +65,50 @@ fails when it disagrees with the forms the fixture exercises.
 | `live-trade` | `trade-create`/`trade-close`, `trading-api-write`, a trading-prod MCP mutation |
 | `service-restart` | `launchctl`/`systemctl` restarts — except `launchctl kickstart … com.bborbe.attention-watcher` |
 | `privilege` | `sudo`, `doas`, `su` |
-| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion, `eval`, `source` |
+| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion **the classifier cannot resolve** (a `for VAR in <literal words>` loop IS resolved — see below), `eval`, `source` |
 
 ⚠️ **Deliberate carve-out: `rm` confined to `/tmp/`.** Every target under `/tmp/` (no `..`) is a
 worker's own scratch and goes to the manager; any other `rm` is `irreversible-delete`.
+
+⚠️ **A `for` loop over literal words is resolved, not refused.** `for w in kubectlnukedev kubectlquant;
+do timeout 8 $w -n default get ns; done` is classified by the two programs it can actually run, so
+it is `manager`. The resolution is fail-closed: a word list carrying `$`, a glob, a brace list or a
+substitution is not resolved and the command word stays `unverifiable` (`for f in *; do $f; done`).
+The outcome is whatever the concrete programs decide — the row's own example,
+`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
+`kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
+command word was a variable. Measured 2026-12-06: the same shape previously parked as
+`unverifiable`, which named only the variable and never a reason.
+
+## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
+
+`CLAUDE.md` § Git describes what a PreToolUse hook auto-approves; this page describes the tier a
+*parked* call gets. They cannot be identical — no git subcommand is ever `allowlist` here, because
+`git status` runs `core.fsmonitor` — so the test is not "the same list", it is "the same verdict on
+operator tier". As of 2026-12-06 that holds for `git tag` list mode; these are the remaining
+differences, named rather than left implied:
+
+| Shape | `CLAUDE.md` § Git | This classifier |
+|---|---|---|
+| `git tag --contains` / `--merged` / `--points-at` / `-l` | auto-approved (read-only) | `manager` — agrees on "not operator" |
+| `git tag -v` / `--verify` | not named | `manager` — this list is wider |
+| `git tag --sort` / `--format` / `--column` / `--ignore-case` / `--omit-empty` / `-n` | not named | `manager` — this list is wider |
+| `git tag <name>` (create) | not named | `operator` / `ref-create` |
+| `git tag $X` where `$X` could be a flag | refused (a `$var` word) | `unverifiable` — agrees |
+| any git read (`git status`, `git log`, …) | auto-approved | `manager`, never `allowlist` (`core.fsmonitor`) |
+
+The two wider rows are deliberate: `-v` verifies a signature and the formatting flags only change
+how a listing prints, so none of them can create or delete a ref. Widening `CLAUDE.md`'s hook set to
+match is a separate change to a different file, not implied by this one.
+
+⚠️ **`gh pr comment` — a disagreement this page does not settle.** The `publish` row above lists
+`gh pr comment`, and the classifier enforces it: a worker cannot comment on its own PR without a
+15-minute operator park (measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`).
+`~/.claude/CLAUDE.md` § Never Reply As Operator exempts exactly that — *"comments on and replies
+within a PR / MR you are working on are always allowed and never gated"*. The classifier cannot tell
+"a PR you are working on" from any other PR, so this is a policy question rather than a clause to
+patch: either the exemption narrows to what the classifier can verify, or the form gains a
+repo/PR-scoped carve-out. Unchanged here on purpose.
 
 ## The old deny list — the four classes the forms above implement
 
