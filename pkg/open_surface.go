@@ -89,6 +89,44 @@ func (s *OpenSurface) Serve(
 	return encoded, nil
 }
 
+// ServeTick decodes body, validates every row, opens them in TICK mode and
+// returns the marshalled OpenResponseBody.
+//
+// ⚠️ **This is the daemon's own open path, and it is the only one a keep-alive
+// procedure may use.** The daemon has no caller session by design, so
+// `OpenRequest` — which refuses an empty caller with `no-caller-session` —
+// refuses every row the tick submits. Measured 2026-12-05: the dead-worker
+// opener called `Serve` with `""` and 92 opens were refused `no-caller-session`
+// while the log still recorded `resumed`.
+//
+// The refusal verdicts are returned in the body, not as an error: a refused open
+// is a decision, and the caller inspects `Verdicts[i].Reason` to tell an accepted
+// open from a refused one.
+func (s *OpenSurface) ServeTick(
+	ctx context.Context,
+	body []byte,
+) ([]byte, error) {
+	var request OpenRequestBody
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, errors.Wrapf(
+			ctx, ErrInvalidOpenRequest, "body is not a JSON open request: %v", err,
+		)
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list vaults failed")
+	}
+	if err := ValidateOpenRows(ctx, request.Rows, vaults); err != nil {
+		return nil, err
+	}
+	verdicts := s.Executor.OpenTick(ctx, request.Rows)
+	encoded, err := json.Marshal(OpenResponseBody{Verdicts: verdicts})
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "marshal open verdicts failed")
+	}
+	return encoded, nil
+}
+
 // ValidateOpenRows refuses a malformed request before anything is opened.
 //
 // Every refusal wraps ErrInvalidOpenRequest and names the row index. first_step
