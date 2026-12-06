@@ -556,8 +556,19 @@ def _gh(env, argv):
         return "publish"  # dispatches a workflow, which may deploy
     if a[:1] == ["release"] and a[1:2] and a[1] in ("create", "edit", "delete", "upload"):
         return "publish"
-    if a[:2] in (["pr", "comment"], ["issue", "create"], ["issue", "comment"], ["pr", "review"]):
+    if a[:2] in (["issue", "create"], ["issue", "comment"], ["pr", "review"]):
         return "publish"
+    # ⚠️ `gh pr comment` is NOT `publish`. `~/.claude/CLAUDE.md` § Never Reply As Operator
+    # exempts it by name — "comments on and replies within a PR / MR you are working on are
+    # always allowed and never gated" — and the two authorities disagreed until 2026-12-06:
+    # the classifier parked every comment as operator-tier while the written rule granted it.
+    # A PR comment is reversible (edit/delete), reaches no secret, merges nothing and deploys
+    # nothing, so the exemption is the side that wins. `pr review` STAYS publish: it submits a
+    # verdict on someone else's change, which the same rule excludes. The classifier cannot
+    # tell "a PR you are working on" from any other PR, so the condition stays a behavioural
+    # rule the worker follows; what this arm guarantees is that the operator is not asked.
+    if a[:2] == ["pr", "comment"]:
+        return None
     if a[:2] == ["auth", "token"] or a[:1] == ["secret"]:
         return "secret"
     if a[:1] == ["repo"] and a[1:2] and a[1] in ("delete", "archive", "edit", "rename"):
@@ -1351,9 +1362,23 @@ def parse_payload(payload):
     return tool, {"raw": rest}
 
 
-def tier_for_payload(payload, allowlist_entries=None):
-    """Classify a stored card payload. A payload cut at the store's cap is `operator`."""
-    if isinstance(payload, str) and len(payload) >= PAYLOAD_CAP:
+def tier_for_payload(payload, allowlist_entries=None, capped=True):
+    """Classify a card payload. `capped` says the caller's copy was cut at the STORE's cap.
+
+    ⚠️ The cap belongs to the store, not to this function: `eventIngestPayloadLimit` truncates
+    a card payload to 2000 runes on ingest (`attention-controller`
+    `pkg/event-ingest-store-sink.go`), so a payload READ BACK from the store at that length may
+    be missing its tail — and the tail could carry the `git push --force`. Refusing it is a
+    length-dependent verdict on purpose.
+
+    ⚠️ It must NOT be applied to a payload the caller holds in full. `attention-ask.py post`
+    classifies the producer's OWN payload, which no store has touched: a 2500-character ask was
+    refused as `payload truncated at the store cap` when nothing had truncated it (measured
+    2026-12-06 — five cards that day carried 2087–4000-rune details and were refused on length
+    alone). `capped=False` is that caller's claim, and only a caller holding the full text may
+    make it. The default stays fail-closed, so an unmodified caller keeps the safe reading.
+    """
+    if capped and isinstance(payload, str) and len(payload) >= PAYLOAD_CAP:
         return {"tier": "operator", "form": "unverifiable", "reason": "payload truncated at the store cap"}
     tool, inp = parse_payload(payload)
     if tool is None:
