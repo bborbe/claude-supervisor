@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.5
 
 - fix: **`gh pr comment` is `manager`, not `publish` — the classifier now agrees with the written exemption it was contradicting.** `~/.claude/CLAUDE.md` § Never Reply As Operator exempts *"comments on and replies within a PR / MR you are working on"* by name, while `_gh()` returned `publish` for `pr comment`, so a worker could not record its own review round without a 15-minute operator park (measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`, and the contradiction was already written down in `docs/permission-allowlist.md` as an unsettled question). The exemption wins: a PR comment is reversible, reaches no secret, merges nothing and deploys nothing. `gh pr review` stays `publish` (it submits a verdict on someone else's change) and so do `gh issue create`/`comment` (they reply outside the PR's diff). Cost recorded rather than implied: a worker may now comment on a PR it is not working on with no operator in the loop — an out-of-scope public comment, removed by deleting it. Change set: `scripts/permission-tier.py`, `server/permission-tier.fixtures.json`, `scripts/tests/test_permission_tier.py`, `docs/permission-allowlist.md`, `CHANGELOG.md`. Task: d3888955-1664-47bb-bedb-d770c72b39f5
 
