@@ -387,7 +387,7 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 		cwd:          frontmatterString(page.Frontmatter, "cwd"),
 		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
 		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
-		stopped:      frontmatterString(page.Frontmatter, "stopped") == "true",
+		stopped:      truthy(frontmatterString(page.Frontmatter, "stopped")),
 		stopDate:     frontmatterTime(page.Frontmatter, "stop_date"),
 		flagSetAt:    frontmatterTime(page.Frontmatter, "flag_set_at"),
 		progressHash: progressHash,

@@ -132,30 +132,8 @@ func (r *sweepGateParkReader) Park(
 		}
 		markerAt = parseStopInstant(markerRaw)
 	}
-	pageStopped := truthy(page.Fields["stopped"])
-	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
-	var pageAt *time.Time
-	if pageStopped {
-		pageAt = parseStopInstant(pageStopRaw)
-	}
-	// ONE rule over BOTH sources, the same one the tick runs: the later stop
-	// instant decides against the page's `flag_set_at`. Before this the marker
-	// ignored flag recency and the page field was ignored outright, so the open
-	// endpoint could refuse `parked` a row the tick reported `open` — and could
-	// open a row the tick held.
-	//
-	// An unreadable stop is fail-closed from either source: a `stopped: true`
-	// page with no parseable `stop_date`, and a `.stopped` marker whose content
-	// does not parse, both hold.
-	if (pageStopped && pageAt == nil) || (marker != "" && markerAt == nil) {
-		return OpenPark{Kind: OpenParkStopped, Marker: stopMarkerName(marker), Instant: stopInstantRaw(
-			marker, markerRaw, pageStopped, pageStopRaw)}, nil
-	}
-	if stopOutranksFlag(latestStop(pageAt, markerAt), pageFlagSetAt(page)) {
-		if pageAt != nil && (markerAt == nil || !markerAt.After(*pageAt)) {
-			return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}, nil
-		}
-		return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}, nil
+	if stop := r.stopPark(marker, markerRaw, markerAt, page, branch); stop.Kind != "" {
+		return stop, nil
 	}
 	sleepSlug := branch + "--" + slug
 	until, ok, err := readSleepMarker(ctx, dir, sleepSlug)
@@ -170,6 +148,47 @@ func (r *sweepGateParkReader) Park(
 		}, nil
 	}
 	return r.deferPark(page), nil
+}
+
+// stopPark resolves the stand-down from BOTH sources with the ONE rule the tick
+// runs, or returns the zero OpenPark when neither holds the row.
+//
+// marker/markerRaw/markerAt are the `.stopped` marker when one exists; page is
+// the row's page. An unreadable stop is fail-closed from either source: a
+// `stopped: true` page with no parseable `stop_date`, and a marker whose content
+// does not parse, both hold.
+func (r *sweepGateParkReader) stopPark(
+	marker, markerRaw string, markerAt *time.Time,
+	page OpenPage, branch string,
+) OpenPark {
+	pageStopped := truthy(page.Fields["stopped"])
+	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
+	var pageAt *time.Time
+	if pageStopped {
+		pageAt = parseStopInstant(pageStopRaw)
+	}
+	if (pageStopped && pageAt == nil) || (marker != "" && markerAt == nil) {
+		return OpenPark{
+			Kind:    OpenParkStopped,
+			Marker:  stopMarkerName(marker),
+			Instant: stopInstantRaw(marker, markerRaw, pageStopped, pageStopRaw),
+		}
+	}
+	// Only a TASK page is read for `flag_set_at`: the tick's row source reads it
+	// through taskFields, and a goal/topic row carries none. Using the page's value
+	// for a goal or topic would reopen a row the tick still holds — the same
+	// disagreement this rule removes, in the other direction.
+	var flagSetAt *time.Time
+	if branch == OpenKindTask {
+		flagSetAt = pageFlagSetAt(page)
+	}
+	if !stopOutranksFlag(latestStop(pageAt, markerAt), flagSetAt) {
+		return OpenPark{}
+	}
+	if pageAt != nil && (markerAt == nil || !markerAt.After(*pageAt)) {
+		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}
+	}
+	return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}
 }
 
 // deferPark reports a page `defer_date` that has not yet passed.
@@ -253,7 +272,15 @@ func (r *sweepGateParkReader) StopInstant(
 	if err != nil {
 		return nil, err
 	}
-	return parseStopInstant(raw), nil
+	at := parseStopInstant(raw)
+	if at == nil {
+		// A present marker whose content does not parse is fail-closed, exactly as
+		// Park reads it. Returning nil,nil here would let the tick reopen a row the
+		// open endpoint refuses.
+		return nil, errors.Wrapf(ctx, os.ErrInvalid,
+			"stop marker %s carries no parseable instant (%q)", marker, raw)
+	}
+	return at, nil
 }
 
 // stopMarkerName names the source of a fail-closed stop for the refusal text:

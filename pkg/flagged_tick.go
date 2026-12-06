@@ -1093,9 +1093,8 @@ func (t *FlaggedTick) classify(
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
 	// The stand-down is decided from ONE rule over two sources, so read the
 	// sweep-gate `.stopped` marker here and hand it to the same predicate the open
-	// endpoint runs. A marker read failure falls back to the page field alone
-	// rather than holding every row: the tick worked that way before the marker
-	// was consulted, and an unreadable state dir must not stop the fleet.
+	// endpoint runs. A marker read failure HOLDS the row: Park refuses on the same
+	// read, so reopening here would hand the row an open that is then refused.
 	var markerStop *time.Time
 	if t.StopMarkers != nil {
 		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
