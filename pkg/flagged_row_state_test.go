@@ -322,6 +322,30 @@ var _ = ginkgo.Describe("row state", func() {
 		})
 	})
 
+	ginkgo.Describe("the snapshot", func() {
+		ginkgo.It("reports no snapshot before the first tick, so a reader cannot see a false zero", func() {
+			tick := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}}
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(snapshot.Family).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("serves the stored tick and is not changed by a later edit to the caller's slice", func() {
+			tick := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}}
+			entries := []RowStateEntry{{Key: "a", State: RowStateBroken, Reason: "stopped"}}
+			at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+			tick.storeStates(entries, AggregateRowStates(entries), at)
+			entries[0].State = RowStateRunning
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.TickedAt).To(gomega.Equal(at))
+			gomega.Expect(snapshot.Total).To(gomega.Equal(1))
+			gomega.Expect(snapshot.Counts.Broken).To(gomega.Equal(1))
+			gomega.Expect(snapshot.Rows[0].State).To(gomega.Equal(RowStateBroken))
+		})
+	})
+
 	ginkgo.It("leaves no state file behind when the directory is empty", func() {
 		clock := newRowStateChangeTracker("")
 		clock.Changed("row", "h1", time.Now(), time.Minute)

@@ -223,10 +223,59 @@ func brokenReason(reason string) string {
 // carry it.
 type RowStateEntry struct {
 	// Key is the row's vault/kind/name key, the same one the tick line names.
-	Key string
+	Key string `json:"key"`
 	// State and Reason are the classifier's answer.
-	State  RowState
-	Reason string
+	State  RowState `json:"state"`
+	Reason string   `json:"reason"`
+}
+
+// FlaggedStatesSnapshot is one family tick's last classification, as the read
+// endpoint serves it.
+//
+// It is per FAMILY and never merged across families: each tick's population is
+// its own vault family, so a summed total would match no single listing.
+type FlaggedStatesSnapshot struct {
+	// Family is the tick's own vault name, the identity the card's producer id
+	// carries too.
+	Family string `json:"family"`
+	// TickedAt is when the classified tick ran. A reader uses it to tell a stale
+	// snapshot from a current one.
+	TickedAt time.Time       `json:"ticked_at"`
+	Counts   RowStateCounts  `json:"counts"`
+	Total    int             `json:"total"`
+	Rows     []RowStateEntry `json:"rows"`
+}
+
+// FlaggedStates returns this tick's last classification, and false until the
+// first tick has classified anything.
+//
+// The false case is load-bearing: before a tick runs there is no measurement, and
+// a zero-valued snapshot would read as "nothing broken" — the one wrong answer
+// this measure exists to make impossible.
+func (t *FlaggedTick) FlaggedStates() (FlaggedStatesSnapshot, bool) {
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	if t.lastStates == nil {
+		return FlaggedStatesSnapshot{Family: t.OwnVault.Name}, false
+	}
+	return *t.lastStates, true
+}
+
+// storeStates keeps the tick's classification for the read endpoint. The rows are
+// copied so a later tick cannot mutate a snapshot a reader already holds.
+func (t *FlaggedTick) storeStates(entries []RowStateEntry, counts RowStateCounts, at time.Time) {
+	rows := make([]RowStateEntry, len(entries))
+	copy(rows, entries)
+	snapshot := FlaggedStatesSnapshot{
+		Family:   t.OwnVault.Name,
+		TickedAt: at,
+		Counts:   counts,
+		Total:    counts.Total(),
+		Rows:     rows,
+	}
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	t.lastStates = &snapshot
 }
 
 // RowStateCounts is the per-state tally published on every tick.
@@ -423,6 +472,7 @@ func (t *FlaggedTick) attachRowStates(
 	entries = t.appendDeferredStates(ctx, entries, now)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
+	t.storeStates(entries, result.RowStateCounts, now)
 }
 
 // DeferredRowSource lists the flagged rows the eligibility query hides because

@@ -503,7 +503,11 @@ type FlaggedTick struct {
 	// row, and stamping it here would change what the tick opens.
 	rowStateChangeOnce sync.Once
 	rowStateChange     *rowStateChangeTracker
-	Now                libtime.CurrentDateTimeGetter
+	// statesMu guards lastStates, the last classification the read endpoint serves
+	// from another goroutine. nil until the first tick classifies.
+	statesMu   sync.Mutex
+	lastStates *FlaggedStatesSnapshot
+	Now        libtime.CurrentDateTimeGetter
 	// Interval defaults to DefaultFlaggedTickInterval.
 	Interval time.Duration
 	// ReadTimeout bounds one predicate read, defaulting to predicateTimeout.

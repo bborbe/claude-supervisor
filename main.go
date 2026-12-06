@@ -996,16 +996,19 @@ func startFamilyTicks(
 	now libtime.CurrentDateTimeGetter,
 ) {
 	openableSources := make([]handler.OpenableSource, 0, len(families))
+	stateSources := make([]handler.FlaggedStatesSource, 0, len(families))
 	for _, family := range families {
 		if family.Interval <= 0 {
 			continue
 		}
 		tick := makeTick(family)
 		openableSources = append(openableSources, tick)
+		stateSources = append(stateSources, tick)
 		go startFlaggedTick(ctx, family.Interval, tick, ledger, registry, now)
 	}
 	if len(openableSources) > 0 {
 		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
+		mux.Handle("/api/1.0/flagged-states", handler.NewFlaggedStatesHandler(stateSources...))
 	}
 }
 
