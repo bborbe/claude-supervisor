@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -18,8 +19,14 @@ import (
 // `resume` / `crash-loop` / `cannot-tell` — and the session to resume is the
 // page's own `claude_session_id`, which the caller reads.
 type DeadWorkerDecision struct {
-	// Vault is the task page's vault.
+	// Vault is the task page's vault NAME — what the open surface validates a row
+	// against.
 	Vault string
+	// VaultPath is the same vault's ROOT PATH. Both keep-alive scripts take the
+	// vault as a path (`os.path.abspath(os.path.expanduser(--vault))`), so a name
+	// where a path is wanted resolves against the daemon's cwd and every decision
+	// comes back `cannot-tell`. The claim also derives its file name from it.
+	VaultPath string
 	// Task is the task page's name — the resume act opens the worker BY TASK.
 	Task string
 	// SessionID is the page's `claude_session_id`. Empty when the page records
@@ -48,11 +55,15 @@ type DeadWorkerProcedure struct {
 	// still runs its own keep-alive leg — every tick between this job going live
 	// and the round's rows being removed — both actors see the same population,
 	// and the claim is the only thing that stops a double resume. It reports
-	// `false` when another writer holds it. The worker tier's claim comes from
-	// `topic-keepalive.py --claim-resume` keyed on the WORKER session id (the
-	// script has no `--claim-resume` of its own); whether that is valid for a
-	// worker id is the parked `# Open Questions` exposure, not a reason to drop it.
-	Claim func(ctx context.Context, sessionID string) (bool, error)
+	// `false` when another writer holds it.
+	//
+	// ⚠️ The worker tier's claim comes from `topic-keepalive.py --claim-resume`
+	// keyed on the WORKER session id (`worker-keepalive.py` has no claim of its
+	// own). The script needs the vault PATH and a subject, so the call passes the
+	// task page as the subject and the tier token `topic` as the branch — the
+	// branch only names the claim file. Before 2026-12-06 this call passed the
+	// session id alone, so argparse exited 2 and the claim was never taken.
+	Claim KeepaliveClaim
 	// Hold is the hold check, run BEFORE the claim (hold → claim → act). A held
 	// candidate reports `skipped reason=hold`, an unknown one `skipped
 	// reason=hold-unknown`; either is skipped and the scan continues to the next.
@@ -68,6 +79,12 @@ type DeadWorkerProcedure struct {
 	// Act performs the verdict's act. A `resume` opens the worker by task through
 	// the open surface (see NewKeepaliveAct).
 	Act func(ctx context.Context, verdict string, decision LapsedManagerDecision) error
+	// Logf receives one line per row this procedure skipped or failed on. nil
+	// means log.Printf. ⚠️ The tick writes ONE effect line per procedure, so a
+	// row that failed while another row resumed would otherwise leave no trace —
+	// and "one row error aborts the scan" would silently become "one row error is
+	// invisible".
+	Logf func(format string, args ...any)
 }
 
 // Name is the `action=` value this procedure writes.
@@ -103,11 +120,23 @@ func (p *DeadWorkerProcedure) Run(ctx context.Context) (KeepaliveEffect, error) 
 	// must NOT stop the scan: one already-claimed worker at the front of the list
 	// would otherwise block every other dead worker forever. The loop CONTINUES
 	// past a skip and only acts on the first candidate it actually wins.
-	var firstSkip *KeepaliveEffect
+	var firstOutcome *KeepaliveEffect
 	for _, decision := range decisions {
 		acted, skip, actErr := p.tryResume(ctx, decision)
 		if actErr != nil {
-			return KeepaliveEffect{}, actErr
+			// ⚠️ No head-of-line blocking on an ERROR either. A claim or act error on
+			// one row must not hide every row behind it: before 2026-12-06 the first
+			// claim error returned immediately, so with a permanently-failing claim the
+			// scan stopped at row 1 on every tick and the rows behind it were never
+			// attempted at all.
+			p.logf("dead-worker: %s/%s failed: %v", decision.Vault, decision.Task, actErr)
+			if firstOutcome == nil {
+				firstOutcome = &KeepaliveEffect{
+					Result: KeepaliveResultError,
+					Reason: actErr.Error(),
+				}
+			}
+			continue
 		}
 		if acted {
 			return KeepaliveEffect{
@@ -115,15 +144,15 @@ func (p *DeadWorkerProcedure) Run(ctx context.Context) (KeepaliveEffect, error) 
 				SessionID: decision.SessionID,
 			}, nil
 		}
-		if skip != nil && firstSkip == nil {
-			firstSkip = skip
+		if skip != nil && firstOutcome == nil {
+			firstOutcome = skip
 		}
 	}
-	// Nothing was acted on. Report the FIRST non-kept skip (hold / hold-unknown /
-	// claimed); otherwise the first decision's own effect, so a `capped` or
-	// `cannot-tell` is visible rather than a bare `none`.
-	if firstSkip != nil {
-		return *firstSkip, nil
+	// Nothing was acted on. Report the FIRST non-kept outcome in row order — a
+	// skip (hold / hold-unknown / claimed / open-refused) or a row error — so a
+	// `capped`, `cannot-tell` or failure is visible rather than a bare `none`.
+	if firstOutcome != nil {
+		return *firstOutcome, nil
 	}
 	effect, err := KeepaliveEffectForVerdict(ctx, decisions[0].Verdict)
 	if err != nil {
@@ -142,8 +171,17 @@ func (p *DeadWorkerProcedure) tryResume(
 	ctx context.Context,
 	decision DeadWorkerDecision,
 ) (bool, *KeepaliveEffect, error) {
-	if decision.Verdict != "resume" || decision.SessionID == "" {
+	if decision.Verdict != "resume" {
 		return false, nil, nil
+	}
+	if decision.SessionID == "" {
+		// A resume row naming no session has nothing to resume. Report it as a skip:
+		// falling through would map the verdict word `resume` to `result=resumed`
+		// with an empty id, which the job turns into a false `result=error`.
+		return false, &KeepaliveEffect{
+			Result: KeepaliveResultSkipped,
+			Reason: "no-session",
+		}, nil
 	}
 	// hold → claim → act: a held (or unknown) candidate is skipped before the claim.
 	skip, holdErr := p.holdSkip(ctx, decision)
@@ -153,7 +191,10 @@ func (p *DeadWorkerProcedure) tryResume(
 	if skip != nil {
 		return false, skip, nil
 	}
-	claimed, claimErr := p.Claim(ctx, decision.SessionID)
+	// The subject is the task page and the branch is the tier token `topic` — the
+	// branch only names the claim file, and `topic-keepalive.py` accepts no other
+	// value for a worker. Both the vault PATH and the subject are required.
+	claimed, claimErr := p.Claim(ctx, decision.VaultPath, decision.Task, "topic", decision.SessionID)
 	if claimErr != nil {
 		return false, nil, errors.Wrapf(ctx, claimErr, "claim %s failed", decision.SessionID)
 	}
@@ -168,14 +209,25 @@ func (p *DeadWorkerProcedure) tryResume(
 		Branch:    "", // the worker tier opens OpenKindTask
 		SessionID: decision.SessionID,
 	}); actErr != nil {
+		// A REFUSED open is a decision, not a failure: report it as a skip carrying
+		// the refusal's own reason, so the log says `skipped reason=open-refused:…`
+		// instead of `resumed`. Any other error is a real failure the caller reports.
+		if reason, refused := AsOpenRefused(actErr); refused {
+			return false, &KeepaliveEffect{
+				Result:    KeepaliveResultSkipped,
+				SessionID: decision.SessionID,
+				Reason:    "open-refused:" + reason,
+			}, nil
+		}
 		return false, nil, errors.Wrapf(ctx, actErr, "resume %s failed", decision.SessionID)
 	}
 	// The worker tier enqueues a later-tick record carrying Vault + Task, so the
 	// drain records through `worker-keepalive.py --vault --task --record-resume`.
+	// Vault is the PATH here: the script resolves it as a directory.
 	if p.Pending != nil {
 		record := PendingRecord{
 			SessionID: decision.SessionID,
-			Vault:     decision.Vault,
+			Vault:     decision.VaultPath,
 			Task:      decision.Task,
 			Kind:      "worker",
 			CreatedAt: p.now(),
@@ -193,6 +245,15 @@ func (p *DeadWorkerProcedure) now() time.Time {
 		return p.Now.Now().Time()
 	}
 	return time.Now()
+}
+
+// logf writes one line per skipped or failed row, defaulting to log.Printf.
+func (p *DeadWorkerProcedure) logf(format string, args ...any) {
+	if p.Logf != nil {
+		p.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
 }
 
 // holdSkip returns a non-nil skip effect when the candidate is held or its

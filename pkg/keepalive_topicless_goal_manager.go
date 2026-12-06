@@ -20,7 +20,7 @@ import "context"
 // Nothing here decides which goals those are.
 func NewTopiclessGoalManagerProcedure(
 	decide func(ctx context.Context) (LapsedManagerDecision, error),
-	claim func(ctx context.Context, sessionID string) (bool, error),
+	claim KeepaliveClaim,
 	act func(ctx context.Context, verdict string, decision LapsedManagerDecision) error,
 ) KeepaliveProcedure {
 	return &LapsedManagerProcedure{

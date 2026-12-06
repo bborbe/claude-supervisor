@@ -77,8 +77,20 @@ var _ = ginkgo.Describe("flagged tick survives a spawn whose first write times o
 		tick.CacheDir = ginkgo.GinkgoT().TempDir()
 		tick.Logf = lines.logf
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go func() { _ = tick.Run(ctx) }()
+		// ⚠️ Wait for the tick goroutine to EXIT before the spec ends. Ginkgo's
+		// TempDir cleanup runs after the spec body's defers; a tick still writing
+		// its cache re-populates the directory between the cleanup's readdir and its
+		// unlinkat, which fails the spec with "directory not empty" — observed
+		// intermittently on 2026-12-06, unrelated to what the spec asserts.
+		done := make(chan struct{})
+		defer func() {
+			cancel()
+			<-done
+		}()
+		go func() {
+			defer close(done)
+			_ = tick.Run(ctx)
+		}()
 
 		// The first refusal is the blocked spawn; the tick must summarise at least
 		// two further ticks after it.

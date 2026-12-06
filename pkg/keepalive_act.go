@@ -6,9 +6,42 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bborbe/errors"
 )
+
+// OpenRefusedError is an open that returned a refusal VERDICT rather than an
+// error. The open surface answers a refusal in the response body, so an opener
+// that ignores the body cannot tell an opened row from a refused one — which is
+// how a `resumed` log line was written for 92 opens the surface had refused
+// `no-caller-session` on 2026-12-05.
+type OpenRefusedError struct {
+	// Reason is the open decision's own token: parked, spawn-refused,
+	// vault-mismatch, row-unreadable, …
+	Reason string
+	// Message is the refusal's detail, which names the remedy.
+	Message string
+}
+
+// Error renders the refusal with its reason and detail.
+func (e *OpenRefusedError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("open refused: %s", e.Reason)
+	}
+	return fmt.Sprintf("open refused: %s — %s", e.Reason, e.Message)
+}
+
+// AsOpenRefused reports the refusal reason when err is an OpenRefusedError, so a
+// procedure can log `skipped reason=open-refused:<reason>` instead of treating a
+// refusal as a resume.
+func AsOpenRefused(err error) (string, bool) {
+	var refused *OpenRefusedError
+	if errors.As(err, &refused) {
+		return refused.Reason, true
+	}
+	return "", false
+}
 
 // KeepaliveOpener opens one row through the open surface.
 //

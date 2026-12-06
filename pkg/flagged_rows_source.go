@@ -79,6 +79,14 @@ type FlaggedRow struct {
 	// tick while this hash does not. Populated by VaultAPIFlaggedRowsSource from
 	// the task page's body; the exec source never sets it.
 	ProgressHash string `json:"-"`
+	// BlockedUnresolvable is set when one of the row's blockers can never
+	// complete — its status is `aborted`, or its title resolves to no task at all.
+	//
+	// `BlockedBy` already drops COMPLETED blockers, so a non-empty list normally
+	// means "a blocker still in progress". This field separates the other case: a
+	// row whose blocker is gone still reads `blocked` every tick and nothing will
+	// ever clear it, which is a broken row rather than a waiting one.
+	BlockedUnresolvable bool `json:"-"`
 	// ProgressTail is the last non-empty line of the page's `# Progress` section —
 	// what the row last said it was doing. The stall escalation quotes it so the
 	// card names the wait rather than only its hash. Populated by

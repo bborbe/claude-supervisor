@@ -996,16 +996,19 @@ func startFamilyTicks(
 	now libtime.CurrentDateTimeGetter,
 ) {
 	openableSources := make([]handler.OpenableSource, 0, len(families))
+	stateSources := make([]handler.FlaggedStatesSource, 0, len(families))
 	for _, family := range families {
 		if family.Interval <= 0 {
 			continue
 		}
 		tick := makeTick(family)
 		openableSources = append(openableSources, tick)
+		stateSources = append(stateSources, tick)
 		go startFlaggedTick(ctx, family.Interval, tick, ledger, registry, now)
 	}
 	if len(openableSources) > 0 {
 		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
+		mux.Handle("/api/1.0/flagged-states", handler.NewFlaggedStatesHandler(stateSources...))
 	}
 }
 
@@ -1824,7 +1827,14 @@ func newFlaggedTick(
 	// board to write to, so the escalation stays disabled rather than posting into
 	// a relative path — the hold itself is unchanged either way.
 	if strings.TrimSpace(attentionURL) != "" {
-		tick.Poster = pkg.NewAttentionPoster(attentionURL, nil)
+		poster := pkg.NewAttentionPoster(attentionURL, nil)
+		tick.Poster = poster
+		// The broken-rows card closes itself at count 0, and after a restart it finds
+		// the card the previous build left open through the OPEN-only lookup.
+		if closer, ok := poster.(pkg.AttentionCloser); ok {
+			tick.CardCloser = closer
+		}
+		tick.OpenCards = pkg.NewBoardCardLookup(pkg.NewBoardStore(attentionURL, nil))
 		// ⚠️ The escalation asks "have I EVER carded this episode", not "is my card still
 		// open". The open-only lookup cannot answer that once the operator replies — the
 		// card closes, the lookup finds nothing, and a restart re-posts a duplicate.
