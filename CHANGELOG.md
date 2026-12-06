@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.4
 
 - fix: **the topic act leg names `tier: topic` on its goal-drive dispatch, so a topic-kept goal's rows are driven instead of held.** `agents/topic-drive-act.md` ran its own takeover gate as `topic` (correct), then dispatched `agents/goal-drive.md`, which ran the same gate at `--tier goal` — one rung below the keeper the topic tier had just proved — answered `report topic`, and held every row. Measured 2026-12-01 on `Development Pipeline Throughput`: three rounds, the last with 0 acts of any kind, while its own report named `report topic` as the cause. The dispatch now names `tier: topic`, and `agents/goal-drive.md`'s gate reads the tier its dispatch named (default `goal`, so a goal round is unchanged). Probe: `takeover-leg.py --tier goal --goal "Manager Token Overhead Falls and the Worker Share Rises"` → `report	topic`; `--tier topic` → `act	topic`. A guard (`scripts/check-takeover-tier.py`, wired into `precommit`) pins both halves so a later edit cannot drop the input silently. Change set: `agents/topic-drive-act.md`, `agents/goal-drive.md`, `commands/steps/topic-drive-act.md`, `scripts/check-takeover-tier.py`, `Makefile`, `CHANGELOG.md`. Task: c41f7d02-8a63-4e15-b7d9-3f52a8e64b17
 
