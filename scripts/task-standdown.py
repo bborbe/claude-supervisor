@@ -20,7 +20,7 @@ So: **crashed → restart, stopped → never reopen**, uniformly.
 Why frontmatter, and not the state file
 ---------------------------------------
 The manager marker is a machine-local file keyed by a slug. The page field is the primary
-task stop, for two reasons:
+task stop, for three reasons:
 
   * **A worker stopping itself must not write `sweep-gate/*.stopped`.** It must leave every
     manager's stand-down state byte-identical, so the self-stop limb writes the page field

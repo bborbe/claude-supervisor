@@ -6,10 +6,10 @@ Why this exists
 `task-standdown.py` stamps `stopped: true` + `stop_date` on a task page, and that pair
 is what the wrapper's flagged tick reads (`claude-wrapper/pkg/flagged_rows_vaultapi.go`,
 `taskFields`). A **goal** had no such field: `/supervisor:stop <goal>` wrote only
-`goal--<base>.stopped` into the liveness state dir, and the flagged tick never consults
-that file for goals — it populates `Stopped`/`StopDate` only for `kind == "task"`, so a
-stood-down goal manager was **resumed** on ABSENT. This writes the page field, the same
-read path the task tier uses, so a deliberately stopped goal stays stopped.
+`goal--<base>.stopped` into the liveness state dir, and at the time the flagged tick read
+that file for no kind, so a stood-down goal manager was **resumed** on ABSENT. This
+writes the page field, the same read path the task tier uses, so a deliberately stopped
+goal stays stopped.
 
 `manager-liveness.py --stop` still writes `<branch>--<base>.stopped` (a deliberate
 stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
@@ -20,7 +20,7 @@ held by the marker, which is the disagreement this module's clear verb exists to
 Usage
 -----
     goal-standdown.py --subject "<goal>" [--vault <name-or-path>]          stamp stopped + stop_date
-    goal-standdown.py --clear --subject "<goal>" [--vault <name-or-path>]  clear them
+    goal-standdown.py --clear --subject "<goal>" [--vault <name-or-path>]  clear both, page and marker
     goal-standdown.py --check --subject "<goal>" [--vault <name-or-path>]  report, write nothing
 
 `--vault` takes a registered vault NAME or its absolute path. `vault-cli` matches
@@ -32,9 +32,9 @@ owns it.
 Output — one line on stdout, `<verdict>` TAB `<name-or-empty>`:
 
   stopped      both keys written
-  cleared      both keys removed
+  cleared      both keys removed, and the `<goal--slug>.stopped` marker with them
   would-stamp  `--check`: the goal is unstamped, a stamp would write both keys
-  would-clear  `--check`: the goal is stamped, a clear would remove both keys
+  would-clear  `--check`: the goal is stamped, a clear would remove both keys and the marker
   no-goal      no goal named <subject> resolves in the vault
   ambiguous    the name matched more than one goal
   cannot-tell  the vault read or the write failed. ⚠️ Never collapsed into `no-goal`:
