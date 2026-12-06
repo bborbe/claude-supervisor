@@ -26,7 +26,7 @@ var _ = ginkgo.Describe("skips a stopped row only when the stop is newer than th
 
 	ginkgo.DescribeTable("each ordering case",
 		func(row FlaggedRow, wantOpened bool) {
-			reason, refused, skipped := decision(row, nil, livenessLive, now, false, false, false)
+			reason, refused, skipped := decision(row, nil, livenessLive, now, false, false, false, nil)
 			ginkgo.GinkgoWriter.Printf(
 				"case=%s reason=%s opened=%t\n", row.Name, reason, !refused && !skipped,
 			)
@@ -86,4 +86,46 @@ var _ = ginkgo.Describe("skips a stopped row only when the stop is newer than th
 			FlagSetAt: stamp("2026-11-24T19:36:58+01:00"),
 		}, true),
 	)
+})
+
+// The marker half of the same rule: a `.stopped` file the page does not carry
+// must hold the row exactly as a page `stopped` does, and a flag newer than the
+// marker must reopen it. Before this the tick never read the marker, so a row
+// with only a leftover marker read `open` here while the open endpoint refused
+// it `parked` — the SC2 disagreement.
+var _ = ginkgo.Describe("the sweep-gate marker is the same stand-down as the page field", func() {
+	now := time.Date(2026, 11, 24, 20, 0, 0, 0, time.UTC)
+
+	at := func(literal string) *time.Time {
+		parsed, err := time.Parse(time.RFC3339, literal)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		return &parsed
+	}
+
+	ginkgo.It("holds a row whose marker is newer than its flag", func() {
+		reason, refused, skipped := decision(
+			FlaggedRow{
+				Kind: "goal", Name: "marker-held", Liveness: "ABSENT",
+				FlagSetAt: at("2026-11-24T17:10:00+01:00"),
+			},
+			nil, livenessLive, now, false, false, false,
+			at("2026-11-24T18:05:33+01:00"),
+		)
+		gomega.Expect(refused).To(gomega.BeFalse())
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("reopens a row whose flag is newer than its marker", func() {
+		_, refused, skipped := decision(
+			FlaggedRow{
+				Kind: "goal", Name: "marker-reopened", Liveness: "ABSENT",
+				FlagSetAt: at("2026-11-24T19:36:58+01:00"),
+			},
+			nil, livenessLive, now, false, false, false,
+			at("2026-11-24T18:05:33+01:00"),
+		)
+		gomega.Expect(refused).To(gomega.BeFalse())
+		gomega.Expect(skipped).To(gomega.BeFalse())
+	})
 })

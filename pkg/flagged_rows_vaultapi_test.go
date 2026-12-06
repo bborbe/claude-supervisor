@@ -667,7 +667,7 @@ var _ = ginkgo.Describe("SC4 probe: crash versus deliberate close", func() {
 		// pre-fix tree the crashed row is refused, which is the broken state this
 		// task exists to remove.
 		verdictWord := func(row FlaggedRow) string {
-			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false)
+			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false, nil)
 			switch {
 			case refused:
 				return "refuse"

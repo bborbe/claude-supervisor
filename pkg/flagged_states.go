@@ -4,6 +4,8 @@
 
 package pkg
 
+import "time"
+
 // The reasons a flagged row is held for a state that outranks liveness.
 //
 // They live here rather than in `flagged_tick.go` because `decision` is at its
@@ -16,15 +18,48 @@ package pkg
 
 // standDownHolds reports whether the operator's stand-down outranks the reopen.
 //
-// The rule: a row whose `stop_date` is newer than its `flag_set_at` was stopped
+// The rule: a row whose stop instant is newer than its `flag_set_at` was stopped
 // after it was flagged and must not be reopened; only a flag strictly newer than
 // the stop reopens it. A nil stamp (absent or unparseable) is fail-closed — absent
 // evidence never reopens a retired row.
-func standDownHolds(row FlaggedRow) bool {
-	if !row.Stopped {
+//
+// marker is the sweep-gate `.stopped` marker's instant when one holds the row.
+// It is merged with the page's own `stopped`/`stop_date` so ONE rule decides both
+// sources: the marker file and the page field cannot disagree, which is what let
+// the tick report a row `open` while the open endpoint refused it `parked`.
+func standDownHolds(row FlaggedRow, marker *time.Time) bool {
+	if row.Stopped && row.StopDate == nil {
+		// A page stand-down with no readable instant is fail-closed.
+		return true
+	}
+	return stopOutranksFlag(latestStop(row.StopDate, marker), row.FlagSetAt)
+}
+
+// stopOutranksFlag reports whether a stop instant outranks the row's flag: a
+// flag strictly newer than the stop reopens the row, anything else holds it. A
+// nil stop is no stand-down at all.
+func stopOutranksFlag(stop, flag *time.Time) bool {
+	if stop == nil {
 		return false
 	}
-	return row.StopDate == nil || row.FlagSetAt == nil || !row.FlagSetAt.After(*row.StopDate)
+	return flag == nil || !flag.After(*stop)
+}
+
+// latestStop returns the later of the two stop instants, or nil when neither is
+// set. The later one wins: a marker written after the page's `stop_date` is the
+// more recent stand-down, and a page `stop_date` newer than a stale marker is the
+// operator's newer decision.
+func latestStop(pageStop, marker *time.Time) *time.Time {
+	switch {
+	case pageStop == nil:
+		return marker
+	case marker == nil:
+		return pageStop
+	case marker.After(*pageStop):
+		return marker
+	default:
+		return pageStop
+	}
 }
 
 // heldStateReason names the state that holds a row before any liveness check, or

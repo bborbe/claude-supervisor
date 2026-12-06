@@ -105,6 +105,67 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(park).To(gomega.Equal(OpenPark{}))
 	})
+
+	// SC2: the marker file and the page's `stopped` field are ONE rule. Before
+	// this, the marker ignored flag recency and the page field was ignored
+	// outright, so the open endpoint could refuse `parked` a row the tick
+	// reported `open` — and could open a row the tick held.
+	ginkgo.It("reopens a row whose flag is newer than its marker", func() {
+		dir := parkStateDir(map[string]string{
+			"topic--echo-sky-run.stopped": "2026-11-30T12:08:21+0100",
+		})
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTopic, Name: "Echo Sky Run"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("parks a page stopped field that carries no marker file", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":   "true",
+				"stop_date": "2026-11-30T11:00:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
+	ginkgo.It("does not park a page stopped field the flag outranks", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":     "true",
+				"stop_date":   "2026-11-30T11:00:00+01:00",
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("StopInstant returns the marker instant the tick reads", func() {
+		dir := parkStateDir(map[string]string{
+			"goal--some-goal.stopped": "2026-11-30T12:08:21+0100",
+		})
+		reader := NewSweepGateStopMarkerReader(dir, fixedNow(now))
+		stop, err := reader.StopInstant(ctx, "goal", "Some Goal")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(stop).NotTo(gomega.BeNil())
+		gomega.Expect(stop.UTC()).To(gomega.Equal(
+			time.Date(2026, 11, 30, 11, 8, 21, 0, time.UTC)))
+	})
 })
 
 var _ = ginkgo.Describe("DecideOpen park arms", func() {

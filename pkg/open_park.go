@@ -58,6 +58,27 @@ type ParkReader interface {
 	Park(ctx context.Context, row OpenRow, page OpenPage) (OpenPark, error)
 }
 
+// StopMarkerReader reads the sweep-gate `.stopped` marker's instant for a
+// subject, or nil when no marker holds it.
+//
+// It is the narrow half of ParkReader the flagged tick needs: the tick has its
+// own defer and sleeping handling, but it must see the SAME stand-down the
+// by-name open sees, or the two disagree about a row — which is how five flagged
+// goals were refused `parked` on every open while `/openable` reported them
+// `open`.
+type StopMarkerReader interface {
+	StopInstant(ctx context.Context, kind, name string) (*time.Time, error)
+}
+
+// NewSweepGateStopMarkerReader builds the tick's marker reader over the same
+// state directory `NewSweepGateParkReader` reads.
+func NewSweepGateStopMarkerReader(
+	stateDir string,
+	now libtime.CurrentDateTimeGetter,
+) StopMarkerReader {
+	return &sweepGateParkReader{stateDir: stateDir, now: now}
+}
+
 // NewSweepGateParkReader reads the sweep-gate markers and the page's
 // `defer_date`.
 //
@@ -107,7 +128,18 @@ func (r *sweepGateParkReader) Park(
 		if err != nil {
 			return OpenPark{}, err
 		}
-		return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: instant}, nil
+		// The SAME rule the tick applies: a flag strictly newer than the stop
+		// reopens the row. Before this the marker ignored flag recency, so a row
+		// the operator re-flagged was refused `parked` on every open while the tick
+		// reported it open.
+		if stopOutranksFlag(parseStopInstant(instant), pageFlagSetAt(page)) {
+			return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: instant}, nil
+		}
+	} else if stop, held := pageStandDown(page); held {
+		// The other half of the same rule: a page stand-down with no marker file.
+		// Before this the open endpoint ignored `stopped` entirely, so a row the
+		// tick held could still be opened by name.
+		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: stop}, nil
 	}
 	sleepSlug := branch + "--" + slug
 	until, ok, err := readSleepMarker(ctx, dir, sleepSlug)
@@ -171,4 +203,90 @@ func markerInstant(ctx context.Context, dir, marker string) (string, error) {
 		return "", errors.Wrapf(ctx, err, "read marker %s", marker)
 	}
 	return strings.TrimSpace(string(raw)), nil
+}
+
+// StopInstant implements StopMarkerReader: the `.stopped` marker's instant, or
+// nil when no marker holds the subject.
+//
+// It reads exactly the marker the Park path reads, so the tick's stand-down and
+// the by-name open's park are the same evidence.
+func (r *sweepGateParkReader) StopInstant(
+	ctx context.Context,
+	kind, name string,
+) (*time.Time, error) {
+	dir, err := r.stateDirectory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := baseSlug(name)
+	if slug == "" {
+		return nil, nil
+	}
+	branch := kind
+	if branch == "" {
+		branch = OpenKindTask
+	}
+	marker, err := readStoppedMarker(ctx, dir, branch, slug)
+	if err != nil {
+		return nil, err
+	}
+	if marker == "" {
+		return nil, nil
+	}
+	raw, err := markerInstant(ctx, dir, marker)
+	if err != nil {
+		return nil, err
+	}
+	return parseStopInstant(raw), nil
+}
+
+// pageStandDown reports a page `stopped: true` that outranks the page's own
+// `flag_set_at`, returning the raw `stop_date` as the instant.
+//
+// It is the page half of the one stand-down rule. A `stopped` page with no
+// readable `stop_date` is fail-closed: it reports held with an empty instant,
+// exactly as `standDownHolds` does.
+func pageStandDown(page OpenPage) (string, bool) {
+	if !truthy(page.Fields["stopped"]) {
+		return "", false
+	}
+	stop := strings.TrimSpace(page.Fields["stop_date"])
+	return stop, stopOutranksFlag(parseStopInstant(stop), pageFlagSetAt(page))
+}
+
+// pageFlagSetAt parses the page's `flag_set_at`, or nil when absent/unparseable.
+func pageFlagSetAt(page OpenPage) *time.Time {
+	return parseStopInstant(page.Fields["flag_set_at"])
+}
+
+// truthy reads a frontmatter boolean the way the vault writers emit it.
+func truthy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "yes", "1":
+		return true
+	}
+	return false
+}
+
+// parseStopInstant parses a stop or flag instant from either artifact.
+//
+// The page writes RFC3339 (`2026-12-04T23:14:45+01:00`); the `.stopped` writer
+// stores `2026-12-04T23:14:45+0100`, which RFC3339 rejects (no colon in the
+// offset). An unparseable value is nil — read as fail-closed for a stop and as
+// "no flag instant" for a flag.
+func parseStopInstant(raw string) *time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05-0700",
+	} {
+		if at, err := time.Parse(layout, raw); err == nil {
+			return &at
+		}
+	}
+	return nil
 }
