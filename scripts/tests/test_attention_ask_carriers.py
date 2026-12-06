@@ -496,6 +496,25 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
         self.assertFalse(declined)
         self.assertIn("was approved, not declined", refusal)
 
+    def test_a_cleared_card_with_no_answer_is_refused(self):
+        # A card can sit `closed` carrying NO answer — a CLEAR, not a decline
+        # (`attention-card-lookup.py` documents the same shape). Accepting it
+        # would let a worker cite a settled card to bypass its manager.
+        for answer in (None, {}):
+            with self.subTest(answer=answer):
+                declined, refusal = ask.manager_decline_verdict(
+                    self.card(answer=answer))
+                self.assertFalse(declined)
+                self.assertIn("no recorded answer", refusal)
+
+    def test_a_skip_answer_is_a_decline(self):
+        # `skip` is a decline (the answered-attribution rule says so) and it
+        # carries a `kind` with no `value` — so the absent-answer test must not
+        # swallow it.
+        declined, refusal = ask.manager_decline_verdict(
+            self.card(answer={"kind": "skip"}))
+        self.assertTrue(declined, refusal)
+
 
 class ManagerFirstInputsTest(unittest.TestCase):
     """The resolver, driven against REAL on-disk carriers.

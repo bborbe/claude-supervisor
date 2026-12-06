@@ -744,7 +744,19 @@ def manager_decline_verdict(card):
             f"card {item_id} is not manager-tier: its target is {target[:40]!r}, "
             "which is not goal:/topic:/fleet")
     answer = card.get("answer") if isinstance(card.get("answer"), dict) else {}
+    kind = str(answer.get("kind") or "")
     value = str(answer.get("value") or "")
+    # ⚠️ A card can sit `closed` with NO answer recorded — that is a CLEAR
+    # (filed elsewhere / settled), not a decline. `attention-card-lookup.py`
+    # draws the same distinction: "a card can sit in `closed` with no answer
+    # recorded … treating that as an answer would let it outrank a real one".
+    # An absent answer is therefore UNKNOWN, and unknown never licences the
+    # bypass. `skip` is a decline and carries a `kind` with no value, so this
+    # tests for an ABSENT answer, not for an empty one.
+    if not kind and not value:
+        return False, (
+            f"card {item_id} carries no recorded answer: a cleared or unanswered "
+            "card is not a manager decline")
     if value.startswith(RELEASING_ANSWER_PREFIX):
         return False, (
             f"card {item_id} was approved, not declined: its stored answer "
