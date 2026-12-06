@@ -30,10 +30,19 @@ const DefaultPendingRecordMaxAge = 45 * time.Minute
 // the entry. This type is the entry that spans those two ticks.
 type PendingRecord struct {
 	SessionID string `json:"session_id"`
-	// Vault and Task are the WORKER tier's subject — `worker-keepalive.py --vault
-	// <vault> --task <task> --record-resume <id>`. Empty for the manager tier.
+	// Vault and Task are the tier's subject. BOTH tiers need them, because both
+	// recording scripts take the vault as a ROOT PATH and a subject name:
+	//
+	//   worker:  worker-keepalive.py --vault <path> --task <task> --record-resume <id>
+	//   manager: topic-keepalive.py  --vault <path> --subject <name> --branch <tier> --record-resume <id>
+	//
+	// A record call that omits them exits 2, so the cap never arms and the claim
+	// is never released. Vault holds the PATH (not the page-ref name) for both.
 	Vault string `json:"vault,omitempty"`
 	Task  string `json:"task,omitempty"`
+	// Branch is the manager tier's `--branch` (topic / goal). Empty for the
+	// worker tier, whose claim and ledger carry no branch.
+	Branch string `json:"branch,omitempty"`
 	// Kind selects the recording script: `manager` (topic-keepalive.py
 	// --record-resume), `worker` (worker-keepalive.py --vault --task
 	// --record-resume), or `decision-park` (decision-park-resume.py --record

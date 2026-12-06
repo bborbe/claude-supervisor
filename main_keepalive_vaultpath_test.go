@@ -84,9 +84,11 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		_, err := newManagerDecide(lister, vaults, "topic")(ctx)
+		decision, err := newManagerDecide(lister, vaults, "topic")(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		// The claim and the record take the PATH, so the decision must carry it.
+		gomega.Expect(decision.VaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
 		gomega.Expect(scriptName).To(gomega.Equal("topic-keepalive.py"))
 		gomega.Expect(argValue(gotArgs, "--vault")).
 			To(gomega.Equal("/Users/x/Obsidian/private-personal"))
@@ -108,9 +110,12 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults)(ctx)
+		decisions, err := newWorkerDecisions(lister, vaults)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decisions).To(gomega.HaveLen(1))
+		// The claim and the pending record take the PATH, so the decision must carry it.
+		gomega.Expect(decisions[0].VaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
 		gomega.Expect(scriptName).To(gomega.Equal("worker-keepalive.py"))
 		gomega.Expect(argValue(gotArgs, "--vault")).
 			To(gomega.Equal("/Users/x/Obsidian/private-personal"))
