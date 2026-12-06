@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.89.2
 
 - fix: **a row deferred to a time later today is counted as waiting, not dropped from the count.** The live verify of v0.89.1 (2026-12-06 22:01) found the private family two rows short. Both were flagged, `in_progress` rows with a `defer_date` later the same day. The eligible query (`due=now`) is time-aware and correctly hid them, but `DeferredRows`' `deferInFuture` read only the first 10 characters, the date, and `2026-12-06` was not after now. So the rows fell into neither set. `deferInFuture` now calls `sweepgate.IsDeferred`, the rule the row source already uses for `FlaggedRow.Deferred`. That rule compares a timestamped value as an instant and a date-only value by local calendar date, so the deferred count and the tick's own hold cannot disagree. The old copy also compared a UTC midnight against a local instant, the bug `IsDeferred`'s own comment documents. Change set: `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_row_state_test.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
