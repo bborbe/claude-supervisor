@@ -1161,7 +1161,14 @@ def classify_bash(cmd, depth=0):
             bound = _loop_words(loops, var)
             if bound is not None:
                 for candidate in bound:
-                    form = _segment_form(env, [candidate] + argv[1:], seg, depth)
+                    # ⚠️ An UNQUOTED `$var` is field-split by the shell, so a bound word carrying
+                    # whitespace runs several words: `for c in "git push --force origin x"; do $c;
+                    # done` force-pushes, and treating the whole word as one program name read it
+                    # as `manager` (found in review, 2026-12-06). Split exactly as the shell does.
+                    fields = candidate.split()
+                    if not fields:
+                        continue
+                    form = _segment_form(env, fields + argv[1:], seg, depth)
                     if form:
                         return form
                 continue

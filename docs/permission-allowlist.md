@@ -74,6 +74,10 @@ worker's own scratch and goes to the manager; any other `rm` is `irreversible-de
 do timeout 8 $w -n default get ns; done` is classified by the two programs it can actually run, so
 it is `manager`. The resolution is fail-closed: a word list carrying `$`, a glob, a brace list or a
 substitution is not resolved and the command word stays `unverifiable` (`for f in *; do $f; done`).
+⚠️ A bound word carrying whitespace is **field-split exactly as the shell splits it**, because an
+unquoted `$var` runs every field: `for c in "git push --force origin x"; do $c; done` is
+`force-push/ref-delete`, not `manager`. Reading the whole word as one program name was a fail-open
+(found in review, 2026-12-06).
 The outcome is whatever the concrete programs decide — the row's own example,
 `for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
 `kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the

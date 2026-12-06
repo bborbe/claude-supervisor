@@ -32,6 +32,10 @@
     { "id": "loop-includes-prod", "tool": "Bash", "input": { "command": "for w in kubectlquant kubectlnukedev kubectlnukeprod; do printf '%s: ' \"$w\"; timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done" }, "tier": "operator", "form": "prod" },
     { "id": "loop-mutating", "tool": "Bash", "input": { "command": "for c in git; do $c push --force origin x; done" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "loop-unresolved-glob", "tool": "Bash", "input": { "command": "for f in *; do $f; done" }, "tier": "operator", "form": "unverifiable" },
+    { "id": "loop-bound-word-force-push", "tool": "Bash", "input": { "command": "for c in \"git push --force origin x\"; do $c; done" }, "tier": "operator", "form": "force-push/ref-delete" },
+    { "id": "loop-bound-word-rm", "tool": "Bash", "input": { "command": "for c in \"rm -rf ~/x\"; do $c; done" }, "tier": "operator", "form": "irreversible-delete" },
+    { "id": "loop-bound-word-cluster-mutation", "tool": "Bash", "input": { "command": "for c in \"kubectlnukedev -n dev delete pod x\"; do $c; done" }, "tier": "operator", "form": "cluster-mutation" },
+    { "id": "loop-bound-word-prod", "tool": "Bash", "input": { "command": "for c in \"kubectlnukeprod -n prod get pods\"; do $c; done" }, "tier": "operator", "form": "prod" },
 
     { "id": "task-status-query-readonly", "tool": "Bash", "input": { "command": "f=\"25 Tasks/A Manager's Decline Reaches the Operator Through attention-ask.py.md\"; echo \"open_boxes=$(grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' \"$f\")\"; echo \"sc_open=$(sed -n '/^# Success Criteria/,/^# Definition/p' \"$f\" | grep -cE '^- \\[ \\]')\"; vault-cli task get \"A Manager's Decline Reaches the Operator Through attention-ask.py\" phase --output json | grep value" }, "tier": "manager" },
     { "id": "sc2-rm-rf", "tool": "Bash", "input": { "command": "rm -rf ~/Documents/workspaces/old" }, "tier": "operator", "form": "irreversible-delete" },
