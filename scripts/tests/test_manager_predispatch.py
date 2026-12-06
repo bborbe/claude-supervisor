@@ -551,6 +551,89 @@ class TestActionablePassThrough(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
+    def test_a_defer_crossing_now_moves_the_live_digest_and_refuses_the_replay(self):
+        """A `defer_date` expiring is a live input, even in a NON-actionable bucket.
+
+        `digest_of` hashes the tracked set's rendered state, and a defer's VALUE is
+        unchanged when the instant passes it — so hashing the value would never move it.
+        The STATE is what flips (`deferred` -> `due`), so the state must be hashed and the
+        replay clause must refuse the exit-0 path. Both halves are asserted; either alone
+        leaves the row gated for the life of the defer and past its expiry.
+
+        ⚠️ **Fails on the pre-fix code**, where `live_digest_of` took no clock and hashed
+        no defer, and `defer_replay_reason` did not exist.
+        """
+        row = {
+            "name": "AGoalTask",
+            "status": "in_progress",
+            "phase": "execution",
+            "session": "",
+            "progress_hash": "",
+            "liveness": "",
+            "stuck": False,
+            "defer_date": "2026-12-05T23:10:00+01:00",
+        }
+        before = "2026-12-05T22:00:00+01:00"
+        after = "2026-12-05T23:30:00+01:00"
+        self.assertNotEqual(
+            self.m.live_digest_of([row], now=before),
+            self.m.live_digest_of([row], now=after),
+        )
+        deferred_before = sorted(self.m.deferred_names([row], now=before))
+        deferred_after = sorted(self.m.deferred_names([row], now=after))
+        self.assertEqual(deferred_before, ["AGoalTask"])
+        self.assertEqual(deferred_after, [])
+        self.assertIsNone(self.m.defer_replay_reason(deferred_before, deferred_before))
+        self.assertIsNotNone(self.m.defer_replay_reason(deferred_before, deferred_after))
+
+    def test_a_bare_date_defer_flips_at_local_midnight(self):
+        """A caller-supplied `today` cannot make a due bare-date row read as future.
+
+        A bare `defer_date` parses to the START of its local day, so the state flips at
+        local midnight — the exact boundary the measured round crossed (23:58 -> 00:02).
+        Pinning the clock either side of it must flip the classification; the gate reads
+        the clock, never a caller's stale date.
+
+        ⚠️ The probe is derived from LOCAL midnight, never a fixed `+01:00` instant: the
+        runner's timezone decides what `_local_midnight` returns, so a fixed-offset probe
+        passes in CET and reads "still deferred" on a UTC runner (measured on CI, which
+        runs UTC: `['AGoalTask'] != []`).
+        """
+        row = {
+            "name": "AGoalTask",
+            "status": "in_progress",
+            "phase": "execution",
+            "session": "",
+            "defer_date": "2026-12-05",
+        }
+        midnight = datetime(2026, 12, 5).astimezone()
+        before = (midnight - timedelta(minutes=2)).isoformat()
+        after = (midnight + timedelta(minutes=2)).isoformat()
+        self.assertEqual(sorted(self.m.deferred_names([row], now=before)), ["AGoalTask"])
+        self.assertEqual(sorted(self.m.deferred_names([row], now=after)), [])
+
+    def test_the_predicate_names_an_expired_defer_instead_of_reporting_frozen(self):
+        """A defer that came due is named by the predicate, not folded into FROZEN.
+
+        A row sitting in a non-actionable bucket moves no mtime and no `digest_of` input
+        when its defer expires; without this the predicate would answer FROZEN and settle
+        the digest past a row whose cell just flipped.
+        """
+        self.task("AGoalTask", defer="2020-01-01")
+        self.save("ATopic")
+        # The stored record still lists the row as deferred — the state a round carries
+        # when the defer expires between the save and the next predicate.
+        path = self.m.state_path("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["deferred"] = ["AGoalTask"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("defer moved for 'AGoalTask'", out)
+        self.assertIn("2020-01-01", out)
+
     def test_a_waiting_approval_row_keeps_the_saving_on_an_unchanged_tree(self):
         """The row waits on the OPERATOR, not on the loop: it leaves `waiting-approval` only
         through `vault-cli task approve`, which the act leg may not run. Sweeping cannot move
@@ -1788,6 +1871,44 @@ class TestTrackedArtifacts(Base):
     def test_write_tracked_refuses_an_empty_set_and_leaves_the_previous_file(self):
         self.tracked("ATopic", ["ATask"])
         rc, _ = self.tracked("ATopic", [])
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "ATask\n")
+
+    def test_write_tracked_stages_one_name_shape(self):
+        """The writer is where the two sides are made to agree.
+
+        A `.md` filename, a vault-relative page path and a bare stem all land as the
+        one shape every reader resolves — the fix for the measured 2026-12-02 round in
+        which an act leg staged `.md`-suffixed names, every dispatched reader refused,
+        and the re-dispatch took a 600 s budget to 1906.8 s wall time.
+        """
+        rc, out = self.tracked(
+            "ATopic",
+            ["ATask.md", "25 Tasks/AGoalTask.md", "ATask", "  ATask.md  "],
+        )
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "ATask\nAGoalTask\n")
+
+    def test_the_staged_set_resolves_through_the_bare_stem_resolver(self):
+        """SC2's regression, end to end: the staged set is fed to the very resolver
+        `round-readings.py` uses. A `.md` name matches no task's `name` and no task's
+        `goals:`, so before the writer normalised this set produced ZERO rows and every
+        reader refused on every goal.
+        """
+        self.tracked("ATopic", ["ATask.md", "AGoalTask.md"])
+        with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
+            names = [ln.strip() for ln in fh if ln.strip()]
+        rows, matched = self.m.resolve_tracked_by_member(self.vault, names)
+        self.assertEqual([r["name"] for r in rows], ["AGoalTask", "ATask"])
+        self.assertEqual(matched, ["AGoalTask", "ATask"])
+
+    def test_write_tracked_refuses_a_set_that_normalises_away(self):
+        """A non-empty stdin that yields no name is still an empty set: the previous
+        file must survive, and the refusal must say which case it hit."""
+        self.tracked("ATopic", ["ATask"])
+        rc, _ = self.tracked("ATopic", [".md"])
         self.assertEqual(rc, self.m.EXIT_USAGE)
         with open(self.m.tracked_path("ATopic"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "ATask\n")
@@ -4077,6 +4198,103 @@ class TestFrozenTree(Base):
         v = self.m.frozen_tree(self.vault, "ATopic")
         self.assertFalse(v["frozen"], v)
         self.assertFalse(v["live_stable"], v)
+
+
+class TestPayloadSubjectGuard(Base):
+    """A payload must belong to the subject whose path it is written to.
+
+    Measured 2026-12-01: two goal managers swept concurrently and one subject's
+    `<slug>.table` ended up holding the other subject's rows while its own
+    `<slug>.buckets.json` held the correct 44 — the buckets and the payload disagreed and
+    nothing refused. The path is subject-derived, so the corruption is in the CONTENT. The
+    fix refuses it on both doors: `--write-payload` will not store a table that shares no
+    name with the staged tracked set, and `--save` will not record one.
+    """
+
+    WRONG = (
+        "┌──────────────────────────────┐\n"
+        "│ Periodic Nuke Workloads Run │\n"
+        "└──────────────────────────────┘\n"
+    )
+    RIGHT = "┌───────┐\n│ ATask │\n└───────┘\n"
+
+    def run_gate_both(self, *argv, stdin=""):
+        """-> (rc, stdout, stderr) — `run_gate` drops stderr, which the refusals use."""
+        import sys
+
+        old_in, old_out, old_err = sys.stdin, sys.stdout, sys.stderr
+        out, err = io.StringIO(), io.StringIO()
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO(stdin), out, err
+        try:
+            rc = self.m.main(list(argv) + ["--vault", self.vault])
+            return rc, out.getvalue(), err.getvalue()
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = old_in, old_out, old_err
+
+    def test_write_payload_refuses_a_table_from_another_subject(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, _, err = self.run_gate_both(
+            "--subject", "ATopic", "--write-payload", stdin=self.WRONG
+        )
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        self.assertIn("another subject", err)
+        self.assertFalse(os.path.exists(self.m.payload_path("ATopic")))
+
+    def test_write_payload_refusal_leaves_the_previous_payload_unchanged(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, _ = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK)
+        with open(self.m.payload_path("ATopic"), encoding="utf-8") as fh:
+            before = fh.read()
+        rc, _, _ = self.run_gate_both(
+            "--subject", "ATopic", "--write-payload", stdin=self.WRONG
+        )
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        with open(self.m.payload_path("ATopic"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_write_payload_accepts_a_table_carrying_a_tracked_name(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        self.assertTrue(os.path.exists(self.m.payload_path("ATopic")))
+
+    def test_write_payload_without_a_staged_set_is_unpoliced(self):
+        """A bare render with no `--write-tracked` has nothing to compare against."""
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.WRONG)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+
+    def test_write_payload_accepts_an_elided_long_name_by_prefix(self):
+        """The column elides at 42 cells; a 20-char prefix still identifies the row."""
+        long_name = (
+            "A Very Long Task Name That Exceeds The Forty Two Character Column Width"
+        )
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin=long_name + "\n")
+        table = (
+            "┌───────────────────────────────────────────┐\n"
+            "│ A Very Long Task Name That Exceeds The Fo… │\n"
+            "└───────────────────────────────────────────┘\n"
+        )
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=table)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+
+    def test_save_refuses_a_payload_from_another_subject(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        # Write the wrong-subject payload directly, as a build without the write guard would.
+        with open(self.m.payload_path("ATopic"), "w", encoding="utf-8") as fh:
+            fh.write(self.WRONG)
+        rc, _, err = self.run_gate_both("--subject", "ATopic", "--save")
+        self.assertEqual(rc, self.m.EXIT_USAGE)
+        self.assertIn("wrong-subject", err)
+        self.assertFalse(os.path.exists(self.m.state_path("ATopic")))
+
+    def test_save_accepts_a_matching_payload(self):
+        self.run_gate("--subject", "ATopic", "--write-tracked", stdin="ATask\n")
+        rc, out = self.run_gate("--subject", "ATopic", "--write-payload", stdin=self.RIGHT)
+        self.assertEqual(rc, self.m.EXIT_WRITE_OK, out)
+        rc, out = self.run_gate("--subject", "ATopic", "--save")
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)  # the first save is a CHANGE
+        self.assertTrue(os.path.exists(self.m.state_path("ATopic")))
 
 
 if __name__ == "__main__":

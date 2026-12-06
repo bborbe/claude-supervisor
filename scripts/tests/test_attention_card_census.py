@@ -8,6 +8,9 @@ Pins the three claims the task's SCs rest on:
   * SC4 — an unresolvable producer is `unknown`, never defaulted to a tier.
 
 Plus the completeness assertion: a duplicate page and a max-pages hit both refuse.
+And the narrowed class: an operator-word payload (merge / deploy / release / secret /
+token / prod) is operator-only, a routine approve stays `manager-answerable`, and the
+word set is the one shared module the placement probe also resolves.
 """
 
 import importlib.util
@@ -75,6 +78,74 @@ class Classify(unittest.TestCase):
         a = card(answered_by="manager")
         b = card(answered_by="attention-board")
         self.assertEqual(CENSUS.classify(a), CENSUS.classify(b))
+
+
+class OperatorOnlyPayload(unittest.TestCase):
+    """SC1 — an operator-only payload is not counted `manager-answerable`."""
+
+    def test_operator_word_payloads_are_operator_only(self):
+        for payload in (
+            "Merge PR #418 to master",
+            "deploy the fix to staging",
+            "cut a release for v0.400.1",
+            "rotate the token and update the secret",
+            "make buca frontend develop",
+        ):
+            self.assertEqual(CENSUS.classify(card(payload=payload)), "operator-only", payload)
+
+    def test_operator_word_in_an_option_label_is_operator_only(self):
+        item = card(payload="next step", options=[{"label": "merge it", "value": "yes"}])
+        self.assertEqual(CENSUS.classify(item), "operator-only")
+
+    def test_permission_prompt_is_not_pulled_to_operator_only(self):
+        # A `run it` card describes a command; the decision's owner is not the verb's.
+        item = card(
+            interrupt_class="approve",
+            payload="gh pr merge 418 --merge",
+            options=[{"value": "run it"}],
+        )
+        self.assertEqual(CENSUS.classify(item), "routine-permission")
+
+    def test_status_card_mentioning_an_operator_word_stays_noise(self):
+        # The exclusion narrows `manager-answerable`, not the informational class.
+        self.assertEqual(CENSUS.classify(card(options=[], payload="the merge is done")), "noise")
+
+    def test_routine_approve_still_manager_answerable(self):
+        self.assertEqual(
+            CENSUS.classify(card(interrupt_class="approve", payload="continue?")),
+            "manager-answerable",
+        )
+
+    def test_known_positive_control_stays_manager_answerable(self):
+        # The exclusion must not pass by classifying everything operator-only.
+        item = card(interrupt_class="approve", payload="Open the kafka consumer PR (draft)")
+        self.assertEqual(CENSUS.classify(item), "manager-answerable")
+
+
+PLACEMENT = os.environ.get("ATTENTION_PLACEMENT_SCRIPT", "")
+
+
+class SharedWordSource(unittest.TestCase):
+    """SC1 — one word set, not a re-typed copy.
+
+    The placement probe lives in the Personal vault, not this repo, so its path is
+    taken from `ATTENTION_PLACEMENT_SCRIPT` rather than hard-coded: a machine-local
+    path would resolve for exactly one reader. Without the variable the probe check
+    skips; the census half always runs.
+    """
+
+    def test_census_uses_the_shared_module(self):
+        self.assertEqual(CENSUS.OPERATOR_WORDS.pattern, CENSUS.OPERATOR_WORD_PATTERN)
+
+    def test_placement_probe_resolves_the_same_word_set(self):
+        if not PLACEMENT:
+            self.skipTest("set ATTENTION_PLACEMENT_SCRIPT to the placement probe to run this")
+        if not os.path.exists(PLACEMENT):
+            self.fail(f"ATTENTION_PLACEMENT_SCRIPT does not exist: {PLACEMENT}")
+        spec = importlib.util.spec_from_file_location("attention_placement_probe", PLACEMENT)
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        self.assertEqual(probe.OPERATOR_WORDS.pattern, CENSUS.OPERATOR_WORDS.pattern)
 
 
 class Aggregate(unittest.TestCase):
@@ -165,6 +236,67 @@ class ProducerTier(unittest.TestCase):
 
     def test_non_uuid_producer_is_unknown(self):
         self.assertEqual(CENSUS.resolve_tier(card(producer_id="agent_1"), tempfile.mkdtemp()), "unknown")
+
+
+class ProducerAndProvenance(unittest.TestCase):
+    """SC1/SC2 — manager-, cron- and hook-produced cards leave `manager-answerable`.
+
+    The registry is the only signal for a manager session filed as
+    `producer_kind: session`, and its absence must leave a worker a worker.
+    """
+
+    SID = "cfd87fe5-9c6e-483e-82a4-a7f3ce6d7c06"
+
+    def _registry(self, branch="goal"):
+        registry = tempfile.mkdtemp()
+        with open(os.path.join(registry, f"{self.SID}.json"), "w", encoding="utf-8") as handle:
+            json.dump({"branch": branch, "subject": "X Goal Manager"}, handle)
+        return registry
+
+    def test_manager_kind_is_manager_produced(self):
+        self.assertEqual(CENSUS.classify(card(producer_kind="manager")), "manager-produced")
+
+    def test_cron_kind_is_cron_produced(self):
+        self.assertEqual(CENSUS.classify(card(producer_kind="cron")), "cron-produced")
+
+    def test_registry_resolved_manager_session_is_manager_produced(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, self._registry()), "manager-produced")
+
+    def test_fleet_manager_session_is_manager_produced(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, self._registry("fleet")), "manager-produced")
+
+    def test_session_without_registry_file_stays_a_worker(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, tempfile.mkdtemp()), "manager-answerable")
+
+    def test_non_uuid_producer_is_never_promoted(self):
+        item = card(producer_kind="session", producer_id="agent_1")
+        self.assertEqual(CENSUS.classify(item, self._registry()), "manager-answerable")
+
+    def test_hook_mirror_is_its_own_class(self):
+        self.assertEqual(CENSUS.classify(card(provenance_class="hook")), "hook-mirror")
+
+    def test_producer_outranks_the_hook_mirror(self):
+        item = card(producer_kind="manager", provenance_class="hook")
+        self.assertEqual(CENSUS.classify(item), "manager-produced")
+
+    def test_totals_still_sum_with_the_new_classes(self):
+        items = [
+            card(item_id="1", producer_kind="manager"),
+            card(item_id="2", producer_kind="cron"),
+            card(item_id="3", producer_kind="session", producer_id=self.SID),
+            card(item_id="4", provenance_class="hook"),
+            card(item_id="5"),
+        ]
+        rows = CENSUS.aggregate(items, ledger_dir=tempfile.mkdtemp(), manager_dir=self._registry("fleet"))
+        by_class = {row["class"]: row["count"] for row in rows}
+        self.assertEqual(sum(by_class.values()), len(items))
+        self.assertEqual(by_class["manager-produced"], 2)
+        self.assertEqual(by_class["cron-produced"], 1)
+        self.assertEqual(by_class["hook-mirror"], 1)
+        self.assertEqual(by_class["manager-answerable"], 1)
 
 
 STOP = datetime(2026, 11, 21, tzinfo=timezone.utc)

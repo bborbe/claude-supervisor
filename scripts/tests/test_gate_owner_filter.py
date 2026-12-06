@@ -3106,6 +3106,204 @@ class TheFeedIsReadFromTheServiceNotSpawned(unittest.TestCase):
         self.assertNotIn("LIVENESS", result.stderr)
 
 
+class TheFeedRendersOnlyThisManagersTarget(unittest.TestCase):
+    """SC2's manager half — a manager's gate feed renders exactly its own subject's items.
+
+    ⚠️ **FOUR-WAY, and the DIFFERENT-SUBJECT row is the one that matters.** A filter
+    that drops only `operator` passes a two-item fixture and still leaks every other
+    manager's cards into this one's feed — the exact race the target model exists to
+    end. Each row is a distinct failure mode:
+
+      * same subject  — must be EMITTED (the criterion's positive half)
+      * other subject — must be DROPPED (the leak a two-item fixture cannot see)
+      * `operator`    — must be DROPPED (that is the board's card, not a manager's)
+      * empty target  — must be DROPPED (reads as `operator`; § TARGET in the script)
+
+    ⚠️ **The own subject comes from the manager's REGISTRATION, not the vault scope.**
+    A topic manager's scope never resolves (topic pages are not walked), so a
+    scope-only filter would leave every topic manager's feed unfiltered. The topic case
+    below is the discriminator for that choice.
+    """
+
+    GOAL = "Some Goal"
+    TOPIC = "Some Topic"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = self._tmp.name
+        self.state = os.path.join(self.dir, "state")
+        self.registry = os.path.join(self.dir, "registry")
+        self.managers = os.path.join(self.dir, "worker-manager")
+        for path in (self.state, self.registry, self.managers):
+            os.makedirs(path)
+        _make_me_live(self.registry)
+        self.endpoint = FixtureEndpoint()
+        self.addCleanup(self.endpoint.__exit__, None, None, None)
+
+    def register(self, subject, branch):
+        """Plant ME's own tier registration — the operand the filter reads."""
+        with open(os.path.join(self.managers, ME + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"subject": subject, "branch": branch, "vault": "private-personal"}, f)
+
+    def item(self, pane, **over):
+        row = {
+            "item_id": "item-" + pane,
+            "pane": pane,
+            "kind": "permission",
+            "state": "open",
+            "session_id": "",
+            "headless": False,
+            "replayed": False,
+            "text": "Bash: date",
+        }
+        row.update(over)
+        return row
+
+    def four_rows(self, own_target):
+        """One item per target kind — the fixture the criterion demands.
+
+        `own_target` is this manager's own subject, so the SAME-subject row is the one
+        that must survive while the other three must not.
+        """
+        return [
+            self.item("111", target=own_target),          # same subject → emit
+            self.item("222", target="goal:Another Goal"),  # other manager → drop
+            self.item("333", target="operator"),          # the board's card → drop
+            self.item("444"),                             # empty → reads operator → drop
+        ]
+
+    def poll(self, env=None):
+        return subprocess.run(
+            [sys.executable, _SCRIPT,
+             "--state-dir", self.state, "--registry-dir", self.registry,
+             "--endpoint", self.endpoint.url,
+             "--feed-state-dir", os.path.join(self.dir, "feed-state"),
+             "--claims-file", os.path.join(self.dir, "no-claims.json"),
+             "--self", ME, "--no-scope", "--feed",
+             "--interval", "0", "--max-polls", "1"],
+            capture_output=True, text=True,
+            env=dict(os.environ, SUPERVISOR_WORKER_MANAGER_DIR=self.managers, **(env or {})),
+        )
+
+    def test_only_the_same_subject_item_reaches_the_feed(self):
+        """E2E wiring: ME is the live Fleet Manager, so its feed renders `fleet` only."""
+        self.register("Fleet Manager", "fleet")
+        self.endpoint.set_feed(self.four_rows("fleet"))
+        result = self.poll()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["111"], result.stdout)
+        self.assertIn("TARGET  fleet", result.stderr)
+
+    def test_an_unknown_own_subject_is_announced_not_assumed(self):
+        """No registration: the arm says the feed is unfiltered rather than looking it."""
+        self.endpoint.set_feed([self.item("111", target="goal:" + self.GOAL)])
+        result = self.poll()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("TARGET  unresolved", result.stderr)
+
+    def test_a_feed_with_no_target_anywhere_is_reported_not_silent(self):
+        """The rollout trap: a known subject plus a pre-target store drops every row."""
+        self.register("Fleet Manager", "fleet")
+        self.endpoint.set_feed([self.item("444")])
+        result = self.poll()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), [], result.stdout)
+        self.assertIn("carries a `target`", result.stderr)
+
+
+class OwnTargets(unittest.TestCase):
+    """`own_targets` — the registration is the operand, and every tier maps to its wire form."""
+
+    def _registration(self, subject, branch):
+        return mock.patch.object(
+            gf._owner(), "registration", return_value=(subject, branch, "")
+        )
+
+    def test_a_goal_manager_answers_to_goal_colon_its_title(self):
+        with self._registration("Some Goal", "goal"):
+            self.assertEqual(gf.own_targets(ME), frozenset({"goal:Some Goal"}))
+
+    def test_a_topic_manager_answers_to_topic_colon_its_title(self):
+        """The case scope cannot express: a topic page is never walked, so scope is empty."""
+        with self._registration("Some Topic", "topic"):
+            self.assertEqual(gf.own_targets(ME), frozenset({"topic:Some Topic"}))
+
+    def test_the_fleet_manager_answers_to_the_bare_fleet_target(self):
+        with self._registration("Fleet Manager", "fleet"):
+            self.assertEqual(gf.own_targets(ME), frozenset({"fleet"}))
+
+    def test_a_task_branch_resolves_no_target(self):
+        """`task` names no rung the target model has — unknown, never a guess."""
+        with self._registration("Some Task", "task"):
+            self.assertEqual(gf.own_targets(ME), frozenset())
+
+    def test_no_registration_resolves_no_target(self):
+        with self._registration(None, None):
+            self.assertEqual(gf.own_targets(ME), frozenset())
+
+    def test_a_resolver_crash_resolves_no_target_rather_than_killing_the_arm(self):
+        with mock.patch.object(gf._owner(), "registration", side_effect=RuntimeError("boom")):
+            self.assertEqual(gf.own_targets(ME), frozenset())
+
+
+class TheEndpointSnapshotRendersOneSubject(unittest.TestCase):
+    """The four-way rule at the seam, through the real read (no routing involved).
+
+    ⚠️ This is the assertion the criterion names, at the function the arm calls. Routing
+    is exercised separately above, so a failure here is unambiguously the TARGET filter.
+    """
+
+    GOAL = "Some Goal"
+
+    def setUp(self):
+        self.endpoint = FixtureEndpoint()
+        self.addCleanup(self.endpoint.__exit__, None, None, None)
+
+    def test_only_the_same_subject_item_survives_the_read(self):
+        self.endpoint.set_feed([
+            {"item_id": "same", "pane": "111", "kind": "permission", "state": "open",
+             "target": "goal:" + self.GOAL},
+            {"item_id": "other", "pane": "222", "kind": "permission", "state": "open",
+             "target": "goal:Another Goal"},
+            {"item_id": "operator", "pane": "333", "kind": "permission", "state": "open",
+             "target": "operator"},
+            {"item_id": "empty", "pane": "444", "kind": "permission", "state": "open"},
+        ])
+        rows, records, error, routing = gf.endpoint_snapshot(
+            self.endpoint.url, own=frozenset({"goal:" + self.GOAL})
+        )
+        self.assertIsNone(error)
+        self.assertEqual(rows, [("111", False)])
+        self.assertEqual(records, [])
+        self.assertTrue(routing["saw_target"])
+        self.assertEqual(routing["considered"], 4)
+
+    def test_a_headless_row_is_filtered_by_the_same_rule(self):
+        self.endpoint.set_feed([
+            {"item_id": "same", "pane": "", "headless": True, "kind": "permission",
+             "state": "open", "target": "goal:" + self.GOAL, "session_id": GATED},
+            {"item_id": "other", "pane": "", "headless": True, "kind": "permission",
+             "state": "open", "target": "goal:Another Goal", "session_id": GATED},
+        ])
+        rows, records, error, _ = gf.endpoint_snapshot(
+            self.endpoint.url, own=frozenset({"goal:" + self.GOAL})
+        )
+        self.assertIsNone(error)
+        self.assertEqual(rows, [("hst:same", False)])
+        self.assertEqual([r["pane"] for r in records], ["hst:same"])
+
+    def test_no_own_subject_leaves_the_read_unfiltered(self):
+        self.endpoint.set_feed([
+            {"item_id": "a", "pane": "111", "kind": "permission", "state": "open",
+             "target": "goal:" + self.GOAL},
+            {"item_id": "b", "pane": "222", "kind": "permission", "state": "open"},
+        ])
+        rows, _records, error, _ = gf.endpoint_snapshot(self.endpoint.url)
+        self.assertIsNone(error)
+        self.assertEqual(rows, [("111", False), ("222", False)])
+
+
 class TheReadBoundIsPinnedToTheMeasurement(unittest.TestCase):
     """The bound is a measured number, and these are the two ways it goes wrong.
 

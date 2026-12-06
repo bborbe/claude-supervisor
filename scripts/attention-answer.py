@@ -128,6 +128,21 @@ OPERATOR_ARM_EXACT = ("operator",)
 OPERATOR_ARM_SUBSTR = ("attention-board",)
 OPERATOR_ARM_PREFIX = ("supervisor:attention-next",)
 
+# Operator-reserved ask forms and actions. A MESSAGE-class card carrying one is a hand-over to
+# the operator, so a lower arm may not settle it — the same principle `permission_tier_refusal`
+# enforces on the permission branch, applied to the pick branch, which had no check at all.
+#
+# ⚠️ Deliberately NOT `tier_for_payload`. That classifier fails closed to `operator` for ANY
+# payload naming no tool, which is right for a permission prompt and wrong here: applied to
+# picks it would refuse every manager answer to every pick, because a pick payload names no
+# tool by construction. This list is the narrow complement — the forms that hand work to the
+# operator (`you run:` / `approve:` / `review:`) and the actions the operator's standing rules
+# reserve (merge, deploy/apply, release, secrets, prod), which the goal's own SC2 excludes from
+# the manager-answerable class. A pick carrying none of them stays the manager's to answer.
+OPERATOR_RESERVED_FORMS = ("you run:", "approve:", "review:")
+OPERATOR_RESERVED_ACTIONS = ("merge", "deploy", "apply", "release", "secret", "secrets",
+                             "credential", "credentials", "prod", "production")
+
 
 def write_answer_marker(producer_id, answerer_session, answerer_kind):
     """Record who answered `producer_id`'s item, for its own hook to stamp on close.
@@ -505,16 +520,19 @@ def cmd_dismiss(item_id, answered_by, out=sys.stdout):
 
 
 # The answer endpoint returns HTTP 409 for more than one failure, and the status
-# alone cannot tell them apart -- only the `error.code` in the body can. The two
-# this arm can meet are different facts about the gate, so each gets its own
-# line: ITEM_CLOSED means the card left the queue before the answer arrived and
-# no arm can answer it now -- ⚠️ **and it does not say why, because the record
-# does not.** A cleared card, a withdrawn one and one whose producer exited
-# leave the same `closed` row with no actor, so naming any of them would be a
-# claim the store cannot support; the line says so instead.
-# ALREADY_ANSWERED means another arm's verdict landed first. Neither is a retry.
+# alone cannot tell them apart -- only the `error.code` in the body can. Each is
+# a different fact about the gate, so each gets its own line: ITEM_CLOSED means
+# the card left the queue before the answer arrived and no arm can answer it now
+# -- ⚠️ **and it does not say why, because the record does not.** A cleared card,
+# a withdrawn one and one whose producer exited leave the same `closed` row with
+# no actor, so naming any of them would be a claim the store cannot support; the
+# line says so instead. ALREADY_ANSWERED means another arm's verdict landed
+# first. Neither is a retry. MANAGER_TIER_ANSWER_GRACE is the odd one out: the
+# card is OPEN and answerable, the store simply holds it for a manager for a
+# bounded 120 s window, so the arm is told to wait and retry -- not to give up.
 STORE_CODE_ITEM_CLOSED = "ITEM_CLOSED"
 STORE_CODE_ALREADY_ANSWERED = "ALREADY_ANSWERED"
+STORE_CODE_MANAGER_TIER_ANSWER_GRACE = "MANAGER_TIER_ANSWER_GRACE"
 
 
 def store_error_code(err):
@@ -538,14 +556,16 @@ def store_error_code(err):
         return ""
 
 
-def answer_conflict_line(item_id, err, verb):
+def answer_conflict_line(item_id, err, verb, answered_by=""):
     """The line for a 409 on an answer, named by the store's own code.
 
     `verb` is the act this branch must not take next -- "send" for a message
     item, "deliver" for a permission one -- so each branch keeps its own word for
-    what it is refusing. An unreadable or unknown code falls back to the generic
-    line rather than to either named one: a code this arm cannot read is not
-    evidence of which failure happened.
+    what it is refusing. `answered_by` is the arm that attempted the answer, named
+    in the grace branch so the refusal reads as *this* arm's, not a generic one.
+    An unreadable or unknown code falls back to the generic line rather than to
+    either named one: a code this arm cannot read is not evidence of which
+    failure happened.
 
     ⚠️ **`ITEM_CLOSED` does NOT name a cause, and that is deliberate.** It used
     to read "the card was cleared, or its producer exited" -- two causes offered
@@ -556,6 +576,14 @@ def answer_conflict_line(item_id, err, verb):
     clear and by a forwarded `SessionEnd` -- so the record establishes that the
     gate was never answered, and establishes nothing about why. Saying so is the
     honest line; picking one cause would invent a fact.
+
+    ⚠️ **`MANAGER_TIER_ANSWER_GRACE` is not a terminal refusal and must not read
+    as one.** The card is open and answerable; the store merely holds it for a
+    manager for a bounded 120 s window after it was asked. Reporting it through
+    the generic `LOST:` line told the operator the card might already be answered
+    or gone -- a false dead end for a refusal that one retry seconds later clears.
+    The line names the code, the arm and the window so the fix (wait, retry, or
+    leave it to the manager) is visible.
 
     ⚠️ The `LOST:` fallback must not merge its two causes either. It fires on a
     code this arm could not read at all, which is strictly LESS evidence than
@@ -575,6 +603,14 @@ def answer_conflict_line(item_id, err, verb):
     if code == STORE_CODE_ALREADY_ANSWERED:
         return (
             f"ALREADY_ANSWERED: {item_id} already has a verdict from another arm; "
+            f"do not {verb}"
+        )
+    if code == STORE_CODE_MANAGER_TIER_ANSWER_GRACE:
+        arm = answered_by or "this arm"
+        return (
+            f"MANAGER_TIER_ANSWER_GRACE: {item_id} is held for a manager and {arm} may "
+            f"not answer it yet -- this is a time-bounded refusal, not a terminal one: "
+            f"retry after the 120 s grace window, or leave the card to the manager; "
             f"do not {verb}"
         )
     return (
@@ -661,6 +697,13 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
     if mech != "message":
         print(f"REFUSED: {item_id} is {mech}-class; it asks nothing, so there is nothing to route", file=out)
         return 2
+    # A message-class card carrying an operator-reserved form or action is the operator's to
+    # settle. Checked HERE, before either branch writes, so the bare settle and the text answer
+    # are closed by one gate rather than only the one the live breach happened to use.
+    refusal = operator_reserved_payload_refusal(item, answered_by)
+    if refusal:
+        print(f"REFUSED: {item_id}: {refusal}", file=out)
+        return 2
     if answer_text:
         return cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, out)
     if resolved_by is None:
@@ -671,7 +714,7 @@ def cmd_answer(item_id, answered_by, registry, out=sys.stdout, resolved_by=None,
         if err.code == 409:
             # 409 covers more than one failure; only the body's code says which,
             # and either way this arm did not win, so it must not route.
-            print(answer_conflict_line(item_id, err, "send"), file=out)
+            print(answer_conflict_line(item_id, err, "send", answered_by), file=out)
         else:
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1
@@ -745,6 +788,37 @@ def permission_tier_refusal(item, answered_by):
     return ""
 
 
+def operator_reserved_payload_refusal(item, answered_by):
+    """Why this arm must not answer this message-class card, or "" when it may.
+
+    A pick is normally a manager's to answer — that is the point of the manager tier, and
+    `answer_text_refusal` guards it only against a forged provenance claim. But a pick whose
+    payload carries an operator-reserved form (`you run:` / `approve:` / `review:`) or names an
+    operator-reserved action is a hand-over to the operator, and settling it is the same breach
+    `permission_tier_refusal` refuses one branch over. On this branch nothing refused it at all:
+    measured 2026-12-02 on two live cards (`answered_by: manager`, `target: goal:…`,
+    `options: ["done","not now"]`, zero recommended), both answered by a goal manager through
+    this script — so the operator's decision was taken by a machine with no human in the loop.
+
+    ⚠️ Narrow on purpose, and NOT `tier_for_payload`. That classifier reads any payload naming
+    no tool as `operator`, which is a correct fail-closed default for a permission prompt and a
+    wrong one here: every pick payload names no tool, so applying it verbatim would refuse every
+    manager answer to every pick and cut against the goal's own rule that managers answer picks.
+    This check fires only on the reserved forms and actions; every other message card stays
+    answerable by the arm that owns it.
+    """
+    if is_operator_arm(answered_by):
+        return ""
+    payload = str(item.get("payload") or "").lower()
+    for form in OPERATOR_RESERVED_FORMS:
+        if form in payload:
+            return "operator-only ask: the payload carries `%s`" % form
+    for action in OPERATOR_RESERVED_ACTIONS:
+        if re.search(r"\b%s\b" % re.escape(action), payload):
+            return "operator-only action: the payload names `%s`" % action
+    return ""
+
+
 def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdout,
                           answer_text="", answerer=""):
     """Answer a permission-class item with a verdict, and report whether it landed.
@@ -794,7 +868,7 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
         answered = post_answer(item_id, answered_by, resolved_by, decision, **extra)
     except urllib.error.HTTPError as err:
         if err.code == 409:
-            print(answer_conflict_line(item_id, err, "deliver"), file=out)
+            print(answer_conflict_line(item_id, err, "deliver", answered_by), file=out)
         else:
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1
@@ -882,7 +956,7 @@ def cmd_answer_content(item, answered_by, resolved_by, answer_text, answerer, ou
                                        "answerer": answerer})
     except urllib.error.HTTPError as err:
         if err.code == 409:
-            print(answer_conflict_line(item_id, err, "deliver"), file=out)
+            print(answer_conflict_line(item_id, err, "deliver", answered_by), file=out)
         else:
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1

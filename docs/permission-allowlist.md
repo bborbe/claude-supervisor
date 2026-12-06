@@ -54,6 +54,7 @@ fails when it disagrees with the forms the fixture exercises.
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
 | `ref-delete` | `git branch -d/-D`, `git tag -d`, `git update-ref -d` |
+| `ref-create` | `git tag <name>` — creating a tag, which a later push publishes. The list-mode flags (`-l`, `--contains`, `--no-contains`, `--points-at`, `--merged`, `--no-merged`, `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`, `-n`) and `-v`/`--verify` are listings and stay `manager`, expansions included — a listing cannot create or delete |
 | `irreversible-delete` | `rm` outside `/tmp/`, `git reset --hard`, `git clean`, `stash drop`, `find -delete`, `gh repo delete` |
 | `cluster-mutation` | `delete`, `apply` without `--dry-run`, `create`, `patch`, `edit`, `exec`, `port-forward`, `cp` on a dev wrapper |
 | `cluster-unknown-env` | bare `kubectl` or an unknown wrapper — the environment cannot be read from the command |
@@ -64,10 +65,54 @@ fails when it disagrees with the forms the fixture exercises.
 | `live-trade` | `trade-create`/`trade-close`, `trading-api-write`, a trading-prod MCP mutation |
 | `service-restart` | `launchctl`/`systemctl` restarts — except `launchctl kickstart … com.bborbe.attention-watcher` |
 | `privilege` | `sudo`, `doas`, `su` |
-| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion, `eval`, `source` |
+| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion **the classifier cannot resolve** (a `for VAR in <literal words>` loop IS resolved — see below), `eval`, `source` |
 
 ⚠️ **Deliberate carve-out: `rm` confined to `/tmp/`.** Every target under `/tmp/` (no `..`) is a
 worker's own scratch and goes to the manager; any other `rm` is `irreversible-delete`.
+
+⚠️ **A `for` loop over literal words is resolved, not refused.** `for w in kubectlnukedev kubectlquant;
+do timeout 8 $w -n default get ns; done` is classified by the two programs it can actually run, so
+it is `manager`. The resolution is fail-closed: a word list carrying `$`, a glob, a brace list or a
+substitution is not resolved and the command word stays `unverifiable` (`for f in *; do $f; done`).
+⚠️ A bound word carrying whitespace is **field-split exactly as the shell splits it**, because an
+unquoted `$var` runs every field: `for c in "git push --force origin x"; do $c; done` is
+`force-push/ref-delete`, not `manager`. Reading the whole word as one program name was a fail-open
+(found in review, 2026-12-06).
+The outcome is whatever the concrete programs decide — the row's own example,
+`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
+`kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
+command word was a variable. Measured 2026-12-06: the same shape previously parked as
+`unverifiable`, which named only the variable and never a reason.
+
+## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
+
+`CLAUDE.md` § Git describes what a PreToolUse hook auto-approves; this page describes the tier a
+*parked* call gets. They cannot be identical — no git subcommand is ever `allowlist` here, because
+`git status` runs `core.fsmonitor` — so the test is not "the same list", it is "the same verdict on
+operator tier". As of 2026-12-06 that holds for `git tag` list mode; these are the remaining
+differences, named rather than left implied:
+
+| Shape | `CLAUDE.md` § Git | This classifier |
+|---|---|---|
+| `git tag --contains` / `--merged` / `--points-at` / `-l` | auto-approved (read-only) | `manager` — agrees on "not operator" |
+| `git tag -v` / `--verify` | not named | `manager` — this list is wider |
+| `git tag --sort` / `--format` / `--column` / `--ignore-case` / `--omit-empty` / `-n` | not named | `manager` — this list is wider |
+| `git tag <name>` (create) | not named | `operator` / `ref-create` |
+| `git tag $X` where `$X` could be a flag | refused (a `$var` word) | `unverifiable` — agrees |
+| any git read (`git status`, `git log`, …) | auto-approved | `manager`, never `allowlist` (`core.fsmonitor`) |
+
+The two wider rows are deliberate: `-v` verifies a signature and the formatting flags only change
+how a listing prints, so none of them can create or delete a ref. Widening `CLAUDE.md`'s hook set to
+match is a separate change to a different file, not implied by this one.
+
+⚠️ **`gh pr comment` — a disagreement this page does not settle.** The `publish` row above lists
+`gh pr comment`, and the classifier enforces it: a worker cannot comment on its own PR without a
+15-minute operator park (measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`).
+`~/.claude/CLAUDE.md` § Never Reply As Operator exempts exactly that — *"comments on and replies
+within a PR / MR you are working on are always allowed and never gated"*. The classifier cannot tell
+"a PR you are working on" from any other PR, so this is a policy question rather than a clause to
+patch: either the exemption narrows to what the classifier can verify, or the form gains a
+repo/PR-scoped carve-out. Unchanged here on purpose.
 
 ## The old deny list — the four classes the forms above implement
 
@@ -268,35 +313,42 @@ said a store answer on a headless permission card releases nothing; that predate
 board delivery. Read the delivery line, never the POST: `RECORDED` means the verdict is stored and
 the worker may still be parked.
 
-### The hold, and when the manager does not act
+### The target, and when the manager does not act
 
-**A manager-answerable gate is held off the board** until its owner manager answers it or the hold
-window runs out. The attention-controller's event ingest fills a hold book
-(`pkg/hold-event-sink.go`) and its release arm posts any gate still held when the window expires
-(`pkg/release-expired-holds-job.go`); `ManagerHoldWindow` is
-`min(measured median manager round, park window − margin)` ≈ 530 s. An operator-only form is never
-held, and a gate whose tier cannot be determined is never held either. The manager's answer
-therefore has to land inside the window, or the operator sees the card when the window expires.
+**A gate is not withheld — it carries a `target`.** The attention controller computes, at raise, the
+tier that must answer the item — `goal:<title>` → `topic:<title>` → `fleet` → `operator` — from the
+producer's structural ownership (session → spawner → the task's goal → its declaring topic → fleet,
+over `GoalScope.Subject`), and gives it an `escalate_at` for that tier: **goal 120 s, topic 300 s,
+fleet 600 s**, and the operator is terminal with none. Nothing is taken off a surface and put back:
+the item is `open` from creation to answer, so there is no window in which a card exists somewhere
+other than a feed.
 
-**Three ways a held card leaves the hold, and they are not interchangeable.**
+**The two surfaces partition the open set instead of racing for it.** The operator's board renders
+exactly the items whose target is `operator` (an empty target reads as `operator`). A manager's gate
+feed renders exactly the items whose target is its own subject: `scripts/gate-owner-filter.py` reads
+the manager's own registration — `goal:<title>`, `topic:<title>`, `fleet` — and drops `operator`, an
+empty target, and every other manager's subject. An operator-only form (`operator_only`, and the
+forms `operatorTier()` classifies) targets the operator at raise with no deadline and never reaches a
+manager.
 
-1. **The manager answers it.** The card is taken and never posted; the answer reaches the worker
-   through the usual delivery path.
-2. **The manager leaves it for the operator.** A manager that judges a card out of its scope says
-   so through the release verb rather than by staying silent, and the card is posted **at once**,
-   without waiting for the window. Silence is not a decline — a manager that says nothing has not
-   made a decision, and its card still expires into the operator's queue.
-3. **The window expires.** The card is posted **if and only if it is still open**. That single
-   predicate is what keeps the expiry correct without a second classifier of who answered: an
-   answered card is closed and has nothing to post, an auto-closed one likewise, and only a card
-   nobody touched is still open.
+**Three ways a card leaves a manager's feed, and they are not interchangeable.**
+
+1. **The manager answers it.** The item closes; the answer reaches the worker through the usual
+   delivery path.
+2. **The manager leaves it.** It is not answered here, and it does not need a verb: the card climbs
+   at its `escalate_at` and the tier above becomes its feed. Silence is not a decline, and it costs
+   nothing — the deadline is the guarantee.
+3. **The deadline passes.** The item's target moves **exactly one tier up** and `escalate_at`
+   advances for the new tier; the item stays `open` throughout, so nothing is re-posted and the board
+   reads the same item id. The chain terminates at `operator`, which never climbs. A target never
+   descends, and a dedup re-push cannot lower one.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
 (`commands/steps/attention-watcher.md`). The answerer runs `scripts/gate-answer-check.py`, applies
 the rubric above to what passed, and answers the card `allow` — or leaves it. A card it leaves
-(`operator` tier, held, not this manager's worker, no readable brief, any clause it cannot verify)
-stays on the board as the operator's call; the answerer never denies.
+(`operator` tier, not this manager's worker, no readable brief, any clause it cannot verify) climbs
+to the tier above at its deadline; the answerer never denies.
 
 The check also refuses, mechanically: a `--self` that is not the running session's own
 `CLAUDE_CODE_SESSION_ID`, or is not a session id at all; a `role: human` session; any tool outside
@@ -348,12 +400,12 @@ answer marker, so neither is counted as the operator's.
 
 | Card | Answered with | Answered when |
 |---|---|---|
-| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
+| `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
 
 **Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
-a TDR, any `approve:`. Also left: an `approve`-class card, a pick with no recommended option or
+a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
 with several, a hook menu (an `AskUserQuestion` modal — answered by keystroke, never by text), a
 pick whose producer is not a worker session, and any pick whose scope the answerer cannot tie to
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
@@ -368,6 +420,24 @@ supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answe
 tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, of the store
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
+
+## A routine approve-run card — the third row the answerer takes
+
+A headless worker's parked command reaches the operator as a `command-approval:` card, and
+`attention-controller#413` targets it at `goal:<the manager's subject>` so the goal manager can
+answer it. `scripts/gate-answer-check.py` answers it only when all four mechanical clauses hold —
+there is no rubric here, because the command tier is the classifier's answer, not the model's:
+
+| Clause | Enforced by | Fails as |
+|---|---|---|
+| the key | `dedup_key` starts `command-approval:` (the class alone is self-report) | `escalate` |
+| the target | the stored `target` is `goal:<a goal this manager serves>`, from `--self` | `escalate`, naming `target` |
+| the command tier | the fenced command re-classifies `manager`/`allowlist` via `permission-tier.py` `tier_for("Bash", …)` and runs no script file | `escalate` — `operator tier`, `script file`, or `unresolved` on error/timeout |
+| the option | exactly one `recommended` option | `escalate`, naming the option |
+
+⚠️ The answer is the **bare** label (`run it`), not `Manager answer, via supervisor: run it`:
+`attention-controller` `cmd/approve-run` `verdict()` releases only when the stored `answer.value`
+starts with `run it`. `--answerer manager` carries the manager voice, not the text.
 
 ## Standing grants — asking once for a permission you will keep hitting
 

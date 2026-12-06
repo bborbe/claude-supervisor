@@ -791,13 +791,40 @@ ANSWERED_ITEM = {
 
 
 class PollTest(unittest.TestCase):
-    def poll(self, item, answered_at=False):
+    def poll(self, item, answered_at=False, target=False):
         with mock.patch.object(
             ask.urllib.request, "urlopen", lambda req, timeout=None, **kwargs: FakeResponse(item)
         ):
             out = io.StringIO()
-            rc = ask.cmd_poll(STORE_ITEM_ID, out=out, answered_at=answered_at)
+            rc = ask.cmd_poll(STORE_ITEM_ID, out=out, answered_at=answered_at, target=target)
         return rc, out.getvalue()
+
+    def test_poll_default_output_has_no_target_line(self):
+        # Opt-in: an existing consumer's output stays byte-identical.
+        _, text = self.poll(dict(ANSWERED_ITEM))
+        self.assertNotIn("CARD_TARGET:", text)
+
+    def test_poll_target_flag_names_the_tier(self):
+        item = dict(ANSWERED_ITEM)
+        item["target"] = "goal:Some Goal"
+        _, text = self.poll(item, target=True)
+        self.assertIn("CARD_TARGET: goal:Some Goal", text)
+
+    def test_poll_target_flag_reads_an_empty_target_as_operator(self):
+        # The schema's fail-open default, and the same reading IsOperator() gives
+        # it: a pre-migration card is the operator's, not a tier nobody can name.
+        _, text = self.poll(dict(ANSWERED_ITEM), target=True)
+        self.assertIn("CARD_TARGET: operator", text)
+
+    def test_poll_target_flag_covers_the_open_terminal(self):
+        # OPEN is the state a manager faces when it needs to know whose card it
+        # is reading, so the flag must cover it — not only the answered terminals.
+        _, text = self.poll(
+            {"item_id": STORE_ITEM_ID, "state": "open", "target": "goal:Some Goal"},
+            target=True,
+        )
+        self.assertIn("OPEN", text)
+        self.assertIn("CARD_TARGET: goal:Some Goal", text)
 
     def test_open_item_reads_as_open(self):
         rc, text = self.poll({"item_id": STORE_ITEM_ID, "state": "open"})
@@ -1111,16 +1138,21 @@ class PollTest(unittest.TestCase):
         # every test above green while every CLI caller gets the wrong output.
         seen = []
 
-        def record(item_id, out=None, answered_at=False):
-            seen.append((item_id, answered_at))
+        def record(item_id, out=None, answered_at=False, target=False):
+            seen.append((item_id, answered_at, target))
             return 0
 
         with mock.patch.object(ask, "cmd_poll", record):
             ask.main(["poll", STORE_ITEM_ID])
             ask.main(["poll", STORE_ITEM_ID, "--answered-at"])
+            ask.main(["poll", STORE_ITEM_ID, "--target"])
         self.assertEqual(
             seen,
-            [(STORE_ITEM_ID, False), (STORE_ITEM_ID, True)],
+            [
+                (STORE_ITEM_ID, False, False),
+                (STORE_ITEM_ID, True, False),
+                (STORE_ITEM_ID, False, True),
+            ],
         )
 
     def poll_error(self, code, body=b""):
@@ -1902,6 +1934,76 @@ class PaneAskRefusalTest(unittest.TestCase):
     def test_allows_an_ordinary_card(self):
         self.assertIsNone(ask.pane_ask_refusal("Approve the dev deploy?"))
         self.assertIsNone(ask.pane_ask_refusal("", ""))
+
+
+class ManagerDeclinePostTest(unittest.TestCase):
+    """SC1 at the `cmd_post` level: fetch, verify, then POST instead of refusing.
+
+    The predicate and the four gate arms are pinned elsewhere; this pins the JOIN
+    between them — that `--manager-declined` reaches `fetch_item`, its verdict
+    reaches `manager_first_verdict`, and the accepted gate posts the card rather
+    than taking the refuse-and-route path. The negative control is the same call
+    with no flag: identical setup, and it must refuse.
+    """
+
+    CARD_ID = "7fa7e14bafea9025a8f663631e885d51"
+    CARD = {
+        "item_id": CARD_ID,
+        "producer_id": "session-a",
+        "dedup_key": "command-approval:abc123",
+        "target": "goal:Some Goal",
+        "answered_by": "supervisor:gate-answerer",
+        "resolved_by": "0817a46b-2367-4186-9455-dcc8a8a28b02",
+        "answer": {"kind": "text", "value": "no"},
+    }
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_post(self, cited=""):
+        captured, refused = {}, {}
+
+        def fake_urlopen(req, timeout=None, **kwargs):
+            # `fetch_item` GETs the cited card; the post PUTs a new one.
+            if req.full_url.rstrip("/").endswith(self.CARD_ID):
+                return FakeResponse(self.CARD)
+            captured["body"] = json.loads(req.data.decode())
+            return FakeResponse({"item_id": STORE_ITEM_ID})
+
+        def fake_refuse(*args, **kwargs):
+            refused["called"] = True
+            return 2
+
+        out = io.StringIO()
+        with mock.patch.object(ask.urllib.request, "urlopen", fake_urlopen), \
+             mock.patch.object(ask, "is_worker_poster", return_value=True), \
+             mock.patch.object(ask, "_self_goals", return_value=["Goal A"]), \
+             mock.patch.object(ask, "resolve_vault", return_value="/vault"), \
+             mock.patch.object(ask, "_keeper", return_value=("goal", "mgr")), \
+             mock.patch.object(ask, "STATE_DIR", self.tmp), \
+             mock.patch.object(ask, "_refuse_and_route", fake_refuse):
+            rc = ask.cmd_post(
+                post_args(manager_declined=cited,
+                          dedup_key=self.CARD["dedup_key"]), out=out)
+        return rc, out.getvalue(), captured, refused
+
+    def test_a_verified_decline_posts_instead_of_refusing(self):
+        rc, text, captured, refused = self.run_post(self.CARD_ID)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("called", refused)
+        self.assertEqual(captured["body"]["dedup_key"],
+                         self.CARD["dedup_key"])
+        self.assertEqual(captured["body"]["payload"], "Which surface?")
+        self.assertIn(f"ITEM_ID: {STORE_ITEM_ID}", text)
+
+    def test_without_the_flag_the_gate_refuses_and_routes(self):
+        # The control: the same live manager, the same card in the store — only
+        # the flag is missing. A test that passed this too would not be reading
+        # the flag at all.
+        rc, _, _, refused = self.run_post()
+        self.assertEqual(rc, 2)
+        self.assertIn("called", refused)
 
 
 if __name__ == "__main__":

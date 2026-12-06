@@ -12,8 +12,10 @@ Covers the two decisions that make an answer safe to route:
   * the 409 itself -- the status covers more than one failure, so the body's
     `error.code` names which: ITEM_CLOSED (the card left the queue, so no arm
     can answer it) must read differently from ALREADY_ANSWERED (another arm's
-    verdict landed first). A code the arm cannot read falls back to the generic
-    line, because a body it cannot parse is not evidence of either.
+    verdict landed first), and from MANAGER_TIER_ANSWER_GRACE (the card is open
+    but held for a manager for a bounded window -- a retry, not a dead end). A
+    code the arm cannot read falls back to the generic line, because a body it
+    cannot parse is not evidence of either.
     ⚠️ **ITEM_CLOSED names no cause** — the store does not record why a card
     left, so the line states that rather than picking one; only
     ALREADY_ANSWERED claims a specific fact, and that fact is the verdict's
@@ -220,6 +222,22 @@ class AnswerGateTest(unittest.TestCase):
         self.assertIn("verdict from another arm", out)
         self.assertNotIn("TARGET", out)
 
+    def test_manager_tier_answer_grace_is_named_and_time_bounded(self):
+        # The card is OPEN and answerable; the store holds it for a manager for a
+        # bounded window. Reporting this through the generic `LOST:` line told the
+        # operator the card might already be answered or gone -- a false dead end
+        # for a refusal one retry seconds later clears. The line must name the
+        # code, the arm and the window, and must never read as `LOST:`.
+        item = {"item_id": "i1", "answer_mechanism": "message", "producer_id": "p1"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"))
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertNotIn("LOST:", out)
+        self.assertIn("arm", out)            # the arm that was refused is named
+        self.assertIn("time-bounded", out)   # it is a window, not a terminal refusal
+        self.assertIn("retry after the 120 s grace window", out)
+        self.assertNotIn("TARGET", out)
+
     def test_body_less_409_falls_back_to_the_generic_line(self):
         item = {"item_id": "i1", "answer_mechanism": "message", "producer_id": "p1"}
         rc, out, _ = self._run(item, post=_conflict())
@@ -287,6 +305,19 @@ class AnswerGateTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("ALREADY_ANSWERED:", out)
         self.assertIn("do not deliver", out)
+        self.assertNotIn("DELIVERY", out)
+
+    def test_manager_tier_answer_grace_on_a_permission_card_never_delivers(self):
+        # The live symptom: a manager answering a tier-manager permission card
+        # inside the 120 s window got `LOST:`, read as a dead card. It is a
+        # time-bounded hold, so the line must say so and must not deliver.
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"), decision="allow")
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertIn("do not deliver", out)
+        self.assertNotIn("LOST:", out)
         self.assertNotIn("DELIVERY", out)
 
     def test_ack_item_is_still_refused(self):
@@ -1093,6 +1124,88 @@ class DismissTest(unittest.TestCase):
         ):
             rc = aa.main(["dismiss", "item-3"])
         self.assertEqual(rc, 1)
+
+
+class OperatorReservedPickTest(unittest.TestCase):
+    """A message-class pick carrying an operator-reserved form/action is not a lower arm's.
+
+    Measured 2026-12-02 on two live cards: `you run:` payloads, `options: ["done","not now"]`,
+    zero recommended, both answered by a goal manager through `--by manager --answer-text …`.
+    Nothing on the message branch refused it — `permission_tier_refusal` runs only on the
+    permission branch, and `answer_text_refusal` guards the provenance claim, not the tier.
+    These specs pin the narrow rule that closes it without closing routine pick answering.
+    """
+
+    REG = [_session("p1", "Asker")]
+    ITEM = {"item_id": "i1", "answer_mechanism": "message",
+            "producer_id": "11111111-2222-4333-8444-555555555555",
+            "options": [{"label": "done", "recommended": False},
+                        {"label": "not now", "recommended": False}]}
+    HANDOVER = "you run: reply `resume` — I need one go-ahead to relaunch the 38 recolours"
+    ROUTINE = "Which of these should I do next?"
+
+    def _run(self, payload=None, by="manager", answer_text="Manager answer, via supervisor: go"):
+        payload = self.HANDOVER if payload is None else payload
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        item = dict(self.ITEM, payload=payload)
+        with mock.patch.object(aa, "fetch_item", return_value=item), \
+             mock.patch.object(aa, "post_answer",
+                               return_value={"answered_at": "t", "answered_by": by}) as posted, \
+             mock.patch.object(aa, "fetch_delivery",
+                               return_value={"item_id": "i1", "status": "delivered",
+                                             "carrier": "watcher:attention-watcher"}), \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"), \
+             mock.patch.object(aa, "picks_enabled", return_value=True), \
+             mock.patch.object(aa, "_sleep", lambda _s: None):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out,
+                               answer_text=answer_text, answerer="manager")
+        return rc, out.getvalue(), posted
+
+    def assertRefused(self, fragment, **kw):
+        rc, out, posted = self._run(**kw)
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn(fragment, out)
+        posted.assert_not_called()
+
+    def test_hand_built_manager_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask", by="manager")
+
+    def test_supervisor_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask", by="supervisor")
+
+    def test_named_goal_manager_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask",
+                           by="Build a Character LoRA That Works for Elin Goal Manager")
+
+    def test_operator_arm_may_answer_a_you_run_pick(self):
+        rc, _, posted = self._run(self.HANDOVER, by="operator")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_board_arm_may_answer_a_you_run_pick(self):
+        rc, _, posted = self._run(self.HANDOVER, by="attention-board")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_routine_pick_stays_answerable_by_a_manager(self):
+        rc, _, posted = self._run(self.ROUTINE, by="manager")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_reserved_action_is_refused(self):
+        self.assertRefused("operator-only action",
+                           payload="Should I merge this branch before the release?")
+
+    def test_a_reserved_action_inside_a_longer_word_is_not_a_match(self):
+        rc, _, posted = self._run("Is the product description ready to review?", by="manager")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_bare_settle_is_refused_too(self):
+        self.assertRefused("operator-only ask", answer_text="")
 
 
 if __name__ == "__main__":

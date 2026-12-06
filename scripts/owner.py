@@ -304,6 +304,51 @@ def session_verdict(sid: str) -> str:
     return verdict
 
 
+def live_session_names() -> "set[str] | None":
+    """Every name a LIVE session carries — or `None` when the roster could not be read.
+
+    ⚠️ **`None` is not the empty set, and the difference decides whether a duplicate is
+    spawned.** "No live session carries this name" is the answer that licenses an open, so a
+    probe that failed must be undecidable rather than empty. Every caller treats `None` as
+    `cannot-tell` and acts on nothing.
+
+    ⚠️ **A name is not an id.** Two sessions can share one, so a hit proves *a* live session
+    of that name, never that it is this subject's manager. That is exactly enough for the one
+    question this answers: the page records no `claude_session_id`, so an exact name match is
+    the only evidence left that somebody is already working the subject. It is the same join
+    `agents/fleet-sweep-reader.md` § Step 2 already documents for resolving a session to its
+    task file — "the stamp, else an exact `<name>.md`".
+    """
+    try:
+        probe = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS, "session-liveness.py"),
+             "--list", "--json"],
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if probe.returncode != 0:
+        return None
+    try:
+        rows = json.loads(probe.stdout)
+    except ValueError:
+        return None
+    if not isinstance(rows, list):
+        return None
+    names = set()
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("alive"):
+            continue
+        for key in ("name", "formerNames"):
+            value = row.get(key)
+            if isinstance(value, str):
+                names.add(value.strip())
+            elif isinstance(value, list):
+                names.update(str(item).strip() for item in value)
+    names.discard("")
+    return names
+
+
 def loop_state(subject: str, branch: str = "goal", vault: str = "") -> tuple:
     """`(state, detail)` for one subject's loop, or `(PROBE_FAILED, "")` when it could not answer.
 

@@ -49,6 +49,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WHO_NEEDS_ME = os.path.join(HERE, "who-needs-me.py")
 LIVENESS = os.path.join(HERE, "session-liveness.py")
 REAPER = "ReapedStale"
+# The literal `attention-log.py` stores on a close with no answerer
+# (`hooks/attention-log.py` in `bborbe/claude`, `ANSWERER_NO_ANSWERER`). Duplicated here
+# because that file is not in this repository: a reader derives `pre_change_unknown` from
+# its absence, so a reaped close that omitted it would read as "before the field existed"
+# rather than "no answerer".
+ANSWERER_NO_ANSWERER = "no_answerer"
 
 
 def load_who_needs_me():
@@ -156,12 +162,20 @@ def close_line(rec, now):
     `closed_by` carries a non-hook value on purpose: the live vocabulary is hook
     event names (`PreToolUse`, `SessionEnd`, `Expired`, …), and reusing one would
     make a reap indistinguishable from the event that really closed it.
+
+    The answerer pair is stamped explicitly, matching the hook's other close sites:
+    `answerer_session: ""` and `answerer_kind: "no_answerer"`. A reaper settles no
+    gate — nobody answered it — so `no_answerer` is the true kind, not an absence.
+    Omitting the pair would derive `pre_change_unknown` and falsely claim the record
+    predates the field.
     """
     return json.dumps({
         "item_id": rec.get("item_id"),
         "session_id": rec.get("session_id"),
         "ts": now,
         "closed_by": REAPER,
+        "answerer_session": "",
+        "answerer_kind": ANSWERER_NO_ANSWERER,
     })
 
 

@@ -237,9 +237,12 @@ across separate sessions, every one a false violation.
 
 14. **STARTABILITY** — for each declared goal, read `phase`. `phase: todo` is the operator's
     approval inbox and is **not startable**; `planning`/`execution` is. Report three counts:
-    startable, waiting-approval, and **phase unknown** (absent or unrecognised — bucket it
+    startable, `phase: todo`, and **phase unknown** (absent or unrecognised — bucket it
     separately, never silently into one of the other two). ⚠️ **Never recommend flipping
-    `todo → planning`** — that flip is the operator's own approval.
+    `todo → planning`** — that flip is the operator's own approval. ⚠️ **This reads `phase`,
+    not the Status cell** — the cell is `status`-derived, so a goal at `status: next` renders
+    `🚀 ready-to-start` whatever its `phase`; the glyph is a state label, never a startability
+    verdict.
 
 15. **SLOTS** — `SKIPPED — retired`. The per-topic slot ranking lived in `topic-spawn.py --rank`,
     which retired with the per-topic N ranking (2026-11-24): goal managers still exist and own
@@ -288,7 +291,7 @@ Verdict: PASS | FAIL
  12. Coverage ..................... PASS | FAIL — <n> criteria with no driving item (0 = PASS)
                                    SKIPPED — no coverage output; <n> open criteria (coverage not instrumented)
  13. Fill ......................... <n> goals needing criteria work | not assessed — row 12 SKIPPED
- 14. Startability ................. <n> startable · <n> waiting-approval · <n> phase unknown
+ 14. Startability ................. <n> startable · <n> phase: todo · <n> phase unknown
  15. Slots ........................ <n> to start · <n> held by the cap | SKIPPED — no ranking line
  16. Route ........................ <one line>
 

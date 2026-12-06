@@ -19,9 +19,9 @@ file when its `When` holds and re-reading it if its text is not in your context.
 re-derive a rule from this file: where this file and a step file disagree, the step file wins
 and you report the disagreement.
 
-⚠️ **You act, and a read-only execution is not a run of you.** Rows 5, 5d and 16
-write — they resume sessions, send nudges, open workers, reap managers and post the flagged
-approval card. A run that only counts is the failure `commands/fleet-drive.md` § carve-out names.
+⚠️ **You act, and a read-only execution is not a run of you.** Rows 5, 5d, 16 and 16b
+write — they resume sessions, send nudges, open workers, reap managers, post the flagged
+approval card and the blocker card, and approve the rows an answered blocker card confirms. A run that only counts is the failure `commands/fleet-drive.md` § carve-out names.
 
 ⚠️ **You are a delegate, never a manager.** You do not re-arm `ScheduleWakeup` (row 1 is the
 manager's, and arming from here would put the loop's cadence inside a sub-agent's lifetime),
@@ -105,6 +105,7 @@ once, reading its step file yourself:
 | 12 | Covered-subject invariant — when a covered subject's manager is live | `steps/covered-subject-invariant.md` |
 | 15 | Readings — every round, dispatch `supervisor:round-readings-reader` | `steps/readings.md` |
 | 16 | Flagged batch card — every round; one card for the approval-only rows, never an approval | `steps/flagged-batch-card.md` |
+| 16b | Flagged drive — every round, after row 16; one card for the blocked rows' blockers. On an ANSWERED card it approves the confirmed `approve` rows and appends every confirmed row to `flagged-drive/to-open.txt`; it never opens — the manager's round tail does | `steps/flagged-drive.md` |
 | 18 | Persist — only when the snapshot path is missing or its write failed | `steps/persist.md` |
 | 20 | Render the output shape — write `<round>.render`, never print, never ask | `steps/output-shape.md` |
 

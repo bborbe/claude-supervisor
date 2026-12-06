@@ -487,6 +487,45 @@ def tasks_index_for_write(tasks_dir: str) -> dict[str, str]:
     return {entry.lower(): entry for entry in entries}
 
 
+def tracked_name(raw: str) -> str:
+    """The ONE name shape a tracked set carries: the task's bare stem.
+
+    Every sweep reader resolves a tracked name against `25 Tasks/` by appending `.md`
+    (`resolve_task_file`) or by comparing it to a task's frontmatter `name`
+    (`resolve_tracked_by_member`), so a set staged with the filename's `.md` suffix —
+    or with a vault-relative page path — matches nothing and every row renders
+    `no task file resolved`.
+
+    ⚠️ **Measured 2026-12-02** on `Development Pipeline Throughput` round
+    `1796192356.7881851` (07:19–07:51): the act leg staged its tracked set with the
+    `.md` suffix, all eight dispatched readers refused on every goal, the leg re-staged
+    bare stems and re-dispatched, and the round went from a 600 s sweep budget to
+    **1906.8 s** wall time — over its own 900 s tick, so the next tick was absorbed.
+
+    ⚠️ **The normalisation lives at the ONE staging writer, not at the resolver, and
+    that is the fix rather than a detail.** A resolver that accepted both shapes would
+    hide the next mismatch instead of surfacing it: the caller would go on staging
+    whatever its scan happened to produce, and the day a reader resolves by a third rule
+    the two sides drift again with nothing to show. One shape on disk means any caller —
+    a `find` listing, a heredoc of page paths, a hand-typed list — converges on what every
+    reader already resolves, and the writer says on stderr which names it rewrote.
+    `--compare-tracked --heal` deliberately does NOT normalise: both sides of its union
+    are already canonical, and rewriting a gate name there could never converge.
+
+    The stem is taken with `basename`, so a vault-relative path (`25 Tasks/Foo.md`)
+    normalises to the same `Foo` a bare stem does. Only ONE suffix is stripped, so a file
+    named `Foo.md.md` survives when the scan emits its filename. ⚠️ **One ambiguity is
+    accepted rather than solved:** a caller that pipes the bare stem `Foo.md` for that
+    task is indistinguishable from the filename form of `Foo` and is stripped. The
+    filename shape is what a scan produces, and telling the two apart would need the
+    task directory — which a pure name helper does not have.
+    """
+    base = os.path.basename(raw.strip())
+    if base.lower().endswith(".md"):
+        base = base[:-3]
+    return base.strip()
+
+
 def resolve_task_file(
     tasks_dir: str, name: str, index: dict[str, str] | None = None
 ) -> str:
@@ -995,8 +1034,24 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     stored_live = snapshot["prev"].get("live_digest")
     live_stable = isinstance(stored_live, str) and stored_live == snapshot["live_digest"]
     render_current = render_postdates(snapshot["recorded_at"], newest)
+    # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
+    # is named rather than folded into `live_stable` so the predicate can say WHICH row's
+    # defer moved instead of only that something did.
+    stored_deferred = snapshot["prev"].get("deferred")
+    deferred_now = sorted(
+        deferred_names(tracked, datetime.fromtimestamp(now).astimezone())
+    )
+    deferred_stable = (
+        isinstance(stored_deferred, list)
+        and sorted(str(n) for n in stored_deferred) == deferred_now
+    )
+    stored_deferred = stored_deferred if isinstance(stored_deferred, list) else []
+    deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
+    defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
     return {
-        "frozen": bool(quiet and not asks and live_stable and render_current),
+        "frozen": bool(
+            quiet and not asks and live_stable and render_current and deferred_stable
+        ),
         "tracked": len(tracked),
         "newest_mtime": newest,
         "quiet_seconds": None if newest is None else int(now - newest),
@@ -1004,6 +1059,9 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "open_asks": [i.get("text", "") for i in asks],
         "live_stable": live_stable,
         "render_current": render_current,
+        "deferred_moved": deferred_moved,
+        "defer_map": defer_map,
+        "now": now,
     }
 
 
@@ -1096,7 +1154,12 @@ def predicate(vault: str, subject: str, persist: bool = False) -> int:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
     if not v["live_stable"]:
         why.append(
-            "the stored sweep's live inputs moved (death, stuck, hold, parked or membership)"
+            "the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership)"
+        )
+    for name in v.get("deferred_moved", []):
+        stamp = datetime.fromtimestamp(v["now"]).astimezone().isoformat(timespec="seconds")
+        why.append(
+            f"defer moved for {name!r} (defer_date {v['defer_map'].get(name)!r}, now {stamp})"
         )
     if not v["render_current"]:
         why.append("the stored render predates a tracked write (or cannot be dated)")
@@ -1935,6 +1998,30 @@ def parked_replay_reason(stored: object, now: list[str]) -> str | None:
     return None
 
 
+def defer_replay_reason(stored: object, now: list[str]) -> str | None:
+    """`None` when the stored table's deferred set is still the set that would render.
+
+    ⚠️ **A `defer_date` crossing `now` moves no `digest_of` input.** That function hashes
+    the tracked set's *rendered state*, and a defer's state (`deferred` vs `due`) is a clock
+    fact, not a file fact — the `defer_date` value is unchanged when the instant passes it.
+    So without this clause a row that sat in a NON-actionable bucket (where
+    `actionable_names` never looks) would keep the gate answering NOCHANGE while the
+    frozen-tree predicate answered FROZEN, for the whole life of the defer and past its
+    expiry — the exact suppression the cited incident measured.
+
+    Mirrors `parked_replay_reason` exactly: a record that predates the field (or holds a
+    malformed value) is a CHANGE, self-healed by the next `--save`; a set that differs is a
+    CHANGE, which is what wakes the round that re-renders the cell.
+    """
+    if stored is None:
+        return "record predates the deferred set — this replay cannot be trusted"
+    if not isinstance(stored, list):
+        return "record's deferred set is malformed — this replay cannot be trusted"
+    if sorted(str(n) for n in stored) != now:
+        return "a row's defer came due or was set since the stored table"
+    return None
+
+
 def digest_of(tracked: list[dict]) -> str:
     """What the sweep would render, plus the Progress signal it reports.
 
@@ -2032,7 +2119,7 @@ def digest_of(tracked: list[dict]) -> str:
     return h.hexdigest()
 
 
-def live_digest_of(tracked: list[dict]) -> str:
+def live_digest_of(tracked: list[dict], now=None) -> str:
     """The digest's NON-FILE half: liveness death, stuck, hold, and the member set.
 
     ⚠️ **This exists because the frozen-tree predicate cannot see any of it.** Its two
@@ -2065,6 +2152,12 @@ def live_digest_of(tracked: list[dict]) -> str:
     # sets equal and replay a table whose Status cell still shows the row live. Hashing it
     # makes such a flip NOT-FROZEN, so the legs run and the cell is re-rendered.
     for name in parked_names(tracked):
+        h.update(f"{name}\n".encode())
+    # A `defer_date` crossing `now` is the same class of non-file input: the row's rendered
+    # cell flips from `⏸️ deferred` to ordinary work, and a settle past it would replay a
+    # table whose cell is no longer true. Hashing the deferred set makes the flip
+    # NOT-FROZEN, so the legs run and the row re-renders — see `defer_replay_reason`.
+    for name in sorted(deferred_names(tracked, now)):
         h.update(f"{name}\n".encode())
     return h.hexdigest()
 
@@ -2271,6 +2364,55 @@ def payload_path(subject: str) -> str:
     minutes and then saved lands as a fresh record unless the two moments are tied.
     """
     return os.path.join(STATE_DIR, f"{slug(subject)}.table")
+
+
+#: How many leading characters of a tracked name the payload guard compares. `box-table.py`
+#: truncates an over-long cell to its column width with `…` (Topic / Goal / Task is 42
+#: content cells), so a long task name reaches the payload only as a prefix — a whole-name
+#: match would miss every such row. Twenty characters sits well inside that column and is
+#: specific enough that two different subjects' rows cannot collide on it. Measured
+#: 2026-12-03 against a correct 58-row goal payload: 0/58 matched by whole name, 57/58 by
+#: this 20-char prefix.
+PAYLOAD_NAME_PROBE = 20
+
+
+def staged_tracked_names(subject: str) -> list[str]:
+    """The caller's own tracked set, as written by `--write-tracked`; `[]` when absent.
+
+    This is the set the render was produced FROM, so it is the right thing to check a
+    payload against: a table that shares no name with it belongs to another subject. An
+    absent or unreadable file returns `[]` rather than raising — there is nothing to
+    compare against, and `--write-tracked` is the only writer. That absent case is a
+    deliberate fail-open, the same rule `--compare-tracked` applies to an unreadable
+    snapshot: a bare render with no staged set is a legitimate caller, and refusing it
+    would break the one path this guard was never meant to police.
+    """
+    try:
+        with open(tracked_path(subject), encoding="utf-8") as fh:
+            return [ln.strip() for ln in fh if ln.strip()]
+    except OSError:
+        return []
+
+
+def payload_shares_tracked_name(table: str, names: list[str]) -> bool:
+    """True if the rendered table carries at least one name from the tracked set.
+
+    A normalised PREFIX test, not a whole-name substring, for the elision reason stated on
+    `PAYLOAD_NAME_PROBE`. Frame-agnostic: it scans the whole rendered text, so it holds for
+    both the goal and the topic frames without parsing columns. `strip_links` drops the
+    OSC 8 jump escapes first, so the visible row text is what is compared.
+    """
+    hay = re.sub(r"\s+", " ", strip_links(table)).strip().lower()
+    if not hay:
+        return False
+    for name in names:
+        key = re.sub(r"\s+", " ", str(name)).strip().lower()
+        if not key:
+            continue
+        probe = key[:PAYLOAD_NAME_PROBE]
+        if probe and probe in hay:
+            return True
+    return False
 
 
 def loop_snapshot_path(vault: str, subject: str) -> str:
@@ -2504,6 +2646,15 @@ def save_stored(
         # introduced here, and named because the obvious reading of this field is stronger
         # than the code delivers.
         "parked": parked_names(tracked),
+        # The rows whose rendered cell reads `⏸️ deferred`. The digest is time-blind to a
+        # defer (the value is unchanged when the instant passes it), so a flip to `due`
+        # moves no digest input — and the exit-0 branch would replay a table whose cell is
+        # no longer true. This field makes that replay refusable, and it is read by a
+        # SEPARATE clause in `evaluate` rather than hashed into `digest_of`, so that
+        # function stays a pure function of the tracked set. A record written before this
+        # field existed carries no key, which `defer_replay_reason` reads as "cannot say" —
+        # a CHANGE, self-healed by the next `--save`, on the same fail-open rule.
+        "deferred": sorted(deferred_names(tracked)),
         # Dated from the payload's own mtime whenever the caller read the table back from
         # `payload_path`, so a record can never postdate the render it stores — the
         # invariant that turns a stale payload into a visible old date instead of a
@@ -2595,7 +2746,7 @@ def actionable_names(bucket_sets, tracked: list[dict] | None = None) -> list[str
     return live
 
 
-def deferred_names(tracked: list[dict]) -> set:
+def deferred_names(tracked: list[dict], now=None) -> set:
     """The rows whose `defer_date` names an instant still in the FUTURE.
 
     A future defer is a deliberate park, not work the act leg can do. The sweep reader
@@ -2611,7 +2762,7 @@ def deferred_names(tracked: list[dict]) -> set:
     so the row is actionable again on the first tick after it expires.
     """
     mod = _defer_date()
-    now = mod.as_now()
+    now = mod.as_now(now)
     names = set()
     for row in tracked:
         state, _detail = mod.defer_state(row.get("defer_date"), now)
@@ -2663,11 +2814,18 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
     # reclassify it.
     actionable = actionable_names(stored_bucket_sets, tracked)
     parked_reason = parked_replay_reason(prev.get("parked"), parked_names(tracked))
+    # The deferred set is the same class of non-file input as `parked`: a defer crossing
+    # `now` moves no `digest_of` input, so a row in a NON-actionable bucket would otherwise
+    # stay gated past its expiry — see `defer_replay_reason`.
+    defer_reason = defer_replay_reason(
+        prev.get("deferred"), sorted(deferred_names(tracked))
+    )
     changed = (
         fail_reason is not None
         or digest_moved
         or bool(actionable)
         or parked_reason is not None
+        or defer_reason is not None
     )
     if fail_reason:
         reason = fail_reason
@@ -2680,6 +2838,8 @@ def evaluate(vault: str, subject: str) -> tuple[bool, str, dict, str]:
         reason = f"{len(actionable)} actionable row(s) waiting: {shown}"
     elif parked_reason:
         reason = parked_reason
+    elif defer_reason:
+        reason = defer_reason
     else:
         reason = "digest equal"
     payload = {
@@ -3145,7 +3305,8 @@ def main(argv: list[str]) -> int:
         help=(
             "persist the digest + the payload `--write-payload` wrote (a table on stdin is "
             f"refused, and a stdin that does not EOF within {STDIN_WAIT_SECONDS} s exits "
-            f"{EXIT_STDIN_TIMEOUT})"
+            f"{EXIT_STDIN_TIMEOUT}); refuses a payload that shares no name with the staged "
+            "tracked set"
         ),
     )
     mode.add_argument(
@@ -3197,7 +3358,10 @@ def main(argv: list[str]) -> int:
     mode.add_argument(
         "--write-payload",
         action="store_true",
-        help="write the rendered table (on stdin) to <slug>.table, for --save to read",
+        help=(
+            "write the rendered table (on stdin) to <slug>.table, for --save to read; "
+            "refuses a table that shares no name with the staged tracked set"
+        ),
     )
     mode.add_argument(
         "--compare-tracked",
@@ -3297,16 +3461,42 @@ def main(argv: list[str]) -> int:
         # `python3`, which matches the `Bash(python3:*)` grant all three manager commands
         # already hold — so a 15-minute loop writes its set without a permission prompt,
         # and never needs `Write` (granted by none of them) or a shell redirect.
-        names = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+        raw_names = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+        # Normalise every name to the one shape the readers resolve (`tracked_name`) —
+        # the writer is where the two sides are made to agree, because a resolver that
+        # accepted both shapes would hide the next mismatch. Measured 2026-12-02: an
+        # act leg staged `.md`-suffixed names, every dispatched reader refused, and the
+        # re-dispatch doubled the round.
+        pairs = [(raw, tracked_name(raw)) for raw in raw_names]
+        names = list(dict.fromkeys(n for _raw, n in pairs if n))
         if not names:
             # Same discipline as `--save`'s empty-table guard: a failed read must not
             # clobber a good set, and a set with no names can never be dispatched against.
+            why = (
+                "nothing on stdin"
+                if not raw_names
+                else "every name on stdin normalised away"
+            )
             print(
-                "refusing to write an empty tracked set: nothing on stdin, so the "
+                f"refusing to write an empty tracked set: {why}, so the "
                 "previous file is left unchanged.",
                 file=sys.stderr,
             )
             return EXIT_USAGE
+        rewritten = [(raw, norm) for raw, norm in pairs if raw != norm]
+        if rewritten:
+            # Named, never silent: the rewrite is the fix working, and a caller whose
+            # scan keeps producing the other shape should see it rather than learn it
+            # from a downstream refusal.
+            shown = " · ".join(f"{raw!r} → {norm!r}" for raw, norm in rewritten[:10])
+            more = (
+                f" · … and {len(rewritten) - 10} more" if len(rewritten) > 10 else ""
+            )
+            print(
+                f"note: normalised {len(rewritten)} tracked-set line(s) to the bare stem: "
+                f"{shown}{more}",
+                file=sys.stderr,
+            )
         path = tracked_path(args.subject)
         tmp = path + ".tmp"
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -3471,6 +3661,26 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_USAGE
+        # Refuse a table that belongs to a DIFFERENT subject. The payload path is derived
+        # from the subject, so a shared FILE is impossible — but the CONTENT is whatever
+        # the renderer piped, and a renderer handed the wrong rows (or replaying a stale
+        # one) can write another subject's table into this subject's file. Measured
+        # 2026-12-01: a goal manager's `<slug>.table` held a sibling nuke subject's rows
+        # while its own `<slug>.buckets.json` held the correct 44 — the two artifacts
+        # disagreed and nothing refused. The staged tracked set is the set the render was
+        # produced from, so a table sharing no name with it is provably not this subject's.
+        # Checked only when a staged set exists: a bare render with no `--write-tracked`
+        # has nothing to compare against (fail-open, the same rule `--compare-tracked`
+        # applies to an unreadable snapshot).
+        staged = staged_tracked_names(args.subject)
+        if staged and not payload_shares_tracked_name(table, staged):
+            print(
+                "⛔ refusing to write a payload that shares no name with the staged "
+                f"tracked set for {args.subject!r}: the table belongs to another subject. "
+                "The previous payload is left unchanged.",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
         path = payload_path(args.subject)
         tmp = path + ".tmp"
         os.makedirs(STATE_DIR, exist_ok=True)
@@ -3625,6 +3835,12 @@ def main(argv: list[str]) -> int:
             # cause it acted on, not only the result: a healed tick and a tick that
             # happened to find nothing to heal must not render the same first line.
             print(f"⚠️ DIVERGENCE ({kind}): {sentence}")
+            # NOT normalised here, and that is deliberate: both sides of this union are
+            # already canonical — `gate` is derived from task names by this script, and
+            # `mine` was written by `--write-tracked`, the one staging point for
+            # caller-supplied names. Normalising here could only REWRITE a gate name into
+            # a different string, which the next firing would read as gate-only and never
+            # converge. `--write-tracked` is the writer that normalises; this one unions.
             healed = sorted(mine | gate)
             path = tracked_path(args.subject)
             tmp = path + ".tmp"
@@ -3802,6 +4018,22 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_CHANGE
+        # A payload that shares no name with the subject's tracked set is a wrong-subject
+        # render, and it must be NAMED here rather than saved — otherwise the record's
+        # table and its buckets describe different subjects and nothing says so. Same
+        # prefix rule and same fail-open as `--write-payload`; checked only when the
+        # caller staged a tracked set (the read is reachable without one, and there is
+        # then nothing to compare against).
+        staged = staged_tracked_names(args.subject)
+        if staged and not payload_shares_tracked_name(table, staged):
+            print(
+                "⛔ PAYLOAD wrong-subject — the payload at "
+                f"{payload_path(args.subject)} shares no name with the staged tracked set "
+                f"for {args.subject!r}; refusing to save a record whose table belongs to "
+                "another subject. The snapshot is left unchanged.",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
         bucket_sets = None
         # Default to the gate's own bucket path when the caller names none, the same way
         # the payload half is found without being named. The *producer* writes it now

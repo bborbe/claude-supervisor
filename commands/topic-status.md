@@ -102,7 +102,7 @@ cross-session state for every later tick.
    ```text
    Subject: [<topic>](obsidian://open?vault=<V>&file=<relpath>) (from <source>)
    Branch: topic (<the page it came from>)
-   Goals (N): <n> managed · <n> idle · <n> waiting-approval · <n> done
+   Goals (N): <n> managed · <n> idle · <n> ready-to-start · <n> done
 
      ┌──────────────────────────────┬─────────────┬──────────┬─────────┬──────────────┐
      │ Goal                         │ Status      │ Phase    │ Met     │ Manager      │
