@@ -63,10 +63,17 @@ so a wrong pick is interruptable before the report runs — the same rule
    inline `python3 -c`:
 
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-folders.py"
-   # → TOPICS_DIR|GOALS_DIR|TASKS_DIR|VAULT_NAME   (or `UNKNOWN <reason>` + exit 1)
+   IFS='|' read -r _T _G TASKS_DIR VAULT_NAME < <(
+     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-folders.py" \
+       --vault "$PWD" --require tasks_dir
+   )
    find "$TASKS_DIR" -maxdepth 1 -iname "$SUBJECT.md"
    ```
+
+   ⚠️ **`--require tasks_dir` is not optional.** Without it the resolver demands all three
+   keys and refuses on any vault that configures no `topics_dir` — which is most of them,
+   this command's own vault included. An unrequired key that is absent prints as an empty
+   field, so read only the fields you need (3 = tasks folder, 4 = registered vault name).
 
    ⚠️ **Never re-implement this inline.** The resolver matches the session's **nearest
    ancestor** (a session started in `25 Tasks/` still resolves its vault), reports a missing
