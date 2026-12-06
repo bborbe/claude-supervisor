@@ -206,7 +206,10 @@ func standingGrantAllows(
 	if !ok {
 		return nil, false
 	}
-	if guard.Refusal(ctx, &question) != "" {
+	// The session id is not in scope on this path: a standing grant is matched against
+	// the question, not a caller. The refusal record still carries the gate id, tier and
+	// form, which is what the timeout denial reads.
+	if guard.Refusal(ctx, &question, "") != "" {
 		return nil, false
 	}
 	return grant, true
