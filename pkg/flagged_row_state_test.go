@@ -13,8 +13,6 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
-
-	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
 var _ = ginkgo.Describe("row state", func() {
@@ -289,42 +287,95 @@ var _ = ginkgo.Describe("row state", func() {
 	ginkgo.Describe("the deferred read", func() {
 		now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 
-		ginkgo.It("counts a future defer_date as deferred", func() {
-			gomega.Expect(deferInFuture(now, "2026-12-20")).To(gomega.BeTrue())
+		// The deferred set is defined by SUBTRACTION against the tick's own query, not
+		// by a second date rule. A second rule was wrong twice: a 10-character copy
+		// dropped rows deferred to later today (v0.89.1), and sweepgate.IsDeferred
+		// read `YYYY-MM-DDT00:00:00Z` as a calendar date while vault-api read it as an
+		// instant, so between local and UTC midnight the rows were in neither set
+		// (v0.89.2: 85 counted against 95 flagged).
+		source := func(rows ...VaultAPIRow) VaultAPIFlaggedRowsSource {
+			return VaultAPIFlaggedRowsSource{Client: fakeVaultAPI{all: map[string][]VaultAPIRow{"task": rows}}}
+		}
+		deferred := func(id, title, deferDate string) VaultAPIRow {
+			row := taskRow(id, title)
+			row.SessionID = id
+			row.DeferDate = deferDate
+			return row
+		}
+
+		ginkgo.It("lists every flagged in-progress row that carries a defer_date, without judging the date", func() {
+			rows, err := source(
+				deferred("s-future", "future", "2026-12-20"),
+				deferred("s-utc-midnight", "utc midnight", "2026-12-07T00:00:00Z"),
+				deferred("s-past", "past", "2026-12-01"),
+			).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.HaveLen(3))
 		})
 
-		ginkgo.It("does not count a past defer_date — the tick's own query returns it", func() {
-			gomega.Expect(deferInFuture(now, "2026-12-01")).To(gomega.BeFalse())
+		ginkgo.It("never invents a deferred row from one with no defer_date", func() {
+			// A row flagged since the tick's last cached read is missing from the tick
+			// for that reason alone; with no defer_date it is not a deferred row.
+			rows, err := source(taskRow("t-plain", "plain")).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("does not invent a deferred row from an unreadable date", func() {
-			gomega.Expect(deferInFuture(now, "not-a-date")).To(gomega.BeFalse())
-			gomega.Expect(deferInFuture(now, "")).To(gomega.BeFalse())
+		ginkgo.It("skips an unflagged or not-in-progress row", func() {
+			unflagged := deferred("s-unflagged", "unflagged", "2026-12-20")
+			unflagged.Flag = false
+			done := deferred("s-done", "done", "2026-12-20")
+			done.Status = "completed"
+			rows, err := source(unflagged, done).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("reads an RFC3339 stamp, not only a bare date", func() {
-			gomega.Expect(deferInFuture(now, "2026-12-20T09:00:00Z")).To(gomega.BeTrue())
-		})
-
-		// Defect C, found live on v0.89.1: a row deferred to a time later TODAY was
-		// hidden by the time-aware eligible query AND dropped here (only the date
-		// was read), so it was counted by neither set.
-		ginkgo.It("counts a defer_date later TODAY as deferred", func() {
-			gomega.Expect(deferInFuture(now, "2026-12-06T22:26:09Z")).To(gomega.BeTrue())
-		})
-
-		ginkgo.It("does not count a defer_date earlier today — the tick's own query returns it", func() {
-			gomega.Expect(deferInFuture(now, "2026-12-06T09:00:00Z")).To(gomega.BeFalse())
-		})
-
-		ginkgo.It("agrees with sweepgate.IsDeferred on every shape, so the two sets cannot drift", func() {
-			for _, value := range []string{
-				"", "not-a-date", "2026-12-01", "2026-12-20", "2026-12-06",
-				"2026-12-06T09:00:00Z", "2026-12-06T22:26:09Z", "2026-12-06T23:09:43+01:00",
-			} {
-				gomega.Expect(deferInFuture(now, value)).
-					To(gomega.Equal(sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: value})), value)
+		ginkgo.It("counts a row the query hid at local-after-UTC-midnight exactly once, as waiting", func() {
+			// The live v0.89.2 case: `2026-12-07T00:00:00Z` at 00:10 local (+01:00).
+			// vault-api's `due=now` hides it until 01:00, so it is NOT among the tick's
+			// rows. It must still be counted.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-hidden", "hidden", "2026-12-07T00:00:00Z")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
 			}
+			entries := tick.appendDeferredStates(context.Background(), nil)
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].Key).To(gomega.Equal("s-hidden"))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateWaiting))
+		})
+
+		ginkgo.It("does not double-count a deferred-dated row the query already returned", func() {
+			// A past `defer_date` makes the row due: vault-api returns it, the tick
+			// considers it, and the subtraction must drop the candidate.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-due", "due", "2026-12-01")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			considered := []RowStateEntry{{Key: "s-due", State: RowStateBroken, Reason: "stopped"}}
+			entries := tick.appendDeferredStates(context.Background(), considered)
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+		})
+
+		ginkgo.It("keeps len(rows) == total with hidden and considered rows together", func() {
+			tick := &FlaggedTick{
+				Source: source(
+					deferred("s-hidden", "hidden", "2026-12-07T00:00:00Z"),
+					deferred("s-due", "due", "2026-12-01"),
+				),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{Kind: "task", Vault: "private-personal", Name: "due", SessionID: "s-due", Flag: true}}
+			result := &FlaggedTickResult{Refused: []string{"s-due: stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(2))
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
 		})
 
 		ginkgo.It("still runs the live check for a deferred row that has a session", func() {

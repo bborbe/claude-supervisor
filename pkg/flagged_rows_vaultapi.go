@@ -154,19 +154,33 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 	return s.admitAbsentGoalManagers(rows, index), nil
 }
 
-// DeferredRows lists the flagged in-progress rows the eligibility query HIDES
-// because their `defer_date` is in the future.
+// DeferredRows lists every flagged in-progress row that carries a `defer_date` —
+// the CANDIDATES for "the eligibility query hid this row".
+//
+// It deliberately does NOT decide whether the date has passed. The tick's own
+// query (`due=now`) already applied vault-api's rule, and the count's deferred
+// set is defined against that rule: `appendDeferredStates` drops every key the
+// tick considered, so a row survives only if the index's query hid it. Nothing
+// else hides a flagged in-progress row from the tick — `reportable` checks
+// `status` alone, and the goal/topic query has no `due` filter — so what remains
+// is exactly the deferred set, measured, not re-derived.
+//
+// ⚠️ Re-deriving it here was wrong twice. A 10-character copy dropped rows
+// deferred to later today (v0.89.1, defect C). Its replacement,
+// `sweepgate.IsDeferred`, reads `YYYY-MM-DDT00:00:00Z` as a calendar date ("due
+// today"), while vault-api reads the same value as an instant (UTC midnight, 01:00
+// local). Between local and UTC midnight those rows were in neither set: the
+// private count read 85 against 95 flagged at 00:10 on v0.89.2. Any second rule
+// can disagree with the index the same way; a subtraction cannot.
+//
+// The `defer_date` requirement keeps a row that merely lags the tick's cached row
+// set (flagged since the last refresh, never deferred) from being invented as
+// deferred.
 //
 // It is a COUNT-ONLY read: these rows are never opened, handed to a gate or
-// written to. The tick's own query filters `due=now`, so without this read a
-// future-deferred row is not merely skipped — it is invisible, and the four state
-// counts would silently omit it. Measured 2026-12-05: 30 of 77 flagged
-// in-progress tasks never reached the tick for exactly this reason.
-//
-// The rows carry only what the state classifier reads — key, kind, session and the
-// defer flag — because nothing downstream of the count may act on them. No cwd is
-// available: the vault-api list projection serves none for any kind, so these rows
-// cannot be liveness-checked and classify on their date alone.
+// written to. The rows carry only what the state classifier reads — key, kind,
+// session and the defer flag. No cwd is available: the vault-api list projection
+// serves none for any kind, so these rows cannot be liveness-checked.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
@@ -178,7 +192,7 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 			if !item.Flag || item.Status != "in_progress" {
 				continue
 			}
-			if !deferInFuture(s.now(), item.DeferDate) {
+			if strings.TrimSpace(item.DeferDate) == "" {
 				continue
 			}
 			rows = append(rows, FlaggedRow{
@@ -195,27 +209,6 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 		}
 	}
 	return rows, nil
-}
-
-// deferInFuture reports whether a raw `defer_date` is still ahead.
-//
-// It is `sweepgate.IsDeferred`, the rule the row source already uses to set
-// `FlaggedRow.Deferred`, so the count's deferred set and the tick's own hold can
-// never disagree about which rows are deferred. That rule compares a timestamped
-// value as an instant and a date-only value by local calendar date.
-//
-// ⚠️ It used to be a second copy that kept only the first 10 characters. A row
-// deferred to a time later TODAY then read as not-deferred here while the
-// eligible query (`due=now`, time-aware) also hid it, so the row was counted by
-// neither set. Measured live on v0.89.1 (2026-12-06 22:01): two such rows
-// missing from the private family's count. The copy also compared a UTC
-// midnight against a local instant, the bug IsDeferred's own comment describes.
-//
-// An unparseable value is NOT counted: a date the index could not read is not
-// evidence that the row is parked on it, and inventing a waiting row from a
-// broken field would inflate the waiting count on a page defect.
-func deferInFuture(now time.Time, deferDate string) bool {
-	return sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: deferDate})
 }
 
 // subjectIndex builds the goal → topic map and every subject's recorded manager
