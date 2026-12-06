@@ -162,6 +162,42 @@ var _ = ginkgo.Describe("row state", func() {
 		})
 	})
 
+	ginkgo.Describe("the live change check", func() {
+		now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+		ginkgo.It("treats a live goal as running however long its reading has stood still", func() {
+			// A goal has no progress clock at all: ProgressHash and Met come from
+			// taskFields, which reads a TASK's record endpoint. Judging a goal by
+			// "unchanged for the window" would report every live manager as broken
+			// once the daemon had known it for 30 minutes.
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			goal := FlaggedRow{Kind: "goal", Vault: "private-personal", Name: "g"}
+			gomega.Expect(tick.liveRowChanged(goal, now, change)).To(gomega.BeTrue())
+			gomega.Expect(tick.liveRowChanged(goal, now.Add(time.Hour), change)).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("treats a live topic the same way", func() {
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			topic := FlaggedRow{Kind: "topic", Vault: "private-personal", Name: "t"}
+			gomega.Expect(tick.liveRowChanged(topic, now.Add(2*time.Hour), change)).
+				To(gomega.BeTrue())
+		})
+
+		ginkgo.It("still reports a TASK with no progress for the window as not changed", func() {
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			task := FlaggedRow{
+				Kind: "task", Vault: "private-personal", Name: "t",
+				ProgressHash: "h1", Met: "2/5",
+			}
+			gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeTrue())
+			gomega.Expect(tick.liveRowChanged(task, now.Add(31*time.Minute), change)).
+				To(gomega.BeFalse())
+		})
+	})
+
 	ginkgo.Describe("the change clock", func() {
 		var (
 			dir   string

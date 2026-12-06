@@ -469,7 +469,7 @@ func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
-	entries = t.appendDeferredStates(ctx, entries, now)
+	entries = t.appendDeferredStates(ctx, entries)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
 	t.storeStates(entries, result.RowStateCounts, now)
@@ -488,11 +488,14 @@ type DeferredRowSource interface {
 
 // appendDeferredStates adds one entry per deferred row not already counted.
 //
-// A deferred row with a live session still goes through the live check: the date
-// says when the row was meant to start, not whether something is already working
-// on it.
+// These rows classify as `waiting` on their own date. The live check is NOT
+// applied to them: `DeferredRows` cannot resolve a transcript, because a session's
+// transcript is keyed by the session's cwd and the vault-api list projection
+// serves no cwd for any kind — so there is no signal here to tell a deferred row
+// something is already working on from one that is simply scheduled. The date is
+// the row's named observable, which is what `waiting` means.
 func (t *FlaggedTick) appendDeferredStates(
-	ctx context.Context, entries []RowStateEntry, now time.Time,
+	ctx context.Context, entries []RowStateEntry,
 ) []RowStateEntry {
 	source, ok := t.Source.(DeferredRowSource)
 	if !ok {
@@ -515,14 +518,7 @@ func (t *FlaggedTick) appendDeferredStates(
 		if seen[key] {
 			continue
 		}
-		in := RowStateInput{Deferred: true}
-		if row.SessionID != "" {
-			if mtime, mErr := t.transcriptMtime(row); mErr == nil && !mtime.IsZero() &&
-				now.Sub(mtime) < progressStallThreshold {
-				in.Live, in.ChangedInWindow = true, true
-			}
-		}
-		state, reason := ClassifyRowState(in)
+		state, reason := ClassifyRowState(RowStateInput{Deferred: true})
 		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
 	}
 	return entries
@@ -597,9 +593,21 @@ func (t *FlaggedTick) classifyRowStates(
 
 // liveRowChanged reports whether a live row's progress moved inside the window:
 // a transcript write, or a `# Progress` / checkbox change.
+//
+// ⚠️ A goal or topic is running whenever its session is live, and the window never
+// applies to it. Only a TASK has a progress clock — `progressStalledHold` reads one
+// only for `kind == "task"`, and the page fields behind it (`ProgressHash`, `Met`)
+// are populated by `taskFields`, which reads a task's record endpoint alone. For a
+// goal or topic the reading is therefore the constant `"|"` forever, so judging it
+// by "unchanged for the window" would report every live manager as broken 30
+// minutes after the daemon first met it — the exact failure the precedence order
+// exists to prevent.
 func (t *FlaggedTick) liveRowChanged(
 	row FlaggedRow, now time.Time, change *rowStateChangeTracker,
 ) bool {
+	if row.Kind != "task" {
+		return true
+	}
 	if mtime, err := t.transcriptMtime(row); err == nil && !mtime.IsZero() {
 		if now.Sub(mtime) < progressStallThreshold {
 			return true

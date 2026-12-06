@@ -102,6 +102,16 @@ func (t *FlaggedTick) transcriptMtime(row FlaggedRow) (time.Time, error) {
 	return info.ModTime(), nil
 }
 
+// skipNotAbsent decides whether a row whose liveness is not ABSENT is skipped,
+// and with which reason. It returns skip=false only when the row is provably
+// gone — the ledger says its session ended AND the session store holds a child
+// record whose pid is dead.
+//
+// A terminal ledger entry alone is NOT proof of death: a session whose turn
+// closed keeps running and reads LIVE until it exits (measured 2026-11-23 —
+// `done` at 19:14:19, pid alive until 20:13:30). And a missing child record
+// proves nothing — a registry-only session has already been proved live by the
+// registry — so only an explicit dead pid admits the row.
 func skipNotAbsent(verdict livenessVerdict) (reason string, skip bool) {
 	switch verdict {
 	case livenessLive:

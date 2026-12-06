@@ -21,7 +21,10 @@ type FlaggedStatesSource interface {
 type flaggedStatesFamily struct {
 	pkg.FlaggedStatesSnapshot
 	// Ticked is false for a family whose tick has not classified yet. Its counts
-	// are then absent, not zero: a zero would read as "nothing broken".
+	// then carry no meaning — they are zero because nothing has been counted, not
+	// because nothing is broken — so a reader must gate on THIS field before
+	// reading a count. The whole-response 503 covers the case where no family has
+	// ticked; this one marks a family that is behind its siblings.
 	Ticked bool `json:"ticked"`
 }
 
@@ -53,7 +56,8 @@ func NewFlaggedStatesHandler(sources ...FlaggedStatesSource) http.Handler {
 		for _, source := range sources {
 			snapshot, ticked := source.FlaggedStates()
 			if !ticked {
-				// Name the family, drop the counts: absent, not zero.
+				// Name the family and carry no rows. The counts stay zero, which
+				// `Ticked: false` marks as unmeasured rather than as a reading.
 				snapshot = pkg.FlaggedStatesSnapshot{Family: snapshot.Family}
 			}
 			anyTicked = anyTicked || ticked

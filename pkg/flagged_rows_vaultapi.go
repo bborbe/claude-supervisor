@@ -163,8 +163,10 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 // counts would silently omit it. Measured 2026-12-05: 30 of 77 flagged
 // in-progress tasks never reached the tick for exactly this reason.
 //
-// The rows carry only what the state classifier reads — key, session, cwd, the
-// defer flag — because nothing downstream of the count may act on them.
+// The rows carry only what the state classifier reads — key, kind, session and the
+// defer flag — because nothing downstream of the count may act on them. No cwd is
+// available: the vault-api list projection serves none for any kind, so these rows
+// cannot be liveness-checked and classify on their date alone.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
