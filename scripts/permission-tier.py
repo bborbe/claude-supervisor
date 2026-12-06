@@ -440,14 +440,69 @@ def _git_sub(argv):
     return argv[i], argv[i + 1:]
 
 
+# `git tag` is one subcommand with a read-only half and a mutating half. The expansion guard below
+# is deliberately coarse, so it refused `git tag --contains "$MERGE"` — a bounded read-only watcher
+# run to find the release tag containing a merge (measured 2026-12-06: a 15-minute operator park for
+# a question with no decision in it). The flags that make it a listing are named here and checked
+# BEFORE the guard: a list-mode invocation cannot create or delete, and git itself rejects `-l`
+# together with `-d`.
+# Flags that PUT GIT IN LISTING MODE. With one present a `git tag` cannot create or delete,
+# whatever operands it carries (`git tag -l <pattern>`, `git tag --contains <commit>`).
+_TAG_READ_FORCING = ("--list", "--contains", "--no-contains", "--points-at", "--merged",
+                     "--no-merged", "--verify")
+_TAG_READ_FORCING_PREFIX = ("--contains=", "--no-contains=", "--points-at=", "--merged=",
+                            "--no-merged=")
+
+
+def _tag_read_only(args):
+    """True when a `git tag` invocation is a listing or a verify, so it cannot create or delete.
+
+    Read-only in exactly two cases:
+      * a FORCING listing/verify flag is present (`-l`, `--list`, `--contains`, `--points-at`,
+        `--merged`, `--no-merged`, `--verify`, `-v`, `-n<num>`) — such a flag puts git in listing
+        mode, so an operand is a pattern or commit, never a name to create; or
+      * there is NO non-flag operand at all — a bare `git tag`, or one carrying only listing
+        MODIFIERS (`--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`), lists and
+        cannot create without a name.
+
+    ⚠️ A modifier that only DECORATES a listing does not make one. Measured against git
+    2026-12-06: `git tag --ignore-case v9`, `--sort=-creatordate v8`, `--format=x v4`,
+    `--column v7` and `--omit-empty v5` each CREATE the tag named by their operand, while
+    `git tag -n v6` lists and creates nothing. Treating a modifier as evidence of a listing
+    classified a tag creation `manager` (found in review, 2026-12-06) — so only a forcing flag,
+    or the absence of a name, settles it as a read.
+
+    Only a LITERAL flag counts: an argument carrying `$` is evidence of nothing, and the caller
+    keeps the expansion guard for it.
+    """
+    for a in args:
+        if a in _TAG_READ_FORCING or a.startswith(_TAG_READ_FORCING_PREFIX):
+            return True
+        if re.fullmatch(r"-[A-Za-z]*[lv][A-Za-z0-9]*", a) or re.fullmatch(r"-n\d*", a):
+            return True
+    # No forcing flag: an operand is a tag name to create; no operand is a bare listing.
+    return not any(not a.startswith("-") for a in args)
+
+
 def _git(env, argv):
     g = _git_sub(argv)
     if g is None:
         return None
     sub, args = g
+    if sub == "tag":
+        # Delete first: a delete flag can never be a listing, whatever else is present.
+        if any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", a) or a == "--delete" for a in args):
+            return "ref-delete"
+        if _tag_read_only(args):
+            return None  # a listing/verify: an expansion here can only be its pattern or value
+        if any("$" in a for a in args):
+            raise Unverifiable("git tag: an expansion decides what runs")
+        if [a for a in args if not a.startswith("-")]:
+            return "ref-create"  # `git tag <name>` creates a ref a later push publishes
+        return None
     # An expansion where the decision is made (`git $SUB`, `git push $FLAGS origin x`) can be
     # any subcommand or flag at run time.
-    if "$" in sub or (sub in ("push", "branch", "tag", "reset", "clean", "update-ref", "stash")
+    if "$" in sub or (sub in ("push", "branch", "reset", "clean", "update-ref", "stash")
                       and any("$" in a for a in args)):
         raise Unverifiable(f"git {sub}: an expansion decides what runs")
     if sub == "push":
@@ -470,8 +525,6 @@ def _git(env, argv):
                 return "publish"
         return None
     if sub == "branch" and any(re.fullmatch(r"-[A-Za-z]*[dD][A-Za-z]*", a) or a == "--delete" for a in args):  # -Dr, -df
-        return "ref-delete"
-    if sub == "tag" and any(re.fullmatch(r"-[A-Za-z]*d[A-Za-z]*", a) or a == "--delete" for a in args):
         return "ref-delete"
     if sub == "update-ref" and "-d" in args:
         return "ref-delete"
@@ -611,6 +664,19 @@ def _is_regex_pattern(token):
     return token.startswith("^") or token.endswith("$") or "\\" in token
 
 
+def _path_glob(token):
+    """True when a pattern-position token is a shell PATH glob rather than a regex.
+
+    ⚠️ A `/` alone does not make it a path. `^[[:space:]]*-[[:space:]]*\\[( |/)\\]` is a regex whose
+    alternation contains a `/`; keeping it in the path list made `_globs_broad` read its `[` as a
+    glob whose directory part is `/`, so `_BROAD_DIR` matched and a read-only line count parked
+    operator-tier `secret` (measured 2026-12-06). Regex-only syntax no shell glob uses — an anchor
+    (`^` at the start, `$` at the end) or a backslash escape — settles it as a pattern; only then
+    is a `/` evidence of a directory component the shell would expand.
+    """
+    return "/" in token and not (token.startswith("^") or token.endswith("$") or "\\" in token)
+
+
 def _grep_path_operands(rest):
     """grep's PATH operands, with the operand it treats as its PATTERN removed.
 
@@ -618,7 +684,7 @@ def _grep_path_operands(rest):
     regex class as a path glob read it as a whole-tree glob of home, parking a read-only extract
     operator-tier `secret` (measured 2026-11-29). `-e`/`--regexp` supply the pattern; `-f`/`--file`
     and `--exclude-from` supply a pattern FILE, which is a path and stays probed. The first
-    positional is the pattern only when it is BARE (no `/`); a pattern-position token with a
+    positional is the pattern when it is not a shell PATH glob (`_path_glob`): a token with a
     directory component is a glob the shell expands before grep runs (`grep ~/* x` becomes
     `grep <home files...> x`), so it stays probed. The caller's `/` fallback is left untouched, so
     a bare glob PATH (`grep x *`) is still read as a possible whole-tree read.
@@ -636,7 +702,7 @@ def _grep_path_operands(rest):
                 if not eq:
                     val = rest[i + 1] if i + 1 < len(rest) else ""
                     i += 1
-                if name in ("--file", "--exclude-from") or "/" in val or not _is_regex_pattern(val):
+                if name in ("--file", "--exclude-from") or _path_glob(val) or not _is_regex_pattern(val):
                     paths.append(val)
             elif not eq and name in _GREP_LONG_VALUE:
                 i += 1  # this option's value (a count, or a filename pattern) is not a read
@@ -655,17 +721,18 @@ def _grep_path_operands(rest):
                         explicit = True
                         # -f is always a file; an -e value is a path glob when it names one or is
                         # a bare shell glob (no literal text), so it stays probed
-                        if ch == "f" or "/" in val or not _is_regex_pattern(val):
+                        if ch == "f" or _path_glob(val) or not _is_regex_pattern(val):
                             paths.append(val)
                     break
             i += 1
             continue
         paths.append(x)
         i += 1
-    if not explicit and paths and "/" not in paths[0] and _is_regex_pattern(paths[0]):
-        # The first positional is the pattern only when it carries literal text and no `/`. A bare
-        # shell glob (`grep *`, `grep .*`) is popped only if it is NOT a glob — otherwise the shell
-        # expands it in the cwd and it must stay probed (fail closed on the cwd read).
+    if not explicit and paths and _is_regex_pattern(paths[0]) and not _path_glob(paths[0]):
+        # The first positional is the pattern unless it is a shell PATH glob. A bare shell glob
+        # (`grep *`, `grep .*`) is popped only if it is NOT a glob — otherwise the shell expands it
+        # in the cwd and it must stay probed (fail closed on the cwd read). A regex whose `/` sits
+        # inside an alternation is a pattern, not a path (`_path_glob`).
         paths.pop(0)
     return paths
 
@@ -951,6 +1018,98 @@ def _reads_program_from_stdin(argv):
     return not operands or "-s" in argv
 
 
+_LOOP_VAR = re.compile(r"^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$")
+# A word that is not a literal program name: an expansion, a glob, a brace list, a substitution.
+_LOOP_WORD_UNSAFE = re.compile(r"[$*?\[\]{}\\()]")
+
+
+def _loop_var(word):
+    """The variable name when `word` is exactly `$VAR` or `${VAR}`, else None."""
+    m = _LOOP_VAR.match(word)
+    return (m.group(1) or m.group(2)) if m else None
+
+
+def _for_binding(argv):
+    """(var, words) for a `for VAR in <literal words>` header, or None.
+
+    ⚠️ Only a LITERAL word list is resolved. A list carrying `$`, a glob, a brace list or a
+    substitution leaves the command word `unverifiable` — the guard this resolves is right to
+    refuse anything it cannot show.
+    """
+    if len(argv) < 4 or argv[2] != "in":
+        return None
+    var = argv[1]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var):
+        return None
+    bound = argv[3:]
+    if len(bound) > 32 or any(not w or _LOOP_WORD_UNSAFE.search(w) for w in bound):
+        return None
+    return var, bound
+
+
+def _loop_words(loops, var):
+    """The literal word list bound to `var` by the innermost enclosing `for`, or None."""
+    for bound_var, bound_words in reversed(loops):
+        if bound_var == var:
+            return bound_words
+    return None
+
+
+def _segment_form(env, argv, seg, depth):
+    """The first operator form in one segment's argv, or None. Raises Unverifiable."""
+    head = argv[0]
+    if "$" in head or "__SUBST__" in head:  # `git${IFS}push` hides the program mid-word
+        raise Unverifiable(f"command word is an expansion: {head!r}")
+    if head in ("eval", "source", "."):
+        raise Unverifiable(f"{head} runs text this check cannot see")
+    base = os.path.basename(head)
+    if base in _SHELLS:
+        i = _inline_program_index(argv, "c")
+        if i is not None:
+            if i >= len(argv):
+                raise Unverifiable("sh -c with no command")
+            form = classify_bash(argv[i], depth + 1)
+            if form:
+                return form
+            # ⚠️ Deliberately no scan of the OUTER argv after `sh -c '<program>'`. Those tokens
+            # become the inner shell's positional parameters (`$0`, `$1`, …), never commands:
+            # `bash -c 'echo hi' git push --force` runs only `echo hi`, with `$0=git` and
+            # `$1=push`. Scanning them would classify a non-executed argument as an operator form
+            # — a false positive of exactly the kind this change exists to remove. This matches
+            # the pre-extraction `continue`; review (2026-12-06) read the extraction as dropping an
+            # outer-argv scan, but base, pre-extraction and this file all skip it. A destructive
+            # program passed to `-c` lives INSIDE the quoted string and is caught above.
+            return None
+    if base in _INTERPRETERS:
+        i = _inline_program_index(argv, "ce", long_flags=("--eval",))
+        if i is not None and i < len(argv):
+            form = _scan_text(argv[i])
+            if form:
+                return form
+    if base == "xargs":
+        rest = [x for x in argv[1:] if not x.startswith("-")]
+        if rest:
+            form = _check_argv(env, rest)
+            if form:
+                return form
+    # A wrapper runs the program named somewhere in its arguments, and an option VALUE
+    # (`timeout --signal KILL 5 rm …`, `env -u VAR rm …`) can sit where `words()` expects the
+    # program. So every suffix is checked: the real program is found wherever it starts.
+    # `find`'s action flags (`-exec`, `-execdir`, `-ok`, `-okdir`) are the same shape.
+    raw = shlex.split(seg)
+    heads = [os.path.basename(t) for t in raw if not _ENV.match(t)][:1]
+    if base == "find" or (heads and heads[0] in _WRAPPERS):
+        for i in range(1, len(raw)):
+            form = _check_argv(env, raw[i:])
+            if not form and os.path.basename(raw[i]) in _SHELLS:
+                j = _inline_program_index(raw[i:], "c")
+                if j is not None and j < len(raw) - i:
+                    form = classify_bash(raw[i + j], depth + 1)
+            if form:
+                return form
+    return _check_argv(env, argv)
+
+
 def classify_bash(cmd, depth=0):
     """The first operator form found anywhere in `cmd`, or None. Raises Unverifiable."""
     if depth > 8:
@@ -987,6 +1146,7 @@ def classify_bash(cmd, depth=0):
                 form = classify_bash(inner, depth + 1)
                 if form:
                     return form
+    loops = []  # `for VAR in <literal words>` bindings in scope, innermost last
     for seg in segments:
         env, argv, writes = segment_words(seg)
         targets = list(writes)
@@ -1009,49 +1169,43 @@ def classify_bash(cmd, depth=0):
             form = _prod(env, argv[1:]) or ("secret" if any(_SECRET_PATH.search(a) for a in argv[1:]) else None)
             if form:
                 return form
+            if head == "for":
+                binding = _for_binding(argv)
+                if binding:
+                    loops.append(binding)
+            elif head == "done" and loops:
+                loops.pop()
             continue
-        if "$" in head or "__SUBST__" in head:  # `git${IFS}push` hides the program mid-word
-            raise Unverifiable(f"command word is an expansion: {head!r}")
-        if head in ("eval", "source", "."):
-            raise Unverifiable(f"{head} runs text this check cannot see")
-        base = os.path.basename(head)
-        if base in _SHELLS:
-            i = _inline_program_index(argv, "c")
-            if i is not None:
-                if i >= len(argv):
-                    raise Unverifiable("sh -c with no command")
-                form = classify_bash(argv[i], depth + 1)
-                if form:
-                    return form
+        # A `for w in <literal words>` loop is resolved to the concrete programs it can run, so a
+        # read-only body is classified by what it runs instead of being refused as an expansion.
+        # Measured 2026-12-06: `for w in kubectlquant …; do timeout 8 $w -n default get ns; done`
+        # parked operator-tier `unverifiable`, naming only the variable and never a reason.
+        var = _loop_var(head)
+        if var is not None and loops:
+            bound = _loop_words(loops, var)
+            if bound is not None:
+                for candidate in bound:
+                    # ⚠️ An UNQUOTED `$var` is field-split by the shell, so a bound word carrying
+                    # whitespace runs several words: `for c in "git push --force origin x"; do $c;
+                    # done` force-pushes, and treating the whole word as one program name read it
+                    # as `manager` (found in review, 2026-12-06). Split exactly as the shell does.
+                    fields = candidate.split()
+                    if not fields:
+                        continue
+                    # ⚠️ The resolved fields go back through `segment_words`, or a wrapper or env
+                    # prefix hides the real program: with argv[0] `timeout`, the wrapper scan
+                    # re-split the ORIGINAL segment (still holding `$c`) and found nothing, so
+                    # `for c in "timeout 8 git push --force origin x"; do $c; done` was `manager`
+                    # (found in review, 2026-12-06).
+                    resolved_seg = shlex.join(fields + argv[1:])
+                    env2, argv2, _ = segment_words(resolved_seg)
+                    if not argv2:
+                        continue
+                    form = _segment_form({**env, **env2}, argv2, resolved_seg, depth)
+                    if form:
+                        return form
                 continue
-        if base in _INTERPRETERS:
-            i = _inline_program_index(argv, "ce", long_flags=("--eval",))
-            if i is not None and i < len(argv):
-                form = _scan_text(argv[i])
-                if form:
-                    return form
-        if base == "xargs":
-            rest = [x for x in argv[1:] if not x.startswith("-")]
-            if rest:
-                form = _check_argv(env, rest)
-                if form:
-                    return form
-        # A wrapper runs the program named somewhere in its arguments, and an option VALUE
-        # (`timeout --signal KILL 5 rm …`, `env -u VAR rm …`) can sit where `words()` expects the
-        # program. So every suffix is checked: the real program is found wherever it starts.
-        # `find`'s action flags (`-exec`, `-execdir`, `-ok`, `-okdir`) are the same shape.
-        raw = shlex.split(seg)
-        heads = [os.path.basename(t) for t in raw if not _ENV.match(t)][:1]
-        if base == "find" or (heads and heads[0] in _WRAPPERS):
-            for i in range(1, len(raw)):
-                form = _check_argv(env, raw[i:])
-                if not form and os.path.basename(raw[i]) in _SHELLS:
-                    j = _inline_program_index(raw[i:], "c")
-                    if j is not None and j < len(raw) - i:
-                        form = classify_bash(raw[i + j], depth + 1)
-                if form:
-                    return form
-        form = _check_argv(env, argv)
+        form = _segment_form(env, argv, seg, depth)
         if form:
             return form
     return None
