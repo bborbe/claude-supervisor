@@ -1,0 +1,231 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// fakeBrokenBoard is an in-memory attention store for the broken-rows card: it
+// collapses a push with the same producer and dedup key onto the open item, as
+// the real store does, and records every push and close.
+type fakeBrokenBoard struct {
+	mu       sync.Mutex
+	open     map[string]string // producer|key → item id
+	payloads map[string]string // item id → last payload
+	pushes   int
+	closes   []string
+	nextID   int
+	postErr  error
+}
+
+func newFakeBrokenBoard() *fakeBrokenBoard {
+	return &fakeBrokenBoard{open: map[string]string{}, payloads: map[string]string{}}
+}
+
+func (f *fakeBrokenBoard) Post(_ context.Context, req AttentionPostRequest) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.postErr != nil {
+		return "", f.postErr
+	}
+	f.pushes++
+	key := req.ProducerID + "|" + req.DedupKey
+	id, ok := f.open[key]
+	if !ok {
+		f.nextID++
+		id = "item-" + string(rune('0'+f.nextID))
+		f.open[key] = id
+	}
+	f.payloads[id] = req.Payload
+	return id, nil
+}
+
+func (f *fakeBrokenBoard) Close(_ context.Context, itemID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closes = append(f.closes, itemID)
+	for key, id := range f.open {
+		if id == itemID {
+			delete(f.open, key)
+		}
+	}
+	return nil
+}
+
+func (f *fakeBrokenBoard) ExistingCard(_ context.Context, producerID, dedupKey string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open[producerID+"|"+dedupKey], nil
+}
+
+func (f *fakeBrokenBoard) openCount(producerID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for key := range f.open {
+		if strings.HasPrefix(key, producerID+"|") {
+			count++
+		}
+	}
+	return count
+}
+
+var _ = ginkgo.Describe("the broken-rows card", func() {
+	var (
+		board *fakeBrokenBoard
+		tick  *FlaggedTick
+		ctx   context.Context
+	)
+	const producer = brokenCardProducerPrefix + "private-personal"
+
+	newBrokenTick := func(b *fakeBrokenBoard) *FlaggedTick {
+		return &FlaggedTick{
+			OwnVault:   DaemonVault{Name: "private-personal"},
+			Poster:     b,
+			CardCloser: b,
+			OpenCards:  b,
+			Logf:       func(string, ...any) {},
+		}
+	}
+	broken := func(keys ...string) []RowStateEntry {
+		out := make([]RowStateEntry, 0, len(keys)+1)
+		out = append(out, RowStateEntry{Key: "private-personal/task/ok", State: RowStateRunning})
+		for _, key := range keys {
+			out = append(out, RowStateEntry{Key: key, State: RowStateBroken, Reason: "progress-stalled"})
+		}
+		return out
+	}
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		board = newFakeBrokenBoard()
+		tick = newBrokenTick(board)
+	})
+
+	ginkgo.It("posts one card naming every broken row with its reason", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a", "private-personal/task/b"))
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(1))
+		payload := board.payloads[board.open[producer+"|"+brokenCardDedupKey]]
+		gomega.Expect(payload).To(gomega.ContainSubstring("2 flagged row(s) in private-personal are broken"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- private-personal/task/a — progress-stalled"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- private-personal/task/b — progress-stalled"))
+		gomega.Expect(payload).NotTo(gomega.ContainSubstring("task/ok"))
+	})
+
+	ginkgo.It("keeps the same card id and does not re-push on a tick with the same broken set", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		first := board.open[producer+"|"+brokenCardDedupKey]
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.Equal(1))
+		gomega.Expect(board.open[producer+"|"+brokenCardDedupKey]).To(gomega.Equal(first))
+	})
+
+	ginkgo.It("updates the same card in place when the broken set changes", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a", "private-personal/task/b"))
+		first := board.open[producer+"|"+brokenCardDedupKey]
+		tick.publishBrokenCard(ctx, broken("private-personal/task/b"))
+		gomega.Expect(board.pushes).To(gomega.Equal(2))
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(1))
+		gomega.Expect(board.open[producer+"|"+brokenCardDedupKey]).To(gomega.Equal(first))
+		gomega.Expect(board.payloads[first]).NotTo(gomega.ContainSubstring("task/a"))
+	})
+
+	ginkgo.It("closes the card exactly once when the count reaches 0, and posts nothing after", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		id := board.open[producer+"|"+brokenCardDedupKey]
+		tick.publishBrokenCard(ctx, broken())
+		tick.publishBrokenCard(ctx, broken())
+		gomega.Expect(board.closes).To(gomega.Equal([]string{id}))
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(0))
+		gomega.Expect(board.pushes).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("posts no empty card on a tick at 0 with no open card", func() {
+		tick.publishBrokenCard(ctx, broken())
+		gomega.Expect(board.pushes).To(gomega.BeZero())
+		gomega.Expect(board.closes).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("closes a card the previous build left open on the first tick after start at 0", func() {
+		previous := newBrokenTick(board)
+		previous.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		leftOpen := board.open[producer+"|"+brokenCardDedupKey]
+		gomega.Expect(leftOpen).NotTo(gomega.BeEmpty())
+
+		restarted := newBrokenTick(board) // a fresh process: no in-memory item id
+		restarted.publishBrokenCard(ctx, broken())
+		gomega.Expect(board.closes).To(gomega.Equal([]string{leftOpen}))
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("leaves another family's card alone", func() {
+		other := &FlaggedTick{
+			OwnVault: DaemonVault{Name: "seibert-brogrammers"}, Poster: board,
+			CardCloser: board, OpenCards: board, Logf: func(string, ...any) {},
+		}
+		other.publishBrokenCard(ctx, broken("seibert-brogrammers/task/x"))
+		tick.publishBrokenCard(ctx, broken())
+		gomega.Expect(board.openCount(brokenCardProducerPrefix + "seibert-brogrammers")).To(gomega.Equal(1))
+		gomega.Expect(board.closes).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("retries the post on the next tick when the store refused it", func() {
+		board.postErr = errors.New("store down")
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.BeZero())
+		board.postErr = nil
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("does nothing when no attention store is configured", func() {
+		bare := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}, Logf: func(string, ...any) {}}
+		gomega.Expect(func() { bare.publishBrokenCard(ctx, broken("private-personal/task/a")) }).NotTo(gomega.Panic())
+	})
+})
+
+var _ = ginkgo.Describe("closing an attention card over HTTP", func() {
+	ginkgo.It("posts to /api/1.0/attention/{id}/close with an empty body — a producer withdrawal, not an answer", func() {
+		var (
+			gotMethod string
+			gotPath   string
+			gotBody   []byte
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod, gotPath = r.Method, r.URL.Path
+			gotBody, _ = io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer server.Close()
+
+		closer, ok := NewAttentionPoster(server.URL, nil).(AttentionCloser)
+		gomega.Expect(ok).To(gomega.BeTrue(), "the poster also closes")
+		gomega.Expect(closer.Close(context.Background(), "abc123")).To(gomega.Succeed())
+		gomega.Expect(gotMethod).To(gomega.Equal(http.MethodPost))
+		gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/attention/abc123/close"))
+		gomega.Expect(gotBody).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reports a refused close as an error", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+		closer, ok := NewAttentionPoster(server.URL, nil).(AttentionCloser)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(closer.Close(context.Background(), "gone")).To(gomega.HaveOccurred())
+	})
+})
