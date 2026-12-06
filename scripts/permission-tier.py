@@ -446,26 +446,42 @@ def _git_sub(argv):
 # a question with no decision in it). The flags that make it a listing are named here and checked
 # BEFORE the guard: a list-mode invocation cannot create or delete, and git itself rejects `-l`
 # together with `-d`.
-_TAG_READ_LONG = ("--list", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged",
-                  "--sort", "--format", "--column", "--no-column", "--ignore-case", "--omit-empty",
-                  "--verify")
-_TAG_READ_PREFIX = ("--sort=", "--format=", "--column=", "--contains=", "--no-contains=",
-                    "--points-at=", "--merged=", "--no-merged=")
+# Flags that PUT GIT IN LISTING MODE. With one present a `git tag` cannot create or delete,
+# whatever operands it carries (`git tag -l <pattern>`, `git tag --contains <commit>`).
+_TAG_READ_FORCING = ("--list", "--contains", "--no-contains", "--points-at", "--merged",
+                     "--no-merged", "--verify")
+_TAG_READ_FORCING_PREFIX = ("--contains=", "--no-contains=", "--points-at=", "--merged=",
+                            "--no-merged=")
 
 
 def _tag_read_only(args):
     """True when a `git tag` invocation is a listing or a verify, so it cannot create or delete.
 
+    Read-only in exactly two cases:
+      * a FORCING listing/verify flag is present (`-l`, `--list`, `--contains`, `--points-at`,
+        `--merged`, `--no-merged`, `--verify`, `-v`, `-n<num>`) — such a flag puts git in listing
+        mode, so an operand is a pattern or commit, never a name to create; or
+      * there is NO non-flag operand at all — a bare `git tag`, or one carrying only listing
+        MODIFIERS (`--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`), lists and
+        cannot create without a name.
+
+    ⚠️ A modifier that only DECORATES a listing does not make one. Measured against git
+    2026-12-06: `git tag --ignore-case v9`, `--sort=-creatordate v8`, `--format=x v4`,
+    `--column v7` and `--omit-empty v5` each CREATE the tag named by their operand, while
+    `git tag -n v6` lists and creates nothing. Treating a modifier as evidence of a listing
+    classified a tag creation `manager` (found in review, 2026-12-06) — so only a forcing flag,
+    or the absence of a name, settles it as a read.
+
     Only a LITERAL flag counts: an argument carrying `$` is evidence of nothing, and the caller
-    keeps the expansion guard for it. `-l`, `-v` and `-i` are the listing/verify shorts; `-n<num>`
-    is the annotation-line count a listing takes.
+    keeps the expansion guard for it.
     """
     for a in args:
-        if a in _TAG_READ_LONG or a.startswith(_TAG_READ_PREFIX):
+        if a in _TAG_READ_FORCING or a.startswith(_TAG_READ_FORCING_PREFIX):
             return True
-        if re.fullmatch(r"-[A-Za-z]*[lvi][A-Za-z0-9]*", a) or re.fullmatch(r"-n\d*", a):
+        if re.fullmatch(r"-[A-Za-z]*[lv][A-Za-z0-9]*", a) or re.fullmatch(r"-n\d*", a):
             return True
-    return False
+    # No forcing flag: an operand is a tag name to create; no operand is a bare listing.
+    return not any(not a.startswith("-") for a in args)
 
 
 def _git(env, argv):
@@ -1055,6 +1071,14 @@ def _segment_form(env, argv, seg, depth):
             form = classify_bash(argv[i], depth + 1)
             if form:
                 return form
+            # ⚠️ Deliberately no scan of the OUTER argv after `sh -c '<program>'`. Those tokens
+            # become the inner shell's positional parameters (`$0`, `$1`, …), never commands:
+            # `bash -c 'echo hi' git push --force` runs only `echo hi`, with `$0=git` and
+            # `$1=push`. Scanning them would classify a non-executed argument as an operator form
+            # — a false positive of exactly the kind this change exists to remove. This matches
+            # the pre-extraction `continue`; review (2026-12-06) read the extraction as dropping an
+            # outer-argv scan, but base, pre-extraction and this file all skip it. A destructive
+            # program passed to `-c` lives INSIDE the quoted string and is caught above.
             return None
     if base in _INTERPRETERS:
         i = _inline_program_index(argv, "ce", long_flags=("--eval",))
@@ -1168,7 +1192,16 @@ def classify_bash(cmd, depth=0):
                     fields = candidate.split()
                     if not fields:
                         continue
-                    form = _segment_form(env, fields + argv[1:], seg, depth)
+                    # ⚠️ The resolved fields go back through `segment_words`, or a wrapper or env
+                    # prefix hides the real program: with argv[0] `timeout`, the wrapper scan
+                    # re-split the ORIGINAL segment (still holding `$c`) and found nothing, so
+                    # `for c in "timeout 8 git push --force origin x"; do $c; done` was `manager`
+                    # (found in review, 2026-12-06).
+                    resolved_seg = shlex.join(fields + argv[1:])
+                    env2, argv2, _ = segment_words(resolved_seg)
+                    if not argv2:
+                        continue
+                    form = _segment_form({**env, **env2}, argv2, resolved_seg, depth)
                     if form:
                         return form
                 continue
