@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -34,8 +35,12 @@ func startTickJobs(
 	surface *pkg.OpenSurface,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
+	vaultProbeInterval time.Duration,
 ) {
-	startLifecycleJobs(ctx, supervisor, now, registry, heartbeats, vaults)
+	startLifecycleJobs(
+		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
+	)
 	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now)
 }
 
