@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.406.1
 
 - fix: **a due `defer_date` wakes the goal gate, and a round that crosses local midnight no longer classifies bare-date defers as future.** `digest_of` hashes the tracked set's rendered state, and a defer's *value* is unchanged when the instant passes it — so a row whose `defer_date` expired moved no digest input and, sitting in a NON-actionable bucket (where `actionable_names` never looks), kept the gate answering NOCHANGE while the frozen-tree predicate answered FROZEN for the whole life of the defer and past its expiry. The defer *state* is now a live input on both halves: `deferred_names` joins `live_digest_of`, so a flip is NOT-FROZEN and the legs run, and a `defer_replay_reason` clause beside the digest (mirroring `parked_replay_reason`) refuses the exit-0 replay of a table whose cell flipped; `save_stored` records the `deferred` set and the predicate names the moved row (task, `defer_date`, now) instead of reporting FROZEN. The sweep step now reads `today` at dispatch and re-dispatches once when the wall clock crossed local midnight during the run — measured 2026-12-04T23:58 → 2026-12-05T00:02, where two rows due at 00:00 rendered as deferred. Change set: `scripts/manager-predispatch.py`, `scripts/tests/test_manager_predispatch.py`, `commands/steps/goal-sweep.md`, `commands/steps/topic-sweep.md`, `commands/goal-status.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 40204ebc-dda5-4037-b9d0-dff40aeca7fd
 
