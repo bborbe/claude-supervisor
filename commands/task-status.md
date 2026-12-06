@@ -6,6 +6,7 @@ allowed-tools:
   - Bash(find:*)
   - Bash(awk:*)
   - Bash(python3:*)
+  - Bash(mkdir:*)
   - Bash(vault-cli:*)
   - Read
 argument-hint: "[task] (detected from the session's anchor when omitted)"
@@ -57,20 +58,28 @@ so a wrong pick is interruptable before the report runs — the same rule
 
 ## Resolution — find the task page
 
-1. **Resolve the tasks folder from config, then the page.** The folder is declared per
-   vault, not hardcoded:
+1. **Resolve the folders through the shipped resolver, then find the page.** The folders are
+   declared per vault, never fixed — and the resolver is `scripts/resolve-folders.py`, not an
+   inline `python3 -c`:
 
    ```bash
-   TASKS_DIR=$(vault-cli config list --output json 2>/dev/null | python3 -c "import json,sys,os;cwd=os.path.realpath(os.getcwd());d=json.load(sys.stdin);print(next((v.get('tasks_dir') or '25 Tasks' for v in d if os.path.realpath(os.path.expanduser(v['path']))==cwd),'25 Tasks'))" 2>/dev/null || echo "25 Tasks")
+   python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-folders.py"
+   # → TOPICS_DIR|GOALS_DIR|TASKS_DIR|VAULT_NAME   (or `UNKNOWN <reason>` + exit 1)
    find "$TASKS_DIR" -maxdepth 1 -iname "$SUBJECT.md"
    ```
+
+   ⚠️ **Never re-implement this inline.** The resolver matches the session's **nearest
+   ancestor** (a session started in `25 Tasks/` still resolves its vault), reports a missing
+   key instead of defaulting to a literal, and refuses a folder that does not exist — three
+   failure modes an inline `vault-cli config list` one-liner silently turns into "this vault
+   has no tasks folder". `UNKNOWN <reason>` → print that reason and stop.
 
    ⚠️ **`-iname`, not a shell glob** — a plain `ls` glob is case-sensitive under zsh, so a
    lowercase argument resolves nothing against a Title Case filename, and the missing-page
    message then names an existing page as missing.
 
 2. **Confirm it is a task.** Its frontmatter block carries a `status:` key:
-   `awk '/^---$/{n++; next} n==1' <page> | grep -q '^status:'`. A page without one is not a
+   `awk '/^---$/{n++; next} n==1' "<page>" | grep -q '^status:'`. A page without one is not a
    task — print the path and stop rather than reporting a goal or a guide as a task.
 
 3. **Missing page → print the name and the fix, then stop.** Never fall back to a content
@@ -91,11 +100,13 @@ so a wrong pick is interruptable before the report runs — the same rule
 
    ```bash
    for SEC in "Success Criteria" "Tasks" "Definition of Done"; do
-     grep -q "^# $SEC" <page> || continue          # absent section: no row, never 0/0
-     printf '%s ' "$SEC"
-     awk -v s="# $SEC" '/^# /{sec=$0} sec==s && /^[ \t]*[-*+][ \t]*\[[xX]\]/{t++} sec==s && /^[ \t]*[-*+][ \t]*\[[ \/]\]/{o++} END{print (t+0)"/"(t+o+0)}' <page>
+     grep -q "^# $SEC" "<page>" || continue        # absent section: no row, never 0/0
+     awk -v s="# $SEC" '/^# /{sec=$0} sec==s && /^[ \t]*[-*+][ \t]*\[[xX]\]/{t++} sec==s && /^[ \t]*[-*+][ \t]*\[[ \/]\]/{o++} END{print s" " (t+0)"/"(t+o+0)}' "<page>"
    done
    ```
+
+   ⚠️ **`awk` prints the label; no `printf`** — `Bash(printf:*)` is not granted, so a
+   `printf` here raises a permission prompt mid-snapshot for a label.
 
    ⚠️ **`sec==s`, not a regex** — `sec ~ /^# Success Criteria/` also matches a heading like
    `# Success Criteria Notes`, silently folding a different section into the tally.
@@ -109,10 +120,12 @@ so a wrong pick is interruptable before the report runs — the same rule
    command cannot disagree with a sweep about the same row:
 
    ```bash
-   python3 -c "open('/tmp/task-status-tracked.txt','w').write('<task name>\n')"
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/round-readings.py \
-     --tracked /tmp/task-status-tracked.txt --subject "task-status-<slug>" \
-     --vault "<vault-root>" --out /tmp/task-status-<slug>.readings
+   P="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts"
+   D="$HOME/.claude/state/task-status/$CLAUDE_CODE_SESSION_ID"
+   mkdir -p "$D"
+   python3 -c "import sys,pathlib; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]+'\n')" "$D/tracked.txt" "<task name>"
+   python3 "$P/round-readings.py" --tracked "$D/tracked.txt" \
+     --subject "task-status-$CLAUDE_CODE_SESSION_ID" --vault "<vault-root>" --out "$D/readings.json"
    ```
 
    ⚠️ **The tracked file is written with `python3`, not `printf` + a redirect** — `Bash(python3:*)`
@@ -121,7 +134,10 @@ so a wrong pick is interruptable before the report runs — the same rule
 
    Read the row whose key is the task name. ⚠️ **`--out` is not optional** — without it the
    script writes into the manager-receipts store, and a snapshot must not leave a record a
-   later round can mistake for its own reading.
+   later round can mistake for its own reading. ⚠️ **The scratch directory is keyed by the
+   session id, never a fixed `/tmp` path** — a predictable name in a shared world-writable
+   directory is a symlink target, and two concurrent snapshots would overwrite each other's
+   tracked set.
 
    ⚠️ **Every verdict is three-valued and `unread` is never a negative.** `UNKNOWN` liveness
    is not `ABSENT`; an `unread` feed is not `clear`; an `unread` wait is not `none`. A row
