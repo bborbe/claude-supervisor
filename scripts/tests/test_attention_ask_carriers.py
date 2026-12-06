@@ -437,6 +437,126 @@ class DeliverToManagerTest(unittest.TestCase):
             self.assertEqual(ask._deliver_to_manager("", "p", "r"), "no-address")
 
 
+class ManagerDeclineVerdictTest(unittest.TestCase):
+    """The store verification behind `--manager-declined`.
+
+    ⚠️ This is the anti-forgery gate, so every refusal is pinned. The input is a
+    string the caller typed; a predicate that accepted it unchecked would let a
+    worker skip its manager by naming any card — the hole `cmd_decline` exists to
+    close. The accept case is paired with all four refusals, so a predicate that
+    returned True unconditionally cannot pass this class.
+    """
+
+    CARD_ID = "7fa7e14bafea9025a8f663631e885d51"
+    WORKER_ID = "session-a"
+    CARD_KEY = "command-approval:abc123"
+
+    def card(self, **overrides):
+        base = {
+            "item_id": self.CARD_ID,
+            "producer_id": self.WORKER_ID,
+            "dedup_key": self.CARD_KEY,
+            "target": "goal:Some Goal",
+            "answered_by": "supervisor:gate-answerer",
+            "resolved_by": "0817a46b-2367-4186-9455-dcc8a8a28b02",
+            "answer": {"kind": "text", "value": "no"},
+        }
+        base.update(overrides)
+        return base
+
+    def verdict(self, **overrides):
+        """The predicate, called the way `_post_and_report` calls it."""
+        card = self.card(**overrides)
+        return ask.manager_decline_verdict(
+            card, self.WORKER_ID, card.get("dedup_key") or self.CARD_KEY)
+
+    def test_a_declined_manager_card_is_accepted(self):
+        declined, refusal = self.verdict()
+        self.assertTrue(declined, refusal)
+        self.assertEqual(refusal, "")
+
+    def test_every_manager_tier_prefix_is_accepted(self):
+        for target in ("goal:G", "topic:T", "fleet"):
+            with self.subTest(target=target):
+                declined, refusal = self.verdict(target=target)
+                self.assertTrue(declined, refusal)
+
+    def test_an_unresolved_card_is_refused(self):
+        for card in ({}, None, {"dedup_key": "command-approval:x"}):
+            with self.subTest(card=card):
+                declined, refusal = ask.manager_decline_verdict(
+                    card, self.WORKER_ID, self.CARD_KEY)
+                self.assertFalse(declined)
+                self.assertIn("did not resolve", refusal)
+
+    def test_a_non_approve_class_card_is_refused(self):
+        declined, refusal = self.verdict(dedup_key="closer:abc123")
+        self.assertFalse(declined)
+        self.assertIn("not approve-class", refusal)
+
+    def test_an_operator_targeted_card_is_refused(self):
+        declined, refusal = self.verdict(target="operator")
+        self.assertFalse(declined)
+        self.assertIn("not manager-tier", refusal)
+
+    def test_another_producers_card_is_refused(self):
+        # The binding that stops one worker citing another worker's decline.
+        declined, refusal = self.verdict(producer_id="some-other-session")
+        self.assertFalse(declined)
+        self.assertIn("belongs to another producer", refusal)
+
+    def test_a_card_answering_another_question_is_refused(self):
+        # The binding that stops ONE decline lifting the gate on every later
+        # post: the cited card must answer THIS post's question.
+        declined, refusal = ask.manager_decline_verdict(
+            self.card(), self.WORKER_ID, "command-approval:a-different-key")
+        self.assertFalse(declined)
+        self.assertIn("answers a different question", refusal)
+
+    def test_an_unbound_call_is_refused(self):
+        # Fail closed when the caller supplies nothing to bind to.
+        for producer, key in (("", self.CARD_KEY), (self.WORKER_ID, "")):
+            with self.subTest(producer=producer, key=key):
+                declined, refusal = ask.manager_decline_verdict(
+                    self.card(), producer, key)
+                self.assertFalse(declined)
+                self.assertIn("cannot be bound", refusal)
+
+    def test_a_releasing_answer_is_refused(self):
+        declined, refusal = self.verdict(
+            answer={"kind": "text", "value": "run it"})
+        self.assertFalse(declined)
+        self.assertIn("was approved, not declined", refusal)
+
+    def test_a_cleared_card_with_no_answer_is_refused(self):
+        # A card can sit `closed` carrying NO answer — a CLEAR, not a decline
+        # (`attention-card-lookup.py` documents the same shape). Accepting it
+        # would let a worker cite a settled card to bypass its manager.
+        for answer in (None, {}):
+            with self.subTest(answer=answer):
+                declined, refusal = self.verdict(answer=answer)
+                self.assertFalse(declined)
+                self.assertIn("no recorded answer", refusal)
+
+    def test_an_operator_answered_card_is_refused(self):
+        # Measured on the store: all 331 operator answers carry no
+        # `resolved_by`, while every manager answer carries one. Keying on the
+        # answerer NAME would miss an operator surface that is not the board,
+        # so the absence of `resolved_by` is the discriminator.
+        for resolved in (None, ""):
+            with self.subTest(resolved_by=resolved):
+                declined, refusal = self.verdict(resolved_by=resolved)
+                self.assertFalse(declined)
+                self.assertIn("carries no resolved_by", refusal)
+
+    def test_a_skip_answer_is_a_decline(self):
+        # `skip` is a decline (the answered-attribution rule says so) and it
+        # carries a `kind` with no `value` — so the absent-answer test must not
+        # swallow it.
+        declined, refusal = self.verdict(answer={"kind": "skip"})
+        self.assertTrue(declined, refusal)
+
+
 class ManagerFirstInputsTest(unittest.TestCase):
     """The resolver, driven against REAL on-disk carriers.
 
@@ -461,6 +581,23 @@ class ManagerFirstInputsTest(unittest.TestCase):
 
     def inputs(self, key=DEDUP):
         return ask.manager_first_inputs(WORKER, key)
+
+    def test_a_verified_manager_decline_licenses_the_post(self):
+        # SC1's gate path: the boolean the verifier produces is what lifts the
+        # gate. No carrier exists for an approve card — `cmd_decline` never sees
+        # one — so this input is the only route to condition (b) for that class.
+        accept, reason, _, _, _ = ask.manager_first_inputs(
+            WORKER, DEDUP, manager_declined=True)
+        self.assertTrue(accept)
+        self.assertEqual(reason, "manager-declined")
+
+    def test_the_decline_input_is_opt_in(self):
+        # SC2: absent the verified decline, the live-manager arm still refuses —
+        # a default of True here would lift the gate for every post.
+        accept, reason, _, _, _ = ask.manager_first_inputs(
+            WORKER, DEDUP, manager_declined=False)
+        self.assertFalse(accept)
+        self.assertEqual(reason, "manager-live:goal")
 
     def test_a_written_decline_licenses_the_post(self):
         ask.record_answer(WORKER, DEDUP, "declined", "not mine")
