@@ -349,6 +349,18 @@ func formatRowStateCounts(c RowStateCounts) string {
 	}, ",")
 }
 
+// countedEntries drops the excluded rows, keeping input order, so every entry
+// left is one the four counts include and `len(rows) == total` holds.
+func countedEntries(entries []RowStateEntry) []RowStateEntry {
+	out := make([]RowStateEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.State != RowStateExcluded {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 // BrokenEntries returns only the broken rows, in the input order, which is what
 // the card names.
 func BrokenEntries(entries []RowStateEntry) []RowStateEntry {
@@ -491,7 +503,13 @@ func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
+	// The deferred pass dedupes against EVERY considered key, excluded ones
+	// included, so it runs before the excluded rows are dropped.
 	entries = t.appendDeferredStates(ctx, entries)
+	// Excluded rows (another family's, or unflagged) are not part of the measure.
+	// Keeping them in RowStates made the endpoint's `rows` disagree with its
+	// `total` — on a family with no flagged rows, ~119 rows beside `total=0`.
+	entries = countedEntries(entries)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
 	t.storeStates(entries, result.RowStateCounts, now)

@@ -80,6 +80,32 @@ var _ = ginkgo.Describe("the row-state population", func() {
 		gomega.Expect(seibertEntries[0].Key).To(gomega.Equal("seibert-brogrammers/task/deferred-seibert"))
 	})
 
+	ginkgo.It("publishes only counted rows, so the endpoint's rows match its total", func() {
+		tick := &FlaggedTick{
+			Source:   deferredRowsSource{},
+			OwnVault: DaemonVault{Name: "private-personal"},
+			Logf:     func(string, ...any) {},
+		}
+		rows := []FlaggedRow{
+			{Kind: "task", Vault: "private-personal", Name: "flagged-task", Flag: true},
+			{Kind: "goal", Vault: "private-personal", Name: "unflagged-goal", Flag: false},
+			{Kind: "task", Vault: "seibert-brogrammers", Name: "foreign-task", Flag: true},
+		}
+		result := &FlaggedTickResult{
+			Refused: []string{
+				"private-personal/task/flagged-task: stopped",
+				"private-personal/goal/unflagged-goal: flag-provenance-unrecorded",
+			},
+			Skipped: []string{"seibert-brogrammers/task/foreign-task: " + reasonForeignVault},
+		}
+		tick.attachRowStates(context.Background(), rows, result, now)
+		gomega.Expect(result.RowStates).To(gomega.HaveLen(1))
+		gomega.Expect(result.RowStates[0].Key).To(gomega.Equal("private-personal/task/flagged-task"))
+		snapshot, ok := tick.FlaggedStates()
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
+	})
+
 	ginkgo.It("marks every row the flagged-rows predicate returns as flagged", func() {
 		// `Flag` is json:"-", so without this the exec source's rows would all read
 		// unflagged and the classifier would exclude the whole population.
