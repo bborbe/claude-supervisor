@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.89.1
 
 - fix: **the row-state count covers only the flagged rows of the tick's own vault family.** The first live verify of v0.88.0 found the counts inflated on both families: the private family reported `total=134` against 103 flagged in-progress rows in the index, and the seibert family, which has none, reported 41. Two causes. (1) The goal/topic query admits every `in_progress` goal and topic, flagged or not, for the manager-admission path, and the classifier counted the unflagged ones as broken (`flag-provenance-unrecorded`). An unflagged row is now excluded, never classified, and the exec source marks its rows flagged, since `Flag` is `json:"-"` and the flagged-rows predicate returns flagged rows only. (2) `DeferredRows` reads every vault in the index, so each family counted every family's deferred rows. The deferred pass now drops other families with the same `RefuseForeignVault` compare the tick applies. Also: `FlaggedTick.Run` now joins its refresh loop before returning, so a late row-cache write can no longer race a caller removing the state dir (the send-timeout spec failed 9/30 before, 0/30 after). Change set: `pkg/flagged_row_state.go`, `pkg/flagged_rows_source.go`, `pkg/flagged_tick.go`, `pkg/flagged_row_state_test.go`, `pkg/flagged_row_state_population_test.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
