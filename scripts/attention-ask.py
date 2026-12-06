@@ -716,6 +716,11 @@ MANAGER_TARGET_PREFIXES = ("goal:", "topic:", "fleet")
 #: `verdict()` is the authority; this mirrors it narrowly for the decline check.
 RELEASING_ANSWER_PREFIX = "run it"
 
+#: `answered_by` value the operator's own board click writes. A card carrying it
+#: was declined by the OPERATOR, not a manager — the two are different arms, and
+#: only the manager one re-posts.
+OPERATOR_BOARD_ANSWERER = "attention-board"
+
 
 def manager_decline_verdict(card, producer_id, dedup_key):
     """`(declined, refusal)` for a cited approve card, from its stored record.
@@ -782,6 +787,18 @@ def manager_decline_verdict(card, producer_id, dedup_key):
         return False, (
             f"card {item_id} was approved, not declined: its stored answer "
             f"releases ({RELEASING_ANSWER_PREFIX!r})")
+    # ⚠️ WHO answered, not only what. `attention-board` is the operator's own
+    # click, so a card it declined is an OPERATOR decline: re-posting it would
+    # ask the operator the same question twice and would bypass the 2 h
+    # `withinDeclineCooldown` that exists to stop exactly that. The manager
+    # decline this arm serves is the other case — the answer came from a manager
+    # session or the gate answerer, and the operator has not seen it.
+    answered_by = str(card.get("answered_by") or "")
+    if not answered_by or answered_by == OPERATOR_BOARD_ANSWERER:
+        return False, (
+            f"card {item_id} was answered by the operator ({answered_by or 'none'}), "
+            "not a manager: an operator decline keeps its cooldown and is not "
+            "re-posted")
     return True, ""
 
 

@@ -457,6 +457,7 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
             "producer_id": self.WORKER_ID,
             "dedup_key": self.CARD_KEY,
             "target": "goal:Some Goal",
+            "answered_by": "supervisor:gate-answerer",
             "answer": {"kind": "text", "value": "no"},
         }
         base.update(overrides)
@@ -535,6 +536,16 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
                 declined, refusal = self.verdict(answer=answer)
                 self.assertFalse(declined)
                 self.assertIn("no recorded answer", refusal)
+
+    def test_an_operator_answered_card_is_refused(self):
+        # `attention-board` is the operator's own click: that is an OPERATOR
+        # decline, which keeps its 2 h cooldown and must not be re-posted to the
+        # operator. An absent answerer is equally unproven.
+        for answerer in ("attention-board", ""):
+            with self.subTest(answerer=answerer):
+                declined, refusal = self.verdict(answered_by=answerer)
+                self.assertFalse(declined)
+                self.assertIn("answered by the operator", refusal)
 
     def test_a_skip_answer_is_a_decline(self):
         # `skip` is a decline (the answered-attribution rule says so) and it

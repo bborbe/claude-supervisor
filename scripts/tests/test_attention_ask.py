@@ -1952,6 +1952,7 @@ class ManagerDeclinePostTest(unittest.TestCase):
         "producer_id": "session-a",
         "dedup_key": "command-approval:abc123",
         "target": "goal:Some Goal",
+        "answered_by": "supervisor:gate-answerer",
         "answer": {"kind": "text", "value": "no"},
     }
 
