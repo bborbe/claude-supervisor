@@ -549,6 +549,17 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
                 self.assertFalse(declined)
                 self.assertIn("carries no resolved_by", refusal)
 
+    def test_a_deny_decision_is_a_decline(self):
+        # `attention-answer.py --decision deny` stores the verdict in `decision`,
+        # not in `answer` — the shape a manager's decline actually takes.
+        declined, refusal = self.verdict(answer=None, decision="deny")
+        self.assertTrue(declined, refusal)
+
+    def test_an_allow_decision_is_refused(self):
+        declined, refusal = self.verdict(answer=None, decision="allow")
+        self.assertFalse(declined)
+        self.assertIn("not denied", refusal)
+
     def test_a_skip_answer_is_a_decline(self):
         # `skip` is a decline (the answered-attribution rule says so) and it
         # carries a `kind` with no `value` — so the absent-answer test must not
