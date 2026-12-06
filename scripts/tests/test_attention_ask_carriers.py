@@ -458,6 +458,7 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
             "dedup_key": self.CARD_KEY,
             "target": "goal:Some Goal",
             "answered_by": "supervisor:gate-answerer",
+            "resolved_by": "0817a46b-2367-4186-9455-dcc8a8a28b02",
             "answer": {"kind": "text", "value": "no"},
         }
         base.update(overrides)
@@ -538,14 +539,15 @@ class ManagerDeclineVerdictTest(unittest.TestCase):
                 self.assertIn("no recorded answer", refusal)
 
     def test_an_operator_answered_card_is_refused(self):
-        # `attention-board` is the operator's own click: that is an OPERATOR
-        # decline, which keeps its 2 h cooldown and must not be re-posted to the
-        # operator. An absent answerer is equally unproven.
-        for answerer in ("attention-board", ""):
-            with self.subTest(answerer=answerer):
-                declined, refusal = self.verdict(answered_by=answerer)
+        # Measured on the store: all 331 operator answers carry no
+        # `resolved_by`, while every manager answer carries one. Keying on the
+        # answerer NAME would miss an operator surface that is not the board,
+        # so the absence of `resolved_by` is the discriminator.
+        for resolved in (None, ""):
+            with self.subTest(resolved_by=resolved):
+                declined, refusal = self.verdict(resolved_by=resolved)
                 self.assertFalse(declined)
-                self.assertIn("answered by the operator", refusal)
+                self.assertIn("carries no resolved_by", refusal)
 
     def test_a_skip_answer_is_a_decline(self):
         # `skip` is a decline (the answered-attribution rule says so) and it

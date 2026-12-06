@@ -1953,6 +1953,7 @@ class ManagerDeclinePostTest(unittest.TestCase):
         "dedup_key": "command-approval:abc123",
         "target": "goal:Some Goal",
         "answered_by": "supervisor:gate-answerer",
+        "resolved_by": "0817a46b-2367-4186-9455-dcc8a8a28b02",
         "answer": {"kind": "text", "value": "no"},
     }
 
