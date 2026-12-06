@@ -474,10 +474,22 @@ def resolved_session_id(environ=None):
     return (os.environ if environ is None else environ).get("CLAUDE_CODE_SESSION_ID", "")
 
 
-def post_answer(item_id, answered_by, resolved_by="", decision="", answer=None):
+def post_answer(item_id, answered_by, resolved_by="", decision="", answer=None,
+                invocation_id=""):
     body = {"answered_by": answered_by}
     # Omitted rather than sent empty: downstream, "" is a set value, not an absent one.
-    if resolved_by:
+    #
+    # ⚠️ `invocation_id` and `resolved_by` are MUTUALLY EXCLUSIVE here, and the
+    # invocation wins. The store derives `resolved_by = "invocation:" + id` from
+    # the id, and that is the only value a waiting hook releases on. A caller
+    # that posts its own session beside it names a different invocation and is
+    # refused 400 by `answerResolver`; one that posts its session ALONE is
+    # refused 409 by the claim guard. Measured 2026-12-06: 102 of 110 woken
+    # tier-manager gates took the second path, and every one closed unanswered —
+    # a closed permission gate reads as a DENY to the pane-less worker.
+    if invocation_id:
+        body["invocation_id"] = invocation_id
+    elif resolved_by:
         body["resolved_by"] = resolved_by
     # The same rule as resolved_by, and it matters more here: the schema adds no
     # write-time rejection for an omitted decision, so sending "" would store a
@@ -964,11 +976,22 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
         return 2
     if resolved_by is None:
         resolved_by = resolved_session_id()
+    # ⚠️ A live claim is settled by NAMING ITS INVOCATION, not by posting the
+    # answering session. The item read exposes the claim as `invocation_id`
+    # beside `can_release`, and the store derives `resolved_by = "invocation:" +
+    # id` from it — the only value the waiting hook releases on, so it is what
+    # decides whether the worker unblocks. Without it a woken manager's answer is
+    # refused 409 and the gate closes unanswered. A store that predates the
+    # field reports neither, and the old resolver path is kept unchanged.
+    invocation_id = ""
+    if item.get("can_release"):
+        invocation_id = str(item.get("invocation_id") or "")
     try:
         # `answer` only when a text was given: a plain permission verdict keeps the exact
         # call shape it had before (and the schema stores no empty answer field).
         extra = {"answer": {"kind": "text", "value": answer_text}} if answer_text else {}
-        answered = post_answer(item_id, answered_by, resolved_by, decision, **extra)
+        answered = post_answer(item_id, answered_by, resolved_by, decision,
+                               invocation_id=invocation_id, **extra)
     except urllib.error.HTTPError as err:
         if err.code == 409:
             print(answer_conflict_line(item_id, err, "deliver", answered_by), file=out)
@@ -979,7 +1002,12 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
     stamp = f"{item_id} at {answered.get('answered_at')} by {answered.get('answered_by')}"
     print(f"ANSWERED: {stamp}" if status == "delivered" else
           f"RECORDED: {stamp} -- verdict stored, NOT observed delivered", file=out)
-    print(f"RESOLVED_BY: {resolved_by}" if resolved_by else
+    # Report the resolver the store actually recorded, not the one this arm would
+    # have sent: when the card carried a live claim the answer names that
+    # invocation, and printing the session id would claim a value the record does
+    # not hold.
+    recorded_resolver = ("invocation:" + invocation_id) if invocation_id else resolved_by
+    print(f"RESOLVED_BY: {recorded_resolver}" if recorded_resolver else
           "RESOLVED_BY: unknown -- CLAUDE_CODE_SESSION_ID unset, so this item will read as unresolved", file=out)
     print(f"DECISION: {decision}", file=out)
     # The same attribution marker the message path writes. This branch wrote none at all,
