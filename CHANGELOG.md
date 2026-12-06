@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.89.0
 
 - feat: **a vault-read probe cards the daemon's lost Full Disk Access instead of leaving it in stderr.** `brew upgrade --cask claude-wrapper` replaces the binary under the RUNNING daemon; the cask has no `service` block, so nothing restarts it, and macOS re-evaluates the grant against the new binary — every read under `~/Documents` then returns `EPERM` and the daemon keeps serving a fleet that cannot read a vault. Measured 2026-12-05: 30 `job=keepalive action=lister result=error … operation not permitted` lines between 10:23:27 and 10:53:29 across nine vaults, cleared only by a manual restart at 11:07:37. `VaultProbeJob` re-reads the vault list and each vault's `TasksDir` once at startup and every `--vault-probe-interval` (default 15m) — per tick, not a startup snapshot, so a vault added later is probed and a transient `vault-cli config list` failure is retried instead of disabling the probe for the process's life — classifies `fs.ErrPermission` as the grant signature, and posts ONE attention card per outage-day (producer `claude-wrapper-vault-probe`, dedup key = date + failing vault set) through the same `BoardCardHistory` lookup the stall escalation uses, so a restart cannot re-post and a recurrence tomorrow is not silenced by today's ack. A non-permission read error is logged and never carded, a lookup failure fails closed rather than spamming, and the probe never changes the daemon's behaviour. Change set: `pkg/vault_probe.go`, `pkg/vault_probe_test.go`, `main.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: b0ff9c2a-b355-4b51-bec8-e577dbd9b3b0
 
