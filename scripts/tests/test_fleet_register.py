@@ -22,6 +22,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.dirname(_HERE)
 _SCRIPT = os.path.join(_SCRIPTS, "fleet-register.py")
 _PROBE = os.path.join(_SCRIPTS, "answer-path-check.py")
+_LIVENESS = os.path.join(_SCRIPTS, "manager-liveness.py")
 
 
 def load():
@@ -132,6 +133,56 @@ class FleetRegister(unittest.TestCase):
             self.assertEqual((subject, branch), ("Fleet Manager", "fleet"))
         finally:
             os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+
+    def test_the_arm_writes_the_registration_itself(self):
+        """SC1 — arming the fleet loop creates the registration with NO separate call.
+
+        ⚠️ **THE DEFECT THIS PINS.** The registration used to come only from a doc step in
+        `commands/steps/re-arm.md`, so a fleet manager that armed through
+        `commands/fleet-loop.md`'s loop-start arm — which must pass `--resume` and therefore
+        runs a different command — held liveness and no registration, and every headless
+        spawn it made was refused `answer-path` (measured 2026-12-05: seven flagged agent
+        rows refused until `fleet-register.py` was run by hand). `--arm --branch fleet` now
+        writes the record itself, so no arm site can omit it.
+
+        The probe is discriminating: the registration must land at the dir the REAL
+        consumer reads (`WORKER_MANAGER_STATE_DIR`), carry the subject/branch that consumer
+        expects, and the arm must still exit 0.
+        """
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="sid-arm",
+                   WORKER_MANAGER_STATE_DIR=self.dir)
+        env.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
+        env["MANAGER_LIVENESS_STATE_DIR"] = tempfile.mkdtemp()
+        done = subprocess.run(
+            [sys.executable, _LIVENESS, "--arm", "--subject", "Fleet Manager",
+             "--branch", "fleet", "--interval", "900"],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        path = os.path.join(self.dir, "sid-arm.json")
+        self.assertTrue(os.path.exists(path), f"no registration written; stderr={done.stderr}")
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        self.assertEqual((payload["subject"], payload["branch"]), ("Fleet Manager", "fleet"))
+
+    def test_a_goal_arm_writes_no_fleet_registration(self):
+        """The fleet-only guard: a goal manager's arm must not file a Fleet Manager record.
+
+        Without the branch check every goal and topic manager that armed would register as
+        the Fleet Manager, and `answer-path-check.py` would certify a goal session as a
+        fleet one.
+        """
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="sid-goal",
+                   WORKER_MANAGER_STATE_DIR=self.dir)
+        env.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
+        env["MANAGER_LIVENESS_STATE_DIR"] = tempfile.mkdtemp()
+        done = subprocess.run(
+            [sys.executable, _LIVENESS, "--arm", "--subject", "A Goal",
+             "--branch", "goal", "--interval", "900"],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(os.listdir(self.dir), [], "a goal arm must write no registration")
 
     def test_the_cli_writes_the_registration_and_exits_zero(self):
         env = dict(os.environ, CLAUDE_CODE_SESSION_ID="sid-cli", WORKER_MANAGER_STATE_DIR=self.dir)

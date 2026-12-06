@@ -862,6 +862,12 @@ def _load_sibling(filename: str):
 #: import-safe (module constants only, `main` behind a `__name__` guard).
 _defer_date = _load_sibling("defer-date.py")
 _close_worker = _load_sibling("close-worker.py")
+#: The fleet tier's registration writer. `--arm --branch fleet` writes the record
+#: `answer-path-check.py` gates every headless spawn on, so an arm can no longer leave a
+#: session registered-nowhere-but-armed. Loaded rather than shelled out: the repo already
+#: shares code through `_load_sibling`, and a subprocess here would add its startup to the
+#: arm-to-arm gap `observed_period()` measures.
+_fleet_register = _load_sibling("fleet-register.py")
 
 
 def page_path(subject: str, vault: str, kind: str):
@@ -1347,7 +1353,7 @@ def emit_wrapper_reach():
 
 
 def arm(subject: str, branch: str, interval: int, resume: bool = False,
-        beat: str = "head") -> int:
+        beat: str = "head", vault: str = ".") -> int:
     """Record a re-arm. **Never** resumes a stood-down subject unless `resume` is set.
 
     ⚠️ **The arm does not touch `<slug>.stopped`, and that is the whole point.** An arm
@@ -1369,6 +1375,29 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if session_id:
         write_atomic(session_marker(subject, branch), f"{session_id}\n")
+    # ⚠️ **The fleet tier's registration is written HERE, by the arm itself.** The
+    # registration — not the cadence — is what `scripts/answer-path-check.py` reads, and
+    # it refuses at that gate before it asks this script anything. So an arm that wrote
+    # the cadence without the registration produced exactly the
+    # registered-nowhere-but-armed state `commands/steps/re-arm.md` forbids, reached from
+    # the OTHER arm site: `commands/fleet-loop.md`'s loop-start arm, which must pass
+    # `--resume` and so cannot reuse the round's block. Measured 2026-12-05: seven flagged
+    # agent rows were refused `answer-path` after a fleet loop had been armed. Writing it
+    # here makes both arm sites register, and removes the doc step a loop can skip from
+    # being the only thing that ever does.
+    # ⚠️ **NON-FATAL, deliberately.** `arm()` is the liveness READING — the epochs it
+    # records are what `observed_period()` measures — so a registration that cannot be
+    # written must not destroy the cadence record. It reports and the arm still lands,
+    # which leaves the session visibly UNREGISTERED rather than unarmed and unregistered.
+    # ⚠️ Skipped outside a Claude session (a drill, a test, a hand-run probe), where there
+    # is no session id to name the file with — the same condition `session_marker` uses.
+    if branch == "fleet" and session_id:
+        try:
+            _fleet_register.write_registration(
+                session_id, os.path.basename(os.path.abspath(vault))
+            )
+        except (OSError, ValueError) as err:
+            print(f"registration not written: {err}", file=sys.stderr)
     # ⚠️ **Fire-and-forget, in a daemon thread.** `arm()` is the liveness READING: the
     # epochs it records are what `observed_period` measures, so a network call on this
     # path would lengthen every arm-to-arm gap by its own latency and drift the period
@@ -2251,7 +2280,8 @@ def main() -> int:
     if a.arm:
         if not a.interval or a.interval <= 0:
             ap.error("--arm needs --interval > 0")
-        code = arm(a.subject, a.branch, a.interval, resume=a.resume, beat=a.beat)
+        code = arm(a.subject, a.branch, a.interval, resume=a.resume, beat=a.beat,
+                   vault=a.vault)
         # Bounded join so the reach lands before the CLI exits, without the network call
         # sitting on the arm's own path.
         join_reach_thread()
