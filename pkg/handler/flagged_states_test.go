@@ -67,7 +67,7 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 	ginkgo.It("serves one entry per family with its own counts, never a merged total", func() {
 		rec := serve(http.MethodGet, loopback,
 			ticked("private-personal", pkg.RowStateCounts{Running: 3, Broken: 2},
-				pkg.RowStateEntry{Key: "private-personal/task/a", State: pkg.RowStateBroken, Reason: "progress-stalled"}),
+				pkg.RowStateEntry{Kind: "task", Key: "private-personal/task/a", State: pkg.RowStateBroken, Reason: "progress-stalled"}),
 			ticked("seibert-brogrammers", pkg.RowStateCounts{Waiting: 4}),
 		)
 		gomega.Expect(rec.Code).To(gomega.Equal(http.StatusOK))
@@ -86,6 +86,12 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 		rows, ok := first["rows"].([]any)
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(rows).To(gomega.HaveLen(1))
+		// `kind` is additive: one session can serve a task and a goal, so `key` alone
+		// does not identify a row. `key` keeps its meaning for existing consumers.
+		row, ok := rows[0].(map[string]any)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(row["kind"]).To(gomega.Equal("task"))
+		gomega.Expect(row["key"]).To(gomega.Equal("private-personal/task/a"))
 
 		second, ok := families[1].(map[string]any)
 		gomega.Expect(ok).To(gomega.BeTrue())

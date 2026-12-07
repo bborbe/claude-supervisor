@@ -253,7 +253,12 @@ func brokenReason(reason string) string {
 // RowStateEntry is one row's classification, as the card and the read endpoint
 // carry it.
 type RowStateEntry struct {
-	// Key is the row's vault/kind/name key, the same one the tick line names.
+	// Kind is the row's kind (`task`, `goal`, `topic`). With Key it is the row's
+	// identity: a key is the session id when one is recorded, and one session can
+	// serve a task and a goal, so two distinct rows may share a Key.
+	Kind string `json:"kind"`
+	// Key is the row's session id, or its vault/kind/name key when no session is
+	// recorded — the same one the tick line names.
 	Key string `json:"key"`
 	// State and Reason are the classifier's answer.
 	State  RowState `json:"state"`
@@ -558,13 +563,18 @@ func (t *FlaggedTick) appendDeferredStates(
 		t.logf("flagged-tick: deferred count read failed: %v", err)
 		return entries
 	}
+	// The identity is (kind, key), never the key alone. A key is the session id
+	// when one is recorded, and one session may serve a task AND a goal: measured
+	// live on v0.93.2 (2026-12-07), a deferred flagged task shared its session with
+	// a considered flagged goal, so a key-only subtraction dropped the task as
+	// "already considered" and `total` read one short for as long as they shared it.
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		seen[entry.Key] = true
+		seen[rowStateIdentity(entry.Kind, entry.Key)] = true
 	}
 	for _, row := range rows {
 		key := row.Key()
-		if seen[key] {
+		if seen[rowStateIdentity(row.Kind, key)] {
 			continue
 		}
 		// `DeferredRows` reads every vault in the index, so without this each family
@@ -576,9 +586,14 @@ func (t *FlaggedTick) appendDeferredStates(
 			continue
 		}
 		state, reason := ClassifyRowState(RowStateInput{Deferred: true})
-		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
+		entries = append(entries, RowStateEntry{Kind: row.Kind, Key: key, State: state, Reason: reason})
 	}
 	return entries
+}
+
+// rowStateIdentity is a row's identity in the count: its kind plus its key.
+func rowStateIdentity(kind, key string) string {
+	return kind + "\x00" + key
 }
 
 // rowStatesField renders the `row_states=` tick-line field, or "" when no row was
@@ -645,7 +660,7 @@ func (t *FlaggedTick) classifyRowStates(
 			in.BlockedNeverClears = row.BlockedNeverClears
 		}
 		state, reason := ClassifyRowState(in)
-		entries = append(entries, RowStateEntry{Key: key, State: state, Reason: reason})
+		entries = append(entries, RowStateEntry{Kind: row.Kind, Key: key, State: state, Reason: reason})
 	}
 	return entries
 }

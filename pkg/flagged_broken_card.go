@@ -127,8 +127,10 @@ func (t *FlaggedTick) closeBrokenCard(ctx context.Context, state *brokenCardStat
 }
 
 // brokenCardPayload renders the card: the count, then one line per broken row as
-// `<row key> — <reason>`. The key carries the vault, so a row is findable from the
-// card alone, and a card carrying only the count cannot satisfy the criterion.
+// `<kind> <row key> — <reason>`. The key carries the vault, so a row is findable
+// from the card alone, and a card carrying only the count cannot satisfy the
+// criterion. The kind is printed because one session can serve a task and a goal,
+// so a key alone cannot tell those two rows apart.
 func brokenCardPayload(family string, broken []RowStateEntry) string {
 	lines := make([]string, 0, len(broken)+1)
 	lines = append(lines, fmt.Sprintf(
@@ -136,7 +138,7 @@ func brokenCardPayload(family string, broken []RowStateEntry) string {
 		len(broken), family,
 	))
 	for _, entry := range broken {
-		lines = append(lines, fmt.Sprintf("- %s — %s", entry.Key, entry.Reason))
+		lines = append(lines, fmt.Sprintf("- %s %s — %s", entry.Kind, entry.Key, entry.Reason))
 	}
 	return strings.Join(lines, "\n")
 }

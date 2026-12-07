@@ -417,7 +417,7 @@ var _ = ginkgo.Describe("row state", func() {
 				OwnVault: DaemonVault{Name: "private-personal"},
 				Logf:     func(string, ...any) {},
 			}
-			considered := []RowStateEntry{{Key: "s-due", State: RowStateBroken, Reason: "stopped"}}
+			considered := []RowStateEntry{{Kind: "task", Key: "s-due", State: RowStateBroken, Reason: "stopped"}}
 			entries := tick.appendDeferredStates(context.Background(), considered)
 			gomega.Expect(entries).To(gomega.HaveLen(1))
 			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
@@ -439,6 +439,50 @@ var _ = ginkgo.Describe("row state", func() {
 			snapshot, ok := tick.FlaggedStates()
 			gomega.Expect(ok).To(gomega.BeTrue())
 			gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
+		})
+
+		// Defect G, measured live on v0.93.2 (2026-12-07): a deferred flagged task and
+		// a considered flagged goal shared session a72e757d. The subtraction keyed by
+		// session id dropped the task as "already considered", so `total` read one
+		// short. The identity is (kind, key), so both rows are counted.
+		ginkgo.It("counts a deferred task and a considered goal that share one session id as two rows", func() {
+			const session = "a72e757d-fd2a-4249-9ac5-e1ff180b6aa1"
+			tick := &FlaggedTick{
+				Source:   source(deferred(session, "Prove Motion and Lip Sync on a Sung Passage", "2026-12-08T00:00:00Z")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{
+				Kind: "goal", Vault: "private-personal", Name: "Build a Character Post-Production Pipeline",
+				SessionID: session, Flag: true,
+			}}
+			result := &FlaggedTickResult{Refused: []string{session + ": stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(2))
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
+			kinds := map[string]RowState{}
+			for _, entry := range snapshot.Rows {
+				gomega.Expect(entry.Key).To(gomega.Equal(session))
+				kinds[entry.Kind] = entry.State
+			}
+			gomega.Expect(kinds).To(gomega.HaveKeyWithValue("task", RowStateWaiting))
+			gomega.Expect(kinds).To(gomega.HaveKey("goal"))
+		})
+
+		ginkgo.It("still subtracts a deferred row the query already returned, by kind and key", func() {
+			// The kind-qualified identity must not weaken the subtraction: the same row
+			// returned by both reads is still counted once.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-due", "due", "2026-12-01")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{Kind: "task", Vault: "private-personal", Name: "due", SessionID: "s-due", Flag: true}}
+			result := &FlaggedTickResult{Refused: []string{"s-due: stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(1))
 		})
 
 		ginkgo.It("still runs the live check for a deferred row that has a session", func() {
