@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.8
 
 - fix: **the topic sweep bound now reserves the next dispatch instead of discovering the overrun after it, so the overshoot is the growth between two dispatches rather than a whole one.** `scripts/topic-sweep-budget.py` checked the wall clock before each dispatch and nothing bounded the dispatch itself, so the one already in flight when the bound was reached ran to completion — 996 s against a 600 s bound on the 2026-12-07 `Development Pipeline Throughput` round, a 396 s (66 %) overshoot that then blew the 900 s tick. The leg now measures each dispatch with two `date +%s` reads and passes the duration as `--dispatch-seconds`; the script answers `TERMINAL` when `elapsed + dispatch_seconds >= budget`, so a dispatch expected to cross the bound is never started (the first dispatch is always allowed — with no prior measurement there is nothing to reserve against). The `TERMINAL` line now names its cause, `overshoot=<n>s` (`max(0, elapsed − budget)`, so a preventive stop reports `0`) and `last-dispatch=<n>s`, and the act leg's `Not swept (budget)` block renders both. `scripts/check-topic-sweep-budget.py` gains assertions (g) and (h) pinning the `--dispatch-seconds` pass-through and the two output tokens. Change set: `scripts/topic-sweep-budget.py`, `scripts/check-topic-sweep-budget.py`, `scripts/tests/test_topic_sweep_budget.py`, `agents/topic-drive-act.md`, `CHANGELOG.md`. Task: 1e9017c9-5c70-43be-ad55-1d60ce0499ef
 
