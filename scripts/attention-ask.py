@@ -1610,6 +1610,35 @@ def describe_answer(item):
     return describe_one(item.get("answer"))
 
 
+# ⚠️ A hex-only `--liveness-ref` subject that is not a UUID is the shape a caller
+# copies out of a dedup key, and the store cannot tell it from a label: it
+# accepts the post, and the card later dies at delivery as "has no live process
+# with a tty" — a dead session that never existed. Refuse it before the store
+# call instead. Scoped to an EXPLICIT ref (the default is a full id by
+# construction) and to hex-only subjects: every producer label in the tree
+# (`drive-escalate`, `keeper-census`, `sweep-gate`, …) carries a non-hex
+# character, so the rule needs no allowlist.
+_REF_SUBJECT = re.compile(r"^(?:owner|session):([0-9a-fA-F]+)$")
+_DASHLESS_UUID_LEN = 32
+
+
+def _truncated_ref(ref):
+    """The explicit `--liveness-ref` when its subject is a truncated id, else None.
+
+    A 32-character hex subject is a valid dashless UUID and is accepted; every
+    other hex-only length is not a session id at all, and the short ones are the
+    truncation this catches. A dashed UUID never matches the hex-only pattern.
+    """
+    if not ref:
+        return None
+    match = _REF_SUBJECT.match(ref)
+    if not match:
+        return None
+    if len(match.group(1)) == _DASHLESS_UUID_LEN:
+        return None
+    return ref
+
+
 def _producer_or_refuse(args, out):
     """Return `(producer_id, liveness_ref)`, or None once the refusal is printed.
 
@@ -1651,6 +1680,21 @@ def _producer_or_refuse(args, out):
     # ⚠️ This makes the card outlive its producer, so it must also be BOUNDED —
     # which is why `_expires_at_or_default` moves with it and why the store's
     # own `expires_at` enforcement is the other half of this change.
+    # ⚠️ An explicit ref is taken on trust by the store, which cannot tell a
+    # truncated session id from a label — so a prefix copied out of a dedup key
+    # posts successfully and the card dies later as a dead session. Refuse it
+    # here, before the store call, where the caller still reads the argument it
+    # typed.
+    truncated = _truncated_ref(args.liveness_ref)
+    if truncated:
+        print(
+            f'REFUSED: --liveness-ref "{truncated}" is a truncated session id — '
+            f"{len(truncated.split(':', 1)[1])} hex characters where a full "
+            "36-character UUID (or a 32-character dashless one) belongs. Pass the "
+            "full session id, or a producer label such as `drive-escalate`.",
+            file=out,
+        )
+        return None
     return producer_id, (args.liveness_ref or f"owner:{producer_id}")
 
 

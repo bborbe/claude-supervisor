@@ -560,6 +560,83 @@ class PostTest(unittest.TestCase):
 
         self.assertEqual(captured["body"]["liveness_ref"], "session:session-a")
 
+    def test_a_truncated_liveness_ref_is_refused_before_the_store_is_asked(self):
+        """A prefix copied out of a dedup key is not a delivery target.
+
+        ⚠️ The store cannot tell `owner:aaf410bf` from a producer label, so it
+        accepts the post and the card dies at delivery as "has no live process
+        with a tty" — a dead session that never existed. The refusal has to land
+        here, before the store call, or the caller sees a `201` and a card that
+        never arrives. Measured 2026-12-07: a session posted
+        `--liveness-ref owner:aaf410bf`, having read the 8-character id as one.
+        """
+        for ref in ("owner:aaf410bf", "owner:AAF410BF", "session:0123456789ab"):
+            calls = []
+
+            def fake_urlopen(req, timeout=None, **kwargs):
+                calls.append(req.full_url)
+                return FakeResponse({"item_id": STORE_ITEM_ID})
+
+            out = io.StringIO()
+            with mock.patch.object(ask.urllib.request, "urlopen", fake_urlopen):
+                rc = ask.cmd_post(post_args(liveness_ref=ref), out=out)
+
+            self.assertEqual(rc, 2, ref)
+            self.assertIn("REFUSED:", out.getvalue())
+            self.assertIn(ref, out.getvalue())
+            self.assertEqual(calls, [], ref)
+
+    def test_a_full_uuid_and_a_dashless_one_are_accepted(self):
+        """The two legitimate UUID forms, so the refusal is scoped to truncation.
+
+        A 32-character hex subject is a valid dashless UUID; a 36-character
+        dashed one never matches the hex-only pattern at all.
+        """
+        for ref in (
+            "owner:1e9dfc74-51df-4d16-90ec-ad121078e109",
+            "owner:1e9dfc7451df4d1690ecad121078e109",
+        ):
+            captured = {}
+
+            def fake_urlopen(req, timeout=None, **kwargs):
+                captured["body"] = json.loads(req.data.decode())
+                return FakeResponse({"item_id": STORE_ITEM_ID})
+
+            with mock.patch.object(ask.urllib.request, "urlopen", fake_urlopen):
+                rc = ask.cmd_post(post_args(liveness_ref=ref), out=io.StringIO())
+
+            self.assertEqual(rc, 0, ref)
+            self.assertEqual(captured["body"]["liveness_ref"], ref)
+
+    def test_every_producer_label_still_posts(self):
+        """No current producer id is hex-only, so the refusal needs no allowlist.
+
+        The four `^PRODUCER_ID` constants plus the store's `sweep-gate` label —
+        each carries a non-hex character, which is what keeps the rule scoped to
+        misuse rather than to labels.
+        """
+        for label in (
+            "drive-escalate",
+            "exit-observer-keeper",
+            "fleet-keeper",
+            "keeper-census",
+            "sweep-gate",
+        ):
+            captured = {}
+
+            def fake_urlopen(req, timeout=None, **kwargs):
+                captured["body"] = json.loads(req.data.decode())
+                return FakeResponse({"item_id": STORE_ITEM_ID})
+
+            with mock.patch.object(ask.urllib.request, "urlopen", fake_urlopen):
+                rc = ask.cmd_post(
+                    post_args(producer_id=label, liveness_ref=f"owner:{label}"),
+                    out=io.StringIO(),
+                )
+
+            self.assertEqual(rc, 0, label)
+            self.assertEqual(captured["body"]["liveness_ref"], f"owner:{label}")
+
     def test_the_posted_liveness_model_is_in_the_recorded_store_enum(self):
         """The wire contract, asserted rather than assumed.
 
