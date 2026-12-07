@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.408.0
 
 - feat: **`scripts/close-worker.py` treats an operator stop as a closable end state.** Before this, `task-not-terminal` refused every stopped session, because a stopped page stays `in_progress`. So a goal stood down with `/supervisor:stop` kept its tab live, and the board showed "held: stopped" and Live-local at the same time.
   - A task closes when its page carries `stopped: true`. An operator re-flag strictly newer than `stop_date` cancels the stop (the `standdown-order.py` rule), and an agent-set flag does not.
