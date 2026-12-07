@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.93.1
 
 - fix: **a live task session whose page records no `cwd` is judged by its transcript too, so a working session no longer reads `broken live-no-change`.** The v0.89.4 live verify (2026-12-07) found this session's own row broken at the 15:39:56 tick, although its transcript had been written at 15:34:48. `transcriptMtime` locates a transcript from the page's `cwd` field alone, and most interactive task pages carry none, so the transcript arm of the "running" rule never fired for them. The row-state change check now falls back to one glob, `<projects>/*/<session-id>.jsonl`, when the cwd path yields nothing, and refuses a session id that would widen the glob. The tick's liveness (open/hold) decision keeps the cwd-only lookup, so what the tick opens is unchanged. Change set: `pkg/flagged_row_state.go`, `pkg/flagged_liveness.go`, `pkg/flagged_row_state_test.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
