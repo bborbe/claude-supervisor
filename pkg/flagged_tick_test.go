@@ -440,7 +440,7 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 
 		ginkgo.DescribeTable("each guard",
 			func(row FlaggedRow, wantOpened bool, wantReason string) {
-				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, nil)
+				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, nil, nil)
 				ginkgo.GinkgoWriter.Printf(
 					"case=%s reason=%s opened=%t\n", row.Name, reason, !refused && !skipped,
 				)
