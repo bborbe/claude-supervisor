@@ -380,6 +380,8 @@ func mountManagerDrive(
 	tabs pkg.TabClient,
 	ownVault pkg.DaemonVault,
 	now libtime.CurrentDateTimeGetter,
+	children managerfleet.OwnChildren,
+	liveWorkers func(ctx context.Context, managerID string) ([]string, error),
 ) {
 	driver := &managerfleet.Driver{
 		Census:   newManagerCensus(registry),
@@ -413,8 +415,9 @@ func mountManagerDrive(
 	// page's flag cleared, and its recorded session closed through the same
 	// close-worker.py the park runs. The marker scripts sit beside close-worker.py,
 	// so the scripts dir follows that flag. The stop takes the drive's SLOT, as the
-	// park does: one drive, park or stop runs at a time. Contract:
-	// docs/stop-endpoint.md.
+	// park does: one drive, park or stop runs at a time. A session this daemon
+	// spawned is closed through its own child table (close-worker.py does not know
+	// it). Contract: docs/stop-endpoint.md.
 	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	mux.Handle("/api/1.0/stop", handler.Stop(&managerfleet.Stopper{
 		Driver:     driver,
@@ -426,6 +429,8 @@ func mountManagerDrive(
 			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
 			pkg.ScriptPython, closeWorkerScript,
 		),
+		Children:    children,
+		LiveWorkers: liveWorkers,
 	}))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,

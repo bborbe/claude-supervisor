@@ -7,8 +7,11 @@ package managerfleet
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +34,30 @@ const (
 	// StopRefusedCloseUnrunnable is a close-worker.py that could not be run or did
 	// not finish.
 	StopRefusedCloseUnrunnable = "refused:close-worker-unrunnable"
+	// StopRefusedGateHeld is a wrapper child parked on an unanswered permission or
+	// question. It is close-worker.py's own `gate-held` token: closing discards a
+	// question the operator never answered.
+	StopRefusedGateHeld = "refused:gate-held"
+	// StopRefusedBusyTarget is a wrapper child that is mid-turn. It is
+	// close-worker.py's own `busy-target` token: a close loses the in-flight work.
+	StopRefusedBusyTarget = "refused:busy-target"
+	// StopRefusedLiveWorkers is a wrapper-child manager that still has live
+	// workers. It is close-worker.py's own `live-workers` token: closing it leaves
+	// them without an answer path for their permission gates.
+	StopRefusedLiveWorkers = "refused:live-workers"
+	// StopRefusedLivenessUnknown is a wrapper-child manager whose live workers
+	// could not be counted. It is close-worker.py's own `liveness-unknown` token.
+	StopRefusedLivenessUnknown = "refused:liveness-unknown"
 )
+
+// roleManager is the spawn role a goal or topic manager runs under.
+const roleManager = "manager"
+
+// StopJobName is the `job=` value of the one line every stop logs.
+const StopJobName = "stop"
+
+// maxStopLogDetail caps the detail a stop's log line carries.
+const maxStopLogDetail = 200
 
 // The step names a stop reports, in the order they run.
 const (
@@ -107,8 +133,32 @@ type Stopper struct {
 	ScriptsDir string
 	// VaultCLI runs vault-cli for the flag write and the session read.
 	VaultCLI pkg.CommandRunner
-	// Closer closes the page's recorded session.
+	// Closer closes the page's recorded session when it is not one of this
+	// daemon's own children.
 	Closer SessionCloser
+	// Children is this daemon's own child table. A recorded session it holds is
+	// closed here, behind the same guards close-worker.py applies, because
+	// close-worker.py reads only the supervisor registry and refuses every
+	// wrapper-spawned headless child `unknown-session-id`. Nil sends every close to
+	// Closer.
+	Children OwnChildren
+	// LiveWorkers lists the live sessions a manager spawned (the spawn ledger's
+	// edge against the liveness verdicts). It is read before a wrapper-child
+	// manager is stopped, as close-worker.py's `live-workers` guard does. Nil skips
+	// the check.
+	LiveWorkers func(ctx context.Context, managerID string) ([]string, error)
+	// Logf writes the stop's one log line. Nil means log.Printf.
+	Logf func(line string)
+}
+
+// OwnChildren is what a stop needs from the daemon's child table:
+// pkg.Supervisor satisfies it.
+type OwnChildren interface {
+	// Get returns the child's current view; an id the table does not hold wraps
+	// pkg.ErrSessionNotFound.
+	Get(ctx context.Context, id string) (*pkg.Session, error)
+	// Stop kills the child; an already-exited child wraps pkg.ErrSessionExited.
+	Stop(ctx context.Context, id string) error
 }
 
 // stopRequest is the body of one stop.
@@ -189,12 +239,68 @@ func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) (StopResul
 		return StopResult{}, errors.Errorf(ctx, "stop has no driver slot configured")
 	}
 	if err := s.Driver.acquire(ctx); err != nil {
+		s.logf(stopLogLine(StopResult{Vault: vault, Kind: kind, Name: name, Result: "error"},
+			"queue", err.Error()))
 		return StopResult{}, errors.Wrapf(ctx, err, "queue stop of %s %q", kind, name)
 	}
 	defer s.Driver.release()
 	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
 	defer cancel()
-	return s.stop(bounded, vault, kind, name), nil
+	result := s.stop(bounded, vault, kind, name)
+	step, detail := firstFailedStep(result)
+	s.logf(stopLogLine(result, step, detail))
+	return result, nil
+}
+
+// firstFailedStep names the first step that failed and its output, or `-` and
+// the result's detail when every step passed.
+func firstFailedStep(result StopResult) (string, string) {
+	for _, step := range result.Steps {
+		if !step.OK {
+			return step.Step, step.Output
+		}
+	}
+	return "-", result.Detail
+}
+
+// stopLogLine renders the one line a stop logs:
+//
+//	job=stop action=stop vault=<v> kind=<k> name="<n>" session=<sid or -> result=<r> failed_step=<step or -> detail="<first 200 chars>"
+//
+// The name and detail are quoted, so a title with spaces or an output with line
+// breaks stays one parseable line.
+func stopLogLine(result StopResult, failedStep, detail string) string {
+	session := result.SessionID
+	if session == "" {
+		session = "-"
+	}
+	return pkg.JobLine(StopJobName, "stop",
+		"vault", result.Vault,
+		"kind", result.Kind,
+		"name", strconv.Quote(result.Name),
+		"session", session,
+		"result", result.Result,
+		"failed_step", failedStep,
+		"detail", strconv.Quote(truncateRunes(detail, maxStopLogDetail)),
+	)
+}
+
+// truncateRunes keeps the first n runes of s.
+func truncateRunes(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
+}
+
+// logf writes one rendered line. Nil Logf means log.Printf.
+func (s *Stopper) logf(line string) {
+	if s.Logf != nil {
+		s.Logf(line)
+		return
+	}
+	log.Printf("%s", line)
 }
 
 // stop is Stop with the slot held and the bound applied.
@@ -240,8 +346,9 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 		return result
 	}
 
-	// 4. The close, behind close-worker.py's own guards.
-	result.Result, result.Detail = s.close(ctx, result.SessionID)
+	// 4. The close: this daemon's own child here, anything else behind
+	// close-worker.py's own guards.
+	result.Result, result.Detail = s.close(ctx, kind, result.SessionID)
 	result.Steps = append(result.Steps, StopStep{
 		Step:   StopStepClose,
 		OK:     result.Result == StopClosed,
@@ -250,8 +357,13 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 	return result
 }
 
-// close runs the closer and maps its answer onto a result token and detail.
-func (s *Stopper) close(ctx context.Context, sessionID string) (string, string) {
+// close closes the session and maps the answer onto a result token and detail.
+// A session in this daemon's own child table is closed here; any other goes to
+// close-worker.py.
+func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, string) {
+	if result, detail, handled := s.closeOwnChild(ctx, kind, sessionID); handled {
+		return result, detail
+	}
 	if s.Closer == nil {
 		return StopRefusedCloseUnrunnable, "close-worker.py is not configured"
 	}
@@ -328,4 +440,148 @@ func joinOutput(output, stderr string) string {
 		return stderr
 	}
 	return output + "\n" + stderr
+}
+
+// closeOwnChild closes a session this daemon spawned, with close-worker.py's
+// guard semantics and tokens. handled is false for a session the child table does
+// not hold, which then goes to close-worker.py unchanged.
+//
+//   - exited → `closed`: the session already ended, nothing to close.
+//   - parked on a permission or question → `refused:gate-held`.
+//   - mid-turn (not idle, or a turn written and not closed) → `refused:busy-target`.
+//   - a manager (role `manager`, or a goal or topic page) with live workers →
+//     `refused:live-workers`; workers that cannot be counted → `refused:liveness-unknown`.
+//   - idle → Supervisor.Stop, then `closed`.
+//
+// A pending turn past pkg.DefaultPendingTurnStaleAfter with no question is a lost
+// turn, not one on its way — the idle reaper's own rule — and does not refuse.
+func (s *Stopper) closeOwnChild(
+	ctx context.Context,
+	kind, sessionID string,
+) (string, string, bool) {
+	if s.Children == nil {
+		return "", "", false
+	}
+	session, err := s.Children.Get(ctx, sessionID)
+	if err != nil || session == nil {
+		// Not in the table (or unreadable): close-worker.py and its guards decide.
+		return "", "", false
+	}
+	result, detail := s.closeChild(ctx, kind, sessionID, session)
+	return result, detail, true
+}
+
+// closeChild applies the guards to one child the table holds and stops it when
+// they pass.
+func (s *Stopper) closeChild(
+	ctx context.Context,
+	kind, sessionID string,
+	session *pkg.Session,
+) (string, string) {
+	if session.State == pkg.StateExited || session.ExitCode != nil {
+		return StopClosed, alreadyEnded(sessionID, session)
+	}
+	if question := session.Question; question != nil {
+		return StopRefusedGateHeld, fmt.Sprintf(
+			"wrapper child %s holds an unanswered %s (%s); closing it discards a "+
+				"question the operator never answered",
+			sessionID, questionKind(question), questionLabel(question))
+	}
+	if session.State != pkg.StateIdle || turnInFlight(session) {
+		return StopRefusedBusyTarget, fmt.Sprintf(
+			"wrapper child %s is %s with %d pending turn(s), not idle; a close loses "+
+				"the in-flight work",
+			sessionID, session.State, session.PendingTurns)
+	}
+	if isManager(kind, session) {
+		if result, detail := s.workerGuard(ctx, sessionID); result != "" {
+			return result, detail
+		}
+	}
+	if err := s.Children.Stop(ctx, sessionID); err != nil {
+		if errors.Is(err, pkg.ErrSessionExited) {
+			return StopClosed, fmt.Sprintf(
+				"wrapper child %s had already ended before the stop reached it", sessionID)
+		}
+		return StopRefusedCloseUnrunnable, fmt.Sprintf(
+			"stop wrapper child %s: %v", sessionID, err)
+	}
+	return StopClosed, fmt.Sprintf("wrapper child %s stopped (it was idle)", sessionID)
+}
+
+// alreadyEnded is the detail for a child that had exited before the stop.
+func alreadyEnded(sessionID string, session *pkg.Session) string {
+	if session.ExitCode != nil {
+		return fmt.Sprintf(
+			"wrapper child %s had already ended (state %s, exit code %d): nothing to close",
+			sessionID, session.State, *session.ExitCode)
+	}
+	return fmt.Sprintf("wrapper child %s had already ended (state %s): nothing to close",
+		sessionID, session.State)
+}
+
+// turnInFlight reports a turn written to the child and not yet closed, unless it
+// is a lost turn: no question, a known age, and silent past the stale bound.
+func turnInFlight(session *pkg.Session) bool {
+	if session.PendingTurns <= 0 {
+		return false
+	}
+	if session.LastEventAgeSeconds == nil {
+		return true
+	}
+	age := time.Duration(*session.LastEventAgeSeconds) * time.Second
+	return age < pkg.DefaultPendingTurnStaleAfter
+}
+
+// questionKind names what the child is parked on.
+func questionKind(question *pkg.Question) string {
+	if question.Kind == pkg.AnswerKindQuestion {
+		return "question"
+	}
+	return "permission request"
+}
+
+// questionLabel identifies the parked request: its tool and request id.
+func questionLabel(question *pkg.Question) string {
+	tool := question.ToolName
+	if tool == "" {
+		tool = "-"
+	}
+	return "tool " + tool + ", request " + question.RequestID
+}
+
+// isManager reports a child that may have spawned workers: one that ran under
+// the manager role, or the recorded session of a goal or topic page.
+func isManager(kind string, session *pkg.Session) bool {
+	return session.Role == roleManager || kind == "goal" || kind == "topic"
+}
+
+// workerGuard refuses a manager that still has live workers, or whose workers
+// cannot be counted, with close-worker.py's tokens and wording. An empty result
+// lets the close go on.
+func (s *Stopper) workerGuard(ctx context.Context, sessionID string) (string, string) {
+	if s.LiveWorkers == nil {
+		return "", ""
+	}
+	workers, err := s.LiveWorkers(ctx, sessionID)
+	if err != nil {
+		return StopRefusedLivenessUnknown, fmt.Sprintf(
+			"the spawn ledger or liveness read failed (%v), so %s's live workers cannot "+
+				"be counted — refusing to close a session that may still be a manager on "+
+				"no evidence", err, sessionID)
+	}
+	if len(workers) == 0 {
+		return "", ""
+	}
+	short := make([]string, 0, len(workers))
+	for _, worker := range workers {
+		if len(worker) > 8 {
+			worker = worker[:8]
+		}
+		short = append(short, worker)
+	}
+	return StopRefusedLiveWorkers, fmt.Sprintf(
+		"session %s still has %d live worker(s) (%s); closing it would leave them without "+
+			"an answer path for their permission gates",
+		sessionID, len(workers), strings.Join(short, ", "))
 }

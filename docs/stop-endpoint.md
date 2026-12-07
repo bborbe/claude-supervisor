@@ -54,9 +54,42 @@ under its own runner timeout; close-worker.py under `CloseWorkerTimeout`, 3 min)
    failed step; the stop goes on.
 
    An empty session from step 1 → `stopped`, no close.
-4. **Close** — close-worker.py through the park's closer. Exit 0 → `closed`. A
-   refusal → `refused:<token>` with the script's sentence as `detail`; a closer
-   that could not run → `refused:close-worker-unrunnable`.
+4. **Close** — first the daemon's own child table (`Supervisor.Get`), because
+   close-worker.py reads only the supervisor registry and refuses a
+   wrapper-spawned headless child `unknown-session-id`, even one that has
+   already exited. A session the table holds is closed here, with
+   close-worker.py's guard semantics and tokens:
+
+   | Child reads | Result | Action |
+   |---|---|---|
+   | `exited` (or carries an exit code) | `closed`, detail "had already ended" | none |
+   | a pending permission or question (`question` set) | `refused:gate-held` | none |
+   | not `idle`, or `idle` with a pending turn | `refused:busy-target` | none |
+   | a manager with live workers | `refused:live-workers` | none |
+   | a manager whose workers cannot be counted | `refused:liveness-unknown` | none |
+   | `idle`, nothing pending | `closed` | `Supervisor.Stop` (SIGKILL) |
+
+   A child is a manager when it ran under the `manager` role or is the recorded
+   session of a goal or topic page. Its live workers are the spawn ledger's rows
+   whose `spawner_session_id` is the manager, joined with the same liveness
+   verdicts the manager reapers read (registry, child table, heartbeats) — the
+   join close-worker.py's `live-workers` guard makes. An unreadable ledger or
+   liveness read refuses rather than closing on no evidence.
+
+   Not mirrored on this path: close-worker.py's `held-session` (an operator
+   `/supervisor:hold`) and `dirty-worktree` guards.
+
+   The question is checked before the turn, so a child parked on a permission
+   (which is also mid-turn) answers `gate-held`. A pending turn with no question
+   that has been silent past `DefaultPendingTurnStaleAfter` is a lost turn, not
+   one on its way — the idle reaper's own rule — and does not refuse. A
+   `Supervisor.Stop` that finds the child already gone is `closed`; any other
+   stop failure is `refused:close-worker-unrunnable`.
+
+   A session the table does not hold (a tab session, another daemon's child)
+   goes to close-worker.py through the park's closer, unchanged. Exit 0 →
+   `closed`. A refusal → `refused:<token>` with the script's sentence as
+   `detail`; a closer that could not run → `refused:close-worker-unrunnable`.
 
 ## Response
 
@@ -80,6 +113,20 @@ command's stderr, so the real reason is visible.
 step does not stop the run: the stop still closes the session and answers `200`
 with `result: closed` (or `stopped`). A caller that needs every write to have
 landed reads `steps[].ok`, not `result` alone.
+
+## Log line
+
+Every stop writes one line to the daemon log, including one whose request ended
+while queued:
+
+```
+job=stop action=stop vault=<v> kind=<k> name="<page>" session=<sid or -> result=<result> failed_step=<step or -> detail="<first 200 chars>"
+```
+
+`failed_step` is the first step whose `ok` is false (`queue` for a request that
+ended while queued, `result=error`); `detail` is that step's output, or the
+result's detail when no step failed. Name and detail are Go-quoted, so the line
+stays one line.
 
 ## Environment
 
