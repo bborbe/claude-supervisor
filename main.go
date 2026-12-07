@@ -990,7 +990,11 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
-	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor)
+	// A wrapper-child manager is closed only with no live workers: the spawn
+	// ledger's edge against the same liveness verdicts the manager reapers read.
+	liveWorkers := pkg.NewLiveSpawnedWorkers(
+		ledger, pkg.NewKeepaliveVerdicts(registry, supervisor.List, heartbeats.Rows))
+	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers)
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's

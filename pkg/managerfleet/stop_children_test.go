@@ -191,6 +191,65 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 		Expect(result.Detail).To(Equal("no registry entry"))
 	})
 
+	Describe("a manager child", func() {
+		var asked []string
+
+		BeforeEach(func() {
+			asked = nil
+			children.sessions["sid-child"] = &pkg.Session{
+				ID: "sid-child", State: pkg.StateIdle, Role: "manager",
+			}
+		})
+
+		workers := func(ids []string, err error) {
+			stopper.LiveWorkers = func(_ context.Context, managerID string) ([]string, error) {
+				asked = append(asked, managerID)
+				return ids, err
+			}
+		}
+
+		It("refuses live-workers while it has live workers", func() {
+			workers([]string{"aaaaaaaa-1111", "bbbbbbbb-2222"}, nil)
+			result := stop()
+			Expect(result.Result).To(Equal(managerfleet.StopRefusedLiveWorkers))
+			Expect(result.Detail).To(ContainSubstring("still has 2 live worker(s) (aaaaaaaa, bbbbbbbb)"))
+			Expect(asked).To(Equal([]string{"sid-child"}))
+			Expect(children.stopped).To(BeEmpty())
+			Expect(closer.closed).To(BeEmpty())
+		})
+
+		It("stops it when it has no live workers", func() {
+			workers([]string{}, nil)
+			result := stop()
+			Expect(result.Result).To(Equal(managerfleet.StopClosed))
+			Expect(asked).To(Equal([]string{"sid-child"}))
+			Expect(children.stopped).To(Equal([]string{"sid-child"}))
+		})
+
+		It("refuses liveness-unknown when its workers cannot be counted", func() {
+			workers(nil, stderrors.New("ledger down"))
+			result := stop()
+			Expect(result.Result).To(Equal(managerfleet.StopRefusedLivenessUnknown))
+			Expect(result.Detail).To(ContainSubstring("ledger down"))
+			Expect(children.stopped).To(BeEmpty())
+		})
+
+		It("checks the recorded session of a goal page even without the manager role", func() {
+			children.sessions["sid-child"].Role = "agent"
+			workers([]string{"cccccccc-3333"}, nil)
+			result, err := stopper.Stop(ctx, "v", "goal", "My Goal")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Result).To(Equal(managerfleet.StopRefusedLiveWorkers))
+		})
+
+		It("does not ask for the workers of a task's agent child", func() {
+			children.sessions["sid-child"].Role = "agent"
+			workers([]string{"cccccccc-3333"}, nil)
+			Expect(stop().Result).To(Equal(managerfleet.StopClosed))
+			Expect(asked).To(BeEmpty())
+		})
+	})
+
 	Describe("the log line", func() {
 		It("logs one line per stop naming the result and no failed step", func() {
 			children.sessions["sid-child"] = &pkg.Session{ID: "sid-child", State: pkg.StateIdle}

@@ -41,7 +41,17 @@ const (
 	// StopRefusedBusyTarget is a wrapper child that is mid-turn. It is
 	// close-worker.py's own `busy-target` token: a close loses the in-flight work.
 	StopRefusedBusyTarget = "refused:busy-target"
+	// StopRefusedLiveWorkers is a wrapper-child manager that still has live
+	// workers. It is close-worker.py's own `live-workers` token: closing it leaves
+	// them without an answer path for their permission gates.
+	StopRefusedLiveWorkers = "refused:live-workers"
+	// StopRefusedLivenessUnknown is a wrapper-child manager whose live workers
+	// could not be counted. It is close-worker.py's own `liveness-unknown` token.
+	StopRefusedLivenessUnknown = "refused:liveness-unknown"
 )
+
+// roleManager is the spawn role a goal or topic manager runs under.
+const roleManager = "manager"
 
 // StopJobName is the `job=` value of the one line every stop logs.
 const StopJobName = "stop"
@@ -132,6 +142,11 @@ type Stopper struct {
 	// wrapper-spawned headless child `unknown-session-id`. Nil sends every close to
 	// Closer.
 	Children OwnChildren
+	// LiveWorkers lists the live sessions a manager spawned (the spawn ledger's
+	// edge against the liveness verdicts). It is read before a wrapper-child
+	// manager is stopped, as close-worker.py's `live-workers` guard does. Nil skips
+	// the check.
+	LiveWorkers func(ctx context.Context, managerID string) ([]string, error)
 	// Logf writes the stop's one log line. Nil means log.Printf.
 	Logf func(line string)
 }
@@ -333,7 +348,7 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 
 	// 4. The close: this daemon's own child here, anything else behind
 	// close-worker.py's own guards.
-	result.Result, result.Detail = s.close(ctx, result.SessionID)
+	result.Result, result.Detail = s.close(ctx, kind, result.SessionID)
 	result.Steps = append(result.Steps, StopStep{
 		Step:   StopStepClose,
 		OK:     result.Result == StopClosed,
@@ -345,8 +360,8 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 // close closes the session and maps the answer onto a result token and detail.
 // A session in this daemon's own child table is closed here; any other goes to
 // close-worker.py.
-func (s *Stopper) close(ctx context.Context, sessionID string) (string, string) {
-	if result, detail, handled := s.closeOwnChild(ctx, sessionID); handled {
+func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, string) {
+	if result, detail, handled := s.closeOwnChild(ctx, kind, sessionID); handled {
 		return result, detail
 	}
 	if s.Closer == nil {
@@ -434,11 +449,16 @@ func joinOutput(output, stderr string) string {
 //   - exited → `closed`: the session already ended, nothing to close.
 //   - parked on a permission or question → `refused:gate-held`.
 //   - mid-turn (not idle, or a turn written and not closed) → `refused:busy-target`.
+//   - a manager (role `manager`, or a goal or topic page) with live workers →
+//     `refused:live-workers`; workers that cannot be counted → `refused:liveness-unknown`.
 //   - idle → Supervisor.Stop, then `closed`.
 //
 // A pending turn past pkg.DefaultPendingTurnStaleAfter with no question is a lost
 // turn, not one on its way — the idle reaper's own rule — and does not refuse.
-func (s *Stopper) closeOwnChild(ctx context.Context, sessionID string) (string, string, bool) {
+func (s *Stopper) closeOwnChild(
+	ctx context.Context,
+	kind, sessionID string,
+) (string, string, bool) {
 	if s.Children == nil {
 		return "", "", false
 	}
@@ -447,7 +467,7 @@ func (s *Stopper) closeOwnChild(ctx context.Context, sessionID string) (string, 
 		// Not in the table (or unreadable): close-worker.py and its guards decide.
 		return "", "", false
 	}
-	result, detail := s.closeChild(ctx, sessionID, session)
+	result, detail := s.closeChild(ctx, kind, sessionID, session)
 	return result, detail, true
 }
 
@@ -455,7 +475,7 @@ func (s *Stopper) closeOwnChild(ctx context.Context, sessionID string) (string, 
 // they pass.
 func (s *Stopper) closeChild(
 	ctx context.Context,
-	sessionID string,
+	kind, sessionID string,
 	session *pkg.Session,
 ) (string, string) {
 	if session.State == pkg.StateExited || session.ExitCode != nil {
@@ -472,6 +492,11 @@ func (s *Stopper) closeChild(
 			"wrapper child %s is %s with %d pending turn(s), not idle; a close loses "+
 				"the in-flight work",
 			sessionID, session.State, session.PendingTurns)
+	}
+	if isManager(kind, session) {
+		if result, detail := s.workerGuard(ctx, sessionID); result != "" {
+			return result, detail
+		}
 	}
 	if err := s.Children.Stop(ctx, sessionID); err != nil {
 		if errors.Is(err, pkg.ErrSessionExited) {
@@ -523,4 +548,40 @@ func questionLabel(question *pkg.Question) string {
 		tool = "-"
 	}
 	return "tool " + tool + ", request " + question.RequestID
+}
+
+// isManager reports a child that may have spawned workers: one that ran under
+// the manager role, or the recorded session of a goal or topic page.
+func isManager(kind string, session *pkg.Session) bool {
+	return session.Role == roleManager || kind == "goal" || kind == "topic"
+}
+
+// workerGuard refuses a manager that still has live workers, or whose workers
+// cannot be counted, with close-worker.py's tokens and wording. An empty result
+// lets the close go on.
+func (s *Stopper) workerGuard(ctx context.Context, sessionID string) (string, string) {
+	if s.LiveWorkers == nil {
+		return "", ""
+	}
+	workers, err := s.LiveWorkers(ctx, sessionID)
+	if err != nil {
+		return StopRefusedLivenessUnknown, fmt.Sprintf(
+			"the spawn ledger or liveness read failed (%v), so %s's live workers cannot "+
+				"be counted — refusing to close a session that may still be a manager on "+
+				"no evidence", err, sessionID)
+	}
+	if len(workers) == 0 {
+		return "", ""
+	}
+	short := make([]string, 0, len(workers))
+	for _, worker := range workers {
+		if len(worker) > 8 {
+			worker = worker[:8]
+		}
+		short = append(short, worker)
+	}
+	return StopRefusedLiveWorkers, fmt.Sprintf(
+		"session %s still has %d live worker(s) (%s); closing it would leave them without "+
+			"an answer path for their permission gates",
+		sessionID, len(workers), strings.Join(short, ", "))
 }

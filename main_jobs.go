@@ -381,6 +381,7 @@ func mountManagerDrive(
 	ownVault pkg.DaemonVault,
 	now libtime.CurrentDateTimeGetter,
 	children managerfleet.OwnChildren,
+	liveWorkers func(ctx context.Context, managerID string) ([]string, error),
 ) {
 	driver := &managerfleet.Driver{
 		Census:   newManagerCensus(registry),
@@ -428,7 +429,8 @@ func mountManagerDrive(
 			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
 			pkg.ScriptPython, closeWorkerScript,
 		),
-		Children: children,
+		Children:    children,
+		LiveWorkers: liveWorkers,
 	}))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,

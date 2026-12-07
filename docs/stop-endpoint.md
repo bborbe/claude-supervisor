@@ -65,7 +65,19 @@ under its own runner timeout; close-worker.py under `CloseWorkerTimeout`, 3 min)
    | `exited` (or carries an exit code) | `closed`, detail "had already ended" | none |
    | a pending permission or question (`question` set) | `refused:gate-held` | none |
    | not `idle`, or `idle` with a pending turn | `refused:busy-target` | none |
+   | a manager with live workers | `refused:live-workers` | none |
+   | a manager whose workers cannot be counted | `refused:liveness-unknown` | none |
    | `idle`, nothing pending | `closed` | `Supervisor.Stop` (SIGKILL) |
+
+   A child is a manager when it ran under the `manager` role or is the recorded
+   session of a goal or topic page. Its live workers are the spawn ledger's rows
+   whose `spawner_session_id` is the manager, joined with the same liveness
+   verdicts the manager reapers read (registry, child table, heartbeats) — the
+   join close-worker.py's `live-workers` guard makes. An unreadable ledger or
+   liveness read refuses rather than closing on no evidence.
+
+   Not mirrored on this path: close-worker.py's `held-session` (an operator
+   `/supervisor:hold`) and `dirty-worktree` guards.
 
    The question is checked before the turn, so a child parked on a permission
    (which is also mid-turn) answers `gate-held`. A pending turn with no question
