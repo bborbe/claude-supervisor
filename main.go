@@ -956,6 +956,8 @@ func startFleetFaces(
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
 	startBoardDelivery(supervisor, decider, attentionURL)
 	a2aManager := newA2AManager(ctx)
+	// Answer parked A2A worker gates through the same guard the answer surfaces use.
+	go startA2AGatePoll(ctx, a2aManager)
 	// The fleet-facing MCP face: a Claude session reading and steering the roster,
 	// a third face beside /mcp and --mcp-stdio. The local-tab spawn path opens a
 	// tab under the vault's cc-* launcher; without it every `local` spawn is
