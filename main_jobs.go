@@ -7,6 +7,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -328,8 +330,13 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		return cfg
 	}
 	resolved.Interval = interval
-	resolved.SessionProjectDir = projectDirForVaultPath(
-		readConfiguredVaults(context.Background()), resolved.Vault,
+	vaults := readConfiguredVaults(context.Background())
+	resolved.SessionProjectDir = projectDirForVaultPath(vaults, resolved.Vault)
+	// Populated here as well as per family: the one-shot modes and the mux handler
+	// are built from this constructor, and without it the sibling-ambiguity guard
+	// is inert exactly where an operator runs a manual check.
+	resolved.SiblingVaults = siblingVaultsFor(
+		vaults, vaultNameForPath(vaults, resolved.Vault), resolved.SessionProjectDir,
 	)
 	return resolved
 }
@@ -786,6 +793,9 @@ func gateConfigsFromVaults(
 		// is a verdict change, which fires the manager wake every pass. Each gate
 		// gets its own output root; the arm markers stay in the shared StateDir.
 		cfg.OutputDir = filepath.Join(base.StateDir, "vaults", gateOutputDirName(name))
+		// The settled-ask memory is slug-keyed too: shared, one family's settled
+		// ask would suppress the other's identical slug.
+		cfg.SettledDir = filepath.Join(cfg.OutputDir, "settled")
 		if len(family.Topics) > 0 {
 			cfg.Subjects = append([]string(nil), family.Topics...)
 		}
@@ -801,9 +811,11 @@ func gateConfigsFromVaults(
 }
 
 // gateOutputDirName turns a vault name into a directory name for that gate's own
-// files. Anything outside the safe alphabet becomes a dash, so a configured name
-// can never escape the state directory.
+// files. Anything outside the safe alphabet becomes a dash, and a name that had to
+// be changed gets a short suffix of its original, so two vault names can never
+// sanitize onto one directory and share a digest.
 func gateOutputDirName(vaultName string) string {
+	trimmed := strings.TrimSpace(vaultName)
 	safe := strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
@@ -813,11 +825,15 @@ func gateOutputDirName(vaultName string) string {
 		default:
 			return '-'
 		}
-	}, strings.TrimSpace(vaultName))
+	}, trimmed)
 	if safe == "" || safe == "." || safe == ".." {
 		return "unknown-vault"
 	}
-	return safe
+	if safe == trimmed {
+		return safe
+	}
+	digest := sha256.Sum256([]byte(trimmed))
+	return safe + "-" + hex.EncodeToString(digest[:3])
 }
 
 // vaultPathForName resolves a family's vault path from vault-cli config, falling
@@ -848,17 +864,27 @@ func projectDirFor(vaults []pkg.Vault, name string) string {
 // These are the vaults an unregistered arm cannot be told apart from: the cwd is
 // identical for every one of them, so a sibling holding the same page slug makes
 // the arm ambiguous. An empty project dir has no siblings — it binds to one vault.
+//
+// Compared by resolved path, not by the configured string: `~/x`, `/Users/…/x` and
+// a symlinked spelling of the same directory all name one project dir, and a
+// string compare would miss the sibling — silently reinstating the cross-tick this
+// refusal exists to prevent.
 func siblingVaultsFor(vaults []pkg.Vault, name, projectDir string) []string {
 	projectDir = strings.TrimSpace(projectDir)
 	if projectDir == "" {
 		return nil
 	}
+	want := canonicalPath(projectDir)
 	siblings := make([]string, 0, len(vaults))
 	for _, vault := range vaults {
 		if vault.Name == name || strings.TrimSpace(vault.Path) == "" {
 			continue
 		}
-		if strings.TrimSpace(vault.SessionProjectDir) == projectDir {
+		other := strings.TrimSpace(vault.SessionProjectDir)
+		if other == "" {
+			continue
+		}
+		if canonicalPath(other) == want {
 			siblings = append(siblings, vault.Path)
 		}
 	}

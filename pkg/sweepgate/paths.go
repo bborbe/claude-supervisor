@@ -6,9 +6,11 @@ package sweepgate
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -82,6 +84,43 @@ func RowsPath(ctx context.Context, cfg Config, subject string) (string, error) {
 // CardPath is `<OutputDir>/<slug>.card.json` — the card payload side file.
 func CardPath(ctx context.Context, cfg Config, subject string) (string, error) {
 	return sluggedPath(ctx, cfg.outputDir(), subject, ".card.json")
+}
+
+// RowsPathForRead returns the newest cached rows file for a subject.
+//
+// The READER and the WRITER hold different configs: a consolidated daemon gives
+// each gate its own `<StateDir>/vaults/<vault>` root, while /api/1.0/sweep is
+// built from the flags alone and knows no family. Reading the primary path alone
+// would answer 503 for every subject on a consolidated daemon, and a consumer that
+// gets 503 re-derives the classification — the defect this cache exists to remove.
+//
+// So: the primary path when it exists, else the newest match under the per-vault
+// roots. A subject belongs to one vault, so the newest match is that vault's.
+func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, error) {
+	primary, err := RowsPath(ctx, cfg, subject)
+	if err != nil {
+		return "", err
+	}
+	if _, statErr := os.Stat(primary); statErr == nil {
+		return primary, nil
+	}
+	matches, globErr := filepath.Glob(
+		filepath.Join(cfg.StateDir, "vaults", "*", filepath.Base(primary)),
+	)
+	if globErr != nil || len(matches) == 0 {
+		return primary, nil
+	}
+	newest, newestMod := matches[0], time.Time{}
+	for _, candidate := range matches {
+		info, statErr := os.Stat(candidate)
+		if statErr != nil {
+			continue
+		}
+		if info.ModTime().After(newestMod) {
+			newest, newestMod = candidate, info.ModTime()
+		}
+	}
+	return newest, nil
 }
 
 // SettledPath is `<SettledDir>/<slug>.json` — the settled-ask memory.
