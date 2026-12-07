@@ -81,6 +81,23 @@ var _ = ginkgo.Describe("Pending", func() {
 		gomega.Expect(pending.Answered).To(gomega.BeFalse())
 	})
 
+	// Only an explicit allow/deny settles a permission park. An empty or unknown
+	// verdict used to be recorded and rendered as `allow`, which made a malformed
+	// answer an authorisation.
+	ginkgo.It("refuses a permission answer that names no verdict", func() {
+		subject.Register("r1", Question{Kind: AnswerKindPermission, ToolName: "Bash"})
+
+		for _, behavior := range []string{"", "maybe"} {
+			err := subject.Resolve(ctx, "r1", Answer{Kind: AnswerKindPermission, Behavior: behavior})
+			gomega.Expect(err).ToNot(gomega.BeNil())
+			gomega.Expect(err).To(gomega.MatchError(ErrAnswerShapeMismatch))
+		}
+
+		pending, err := subject.Peek("r1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(pending.Answered).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("reports an unknown request as unsupported, not as a shape mismatch", func() {
 		err := subject.Resolve(ctx, "nope", Answer{Kind: AnswerKindPermission, Behavior: "allow"})
 		gomega.Expect(err).ToNot(gomega.BeNil())

@@ -104,6 +104,17 @@ func (p *pending) Resolve(ctx context.Context, requestID string, answer Answer) 
 			requestID,
 		)
 	}
+	// A permission answer must be explicit. An empty or unknown verdict used to
+	// reach the child as `allow`, which made a malformed answer an authorisation.
+	if answer.Kind == AnswerKindPermission &&
+		answer.Behavior != "allow" && answer.Behavior != "deny" {
+		return errors.Wrapf(
+			ctx,
+			ErrAnswerShapeMismatch,
+			"permission answer %q is neither allow nor deny",
+			answer.Behavior,
+		)
+	}
 	entry.answer = answer
 	entry.answered = true
 	return nil

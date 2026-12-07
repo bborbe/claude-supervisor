@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -255,6 +253,13 @@ type FlaggedTickResult struct {
 	// RowsStale names why this tick's row set is a cached one —
 	// `vault-api-unavailable` or `read-error`; empty means the read succeeded.
 	RowsStale string
+	// RowStates is one entry per counted row: the answer to "is this row running",
+	// which the three action buckets above cannot give. It is what the card names
+	// and what the read endpoint serves.
+	RowStates []RowStateEntry
+	// RowStateCounts is the per-state tally over RowStates, published on the tick
+	// line so the broken count needs no detail-line parsing.
+	RowStateCounts RowStateCounts
 }
 
 // liveCountSourceReporter is the narrow half of SpawnCaps the tick logs.
@@ -335,6 +340,7 @@ func (r FlaggedTickResult) Line() string {
 	if len(r.ResumeDelaysWaited) > 0 {
 		line += " resume_delay_waited=" + strings.Join(r.ResumeDelaysWaited, ",")
 	}
+	line += r.rowStatesField()
 	return line
 }
 
@@ -441,6 +447,11 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
+	// StopMarkers reads the sweep-gate `.stopped` marker's instant, so the tick's
+	// stand-down rule decides the marker file and the page's `stopped` field with
+	// one predicate — the same one the by-name open runs. Nil falls back to the
+	// page field alone, which is what a test that predates this field gets.
+	StopMarkers StopMarkerReader
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -492,7 +503,22 @@ type FlaggedTick struct {
 	// per tick. In-process only; the board lookup is the cross-restart guarantee.
 	stallEscalatedOnce sync.Once
 	stallEscalated     *stallEscalatedTracker
-	Now                libtime.CurrentDateTimeGetter
+	// rowStateChange is the per-row progress clock the state classifier reads. It is
+	// a SEPARATE clock from progressStall: that one decides whether the tick HOLDS a
+	// row, and stamping it here would change what the tick opens.
+	rowStateChangeOnce sync.Once
+	rowStateChange     *rowStateChangeTracker
+	// statesMu guards lastStates, the last classification the read endpoint serves
+	// from another goroutine. nil until the first tick classifies.
+	statesMu   sync.Mutex
+	lastStates *FlaggedStatesSnapshot
+	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
+	// lookup — unlike Cards, which reads history for the stall card — because the
+	// broken card asks "is my card still open", only to close it after a restart.
+	OpenCards  CardLookup
+	CardCloser AttentionCloser
+	brokenCard brokenCardState
+	Now        libtime.CurrentDateTimeGetter
 	// Interval defaults to DefaultFlaggedTickInterval.
 	Interval time.Duration
 	// ReadTimeout bounds one predicate read, defaulting to predicateTimeout.
@@ -781,13 +807,23 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	cache := &flaggedRowCache{}
 	stateDir := t.flaggedCacheDir(ctx)
 	t.seedCacheFromDisk(cache, stateDir, interval)
-	go t.refreshLoop(ctx, cache, interval, stateDir)
+	// The refresh loop writes the row cache into stateDir, so Run must not return
+	// while it can still write: a caller that removes stateDir after Run returns
+	// (a test's TempDir cleanup, a daemon shutting down) would otherwise race a
+	// late `saveFlaggedCache`. Observed as "unlinkat … directory not empty" in
+	// the send-timeout spec even after that spec joined Run itself.
+	refreshDone := make(chan struct{})
+	go func() {
+		defer close(refreshDone)
+		t.refreshLoop(ctx, cache, interval, stateDir)
+	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		t.tickAndLog(ctx, cache)
 		select {
 		case <-ctx.Done():
+			<-refreshDone
 			return ctx.Err()
 		case <-ticker.C:
 		}
@@ -1065,7 +1101,22 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: spawn-not-landed row=%s — retrying once", row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn); refused || skipped {
+	// The stand-down is decided from ONE rule over two sources, so read the
+	// sweep-gate `.stopped` marker here and hand it to the same predicate the open
+	// endpoint runs. A marker read failure HOLDS the row: Park refuses on the same
+	// read, so reopening here would hand the row an open that is then refused.
+	var markerStop *time.Time
+	if t.StopMarkers != nil {
+		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
+		if err != nil {
+			// Fail closed, matching the open path: Park refuses on the same read,
+			// so reopening here would hand the row an open that is then refused.
+			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonStopped, rowSkipped, false
+		}
+		markerStop = stop
+	}
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1361,6 +1412,9 @@ func (t *FlaggedTick) tickFromRows(
 		pendingRetry = append(pendingRetry, retryNotLanded)
 	}
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
+	// LAST, on the finished result, so the state pass cannot report a verdict the
+	// tick did not act on. See flagged_row_state.go.
+	t.attachRowStates(ctx, ordered, &result, now)
 	return result
 }
 
@@ -1811,6 +1865,7 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
+	markerStop *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -1818,12 +1873,12 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down outranks every derived state. A row whose
-	// stop_date is newer than its flag_set_at was stopped after it was flagged and
+	// The operator's stand-down outranks every derived state. A row whose stop
+	// instant is newer than its flag_set_at was stopped after it was flagged and
 	// must not be reopened; only a flag strictly newer than the stop reopens it.
-	// A nil stamp (absent or unparseable) is fail-closed — absent evidence never
-	// reopens a retired row.
-	if standDownHolds(row) {
+	// The stop instant is the later of the page's `stop_date` and the sweep-gate
+	// marker, so the marker file and the page field are decided by ONE rule.
+	if standDownHolds(row, markerStop) {
 		return reasonStopped, false, true
 	}
 	// The approval and defer states outrank liveness: a `todo` row is carded, never
@@ -1869,113 +1924,6 @@ func decision(
 		}
 	}
 	return "", false, false
-}
-
-// skipNotAbsent decides whether a row whose liveness is not ABSENT is skipped,
-// and with which reason. It returns skip=false only when the row is provably
-// gone — the ledger says its session ended AND the session store holds a child
-// record whose pid is dead.
-//
-// A terminal ledger entry alone is NOT proof of death: a session whose turn
-// closed keeps running and reads LIVE until it exits (measured 2026-11-23 —
-// `done` at 19:14:19, pid alive until 20:13:30). And a missing child record
-// proves nothing — a registry-only session has already been proved live by the
-// registry — so only an explicit dead pid admits the row.
-// liveWindow is the transcript-mtime window inside which a session is live.
-const liveWindow = 5 * time.Minute
-
-// livenessVerdict is the wrapper's own liveness classification for a session.
-type livenessVerdict int
-
-const (
-	livenessLive livenessVerdict = iota
-	livenessAbsent
-	livenessIndeterminate
-)
-
-// classifyLiveness reads the wrapper's own stores — a live child, the transcript
-// mtime against liveWindow, and the ledger's ended set — so the tick no longer
-// holds a row `not-absent-dead` merely because the ledger says its session ended.
-func (t *FlaggedTick) classifyLiveness(
-	ctx context.Context, row FlaggedRow, dead map[string]struct{}, childLive map[string]bool,
-	childErr error, now time.Time,
-) livenessVerdict {
-	if t.Idle != nil && t.Idle.HoldsIdleChild(ctx, row) {
-		return livenessLive
-	}
-	// The source's registry read is the next signal: LIVE is proof, UNKNOWN is an
-	// unreadable store and must never be auto-opened.
-	switch row.Liveness {
-	case "LIVE":
-		return livenessLive
-	case "UNKNOWN":
-		return livenessIndeterminate
-	}
-	if row.SessionID == "" {
-		return livenessAbsent
-	}
-	if alive, known := childLive[row.SessionID]; known {
-		if alive {
-			return livenessLive
-		}
-		return livenessAbsent
-	}
-	// A failed child-store read cannot prove absence: a transient error would
-	// otherwise reopen a live conversation. Same rule as the childLiveness comment.
-	if childErr != nil {
-		return livenessIndeterminate
-	}
-	mtime, err := t.transcriptMtime(row)
-	if err != nil {
-		return livenessIndeterminate
-	}
-	if !mtime.IsZero() {
-		if now.Sub(mtime) < liveWindow {
-			return livenessLive
-		}
-		return livenessAbsent
-	}
-	if _, ended := dead[row.SessionID]; ended {
-		return livenessAbsent
-	}
-	// The stores are readable and the session is not among them: that is absence,
-	// not an indeterminate read. Only a failed read is indeterminate.
-	return livenessAbsent
-}
-
-// transcriptMtime is the session transcript's mtime, zero when it does not exist.
-func (t *FlaggedTick) transcriptMtime(row FlaggedRow) (time.Time, error) {
-	if row.Cwd == "" {
-		return time.Time{}, nil
-	}
-	dir := t.ProjectsDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}, err
-		}
-		dir = filepath.Join(home, ".claude", "projects")
-	}
-	slug := strings.NewReplacer("/", "-", ".", "-").Replace(row.Cwd)
-	info, err := os.Stat(filepath.Join(dir, slug, row.SessionID+".jsonl"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return time.Time{}, nil
-		}
-		return time.Time{}, err
-	}
-	return info.ModTime(), nil
-}
-
-func skipNotAbsent(verdict livenessVerdict) (reason string, skip bool) {
-	switch verdict {
-	case livenessLive:
-		return reasonNotAbsent, true
-	case livenessIndeterminate:
-		return reasonIndeterminate, true
-	default:
-		return "", false
-	}
 }
 
 // orderFlaggedRows puts Direct (`role: human`) rows first.

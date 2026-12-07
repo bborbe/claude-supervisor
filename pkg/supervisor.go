@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bborbe/attention-controller/pkg/windows"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 )
@@ -238,6 +239,10 @@ type supervisor struct {
 	ctx       context.Context
 	claudeBin string
 	now       libtime.CurrentDateTimeGetter
+	// afterFunc arms the deny timer and reports when it fires. Nil means a real
+	// timer; a test injects one so the deadline computation and the answer race
+	// are exercised deterministically instead of against the wall clock.
+	afterFunc func(time.Duration) <-chan time.Time
 	// selfURL is this process's own base URL, handed to every child's
 	// permission tool so it reports its questions HERE.
 	//
@@ -250,6 +255,9 @@ type supervisor struct {
 	selfURL string
 	// exitRecorder writes how each child ended. Nil disables the record.
 	exitRecorder SessionExitRecorder
+	// parkCauses reads what the record says happened to a park, so the timeout denial
+	// can name its cause. Nil yields an empty cause and the original sentence.
+	parkCauses ParkCauseReader
 	// store owns the durable half: the child's endpoints and the record that lets
 	// a successor find them.
 	store    SessionStore
@@ -462,12 +470,13 @@ func (s *supervisor) recordInterruption(ctx context.Context, id string, reason s
 
 // persistQuestion writes the session's current question into its record, so a
 // successor can restore it.
-func (s *supervisor) persistQuestion(ctx context.Context, id string, question *Question) {
+func (s *supervisor) persistQuestion(ctx context.Context, id string, question *Question) error {
 	if err := s.store.Update(ctx, id, func(record *SessionRecord) {
 		record.Question = question
 	}); err != nil {
-		log.Printf("WARNING: persist question for %s failed: %v", id, err)
+		return errors.Wrapf(ctx, err, "persist question for %s failed", id)
 	}
+	return nil
 }
 
 func (s *supervisor) Answer(ctx context.Context, id string, requestID string, answer Answer) error {
@@ -481,7 +490,9 @@ func (s *supervisor) Answer(ctx context.Context, id string, requestID string, an
 		return err
 	}
 	c.clearQuestion(requestID)
-	s.persistQuestion(ctx, id, c.snapshot().Question)
+	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
+		log.Printf("WARNING: %v", err)
+	}
 	return nil
 }
 
@@ -559,8 +570,14 @@ func (s *supervisor) RegisterQuestion(ctx context.Context, id string, question Q
 	// Persisted, because the question has to be answerable after a restart: the
 	// tool that raised it is a grandchild of the child and outlives the daemon, so
 	// a successor that forgot the request would make a deliverable answer
-	// undeliverable.
-	s.persistQuestion(ctx, id, &question)
+	// undeliverable. A park that cannot be persisted is refused rather than held:
+	// a successor would find neither the question nor its timer, and the helper
+	// would fall back to its default — the fail-open this timer exists to prevent.
+	if err := s.persistQuestion(ctx, id, &question); err != nil {
+		s.pending.Forget(question.RequestID)
+		c.clearQuestion(question.RequestID)
+		return err
+	}
 	// A park the policy already released needs no timeout: scheduling one would
 	// leave a goroutine holding a 15-minute timer for the common case.
 	if !s.applyPolicy(ctx, id, c, question) {
@@ -683,7 +700,7 @@ func (s *supervisor) scheduleTimeout(
 	c *child,
 	question Question,
 ) {
-	if s.policy.PermissionTimeout <= 0 || s.policy.Decider == nil {
+	if s.policy.PermissionTimeout <= 0 {
 		return
 	}
 	if question.ToolName == askUserQuestionToolName {
@@ -691,14 +708,35 @@ func (s *supervisor) scheduleTimeout(
 		// times out a permission park, which is the one the policy can deny.
 		return
 	}
-	requestedAt := s.now.Now().Time()
+	// The deadline belongs to the PARK, not to this process. A park adopted by a
+	// successor has already waited part of its window, and arming a fresh full
+	// timeout would outlast the child tool's hold — handing the verdict back to
+	// the tool's default, which is the fail-open this timer exists to prevent.
+	requestedAt := question.RequestedAt
+	if requestedAt.IsZero() {
+		// A record written before RequestedAt was persisted carries no start
+		// time; treat the park as starting now rather than never expiring.
+		requestedAt = s.now.Now().Time()
+	}
+	deadline := requestedAt.Add(s.policy.PermissionTimeout)
 	go func() {
-		timer := time.NewTimer(s.policy.PermissionTimeout)
-		defer timer.Stop()
-		select {
-		case <-s.ctx.Done():
-			return
-		case <-timer.C:
+		// A park whose deadline has already passed is denied at once: it is
+		// overdue, and waiting another window would be the same fail-open one
+		// restart later.
+		if wait := deadline.Sub(s.now.Now().Time()); wait > 0 {
+			var fired <-chan time.Time
+			if s.afterFunc != nil {
+				fired = s.afterFunc(wait)
+			} else {
+				timer := time.NewTimer(wait)
+				defer timer.Stop()
+				fired = timer.C
+			}
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-fired:
+			}
 		}
 		pending, err := s.pending.Peek(question.RequestID)
 		if err != nil || pending.Answered || pending.Question.RequestID == "" {
@@ -707,18 +745,20 @@ func (s *supervisor) scheduleTimeout(
 		if err := s.Answer(s.ctx, id, question.RequestID, Answer{
 			Kind:     AnswerKindPermission,
 			Behavior: "deny",
-			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout),
+			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout, s.parkCause(question.RequestID)),
 		}); err != nil {
 			log.Printf("WARNING: permission timeout for %s could not be delivered: %v",
 				question.RequestID, err)
 			return
 		}
 		latency := int(s.now.Now().Time().Sub(requestedAt).Milliseconds())
-		s.policy.Decider.RecordSettled(
-			s.ctx, id, c.policy, question,
-			"deny", DecidedByTimeout,
-			timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
-		)
+		if s.policy.Decider != nil {
+			s.policy.Decider.RecordSettled(
+				s.ctx, id, c.policy, question,
+				"deny", DecidedByTimeout,
+				timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout, s.parkCause(question.RequestID)), &latency,
+			)
+		}
 		log.Printf("permission timeout: denied %s for %s after %s",
 			question.ToolName, id, s.policy.PermissionTimeout)
 	}()
@@ -731,16 +771,32 @@ func (s *supervisor) scheduleTimeout(
 // judged, not that a manager could still release it, and not what to do next.
 // The timeout is the one denial a headless worker can act on — the park was
 // escalated to the manager that owns it, so the message names that route.
-func timeoutDenialMessage(toolName string, hold time.Duration) string {
+//
+// ⚠️ One sentence for both outcomes is the defect this exists to remove: a park
+// that reached NO answerer and a park a manager was REFUSED must not both read
+// as "nothing happened", because they need different fixes. `cause` carries what
+// the record says — the wake ledger's result token and the classifier's refusal —
+// and appends it, so the worker can tell which of the two it hit.
+func timeoutDenialMessage(toolName string, hold time.Duration, cause ParkCause) string {
 	if toolName == "" {
 		toolName = "the command"
 	}
-	return fmt.Sprintf(
+	message := fmt.Sprintf(
 		"claude-wrapper: %s was escalated to your manager and not answered within %s; "+
 			"nothing was authorised. Route it to your manager (SendMessage) or have the manager "+
 			"answer the parked gate, then retry.",
 		toolName, hold,
 	)
+	return message + causeClause(cause)
+}
+
+// parkCause reads what the record says happened to `gateID`. A supervisor with no
+// reader yields an empty cause, and the denial keeps its original sentence.
+func (s *supervisor) parkCause(gateID string) ParkCause {
+	if s.parkCauses == nil {
+		return ParkCause{}
+	}
+	return s.parkCauses.Cause(gateID)
 }
 
 // PollAnswer reports whether the pending request has been answered yet.
@@ -756,9 +812,27 @@ func (s *supervisor) ForgetQuestion(ctx context.Context, id string, requestID st
 	if !ok {
 		return errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
 	}
+	// Bind the request to its owning session before dropping it. Forget is keyed
+	// by request id alone, so without this a caller naming the wrong session
+	// would discard another session's waiter — leaving that park without its
+	// daemon-side timeout and its helper to fall back to its default.
+	current := c.snapshot().Question
+	if current == nil {
+		return nil
+	}
+	if current.RequestID != requestID {
+		return errors.Wrapf(
+			ctx,
+			ErrAnswerUnsupported,
+			"session %q is parked on %q, not %q",
+			id, current.RequestID, requestID,
+		)
+	}
 	s.pending.Forget(requestID)
 	c.clearQuestion(requestID)
-	s.persistQuestion(ctx, id, c.snapshot().Question)
+	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
+		log.Printf("WARNING: %v", err)
+	}
 	return nil
 }
 
@@ -929,52 +1003,16 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 // no tool configured blocks until killed — the failure this default avoids.
 const DefaultPermissionMode = "auto"
 
-// writeMCPConfig points the child at this binary's stdio MCP mode.
-//
-// A permission-prompt tool has to resolve to a real MCP tool, so the child is
-// given a generated config whose `command` is the running wrapper. The log path
-// is what makes the tool's payload observable: its schema is undocumented, so
-// the first runs record it verbatim rather than parsing a guess.
-func writeMCPConfig(
-	ctx context.Context,
-	id string,
-	selfURL string,
-	hold time.Duration,
-) (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "resolve own binary failed")
-	}
-	config := map[string]any{
-		"mcpServers": map[string]any{
-			"claude-wrapper": map[string]any{
-				"command": self,
-				"args": append([]string{
-					"--mcp-stdio",
-					"--mcp-log", filepath.Join(os.TempDir(), "claude-wrapper-"+id+".mcp.log"),
-					"--wrapper-url", selfURL,
-					"--session-id", id,
-				}, holdArgs(hold)...),
-			},
-		},
-	}
-	encoded, err := json.Marshal(config)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "marshal mcp config failed")
-	}
-	path := filepath.Join(os.TempDir(), "claude-wrapper-"+id+".mcp.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		return "", errors.Wrapf(ctx, err, "write mcp config failed")
-	}
-	return path, nil
-}
-
 // DefaultPermissionTimeout is how long an unanswered headless park waits before
 // it is denied.
 //
-// The node server's value, kept because it is the number operators and runbooks
-// already reason about.
-const DefaultPermissionTimeout = 15 * time.Minute
+// ⚠️ READ from windows.Default, never a literal here. Rule R17 requires a
+// channel's window to outlast the card's route to its last answerer, and a
+// headless permission card climbs goal (120 s) → topic (300 s) → fleet (600 s)
+// → operator. The definition is `attention-controller`'s
+// `pkg/windows/windows.json`; a second copy of the number is what let it sit
+// below that route.
+var DefaultPermissionTimeout = windows.Default.HeadlessPark()
 
 // childHoldMargin keeps the child's own hold just past the daemon's timeout, so
 // the daemon's deny is the verdict the tool reads rather than the tool giving up

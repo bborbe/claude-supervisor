@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -97,6 +98,36 @@ func (p *attentionPoster) Post(
 		return "", errors.Errorf(ctx, "attention store returned no item id")
 	}
 	return item.ItemID, nil
+}
+
+// AttentionCloser withdraws a card this process posted.
+type AttentionCloser interface {
+	Close(ctx context.Context, itemID string) error
+}
+
+// Close withdraws one card: POST /api/1.0/attention/{itemID}/close with NO body.
+//
+// The empty body is the store's documented form for "a producer withdrawing its
+// own item" — it carries no answering arm, so the close is not recorded as an
+// operator answer.
+func (p *attentionPoster) Close(ctx context.Context, itemID string) error {
+	req, err := http.NewRequestWithContext(
+		ctx, http.MethodPost,
+		p.baseURL+AttentionPath+"/"+url.PathEscape(itemID)+"/close", nil,
+	)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "build attention close request failed")
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "close attention card failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		return errors.Errorf(ctx, "attention store answered %d to close", resp.StatusCode)
+	}
+	return nil
 }
 
 // OpenCardReader answers "which sessions have an open attention card naming
