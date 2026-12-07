@@ -158,6 +158,26 @@ var _ = Describe("LoadConfig config path", func() {
 		Expect(cfg.ConfigPath).To(Equal(path))
 		Expect(cfg.URLs["docker"]).To(Equal("http://scratch/a2a"))
 	})
+
+	It("reads gateAnswerAllowlist from the config file", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.json")
+		Expect(os.WriteFile(path, []byte(`{"a2a":{"url":{"docker":"http://scratch/a2a"}},"gateAnswerAllowlist":["NotebookEdit","Write"]}`), 0o600)).To(Succeed())
+		GinkgoT().Setenv("SUPERVISOR_CONFIG", path)
+
+		cfg, err := a2a.LoadConfig(ctx, "/nonexistent-home")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GateAnswerAllowlist).To(Equal([]string{"NotebookEdit", "Write"}))
+	})
+
+	It("leaves gateAnswerAllowlist empty when the file omits it, so every non-operator gate is denied", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "config.json")
+		Expect(os.WriteFile(path, []byte(`{"a2a":{"url":{"docker":"http://scratch/a2a"}}}`), 0o600)).To(Succeed())
+		GinkgoT().Setenv("SUPERVISOR_CONFIG", path)
+
+		cfg, err := a2a.LoadConfig(ctx, "/nonexistent-home")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.GateAnswerAllowlist).To(BeEmpty())
+	})
 })
 
 var _ = Describe("LoadConfig vault allowlist", func() {
