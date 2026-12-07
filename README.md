@@ -268,6 +268,16 @@ other than `POST` is `405`. Loopback-only. See
 [docs/manager-census.md](docs/manager-census.md#the-park) for the check order,
 the wake, the restore and the park ledger.
 
+### POST /api/1.0/stop
+
+The operator's Stop click: `{"vault": "...", "kind": "task|goal|topic", "name":
+"..."}`. Writes the by-name stand-down markers, clears the page's `flag`, reads
+its `claude_session_id` and closes that session with `close-worker.py`. Returns
+`200` with `{"vault", "kind", "name", "session_id", "result", "detail", "steps"}`,
+where `result` is `stopped`, `closed` or a `refused:` token. Idempotent. A
+malformed body or unknown kind is `400`. Loopback-only. See
+[docs/stop-endpoint.md](docs/stop-endpoint.md).
+
 ### POST /api/1.0/sessions/{id}/answer
 
 Answers the request the session is parked on. The answer is written to the same

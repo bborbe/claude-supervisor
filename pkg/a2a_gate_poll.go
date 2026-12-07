@@ -169,7 +169,7 @@ func (p *GateAnswerPoll) answerItem(
 		ToolName: item.ToolName,
 		Input:    input,
 	}
-	if refusal := p.guard.Refusal(ctx, question); refusal != "" {
+	if refusal := p.guard.Refusal(ctx, question, ""); refusal != "" {
 		log.Printf(
 			"gate-poll skipped item=%s agent=%s tool=%s: %s",
 			item.ID, agent.AgentID, item.ToolName, refusal,

@@ -100,7 +100,8 @@ func LoadConfig(ctx context.Context, home string) (Config, error) {
 	return cfg, nil
 }
 
-// readSupervisorConfig reads `a2a.url` and `a2a.defaultCluster`.
+// readSupervisorConfig reads `a2a.url`, `a2a.defaultCluster` and the
+// top-level `gateAnswerAllowlist`.
 //
 // ⚠️ A BARE-STRING `a2a.url` IS REFUSED, NOT READ AS EVERY TARGET. That shape
 // predates the per-target split, and one controller URL cannot serve more than
