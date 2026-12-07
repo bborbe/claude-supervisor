@@ -11,7 +11,7 @@ Same shape, and the same reason, as `check-drive-audit-budget.py` one tier down:
 contract an agent executes by hand needs a mechanical check, not a keep-in-sync
 sentence.
 
-Six assertions, all required:
+Eight assertions, all required:
 
   (a) **`scripts/topic-sweep-budget.py` exists on disk.** The mention count below cannot
       tell a name from a working call, and a leg naming a script that is not there dies
@@ -32,6 +32,13 @@ Six assertions, all required:
       Without them the round report cannot show the bound was evaluated per dispatch, and
       a criterion that asks for it has no producer -- the failure mode the drive tier
       avoided by rendering `task-auditor dispatches this run: <n> of <m> rows`.
+  (g) **The clause passes the previous dispatch's measured duration.** A clause that
+      names the script but never passes `--dispatch-seconds` leaves the bound a
+      check-before-dispatch, so the overshoot stays a whole dispatch -- the defect the
+      reservation exists to remove.
+  (h) **The output format renders the overshoot and the last dispatch's duration.** The
+      `Not swept (budget)` block must carry the literal `overshoot=` and `last-dispatch=`
+      tokens, or the round report cannot quote the number a criterion asks for.
 
 **What this check does not prove.** It reads what the files *say*. A clause that names
 the script and then dispatches anyway passes here and fails at runtime -- that half is
@@ -153,6 +160,28 @@ def main():
                 "it has no producer" % (ACT, header.strip(), what)
             )
 
+    # (g) the clause passes the previous dispatch's measured duration. Without it the
+    # bound is a check-before-dispatch again, and the overshoot is a whole dispatch.
+    if "--dispatch-seconds" not in body:
+        failures.append(
+            "%s never passes `--dispatch-seconds` -- the bound is a check-before-dispatch "
+            "again, so the overshoot stays a whole dispatch (the defect the reservation "
+            "removes)" % ACT
+        )
+
+    # (h) the output format renders the numbers a criterion quotes. A criterion asking
+    # the report for the overshoot and the last dispatch's duration needs a producer.
+    for token, what in (
+        ("overshoot=", "the overshoot"),
+        ("last-dispatch=", "the last dispatch's duration"),
+    ):
+        if token not in body:
+            failures.append(
+                "%s's output format no longer carries `%s` (%s) -- the round report "
+                "cannot quote it, and a criterion asking for it has no producer"
+                % (ACT, token, what)
+            )
+
     if failures:
         print("check-topic-sweep-budget: FAIL", file=sys.stderr)
         for failure in failures:
@@ -161,8 +190,9 @@ def main():
 
     print(
         "topic-sweep-budget ok: scripts/%s exists, %s names it %d time(s) before the "
-        "dispatch, all %d branch tokens survive, and the bound's value is stated nowhere "
-        "in the prose" % (SCRIPT, ACT, mentions, len(BRANCH_TOKENS))
+        "dispatch, all %d branch tokens survive, it passes --dispatch-seconds, its output "
+        "carries overshoot=/last-dispatch=, and the bound's value is stated nowhere in "
+        "the prose" % (SCRIPT, ACT, mentions, len(BRANCH_TOKENS))
     )
     return 0
 

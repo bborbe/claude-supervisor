@@ -79,13 +79,21 @@ tier down. The sweep is the product; everything else is delegated.
    the act leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, before each goal's
    sweep dispatch, run
    `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-sweep-budget.py"
-   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …` — one
+   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …
+   --dispatch-seconds "<the previous dispatch's measured duration>"` — one
    `--remaining` per goal still unswept, so the `TERMINAL:` line names every one — and
    act on its leading token: `CONTINUE` (exit 0) dispatches the next sweep; `TERMINAL:`
    (exit 3) **stops dispatching** — report every goal it names as `Not swept (budget)`
    and carry them to the next round, never silently; `REFUSED` (exit 2) means the read
    failed or the `--remaining` names do not match the remainder, so there is no bound —
    say so and take neither branch. **One clock for the whole loop, never one per goal.**
+   ⚠️ **Measure each dispatch and pass its duration as `--dispatch-seconds` on the next
+   check.** Read `date +%s` immediately before and after each dispatch and pass the
+   difference; omit the flag on the first check, because there is no previous dispatch
+   and the first dispatch is always allowed. This turns the bound into a reservation:
+   the loop stops when `elapsed + dispatch-seconds` would cross the bound, so a slow
+   dispatch cannot consume the next goal's window. The `TERMINAL:` line names the
+   overshoot and the last dispatch's duration — quote them on the report.
    The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
@@ -179,7 +187,7 @@ Waiting
   <goal> — new work waits for a goal manager; no worker was opened
   none
 Not swept (budget)
-  <goal> — budget exhausted at <n>/<m>; carried to the next round
+  <goal> — budget exhausted at <n>/<m>; carried to the next round (overshoot=<n>s last-dispatch=<n>s)
   none
 Sweep
   <goal> — <n>/<m> swept — <the topic-sweep-budget verdict line, verbatim>
