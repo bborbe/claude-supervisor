@@ -219,6 +219,36 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
 	})
 
+	ginkgo.It("SleepUntil returns nil when the subject carries no .sleeping marker", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateStopMarkerReader(dir, fixedNow(now))
+		until, err := reader.SleepUntil(ctx, "goal", "Some Goal")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(until).To(gomega.BeNil())
+	})
+
+	ginkgo.It("SleepUntil returns the .sleeping instant the by-name open reads", func() {
+		dir := parkStateDir(map[string]string{
+			"goal--some-goal.sleeping": "2026-12-29T00:00:00+01:00",
+		})
+		reader := NewSweepGateStopMarkerReader(dir, fixedNow(now))
+		until, err := reader.SleepUntil(ctx, "goal", "Some Goal")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(until).NotTo(gomega.BeNil())
+		gomega.Expect(until.UTC()).To(gomega.Equal(
+			time.Date(2026, 12, 28, 23, 0, 0, 0, time.UTC)))
+	})
+
+	ginkgo.It("SleepUntil reads the branch-prefixed file only", func() {
+		dir := parkStateDir(map[string]string{
+			"task--some-goal.sleeping": "2026-12-29T00:00:00+01:00",
+		})
+		reader := NewSweepGateStopMarkerReader(dir, fixedNow(now))
+		until, err := reader.SleepUntil(ctx, "goal", "Some Goal")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(until).To(gomega.BeNil())
+	})
+
 	ginkgo.It("StopInstant errors on an unparseable marker, so the tick fails closed", func() {
 		dir := parkStateDir(map[string]string{
 			"goal--some-goal.stopped": "not-an-instant",
