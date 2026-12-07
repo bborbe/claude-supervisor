@@ -307,6 +307,11 @@ func splitSessions(value string) []string {
 // Every directory is resolved by WithDefaults; the interval is restored from the
 // flag afterwards, because WithDefaults turns a zero interval into the package
 // default and 0 is this flag's documented "disabled" value.
+//
+// The vault's session_project_dir is resolved here, not only in the daemon's
+// per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
+// tick|invariant`) admit exactly the managers the daemon admits. A manual check
+// that answered differently from the running gate would be worse than no check.
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
@@ -323,7 +328,24 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		return cfg
 	}
 	resolved.Interval = interval
+	resolved.SessionProjectDir = projectDirForVaultPath(
+		readConfiguredVaults(context.Background()), resolved.Vault,
+	)
 	return resolved
+}
+
+// readConfiguredVaults returns vault-cli's configured vaults, or nil when the
+// list cannot be read.
+//
+// A nil list widens nothing: every gate then keeps the vault-path-only cwd check,
+// which is the pre-existing behaviour rather than a guess at a directory.
+func readConfiguredVaults(ctx context.Context) []pkg.Vault {
+	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	if err != nil {
+		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
+		return nil
+	}
+	return vaults
 }
 
 // newManagerCensus builds the per-manager lifecycle census that
@@ -718,15 +740,9 @@ func sweepGateConfigs(
 	flags sweepGateFlags,
 	families []pkg.FamilyConfig,
 ) []sweepgate.Config {
-	base := sweepGateConfigFromFlags(flags)
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
-	if err != nil {
-		// The single gate still runs; it just cannot widen the cwd check. Saying so
-		// is what keeps a seibert arm's withholding distinguishable from a misconfig.
-		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
-		vaults = nil
-	}
-	return gateConfigsFromVaults(base, families, vaults)
+	return gateConfigsFromVaults(
+		sweepGateConfigFromFlags(flags), families, readConfiguredVaults(ctx),
+	)
 }
 
 // gateConfigsFromVaults expands the base config over the families a daemon
