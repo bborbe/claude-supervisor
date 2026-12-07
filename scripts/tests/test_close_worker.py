@@ -197,6 +197,31 @@ class TestTaskVerdict(unittest.TestCase):
     def test_handed_off_passes_after_completion(self):
         self.assertIsNone(self._verdict(handed_off=True, status="completed"))
 
+    def test_stopped_task_passes(self):
+        """The operator's stop is an end state, like a future defer_date."""
+        self.assertIsNone(self._verdict(
+            status="in_progress", stopped="true", stop_date="2026-10-20T10:00:00+02:00"))
+
+    def test_stopped_without_stop_date_passes(self):
+        self.assertIsNone(self._verdict(status="in_progress", stopped="true"))
+
+    def test_operator_reflag_after_stop_refuses(self):
+        """A newer operator re-flag reopens the row, so the stop no longer ends it."""
+        refusal, _ = self._verdict(
+            status="in_progress", stopped="true", stop_date="2026-10-20T10:00:00+02:00",
+            flag="true", flag_set_by="operator", flag_set_at="2026-10-20T11:00:00+02:00")
+        self.assertEqual(refusal, "task-not-terminal")
+
+    def test_agent_reflag_after_stop_still_passes(self):
+        """An agent-set flag opens nothing, so it cannot cancel the operator's stop."""
+        self.assertIsNone(self._verdict(
+            status="in_progress", stopped="true", stop_date="2026-10-20T10:00:00+02:00",
+            flag="true", flag_set_by="unknown", flag_set_at="2026-10-20T11:00:00+02:00"))
+
+    def test_stopped_false_refuses(self):
+        refusal, _ = self._verdict(status="in_progress", stopped="false")
+        self.assertEqual(refusal, "task-not-terminal")
+
 
 class TestFindTask(unittest.TestCase):
     def setUp(self):
@@ -1332,6 +1357,31 @@ class TestPageVerdict(unittest.TestCase):
         self.assertIsNone(self._verdict(kind="topic", status="completed"))
         refusal, _ = self._verdict(kind="topic", status="in_progress")
         self.assertEqual(refusal, "task-not-terminal")
+
+    def _with_marker(self, stopped_subjects):
+        """Stub the manager tier's `.stopped` marker read for (name, branch) pairs."""
+        class FakeLiveness:
+            @staticmethod
+            def is_subject_stopped(name, branch):
+                return (name, branch) in stopped_subjects
+        original = cw._manager_liveness
+        cw._manager_liveness = lambda: FakeLiveness
+        self.addCleanup(setattr, cw, "_manager_liveness", original)
+
+    def test_stopped_goal_marker_passes(self):
+        """A goal stood down by `/supervisor:stop` (the `.stopped` marker) is closable."""
+        self._with_marker({("g", "goal")})
+        self.assertIsNone(self._verdict(status="in_progress"))
+
+    def test_marker_on_other_branch_refuses(self):
+        """A stopped topic named `g` does not end the goal `g`."""
+        self._with_marker({("g", "topic")})
+        refusal, _ = self._verdict(status="in_progress")
+        self.assertEqual(refusal, "task-not-terminal")
+
+    def test_stopped_page_field_passes(self):
+        self._with_marker(set())
+        self.assertIsNone(self._verdict(status="in_progress", stopped="true"))
 
 
 class TestFindPages(unittest.TestCase):
