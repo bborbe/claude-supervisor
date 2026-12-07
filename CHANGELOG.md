@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.409.0
 
 - fix: **a flagged topic-manager open no longer times out on the manager count, and the fleet board renders in under half the time.** `topic-spawn.py --topic-open` counted managers by running the whole `fleet-board.py --json` with no timeout. That run took 103 s on 2026-12-07, past the 30 s the claude-wrapper open endpoint allows this ceiling check, so every open on a flagged topic was refused `spawn-refused: … did not finish within 30s`. The count now comes from the new `fleet-board.py --manager-count` under a 20 s timeout; a timeout reads as an unreadable count. `--manager-count` skips the vault-wide task stamp walk: `build_grouping` decides the manager role in Rule 1 alone, so the manager set is unchanged (measured 4 s, 19 managers, equal to the `--json` count). The board itself, measured under load average 70–90, went from 38–94 s to 13–22 s, with roles unchanged for every session present in both runs:
   - `vault_index()` reads a task's `goals` / `managed_by` frontmatter only when asked, instead of opening ~69k task files (6.5 s → 0.2 s).
