@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.94.0
 
 - fix: **a flagged task and a flagged goal that share one session id are counted as two rows.** The v0.93.2 live verify (2026-12-07 22:58) found the private family one row short. Task "Prove Motion and Lip Sync on a Sung Passage" (flagged, deferred) and goal "Build a Character Post-Production Pipeline" (flagged, considered) both carry session `a72e757d`, and a row's key is its session id. `appendDeferredStates` subtracted considered rows by key alone, so it dropped the deferred task as "already considered". The subtraction now uses a kind-qualified identity (kind plus key), so a row returned by both reads is still counted once while two rows sharing a session are both counted. `RowStateEntry` gains a `kind` field, which is additive: `/api/1.0/flagged-states` serves it beside an unchanged `key`. Broken-rows card lines read `<kind> <key> — <reason>`, so the card tells a task from a goal on the same session. Change set: `pkg/flagged_row_state.go`, `pkg/flagged_broken_card.go`, `pkg/flagged_row_state_test.go`, `pkg/flagged_broken_card_test.go`, `pkg/handler/flagged_states_test.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
