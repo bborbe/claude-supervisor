@@ -735,7 +735,7 @@ def session_transcript_age(sid):
     """
     if sid in _AGE_CACHE:
         return _AGE_CACHE[sid]
-    age, failed = _transcript_age_read(sid)
+    age, failed = _indexed_age_read(sid)
     if failed:
         age = float("inf")
     _AGE_CACHE[sid] = age
@@ -743,6 +743,48 @@ def session_transcript_age(sid):
 
 
 _AGE_CACHE = {}
+
+
+def _transcript_index():
+    """`{session id: [transcript paths]}` over `PROJECTS_DIR`, listed once; `None` on failure.
+
+    `_transcript_age_read` globs `PROJECTS_DIR/*/<sid>.jsonl`, and each glob lists every
+    project directory: measured 2026-12-07, `quiet_session_ids()` asked for 4,549 ids
+    across 111 project dirs — ~500 k `lstat` calls, the largest syscall cost of a fleet-board
+    render. One listing answers every id. Kept inside `_AGE_CACHE` (keyed on the dir) so
+    whatever clears the age cache clears the index with it; the mtime itself is still read
+    fresh per id, exactly as the glob path does.
+    """
+    key = ("__transcript_index__", PROJECTS_DIR)
+    if key in _AGE_CACHE:
+        return _AGE_CACHE[key]
+    index = {}
+    try:
+        for proj in os.scandir(PROJECTS_DIR):
+            # `glob`'s `*` skips dot-names on both levels; match it exactly.
+            if proj.name.startswith(".") or not proj.is_dir():
+                continue
+            for entry in os.scandir(proj.path):
+                if entry.name.endswith(".jsonl") and not entry.name.startswith("."):
+                    index.setdefault(entry.name[: -len(".jsonl")], []).append(entry.path)
+    except OSError:
+        index = None
+    _AGE_CACHE[key] = index
+    return index
+
+
+def _indexed_age_read(sid):
+    """`_transcript_age_read` answered from `_transcript_index()`; the glob path on a failed listing."""
+    index = _transcript_index()
+    if index is None:
+        return _transcript_age_read(sid)
+    hits = index.get(sid)
+    if not hits:
+        return float("inf"), False
+    try:
+        return time.time() - max(os.path.getmtime(h) for h in hits), False
+    except Exception:
+        return None, True
 
 
 def _resolve_session_id(sid):

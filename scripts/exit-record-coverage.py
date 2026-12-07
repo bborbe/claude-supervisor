@@ -190,6 +190,44 @@ def last_seen(lines, alive):
     would mark a pane that was just re-spawned stale in the moment before its new observer's
     first beat — the first beat lands immediately, so that window is small but real.
     """
+    # Fast path: the stamp is fixed-width `%Y-%m-%dT%H:%M:%SZ`, so its string order IS its
+    # time order — compare the raw strings and parse only the winner. Measured 2026-12-07:
+    # `stale_panes()` calls this once per pane log (818 logs, ~1.8 M lines), and parsing
+    # every line with `strptime` cost 24 s of a 94 s fleet-board run. A winner that does not
+    # parse (a shape-valid but impossible date) drops to the exact slow path below.
+    spawn_raw, beat_raws = None, []
+    for line in lines:
+        kind = field(line, "kind")
+        if kind == "spawn":
+            if field(line, "writer") != "trap":
+                continue
+            raw, pid = _raw_stamp(line), field(line, "pid")
+            if raw and pid.isdigit() and alive(int(pid)) and (spawn_raw is None or raw > spawn_raw):
+                spawn_raw = raw
+        elif kind == "heartbeat":
+            raw = _raw_stamp(line)
+            if raw:
+                beat_raws.append(raw)
+    best = max((b for b in beat_raws if spawn_raw is None or b >= spawn_raw), default=None) or spawn_raw
+    if best is None:
+        return None
+    parsed = _stamp(best)
+    if parsed is not None:
+        return parsed
+    return _last_seen_slow(lines, alive)
+
+
+_RAW_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def _raw_stamp(line):
+    """A record line's leading stamp string when it has the stamp's shape, else `None`."""
+    head = line.split("\t", 1)[0]
+    return head if _RAW_STAMP.fullmatch(head) else None
+
+
+def _last_seen_slow(lines, alive):
+    """`last_seen()` parsing every stamp — the reference the fast path must agree with."""
     spawns = []
     for line in lines:
         if field(line, "kind") != "spawn" or field(line, "writer") != "trap":

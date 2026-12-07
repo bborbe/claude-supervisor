@@ -168,14 +168,27 @@ def _walk_task_stamps():
             except OSError:
                 continue
             for f in files:
-                try:
-                    text = f.read_text("utf-8", "replace")
-                except Exception:
-                    continue
-                m = pat.search(text[:600])
-                if m:
-                    yield m.group(1), f, text
+                hit = _read_stamped(f, pat)
+                if hit is not None:
+                    yield hit
 
+
+def _read_stamped(f, pat):
+    """`(session_id, path, text)` when `f` carries a stamp in its first 600 chars, else `None`.
+
+    Head first, whole file only when stamped: ~3 in 4 task files carry no stamp (measured
+    2026-12-07: ~18 k stamped of ~69 k), so reading every body in full paid for text the
+    match never looks at.
+    """
+    try:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(600)
+            m = pat.search(head)
+            if not m:
+                return None
+            return m.group(1), f, head + fh.read()
+    except Exception:
+        return None
 
 def build_work_map() -> dict[str, list[str]]:
     """session-id -> [task/goal titles] from vault frontmatter stamps."""

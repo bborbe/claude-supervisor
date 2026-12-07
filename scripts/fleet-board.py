@@ -292,6 +292,21 @@ class VaultIndex:
         # masquerade as a goal in every goal-chain read.
         self.task_topics = task_topics or {}
         self._norm_titles = None
+        # `{lowered task title: [paths]}` whose frontmatter is read on first ask. See
+        # `vault_index()`: reading every task file up front cost one open per file
+        # (~69 k on 2026-12-07) to answer about the handful of tasks live sessions hold.
+        self._task_paths = {}
+
+    def _load_task(self, key):
+        """Read one task's `goals` / `managed_by` into the eager maps, once."""
+        for path in self._task_paths.pop(key, ()):
+            block = frontmatter(_read(path, TASK_HEAD))
+            links = frontmatter_links(block, "goals")
+            if links:
+                self.task_goals[key] = [l.strip() for l in links]
+            owner = frontmatter_links(block, "managed_by")
+            if owner:
+                self.task_managed_by[key] = owner[0].strip()
 
     def subject(self, title):
         """`('topic'|'goal', title)` when `title` names a page, else `None`."""
@@ -306,7 +321,9 @@ class VaultIndex:
 
     def goals_of(self, task_title):
         """The goal titles a task's `goals:` frontmatter names, in order."""
-        return self.task_goals.get((task_title or "").lower(), [])
+        key = (task_title or "").lower()
+        self._load_task(key)
+        return self.task_goals.get(key, [])
 
     def managed_by_of(self, task_title):
         """The subject a task's `managed_by` names, or `None` — tier 1 of the order.
@@ -314,7 +331,9 @@ class VaultIndex:
         Hand-authored, so absent is the common case and never an error; the caller
         falls through to `goals_of` when this answers `None`.
         """
-        return self.task_managed_by.get((task_title or "").lower())
+        key = (task_title or "").lower()
+        self._load_task(key)
+        return self.task_managed_by.get(key)
 
     def topics_of(self, goal_title):
         """The topics whose `## Goals` lists this goal, alphabetically.
@@ -504,6 +523,7 @@ def vault_index(roots=None):
     the vault, and a board that renders flat beats no board at all.
     """
     topics, goals, task_titles, task_goals, task_managed_by = {}, {}, {}, {}, {}
+    task_paths = {}  # read lazily — see VaultIndex._load_task
     goal_pages = []  # (goal key, page text) deferred to the second pass
     topic_pages = []
     for vault in (roots if roots is not None else _vault_roots()):
@@ -517,13 +537,9 @@ def vault_index(roots=None):
         for path in _pages(vault, TASK_SUBDIRS):
             title = os.path.basename(path)[:-3]
             task_titles[title.lower()] = title
-            block = frontmatter(_read(path, TASK_HEAD))
-            links = frontmatter_links(block, "goals")
-            if links:
-                task_goals[title.lower()] = [l.strip() for l in links]
-            owner = frontmatter_links(block, "managed_by")
-            if owner:
-                task_managed_by[title.lower()] = owner[0].strip()
+            # Every same-titled path, in walk order: `_load_task` replays them exactly as
+            # the eager read did, so a later file with links still overrides an earlier one.
+            task_paths.setdefault(title.lower(), []).append(path)
 
     goal_topics, task_topics = {}, {}
     for path in topic_pages:
@@ -543,9 +559,11 @@ def vault_index(roots=None):
                 if topic not in task_topics[key]:
                     task_topics[key].append(topic)
 
-    return VaultIndex(topics.values(), goals.values(),
-                      task_titles.values(), task_goals, goal_topics, task_managed_by,
-                      task_topics)
+    index = VaultIndex(topics.values(), goals.values(),
+                       task_titles.values(), task_goals, goal_topics, task_managed_by,
+                       task_topics)
+    index._task_paths = task_paths
+    return index
 
 
 def loop_slugs(state_dir=None):
@@ -1435,9 +1453,23 @@ def manager_sessions():
     registry = registry_records()
     if registry is None:
         return None
-    task_titles, _ = fs.build_task_index()
-    grouping = build_grouping(registry, vault_index(), colour_census(), loop_slugs(), task_titles)
+    # No task map: `build_grouping` decides the manager role in Rule 1 alone, from the
+    # name, the vault index, the colour and the sweep slugs — the task titles feed only
+    # the worker / unmanaged split that follows. Passing `{}` skips the vault-wide stamp
+    # walk (7–12 s on a loaded host, 2026-12-07) without changing which sessions are
+    # managers; `test_manager_sessions_ignore_task_titles` pins that.
+    grouping = build_grouping(registry, vault_index(), colour_census(), loop_slugs(), {})
     return managers_of(registry, grouping)
+
+
+def manager_count(managers):
+    """Live managers, the fleet manager excluded — the cap's count, from `manager_sessions()`.
+
+    Matched on the glyph-stripped name, the same `label` the board renders, so this and a
+    count over `--json`'s `sessions[].role` agree by construction.
+    """
+    return sum(1 for name in managers.values()
+               if wnm.strip_status_glyph(name or "") != ROOT_NAME)
 
 
 def main():
@@ -1446,7 +1478,17 @@ def main():
     ap.add_argument("--json", action="store_true", help="emit the document, not just the box JSON")
     ap.add_argument("--mismatches", action="store_true",
                     help="report sessions whose registry name no longer names the task their id resolves to")
+    ap.add_argument("--manager-count", action="store_true",
+                    help="print only the live manager count (fleet manager excluded) and exit")
     a = ap.parse_args()
+
+    if a.manager_count:
+        managers = manager_sessions()
+        if managers is None:
+            print("fleet-board: session registry unreadable — no manager count", file=sys.stderr)
+            return 1
+        print(manager_count(managers))
+        return 0
 
     registry = registry_records()
     if registry is None:
