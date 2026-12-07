@@ -44,6 +44,24 @@ func (sleepErroringStopMarkerReader) SleepUntil(
 	return nil, stderrors.New("sleep marker unreadable")
 }
 
+// stoppedWithSleepErrorReader returns a holding `.stopped` instant AND fails on
+// `.sleeping`, so the "do not read the sleep marker once the stand-down holds"
+// guard is reachable on its own.
+type stoppedWithSleepErrorReader struct{ at time.Time }
+
+func (r stoppedWithSleepErrorReader) StopInstant(
+	context.Context, string, string,
+) (*time.Time, error) {
+	at := r.at
+	return &at, nil
+}
+
+func (stoppedWithSleepErrorReader) SleepUntil(
+	context.Context, string, string,
+) (*time.Time, error) {
+	return nil, stderrors.New("sleep marker unreadable")
+}
+
 // fixedStopMarkerReader returns one marker instant for every row.
 type fixedStopMarkerReader struct {
 	at    time.Time
@@ -265,6 +283,26 @@ var _ = ginkgo.Describe("the tick reads the marker itself and holds when it cann
 		)
 		gomega.Expect(reason).NotTo(gomega.Equal(reasonSleeping))
 		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
+	})
+
+	ginkgo.It("reports stopped, not a sleep read failure, when the stand-down already holds", func() {
+		tick := &FlaggedTick{
+			OwnVault: DaemonVault{Name: "private-personal"},
+			StopMarkers: stoppedWithSleepErrorReader{
+				at: time.Date(2026, 11, 24, 18, 5, 33, 0, time.UTC),
+			},
+			Logf: func(string, ...any) {},
+		}
+		reason, action, _ := tick.classify(
+			context.Background(),
+			FlaggedRow{
+				Vault: "private-personal", Kind: "task", Name: "stopped-and-slept",
+				Liveness: "ABSENT",
+			},
+			nil, nil, nil, nil, now, false, taskSessionLiveness{},
+		)
+		gomega.Expect(action).To(gomega.Equal(rowSkipped))
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
 	})
 
 	ginkgo.It("holds a row as broken when the sleep-marker read fails", func() {
