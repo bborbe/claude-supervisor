@@ -272,7 +272,8 @@ the wake, the restore and the park ledger.
 
 The operator's Stop click: `{"vault": "...", "kind": "task|goal|topic", "name":
 "..."}`. Writes the by-name stand-down markers, clears the page's `flag`, reads
-its `claude_session_id` and closes that session with `close-worker.py`. Returns
+its `claude_session_id` and closes that session — through the daemon's own child
+table when the daemon spawned it, otherwise with `close-worker.py`. Returns
 `200` with `{"vault", "kind", "name", "session_id", "result", "detail", "steps"}`,
 where `result` is `stopped`, `closed` or a `refused:` token. Idempotent. A
 malformed body or unknown kind is `400`. Loopback-only. See

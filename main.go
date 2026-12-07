@@ -990,7 +990,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
-	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now)
+	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor)
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
