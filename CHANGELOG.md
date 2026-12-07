@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.7
 
 - fix: **`/supervisor:task-status` counted every section `0/0` on its first real invocation, because its `awk` section tracker was `sec=$0` and the harness rewrites shell positionals in a command body from the invocation argument.** The command is called with a task name, so `$0` arrived as the argument's first word (`sec=Add`), the heading comparison never matched, and a page full of boxes rendered `SC 0/0 · DoD 0/0` — a silent wrong answer, not a crash. The counter is now a `python3` one-liner taking the section name and the page as `sys.argv`, so no positional appears in an executable block; measured on the task that shipped the command: `SC 4/5 · Tasks 6/6 · DoD 1/4`. Change set: `commands/task-status.md`, `CHANGELOG.md`.
 ## v0.407.6
