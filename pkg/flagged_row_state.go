@@ -67,6 +67,9 @@ const (
 	// rowReasonLiveNoChange is a live session that has produced nothing for
 	// progressStallThreshold: it holds a process but is doing no work.
 	rowReasonLiveNoChange = "live-no-change"
+	// rowReasonUnflagged marks a considered row nobody flagged; it is excluded
+	// from the count, never classified.
+	rowReasonUnflagged = "unflagged"
 	// reasonAwaitingApproval is the operator-approval inbox hold. It is a bare
 	// literal in heldStateReason; named here so the classifier and the hold cannot
 	// drift apart on its spelling.
@@ -107,6 +110,12 @@ type RowStateInput struct {
 	Deferred bool
 	// ForeignVault is a row another vault family's loop owns.
 	ForeignVault bool
+	// Unflagged is a row the tick considers but nobody flagged. The goal/topic
+	// query admits every `in_progress` goal and topic, flagged or not, so the
+	// manager-admission path can see an absent one; those rows are refused
+	// `flag-provenance-unrecorded`, and counting them would inflate `broken` with
+	// rows the measure is not about. The population is FLAGGED rows only (SC1).
+	Unflagged bool
 }
 
 // ClassifyRowState maps one row to exactly one state, and names the reason.
@@ -119,6 +128,9 @@ type RowStateInput struct {
 func ClassifyRowState(in RowStateInput) (RowState, string) {
 	if in.ForeignVault {
 		return RowStateExcluded, reasonForeignVault
+	}
+	if in.Unflagged {
+		return RowStateExcluded, rowReasonUnflagged
 	}
 	// Case 0: the tick itself started or nudged the row. No probe needed, and no
 	// probe could be more current than the action.
@@ -166,6 +178,15 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 			return RowStateBroken, "blocked-never-clears: " + in.BlockedNeverClears
 		}
 		return RowStateBroken, "blocked-never-clears"
+	case reasonSleeping:
+		// A `.sleeping` marker names a future instant: the row waits on a date that
+		// will pass on its own, exactly like `deferred`.
+		return RowStateWaiting, reasonSleeping
+	case reasonSleepingUnreadable:
+		// The marker could not be read. The row is held (the open path fails closed
+		// on the same read), but nothing clears an unreadable marker, so it is
+		// broken rather than waiting — the false `broken=0` this measure prevents.
+		return RowStateBroken, reasonSleepingUnreadable
 	case string(ParkedOnCard):
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
 	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):
@@ -337,6 +358,18 @@ func formatRowStateCounts(c RowStateCounts) string {
 	}, ",")
 }
 
+// countedEntries drops the excluded rows, keeping input order, so every entry
+// left is one the four counts include and `len(rows) == total` holds.
+func countedEntries(entries []RowStateEntry) []RowStateEntry {
+	out := make([]RowStateEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.State != RowStateExcluded {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 // BrokenEntries returns only the broken rows, in the input order, which is what
 // the card names.
 func BrokenEntries(entries []RowStateEntry) []RowStateEntry {
@@ -479,7 +512,13 @@ func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
+	// The deferred pass dedupes against EVERY considered key, excluded ones
+	// included, so it runs before the excluded rows are dropped.
 	entries = t.appendDeferredStates(ctx, entries)
+	// Excluded rows (another family's, or unflagged) are not part of the measure.
+	// Keeping them in RowStates made the endpoint's `rows` disagree with its
+	// `total` — on a family with no flagged rows, ~119 rows beside `total=0`.
+	entries = countedEntries(entries)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
 	t.storeStates(entries, result.RowStateCounts, now)
@@ -526,6 +565,14 @@ func (t *FlaggedTick) appendDeferredStates(
 	for _, row := range rows {
 		key := row.Key()
 		if seen[key] {
+			continue
+		}
+		// `DeferredRows` reads every vault in the index, so without this each family
+		// tick would count every family's deferred rows — the same row once per
+		// family, and a family with no flagged rows of its own reporting a waiting
+		// count. Same name-only family compare the tick's own `foreign-vault` skip
+		// uses (`classify`).
+		if err := RefuseForeignVault(ctx, t.OwnVault, row.Vault, ""); err != nil {
 			continue
 		}
 		state, reason := ClassifyRowState(RowStateInput{Deferred: true})
@@ -581,6 +628,7 @@ func (t *FlaggedTick) classifyRowStates(
 			Nudged:       nudged[key],
 			Deferred:     row.Deferred,
 			ForeignVault: inReason(skipped, refused, key, reasonForeignVault),
+			Unflagged:    !row.Flag,
 		}
 		// A live SESSION is any of: the two not-absent reasons (liveness could not
 		// prove the session gone), and `already-live` — the open endpoint found the

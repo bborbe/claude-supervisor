@@ -28,6 +28,8 @@ type fakeBrokenBoard struct {
 	closes   []string
 	nextID   int
 	postErr  error
+	// lookupErr makes ExistingCard fail, as an unreachable store does.
+	lookupErr error
 }
 
 func newFakeBrokenBoard() *fakeBrokenBoard {
@@ -67,7 +69,22 @@ func (f *fakeBrokenBoard) Close(_ context.Context, itemID string) error {
 func (f *fakeBrokenBoard) ExistingCard(_ context.Context, producerID, dedupKey string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		return "", f.lookupErr
+	}
 	return f.open[producerID+"|"+dedupKey], nil
+}
+
+// ack closes an item the way the operator does on the board: the item leaves the
+// open set, and the producer is never told.
+func (f *fakeBrokenBoard) ack(itemID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, id := range f.open {
+		if id == itemID {
+			delete(f.open, key)
+		}
+	}
 }
 
 func (f *fakeBrokenBoard) openCount(producerID string) int {
@@ -130,6 +147,31 @@ var _ = ginkgo.Describe("the broken-rows card", func() {
 		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
 		gomega.Expect(board.pushes).To(gomega.Equal(1))
 		gomega.Expect(board.open[producer+"|"+brokenCardDedupKey]).To(gomega.Equal(first))
+	})
+
+	// Measured live on v0.89.3 (2026-12-07): the operator acked the card on the
+	// board, the broken set stayed the same, and the family read broken=2 with no
+	// open card, because an unchanged set was never re-pushed.
+	ginkgo.It("posts a new card on the next tick after the operator closed it, while the same rows stay broken", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		first := board.open[producer+"|"+brokenCardDedupKey]
+		board.ack(first)
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(0))
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.Equal(2))
+		gomega.Expect(board.openCount(producer)).To(gomega.Equal(1))
+		second := board.open[producer+"|"+brokenCardDedupKey]
+		gomega.Expect(second).NotTo(gomega.Equal(first))
+		gomega.Expect(board.payloads[second]).To(gomega.ContainSubstring("- private-personal/task/a — progress-stalled"))
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("does not re-push an unchanged card when the open-card read fails", func() {
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		board.lookupErr = errors.New("store unreachable")
+		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
+		gomega.Expect(board.pushes).To(gomega.Equal(1))
 	})
 
 	ginkgo.It("updates the same card in place when the broken set changes", func() {

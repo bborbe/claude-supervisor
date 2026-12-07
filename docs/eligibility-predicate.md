@@ -100,6 +100,16 @@ runs after the provenance and blocker refusals but **before the liveness
 guards**, so a stopped row reports `stopped` rather than `not-absent`,
 `already-live` or `recently-spawned`.
 
+The **`.sleeping` marker** is the next rung, in the same order the by-name open
+applies it: `stopped` → `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
+instant still in the future holds the row with reason `sleeping`, which classifies
+`waiting` — a date that passes on its own. A past instant falls through and the
+row is opened. An unreadable `.sleeping` file holds the row but reports
+`sleeping-unreadable`, which classifies **`broken`**: the row is held, yet nothing
+clears an unreadable marker, so it is not a wait. The sleep marker is not read at
+all when the stand-down already holds the row, so a stopped row reports `stopped`
+rather than `sleeping-unreadable`.
+
 ## The provenance rule — three states, not two
 
 `flag_set_by` folds into exactly three states (`ProvenanceClass` in
@@ -185,6 +195,29 @@ non-empty `refused` list means the row is not opened, and the first entry is wha
 the log line reports. The unrecorded entry carries `: <remedy>` after the token,
 which `reasonClass` cuts off so `refused_by_reason=` still counts it under the
 bare token.
+
+## Transient open failures are retried
+
+A refusal that comes from the *open* — not from the predicate — is classified by
+its message (`pkg/flagged_open_retry.go`). A failure that clears on its own —
+`could not open a tab` (the terminal is not up yet), `connection refused` and
+`attention store` (the attention store is unreachable), `vault-api-unavailable` —
+is **retried** on each later tick, up to `transientOpenRetryLimit` (3) attempts,
+which is 45 minutes at the 15-minute interval. The row is reported as a skip with
+reason `transient-retry` until the count is spent, then lands in the broken count
+with its original reason and `(after N attempts)`.
+
+Everything else is permanent and goes to the broken count on its first
+occurrence. An **unknown** message is treated as permanent on purpose: a row
+retried forever is the silent drop this tick exists to remove, so the retry
+admits only reasons someone named.
+
+`CLAUDE_WRAPPER_OPEN_RETRY_DISABLED_ROWS` takes a comma-separated list of row
+keys (`<vault>/<kind>/<name>`) whose retry is switched off. It exists for the
+probe: with the retry working, no row reaches the broken count, so a criterion
+worded on "the row appears in the broken count" would pass on absence. The
+counter is per process and cleared on a successful open, so a row that recovers
+starts a fresh episode rather than inheriting an old count.
 
 ## What breaks if this drifts
 

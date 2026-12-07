@@ -58,7 +58,7 @@ func (t *FlaggedTick) publishBrokenCard(ctx context.Context, entries []RowStateE
 		return
 	}
 	payload := brokenCardPayload(t.OwnVault.Name, broken)
-	if payload == state.payload && state.itemID != "" {
+	if payload == state.payload && state.itemID != "" && t.brokenCardStillOpen(ctx, state.itemID) {
 		return
 	}
 	itemID, err := t.Poster.Post(ctx, AttentionPostRequest{
@@ -75,6 +75,26 @@ func (t *FlaggedTick) publishBrokenCard(ctx context.Context, entries []RowStateE
 		return
 	}
 	state.itemID, state.payload, state.lookedUp = itemID, payload, true
+}
+
+// brokenCardStillOpen reports whether the card this process last pushed is still
+// the family's open card.
+//
+// The card is closed from outside too: the operator acks it on the board. An
+// unchanged broken set is not re-pushed, so without this check an acked card was
+// never replaced and the family read broken=N with no open card (measured live on
+// v0.89.3, 2026-12-07: seibert-brogrammers broken=2, zero open cards). A failed
+// read answers true: an unreachable store must not turn every tick into a re-push.
+func (t *FlaggedTick) brokenCardStillOpen(ctx context.Context, itemID string) bool {
+	if t.OpenCards == nil {
+		return true
+	}
+	existing, err := t.OpenCards.ExistingCard(ctx, t.brokenCardProducerID(), brokenCardDedupKey)
+	if err != nil {
+		t.logf("flagged-tick: broken-card outcome=lookup-failed error=%v", err)
+		return true
+	}
+	return existing == itemID
 }
 
 // closeBrokenCard withdraws the family's open card, if any.

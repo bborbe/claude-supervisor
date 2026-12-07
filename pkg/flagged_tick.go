@@ -13,10 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
-
-	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
 const (
@@ -159,6 +156,11 @@ const (
 	// reasonSpawnNotLanded marks a spawn whose child exited inside the 10-min
 	// window without writing the row's claude_session_id. It is retried once.
 	reasonSpawnNotLanded = "spawn-not-landed"
+	// reasonTransientRetry marks an open that failed for a reason that clears on
+	// its own — a terminal not up yet, the attention store unreachable. The row
+	// is retried on the next tick, up to transientOpenRetryLimit attempts, and
+	// only then named in the broken count.
+	reasonTransientRetry = "transient-retry"
 	reasonRowBudget      = "row budget"
 	reasonCapsRefused    = "caps refused"
 	reasonRateRefused    = "rate refused"
@@ -183,6 +185,16 @@ const (
 	// stop_date is newer than its flag_set_at, so the stand-down outranks the
 	// reopen. A nil stamp is fail-closed.
 	reasonStopped = "stopped"
+	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
+	// marker names a FUTURE instant. The by-name open has always honoured that
+	// marker (`OpenParkSleeping`); the tick did not, so a slept goal read `open`
+	// from `/openable` while every open refused it `parked` — the same
+	// tick-versus-open disagreement `reasonStopped` closed for `.stopped`.
+	reasonSleeping = "sleeping"
+	// reasonSleepingUnreadable marks a row whose `.sleeping` marker could not be
+	// read. The row is HELD (the open path fails closed on the same read) but it is
+	// not waiting: nothing clears an unreadable marker, so it classifies broken.
+	reasonSleepingUnreadable = "sleeping-unreadable"
 	// reasonProgressStalled marks a row whose `# Progress` section has not moved
 	// for progressStallThreshold while it still has open boxes and its session is
 	// not live. It is the class the frontmatter and closer guards cannot see: the
@@ -192,6 +204,19 @@ const (
 	// It is a SKIP, not a refusal: the row is not defective, it is waiting, and a
 	// `# Progress` write clears it on the next tick.
 	reasonProgressStalled = "progress-stalled"
+	// reasonStallResume names the one stall-free resume a row gets when its
+	// session ended without an exit record. It is a log token, never a hold: the
+	// row is opened, not skipped, so the clock it inherited across a restart
+	// cannot suppress the resume the restart made necessary.
+	reasonStallResume = "stall-resume"
+	// reasonResumeChurn marks a row the tick has resumed resumeChurnLimit times in
+	// a row with no change to its progress fingerprint. The resumes themselves
+	// produced nothing: the worker ended its turn within minutes each time and the
+	// next tick resumed it again, so the row spent tokens and never moved.
+	//
+	// It is a SKIP, not a refusal: the row is not defective, it is churning, and a
+	// `# Progress` write clears it on the next tick.
+	reasonResumeChurn = "resume-churn"
 )
 
 // FlaggedTickResult is one tick's outcome, and the whole of what it logs.
@@ -447,10 +472,10 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
-	// StopMarkers reads the sweep-gate `.stopped` marker's instant, so the tick's
-	// stand-down rule decides the marker file and the page's `stopped` field with
-	// one predicate — the same one the by-name open runs. Nil falls back to the
-	// page field alone, which is what a test that predates this field gets.
+	// StopMarkers reads the sweep-gate `.stopped` and `.sleeping` marker instants,
+	// so the tick decides the marker files and the page's `stopped` field with the
+	// same predicates the by-name open runs. Nil falls back to the page field
+	// alone, which is what a test that predates this field gets.
 	StopMarkers StopMarkerReader
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
@@ -503,6 +528,11 @@ type FlaggedTick struct {
 	// per tick. In-process only; the board lookup is the cross-restart guarantee.
 	stallEscalatedOnce sync.Once
 	stallEscalated     *stallEscalatedTracker
+	// resumeChurnOnce and resumeChurn count consecutive resumes that produced no
+	// progress, so a row the tick keeps reopening without moving is stopped rather
+	// than resumed forever. Persisted beside the stall clock.
+	resumeChurnOnce sync.Once
+	resumeChurn     *resumeChurnTracker
 	// rowStateChange is the per-row progress clock the state classifier reads. It is
 	// a SEPARATE clock from progressStall: that one decides whether the tick HOLDS a
 	// row, and stamping it here would change what the tick opens.
@@ -543,6 +573,21 @@ type FlaggedTick struct {
 	// tick inside the 90-min window would retry the same failed spawn again.
 	// Guarded by openedMutex.
 	spawnNotLandedRetried map[string]bool
+	// openRetries counts, per row key, consecutive transient open failures. It
+	// is what bounds the retry: a row is tried again on later ticks until the
+	// count reaches transientOpenRetryLimit, then named in the broken count.
+	// Guarded by openedMutex.
+	openRetries map[string]int
+	// OpenRetryDisabled names the row keys whose transient retry is switched off.
+	// Empty is the daemon's normal state; the probe that measures the broken-count
+	// path sets one key so that path fires on its first failure.
+	OpenRetryDisabled map[string]bool
+	// stallResumeMutex guards stallResumed.
+	stallResumeMutex sync.Mutex
+	// stallResumed records, per session id, that the one stall-free resume for a
+	// session that ended without an exit record has been spent. Guarded by
+	// stallResumeMutex.
+	stallResumed map[string]bool
 
 	// skippedMutex guards skipped.
 	skippedMutex sync.Mutex
@@ -807,13 +852,23 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	cache := &flaggedRowCache{}
 	stateDir := t.flaggedCacheDir(ctx)
 	t.seedCacheFromDisk(cache, stateDir, interval)
-	go t.refreshLoop(ctx, cache, interval, stateDir)
+	// The refresh loop writes the row cache into stateDir, so Run must not return
+	// while it can still write: a caller that removes stateDir after Run returns
+	// (a test's TempDir cleanup, a daemon shutting down) would otherwise race a
+	// late `saveFlaggedCache`. Observed as "unlinkat … directory not empty" in
+	// the send-timeout spec even after that spec joined Run itself.
+	refreshDone := make(chan struct{})
+	go func() {
+		defer close(refreshDone)
+		t.refreshLoop(ctx, cache, interval, stateDir)
+	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		t.tickAndLog(ctx, cache)
 		select {
 		case <-ctx.Done():
+			<-refreshDone
 			return ctx.Err()
 		case <-ticker.C:
 		}
@@ -1088,7 +1143,7 @@ func (t *FlaggedTick) classify(
 	// caps/rate, must not burn its one retry without a spawn.
 	retryNotLanded := t.spawnNotLandedDue(ctx, row)
 	if retryNotLanded {
-		t.logf("flagged-tick: spawn-not-landed row=%s — retrying once", row.Name)
+		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
 	// The stand-down is decided from ONE rule over two sources, so read the
@@ -1106,7 +1161,24 @@ func (t *FlaggedTick) classify(
 		}
 		markerStop = stop
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
+	// The `.sleeping` marker is the other half of the same park the by-name open
+	// reads. It is handed to `decision` rather than evaluated here so the
+	// precedence matches `Park` exactly: stopped, then sleeping, then defer.
+	var sleepUntil *time.Time
+	// Only read the sleep marker when the stand-down does not already hold the row:
+	// a stopped row must report `stopped`, and an unreadable `.sleeping` file must
+	// not mask that with `sleeping-unreadable`.
+	if t.StopMarkers != nil && !standDownHolds(row, markerStop) {
+		sleep, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
+		if err != nil {
+			// Fail closed for the OPEN (hold the row), but report a reason that
+			// classifies as broken: an unreadable marker is not a wait.
+			t.logf("flagged-tick: sleep marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonSleepingUnreadable, rowSkipped, false
+		}
+		sleepUntil = sleep
+	}
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop, sleepUntil); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1124,67 +1196,10 @@ func (t *FlaggedTick) classify(
 	// row whose closer already names what it waits on. A row reaches here when the
 	// park gate did not hold it — no session id, no closer, no `⏰ Ends:`, or a
 	// declared park whose observable has been satisfied.
-	if reason, held := t.progressStalledHold(ctx, row, now, readOnly); held {
+	if reason, held := t.progressStalledHold(ctx, row, now, readOnly, dead); held {
 		return reason, rowSkipped, false
 	}
 	return "", rowEligible, retryNotLanded
-}
-
-// parkedHold runs the park gate: Evaluate (no write, no record) for a read-only
-// caller, Hold for the tick. A nil gate holds nothing.
-func (t *FlaggedTick) parkedHold(
-	ctx context.Context,
-	row FlaggedRow,
-	readOnly bool,
-) (string, bool) {
-	if t.Parked == nil {
-		return "", false
-	}
-	if readOnly {
-		return t.Parked.Evaluate(ctx, row)
-	}
-	return t.Parked.Hold(ctx, row)
-}
-
-// progressStalledHold reports whether row is waiting on something no field
-// declares: open boxes, execution phase, and a `# Progress` section unchanged for
-// progressStallThreshold.
-//
-// A row that fails any clause is not stalled. In particular a row with no open
-// box is finished, and a first sighting starts the clock rather than skipping —
-// see progressStallTracker.Stalled.
-func (t *FlaggedTick) progressStalledHold(
-	ctx context.Context,
-	row FlaggedRow,
-	now time.Time,
-	readOnly bool,
-) (string, bool) {
-	if row.Kind != "task" {
-		return "", false
-	}
-	if row.Phase != "execution" {
-		return "", false
-	}
-	if sweepgate.OpenBoxCount(row.Met) < 1 {
-		return "", false
-	}
-	// The signal is the progress hash PLUS the checkbox reading: ticking a box is
-	// progress too, and a page with no `# Progress` section would otherwise hash a
-	// constant empty string and stall on that absence alone.
-	// A read-only caller (the GET endpoint) must not advance the clock: it reads
-	// the current verdict but never stamps it, so a GET cannot reset a row's stall
-	// timer or mask a stall from the tick.
-	if readOnly {
-		if !t.progressStallFor(ctx).StalledRead(row.Key(), row.ProgressHash+"|"+row.Met, now) {
-			return "", false
-		}
-		return reasonProgressStalled, true
-	}
-	if !t.progressStallFor(ctx).Stalled(row.Key(), row.ProgressHash+"|"+row.Met, now) {
-		return "", false
-	}
-	t.escalateStall(ctx, row)
-	return reasonProgressStalled, true
 }
 
 // rowFreshness decides whether a row with no session should be opened fresh.
@@ -1310,6 +1325,12 @@ func (t *FlaggedTick) gateRow(
 	r, act, retry := t.classify(ctx, row, recent, dead, childLive, childErr, now, readOnly, taskLive)
 	if act != rowEligible {
 		return r, act, "", retry
+	}
+	// The resume cap runs before the spawn caps: a churning row must not consume a
+	// slot it will not use. It is a skip, not a refusal, so the row keeps its place
+	// and a `# Progress` write clears it on the next tick.
+	if reason, held := t.resumeChurnHold(ctx, row); held {
+		return reason, rowSkipped, "", retry
 	}
 	if t.Caps != nil {
 		if err := t.Caps.CheckWorker(ctx, row.CapMode(), row.OperatorNamed()); err != nil {
@@ -1470,9 +1491,9 @@ func (t *FlaggedTick) recordOpenVerdict(
 		result.Skipped = append(result.Skipped, row.Key()+": "+reasonAlreadyLive)
 		t.rememberSkipped(row, now)
 	case OpenBranchRefused:
-		result.Refused = append(result.Refused, row.Key()+": "+verdict.Reason+": "+verdict.Message)
+		t.recordOpenFailure(row, verdict.Reason, verdict.Message, result)
 	default:
-		result.Refused = append(result.Refused, row.Key()+": spawn failed: open returned branch "+verdict.Branch)
+		t.recordOpenFailure(row, "spawn failed", "open returned branch "+verdict.Branch, result)
 	}
 }
 
@@ -1487,7 +1508,7 @@ func (t *FlaggedTick) reopenPending(
 ) {
 	for i, row := range pending {
 		if err := t.Reopener.Reopen(ctx, row); err != nil {
-			result.Refused = append(result.Refused, row.Key()+": spawn failed: "+err.Error())
+			t.recordOpenFailure(row, "spawn failed", err.Error(), result)
 			continue
 		}
 		t.commitOpened(ctx, row, retry[i], now)
@@ -1508,6 +1529,10 @@ func (t *FlaggedTick) commitOpened(
 	if retryNotLanded {
 		t.rememberSpawnNotLanded(row)
 	}
+	// The open succeeded, so any transient-failure count this row carried is
+	// spent: the next failure starts a fresh episode instead of inheriting an
+	// old count and landing in the broken count early.
+	t.clearOpenRetry(row.Key())
 	if neverOpened(row) || neverOpenedManager(row) {
 		t.rememberOpened(row, now)
 	}
@@ -1517,6 +1542,10 @@ func (t *FlaggedTick) commitOpened(
 	if t.Parked != nil {
 		t.Parked.Opened(ctx, row)
 	}
+	// Count this resume against the churn cap. The fingerprint is read from the row
+	// as the tick sees it, so a `# Progress` write that landed since the last resume
+	// restarts the count here rather than at the next gate.
+	t.recordResume(ctx, row, now)
 }
 
 // recordResumeDelay records one row this tick just opened into exactly one of
@@ -1558,282 +1587,6 @@ func (t *FlaggedTick) recordResumeDelay(
 		row.Key()+"="+now.Sub(at).Round(time.Second).String())
 }
 
-// readRows bounds one predicate read.
-//
-// The real script takes ~2 minutes; a hung read would otherwise stall the single
-// goroutine and every later tick with it.
-func (t *FlaggedTick) readRows(ctx context.Context) ([]FlaggedRow, error) {
-	timeout := t.ReadTimeout
-	if timeout <= 0 {
-		timeout = predicateTimeout
-	}
-	readCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	rows, err := t.Source.Rows(readCtx)
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "read flagged rows")
-	}
-	return rows, nil
-}
-
-// ledgerRows reads the ledger once for a tick.
-//
-// A nil result means the read could not run. Every consumer degrades to its
-// empty-map behaviour rather than refusing rows: the store is a safety margin
-// here, not a gate, and turning a store outage into a fleet-wide stall is the
-// failure this shape exists to avoid.
-func (t *FlaggedTick) ledgerRows(ctx context.Context) []LedgerRow {
-	if t.Ledger == nil {
-		return nil
-	}
-	rows, err := t.Ledger.Rows(ctx)
-	if err != nil {
-		// ⚠️ Both consumers go dark on this failure, not just the guard: a tick
-		// that opened rows while the store was down logs no `resume_delay=` at
-		// all. Naming only the guard would leave an operator reading this line
-		// during an outage with no idea the metric is dark too.
-		t.logf("flagged-tick: ledger read failed, recently-spawned guard and "+
-			"resume_delay measurement inactive: %v", err)
-		return nil
-	}
-	return rows
-}
-
-// endedSessions returns the session ids whose ledger status is terminal.
-//
-// It exists so a skip can be labelled truthfully: `not-absent` asserts the
-// predicate could not prove the session gone, and a terminal ledger status is
-// proof that it is. Unlike recentlySpawned, this does NOT skip terminal rows —
-// they are the whole point.
-func endedSessions(rows []LedgerRow) map[string]struct{} {
-	// LAST ROW WINS, per the ledger's own contract. "Any terminal row" is wrong:
-	// a session that is resumed keeps its id, and its later row re-opens the
-	// status to `running`. Scanning for any terminal row would then mark a LIVE
-	// session dead and label its skip not-absent-dead, which is the exact lie
-	// this function exists to stop. Caught in review 2026-11-19.
-	last := make(map[string]string, len(rows))
-	for _, row := range rows {
-		if row.SessionID == "" {
-			continue
-		}
-		last[row.SessionID] = row.Status
-	}
-	out := make(map[string]struct{}, len(last))
-	for sessionID, status := range last {
-		if terminalLedgerStatuses[status] {
-			out[sessionID] = struct{}{}
-		}
-	}
-	return out
-}
-
-// sessionStore returns the wrapper's durable child table, resolving it from the
-// state directory when none was injected.
-//
-// main.go wires no Sessions, so in the daemon the field is always nil — a caller
-// that treated nil as "no children" would read an empty table forever. Resolving
-// here is what mergeChildSpawnTimes already did inline.
-func (t *FlaggedTick) sessionStore(ctx context.Context) SessionStore {
-	if t.Sessions != nil {
-		return t.Sessions
-	}
-	dir, err := SessionRoot(ctx, "", t.Home, t.Getenv)
-	if err != nil {
-		t.logf("flagged-tick: session state dir unavailable: %v", err)
-		return nil
-	}
-	return NewSessionStore(dir)
-}
-
-// childLiveness maps a session id to whether its child process is still alive,
-// read once per tick from the wrapper's own session store.
-//
-// It exists for decision()'s "provably gone" test. A terminal ledger entry is
-// not proof of death: a session whose turn closed keeps running until it exits
-// (measured 2026-11-23 — `done` at 19:14:19, pid alive until 20:13:30). The
-// child table is the only source that answers "is the process still there".
-//
-// A session ABSENT from the map is not provably gone — only an explicit `false`
-// admits a row. A registry-only session has already been proved live by the
-// registry, and a missing record proves nothing.
-//
-// An unreadable store yields an empty map, which admits nothing: a failed read
-// must not be read as "every child is gone".
-func (t *FlaggedTick) childLiveness(ctx context.Context) (map[string]bool, error) {
-	out := map[string]bool{}
-	store := t.sessionStore(ctx)
-	if store == nil {
-		return out, nil
-	}
-	records, err := store.List(ctx)
-	if err != nil {
-		t.logf("flagged-tick: child table read failed, no row is provably gone: %v", err)
-		return out, err
-	}
-	for _, record := range records {
-		// A pid of 0 names no process. Treat the record as unknown rather than
-		// gone: admitting it would open a second session on a child that may
-		// simply not have written its pid yet.
-		if record.ID == "" || record.ChildPID <= 0 {
-			continue
-		}
-		out[record.ID] = pidAlive(record.ChildPID)
-	}
-	return out, nil
-}
-
-// endedAtBySession maps a session id to the instant its last turn ended, which
-// is the start of clock for the resume-delay measurement.
-//
-// It is a package function rather than a method, and `recentlySpawned` lost its
-// receiver in the same change, so that ONE ledger read can feed both. That shape
-// matches the rest of this file (`formatCounts`, `reasonClass`, `orderFlaggedRows`,
-// `labelKey`, `neverOpened` are all package-level), and neither function holds
-// state: the alternative is two reads of the same store in one tick, which could
-// disagree and leave the measurement describing a fleet state the decision never
-// saw.
-//
-// ⚠️ It must NOT skip terminal ledger rows, unlike recentlySpawned below. A
-// closed row is precisely the one being resumed: `ended_at` is written by the
-// turn end that closed it, so skipping terminal rows would empty the map for
-// exactly the rows this measurement exists for, and the metric would read as
-// "never measurable" on a fleet where it should be at its largest.
-func endedAtBySession(rows []LedgerRow) map[string]time.Time {
-	out := make(map[string]time.Time, len(rows))
-	for _, row := range rows {
-		if row.SessionID == "" || row.EndedAt == nil {
-			continue
-		}
-		at, parseErr := time.Parse(time.RFC3339, *row.EndedAt)
-		if parseErr != nil {
-			continue
-		}
-		if prev, ok := out[row.SessionID]; !ok || at.After(prev) {
-			out[row.SessionID] = at
-		}
-	}
-	return out
-}
-
-// recentlySpawned maps session id — and, for a never-opened row, labelKey(task
-// name) — to its ledger spawn time.
-func recentlySpawned(rows []LedgerRow) map[string]time.Time {
-	out := make(map[string]time.Time, len(rows))
-	for _, row := range rows {
-		// A spawn the ledger has CLOSED is not a spawn to stay away from.
-		//
-		// The window exists so a row whose session has not yet registered is not
-		// opened a second time, and that hazard is gone once the session has
-		// ended. Keeping a closed spawn in this map suppresses a row whose
-		// worker finished its turn WITHOUT finishing the task: the row is dark,
-		// eligible, and untouched for the rest of the window. Measured
-		// 2026-11-16 17:47 — 30 of 33 ABSENT rows suppressed, the oldest at 84
-		// minutes, every one of their ledger entries already terminal.
-		//
-		// ⚠️ One direction only, like every reader of this field: a terminal
-		// status proves the session ENDED; every other value, an absent one
-		// included, proves nothing and still suppresses.
-		if terminalLedgerStatuses[row.Status] {
-			continue
-		}
-		at, parseErr := time.Parse(time.RFC3339, row.SpawnedAt)
-		if parseErr != nil {
-			continue
-		}
-		out[row.SessionID] = at
-		// A never-opened row has no session id to look up, so its spawn is also
-		// filed under its label — the task name both spawn paths record. Without
-		// this the next tick, which can come before the worker writes its
-		// `claude_session_id`, would open the same row a second time.
-		if row.Label != "" {
-			key := labelKey(row.Label)
-			if prev, ok := out[key]; !ok || at.After(prev) {
-				out[key] = at
-			}
-		}
-	}
-	return out
-}
-
-// mergeChildSpawnTimes adds the spawn times of the wrapper's own live children.
-//
-// This is what keeps the double-open guard alive while the attention-controller
-// is down: the durable per-session `record.json` is on disk, so it answers when
-// the ledger cannot. A record whose child pid is gone is not a spawn to stay away
-// from, and a record with no pid check would suppress a row forever.
-func (t *FlaggedTick) mergeChildSpawnTimes(ctx context.Context, out map[string]time.Time) {
-	store := t.sessionStore(ctx)
-	if store == nil {
-		return
-	}
-	records, err := store.List(ctx)
-	if err != nil {
-		t.logf("flagged-tick: child table read failed, recently-spawned guard is ledger-only: %v", err)
-		return
-	}
-	for _, record := range records {
-		if record.ID == "" || !pidAlive(record.ChildPID) {
-			continue
-		}
-		if prev, ok := out[record.ID]; !ok || record.StartedAt.After(prev) {
-			out[record.ID] = record.StartedAt
-		}
-	}
-}
-
-// labelKey is the recently-spawned map's key for a spawn found by label.
-//
-// The prefix keeps a label from ever colliding with a session id. The key carries
-// no vault — the ledger row does not record one — so two same-named tasks in
-// different vaults suppress each other for one window. That errs toward not
-// opening, never toward a duplicate.
-func labelKey(label string) string {
-	return "label:" + label
-}
-
-// neverOpened reports whether the row is a flagged row that has never had a
-// session: the predicate read its liveness as `none` because there was no id to
-// probe, and routed it to a fresh open (`create`) or the operator's own
-// workspace (`direct`).
-//
-// ⚠️ The empty session id is load-bearing. Under `--no-liveness` the predicate
-// reports `none` for EVERY row, including ones that do have a session — and
-// opening those fresh would start a second conversation beside a live one.
-//
-// ⚠️ Tasks only. For a goal or topic the predicate returns `create` whenever its
-// manager chain is live OR unreadable (it routes to `open-manager` only on a
-// proven-dead chain), so admitting a goal/topic `none`+`create` row would open a
-// duplicate manager beside a live one.
-func neverOpened(row FlaggedRow) bool {
-	if row.Kind != "task" || row.Liveness != "none" || row.SessionID != "" {
-		return false
-	}
-	return row.Branch == "create" || row.Branch == "direct"
-}
-
-// neverOpenedManager reports whether the row is a goal or topic with no session
-// at all, on the predicate's `create` branch.
-//
-// ⚠️ Unlike neverOpened this is NOT sufficient to open: the predicate returns
-// `create` for a goal or topic whose manager chain is live OR unreadable, so the
-// tick probes the registry (see rowFreshness) before treating it as fresh.
-func neverOpenedManager(row FlaggedRow) bool {
-	if row.Kind != "goal" && row.Kind != "topic" {
-		return false
-	}
-	if row.Liveness != "none" || row.SessionID != "" {
-		return false
-	}
-	// ⚠️ `ResolveBranch` returns `open-manager` for a goal or topic whose chain is
-	// PROVEN dead — it never returns `create` for these kinds. Requiring `create`
-	// alone meant this branch never matched a real source row, so every flagged
-	// goal and topic was skipped as `not-absent` and the feature opened nothing.
-	// Measured 2026-11-21: two flagged never-opened rows, `branch: open-manager`,
-	// `liveness: none`, `session_id: null` — the tick logged `opened=0` and
-	// `not-absent:15` on every cycle.
-	return row.Branch == "create" || row.Branch == "open-manager"
-}
-
 func (t *FlaggedTick) now() time.Time {
 	if t.Now == nil {
 		return time.Now()
@@ -1856,6 +1609,7 @@ func decision(
 	retryNotLanded bool,
 	admitStaleSpawn bool,
 	markerStop *time.Time,
+	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -1870,6 +1624,12 @@ func decision(
 	// marker, so the marker file and the page field are decided by ONE rule.
 	if standDownHolds(row, markerStop) {
 		return reasonStopped, false, true
+	}
+	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
+	// stopped, then sleeping, then defer. A past instant falls through and the row
+	// is opened, which is what "a wait whose date has passed is not a wait" means.
+	if sleepUntil != nil && now.Before(*sleepUntil) {
+		return reasonSleeping, false, true
 	}
 	// The approval and defer states outrank liveness: a `todo` row is carded, never
 	// opened, and a future-`defer_date` row is deliberately parked. Both are reported

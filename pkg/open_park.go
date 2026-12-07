@@ -62,12 +62,16 @@ type ParkReader interface {
 // subject, or nil when no marker holds it.
 //
 // It is the narrow half of ParkReader the flagged tick needs: the tick has its
-// own defer and sleeping handling, but it must see the SAME stand-down the
+// own defer handling, but it must see the SAME stand-down and sleep markers the
 // by-name open sees, or the two disagree about a row — which is how five flagged
 // goals were refused `parked` on every open while `/openable` reported them
-// `open`.
+// `open`, and then how a slept goal did the same.
 type StopMarkerReader interface {
 	StopInstant(ctx context.Context, kind, name string) (*time.Time, error)
+	// SleepUntil returns the instant a `.sleeping` marker names, or nil when the
+	// subject carries none. A future instant holds the row exactly as the by-name
+	// open's `OpenParkSleeping` does.
+	SleepUntil(ctx context.Context, kind, name string) (*time.Time, error)
 }
 
 // NewSweepGateStopMarkerReader builds the tick's marker reader over the same
@@ -281,6 +285,34 @@ func (r *sweepGateParkReader) StopInstant(
 			"stop marker %s carries no parseable instant (%q)", marker, raw)
 	}
 	return at, nil
+}
+
+// SleepUntil implements StopMarkerReader: the `.sleeping` marker's instant, or
+// nil when the subject carries none.
+//
+// It reads the same `<branch>--<slug>.sleeping` file `Park` reads, so the tick's
+// hold and the by-name open's `OpenParkSleeping` are the same evidence.
+func (r *sweepGateParkReader) SleepUntil(
+	ctx context.Context,
+	kind, name string,
+) (*time.Time, error) {
+	dir, err := r.stateDirectory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := baseSlug(name)
+	if slug == "" {
+		return nil, nil
+	}
+	branch := kind
+	if branch == "" {
+		branch = OpenKindTask
+	}
+	until, ok, err := readSleepMarker(ctx, dir, branch+"--"+slug)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &until, nil
 }
 
 // stopMarkerName names the source of a fail-closed stop for the refusal text:
