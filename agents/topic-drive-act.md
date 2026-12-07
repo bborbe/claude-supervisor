@@ -113,8 +113,12 @@ tier down. The sweep is the product; everything else is delegated.
    - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save`
      (exit **10** is success; never feed it a table on stdin).
    - **Drive** — dispatch the **goal-drive act leg** (`agents/goal-drive.md`) with that
-     tracked-set path and classification. It reaps a finished worker, nudges a stuck one, and
-     resumes a dead one under its own reaping/nudging rules; carry its one-line verdict.
+     tracked-set path and classification, and **name the tier it must ask as: `tier: topic`.**
+     Its takeover gate is the same script you ran, but a goal round's leg defaults to
+     `--tier goal`; unnamed, it asks one rung below the keeper you just proved is this tier,
+     answers `report topic`, and leaves every row you resolved `act` untouched. It reaps a
+     finished worker, nudges a stuck one, and resumes a dead one under its own reaping/nudging
+     rules; carry its one-line verdict.
    ⚠️ **The sweep is not optional** — a goal-drive leg dispatched without the tracked-set path
    and classification has no population and drives nothing (the round-6 finding).
 

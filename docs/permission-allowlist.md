@@ -60,7 +60,7 @@ fails when it disagrees with the forms the fixture exercises.
 | `cluster-unknown-env` | bare `kubectl` or an unknown wrapper — the environment cannot be read from the command |
 | `secret` | a credential path in any token or `file_path` (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, `~/Library/Keychains`, `.netrc`, `.credentials.json`, `.teamvault.json`, `.git-credentials`, `.npmrc`, `.pypirc`, `id_*` keys, `*.pem`, `*.key`, any `.env*`, any `.claude.json`, `~/.claude` named as a directory), a whole-tree read of a broad directory (`grep -r`/`ls -R`/`find`/`du`/`tree`/`rg`, or a glob read, over `/`, `/Users`, `~`, or `~/.claude`/`~/.config`/`~/Library`), a secret CLI (`teamvault-cli`, `security find-*`), `kubectl get secret`, any `kubectl get -o yaml/json` |
 | `permission-grant` | writing `~/.claude/settings*.json`, `git config --global` |
-| `publish` | email/chat send, `gh release`, a tag push, `gh pr comment`/`review`, `gh api` writes, `curl` writes to a non-localhost URL, `docker push`, `npm publish` |
+| `publish` | email/chat send, `gh release`, a tag push, `gh pr review`, `gh issue create`/`comment`, `gh api` writes, `curl` writes to a non-localhost URL, `docker push`, `npm publish` |
 | `remote-host` | `ssh`, `scp`, `rsync` |
 | `live-trade` | `trade-create`/`trade-close`, `trading-api-write`, a trading-prod MCP mutation |
 | `service-restart` | `launchctl`/`systemctl` restarts — except `launchctl kickstart … com.bborbe.attention-watcher` |
@@ -105,14 +105,19 @@ The two wider rows are deliberate: `-v` verifies a signature and the formatting 
 how a listing prints, so none of them can create or delete a ref. Widening `CLAUDE.md`'s hook set to
 match is a separate change to a different file, not implied by this one.
 
-⚠️ **`gh pr comment` — a disagreement this page does not settle.** The `publish` row above lists
-`gh pr comment`, and the classifier enforces it: a worker cannot comment on its own PR without a
-15-minute operator park (measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`).
+✅ **`gh pr comment` — settled 2026-12-06: it is `manager`, not `publish`.** The classifier used
+to enforce `publish`, so a worker could not comment on its own PR without a 15-minute operator park
+(measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`), while
 `~/.claude/CLAUDE.md` § Never Reply As Operator exempts exactly that — *"comments on and replies
-within a PR / MR you are working on are always allowed and never gated"*. The classifier cannot tell
-"a PR you are working on" from any other PR, so this is a policy question rather than a clause to
-patch: either the exemption narrows to what the classifier can verify, or the form gains a
-repo/PR-scoped carve-out. Unchanged here on purpose.
+within a PR / MR you are working on are always allowed and never gated"*. Two authorities
+contradicted each other, so one had to change, and the exemption wins: a PR comment is reversible
+(edit or delete), reaches no secret, merges nothing and deploys nothing. **`gh pr review` stays
+`publish`** — it submits a verdict on someone else's change, which the same rule excludes — and so
+do `gh issue create`/`comment`, which reply to a person outside the PR's diff. The classifier
+cannot tell "a PR you are working on" from any other PR, so that condition remains a behavioural
+rule the worker follows; what this arm guarantees is that the operator is not asked. Cost of the
+choice, recorded so it is reviewable: a worker may now comment on a PR it is not working on
+without an operator in the loop — an out-of-scope public comment, removed by deleting it.
 
 ## The old deny list — the four classes the forms above implement
 
