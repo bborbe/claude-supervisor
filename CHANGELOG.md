@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.408.1
 
 - fix: **arming the fleet loop now writes the manager registration, not only the cadence.** The registration — not the cadence — is what `scripts/answer-path-check.py` reads, and it refuses at that gate before it asks `manager-liveness.py` anything. It was written only by a doc step in `commands/steps/re-arm.md`, so a fleet manager that armed through `commands/fleet-loop.md`'s **loop-start** arm — which must pass `--resume` and so runs a different command — held liveness and no registration, and every headless spawn it made was refused `answer-path`. Measured 2026-12-05: **seven flagged agent rows** were refused until `fleet-register.py` was run by hand. `arm()` now writes the registration itself when `--branch fleet`, **non-fatally** so a registration failure never destroys the liveness record the period is measured from; `re-arm.md`'s explicit `fleet-register.py` call stays as the loud-failure gate that skips the arm. Change set: `scripts/manager-liveness.py`, `scripts/tests/test_fleet_register.py`, `commands/fleet-loop.md`, `commands/steps/re-arm.md`, `CHANGELOG.md`.
 
