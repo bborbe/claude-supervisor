@@ -39,6 +39,16 @@ const (
 // path is hardcoded anywhere in this package.
 type Config struct {
 	Vault string
+	// SessionProjectDir is the directory this vault's sessions run in when it is
+	// not the vault itself — vault-cli config's `session_project_dir`. Every
+	// `seibert-*` vault names `~/Documents/Obsidian/seibert-personal`, because the
+	// cc-seibert* launchers cd there rather than into the vault they serve, so an
+	// unregistered manager of this vault legitimately runs outside it.
+	//
+	// Empty means "no widening": a cwd outside the vault is then still withheld,
+	// which is the single-vault default and the behaviour every non-seibert vault
+	// keeps.
+	SessionProjectDir string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
 	// Subjects are the subjects the daemon tick always covers. With Armed unset,

@@ -224,7 +224,8 @@ func unregisteredSubject(
 	cfg Config,
 	sessionCwd, branch, slug string,
 ) (subject string, reason string) {
-	if !insideVault(ctx, cfg.Vault, sessionCwd) {
+	if !insideVault(ctx, cfg.Vault, sessionCwd) &&
+		!insideVault(ctx, cfg.SessionProjectDir, sessionCwd) {
 		return "", "arming session has no registration and does not run in this vault"
 	}
 	folder := "24 Goals"
