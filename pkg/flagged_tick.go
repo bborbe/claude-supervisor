@@ -189,6 +189,10 @@ const (
 	// from `/openable` while every open refused it `parked` — the same
 	// tick-versus-open disagreement `reasonStopped` closed for `.stopped`.
 	reasonSleeping = "sleeping"
+	// reasonSleepingUnreadable marks a row whose `.sleeping` marker could not be
+	// read. The row is HELD (the open path fails closed on the same read) but it is
+	// not waiting: nothing clears an unreadable marker, so it classifies broken.
+	reasonSleepingUnreadable = "sleeping-unreadable"
 	// reasonProgressStalled marks a row whose `# Progress` section has not moved
 	// for progressStallThreshold while it still has open boxes and its session is
 	// not live. It is the class the frontmatter and closer guards cannot see: the
@@ -453,10 +457,10 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
-	// StopMarkers reads the sweep-gate `.stopped` marker's instant, so the tick's
-	// stand-down rule decides the marker file and the page's `stopped` field with
-	// one predicate — the same one the by-name open runs. Nil falls back to the
-	// page field alone, which is what a test that predates this field gets.
+	// StopMarkers reads the sweep-gate `.stopped` and `.sleeping` marker instants,
+	// so the tick decides the marker files and the page's `stopped` field with the
+	// same predicates the by-name open runs. Nil falls back to the page field
+	// alone, which is what a test that predates this field gets.
 	StopMarkers StopMarkerReader
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
@@ -1123,19 +1127,20 @@ func (t *FlaggedTick) classify(
 		markerStop = stop
 	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
-	// reads. A future instant holds the row as `sleeping`; without this the tick
-	// reported a slept goal `open` while every open refused it `parked`.
+	// reads. It is handed to `decision` rather than evaluated here so the
+	// precedence matches `Park` exactly: stopped, then sleeping, then defer.
+	var sleepUntil *time.Time
 	if t.StopMarkers != nil {
-		sleepUntil, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
+		sleep, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
 		if err != nil {
+			// Fail closed for the OPEN (hold the row), but report a reason that
+			// classifies as broken: an unreadable marker is not a wait.
 			t.logf("flagged-tick: sleep marker read failed, holding row=%s: %v", row.Key(), err)
-			return reasonSleeping, rowSkipped, false
+			return reasonSleepingUnreadable, rowSkipped, false
 		}
-		if sleepUntil != nil && now.Before(*sleepUntil) {
-			return reasonSleeping, rowSkipped, false
-		}
+		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop, sleepUntil); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1885,6 +1890,7 @@ func decision(
 	retryNotLanded bool,
 	admitStaleSpawn bool,
 	markerStop *time.Time,
+	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -1899,6 +1905,12 @@ func decision(
 	// marker, so the marker file and the page field are decided by ONE rule.
 	if standDownHolds(row, markerStop) {
 		return reasonStopped, false, true
+	}
+	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
+	// stopped, then sleeping, then defer. A past instant falls through and the row
+	// is opened, which is what "a wait whose date has passed is not a wait" means.
+	if sleepUntil != nil && now.Before(*sleepUntil) {
+		return reasonSleeping, false, true
 	}
 	// The approval and defer states outrank liveness: a `todo` row is carded, never
 	// opened, and a future-`defer_date` row is deliberately parked. Both are reported

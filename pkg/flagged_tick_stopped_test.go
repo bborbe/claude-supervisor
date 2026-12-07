@@ -65,7 +65,7 @@ var _ = ginkgo.Describe("skips a stopped row only when the stop is newer than th
 
 	ginkgo.DescribeTable("each ordering case",
 		func(row FlaggedRow, wantOpened bool) {
-			reason, refused, skipped := decision(row, nil, livenessLive, now, false, false, false, nil)
+			reason, refused, skipped := decision(row, nil, livenessLive, now, false, false, false, nil, nil)
 			ginkgo.GinkgoWriter.Printf(
 				"case=%s reason=%s opened=%t\n", row.Name, reason, !refused && !skipped,
 			)
@@ -149,6 +149,7 @@ var _ = ginkgo.Describe("the sweep-gate marker is the same stand-down as the pag
 			},
 			nil, livenessLive, now, false, false, false,
 			at("2026-11-24T18:05:33+01:00"),
+			nil,
 		)
 		gomega.Expect(refused).To(gomega.BeFalse())
 		gomega.Expect(skipped).To(gomega.BeTrue())
@@ -163,6 +164,7 @@ var _ = ginkgo.Describe("the sweep-gate marker is the same stand-down as the pag
 			},
 			nil, livenessLive, now, false, false, false,
 			at("2026-11-24T18:05:33+01:00"),
+			nil,
 		)
 		gomega.Expect(refused).To(gomega.BeFalse())
 		gomega.Expect(skipped).To(gomega.BeFalse())
@@ -222,7 +224,7 @@ var _ = ginkgo.Describe("the tick reads the marker itself and holds when it cann
 			StopMarkers: fixedStopMarkerReader{sleep: &past},
 			Logf:        func(string, ...any) {},
 		}
-		reason, _, _ := tick.classify(
+		reason, action, _ := tick.classify(
 			context.Background(),
 			FlaggedRow{
 				Vault: "private-personal", Kind: "goal", Name: "awake-goal",
@@ -231,6 +233,7 @@ var _ = ginkgo.Describe("the tick reads the marker itself and holds when it cann
 			nil, nil, nil, nil, now, false, taskSessionLiveness{},
 		)
 		gomega.Expect(reason).NotTo(gomega.Equal(reasonSleeping))
+		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
 	})
 
 	ginkgo.It("holds a row when the stop-marker read fails", func() {
