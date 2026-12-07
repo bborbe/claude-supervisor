@@ -277,7 +277,7 @@ class VaultIndex:
     """
 
     def __init__(self, topics=(), goals=(), task_titles=(), task_goals=None, goal_topics=None,
-                 task_managed_by=None, task_topics=None):
+                 task_managed_by=None, task_topics=None, task_paths=None):
         self.topics = {t.lower(): t for t in topics}
         self.goals = {g.lower(): g for g in goals}
         self.task_titles = {t.lower(): t for t in task_titles}
@@ -295,7 +295,7 @@ class VaultIndex:
         # `{lowered task title: [paths]}` whose frontmatter is read on first ask. See
         # `vault_index()`: reading every task file up front cost one open per file
         # (~69 k on 2026-12-07) to answer about the handful of tasks live sessions hold.
-        self._task_paths = {}
+        self._task_paths = dict(task_paths or {})
 
     def _load_task(self, key):
         """Read one task's `goals` / `managed_by` into the eager maps, once."""
@@ -561,8 +561,7 @@ def vault_index(roots=None):
 
     index = VaultIndex(topics.values(), goals.values(),
                        task_titles.values(), task_goals, goal_topics, task_managed_by,
-                       task_topics)
-    index._task_paths = task_paths
+                       task_topics, task_paths)
     return index
 
 
