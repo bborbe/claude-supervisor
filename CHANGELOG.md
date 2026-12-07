@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- refactor: **move the flagged tick's ledger and session-store readers into `pkg/flagged_tick_ledger.go`.** `pkg/flagged_tick.go` had grown to 2064 lines against the 2000-line lint limit, so `make precommit` failed on master. It was 1946 at v0.89.3, and the `.sleeping`-marker and restart merges pushed it over. The change is a pure move with no behaviour change: `readRows`, `ledgerRows`, `endedSessions`, `sessionStore`, `childLiveness`, `endedAtBySession`, `recentlySpawned`, `mergeChildSpawnTimes`, `labelKey`, `neverOpened` and `neverOpenedManager` move byte-identically, and `flagged_tick.go` drops the `errors` import they alone used. `flagged_tick.go` is now 1787 lines. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_ledger.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
+
 ## v0.90.0
 
 - fix: **the flagged tick honours a `.sleeping` marker, so a slept subject no longer reads `open` from `/openable` while every open refuses it `parked`.** The by-name open has always treated `<branch>--<slug>.sleeping` with a future instant as `OpenParkSleeping`; the tick read only `.stopped` and the page fields, so the two readers disagreed about the same row — measured 2026-12-07 on goal "Get One Trading Candidate on Demo Under a Written Gate Contract" (`.sleeping` = `2026-12-29T00:00:00+01:00`): `/api/1.0/openable` reported `decision: open`, the open endpoint refused `reason=parked` at 13:12:04. `StopMarkerReader` gains `SleepUntil`, `sweepGateParkReader` serves the marker's instant, and `classify` holds a row whose sleep instant is still in the future with reason `sleeping`; `classifyHeldRow` maps that to `waiting`, because a future date passes on its own. A read failure holds the row, matching `Park`. Change set: `pkg/open_park.go`, `pkg/flagged_tick.go`, `pkg/flagged_row_state.go`, `pkg/flagged_tick_stopped_test.go`, `CHANGELOG.md`. Task: 23e1a4cb-4d85-4108-a867-309aecf23afa
