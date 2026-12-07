@@ -383,9 +383,12 @@ func mountManagerDrive(
 	// The operator's Stop click from vault-ui: the by-name stand-down markers, the
 	// page's flag cleared, and its recorded session closed through the same
 	// close-worker.py the park runs. The marker scripts sit beside close-worker.py,
-	// so the scripts dir follows that flag. Contract: docs/stop-endpoint.md.
+	// so the scripts dir follows that flag. The stop takes the drive's SLOT, as the
+	// park does: one drive, park or stop runs at a time. Contract:
+	// docs/stop-endpoint.md.
 	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	mux.Handle("/api/1.0/stop", handler.Stop(&managerfleet.Stopper{
+		Driver:     driver,
 		Scripts:    pkg.ExecScriptRunner{},
 		Python:     pkg.ScriptPython,
 		ScriptsDir: filepath.Dir(closeWorkerScript),

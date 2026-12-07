@@ -7,8 +7,10 @@ package managerfleet
 import (
 	"context"
 	"encoding/json"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 
@@ -22,9 +24,10 @@ const (
 	StopStopped = "stopped"
 	// StopClosed is a page stopped and its recorded session closed.
 	StopClosed = "closed"
-	// StopRefusedSessionUnreadable is a page whose claude_session_id could not be
-	// read, so no close was attempted. The markers are written.
-	StopRefusedSessionUnreadable = "refused:session-unreadable"
+	// StopRefusedPageUnreadable is a page whose claude_session_id could not be
+	// read. That read runs first and is the page-existence check, so nothing is
+	// written: no marker, no flag change, no close.
+	StopRefusedPageUnreadable = "refused:page-unreadable"
 	// StopRefusedCloseUnrunnable is a close-worker.py that could not be run or did
 	// not finish.
 	StopRefusedCloseUnrunnable = "refused:close-worker-unrunnable"
@@ -32,12 +35,22 @@ const (
 
 // The step names a stop reports, in the order they run.
 const (
+	StopStepReadSession   = "read-session"
 	StopStepMarker        = "stop-marker"
 	StopStepTaskStanddown = "task-standdown"
 	StopStepGoalStanddown = "goal-standdown"
 	StopStepClearFlag     = "clear-flag"
-	StopStepReadSession   = "read-session"
 	StopStepClose         = "close"
+)
+
+const (
+	// StopTimeout bounds one whole stop once the slot is held. close-worker.py
+	// alone is allowed CloseWorkerTimeout (3 min); around it sit three script
+	// runs and two vault-cli calls. The bound is detached from the request, so a
+	// client that disconnects cannot kill close-worker.py halfway.
+	StopTimeout = 4 * time.Minute
+	// MaxStopFieldBytes caps the vault and the name of one stop request.
+	MaxStopFieldBytes = 512
 )
 
 // The claude-supervisor scripts a stop runs, by file name inside ScriptsDir.
@@ -78,7 +91,13 @@ type StopResult struct {
 //
 // Every step is idempotent, so a second call re-writes the markers harmlessly and
 // retries the close; that is how a Close button retries a refused close.
+//
+// One drive, one park or one stop runs at a time: the stop takes the Driver's
+// slot, as Parker.Park does, so it never closes a session a drive is typing into
+// or a park is closing.
 type Stopper struct {
+	// Driver is the daemon's drive; the stop takes its slot.
+	Driver *Driver
 	// Scripts runs the claude-supervisor marker and stand-down scripts.
 	Scripts pkg.ScriptRunner
 	// Python is the interpreter the scripts run under.
@@ -114,7 +133,10 @@ func (s *Stopper) Serve(ctx context.Context, body []byte) ([]byte, error) {
 	if err := validateStopRequest(ctx, request); err != nil {
 		return nil, errors.Wrapf(ctx, err, "validate stop request")
 	}
-	result := s.Stop(ctx, request.Vault, request.Kind, request.Name)
+	result, err := s.Stop(ctx, request.Vault, request.Kind, request.Name)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "stop %s %q", request.Kind, request.Name)
+	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "marshal stop result")
@@ -122,8 +144,9 @@ func (s *Stopper) Serve(ctx context.Context, body []byte) ([]byte, error) {
 	return encoded, nil
 }
 
-// validateStopRequest refuses a request that names no page, an unknown kind, or
-// a value that could be read as a flag or split a line.
+// validateStopRequest refuses a request that names no page, an unknown kind, a
+// value that could be read as a flag or split a line, or a vault or name longer
+// than MaxStopFieldBytes.
 func validateStopRequest(ctx context.Context, request stopRequest) error {
 	switch request.Kind {
 	case "task", "goal", "topic":
@@ -140,16 +163,57 @@ func validateStopRequest(ctx context.Context, request stopRequest) error {
 		return errors.Wrapf(ctx, pkg.ErrInvalidStopRequest, "name %q is empty or unsafe",
 			request.Name)
 	}
+	if len(request.Vault) > MaxStopFieldBytes {
+		return errors.Wrapf(ctx, pkg.ErrInvalidStopRequest, "vault is %d bytes, over %d",
+			len(request.Vault), MaxStopFieldBytes)
+	}
+	if len(request.Name) > MaxStopFieldBytes {
+		return errors.Wrapf(ctx, pkg.ErrInvalidStopRequest, "name is %d bytes, over %d",
+			len(request.Name), MaxStopFieldBytes)
+	}
 	return nil
 }
 
-// Stop stops one page and says what happened. It never returns an error: every
-// failure is a step that reports it, and the steps after it still run where they
-// can.
-func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) StopResult {
+// Stop stops one page and says what happened.
+//
+// It waits for the Driver's slot as Parker.Park does; a request whose context
+// ends while it is queued gets an error and nothing is written. That, and a
+// Stopper with no Driver, are the only errors: once the slot is held every
+// failure is a step that reports it.
+//
+// With the slot held the whole stop runs under StopTimeout, detached from the
+// request's cancellation, so a client that disconnects cannot stop it between
+// the markers and the close.
+func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) (StopResult, error) {
+	if s.Driver == nil {
+		return StopResult{}, errors.Errorf(ctx, "stop has no driver slot configured")
+	}
+	if err := s.Driver.acquire(ctx); err != nil {
+		return StopResult{}, errors.Wrapf(ctx, err, "queue stop of %s %q", kind, name)
+	}
+	defer s.Driver.release()
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), StopTimeout)
+	defer cancel()
+	return s.stop(bounded, vault, kind, name), nil
+}
+
+// stop is Stop with the slot held and the bound applied.
+func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult {
 	result := StopResult{Vault: vault, Kind: kind, Name: name, Steps: []StopStep{}}
 
-	// 1. The stand-down markers. A `--key=value` argv keeps a name that begins
+	// 1. The page's recorded session. It runs first because it is the
+	// page-existence check: a page that cannot be read gets nothing written.
+	read := s.runVaultCLI(ctx, StopStepReadSession,
+		"--vault", vault, kind, "get", "--", name, "claude_session_id")
+	result.Steps = append(result.Steps, read)
+	if !read.OK {
+		result.Result = StopRefusedPageUnreadable
+		result.Detail = read.Output
+		return result
+	}
+	result.SessionID = read.Output
+
+	// 2. The stand-down markers. A `--key=value` argv keeps a name that begins
 	// with a dash a value.
 	result.Steps = append(result.Steps, s.runScript(ctx, StopStepMarker, stopMarkerScript,
 		"--stop", "--subject="+name, "--branch="+kind))
@@ -162,7 +226,7 @@ func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) StopResult
 			goalStanddownScript, "--subject="+name, "--vault="+vault))
 	}
 
-	// 2. The page's own flag. `--by` is accepted for task and goal only.
+	// 3. The page's own flag. `--by` is accepted for task and goal only.
 	flagArgs := []string{"--vault", vault, kind, "set"}
 	if kind != "topic" {
 		flagArgs = append(flagArgs, "--by", "operator")
@@ -170,16 +234,6 @@ func (s *Stopper) Stop(ctx context.Context, vault, kind, name string) StopResult
 	flagArgs = append(flagArgs, "--", name, "flag", "false")
 	result.Steps = append(result.Steps, s.runVaultCLI(ctx, StopStepClearFlag, flagArgs...))
 
-	// 3. The page's recorded session.
-	read := s.runVaultCLI(ctx, StopStepReadSession,
-		"--vault", vault, kind, "get", "--", name, "claude_session_id")
-	result.Steps = append(result.Steps, read)
-	if !read.OK {
-		result.Result = StopRefusedSessionUnreadable
-		result.Detail = read.Output
-		return result
-	}
-	result.SessionID = read.Output
 	if result.SessionID == "" {
 		result.Result = StopStopped
 		result.Detail = "no claude_session_id recorded: nothing live to close"
@@ -220,11 +274,11 @@ func (s *Stopper) runScript(ctx context.Context, step, script string, args ...st
 	path := filepath.Join(s.ScriptsDir, script)
 	run, err := s.Scripts.RunScript(ctx, s.Python, append([]string{path}, args...)...)
 	if err != nil {
-		return StopStep{Step: step, Output: err.Error()}
+		return StopStep{Step: step, Output: joinOutput(err.Error(), run.Stderr)}
 	}
 	output := strings.TrimSpace(run.Stdout)
-	if stderr := strings.TrimSpace(run.Stderr); run.ExitCode != 0 && stderr != "" {
-		output = strings.TrimSpace(output + "\n" + stderr)
+	if run.ExitCode != 0 {
+		output = joinOutput(output, run.Stderr)
 	}
 	return StopStep{Step: step, OK: run.ExitCode == 0, Output: output}
 }
@@ -245,14 +299,33 @@ func (s *Stopper) runStanddown(ctx context.Context, step, script string, args ..
 	return result
 }
 
-// runVaultCLI runs one vault-cli verb.
+// runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
+// own stderr, so the real reason reaches the caller.
 func (s *Stopper) runVaultCLI(ctx context.Context, step string, args ...string) StopStep {
 	if s.VaultCLI == nil {
 		return StopStep{Step: step, Output: "vault-cli runner is not configured"}
 	}
 	out, err := s.VaultCLI.Run(ctx, "vault-cli", args...)
 	if err != nil {
-		return StopStep{Step: step, Output: err.Error()}
+		var stderr string
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			stderr = string(exitErr.Stderr)
+		}
+		return StopStep{Step: step, Output: joinOutput(err.Error(), stderr)}
 	}
 	return StopStep{Step: step, OK: true, Output: strings.TrimSpace(string(out))}
+}
+
+// joinOutput appends a non-empty stderr to a step's output, one per line.
+func joinOutput(output, stderr string) string {
+	output = strings.TrimSpace(output)
+	stderr = strings.TrimSpace(stderr)
+	if stderr == "" {
+		return output
+	}
+	if output == "" {
+		return stderr
+	}
+	return output + "\n" + stderr
 }

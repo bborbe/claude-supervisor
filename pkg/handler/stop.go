@@ -29,8 +29,9 @@ type PageStopper interface {
 // bounded body, and no write deadline, because the close waits for the session's
 // pid to leave and can outlast the server's 60 s WriteTimeout.
 //
-// Every outcome of a well-formed request is a 200 with a `result` token:
-// `stopped`, `closed` or a `refused:` token. Only a malformed body is a 400.
+// Every outcome of a well-formed request that gets its turn is a 200 with a
+// `result` token: `stopped`, `closed` or a `refused:` token. A malformed body is
+// a 400; a request that ends while queued behind a drive, park or stop is a 500.
 // The contract is docs/stop-endpoint.md.
 func Stop(stopper PageStopper) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {

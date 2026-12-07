@@ -70,6 +70,7 @@ var _ = Describe("Stop", func() {
 	BeforeEach(func() {
 		effects = &stopEffects{}
 		stopper = &managerfleet.Stopper{
+			Driver:     &managerfleet.Driver{},
 			Scripts:    effects,
 			Python:     "python3",
 			ScriptsDir: "/sup/scripts",
@@ -106,6 +107,30 @@ var _ = Describe("Stop", func() {
 	It("answers 400 for a body that is not JSON", func() {
 		rec := serveStop(http.MethodPost, `nope`, stopper)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	It("answers 403 for a non-loopback caller and runs nothing", func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/1.0/stop",
+			strings.NewReader(`{"vault":"v","kind":"task","name":"T"}`))
+		req.Host = "example.com"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.Stop(stopper).ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusForbidden))
+		Expect(effects.scripts).To(Equal(0))
+		Expect(effects.vault).To(Equal(0))
+	})
+
+	It("answers 415 for a non-JSON content type and runs nothing", func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/1.0/stop",
+			strings.NewReader(`{"vault":"v","kind":"task","name":"T"}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		handler.Stop(stopper).ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusUnsupportedMediaType))
+		Expect(effects.scripts).To(Equal(0))
+		Expect(effects.vault).To(Equal(0))
 	})
 
 	It("answers 405 for a GET", func() {
