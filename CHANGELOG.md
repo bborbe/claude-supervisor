@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.90.1
 
 - fix: **a daemon that cannot read its vault now answers one `daemon-unreadable` verdict instead of one `row-unreadable` per row.** A lost Full-Disk-Access fails every page read with the same EPERM, and the open endpoint reported that as N broken pages — measured 2026-12-05, 341 `open` refusals across 20 distinct rows in a 56-minute window, with the single fault named nowhere in the output. `ProbeVaults` now opens each configured vault root and reads one directory entry once per batch, before any per-row read (`os.Stat` alone is not enough: a TCC-denied path can stat cleanly while every read below it fails). A root that cannot be read refuses the whole batch with exactly one verdict, whose message names the vault and the OS error, and logs one line rather than one per row; a page that is unreadable under a readable root keeps `row-unreadable` unchanged, so the two causes are distinguished rather than merged. The manager census probes the same way and returns one document-level `daemon-unreadable` error instead of one unreadable manager per row. Change set: `pkg/vault_probe.go`, `pkg/open_decision.go`, `pkg/open_executor.go`, `pkg/managerfleet/census.go`, `docs/open-endpoint.md`, and their tests. Task: e74572f4-dacd-4754-a281-0f993113c1b8
 
