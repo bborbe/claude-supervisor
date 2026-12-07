@@ -118,9 +118,9 @@ var _ = ginkgo.Describe("the broken-rows card", func() {
 	}
 	broken := func(keys ...string) []RowStateEntry {
 		out := make([]RowStateEntry, 0, len(keys)+1)
-		out = append(out, RowStateEntry{Key: "private-personal/task/ok", State: RowStateRunning})
+		out = append(out, RowStateEntry{Kind: "task", Key: "private-personal/task/ok", State: RowStateRunning})
 		for _, key := range keys {
-			out = append(out, RowStateEntry{Key: key, State: RowStateBroken, Reason: "progress-stalled"})
+			out = append(out, RowStateEntry{Kind: "task", Key: key, State: RowStateBroken, Reason: "progress-stalled"})
 		}
 		return out
 	}
@@ -136,9 +136,24 @@ var _ = ginkgo.Describe("the broken-rows card", func() {
 		gomega.Expect(board.openCount(producer)).To(gomega.Equal(1))
 		payload := board.payloads[board.open[producer+"|"+brokenCardDedupKey]]
 		gomega.Expect(payload).To(gomega.ContainSubstring("2 flagged row(s) in private-personal are broken"))
-		gomega.Expect(payload).To(gomega.ContainSubstring("- private-personal/task/a — progress-stalled"))
-		gomega.Expect(payload).To(gomega.ContainSubstring("- private-personal/task/b — progress-stalled"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- task private-personal/task/a — progress-stalled"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- task private-personal/task/b — progress-stalled"))
 		gomega.Expect(payload).NotTo(gomega.ContainSubstring("task/ok"))
+	})
+
+	// Measured live on v0.93.2 (2026-12-07): a flagged task and a flagged goal
+	// shared one session id, so a card naming rows by key alone could not tell
+	// them apart.
+	ginkgo.It("names a task and a goal that share one session id as two separate lines", func() {
+		const session = "a72e757d-fd2a-4249-9ac5-e1ff180b6aa1"
+		tick.publishBrokenCard(ctx, []RowStateEntry{
+			{Kind: "task", Key: session, State: RowStateBroken, Reason: "progress-stalled"},
+			{Kind: "goal", Key: session, State: RowStateBroken, Reason: "stopped"},
+		})
+		payload := board.payloads[board.open[producer+"|"+brokenCardDedupKey]]
+		gomega.Expect(payload).To(gomega.ContainSubstring("2 flagged row(s) in private-personal are broken"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- task " + session + " — progress-stalled"))
+		gomega.Expect(payload).To(gomega.ContainSubstring("- goal " + session + " — stopped"))
 	})
 
 	ginkgo.It("keeps the same card id and does not re-push on a tick with the same broken set", func() {
@@ -162,7 +177,7 @@ var _ = ginkgo.Describe("the broken-rows card", func() {
 		gomega.Expect(board.openCount(producer)).To(gomega.Equal(1))
 		second := board.open[producer+"|"+brokenCardDedupKey]
 		gomega.Expect(second).NotTo(gomega.Equal(first))
-		gomega.Expect(board.payloads[second]).To(gomega.ContainSubstring("- private-personal/task/a — progress-stalled"))
+		gomega.Expect(board.payloads[second]).To(gomega.ContainSubstring("- task private-personal/task/a — progress-stalled"))
 		tick.publishBrokenCard(ctx, broken("private-personal/task/a"))
 		gomega.Expect(board.pushes).To(gomega.Equal(2))
 	})
