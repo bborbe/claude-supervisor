@@ -163,6 +163,49 @@ var _ = ginkgo.Describe("resume churn cap", func() {
 			gomega.Expect(held).To(gomega.BeFalse())
 		})
 	})
+
+	// The gate and the counter are only useful together: a gate with no recorder
+	// never fires, and a recorder with no gate never stops anything. This spec drives
+	// the real open path (commitOpened) rather than the tracker directly, so deleting
+	// the recordResume call in commitOpened fails here.
+	ginkgo.Describe("commitOpened", func() {
+		ginkgo.It("counts an opened row and withholds the next resume at the cap", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			row := FlaggedRow{
+				Kind:         "task",
+				Vault:        "private-personal",
+				Name:         "A churning task",
+				Phase:        "execution",
+				Met:          "1/3",
+				ProgressHash: "h1",
+			}
+			ctx := context.Background()
+
+			for i := 0; i < resumeChurnLimit; i++ {
+				tick.commitOpened(ctx, row, false, base)
+			}
+
+			reason, held := tick.resumeChurnHold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+			gomega.Expect(reason).To(gomega.Equal(reasonResumeChurn))
+		})
+
+		ginkgo.It("restarts the count when the opened row has moved", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			row := FlaggedRow{Kind: "task", Met: "1/3", ProgressHash: "h1"}
+			ctx := context.Background()
+
+			for i := 0; i < resumeChurnLimit; i++ {
+				tick.commitOpened(ctx, row, false, base)
+			}
+			moved := row
+			moved.ProgressHash = "h2"
+			tick.commitOpened(ctx, moved, false, base)
+
+			_, held := tick.resumeChurnHold(ctx, moved)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+	})
 })
 
 // seedResumeChurn writes one row's counter into a tracker's state file, so a spec
