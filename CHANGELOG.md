@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.408.2
 
 - fix: **a truncated session id is refused as a `--liveness-ref`, and a failed delivery now records its cause.** The store cannot tell `owner:aaf410bf` from a producer label, so it accepted the post and the card died at delivery as "has no live process with a tty" — a dead session that never existed (measured 2026-12-07: the posting session had read the 8-character id as one). `_producer_or_refuse()` now refuses an explicit ref whose `owner:`/`session:` subject is hex-only and not a 32-character dashless UUID, before the store call, naming the value; every producer label (`drive-escalate`, `exit-observer-keeper`, `fleet-keeper`, `keeper-census`, `sweep-gate`) and the default `owner:<producer-id>` path are untouched. Separately, `recordAttempt(itemId, 'failed')` posted only `{carrier, outcome}` while the cause sat in `target.reason` a few lines above, so a failure was persisted with nothing to diagnose it; the attempt body now carries `reason`. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `server/message-delivery.mjs`, `server/message-delivery.test.mjs`, `CHANGELOG.md`.
 
