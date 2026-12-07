@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- fix: **the flagged tick honours a `.sleeping` marker, so a slept subject no longer reads `open` from `/openable` while every open refuses it `parked`.** The by-name open has always treated `<branch>--<slug>.sleeping` with a future instant as `OpenParkSleeping`; the tick read only `.stopped` and the page fields, so the two readers disagreed about the same row — measured 2026-12-07 on goal "Get One Trading Candidate on Demo Under a Written Gate Contract" (`.sleeping` = `2026-12-29T00:00:00+01:00`): `/api/1.0/openable` reported `decision: open`, the open endpoint refused `reason=parked` at 13:12:04. `StopMarkerReader` gains `SleepUntil`, `sweepGateParkReader` serves the marker's instant, and `classify` holds a row whose sleep instant is still in the future with reason `sleeping`; `classifyHeldRow` maps that to `waiting`, because a future date passes on its own. A read failure holds the row, matching `Park`. Change set: `pkg/open_park.go`, `pkg/flagged_tick.go`, `pkg/flagged_row_state.go`, `pkg/flagged_tick_stopped_test.go`, `CHANGELOG.md`. Task: 23e1a4cb-4d85-4108-a867-309aecf23afa
+
 ## v0.89.4
 
 - fix: **an acked broken-rows card is replaced on the next tick while rows stay broken.** The live verify of v0.89.3 (2026-12-07) found seibert-brogrammers at `broken=2` with zero open cards. The operator had acked the card on the board, and an unchanged broken set is never re-pushed, so nothing replaced it. When the payload is unchanged, the tick now checks that the card it last pushed is still the family's open card (`OpenCards.ExistingCard`, one loopback read) and posts a new one if it is not. A failed read keeps the old behaviour (no re-push), so an unreachable store cannot turn every tick into a push. Change set: `pkg/flagged_broken_card.go`, `pkg/flagged_broken_card_test.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a

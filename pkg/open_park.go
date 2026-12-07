@@ -68,6 +68,10 @@ type ParkReader interface {
 // `open`.
 type StopMarkerReader interface {
 	StopInstant(ctx context.Context, kind, name string) (*time.Time, error)
+	// SleepUntil returns the instant a `.sleeping` marker names, or nil when the
+	// subject carries none. A future instant holds the row exactly as the by-name
+	// open's `OpenParkSleeping` does.
+	SleepUntil(ctx context.Context, kind, name string) (*time.Time, error)
 }
 
 // NewSweepGateStopMarkerReader builds the tick's marker reader over the same
@@ -281,6 +285,34 @@ func (r *sweepGateParkReader) StopInstant(
 			"stop marker %s carries no parseable instant (%q)", marker, raw)
 	}
 	return at, nil
+}
+
+// SleepUntil implements StopMarkerReader: the `.sleeping` marker's instant, or
+// nil when the subject carries none.
+//
+// It reads the same `<branch>--<slug>.sleeping` file `Park` reads, so the tick's
+// hold and the by-name open's `OpenParkSleeping` are the same evidence.
+func (r *sweepGateParkReader) SleepUntil(
+	ctx context.Context,
+	kind, name string,
+) (*time.Time, error) {
+	dir, err := r.stateDirectory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slug := baseSlug(name)
+	if slug == "" {
+		return nil, nil
+	}
+	branch := kind
+	if branch == "" {
+		branch = OpenKindTask
+	}
+	until, ok, err := readSleepMarker(ctx, dir, branch+"--"+slug)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &until, nil
 }
 
 // stopMarkerName names the source of a fail-closed stop for the refusal text:

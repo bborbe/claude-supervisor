@@ -178,6 +178,10 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 			return RowStateBroken, "blocked-never-clears: " + in.BlockedNeverClears
 		}
 		return RowStateBroken, "blocked-never-clears"
+	case reasonSleeping:
+		// A `.sleeping` marker names a future instant: the row waits on a date that
+		// will pass on its own, exactly like `deferred`.
+		return RowStateWaiting, reasonSleeping
 	case string(ParkedOnCard):
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
 	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):

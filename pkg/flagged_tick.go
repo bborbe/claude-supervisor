@@ -183,6 +183,12 @@ const (
 	// stop_date is newer than its flag_set_at, so the stand-down outranks the
 	// reopen. A nil stamp is fail-closed.
 	reasonStopped = "stopped"
+	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
+	// marker names a FUTURE instant. The by-name open has always honoured that
+	// marker (`OpenParkSleeping`); the tick did not, so a slept goal read `open`
+	// from `/openable` while every open refused it `parked` — the same
+	// tick-versus-open disagreement `reasonStopped` closed for `.stopped`.
+	reasonSleeping = "sleeping"
 	// reasonProgressStalled marks a row whose `# Progress` section has not moved
 	// for progressStallThreshold while it still has open boxes and its session is
 	// not live. It is the class the frontmatter and closer guards cannot see: the
@@ -1115,6 +1121,19 @@ func (t *FlaggedTick) classify(
 			return reasonStopped, rowSkipped, false
 		}
 		markerStop = stop
+	}
+	// The `.sleeping` marker is the other half of the same park the by-name open
+	// reads. A future instant holds the row as `sleeping`; without this the tick
+	// reported a slept goal `open` while every open refused it `parked`.
+	if t.StopMarkers != nil {
+		sleepUntil, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
+		if err != nil {
+			t.logf("flagged-tick: sleep marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonSleeping, rowSkipped, false
+		}
+		if sleepUntil != nil && now.Before(*sleepUntil) {
+			return reasonSleeping, rowSkipped, false
+		}
 	}
 	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
 		if refused {
