@@ -26,7 +26,8 @@ reported, never driven.
 
 Usage:
   topic-sweep-budget.py --started-at <ISO8601> [--budget-seconds N]
-                        [--swept N] [--total M] [--remaining NAME ...] [--now <ISO8601>]
+                        [--swept N] [--total M] [--remaining NAME ...]
+                        [--dispatch-seconds N] [--now <ISO8601>]
 
 `--started-at` is the ACT LEG's own start, read once with
 `date -u +%Y-%m-%dT%H:%M:%SZ` and passed unchanged on every call. It is one clock for
@@ -35,10 +36,23 @@ round at 60 x the constant, which is no bound at all. A naive stamp is read as l
 time. `--now` exists so a caller that already read the clock can pass it, and so the
 boundary is testable without a sleep.
 
+`--dispatch-seconds` is the PREVIOUS dispatch's measured duration (two `date +%s` reads
+around it). Passing it turns the bound from a check-before-dispatch into a reservation:
+the loop stops when `elapsed + dispatch-seconds` would cross the bound, instead of only
+after the bound is already crossed. Omit it on the first check -- there is no previous
+dispatch, and the first dispatch is always allowed. Without it the overshoot is a whole
+dispatch; with it, the overshoot is the growth between two consecutive dispatches.
+
 Output is one line, and the leading token is the contract:
 
   CONTINUE elapsed=<n>s remaining=<n>s swept=<n>/<total>
-  TERMINAL: topic sweep budget exhausted -- ... left unswept: <name>, <name>
+  TERMINAL: topic sweep budget exhausted -- <cause>; overshoot=<n>s last-dispatch=<n>s;
+            swept <n>/<m> goals, <k> left unswept: <name>, <name>
+
+The `TERMINAL:` line names its own cause -- `elapsed >= budget` for an absolute stop, or
+`elapsed + last dispatch >= budget` for a reservation -- so a reader can tell which one
+fired, and `overshoot` is `max(0, elapsed - budget)`: `0` on a reservation, because
+nothing overshot there.
 
 Exit: 0 CONTINUE (dispatch the next goal's sweep) / 3 TERMINAL (stop and report the
       remainder) / 2 REFUSED (the arguments are unusable -- never read as a verdict).
@@ -100,20 +114,54 @@ def progress(swept, total):
     return "%d/%s" % (swept, total if total else "?")
 
 
-def render_terminal(elapsed, budget, swept, total, remaining):
+def render_terminal(elapsed, budget, swept, total, remaining, dispatch_seconds=None, reserved=False):
     """The TERMINAL line. One line, leading token fixed, nothing after it.
 
-    It names the bound, the progress, and every goal left, because the whole point of
-    choosing a wall clock over a goal cap is that the stop is legible: a reader must be
-    able to tell a bounded sweep from a complete one without re-deriving anything.
+    It names the bound, the reason it fired, the overshoot, the last dispatch's
+    duration, the progress, and every goal left, because the whole point of choosing a
+    wall clock over a goal cap is that the stop is legible: a reader must be able to
+    tell a bounded sweep from a complete one without re-deriving anything.
+
+    `reserved` names the preventive stop: the bound has NOT been crossed yet, but the
+    next dispatch would cross it. Its overshoot is `0`, because nothing overshot --
+    reporting a negative overshoot there would claim a breach that did not happen.
     """
     left = max(total - swept, 0) if total else 0
     named = ", ".join(remaining) if remaining else "none named"
+    if reserved:
+        cause = "elapsed %ds + last dispatch %ds >= budget %ds" % (
+            int(elapsed),
+            dispatch_seconds,
+            budget,
+        )
+    else:
+        cause = "elapsed %ds >= budget %ds" % (int(elapsed), budget)
+    overshoot = max(int(elapsed) - budget, 0)
+    last = "%ds" % dispatch_seconds if dispatch_seconds is not None else "none"
     return (
-        "TERMINAL: topic sweep budget exhausted -- elapsed %ds >= budget %ds; "
+        "TERMINAL: topic sweep budget exhausted -- %s; overshoot=%ds last-dispatch=%s; "
         "swept %s goals, %d left unswept: %s -- reported as a failure, never a hold"
-        % (int(elapsed), budget, progress(swept, total), left, named)
+        % (cause, overshoot, last, progress(swept, total), left, named)
     )
+
+
+def refuse_remainder(total, swept, remaining):
+    """True when the named remainder does not match `total - swept`.
+
+    The count and the names are two halves of one report: a name count that does not
+    match the remainder hides goals while the count stays correct.
+    """
+    left = max(total - swept, 0) if total else 0
+    if total and len(remaining) != left:
+        print(
+            "topic-sweep-budget: REFUSED -- %d goal(s) left unswept but %d "
+            "`--remaining` name(s) given; pass exactly one per unswept goal, and none "
+            "when none are left (a name count that does not match the remainder hides "
+            "goals while the count stays correct)" % (left, len(remaining)),
+            file=sys.stderr,
+        )
+        return True
+    return False
 
 
 def main():
@@ -130,6 +178,12 @@ def main():
         type=int,
         default=DEFAULT_BUDGET_SECONDS,
         help="the wall-clock bound for this act leg's sweep loop (default %d)" % DEFAULT_BUDGET_SECONDS,
+    )
+    parser.add_argument(
+        "--dispatch-seconds",
+        default=None,
+        help="the previous dispatch's measured duration; omit on the first check, which "
+        "is always allowed because there is no prior measurement to reserve against",
     )
     parser.add_argument("--swept", default="0", help="goals already swept this leg")
     parser.add_argument("--total", default="0", help="goals in this leg's sweep set")
@@ -152,6 +206,11 @@ def main():
         now = parse_stamp(args.now, "now") if args.now else datetime.datetime.now().astimezone()
         swept = non_negative(args.swept, "swept")
         total = non_negative(args.total, "total")
+        dispatch_seconds = (
+            non_negative(args.dispatch_seconds, "dispatch-seconds")
+            if args.dispatch_seconds is not None
+            else None
+        )
         if args.budget_seconds <= 0:
             raise Refused("--budget-seconds must be positive: %d" % args.budget_seconds)
     except Refused as exc:
@@ -174,17 +233,33 @@ def main():
         return REFUSED
 
     if elapsed >= args.budget_seconds:
-        left = max(total - swept, 0) if total else 0
-        if total and len(args.remaining) != left:
-            print(
-                "topic-sweep-budget: REFUSED -- %d goal(s) left unswept but %d "
-                "`--remaining` name(s) given; pass exactly one per unswept goal, and none "
-                "when none are left (a name count that does not match the remainder hides "
-                "goals while the count stays correct)" % (left, len(args.remaining)),
-                file=sys.stderr,
-            )
+        if refuse_remainder(total, swept, args.remaining):
             return REFUSED
-        print(render_terminal(elapsed, args.budget_seconds, swept, total, args.remaining))
+        print(
+            render_terminal(
+                elapsed, args.budget_seconds, swept, total, args.remaining, dispatch_seconds
+            )
+        )
+        return TERMINAL
+
+    # The reservation: the bound is not crossed yet, but the next dispatch would be.
+    # Without it the overshoot is a whole dispatch -- the one already in flight when the
+    # clock reached the bound (396 s on the 2026-12-07 round). The first dispatch is
+    # always allowed: with no previous measurement there is nothing to reserve against.
+    if dispatch_seconds is not None and elapsed + dispatch_seconds >= args.budget_seconds:
+        if refuse_remainder(total, swept, args.remaining):
+            return REFUSED
+        print(
+            render_terminal(
+                elapsed,
+                args.budget_seconds,
+                swept,
+                total,
+                args.remaining,
+                dispatch_seconds,
+                reserved=True,
+            )
+        )
         return TERMINAL
 
     print(
