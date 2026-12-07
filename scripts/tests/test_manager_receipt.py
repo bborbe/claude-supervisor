@@ -775,6 +775,47 @@ class Receipt(unittest.TestCase):
 
 
 
+    def test_a_refused_producer_is_not_a_skipped_leg(self):
+        """A recorded refusal is its own state, never `INCOMPLETE ROUND`.
+
+        Measured 2026-11-17 (round 472): `who-needs-me.py --section needs-you` timed
+        out and wrote `WHO-NEEDS-ME-REFUSED: …`; the round recorded that file, did not
+        arm a Monitor on it and rendered every feed cell `unread` — the documented,
+        correct behaviour. `--check` still printed `INCOMPLETE ROUND — skipped:
+        needs-you` and exited 11, reporting a complete, correct round as broken.
+
+        A refusal is NOT a skip: it prints its own `REFUSED LEG` line with the
+        producer's token, and a round whose only defect is a refusal exits
+        `EXIT_REFUSED`, not `EXIT_SKIPPED`. The companion assertion pins that a real
+        skip still reads as `INCOMPLETE ROUND` and still exits 11 — the two states
+        must stay distinguishable, which is the whole point of the change.
+        """
+        refusal = ("WHO-NEEDS-ME-REFUSED: WezTerm pane list slow — neither attempt "
+                   "answered within 120 s then 30 s, so no record can be proven live.\n"
+                   "Refusing to print a feed that would read as an empty queue.\n")
+        self.start()
+        for step, p in (("needs-you", self.artifact("needs-you-refused.txt", refusal)),
+                        ("sweep", self.artifact("sweep.json", SWEEP_OK)),
+                        ("readings", self.artifact("readings.json", READINGS_OK)),
+                        ("drive", self.artifact("drive.txt", DRIVE_OK))):
+            self.record(step, p)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_REFUSED)
+        self.assertIn("REFUSED LEG — refused: needs-you — WHO-NEEDS-ME-REFUSED", out)
+        self.assertNotIn("INCOMPLETE ROUND", out)
+
+        # The same round with the drive leg actually skipped: still a skip, still 11.
+        self.start()
+        for step, p in (("needs-you", self.artifact("ny2.txt", NEEDS_YOU_OK)),
+                        ("sweep", self.artifact("sweep2.json", SWEEP_OK)),
+                        ("readings", self.artifact("readings2.json", READINGS_OK))):
+            self.record(step, p)
+        rc, out = self.check()
+        self.assertEqual(rc, self.m.EXIT_SKIPPED)
+        self.assertIn("INCOMPLETE ROUND — skipped: drive", out)
+        self.assertNotIn("REFUSED LEG", out)
+
+
 FLEET_SUBJECT = "Fleet Manager"
 FLEET_SLUG = "fleet--fleet-manager"
 
@@ -1928,7 +1969,8 @@ class GatedState(unittest.TestCase):
 
     def _skips(self, started, now):
         d = {"topic": "T", "round_started_at": started, "fields": {}}
-        return [step for step, _ in self.m._skips("t", "", d, started, 600, now, "topic")]
+        skipped, _refused = self.m._skips("t", "", d, started, 600, now, "topic")
+        return [step for step, _ in skipped]
 
     def test_a_gated_step_is_excused_this_round(self):
         now = time.time()
