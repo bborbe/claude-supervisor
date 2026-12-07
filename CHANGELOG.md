@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.6
 
 - fix: **`--clear` on a goal or task stand-down now removes the sweep-gate marker as well as the page fields, so the row is no longer held after the clear.** The marker `<branch>--<slug>.stopped` was described as "a record, not a consumer" because the wrapper's flagged tick read only the page field — but the tick now reads the marker for every kind, so clearing the page left the row held by the leftover file, exactly the "cleared everywhere" claim failing. `goal-standdown.py --clear` and `task-standdown.py --clear` now also run `manager-liveness.py --clear-standdown` (which resolves the prefixed record and its legacy twin, a path a local slug guess would miss); a failure there is `cannot-tell`, because the row would still be held. `commands/stop.md` no longer claims the state file is unconsumed, and `docs/subject-resolution.md` no longer says `--arm --resume` is the only clearing verb. Change set: `scripts/goal-standdown.py`, `scripts/task-standdown.py`, `scripts/tests/test_goal_standdown.py`, `scripts/tests/test_task_standdown.py`, `commands/stop.md`, `docs/subject-resolution.md`, `CHANGELOG.md`. Task: 23e1a4cb-4d85-4108-a867-309aecf23afa
 
