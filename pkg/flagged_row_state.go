@@ -650,6 +650,47 @@ func (t *FlaggedTick) classifyRowStates(
 	return entries
 }
 
+// changeTranscriptMtime is the transcript mtime the row-state change check reads.
+//
+// It is `transcriptMtime`, plus a fallback for a row whose page records no `cwd`:
+// the session id alone names the transcript, so one glob across the project
+// directories finds it. Without the fallback the transcript arm never fired for a
+// cwd-less page, and a working live session read `broken live-no-change` (measured
+// live on v0.89.4, 2026-12-07: a transcript written 5 minutes before the tick).
+//
+// The fallback is used ONLY here. The tick's liveness decision keeps the cwd-only
+// `transcriptMtime`, because changing what the tick opens or holds is not this
+// count's business.
+func (t *FlaggedTick) changeTranscriptMtime(row FlaggedRow) (time.Time, error) {
+	mtime, err := t.transcriptMtime(row)
+	if err != nil || !mtime.IsZero() {
+		return mtime, err
+	}
+	// A session id is a UUID; refuse anything that would widen the glob.
+	if row.SessionID == "" || strings.ContainsAny(row.SessionID, `*?[]\/`) {
+		return time.Time{}, nil
+	}
+	dir, err := t.projectsDir()
+	if err != nil {
+		return time.Time{}, err
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "*", row.SessionID+".jsonl"))
+	if err != nil {
+		return time.Time{}, err
+	}
+	var newest time.Time
+	for _, match := range matches {
+		info, statErr := os.Stat(match)
+		if statErr != nil {
+			continue
+		}
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	return newest, nil
+}
+
 // liveRowChanged reports whether a live row's progress moved inside the window:
 // a transcript write, or a `# Progress` / checkbox change.
 //
@@ -667,7 +708,7 @@ func (t *FlaggedTick) liveRowChanged(
 	if row.Kind != "task" {
 		return true
 	}
-	if mtime, err := t.transcriptMtime(row); err == nil && !mtime.IsZero() {
+	if mtime, err := t.changeTranscriptMtime(row); err == nil && !mtime.IsZero() {
 		if now.Sub(mtime) < progressStallThreshold {
 			return true
 		}
