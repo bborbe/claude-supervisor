@@ -1130,7 +1130,10 @@ func (t *FlaggedTick) classify(
 	// reads. It is handed to `decision` rather than evaluated here so the
 	// precedence matches `Park` exactly: stopped, then sleeping, then defer.
 	var sleepUntil *time.Time
-	if t.StopMarkers != nil {
+	// Only read the sleep marker when the stand-down does not already hold the row:
+	// a stopped row must report `stopped`, and an unreadable `.sleeping` file must
+	// not mask that with `sleeping-unreadable`.
+	if t.StopMarkers != nil && !standDownHolds(row, markerStop) {
 		sleep, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
 		if err != nil {
 			// Fail closed for the OPEN (hold the row), but report a reason that

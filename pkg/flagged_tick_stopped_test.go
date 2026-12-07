@@ -28,6 +28,22 @@ func (erroringStopMarkerReader) SleepUntil(
 	return nil, stderrors.New("state dir unreadable")
 }
 
+// sleepErroringStopMarkerReader reads a clean `.stopped` but fails on `.sleeping`,
+// so the sleep read error branch is reachable on its own.
+type sleepErroringStopMarkerReader struct{}
+
+func (sleepErroringStopMarkerReader) StopInstant(
+	context.Context, string, string,
+) (*time.Time, error) {
+	return nil, nil
+}
+
+func (sleepErroringStopMarkerReader) SleepUntil(
+	context.Context, string, string,
+) (*time.Time, error) {
+	return nil, stderrors.New("sleep marker unreadable")
+}
+
 // fixedStopMarkerReader returns one marker instant for every row.
 type fixedStopMarkerReader struct {
 	at    time.Time
@@ -156,6 +172,21 @@ var _ = ginkgo.Describe("the sweep-gate marker is the same stand-down as the pag
 		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
 	})
 
+	ginkgo.It("reports stopped, not sleeping, when both markers hold", func() {
+		reason, refused, skipped := decision(
+			FlaggedRow{
+				Kind: "goal", Name: "both-held", Liveness: "ABSENT",
+				FlagSetAt: at("2026-11-24T17:10:00+01:00"),
+			},
+			nil, livenessLive, now, false, false, false,
+			at("2026-11-24T18:05:33+01:00"),
+			at("2026-11-24T19:00:00+01:00"),
+		)
+		gomega.Expect(refused).To(gomega.BeFalse())
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
 	ginkgo.It("reopens a row whose flag is newer than its marker", func() {
 		_, refused, skipped := decision(
 			FlaggedRow{
@@ -234,6 +265,26 @@ var _ = ginkgo.Describe("the tick reads the marker itself and holds when it cann
 		)
 		gomega.Expect(reason).NotTo(gomega.Equal(reasonSleeping))
 		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
+	})
+
+	ginkgo.It("holds a row as broken when the sleep-marker read fails", func() {
+		tick := &FlaggedTick{
+			OwnVault:    DaemonVault{Name: "private-personal"},
+			StopMarkers: sleepErroringStopMarkerReader{},
+			Logf:        func(string, ...any) {},
+		}
+		reason, action, _ := tick.classify(
+			context.Background(),
+			FlaggedRow{
+				Vault: "private-personal", Kind: "goal", Name: "sleep-unreadable",
+				Liveness: "ABSENT",
+			},
+			nil, nil, nil, nil, now, false, taskSessionLiveness{},
+		)
+		gomega.Expect(action).To(gomega.Equal(rowSkipped))
+		gomega.Expect(reason).To(gomega.Equal(reasonSleepingUnreadable))
+		state, _ := ClassifyRowState(RowStateInput{Reason: reason})
+		gomega.Expect(state).To(gomega.Equal(RowStateBroken))
 	})
 
 	ginkgo.It("holds a row when the stop-marker read fails", func() {
