@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.93.0
 
 - feat: **the daemon answers a parked A2A worker permission gate instead of letting it fail closed at the worker's own turn deadline.** `GateAnswerPoll` (`pkg/a2a_gate_poll.go`) polls each live worker's `GET /permission` every `gatePollInterval` (5 s) and posts a verdict to its `POST /permission`, using the worker's existing bearer token and the same `permission-tier.py` answer guard (`PermissionTierGuard.Refusal`) every other answer surface shares. A tool the guard classifies `operator`, or cannot classify, is left pending; a non-operator tool is allowed only when named in the new `gateAnswerAllowlist` config array (`pkg/a2a/config.go`, default empty = deny every non-operator item), and every answer is logged with the daemon's pid, tool and verdict. An unparseable `input_preview`, a gone worker and a failed request are skipped and logged without stopping the tick. Wired in `main.go` alongside the existing background loops.
 
