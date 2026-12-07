@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.407.9
 
 - fix: the fleet sweep tells a collision pair once — `confirm-candidates.md` skips a pair whose task pages record an ownership split, and a pair already told whose rows' `status`/`phase` are unchanged (recorded in `state/fleet-drive/collision-told.json` under an exclusive lock with an atomic replace, and marked told only after both sends succeed); one session had received the same flag 4 times from four round agents
 - fix: **a manager round whose only unresolved leg is an upstream producer refusal is no longer reported `INCOMPLETE ROUND`.** `scripts/manager-receipt.py --check` graded every unresolved artifact through one vocabulary, so a `who-needs-me.py --section needs-you` refusal (`WHO-NEEDS-ME-REFUSED: …`, a documented, correct producer behaviour the round honoured) printed `INCOMPLETE ROUND — skipped: needs-you` and exited 11 — a complete, correct round read as broken (measured 2026-11-17, round 472). A recorded artifact whose first line is a `<TOOL>-REFUSED:` token is now its own state: `_skips()` returns `(skipped, refused)`, `--check` prints `REFUSED LEG — refused: <step> — <token>` and, when every unresolved leg is a refusal, exits `EXIT_REFUSED` (15); a genuine skip still prints `INCOMPLETE ROUND` and exits 11, and a skip outranks a refusal. Refusals are not written to the debt. Change set: `scripts/manager-receipt.py`, `scripts/tests/test_manager_receipt.py`, `CHANGELOG.md`. Task: e3f8e09d-6502-4943-a222-86871e6bc1a2
