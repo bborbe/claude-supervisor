@@ -1021,6 +1021,33 @@ def is_live(rec, pmap, quiet):
 
 
 _TEXT_CACHE = {}
+_BLOCKS_CACHE = {}
+
+# How many trailing assistant text blocks the closer reader considers. A closer is the
+# newest block carrying a `👤 You:` line; a block appended AFTER the turn ended — an idle
+# compaction notice, a `recap:` block — must not hide it. The single-final-block read
+# returned `class=none` whenever anything trailed the closer (measured 2026-11-28, panes
+# 293 and 212). Bounded so a long transcript never becomes a whole-file scan; 8 is
+# generous — a real turn appends at most one or two trailing blocks.
+_CLOSER_BLOCK_SCAN = 8
+
+# Lines that mark a block as a trailing notice rather than a turn's answer.
+_COMPACTION_MARKERS = ("⮾ Compacted", "Compacted while idle")
+
+
+def recent_assistant_texts(rec):
+    """The last `_CLOSER_BLOCK_SCAN` assistant text blocks, oldest→newest, memoized.
+
+    Always reads the full scan window and caches it whole, so a later single-block
+    caller (`last_assistant_text`) cannot truncate the list the closer scan needs.
+    """
+    key = rec.get("session_id")
+    if key is not None and key in _BLOCKS_CACHE:
+        return _BLOCKS_CACHE[key]
+    blocks = _read_recent_assistant_texts(rec, _CLOSER_BLOCK_SCAN)
+    if key is not None:
+        _BLOCKS_CACHE[key] = blocks
+    return blocks
 
 
 def last_assistant_text(rec):
@@ -1030,14 +1057,14 @@ def last_assistant_text(rec):
     `is_reapable()` resolves the live closer from it while `task_status_from_closer()`
     resolves the anchored task from it — and the read is a 200KB tail seek. The
     script is one-shot, so a per-run cache cannot go stale within a run.
+
+    ⚠️ This is the SINGLE final block on purpose. `closer_from_transcript()` scans a
+    bounded window (`recent_assistant_texts`) so a trailing compaction/recap block
+    cannot hide a closer; the task-link and cap-refusal readers want the final block
+    itself and keep it through this function.
     """
-    key = rec.get("session_id")
-    if key is not None and key in _TEXT_CACHE:
-        return _TEXT_CACHE[key]
-    text = _read_last_assistant_text(rec)
-    if key is not None:
-        _TEXT_CACHE[key] = text
-    return text
+    blocks = recent_assistant_texts(rec)
+    return blocks[-1] if blocks else ""
 
 
 # Widening tail windows: most transcripts end their last assistant text inside the
@@ -1082,16 +1109,21 @@ def _transcript_mtime(session_id):
         return time.time()
 
 
-def _read_last_assistant_text(rec):
+def _read_recent_assistant_texts(rec, limit):
+    """The last `limit` assistant text blocks (oldest→newest); `[]` when unreadable.
+
+    Reads the tail window that first holds any assistant text. A block is one
+    assistant text `content` part; the caller decides which block is the closer.
+    """
     path = rec.get("transcript") or transcript_path(rec.get("session_id"))
     if not path or not os.path.exists(path):
-        return ""
+        return []
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as f:
             for window in _TAIL_WINDOWS:
                 f.seek(max(0, size - window))
-                last = ""
+                blocks = []
                 for line in f.read().decode("utf-8", "replace").splitlines():
                     if '"type":"assistant"' not in line and '"type": "assistant"' not in line:
                         continue
@@ -1101,19 +1133,62 @@ def _read_last_assistant_text(rec):
                         continue
                     for c in j.get("message", {}).get("content", []):
                         if isinstance(c, dict) and c.get("type") == "text":
-                            last = c["text"]
-                if last or window >= size:
-                    return last
+                            blocks.append(c["text"])
+                if blocks or window >= size:
+                    return blocks[-limit:] if limit else blocks
     except Exception:
         pass
-    return ""
+    return []
+
+
+def _read_last_assistant_text(rec):
+    blocks = _read_recent_assistant_texts(rec, 1)
+    return blocks[-1] if blocks else ""
+
+
+def _is_non_answer(block):
+    """True when `block` is a trailing compaction/recap notice, not a turn's answer.
+
+    A `⮾ Compacted while idle` line or a `recap:` block is appended AFTER the turn
+    ends; it carries no `👤 You:` line of its own and must never be read as one.
+    """
+    body = block.strip()
+    if not body:
+        return True
+    lines = [l.strip() for l in body.splitlines() if l.strip()]
+    return all(
+        any(marker in line for marker in _COMPACTION_MARKERS) or line.startswith("recap:")
+        for line in lines
+    )
 
 
 def closer_from_transcript(rec):
-    """The last `👤 You:` closer line in the transcript, normalized; "" when absent."""
-    lines = [l.strip() for l in last_assistant_text(rec).splitlines() if l.strip()]
-    you = [l for l in lines if l.startswith("👤 You:")]
-    return normalize_closer(you[-1].split(":", 1)[1]) if you else ""
+    """The newest `👤 You:` closer line in the last N assistant blocks; "" when absent.
+
+    The final block is read first (the historical read, and the seam every test stubs
+    through `last_assistant_text`). Only when that block carries no `👤 You:` line —
+    because a trailing compaction/recap notice was appended after the closer — does it
+    scan the bounded window (`_CLOSER_BLOCK_SCAN`) for the newest block that does. The
+    single-final-block read returned `class=none` whenever anything trailed the closer
+    (measured 2026-11-28, panes 293 and 212).
+    """
+    def _you(block):
+        lines = [l.strip() for l in block.splitlines() if l.strip()]
+        you = [l for l in lines if l.startswith("👤 You:")]
+        return normalize_closer(you[-1].split(":", 1)[1]) if you else ""
+
+    final = last_assistant_text(rec)
+    if not _is_non_answer(final):
+        got = _you(final)
+        if got:
+            return got
+    for block in reversed(recent_assistant_texts(rec)):
+        if _is_non_answer(block):
+            continue
+        got = _you(block)
+        if got:
+            return got
+    return ""
 
 
 #: The four shapes a session's turn can end on, as the digest's `CLOSERS` class

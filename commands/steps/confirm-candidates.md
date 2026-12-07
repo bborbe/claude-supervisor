@@ -21,21 +21,31 @@ Read the payload the sweep hand-back named — **take the path off its `payload=
 
   **Tell a pair once, not every round.** The sweep re-derives the same candidate from the same two rows every round, so an unguarded flag is re-sent each wake — measured 2026-12-07: one session received this exact message **4 times** from four round agents, after the ownership split was already recorded on the sibling task's page, and spent a reply turn on each. Before sending:
   - **Skip when an ownership split is recorded** — either task page's `# Progress` names which files each side owns for that artifact. The page is the coordination record; the flag has nothing to add to it.
-  - **Skip a pair already told** whose two rows have not changed since. Key the record on the two session ids (sorted) plus the artifact, and store each row's `status`/`phase` at send time:
+  - **Skip a pair already told** whose two rows have not changed since. Key the record on the two session ids (sorted) plus the artifact, and store each row's `status`/`phase`. Rounds overlap, so every read-modify-write holds an exclusive lock and replaces the file atomically, and the pair is recorded as told only **after** delivery:
 
     ```bash
-    python3 - "$SID_A" "$SID_B" "$ARTIFACT" "$STATE_A" "$STATE_B" <<'EOF'
-    import json, os, sys
-    p = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")) + "/state/fleet-drive/collision-told.json"
-    a, b, art, sa, sb = sys.argv[1:]
+    python3 - "$MODE" "$SID_A" "$SID_B" "$ARTIFACT" "$STATE_A" "$STATE_B" <<'EOF'
+    import fcntl, json, os, sys, tempfile, time
+    d0 = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")) + "/state/fleet-drive"
+    os.makedirs(d0, exist_ok=True); p = d0 + "/collision-told.json"
+    mode, a, b, art, sa, sb = sys.argv[1:]
     key = "|".join(sorted([a, b])) + "|" + art
     want = sorted([a + "=" + sa, b + "=" + sb])
-    try: d = json.load(open(p))
-    except (OSError, ValueError): d = {}
-    if d.get(key) == want: print("SUPPRESS"); sys.exit(0)
-    d[key] = want; os.makedirs(os.path.dirname(p), exist_ok=True); json.dump(d, open(p, "w"), indent=1); print("SEND")
+    with open(d0 + "/collision-told.lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try: d = json.load(open(p))
+        except (OSError, ValueError): d = {}
+        e = d.get(key, {})
+        if mode == "claim":
+            if e.get("told") == want or (e.get("pending") == want and time.time() - e.get("at", 0) < 900):
+                print("SUPPRESS"); sys.exit(0)
+            e.update(pending=want, at=time.time()); print("SEND")
+        elif mode == "confirm": e = {"told": want}
+        elif mode == "release": e.pop("pending", None); e.pop("at", None)
+        d[key] = e
+        fd, tmp = tempfile.mkstemp(dir=d0); json.dump(d, os.fdopen(fd, "w"), indent=1); os.replace(tmp, p)
     EOF
     ```
 
-    `SEND` → send the message to both sides; `SUPPRESS` → send nothing and list the pair in Step 5's report as `already told, unchanged`. A changed `status`/`phase` on either side re-arms the flag — that is new information worth a message.
+    Run it with `MODE=claim` first. `SUPPRESS` → send nothing and list the pair in Step 5's report as `already told, unchanged`. `SEND` → send the message to both sides; when both sends succeed run `MODE=confirm`, and when either fails run `MODE=release` so the next round retries. A claim left by a round that died expires after 15 minutes. A changed `status`/`phase` on either side re-arms the flag — that is new information worth a message.
 - **Unmanaged topic (Step 2d):** **suggest, never auto-spawn** a manager — report the topic, its live workers and the command that would start one. When the operator says go, apply the spawn readiness precondition. If the topic page is absent, suggest creating the page (manager work) together with the spawn.

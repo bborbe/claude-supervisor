@@ -3088,5 +3088,80 @@ class AgesFlagTest(unittest.TestCase):
         self.assertEqual(["ffffffff", "inf", "no transcript", "quiet"], rows[0])
 
 
+class CloserReadScansBack(unittest.TestCase):
+    """A closer followed by a compaction/recap block must still read as the closer.
+
+    Measured 2026-11-28, panes 293 and 212: both rendered a complete closer, both were
+    tailed by a `⮾ Compacted while idle` / `recap:` block, and the single-final-block
+    reader returned `class=none` — so the drive leg fail-closed a finished or idle
+    manager to `unverifiable` and re-carded it every round. The fix reads a bounded
+    window of the last N assistant blocks and returns the newest one carrying a
+    `👤 You:` line, skipping a trailing compaction/recap notice.
+    """
+
+    SID = "cccccccc-3333-4333-8333-cccccccccccc"
+
+    def setUp(self):
+        # Earlier classes stub `last_assistant_text` and leak it; restore the real
+        # reader so these cases exercise the file read, and clear the per-session
+        # caches since each case builds its own transcript under the same SID.
+        wnm.last_assistant_text = _REAL_LAST_ASSISTANT_TEXT
+        wnm._BLOCKS_CACHE.clear()
+        wnm._TEXT_CACHE.clear()
+
+    def transcript(self, entries):
+        fd, path = tempfile.mkstemp(prefix="wnm-scan-", suffix=".jsonl")
+        os.close(fd)
+        with open(path, "w", encoding="utf-8") as handle:
+            for entry in entries:
+                handle.write(json.dumps(entry) + "\n")
+        self.addCleanup(os.unlink, path)
+        return path
+
+    @staticmethod
+    def block(text):
+        return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+    def rec(self, path):
+        return {"session_id": self.SID, "transcript": path}
+
+    def test_a_closer_tailed_by_a_compaction_notice_still_reads(self):
+        closer = "…\n\U0001F464 You: pick — 1. do the thing"
+        path = self.transcript([
+            self.block(closer),
+            self.block("⯾ Compacted while idle"),
+        ])
+        rec = self.rec(path)
+        self.assertEqual(wnm.closer_from_transcript(rec), "pick — 1. do the thing")
+        # The old single-final-block read saw only the compaction block -> none. This is
+        # the regression: revert the N-block scan and this class's SC1 fails here.
+        self.assertEqual(wnm.last_assistant_text(rec).strip(), "⯾ Compacted while idle")
+        self.assertEqual(wnm.closer_class(rec), "ask")
+
+    def test_a_closer_tailed_by_a_recap_block_still_reads(self):
+        closer = "\U0001F464 You: nothing — continuing"
+        path = self.transcript([
+            self.block(closer),
+            self.block("recap: ran the sweep, armed the watcher"),
+        ])
+        rec = self.rec(path)
+        self.assertEqual(wnm.closer_from_transcript(rec), "nothing — continuing")
+        self.assertEqual(wnm.closer_class(rec), "routine")
+
+    def test_only_a_compaction_block_reads_as_none(self):
+        path = self.transcript([self.block("⯾ Compacted while idle")])
+        rec = self.rec(path)
+        self.assertEqual(wnm.closer_from_transcript(rec), "")
+        self.assertEqual(wnm.closer_class(rec), "none")
+
+    def test_the_newest_closer_wins_over_an_older_one(self):
+        path = self.transcript([
+            self.block("\U0001F464 You: pick — 1. old decision"),
+            self.block("\U0001F464 You: nothing — continuing"),
+            self.block("⯾ Compacted while idle"),
+        ])
+        self.assertEqual(wnm.closer_from_transcript(self.rec(path)), "nothing — continuing")
+
+
 if __name__ == "__main__":
     unittest.main()
