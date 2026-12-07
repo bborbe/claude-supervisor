@@ -1,0 +1,97 @@
+# The stop endpoint
+
+`POST /api/1.0/stop` is the operator's Stop click from vault-ui. It stands one
+task, goal or topic page down, clears its flag and closes its recorded session.
+There is no owner check: the click is the operator's own act. Loopback-only,
+JSON, a bounded body and no write deadline — the fleet routes' gate, shared with
+`POST /api/1.0/managers/park`, because the close can outlast the server's 60 s
+WriteTimeout.
+
+## Request
+
+```json
+{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>"}
+```
+
+A body that is not JSON, a `kind` other than `task`, `goal` or `topic`, an empty
+name or vault, a vault beginning with `-`, a value with a line break, or a vault
+or name longer than 512 bytes is `400` (`{"error": {"code", "message"}}`) and
+nothing runs. A method other than `POST` is `405`, a non-loopback caller `403`,
+a non-JSON content type `415`.
+
+## Serialised and bounded
+
+The stop takes the same one-at-a-time slot as `POST /api/1.0/managers/drive` and
+`POST /api/1.0/managers/park`: one drive, park or stop runs per daemon, so a stop
+never closes a session a drive is typing into or a park is closing. A busy slot
+queues the request, as the park does; a request whose connection ends while it
+is queued is a `500` and nothing was written.
+
+Once the slot is held the whole stop runs under a 4-minute bound (`StopTimeout`)
+detached from the request: a client that disconnects does not stop close-worker.py
+halfway. Every vault-cli and script call runs under that bound (each script also
+under its own runner timeout; close-worker.py under `CloseWorkerTimeout`, 3 min).
+
+## Steps, in order
+
+1. **Read the session** — `vault-cli --vault <vault> <kind> get -- <name> claude_session_id`.
+   It runs first and is the page-existence check. A failed read →
+   `refused:page-unreadable` with that step's output (vault-cli's stderr
+   included) as `detail`, and **nothing is written**: no marker, no flag change,
+   no close.
+2. **Stand-down markers** — what `/supervisor:stop <name>` does by name:
+   - every kind: `<python> <scripts>/manager-liveness.py --stop --subject=<name> --branch=<kind>`
+   - task: also `<python> <scripts>/task-standdown.py --subject=<name> --vault=<vault>`
+   - goal: also `<python> <scripts>/goal-standdown.py --subject=<name> --vault=<vault>`
+   - topic: the marker only; no page script exists.
+
+   `<scripts>` is the directory of `--close-worker-script`, so the marker scripts
+   come from the same claude-supervisor install as the close. A stand-down
+   step is OK only on exit 0 with the verdict `stopped`; `no-task`, `no-goal`,
+   `ambiguous` and `cannot-tell` are failed steps, and the stop goes on.
+3. **Clear the flag** — `vault-cli --vault <vault> <kind> set --by operator -- <name> flag false`
+   (`--by` is omitted for a topic, whose `set` does not take it). A failure is a
+   failed step; the stop goes on.
+
+   An empty session from step 1 → `stopped`, no close.
+4. **Close** — close-worker.py through the park's closer. Exit 0 → `closed`. A
+   refusal → `refused:<token>` with the script's sentence as `detail`; a closer
+   that could not run → `refused:close-worker-unrunnable`.
+
+## Response
+
+Every well-formed request is `200`:
+
+```json
+{
+  "vault": "v", "kind": "task", "name": "T",
+  "session_id": "<sid or empty>",
+  "result": "stopped | closed | refused:<token>",
+  "detail": "…",
+  "steps": [{"step": "stop-marker", "ok": true, "output": "…"}]
+}
+```
+
+Step names, in run order: `read-session`, `stop-marker`, `task-standdown`,
+`goal-standdown`, `clear-flag`, `close`. A failed step's `output` carries the
+command's stderr, so the real reason is visible.
+
+**`result` does not summarise the steps.** A failed marker, stand-down or flag
+step does not stop the run: the stop still closes the session and answers `200`
+with `result: closed` (or `stopped`). A caller that needs every write to have
+landed reads `steps[].ok`, not `result` alone.
+
+## Environment
+
+The marker, stand-down and close-worker.py scripts run with the daemon's own
+environment; `pkg.ScriptRunner` takes no per-call environment, so
+`CLAUDE_CODE_SESSION_ID` is not stripped from it. That is safe on the assumption
+that the daemon itself runs outside any Claude Code session (launchd), so the
+variable is unset in its environment; a daemon started from inside a session
+would hand that session's id to the scripts.
+
+## Idempotent
+
+Every step can run twice: a second call re-writes the markers, re-clears the
+flag and retries the close. That is how vault-ui's Close button retries a
+refused close.
