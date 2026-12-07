@@ -8,6 +8,17 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a flagged topic-manager open no longer times out on the manager count, and the fleet board renders in under half the time.** `topic-spawn.py --topic-open` counted managers by running the whole `fleet-board.py --json` with no timeout. That run took 103 s on 2026-12-07, past the 30 s the claude-wrapper open endpoint allows this ceiling check, so every open on a flagged topic was refused `spawn-refused: … did not finish within 30s`. The count now comes from the new `fleet-board.py --manager-count` under a 20 s timeout; a timeout reads as an unreadable count. `--manager-count` skips the vault-wide task stamp walk: `build_grouping` decides the manager role in Rule 1 alone, so the manager set is unchanged (measured 4 s, 19 managers, equal to the `--json` count). The board itself, measured under load average 70–90, went from 38–94 s to 13–22 s, with roles unchanged for every session present in both runs:
+  - `vault_index()` reads a task's `goals` / `managed_by` frontmatter only when asked, instead of opening ~69k task files (6.5 s → 0.2 s).
+  - The stamp walk reads 600 characters first and reads the whole file only when it is stamped.
+  - `who-needs-me` answers transcript ages from one listing of `PROJECTS_DIR` instead of one glob per session (4,549 globs, ~500k `lstat` calls).
+  - `exit-record-coverage.last_seen()` compares fixed-width stamp strings and parses only the winner. It agrees with the `strptime` path on all 818 live pane logs.
+  - `fleet-colours.last_colour()` scans backwards over an mmap. It agrees with the forward scan on 400 live transcripts.
+
+  Every fast path is pinned to its old answer in `scripts/tests/test_fleet_board_walk.py`. Change set: `scripts/fleet-board.py`, `scripts/fleet-sessions.py`, `scripts/who-needs-me.py`, `scripts/exit-record-coverage.py`, `scripts/fleet-colours.py`, `scripts/topic-spawn.py`, `scripts/tests/test_fleet_board_walk.py`, `CHANGELOG.md`.
+
 ## v0.408.2
 
 - fix: **a truncated session id is refused as a `--liveness-ref`, and a failed delivery now records its cause.** The store cannot tell `owner:aaf410bf` from a producer label, so it accepted the post and the card died at delivery as "has no live process with a tty" — a dead session that never existed (measured 2026-12-07: the posting session had read the 8-character id as one). `_producer_or_refuse()` now refuses an explicit ref whose `owner:`/`session:` subject is hex-only and not a 32-character dashless UUID, before the store call, naming the value; every producer label (`drive-escalate`, `exit-observer-keeper`, `fleet-keeper`, `keeper-census`, `sweep-gate`) and the default `owner:<producer-id>` path are untouched. Separately, `recordAttempt(itemId, 'failed')` posted only `{carrier, outcome}` while the cause sat in `target.reason` a few lines above, so a failure was persisted with nothing to diagnose it; the attempt body now carries `reason`. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `server/message-delivery.mjs`, `server/message-delivery.test.mjs`, `CHANGELOG.md`.

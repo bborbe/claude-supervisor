@@ -104,28 +104,32 @@ def fleet_manager_ceiling() -> int | None:
 def fleet_manager_count() -> int | None:
     """Live managers fleet-wide, the fleet manager excluded. None when unreadable.
 
-    Read from `fleet-board.py --json`, whose per-session `role` is the classification
-    the cap counts — never from a name suffix, which a worker's label can also carry.
+    Read from `fleet-board.py --manager-count`, the same `role` classification the
+    board's `--json` carries — never from a name suffix, which a worker's label can also
+    carry — but without rendering the whole board.
+
+    ⚠️ **Bounded, and that bound is the fix.** This used to run the full `--json` board
+    with no timeout; measured 2026-12-07 at 103 s, it overran the 30 s the claude-wrapper
+    open endpoint gives this ceiling check, so every flagged topic open was refused
+    `spawn-refused: … did not finish within 30s`. `COUNT_TIMEOUT` sits under that 30 s,
+    and a timed-out count is `None` — the caller's unreadable-count path — so the check
+    answers instead of being killed.
     """
-    probe = subprocess.run(
-        [sys.executable, os.path.join(REPO, "scripts", "fleet-board.py"), "--json"],
-        capture_output=True, text=True,
-    )
+    try:
+        probe = subprocess.run(
+            [sys.executable, os.path.join(REPO, "scripts", "fleet-board.py"), "--manager-count"],
+            capture_output=True, text=True, timeout=COUNT_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if probe.returncode != 0:
         return None
-    try:
-        doc = json.loads(probe.stdout)
-    except ValueError:
-        return None
-    sessions = doc.get("sessions")
-    if not isinstance(sessions, list):
-        return None
-    return sum(
-        1 for s in sessions
-        if isinstance(s, dict)
-        and s.get("role") == "manager"
-        and (s.get("label") or "") != "Fleet Manager"
-    )
+    out = probe.stdout.strip()
+    return int(out) if out.isdigit() else None
+
+
+COUNT_TIMEOUT = 20
+"""Seconds `fleet_manager_count()` waits — under the wrapper's 30 s ceiling-check budget."""
 
 
 def main(argv: list[str]) -> int:
