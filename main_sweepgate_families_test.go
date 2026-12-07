@@ -38,6 +38,9 @@ var _ = ginkgo.Describe("gateConfigsFromVaults", func() {
 		Vault:    "/vaults/private-personal",
 		Subjects: []string{"Deploy"},
 		Interval: sweepgate.DefaultInterval,
+		// The arm-marker store is machine-global; the assertion below checks no
+		// family overrides it with its own sessions root.
+		StateDir: "/state/sweep-gate",
 	}
 
 	ginkgo.It("yields the single global config when the daemon serves one family", func() {
