@@ -27,8 +27,10 @@ Each case guards one claim:
 import importlib.util
 import io
 import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "goal-standdown.py")
@@ -42,6 +44,7 @@ class GoalStanddownTest(unittest.TestCase):
     def setUp(self):
         self.writes = []
         self.removals = []
+        self.marker_clears = []
         self._orig = (
             gs.goals,
             gs.set_field,
@@ -49,6 +52,7 @@ class GoalStanddownTest(unittest.TestCase):
             gs.field_present,
             gs.goal_show,
             gs.config_vaults,
+            gs.clear_state_marker,
         )
         gs.goals = lambda vault: ["A Goal"]
         gs.set_field = lambda name, key, value, vault: (
@@ -61,6 +65,10 @@ class GoalStanddownTest(unittest.TestCase):
         # The fallback lookup: a readable vault with no match by default.
         gs.goal_show = lambda subject, vault: ("", {}, True)
         gs.config_vaults = lambda: []
+        # The sweep-gate marker clear shells out to a sibling script; stub the seam.
+        gs.clear_state_marker = lambda name, branch: (
+            self.marker_clears.append((name, branch)) or None
+        )
 
     def tearDown(self):
         (
@@ -70,6 +78,7 @@ class GoalStanddownTest(unittest.TestCase):
             gs.field_present,
             gs.goal_show,
             gs.config_vaults,
+            gs.clear_state_marker,
         ) = self._orig
 
     def run_main(self, argv):
@@ -269,6 +278,33 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(1, code)
         self.assertEqual("cannot-tell\tA Goal", out[0])
+
+    def test_clear_also_removes_the_state_marker(self):
+        """The marker is a consumer now: a clear that leaves it holds the row."""
+        code, out = self.run_main(["--clear", "--subject", "A Goal"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("cleared\tA Goal", out[0])
+        self.assertEqual(self.marker_clears, [("A Goal", "goal")])
+
+    def test_a_clear_that_cannot_remove_the_marker_is_cannot_tell(self):
+        gs.clear_state_marker = lambda name, branch: "manager-liveness.py timed out"
+        code, out = self.run_main(["--clear", "--subject", "A Goal"])
+
+        self.assertEqual(1, code)
+        self.assertEqual("cannot-tell\tA Goal", out[0])
+
+    def test_clear_state_marker_removes_the_file_through_manager_liveness(self):
+        """The argv is load-bearing: the stubs above would pass on a wrong flag or branch."""
+        real = self._orig[6]
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "goal--a-goal.stopped")
+            with open(marker, "w", encoding="utf-8") as handle:
+                handle.write("2026-11-30T12:08:21+0100")
+            with mock.patch.dict(os.environ, {"MANAGER_LIVENESS_STATE_DIR": tmp}):
+                reason = real("A Goal", "goal")
+            self.assertIsNone(reason)
+            self.assertFalse(os.path.exists(marker))
 
     def test_clear_needs_a_subject(self):
         with self.assertRaises(SystemExit):

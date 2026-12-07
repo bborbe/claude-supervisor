@@ -6,19 +6,21 @@ Why this exists
 `task-standdown.py` stamps `stopped: true` + `stop_date` on a task page, and that pair
 is what the wrapper's flagged tick reads (`claude-wrapper/pkg/flagged_rows_vaultapi.go`,
 `taskFields`). A **goal** had no such field: `/supervisor:stop <goal>` wrote only
-`goal--<base>.stopped` into the liveness state dir, and the flagged tick never consults
-that file for goals — it populates `Stopped`/`StopDate` only for `kind == "task"`, so a
-stood-down goal manager was **resumed** on ABSENT. This writes the page field, the same
-read path the task tier uses, so a deliberately stopped goal stays stopped.
+`goal--<base>.stopped` into the liveness state dir, and at the time the flagged tick read
+that file for no kind, so a stood-down goal manager was **resumed** on ABSENT. This
+writes the page field, the same read path the task tier uses, so a deliberately stopped
+goal stays stopped.
 
-The manager marker is not removed: `manager-liveness.py --stop` still writes
-`<branch>--<base>.stopped` (a deliberate stand-down must not read as a lapse). This adds
-the page field on top, exactly as the task tier does.
+`manager-liveness.py --stop` still writes `<branch>--<base>.stopped` (a deliberate
+stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
+marker. Since claude-wrapper's flagged tick reads the marker for every kind, the marker
+is a consumer too — so `--clear` removes both. Clearing only the page field left the row
+held by the marker, which is the disagreement this module's clear verb exists to end.
 
 Usage
 -----
     goal-standdown.py --subject "<goal>" [--vault <name-or-path>]          stamp stopped + stop_date
-    goal-standdown.py --clear --subject "<goal>" [--vault <name-or-path>]  clear them
+    goal-standdown.py --clear --subject "<goal>" [--vault <name-or-path>]  clear both, page and marker
     goal-standdown.py --check --subject "<goal>" [--vault <name-or-path>]  report, write nothing
 
 `--vault` takes a registered vault NAME or its absolute path. `vault-cli` matches
@@ -30,9 +32,9 @@ owns it.
 Output — one line on stdout, `<verdict>` TAB `<name-or-empty>`:
 
   stopped      both keys written
-  cleared      both keys removed
+  cleared      both keys removed, and the `<goal--slug>.stopped` marker with them
   would-stamp  `--check`: the goal is unstamped, a stamp would write both keys
-  would-clear  `--check`: the goal is stamped, a clear would remove both keys
+  would-clear  `--check`: the goal is stamped, a clear would remove both keys and the marker
   no-goal      no goal named <subject> resolves in the vault
   ambiguous    the name matched more than one goal
   cannot-tell  the vault read or the write failed. ⚠️ Never collapsed into `no-goal`:
@@ -214,6 +216,36 @@ def clear_field(name, key, vault):
     return None
 
 
+def manager_liveness_script():
+    """The sibling script that owns the stand-down marker's path."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+
+
+def clear_state_marker(name, branch):
+    """Remove `<branch>--<slug>.stopped` via the script that owns its path.
+
+    `None` on success, a reason string on failure. The path is never re-composed here:
+    `manager-liveness.py --clear-standdown` resolves the prefixed record AND its legacy
+    twin, which a local `<branch>--<slug>` guess would miss.
+
+    ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
+    including a same-titled subject in another vault, and a legacy unprefixed
+    `<slug>.stopped` that may have been written for a goal or topic of that name. That is
+    the accepted cost of a machine-local marker file, and the reason the page field stays
+    the primary stop.
+    """
+    proc = run([sys.executable, manager_liveness_script(),
+                "--clear-standdown", "--subject", name, "--branch", branch], timeout=30)
+    if proc is None:
+        # `run()` collapses OSError and TimeoutExpired into None, so the message must
+        # not claim a timeout: a missing or unexecutable sibling lands here too.
+        return "could not run manager-liveness.py (missing, unexecutable or timed out)"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
 def field_present(name, key, vault):
     """Whether `key` still resolves on the goal — the clear's own verification."""
     cmd = ["vault-cli", "goal", "get", name, key]
@@ -295,6 +327,14 @@ def clear(args):
             print("cannot-tell\t%s" % name)
             print("could not clear %s: %s" % (key, reason), file=sys.stderr)
             return 1
+    # The sweep-gate marker is a consumer as well as a record (claude-wrapper's flagged
+    # tick reads it for every kind), so a clear that leaves it behind does not clear the
+    # stand-down. Failure here is `cannot-tell`: the row would still be held.
+    reason = clear_state_marker(name, "goal")
+    if reason:
+        print("cannot-tell\t%s" % name)
+        print("could not clear the stand-down marker: %s" % reason, file=sys.stderr)
+        return 1
     print("cleared\t%s" % name)
     return 0
 
