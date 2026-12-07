@@ -25,6 +25,11 @@ type Vault struct {
 	ClaudeScript    string `json:"claude_script"`
 	WorkerLauncher  string `json:"worker_launcher"`
 	ManagerLauncher string `json:"manager_launcher"`
+	// SessionProjectDir is the directory this vault's sessions run in when it is
+	// not the vault itself. Every `seibert-*` vault names the same shared
+	// directory, because the cc-seibert* launchers cd there rather than into the
+	// vault they serve.
+	SessionProjectDir string `json:"session_project_dir"`
 }
 
 // VaultLister returns the configured vaults.

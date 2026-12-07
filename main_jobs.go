@@ -7,6 +7,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -307,6 +309,11 @@ func splitSessions(value string) []string {
 // Every directory is resolved by WithDefaults; the interval is restored from the
 // flag afterwards, because WithDefaults turns a zero interval into the package
 // default and 0 is this flag's documented "disabled" value.
+//
+// The vault's session_project_dir is resolved here, not only in the daemon's
+// per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
+// tick|invariant`) admit exactly the managers the daemon admits. A manual check
+// that answered differently from the running gate would be worse than no check.
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
@@ -323,7 +330,29 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		return cfg
 	}
 	resolved.Interval = interval
+	vaults := readConfiguredVaults(context.Background())
+	resolved.SessionProjectDir = projectDirForVaultPath(vaults, resolved.Vault)
+	// Populated here as well as per family: the one-shot modes and the mux handler
+	// are built from this constructor, and without it the sibling-ambiguity guard
+	// is inert exactly where an operator runs a manual check.
+	resolved.SiblingVaults = siblingVaultsFor(
+		vaults, vaultNameForPath(vaults, resolved.Vault), resolved.SessionProjectDir,
+	)
 	return resolved
+}
+
+// readConfiguredVaults returns vault-cli's configured vaults, or nil when the
+// list cannot be read.
+//
+// A nil list widens nothing: every gate then keeps the vault-path-only cwd check,
+// which is the pre-existing behaviour rather than a guess at a directory.
+func readConfiguredVaults(ctx context.Context) []pkg.Vault {
+	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	if err != nil {
+		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
+		return nil
+	}
+	return vaults
 }
 
 // newManagerCensus builds the per-manager lifecycle census that
@@ -701,10 +730,227 @@ func startHeartbeatPoster(
 // Both are periodic and long-lived, so they are started together rather than
 // inline in main: main is at its funlen ceiling, and grouping them keeps the
 // startup order of the serving path readable.
-func startDaemonJobs(ctx context.Context, supervisor pkg.Supervisor, sweepGate sweepGateFlags) {
-	go startSweepGate(ctx, sweepGateConfigFromFlags(sweepGate))
+func startDaemonJobs(
+	ctx context.Context,
+	supervisor pkg.Supervisor,
+	sweepGate sweepGateFlags,
+	families []pkg.FamilyConfig,
+) {
+	// One gate per family: the tick is a subject's only wake source, and a gate
+	// bound to one vault withholds every other vault's arms. Measured 2026-12-07:
+	// the consolidation onto -family left a single gate on private-personal, so
+	// every seibert-brogrammers arm logged `armed in vault seibert-brogrammers`
+	// and its manager never ran.
+	for _, cfg := range sweepGateConfigs(ctx, sweepGate, families) {
+		go startSweepGate(ctx, cfg)
+	}
 
 	// The startup deadline is the only verb that can clear a child stuck in
 	// `starting`: it never emits an init event, so nothing else reaches it.
 	go startStartupSweeper(ctx, supervisor, pkg.StartupSweepInterval)
+}
+
+// sweepGateConfigs returns one gate config per vault family the daemon serves.
+//
+// A single family yields exactly the config the global flags describe, which is
+// the single-vault daemon's behaviour unchanged. A consolidated daemon yields one
+// per family, each carrying that family's vault, topics and cadence — the values
+// its own pre-consolidation daemon ran with.
+//
+// The arm-marker StateDir stays the global one in every config: the markers are
+// machine-global, so each gate must read the whole store and withhold the arms
+// belonging to another vault.
+func sweepGateConfigs(
+	ctx context.Context,
+	flags sweepGateFlags,
+	families []pkg.FamilyConfig,
+) []sweepgate.Config {
+	// One vault-cli read for the whole expansion: the constructor already resolved
+	// the primary's project dir, and resolving it again per family would shell out
+	// once more for an answer this pass already holds.
+	return gateConfigsFromVaults(
+		sweepGateConfigFromFlags(flags), families, readConfiguredVaults(ctx),
+	)
+}
+
+// gateConfigsFromVaults expands the base config over the families a daemon
+// serves, using the configured vaults to resolve each family's path and
+// session_project_dir.
+//
+// Split from sweepGateConfigs so the expansion is testable without shelling out
+// to vault-cli: the exec is the part a unit test must not depend on.
+func gateConfigsFromVaults(
+	base sweepgate.Config,
+	families []pkg.FamilyConfig,
+	vaults []pkg.Vault,
+) []sweepgate.Config {
+	base.SessionProjectDir = projectDirForVaultPath(vaults, base.Vault)
+	base.SiblingVaults = siblingVaultsFor(
+		vaults, vaultNameForPath(vaults, base.Vault), base.SessionProjectDir,
+	)
+	if len(families) <= 1 {
+		return []sweepgate.Config{base}
+	}
+	configs := make([]sweepgate.Config, 0, len(families))
+	for _, family := range families {
+		name := strings.TrimSpace(family.Vault.Name)
+		if name == "" {
+			continue
+		}
+		cfg := base
+		// An unconfigured vault still gets a path: the family's own, then the
+		// primary's. A gate with no vault is silently disabled, so an unreadable
+		// vault-cli list must not take the whole family offline.
+		cfg.Vault = vaultPathForName(vaults, name, family.Vault.Path)
+		if strings.TrimSpace(cfg.Vault) == "" {
+			cfg.Vault = base.Vault
+		}
+		cfg.SessionProjectDir = projectDirFor(vaults, name)
+		cfg.SiblingVaults = siblingVaultsFor(vaults, name, cfg.SessionProjectDir)
+		// Per-subject files are keyed by slug alone, so two families ticking the
+		// same slug would overwrite each other's digest — and a digest that flips
+		// is a verdict change, which fires the manager wake every pass. Each gate
+		// gets its own output root; the arm markers stay in the shared StateDir.
+		cfg.OutputDir = filepath.Join(base.StateDir, "vaults", gateOutputDirName(name))
+		// The settled-ask memory is slug-keyed too: shared, one family's settled
+		// ask would suppress the other's identical slug.
+		cfg.SettledDir = filepath.Join(cfg.OutputDir, "settled")
+		if len(family.Topics) > 0 {
+			cfg.Subjects = append([]string(nil), family.Topics...)
+		}
+		if family.Interval > 0 {
+			cfg.Interval = family.Interval
+		}
+		configs = append(configs, cfg)
+	}
+	if len(configs) == 0 {
+		return []sweepgate.Config{base}
+	}
+	return configs
+}
+
+// gateOutputDirName turns a vault name into a directory name for that gate's own
+// files. Anything outside the safe alphabet becomes a dash, and a name that had to
+// be changed gets a short suffix of its original, so two vault names can never
+// sanitize onto one directory and share a digest.
+func gateOutputDirName(vaultName string) string {
+	trimmed := strings.TrimSpace(vaultName)
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		case r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, trimmed)
+	if safe == "" || safe == "." || safe == ".." {
+		return "unknown-vault"
+	}
+	if safe == trimmed {
+		return safe
+	}
+	digest := sha256.Sum256([]byte(trimmed))
+	return safe + "-" + hex.EncodeToString(digest[:3])
+}
+
+// vaultPathForName resolves a family's vault path from vault-cli config, falling
+// back to the path the family itself carries.
+func vaultPathForName(vaults []pkg.Vault, name, fallback string) string {
+	for _, vault := range vaults {
+		if vault.Name == name && vault.Path != "" {
+			return vault.Path
+		}
+	}
+	return fallback
+}
+
+// projectDirFor returns the named vault's configured session_project_dir, or ""
+// when the vault configures none.
+func projectDirFor(vaults []pkg.Vault, name string) string {
+	for _, vault := range vaults {
+		if vault.Name == name {
+			return strings.TrimSpace(vault.SessionProjectDir)
+		}
+	}
+	return ""
+}
+
+// siblingVaultsFor returns the roots of the other vaults whose sessions run from
+// the same session_project_dir as the named vault.
+//
+// These are the vaults an unregistered arm cannot be told apart from: the cwd is
+// identical for every one of them, so a sibling holding the same page slug makes
+// the arm ambiguous. An empty project dir has no siblings — it binds to one vault.
+//
+// Compared by resolved path, not by the configured string: `~/x`, `/Users/…/x` and
+// a symlinked spelling of the same directory all name one project dir, and a
+// string compare would miss the sibling — silently reinstating the cross-tick this
+// refusal exists to prevent.
+func siblingVaultsFor(vaults []pkg.Vault, name, projectDir string) []string {
+	projectDir = strings.TrimSpace(projectDir)
+	if projectDir == "" {
+		return nil
+	}
+	want := canonicalPath(projectDir)
+	siblings := make([]string, 0, len(vaults))
+	for _, vault := range vaults {
+		if vault.Name == name || strings.TrimSpace(vault.Path) == "" {
+			continue
+		}
+		other := strings.TrimSpace(vault.SessionProjectDir)
+		if other == "" {
+			continue
+		}
+		if canonicalPath(other) == want {
+			siblings = append(siblings, vault.Path)
+		}
+	}
+	return siblings
+}
+
+// projectDirForVaultPath returns the session_project_dir of the vault configured
+// at dir, or "" when no entry matches or it configures none.
+//
+// Matched by resolved path rather than by name: -sweep-gate-vault carries a path,
+// and a name can be spelled several ways across a config that has been renamed.
+func projectDirForVaultPath(vaults []pkg.Vault, dir string) string {
+	name := vaultNameForPath(vaults, dir)
+	if name == "" {
+		return ""
+	}
+	return projectDirFor(vaults, name)
+}
+
+// vaultNameForPath returns the name of the vault configured at dir, or "".
+func vaultNameForPath(vaults []pkg.Vault, dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
+	}
+	want := canonicalPath(trimmed)
+	for _, vault := range vaults {
+		if vault.Path == "" {
+			continue
+		}
+		if canonicalPath(vault.Path) == want {
+			return vault.Name
+		}
+	}
+	return ""
+}
+
+// canonicalPath resolves a path's symlinks, falling back to its absolute form.
+func canonicalPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		if absolute, absErr := filepath.Abs(resolved); absErr == nil {
+			return absolute
+		}
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return absolute
 }
