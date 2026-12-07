@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.93.3
 
 - fix: **`permissions.jsonl` names the answering arm in `via` instead of the shared `wrapper` constant.** The board settled every store answer with `DecidedByStore` and a constant `via: wrapper`, so a gate-answerer answer (`answered_by: supervisor:gate-answerer`) and an operator board click (`answered_by: attention-board`) were indistinguishable in the record. `BoardItem` now carries `answered_by`, and `BoardDelivery.settle` stamps `via: gate-answerer` for the gate-answerer and leaves `wrapper` for every other arm; a by-hand `answer_permission` never touches the store and keeps `wrapper`. Change set: `pkg/board.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: db7548bc-829b-4d34-8931-2f29b14d78e4
 
