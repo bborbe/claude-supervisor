@@ -733,13 +733,15 @@ func startDaemonJobs(
 //
 // The arm-marker StateDir stays the global one in every config: the markers are
 // machine-global, so each gate must read the whole store and withhold the arms
-// belonging to another vault. That withholding is what keeps two vaults sharing
-// one session_project_dir from cross-ticking.
+// belonging to another vault.
 func sweepGateConfigs(
 	ctx context.Context,
 	flags sweepGateFlags,
 	families []pkg.FamilyConfig,
 ) []sweepgate.Config {
+	// One vault-cli read for the whole expansion: the constructor already resolved
+	// the primary's project dir, and resolving it again per family would shell out
+	// once more for an answer this pass already holds.
 	return gateConfigsFromVaults(
 		sweepGateConfigFromFlags(flags), families, readConfiguredVaults(ctx),
 	)
@@ -757,6 +759,9 @@ func gateConfigsFromVaults(
 	vaults []pkg.Vault,
 ) []sweepgate.Config {
 	base.SessionProjectDir = projectDirForVaultPath(vaults, base.Vault)
+	base.SiblingVaults = siblingVaultsFor(
+		vaults, vaultNameForPath(vaults, base.Vault), base.SessionProjectDir,
+	)
 	if len(families) <= 1 {
 		return []sweepgate.Config{base}
 	}
@@ -767,8 +772,15 @@ func gateConfigsFromVaults(
 			continue
 		}
 		cfg := base
+		// An unconfigured vault still gets a path: the family's own, then the
+		// primary's. A gate with no vault is silently disabled, so an unreadable
+		// vault-cli list must not take the whole family offline.
 		cfg.Vault = vaultPathForName(vaults, name, family.Vault.Path)
+		if strings.TrimSpace(cfg.Vault) == "" {
+			cfg.Vault = base.Vault
+		}
 		cfg.SessionProjectDir = projectDirFor(vaults, name)
+		cfg.SiblingVaults = siblingVaultsFor(vaults, name, cfg.SessionProjectDir)
 		if len(family.Topics) > 0 {
 			cfg.Subjects = append([]string(nil), family.Topics...)
 		}
@@ -805,12 +817,44 @@ func projectDirFor(vaults []pkg.Vault, name string) string {
 	return ""
 }
 
+// siblingVaultsFor returns the roots of the other vaults whose sessions run from
+// the same session_project_dir as the named vault.
+//
+// These are the vaults an unregistered arm cannot be told apart from: the cwd is
+// identical for every one of them, so a sibling holding the same page slug makes
+// the arm ambiguous. An empty project dir has no siblings — it binds to one vault.
+func siblingVaultsFor(vaults []pkg.Vault, name, projectDir string) []string {
+	projectDir = strings.TrimSpace(projectDir)
+	if projectDir == "" {
+		return nil
+	}
+	siblings := make([]string, 0, len(vaults))
+	for _, vault := range vaults {
+		if vault.Name == name || strings.TrimSpace(vault.Path) == "" {
+			continue
+		}
+		if strings.TrimSpace(vault.SessionProjectDir) == projectDir {
+			siblings = append(siblings, vault.Path)
+		}
+	}
+	return siblings
+}
+
 // projectDirForVaultPath returns the session_project_dir of the vault configured
 // at dir, or "" when no entry matches or it configures none.
 //
 // Matched by resolved path rather than by name: -sweep-gate-vault carries a path,
 // and a name can be spelled several ways across a config that has been renamed.
 func projectDirForVaultPath(vaults []pkg.Vault, dir string) string {
+	name := vaultNameForPath(vaults, dir)
+	if name == "" {
+		return ""
+	}
+	return projectDirFor(vaults, name)
+}
+
+// vaultNameForPath returns the name of the vault configured at dir, or "".
+func vaultNameForPath(vaults []pkg.Vault, dir string) string {
 	trimmed := strings.TrimSpace(dir)
 	if trimmed == "" {
 		return ""
@@ -821,7 +865,7 @@ func projectDirForVaultPath(vaults []pkg.Vault, dir string) string {
 			continue
 		}
 		if canonicalPath(vault.Path) == want {
-			return strings.TrimSpace(vault.SessionProjectDir)
+			return vault.Name
 		}
 	}
 	return ""

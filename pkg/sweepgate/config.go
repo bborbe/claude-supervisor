@@ -41,14 +41,22 @@ type Config struct {
 	Vault string
 	// SessionProjectDir is the directory this vault's sessions run in when it is
 	// not the vault itself — vault-cli config's `session_project_dir`. Every
-	// `seibert-*` vault names `~/Documents/Obsidian/seibert-personal`, because the
-	// cc-seibert* launchers cd there rather than into the vault they serve, so an
+	// `seibert-*` vaults name one shared directory, because the cc-seibert*
+	// launchers cd there rather than into the vault they serve, so an
 	// unregistered manager of this vault legitimately runs outside it.
 	//
 	// Empty means "no widening": a cwd outside the vault is then still withheld,
 	// which is the single-vault default and the behaviour every non-seibert vault
 	// keeps.
 	SessionProjectDir string
+	// SiblingVaults are the other vault roots this daemon serves whose sessions
+	// run from the same SessionProjectDir.
+	//
+	// A shared project dir is not a vault binding: the cwd says "some vault in
+	// this family" and nothing more. A sibling holding a page with the arm's slug
+	// makes the arm ambiguous, and unregisteredSubject refuses rather than ticking
+	// another vault's page.
+	SiblingVaults []string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
 	// Subjects are the subjects the daemon tick always covers. With Armed unset,
