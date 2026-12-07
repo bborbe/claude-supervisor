@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.92.0
 
 - feat: **`POST /api/1.0/stop` serves the operator's Stop click from vault-ui.** Body `{"vault","kind":"task|goal|topic","name"}`. It writes the by-name stand-down markers `/supervisor:stop <name>` writes (`manager-liveness.py --stop` for every kind, plus `task-standdown.py` or `goal-standdown.py` for a task or goal, from the directory of `--close-worker-script`), clears the page's `flag` through `vault-cli … set --by operator`, reads its `claude_session_id`, and closes that session with the park's `close-worker.py` closer. The session read runs first as the page-existence check: a page that cannot be read answers `refused:page-unreadable` and nothing is written. The stop takes the drive and park's one-at-a-time slot and runs under a 4-minute bound detached from the request, so a disconnecting client cannot stop close-worker.py halfway. It answers `200` with `{"vault","kind","name","session_id","result","detail","steps"}`, `result` being `stopped` (no session recorded), `closed`, or `refused:<token>` with close-worker.py's sentence; a failed marker or flag step still answers `closed`, so callers read `steps[].ok`, and a failed step's output carries the command's stderr. No owner check — the click is the operator's own act — and every step is idempotent, so a repeat call retries the close. A malformed body, unknown kind, or vault or name over 512 bytes is `400`. Change set: `pkg/managerfleet/stop.go`, `pkg/handler/stop.go`, `pkg/errors.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `README.md`, and their tests. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
 
