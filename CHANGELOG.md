@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.90.2
 
 - refactor: **move the flagged tick's ledger and session-store readers into `pkg/flagged_tick_ledger.go`.** `pkg/flagged_tick.go` had grown to 2064 lines against the 2000-line lint limit, so `make precommit` failed on master. It was 1946 at v0.89.3, and the `.sleeping`-marker and restart merges pushed it over. The change is a pure move with no behaviour change: `readRows`, `ledgerRows`, `endedSessions`, `sessionStore`, `childLiveness`, `endedAtBySession`, `recentlySpawned`, `mergeChildSpawnTimes`, `labelKey`, `neverOpened` and `neverOpenedManager` move byte-identically, and `flagged_tick.go` drops the `errors` import they alone used. `flagged_tick.go` is now 1787 lines. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_ledger.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
 
