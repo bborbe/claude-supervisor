@@ -699,6 +699,123 @@ FLEET_UNOWNED = ("UNARMED", "STOPPED", "EXITED")
 FLEET_UNKNOWN = ("INVALID",)
 
 
+#: The dedup-key prefix an approve-run card carries — `attention-controller`
+#: `cmd/approve-run` builds `command-approval:<key>`. It is what proves the cited
+#: card came from the approve-run helper rather than from another approve-class
+#: card, and it is the first thing the decline verifier checks.
+APPROVE_DEDUP_PREFIX = "command-approval:"
+
+#: The `target` prefixes that mean MANAGER tier. `attention-controller` PR #418
+#: splits a manager decline from the operator's on exactly this field, and its own
+#: body records why: `answered_by` / `resolved_by` carry the answerer's identity
+#: (`supervisor:gate-answerer`) and the answering session id, not the kinded
+#: subject, so neither can say which tier the card was aimed at.
+MANAGER_TARGET_PREFIXES = ("goal:", "topic:", "fleet")
+
+#: An answer whose value starts here RELEASES the command. `cmd/approve-run`'s
+#: `verdict()` is the authority; this mirrors it narrowly for the decline check.
+RELEASING_ANSWER_PREFIX = "run it"
+
+#: The `decision` value that means declined. `attention-answer.py`'s vocabulary is
+#: `DECISIONS = ("allow", "deny")`, and it writes the value into the card's
+#: `decision` field rather than into `answer`.
+DECLINING_DECISION = "deny"
+
+
+def manager_decline_verdict(card, producer_id, dedup_key):
+    """`(declined, refusal)` for a cited approve card, from its stored record.
+
+    Pure: the caller fetches, this decides. `(True, "")` only when the card is a
+    real store item, approve-class, manager-tier, NOT released, and **bound to
+    this post** — every other shape returns `(False, <clause naming the check>)`.
+
+    ⚠️ The binding is load-bearing, not decoration. Without it a worker that once
+    held a single genuine `DECLINED (manager): <id>` could pass that same id on
+    every later post and lift the gate each time — the id would be verified as
+    real while the guarantee it was verified FOR (this decline, this question)
+    was not. So the cited card must be the posting worker's own
+    (`producer_id`) and must answer the same question (`dedup_key`), which is
+    why a re-post reuses the approve card's own key.
+
+    ⚠️ Fail closed on every branch. A worker passes this id as a string it typed,
+    so an unverified input would let any worker skip its manager by naming a card
+    it holds no decline for — the provenance hole `cmd_decline`'s docstring exists
+    to close ("This is the only producer of those files"). Unknown is not consent:
+    an absent field, an unreadable record and a non-item id all refuse.
+    """
+    if not isinstance(card, dict) or not card.get("item_id"):
+        return False, "the cited card did not resolve in the store"
+    item_id = card.get("item_id")
+    key = str(card.get("dedup_key") or "")
+    if not key.startswith(APPROVE_DEDUP_PREFIX):
+        return False, (
+            f"card {item_id} is not approve-class: its dedup_key does not start "
+            f"{APPROVE_DEDUP_PREFIX!r}")
+    target = str(card.get("target") or "")
+    if not target.startswith(MANAGER_TARGET_PREFIXES):
+        return False, (
+            f"card {item_id} is not manager-tier: its target is {target[:40]!r}, "
+            "which is not goal:/topic:/fleet")
+    if not producer_id or not dedup_key:
+        return False, (
+            f"card {item_id} cannot be bound: the post names no producer or no "
+            "dedup key to bind it to")
+    owner = str(card.get("producer_id") or "")
+    if owner != producer_id:
+        return False, (
+            f"card {item_id} belongs to another producer ({owner[:20]!r}), not "
+            "the session citing it")
+    if key != dedup_key:
+        return False, (
+            f"card {item_id} answers a different question: its dedup_key is "
+            f"{key[:40]!r}, not {dedup_key[:40]!r}")
+    answer = card.get("answer") if isinstance(card.get("answer"), dict) else {}
+    kind = str(answer.get("kind") or "")
+    value = str(answer.get("value") or "")
+    decision = str(card.get("decision") or "")
+    # ⚠️ The verdict is stored in ONE OF TWO FIELDS, and both must be read.
+    # `attention-answer.py` writes `--decision allow|deny` into `decision` and
+    # `--decision 'run it'` (an option label) into `answer: {kind, value}` —
+    # measured 2026-12-06 on the fixed script (v0.407.3, `DECISIONS =
+    # ("allow", "deny")`). Reading only `answer` would refuse every `--decision
+    # deny` card, which is the shape a manager's decline actually takes.
+    if decision:
+        if decision != DECLINING_DECISION:
+            return False, (
+                f"card {item_id} was decided {decision!r}, not denied: only "
+                f"{DECLINING_DECISION!r} is a manager decline")
+    # ⚠️ A card can sit `closed` with NO answer recorded — that is a CLEAR
+    # (filed elsewhere / settled), not a decline. `attention-card-lookup.py`
+    # draws the same distinction: "a card can sit in `closed` with no answer
+    # recorded … treating that as an answer would let it outrank a real one".
+    # An absent answer is therefore UNKNOWN, and unknown never licences the
+    # bypass. `skip` is a decline and carries a `kind` with no value, so this
+    # tests for an ABSENT answer, not for an empty one.
+    elif not kind and not value:
+        return False, (
+            f"card {item_id} carries no recorded answer: a cleared or unanswered "
+            "card is not a manager decline")
+    if value.startswith(RELEASING_ANSWER_PREFIX):
+        return False, (
+            f"card {item_id} was approved, not declined: its stored answer "
+            f"releases ({RELEASING_ANSWER_PREFIX!r})")
+    # ⚠️ WHO answered, not only what — and the discriminator is `resolved_by`,
+    # not the answerer's name. Measured over the last 5,000 store items: all 331
+    # operator answers carry `answered_by: attention-board` and NO `resolved_by`,
+    # while every manager answer carries a `resolved_by` naming the answering
+    # manager session. Keying on the name would be too narrow — it misses any
+    # operator surface that is not the board — whereas an absent `resolved_by` is
+    # the operator's own arm by construction, the same field the permission arm
+    # requires before it releases a gate. Re-posting an operator decline would
+    # ask the same question twice and bypass the 2 h `withinDeclineCooldown`.
+    if not str(card.get("resolved_by") or ""):
+        return False, (
+            f"card {item_id} carries no resolved_by: an operator answer, not a "
+            "manager one — an operator decline keeps its cooldown and is not "
+            "re-posted")
+    return True, ""
+
+
 def manager_first_verdict(*, is_worker, operator_only, declined, answered,
                           asked_at, round_seconds, now, tier, manager_sid,
                           fleet_state):
@@ -927,7 +1044,10 @@ def operator_only_by_form(args, payload):
             "permission_tier", os.path.join(_scripts_dir(), "permission-tier.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        verdict = module.tier_for_payload(payload)
+        # `capped=False`: this payload is the producer's own, handed straight to `post` — no
+        # store has copied or truncated it, so the store-cap refusal would fire on length alone
+        # (measured 2026-12-06: a 2500-character ask refused as "truncated at the store cap").
+        verdict = module.tier_for_payload(payload, capped=False)
     except Exception:
         return False
     if not isinstance(verdict, dict):
@@ -949,8 +1069,16 @@ def keeper_tag(tier, manager_sid, fleet_state):
     return " ".join(parts)
 
 
-def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_only=False):
+def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_only=False,
+                         manager_declined=False):
     """Resolve every input `manager_first_verdict` needs, then decide.
+
+    `manager_declined` is the STORE-VERIFIED decline a caller passes after
+    `manager_decline_verdict` accepted the card it cited. It is ORed with the
+    carrier-derived answer, never substituted for it: a manager that declined an
+    approve card writes no `.answer.json` (only `cmd_decline` writes those, and it
+    never sees an approve card), so without this input condition (b) is
+    unreachable for the one card class the split exists for.
 
     Returns `(accept, reason, manager_sid, round_seconds, keeper_tag)`.
     """
@@ -980,8 +1108,9 @@ def manager_first_inputs(producer_id, dedup_key, explicit_vault="", operator_onl
     accept, reason = manager_first_verdict(
         is_worker=True,
         operator_only=operator_only,
-        declined=bool(answer_matches and answer.get("verdict") == "declined"),
-        answered=bool(answer_matches),
+        declined=bool(manager_declined or (
+            answer_matches and answer.get("verdict") == "declined")),
+        answered=bool(answer_matches or manager_declined),
         asked_at=(entry.get("asked_at") if entry else None),
         round_seconds=round_seconds,
         now=time.time(),
@@ -1481,6 +1610,35 @@ def describe_answer(item):
     return describe_one(item.get("answer"))
 
 
+# ⚠️ A hex-only `--liveness-ref` subject that is not a UUID is the shape a caller
+# copies out of a dedup key, and the store cannot tell it from a label: it
+# accepts the post, and the card later dies at delivery as "has no live process
+# with a tty" — a dead session that never existed. Refuse it before the store
+# call instead. Scoped to an EXPLICIT ref (the default is a full id by
+# construction) and to hex-only subjects: every producer label in the tree
+# (`drive-escalate`, `keeper-census`, `sweep-gate`, …) carries a non-hex
+# character, so the rule needs no allowlist.
+_REF_SUBJECT = re.compile(r"^(?:owner|session):([0-9a-fA-F]+)$")
+_DASHLESS_UUID_LEN = 32
+
+
+def _truncated_ref(ref):
+    """The explicit `--liveness-ref` when its subject is a truncated id, else None.
+
+    A 32-character hex subject is a valid dashless UUID and is accepted; every
+    other hex-only length is not a session id at all, and the short ones are the
+    truncation this catches. A dashed UUID never matches the hex-only pattern.
+    """
+    if not ref:
+        return None
+    match = _REF_SUBJECT.match(ref)
+    if not match:
+        return None
+    if len(match.group(1)) == _DASHLESS_UUID_LEN:
+        return None
+    return ref
+
+
 def _producer_or_refuse(args, out):
     """Return `(producer_id, liveness_ref)`, or None once the refusal is printed.
 
@@ -1522,6 +1680,21 @@ def _producer_or_refuse(args, out):
     # ⚠️ This makes the card outlive its producer, so it must also be BOUNDED —
     # which is why `_expires_at_or_default` moves with it and why the store's
     # own `expires_at` enforcement is the other half of this change.
+    # ⚠️ An explicit ref is taken on trust by the store, which cannot tell a
+    # truncated session id from a label — so a prefix copied out of a dedup key
+    # posts successfully and the card dies later as a dead session. Refuse it
+    # here, before the store call, where the caller still reads the argument it
+    # typed.
+    truncated = _truncated_ref(args.liveness_ref)
+    if truncated:
+        print(
+            f'REFUSED: --liveness-ref "{truncated}" is a truncated session id — '
+            f"{len(truncated.split(':', 1)[1])} hex characters where a full "
+            "36-character UUID (or a 32-character dashless one) belongs. Pass the "
+            "full session id, or a producer label such as `drive-escalate`.",
+            file=out,
+        )
+        return None
     return producer_id, (args.liveness_ref or f"owner:{producer_id}")
 
 
@@ -1760,13 +1933,58 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
         print(f"REFUSED: {err}", file=out)
         return 2
 
+    # ── A cited manager decline is VERIFIED against the store ──────────────
+    # ⚠️ The id arrives as a string the caller typed, so trusting it would let
+    # any worker skip its manager by naming a card it holds no decline for —
+    # exactly the provenance hole `cmd_decline`'s docstring exists to close.
+    # Fail closed on every branch: an unreadable store REFUSES rather than
+    # falling through to the manager-live arm, because a fall-through would
+    # quietly re-route the question to the manager the caller says declined it.
+    manager_declined = False
+    cited = getattr(args, "manager_declined", "") or ""
+    # ⚠️ `cmd_post_batch` shares this helper and its parser has no such flag, and
+    # the test harness passes a `Mock` namespace whose attributes auto-exist.
+    # Neither is a string, and neither is a decline: read only a real one.
+    if not isinstance(cited, str):
+        cited = ""
+    cited = cited.strip()
+    if cited:
+        if not is_store_item_id(cited):
+            print(f"REFUSED: --manager-declined {cited!r} is not a store item id",
+                  file=out)
+            return 2
+        try:
+            card = fetch_item(cited)
+        except urllib.error.HTTPError as err:
+            # ⚠️ Above the URLError clause: HTTPError is its subclass.
+            print(f"REFUSED: --manager-declined {cited}: the store answered "
+                  f"{err.code}; a decline must be verifiable", file=out)
+            return 2
+        except (urllib.error.URLError, TimeoutError, OSError) as err:
+            print(f"REFUSED: --manager-declined {cited}: the store could not be "
+                  f"read ({err}); a decline must be verifiable", file=out)
+            return 2
+        except ValueError as err:
+            # `json.JSONDecodeError` is a `ValueError`; a malformed reply is not
+            # a card and must not be read as one.
+            print(f"REFUSED: --manager-declined {cited}: the store's reply did "
+                  f"not parse ({err})", file=out)
+            return 2
+        declined, refusal = manager_decline_verdict(
+            card, producer_id, args.dedup_key)
+        if not declined:
+            print(f"REFUSED: {refusal}", file=out)
+            return 2
+        manager_declined = True
+
     # ── The manager-first gate — one helper, both posting arms ─────────────
     # ⚠️ `--force` does NOT bypass this. The other refusals in this file honour
     # it; a rule a worker can switch off with a flag is advisory, and this one
     # is the operator's ruling.
     accept, reason, manager_sid, round_seconds, tag = manager_first_inputs(
         producer_id, args.dedup_key, getattr(args, "vault", "") or "",
-        operator_only=operator_only_by_form(args, payload))
+        operator_only=operator_only_by_form(args, payload),
+        manager_declined=manager_declined)
     if not accept:
         code = _refuse_and_route(args, producer_id, reason, manager_sid,
                                  round_seconds, payload, out, tag)
@@ -1999,7 +2217,18 @@ def describe_client(item):
     return rendered
 
 
-def cmd_poll(item_id, out=sys.stdout, answered_at=False):
+def describe_target(item):
+    """The item's target, with the schema's fail-open reading of an empty one.
+
+    ⚠️ An empty `target` reads as `operator`: that is the schema's own default
+    and the same reading the controller's `IsOperator()` gives it. Printing the
+    raw value would leave a pre-migration card looking like a tier the reader
+    could not name — the ambiguity a woken manager needs resolved, not restated.
+    """
+    return (item.get("target") or "").strip() or "operator"
+
+
+def cmd_poll(item_id, out=sys.stdout, answered_at=False, target=False):
     if not is_store_item_id(item_id):
         # ⚠️ Refused here rather than at the store's 404, and that placement is
         # the whole point: a short id and an unknown full id both printed
@@ -2084,6 +2313,10 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         and item.get("state") == "open"
     ):
         print("OPEN", file=out)
+        # OPEN is exactly the state a manager faces when it needs to know whose
+        # card it is looking at, so the flag covers this terminal too.
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     answered_by = item.get("answered_by") or ""
     # The client evidence rides with the actor on every terminal that names an
@@ -2106,6 +2339,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         # hours-old answer a fresh window.
         if answered_at and item.get("answered_at"):
             print(f"ANSWERED_AT: {item.get('answered_at')}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Two terminals of their own, from 2026-10-20. Both are answers the
     # operator GAVE, so neither is `NOT_OPERATOR_ANSWERED`, and neither is
@@ -2123,6 +2358,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
             print(f"ANSWERED_BY: {answered_by}", file=out)
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     if verdict == attribution.HIDDEN:
         print("HIDDEN", file=out)
@@ -2130,6 +2367,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
             print(f"ANSWERED_BY: {answered_by}", file=out)
         if answered_client:
             print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+        if target:
+            print(f"CARD_TARGET: {describe_target(item)}", file=out)
         return 0
     # ⚠️ Not a failure of the poll — the poll succeeded and the item DID move.
     # It is a refusal to treat that movement as the operator's answer, so a
@@ -2141,6 +2380,8 @@ def cmd_poll(item_id, out=sys.stdout, answered_at=False):
         print(f"ANSWERED_BY: {answered_by}", file=out)
     if answered_client:
         print(f"ANSWERED_CLIENT: {answered_client}", file=out)
+    if target:
+        print(f"CARD_TARGET: {describe_target(item)}", file=out)
     return 0
 
 
@@ -2219,6 +2460,19 @@ def main(argv=None):
         help="the session this card is about (id or prefix); required when an "
              "option or payload names /reload-plugins",
     )
+    # The worker-side half of the manager-decline split. `attention-controller`
+    # `cmd/approve-run` exits 6 with `DECLINED (manager): <id>` when a MANAGER
+    # declined an approve card; the worker re-posts the question here with that
+    # id, and the gate's `manager-declined` arm accepts it. ⚠️ The id is
+    # VERIFIED against the store before it can lift the gate — see
+    # `manager_decline_verdict`; a self-asserted id would be a provenance forge.
+    post.add_argument(
+        "--manager-declined",
+        default="",
+        help="the store item id of an approve card a MANAGER declined (the id "
+             "in `DECLINED (manager): <id>`, exit 6). Verified against the "
+             "store: approve-class, manager-tier by target, and not released",
+    )
 
     batch = sub.add_parser("post-batch")
     batch.add_argument("--dedup-key", required=True)
@@ -2272,6 +2526,9 @@ def main(argv=None):
     poll.add_argument("--answered-at", action="store_true",
                       help="also print `ANSWERED_AT: <rfc3339>` for an answered item (opt-in; "
                            "the default output is unchanged)")
+    poll.add_argument("--target", action="store_true",
+                      help="also print `CARD_TARGET: <value>` — the tier that must answer the card "
+                           "(opt-in; the default output is unchanged)")
 
     args = parser.parse_args(argv)
     try:
@@ -2281,7 +2538,7 @@ def main(argv=None):
             return cmd_post_batch(args)
         if args.cmd == "decline":
             return cmd_decline(args)
-        return cmd_poll(args.item_id, answered_at=args.answered_at)
+        return cmd_poll(args.item_id, answered_at=args.answered_at, target=args.target)
     except urllib.error.HTTPError as err:
         # Each command handles its own HTTP errors, so reaching here means the
         # failure predates the item lookup — which is why no item is named: this

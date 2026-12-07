@@ -2,7 +2,7 @@
 """Classify every attention card in a window and report what reached the operator.
 
 One command reads `GET /api/1.0/attention/history` for a whole window, classifies
-each card into one of six classes, and prints per class: count, percent, median
+each card into one of nine classes, and prints per class: count, percent, median
 wait, p90 wait, answerer split and producer tier.
 
 ⚠️ Card bodies never reach disk. `payload` is read in memory to classify and is
@@ -14,16 +14,47 @@ a marker string planted in a fixture card's body.
 measures ("did this class reach the operator?"). Classifying by it would make the
 answerer split trivially correlated with the class.
 
-## The six classes — decision procedure, first match wins
+## The nine classes — decision procedure, first match wins
 
 | class | matched when (first match wins) |
 |---|---|
+| `manager-produced` | `producer_kind: manager`, or `producer_kind: session` whose `producer_id` is a registered manager session |
+| `cron-produced` | `producer_kind: cron` |
+| `hook-mirror` | `provenance_class: hook` — a copy of a session's own closer line |
 | `operator-only` | `interrupt_class == decision`, a `you run:` hand-over, a payload matching the irreversible-verb pattern, or an **answerable** card whose payload/option labels match the shared operator-word set (`scripts/attention_operator_words.py`: prod, deploy / make apply / make buca, merge, release, secret / credential / token, live trade, TDR, `approve:`) |
 | `routine-permission` | a tool-permission prompt (`Bash:` / `Write(` / `Edit(` / `Monitor:` …), or an approve card whose option is `run it` |
 | `noise` | no `options` and no choice listed in the payload — informational/status |
 | `scope` | text names a scope or plan choice |
 | `manager-answerable` | any other answerable card — a routine yes/no a manager answers under policy |
 | `unclear` | none of the above |
+
+## The producer and provenance exclusions (operator's ruling, 2026-12-04)
+
+Two producer-side populations have no manager above them, and one provenance class
+is not a question at all — none of the three can be answered by a manager, however
+long it stays open:
+
+* **`manager-produced`** — a card a manager session raised has no manager above it.
+  `producer_kind` names `manager` directly, but a manager session is filed as
+  `producer_kind: session`, so it is resolved through the worker-manager registry
+  at `~/.claude/state/worker-manager/<sid>.json`: the file is named after the
+  manager's own session id, `branch` carries its tier (`goal` / `topic` / `fleet`)
+  and `subject` its name. ⚠️ A session with **no** registry file is a worker — the
+  absence is the signal, never a promotion. ⚠️ Do not resolve by `target` or by the
+  anchor page: the census's ledger carries no tier, and keying role on the anchor
+  exported the fleet manager as a worker (measured 2026-11-11). The registry path
+  is overridable with `SUPERVISOR_WORKER_MANAGER_DIR` for tests.
+* **`cron-produced`** — a cron job's card, likewise with no manager above it.
+* **`hook-mirror`** — a `provenance_class: hook` card is a mirror of a session's own
+  closer line, superseded in a median of 66 s. It is not a question anyone could
+  answer: 83 % of manager-targeted cards closed this way, unanswered by
+  construction rather than by neglect.
+
+**Precedence is producer → provenance → content**, and it is checked first so a card
+that is both a manager-produced card and a hook mirror lands in the producer class.
+Excluding them leaves `manager-answerable` measuring what its name claims: the
+routine yes/no a **worker** raises for its manager. Every class still counts into
+the same total, so nothing is silently dropped.
 
 The scope versus manager-answerable boundary is the weak one and the confusion
 table names it. `routine-permission` is checked before the irreversible-verb rule
@@ -91,11 +122,19 @@ MAX_PAGES = int(os.environ.get("ATTENTION_CENSUS_MAX_PAGES", "40"))
 LEDGER_DIR = os.environ.get(
     "SUPERVISOR_LEDGER_DIR", os.path.expanduser("~/.local/state/claude-supervisor/sessions")
 )
+# One file per manager session, named after that manager's own session id. Presence
+# is the signal: a session with no file here is a worker, never the reverse.
+MANAGER_DIR = os.environ.get(
+    "SUPERVISOR_WORKER_MANAGER_DIR", os.path.expanduser("~/.claude/state/worker-manager")
+)
 OUT_DIR = os.environ.get(
     "ATTENTION_CENSUS_OUT", os.path.expanduser("~/.claude/state/attention-census")
 )
 
 CLASSES = (
+    "manager-produced",
+    "cron-produced",
+    "hook-mirror",
     "operator-only",
     "scope",
     "routine-permission",
@@ -230,12 +269,59 @@ def classify_text(item):
     return " ".join(parts)
 
 
-def classify(item):
-    """One of CLASSES. Content and type only — never `answered_by`."""
+def is_manager_session(sid, manager_dir=MANAGER_DIR):
+    """True when `sid` is a registered manager session.
+
+    The registry writes one file per manager session, named after that manager's
+    own sid (`branch` carries the tier, `subject` the name). A session with no
+    file is a worker — absence is the signal, and a read failure must never
+    promote a worker into the producer class.
+    """
+    sid = str(sid or "")
+    if not UUID.match(sid):
+        return False
+    try:
+        return os.path.exists(os.path.join(manager_dir, f"{sid}.json"))
+    except OSError:
+        return False
+
+
+def producer_class(item, manager_dir=MANAGER_DIR):
+    """`manager-produced` / `cron-produced`, or None for a worker's card.
+
+    `producer_kind` names `manager` and `cron` directly; a manager session is
+    filed as `session`, so it is resolved through the worker-manager registry by
+    its `producer_id`. ⚠️ Never resolve by `target` or by the anchor page — the
+    census's ledger carries no tier, and keying role on the anchor exported the
+    fleet manager as a worker (measured 2026-11-11).
+    """
+    kind = str(item.get("producer_kind") or "").strip().lower()
+    if kind == "cron":
+        return "cron-produced"
+    if kind == "manager":
+        return "manager-produced"
+    if kind == "session" and is_manager_session(item.get("producer_id"), manager_dir):
+        return "manager-produced"
+    return None
+
+
+def classify(item, manager_dir=MANAGER_DIR):
+    """One of CLASSES. Content, producer and provenance — never `answered_by`."""
     options = item.get("options") or []
     interrupt = str(item.get("interrupt_class") or "").lower()
     stripped = payload_text(item).lstrip()
     text = classify_text(item)
+
+    # 0. Producer, then provenance — both before any content rule. A card its own
+    #    manager or a cron job raised has no manager above it, and a Stop-hook
+    #    mirror is a copy of a session's own closer line nobody could answer, so
+    #    counting either measured a bar the routing can never reach. Producer
+    #    first, so a card that is both lands in the producer class.
+    produced = producer_class(item, manager_dir)
+    if produced:
+        return produced
+    if str(item.get("provenance_class") or "").strip().lower() == "hook":
+        return "hook-mirror"
 
     # 1. A `decision` card or an explicit `you run:` hand-over is the operator's.
     if interrupt == "decision":
@@ -342,11 +428,11 @@ def percentile(values, fraction):
     return ordered[index]
 
 
-def aggregate(items, ledger_dir=LEDGER_DIR):
+def aggregate(items, ledger_dir=LEDGER_DIR, manager_dir=MANAGER_DIR):
     """Per-class stats, in CLASSES order."""
     buckets = {cls: [] for cls in CLASSES}
     for item in items:
-        buckets[classify(item)].append(item)
+        buckets[classify(item, manager_dir)].append(item)
 
     total = len(items) or 1
     rows = []
@@ -378,7 +464,7 @@ def aggregate(items, ledger_dir=LEDGER_DIR):
 # ------------------------------------------------------------------- the output
 
 
-def write_csv(path, items, ledger_dir=LEDGER_DIR):
+def write_csv(path, items, ledger_dir=LEDGER_DIR, manager_dir=MANAGER_DIR):
     """Ids, classes, timestamps, answerers, tiers — never a payload."""
     with open(path, "w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
@@ -400,7 +486,7 @@ def write_csv(path, items, ledger_dir=LEDGER_DIR):
             writer.writerow(
                 [
                     item.get("item_id", ""),
-                    classify(item),
+                    classify(item, manager_dir),
                     item.get("asked_at", ""),
                     item.get("answered_at", ""),
                     "" if wait is None else round(wait, 1),
@@ -438,8 +524,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Classify every attention card in a window and report by class.",
         epilog=(
-            "manager-answerable excludes any card whose payload or option labels match "
-            "the operator-only word set (scripts/attention_operator_words.py): "
+            "manager-answerable excludes, in this order: (1) cards a manager or cron "
+            "job produced — a manager session is resolved through "
+            f"{MANAGER_DIR}/<sid>.json; (2) provenance_class=hook mirrors of a "
+            "session's own closer line; (3) any card whose payload or option labels "
+            "match the operator-only word set (scripts/attention_operator_words.py): "
             f"{OPERATOR_WORD_PATTERN}"
         ),
     )

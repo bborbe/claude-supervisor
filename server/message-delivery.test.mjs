@@ -468,6 +468,39 @@ test('an answer with no park to settle records the attempt as failed', async () 
   await ticks[0]()
   assert.equal(posts.length, 1)
   assert.equal(posts[0].body.outcome, 'failed')
+  // The cause is what makes a `failed` record diagnosable: without it the record says a
+  // delivery did not happen and nothing about why.
+  assert.equal(
+    posts[0].body.reason,
+    'agent a1 has no parked prompt to settle — a card for an idle session is not this arm\'s to deliver',
+  )
+})
+
+test('a second failure cause records a different reason, so the cause is not a constant', async () => {
+  // Same item, same producer, two parked prompts instead of none. If the reason were a
+  // constant (or the outcome echoed back) these two records would be indistinguishable,
+  // which is the state the field exists to end.
+  const posts = []
+  const ticks = harness({
+    open: [{ item_id: 'i1', answer_mechanism: 'message' }],
+    items: {
+      i1: {
+        item_id: 'i1',
+        state: 'answered',
+        answer_mechanism: 'message',
+        producer_id: 'sess-1',
+        answer: { kind: 'text', value: 'done' },
+      },
+    },
+    agents: agentsOf(['a1', 'sess-1']),
+    pending: pendingOf(['req-1', 'a1'], ['req-2', 'a1']),
+    log: () => {},
+    posts,
+  })
+  await ticks[0]()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].body.outcome, 'failed')
+  assert.match(posts[0].body.reason, /has 2 parked/)
 })
 
 test('an answer for a session another server holds records nothing', async () => {

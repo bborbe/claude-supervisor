@@ -112,6 +112,15 @@ class CloseLineTest(unittest.TestCase):
         self.assertNotIn("type", line)
         self.assertNotIn("event", line)
 
+    def test_answerer_pair_is_stamped_no_answerer(self):
+        # A reaped close settles no gate. Stamping the pair keeps it joinable like the
+        # hook's other close sites; omitting it would derive `pre_change_unknown`.
+        mod = load_module()
+        line = json.loads(mod.close_line({"item_id": "i", "session_id": "s"}, 42.0))
+        self.assertEqual(line["answerer_kind"], "no_answerer")
+        self.assertEqual(line["answerer_session"], "")
+        self.assertEqual(mod.ANSWERER_NO_ANSWERER, "no_answerer")
+
     def test_closed_by_is_not_a_hook_event_name(self):
         # Reusing a hook name would make a reap indistinguishable from the event
         # that really closed the item.

@@ -172,6 +172,77 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class TestReservation(unittest.TestCase):
+    """The reservation: a dispatch that would cross the bound is never started.
+
+    Without it the bound is a check-before-dispatch, so the overshoot is a whole
+    dispatch -- the one already in flight when the clock reached the bound (396 s on the
+    2026-12-07 round). These tests fail on the pre-reservation script, which has no
+    `--dispatch-seconds` argument at all.
+    """
+
+    def test_a_dispatch_that_would_cross_the_bound_is_terminal(self):
+        """`elapsed` alone is under the bound; `elapsed + last dispatch` is not."""
+        args = standard(now=at(500), swept=1, total=3) + [
+            "--dispatch-seconds",
+            "200",
+            "--remaining",
+            "A",
+            "--remaining",
+            "B",
+        ]
+        code, out, _ = run(args)
+        self.assertEqual(code, 3, out)
+        self.assertTrue(out.startswith("TERMINAL:"), out)
+        self.assertIn("elapsed 500s + last dispatch 200s >= budget 600s", out)
+
+    def test_a_preventive_stop_reports_zero_overshoot(self):
+        """Nothing overshot, so the overshoot is 0 -- never a negative number."""
+        args = standard(now=at(500), swept=1, total=3) + [
+            "--dispatch-seconds",
+            "200",
+            "--remaining",
+            "A",
+            "--remaining",
+            "B",
+        ]
+        _, out, _ = run(args)
+        self.assertIn("overshoot=0s", out)
+        self.assertIn("last-dispatch=200s", out)
+
+    def test_a_dispatch_that_fits_continues(self):
+        args = standard(now=at(300), swept=1, total=3) + ["--dispatch-seconds", "200"]
+        code, out, _ = run(args)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("CONTINUE "), out)
+
+    def test_the_first_dispatch_is_allowed(self):
+        """No `--dispatch-seconds` on the first check: there is nothing to reserve."""
+        code, out, _ = run(standard(now=at(590), swept=0, total=3))
+        self.assertEqual(code, 0, out)
+
+    def test_an_absolute_stop_reports_the_overshoot_and_the_last_dispatch(self):
+        """The 2026-12-07 shape: 996 s against 600 s, last dispatch 396 s."""
+        args = standard(now=at(996), swept=3, total=27) + ["--dispatch-seconds", "396"]
+        args += sum([["--remaining", "g%d" % i] for i in range(24)], [])
+        code, out, _ = run(args)
+        self.assertEqual(code, 3, out)
+        self.assertIn("overshoot=396s", out)
+        self.assertIn("last-dispatch=396s", out)
+
+    def test_a_first_dispatch_that_crosses_the_budget_stops_the_loop(self):
+        """The first dispatch is allowed; the check after it stops the loop."""
+        args = standard(now=at(700), swept=1, total=3) + [
+            "--remaining",
+            "A",
+            "--remaining",
+            "B",
+        ]
+        code, out, _ = run(args)
+        self.assertEqual(code, 3, out)
+        self.assertIn("last-dispatch=none", out)
+
+
 class TestProgress(unittest.TestCase):
     def test_an_absent_total_renders_a_question_mark(self):
         """A leg that does not know its set size still gets a bound."""
@@ -230,6 +301,12 @@ class TestRefusals(unittest.TestCase):
 
     def test_a_non_integer_count_is_refused(self):
         self.assert_refused(standard(now=at(10), swept="three"))
+
+    def test_a_negative_dispatch_seconds_is_refused(self):
+        self.assert_refused(standard(now=at(10)) + ["--dispatch-seconds", "-5"])
+
+    def test_a_non_integer_dispatch_seconds_is_refused(self):
+        self.assert_refused(standard(now=at(10)) + ["--dispatch-seconds", "slow"])
 
     def test_a_missing_start_is_refused(self):
         code, out, _ = run(["--now", at(10)])

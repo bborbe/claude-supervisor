@@ -34,6 +34,11 @@ rule, so read it there rather than re-deriving it here. Act on line 1, never on 
   live owner.**
 - **`waiting`** — an `open`; this gate never authorises one. Report `WAITING`.
   **Open no new worker** for that goal here; leave opening to `/supervisor:open`.
+- **`page-defect`** — the subject records no session id, but a LIVE session carries its name.
+  The manager exists and the page lost its stamp. Report `Page defect: <subject> — a live
+  session carries this name, the page records none`; **open nothing** and repair the page.
+  ⚠️ Never fold this into `waiting`: an `open` says "nobody is home", and this says the
+  opposite — the only thing missing is the write.
 - **`report`** — a higher tier owns the row. Report the goal and leave its rows to that tier.
 
 ⚠️ **If the script is absent or errors, `hold`** — an unresolved owner is never permission to act.
@@ -74,13 +79,21 @@ tier down. The sweep is the product; everything else is delegated.
    the act leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, before each goal's
    sweep dispatch, run
    `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-sweep-budget.py"
-   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …` — one
+   --started-at "<that stamp>" --swept <n> --total <m> --remaining "<goal>" …
+   --dispatch-seconds "<the previous dispatch's measured duration>"` — one
    `--remaining` per goal still unswept, so the `TERMINAL:` line names every one — and
    act on its leading token: `CONTINUE` (exit 0) dispatches the next sweep; `TERMINAL:`
    (exit 3) **stops dispatching** — report every goal it names as `Not swept (budget)`
    and carry them to the next round, never silently; `REFUSED` (exit 2) means the read
    failed or the `--remaining` names do not match the remainder, so there is no bound —
    say so and take neither branch. **One clock for the whole loop, never one per goal.**
+   ⚠️ **Measure each dispatch and pass its duration as `--dispatch-seconds` on the next
+   check.** Read `date +%s` immediately before and after each dispatch and pass the
+   difference; omit the flag on the first check, because there is no previous dispatch
+   and the first dispatch is always allowed. This turns the bound into a reservation:
+   the loop stops when `elapsed + dispatch-seconds` would cross the bound, so a slow
+   dispatch cannot consume the next goal's window. The `TERMINAL:` line names the
+   overshoot and the last dispatch's duration — quote them on the report.
    The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
@@ -108,8 +121,12 @@ tier down. The sweep is the product; everything else is delegated.
    - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save`
      (exit **10** is success; never feed it a table on stdin).
    - **Drive** — dispatch the **goal-drive act leg** (`agents/goal-drive.md`) with that
-     tracked-set path and classification. It reaps a finished worker, nudges a stuck one, and
-     resumes a dead one under its own reaping/nudging rules; carry its one-line verdict.
+     tracked-set path and classification, and **name the tier it must ask as: `tier: topic`.**
+     Its takeover gate is the same script you ran, but a goal round's leg defaults to
+     `--tier goal`; unnamed, it asks one rung below the keeper you just proved is this tier,
+     answers `report topic`, and leaves every row you resolved `act` untouched. It reaps a
+     finished worker, nudges a stuck one, and resumes a dead one under its own reaping/nudging
+     rules; carry its one-line verdict.
    ⚠️ **The sweep is not optional** — a goal-drive leg dispatched without the tracked-set path
    and classification has no population and drives nothing (the round-6 finding).
 
@@ -170,7 +187,7 @@ Waiting
   <goal> — new work waits for a goal manager; no worker was opened
   none
 Not swept (budget)
-  <goal> — budget exhausted at <n>/<m>; carried to the next round
+  <goal> — budget exhausted at <n>/<m>; carried to the next round (overshoot=<n>s last-dispatch=<n>s)
   none
 Sweep
   <goal> — <n>/<m> swept — <the topic-sweep-budget verdict line, verbatim>

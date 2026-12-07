@@ -238,6 +238,67 @@ class ProducerTier(unittest.TestCase):
         self.assertEqual(CENSUS.resolve_tier(card(producer_id="agent_1"), tempfile.mkdtemp()), "unknown")
 
 
+class ProducerAndProvenance(unittest.TestCase):
+    """SC1/SC2 — manager-, cron- and hook-produced cards leave `manager-answerable`.
+
+    The registry is the only signal for a manager session filed as
+    `producer_kind: session`, and its absence must leave a worker a worker.
+    """
+
+    SID = "cfd87fe5-9c6e-483e-82a4-a7f3ce6d7c06"
+
+    def _registry(self, branch="goal"):
+        registry = tempfile.mkdtemp()
+        with open(os.path.join(registry, f"{self.SID}.json"), "w", encoding="utf-8") as handle:
+            json.dump({"branch": branch, "subject": "X Goal Manager"}, handle)
+        return registry
+
+    def test_manager_kind_is_manager_produced(self):
+        self.assertEqual(CENSUS.classify(card(producer_kind="manager")), "manager-produced")
+
+    def test_cron_kind_is_cron_produced(self):
+        self.assertEqual(CENSUS.classify(card(producer_kind="cron")), "cron-produced")
+
+    def test_registry_resolved_manager_session_is_manager_produced(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, self._registry()), "manager-produced")
+
+    def test_fleet_manager_session_is_manager_produced(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, self._registry("fleet")), "manager-produced")
+
+    def test_session_without_registry_file_stays_a_worker(self):
+        item = card(producer_kind="session", producer_id=self.SID)
+        self.assertEqual(CENSUS.classify(item, tempfile.mkdtemp()), "manager-answerable")
+
+    def test_non_uuid_producer_is_never_promoted(self):
+        item = card(producer_kind="session", producer_id="agent_1")
+        self.assertEqual(CENSUS.classify(item, self._registry()), "manager-answerable")
+
+    def test_hook_mirror_is_its_own_class(self):
+        self.assertEqual(CENSUS.classify(card(provenance_class="hook")), "hook-mirror")
+
+    def test_producer_outranks_the_hook_mirror(self):
+        item = card(producer_kind="manager", provenance_class="hook")
+        self.assertEqual(CENSUS.classify(item), "manager-produced")
+
+    def test_totals_still_sum_with_the_new_classes(self):
+        items = [
+            card(item_id="1", producer_kind="manager"),
+            card(item_id="2", producer_kind="cron"),
+            card(item_id="3", producer_kind="session", producer_id=self.SID),
+            card(item_id="4", provenance_class="hook"),
+            card(item_id="5"),
+        ]
+        rows = CENSUS.aggregate(items, ledger_dir=tempfile.mkdtemp(), manager_dir=self._registry("fleet"))
+        by_class = {row["class"]: row["count"] for row in rows}
+        self.assertEqual(sum(by_class.values()), len(items))
+        self.assertEqual(by_class["manager-produced"], 2)
+        self.assertEqual(by_class["cron-produced"], 1)
+        self.assertEqual(by_class["hook-mirror"], 1)
+        self.assertEqual(by_class["manager-answerable"], 1)
+
+
 STOP = datetime(2026, 11, 21, tzinfo=timezone.utc)
 
 

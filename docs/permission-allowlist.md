@@ -54,20 +54,70 @@ fails when it disagrees with the forms the fixture exercises.
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
 | `ref-delete` | `git branch -d/-D`, `git tag -d`, `git update-ref -d` |
+| `ref-create` | `git tag <name>` — creating a tag, which a later push publishes. The list-mode flags (`-l`, `--contains`, `--no-contains`, `--points-at`, `--merged`, `--no-merged`, `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`, `-n`) and `-v`/`--verify` are listings and stay `manager`, expansions included — a listing cannot create or delete |
 | `irreversible-delete` | `rm` outside `/tmp/`, `git reset --hard`, `git clean`, `stash drop`, `find -delete`, `gh repo delete` |
 | `cluster-mutation` | `delete`, `apply` without `--dry-run`, `create`, `patch`, `edit`, `exec`, `port-forward`, `cp` on a dev wrapper |
 | `cluster-unknown-env` | bare `kubectl` or an unknown wrapper — the environment cannot be read from the command |
 | `secret` | a credential path in any token or `file_path` (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.config/gh`, `~/Library/Keychains`, `.netrc`, `.credentials.json`, `.teamvault.json`, `.git-credentials`, `.npmrc`, `.pypirc`, `id_*` keys, `*.pem`, `*.key`, any `.env*`, any `.claude.json`, `~/.claude` named as a directory), a whole-tree read of a broad directory (`grep -r`/`ls -R`/`find`/`du`/`tree`/`rg`, or a glob read, over `/`, `/Users`, `~`, or `~/.claude`/`~/.config`/`~/Library`), a secret CLI (`teamvault-cli`, `security find-*`), `kubectl get secret`, any `kubectl get -o yaml/json` |
 | `permission-grant` | writing `~/.claude/settings*.json`, `git config --global` |
-| `publish` | email/chat send, `gh release`, a tag push, `gh pr comment`/`review`, `gh api` writes, `curl` writes to a non-localhost URL, `docker push`, `npm publish` |
+| `publish` | email/chat send, `gh release`, a tag push, `gh pr review`, `gh issue create`/`comment`, `gh api` writes, `curl` writes to a non-localhost URL, `docker push`, `npm publish` |
 | `remote-host` | `ssh`, `scp`, `rsync` |
 | `live-trade` | `trade-create`/`trade-close`, `trading-api-write`, a trading-prod MCP mutation |
 | `service-restart` | `launchctl`/`systemctl` restarts — except `launchctl kickstart … com.bborbe.attention-watcher` |
 | `privilege` | `sudo`, `doas`, `su` |
-| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion, `eval`, `source` |
+| `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion **the classifier cannot resolve** (a `for VAR in <literal words>` loop IS resolved — see below), `eval`, `source` |
 
 ⚠️ **Deliberate carve-out: `rm` confined to `/tmp/`.** Every target under `/tmp/` (no `..`) is a
 worker's own scratch and goes to the manager; any other `rm` is `irreversible-delete`.
+
+⚠️ **A `for` loop over literal words is resolved, not refused.** `for w in kubectlnukedev kubectlquant;
+do timeout 8 $w -n default get ns; done` is classified by the two programs it can actually run, so
+it is `manager`. The resolution is fail-closed: a word list carrying `$`, a glob, a brace list or a
+substitution is not resolved and the command word stays `unverifiable` (`for f in *; do $f; done`).
+⚠️ A bound word carrying whitespace is **field-split exactly as the shell splits it**, because an
+unquoted `$var` runs every field: `for c in "git push --force origin x"; do $c; done` is
+`force-push/ref-delete`, not `manager`. Reading the whole word as one program name was a fail-open
+(found in review, 2026-12-06).
+The outcome is whatever the concrete programs decide — the row's own example,
+`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
+`kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
+command word was a variable. Measured 2026-12-06: the same shape previously parked as
+`unverifiable`, which named only the variable and never a reason.
+
+## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
+
+`CLAUDE.md` § Git describes what a PreToolUse hook auto-approves; this page describes the tier a
+*parked* call gets. They cannot be identical — no git subcommand is ever `allowlist` here, because
+`git status` runs `core.fsmonitor` — so the test is not "the same list", it is "the same verdict on
+operator tier". As of 2026-12-06 that holds for `git tag` list mode; these are the remaining
+differences, named rather than left implied:
+
+| Shape | `CLAUDE.md` § Git | This classifier |
+|---|---|---|
+| `git tag --contains` / `--merged` / `--points-at` / `-l` | auto-approved (read-only) | `manager` — agrees on "not operator" |
+| `git tag -v` / `--verify` | not named | `manager` — this list is wider |
+| `git tag --sort` / `--format` / `--column` / `--ignore-case` / `--omit-empty` / `-n` | not named | `manager` — this list is wider |
+| `git tag <name>` (create) | not named | `operator` / `ref-create` |
+| `git tag $X` where `$X` could be a flag | refused (a `$var` word) | `unverifiable` — agrees |
+| any git read (`git status`, `git log`, …) | auto-approved | `manager`, never `allowlist` (`core.fsmonitor`) |
+
+The two wider rows are deliberate: `-v` verifies a signature and the formatting flags only change
+how a listing prints, so none of them can create or delete a ref. Widening `CLAUDE.md`'s hook set to
+match is a separate change to a different file, not implied by this one.
+
+✅ **`gh pr comment` — settled 2026-12-06: it is `manager`, not `publish`.** The classifier used
+to enforce `publish`, so a worker could not comment on its own PR without a 15-minute operator park
+(measured 2026-12-06 on `bborbe/claude-supervisor#1192` and `#1193`), while
+`~/.claude/CLAUDE.md` § Never Reply As Operator exempts exactly that — *"comments on and replies
+within a PR / MR you are working on are always allowed and never gated"*. Two authorities
+contradicted each other, so one had to change, and the exemption wins: a PR comment is reversible
+(edit or delete), reaches no secret, merges nothing and deploys nothing. **`gh pr review` stays
+`publish`** — it submits a verdict on someone else's change, which the same rule excludes — and so
+do `gh issue create`/`comment`, which reply to a person outside the PR's diff. The classifier
+cannot tell "a PR you are working on" from any other PR, so that condition remains a behavioural
+rule the worker follows; what this arm guarantees is that the operator is not asked. Cost of the
+choice, recorded so it is reviewable: a worker may now comment on a PR it is not working on
+without an operator in the loop — an out-of-scope public comment, removed by deleting it.
 
 ## The old deny list — the four classes the forms above implement
 
@@ -360,7 +410,7 @@ answer marker, so neither is counted as the operator's.
 **Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
-a TDR, any `approve:`. Also left: an `approve`-class card, a pick with no recommended option or
+a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
 with several, a hook menu (an `AskUserQuestion` modal — answered by keystroke, never by text), a
 pick whose producer is not a worker session, and any pick whose scope the answerer cannot tie to
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
@@ -375,6 +425,24 @@ supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answe
 tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, of the store
 history's 21 answered pick cards 17 carry a `delivered` report from that carrier (1 `failed`, 3
 none).
+
+## A routine approve-run card — the third row the answerer takes
+
+A headless worker's parked command reaches the operator as a `command-approval:` card, and
+`attention-controller#413` targets it at `goal:<the manager's subject>` so the goal manager can
+answer it. `scripts/gate-answer-check.py` answers it only when all four mechanical clauses hold —
+there is no rubric here, because the command tier is the classifier's answer, not the model's:
+
+| Clause | Enforced by | Fails as |
+|---|---|---|
+| the key | `dedup_key` starts `command-approval:` (the class alone is self-report) | `escalate` |
+| the target | the stored `target` is `goal:<a goal this manager serves>`, from `--self` | `escalate`, naming `target` |
+| the command tier | the fenced command re-classifies `manager`/`allowlist` via `permission-tier.py` `tier_for("Bash", …)` and runs no script file | `escalate` — `operator tier`, `script file`, or `unresolved` on error/timeout |
+| the option | exactly one `recommended` option | `escalate`, naming the option |
+
+⚠️ The answer is the **bare** label (`run it`), not `Manager answer, via supervisor: run it`:
+`attention-controller` `cmd/approve-run` `verdict()` releases only when the stored `answer.value`
+starts with `run it`. `--answerer manager` carries the manager voice, not the text.
 
 ## Standing grants — asking once for a permission you will keep hitting
 

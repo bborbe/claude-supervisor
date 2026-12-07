@@ -12,8 +12,10 @@ Covers the two decisions that make an answer safe to route:
   * the 409 itself -- the status covers more than one failure, so the body's
     `error.code` names which: ITEM_CLOSED (the card left the queue, so no arm
     can answer it) must read differently from ALREADY_ANSWERED (another arm's
-    verdict landed first). A code the arm cannot read falls back to the generic
-    line, because a body it cannot parse is not evidence of either.
+    verdict landed first), and from MANAGER_TIER_ANSWER_GRACE (the card is open
+    but held for a manager for a bounded window -- a retry, not a dead end). A
+    code the arm cannot read falls back to the generic line, because a body it
+    cannot parse is not evidence of either.
     ⚠️ **ITEM_CLOSED names no cause** — the store does not record why a card
     left, so the line states that rather than picking one; only
     ALREADY_ANSWERED claims a specific fact, and that fact is the verdict's
@@ -121,7 +123,7 @@ class AnswerGateTest(unittest.TestCase):
              mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
              mock.patch.object(aa, "ATTENTION_STATE_DIR", tempfile.mkdtemp()), \
              mock.patch.object(aa, "_sleep", lambda _s: None):
-            rc = aa.cmd_answer("i1", "arm", self.REG, out=out, decision=decision)
+            rc = aa.cmd_answer("i1", aa.DEFAULT_ARM, self.REG, out=out, decision=decision)
         return rc, out.getvalue(), posted
 
     def test_winner_prints_target(self):
@@ -163,7 +165,7 @@ class AnswerGateTest(unittest.TestCase):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
                 "payload": "Bash: git status"}
         rc, out, _ = self._run(
-            item, post=lambda *_: {"answered_at": "t", "answered_by": "arm"}, decision="allow"
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"}, decision="allow"
         )
         self.assertEqual(rc, 0)
         self.assertIn("ANSWERED:", out)
@@ -178,10 +180,35 @@ class AnswerGateTest(unittest.TestCase):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
                 "payload": "Bash: git status"}
         rc, _, posted = self._run(
-            item, post=lambda *_: {"answered_at": "t", "answered_by": "arm"}, decision="deny"
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"}, decision="deny"
         )
         self.assertEqual(rc, 0)
         self.assertEqual(posted.call_args.args[3], "deny")
+
+    def test_permission_answer_names_the_live_invocation(self):
+        # A card whose hook invocation is live is settled by NAMING that
+        # invocation. Posting the answering session instead is refused 409 by the
+        # claim guard, which is what closed 102 of 110 woken gates unanswered.
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status", "can_release": True,
+                "invocation_id": "abc123"}
+        rc, out, posted = self._run(
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"},
+            decision="allow"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "abc123")
+        self.assertIn("RESOLVED_BY: invocation:abc123", out)
+
+    def test_permission_answer_without_a_claim_keeps_the_old_resolver(self):
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status"}
+        rc, _, posted = self._run(
+            item, post=lambda *_, **__: {"answered_at": "t", "answered_by": "arm"},
+            decision="allow"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "")
 
     def test_lost_permission_race_never_delivers(self):
         item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
@@ -218,6 +245,22 @@ class AnswerGateTest(unittest.TestCase):
         self.assertIn("ALREADY_ANSWERED:", out)
         self.assertNotIn("LOST:", out)
         self.assertIn("verdict from another arm", out)
+        self.assertNotIn("TARGET", out)
+
+    def test_manager_tier_answer_grace_is_named_and_time_bounded(self):
+        # The card is OPEN and answerable; the store holds it for a manager for a
+        # bounded window. Reporting this through the generic `LOST:` line told the
+        # operator the card might already be answered or gone -- a false dead end
+        # for a refusal one retry seconds later clears. The line must name the
+        # code, the arm and the window, and must never read as `LOST:`.
+        item = {"item_id": "i1", "answer_mechanism": "message", "producer_id": "p1"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"))
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertNotIn("LOST:", out)
+        self.assertIn(aa.DEFAULT_ARM, out)   # the arm that was refused is named
+        self.assertIn("time-bounded", out)   # it is a window, not a terminal refusal
+        self.assertIn("retry after the 120 s grace window", out)
         self.assertNotIn("TARGET", out)
 
     def test_body_less_409_falls_back_to_the_generic_line(self):
@@ -287,6 +330,19 @@ class AnswerGateTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("ALREADY_ANSWERED:", out)
         self.assertIn("do not deliver", out)
+        self.assertNotIn("DELIVERY", out)
+
+    def test_manager_tier_answer_grace_on_a_permission_card_never_delivers(self):
+        # The live symptom: a manager answering a tier-manager permission card
+        # inside the 120 s window got `LOST:`, read as a dead card. It is a
+        # time-bounded hold, so the line must say so and must not deliver.
+        item = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": "p1",
+                "payload": "Bash: git status"}
+        rc, out, _ = self._run(item, post=_conflict("MANAGER_TIER_ANSWER_GRACE"), decision="allow")
+        self.assertEqual(rc, 1)
+        self.assertIn("MANAGER_TIER_ANSWER_GRACE:", out)
+        self.assertIn("do not deliver", out)
+        self.assertNotIn("LOST:", out)
         self.assertNotIn("DELIVERY", out)
 
     def test_ack_item_is_still_refused(self):
@@ -1093,6 +1149,236 @@ class DismissTest(unittest.TestCase):
         ):
             rc = aa.main(["dismiss", "item-3"])
         self.assertEqual(rc, 1)
+
+
+class OperatorReservedPickTest(unittest.TestCase):
+    """A message-class pick carrying an operator-reserved form/action is not a lower arm's.
+
+    Measured 2026-12-02 on two live cards: `you run:` payloads, `options: ["done","not now"]`,
+    zero recommended, both answered by a goal manager through `--by manager --answer-text …`.
+    Nothing on the message branch refused it — `permission_tier_refusal` runs only on the
+    permission branch, and `answer_text_refusal` guards the provenance claim, not the tier.
+    These specs pin the narrow rule that closes it without closing routine pick answering.
+    """
+
+    REG = [_session("p1", "Asker")]
+    ITEM = {"item_id": "i1", "answer_mechanism": "message",
+            "producer_id": "11111111-2222-4333-8444-555555555555",
+            "options": [{"label": "done", "recommended": False},
+                        {"label": "not now", "recommended": False}]}
+    HANDOVER = "you run: reply `resume` — I need one go-ahead to relaunch the 38 recolours"
+    ROUTINE = "Which of these should I do next?"
+
+    def _run(self, payload=None, by="manager", answer_text="Manager answer, via supervisor: go"):
+        payload = self.HANDOVER if payload is None else payload
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        item = dict(self.ITEM, payload=payload)
+        with mock.patch.object(aa, "fetch_item", return_value=item), \
+             mock.patch.object(aa, "post_answer",
+                               return_value={"answered_at": "t", "answered_by": by}) as posted, \
+             mock.patch.object(aa, "fetch_delivery",
+                               return_value={"item_id": "i1", "status": "delivered",
+                                             "carrier": "watcher:attention-watcher"}), \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"), \
+             mock.patch.object(aa, "picks_enabled", return_value=True), \
+             mock.patch.object(aa, "_sleep", lambda _s: None):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out,
+                               answer_text=answer_text, answerer="manager")
+        return rc, out.getvalue(), posted
+
+    def assertRefused(self, fragment, **kw):
+        rc, out, posted = self._run(**kw)
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn(fragment, out)
+        posted.assert_not_called()
+
+    def test_hand_built_manager_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask", by="manager")
+
+    def test_supervisor_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask", by="supervisor")
+
+    def test_named_goal_manager_arm_cannot_answer_a_you_run_pick(self):
+        self.assertRefused("operator-only ask",
+                           by="Build a Character LoRA That Works for Elin Goal Manager")
+
+    def test_operator_arm_may_answer_a_you_run_pick(self):
+        rc, _, posted = self._run(self.HANDOVER, by="operator")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_board_arm_may_answer_a_you_run_pick(self):
+        rc, _, posted = self._run(self.HANDOVER, by="attention-board")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_routine_pick_stays_answerable_by_a_manager(self):
+        rc, _, posted = self._run(self.ROUTINE, by="manager")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_reserved_action_is_refused(self):
+        self.assertRefused("operator-only action",
+                           payload="Should I merge this branch before the release?")
+
+    def test_a_reserved_action_inside_a_longer_word_is_not_a_match(self):
+        rc, _, posted = self._run("Is the product description ready to review?", by="manager")
+        self.assertEqual(rc, 0)
+        posted.assert_called_once()
+
+    def test_bare_settle_is_refused_too(self):
+        self.assertRefused("operator-only ask", answer_text="")
+
+
+class MessageAnswerDecisionAndPartyTest(unittest.TestCase):
+    """A message-class answer stores what it was given, and names who gave it.
+
+    Measured 2026-12-06 on two live cards (`2e7379e0…`, `be4c0716…`): each was
+    answered with `--by goal-manager --decision deny` and `--decision 'run it'`,
+    each printed `ANSWERED`, and each stored `decision: null · answer: null`
+    with an `answerer_kind: operator` marker beside it. Three defects in one
+    branch -- the decision never reached the body, the party was hardcoded, and
+    neither was announced as final.
+    """
+
+    # A UUID, because `write_answer_marker` refuses anything else (it validates before
+    # interpolating the value into a path). The registry names it, so the operator-arm
+    # case still resolves a TARGET.
+    PRODUCER = "11111111-2222-4333-8444-555555555555"
+    REG = [_session(PRODUCER, "Asker")]
+    ITEM = {"item_id": "i1", "answer_mechanism": "message", "producer_id": PRODUCER,
+            "options": [{"label": "run it", "recommended": True},
+                        {"label": "no", "recommended": False}]}
+
+    def _run(self, by="goal-manager", decision="", item=None, post=None):
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        if post is None:
+            post = lambda *_a, **_k: {"answered_at": "t", "answered_by": by}
+        with mock.patch.object(aa, "fetch_item", return_value=item or self.ITEM), \
+             mock.patch.object(aa, "post_answer", side_effect=post) as posted, \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out, decision=decision)
+        return rc, out.getvalue(), posted, state
+
+    def _marker(self, state):
+        with open(os.path.join(state, self.PRODUCER + ".answer.json")) as fh:
+            return json.load(fh)
+
+    # SC1 -- a decision that is given is stored.
+    def test_a_verdict_reaches_the_decision_field(self):
+        rc, _, posted, _ = self._run(decision="deny")
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.args[3], "deny")
+
+    def test_an_option_label_reaches_the_answer_field(self):
+        rc, _, posted, _ = self._run(decision="run it")
+        self.assertEqual(rc, 0)
+        self.assertEqual(posted.call_args.kwargs["answer"],
+                         {"kind": "option", "value": "run it"})
+
+    def test_an_unrecognised_decision_is_refused_before_the_write(self):
+        rc, out, posted, _ = self._run(decision="maybe")
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn("run it", out)  # the refusal names the card's own options
+        posted.assert_not_called()
+
+    def test_a_bare_settle_by_a_manager_is_refused_before_the_write(self):
+        # A manager's bare settle stores nothing and delivers nothing: the message
+        # path's delivery is the CALLER's SendMessage, and a manager has no words of
+        # the operator's to relay. Storing nothing is the defect, so refuse instead.
+        rc, out, posted, _ = self._run(by="goal-manager")
+        self.assertEqual(rc, 2)
+        self.assertIn("REFUSED", out)
+        self.assertIn("no answer", out)
+        posted.assert_not_called()
+
+    def test_a_bare_settle_by_the_operator_arm_is_still_allowed(self):
+        # `/supervisor:attention-next` settles a message card and delivers the
+        # operator's own words by SendMessage. Refusing that would delete the relay.
+        rc, out, posted, _ = self._run(by=aa.DEFAULT_ARM)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("TARGET: Asker", out)
+        posted.assert_called_once()
+
+    # SC2 -- the party is the party that answered.
+    def test_a_manager_arm_is_marked_a_manager(self):
+        rc, _, _, state = self._run(decision="run it")
+        self.assertEqual(rc, 0)
+        marker = self._marker(state)
+        self.assertEqual(marker["answerer_kind"], "manager")
+        self.assertEqual(marker["answerer_session"], "mgr-1")
+
+    # SC3 -- omitting the party cannot read as success.
+    def test_omitting_the_party_cannot_produce_an_operator_marker(self):
+        rc, _, _, state = self._run(decision="allow", by="goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertNotEqual(self._marker(state)["answerer_kind"], "operator")
+
+    def test_the_operator_arm_still_marks_the_operator(self):
+        rc, _, _, state = self._run(by="operator", decision="allow")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self._marker(state)["answerer_kind"], "operator")
+
+    # SC4 -- finality is announced at write time.
+    def test_a_successful_answer_announces_finality(self):
+        rc, out, _, _ = self._run(decision="deny")
+        self.assertEqual(rc, 0)
+        self.assertIn("FINAL:", out)
+
+
+class PermissionAnswerMarkerTest(unittest.TestCase):
+    """A permission answer writes the same attribution marker the message path does.
+
+    The permission branch wrote no marker at all, so the hook stamped
+    `no_answerer` -- an answer given by a manager and one given by the operator
+    were equally unattributed. Derived from the arm, never defaulted.
+    """
+
+    REG = [_session("p1", "Asker")]
+    PRODUCER = "22222222-3333-4444-8555-666666666666"
+    ITEM = {"item_id": "i1", "answer_mechanism": "permission", "producer_id": PRODUCER,
+            "payload": "Bash: git status"}
+
+    def _run(self, by):
+        out = io.StringIO()
+        state = tempfile.mkdtemp()
+        delivery = {"item_id": "i1", "status": "delivered", "carrier": "supervisor:attention-poll"}
+        with mock.patch.object(aa, "fetch_item", return_value=self.ITEM), \
+             mock.patch.object(aa, "post_answer",
+                               return_value={"answered_at": "t", "answered_by": by}), \
+             mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
+             mock.patch.object(aa, "ATTENTION_STATE_DIR", state), \
+             mock.patch.object(aa, "resolved_session_id", return_value="mgr-1"), \
+             mock.patch.object(aa, "_sleep", lambda _s: None):
+            rc = aa.cmd_answer("i1", by, self.REG, out=out, decision="allow")
+        path = os.path.join(state, self.PRODUCER + ".answer.json")
+        marker = None
+        if os.path.exists(path):
+            with open(path) as fh:
+                marker = json.load(fh)
+        return rc, out.getvalue(), marker
+
+    def test_a_manager_arm_is_marked_a_manager(self):
+        rc, _, marker = self._run("goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertIsNotNone(marker)
+        self.assertEqual(marker["answerer_kind"], "manager")
+
+    def test_the_operator_arm_is_marked_the_operator(self):
+        rc, _, marker = self._run("operator")
+        self.assertEqual(rc, 0)
+        self.assertEqual(marker["answerer_kind"], "operator")
+
+    def test_a_permission_answer_announces_finality(self):
+        rc, out, _ = self._run("goal-manager")
+        self.assertEqual(rc, 0)
+        self.assertIn("FINAL:", out)
 
 
 if __name__ == "__main__":
