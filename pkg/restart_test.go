@@ -195,6 +195,67 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalOverrideNotPermitted))
 	})
 
+	ginkgo.It("skips stale-load-path for a mode override", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		old := filepath.Join(dir, "old")
+		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
+					SpawnedAt: "2026-01-01T00:00:00Z"},
+				{SessionID: "caller", Mode: SpawnModeInteractive, Role: RoleManager},
+			}},
+			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
+			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
+			KillProcess:        func(int) error { return nil },
+		}
+		// A mode override changes what the session is, so "nothing would load
+		// differently" is false: the restart must get past stale-load-path. It may
+		// still fail later in the resume (this fake wires no spawner), but never as
+		// stale-load-path.
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeInteractive,
+			"prompt":     "continue",
+		}), "caller")
+		if err != nil {
+			gomega.Expect(err.Error()).NotTo(gomega.HavePrefix(RestartRefusalStaleLoadPath))
+		}
+	})
+
+	ginkgo.It("still refuses stale-load-path when the override names the recorded mode", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		old := filepath.Join(dir, "old")
+		gomega.Expect(os.WriteFile(old, []byte("x"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(old, time.Unix(1000, 0), time.Unix(1000, 0))).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
+					SpawnedAt: "2026-01-01T00:00:00Z"},
+				{SessionID: "caller", Mode: SpawnModeInteractive, Role: RoleManager},
+			}},
+			Supervisor:         &toolSupervisor{live: make(chan Event, 8)},
+			LoadPathCandidates: func(context.Context, string) []string { return []string{old} },
+			KillProcess:        func(int) error { return nil },
+		}
+		// An explicit headless on a session already recorded headless changes nothing,
+		// so the stale-load-path guard must still refuse it.
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeHeadless,
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalStaleLoadPath))
+	})
+
 	ginkgo.It("reports a failed kill instead of resuming", func() {
 		server := &RosterToolServer{
 			Registry: &fakeRegistry{live: []RegistryEntry{

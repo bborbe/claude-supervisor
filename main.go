@@ -426,7 +426,7 @@ func main() {
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate)
+	startDaemonJobs(ctx, supervisor, f.sweepGate, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
