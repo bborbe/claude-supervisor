@@ -216,7 +216,7 @@ pages=<bucket>=<n> · <bucket>=<n> …    — or: UNKNOWN (read failed)
 blocked=<n> · closers=<n> · orphan=<n> · reap=<n> · collision=<n> · unmanaged=<n> · context70=<n> · ledger=<n> · no-card=<n> · routing=<n>
 ```
 
-⚠️ **`progressing` needs A/B movement, not a status change.** For every `progressing` row: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. A registry flip is activity, never movement, so a flip with no artifact stays out.
+⚠️ **`progressing` needs A/B movement, not a status change.** For every `progressing` row: `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/progress-window.py --session "<sid>" --anchor "<its task file>" --json`. A registry flip is activity, never movement, so a flip with no artifact stays out. ⚠️ **The fallback is load-bearing** — a bare `${CLAUDE_PLUGIN_ROOT}` expands to empty, the command becomes `python3 /scripts/...`, and the check silently stops running instead of failing.
 
 ⚠️ **Every class the render's `CLASSIFICATION` line emits needs a key here, `held` included.** The hand-back is the caller's only view of the bucket set, so a class that appears in the render and is absent here is a bucket the caller cannot see at all — and `held` is the one class the render treats as winning over every other, which makes its absence the most misleading of the set., `held` included.** The hand-back is the caller's only view of the bucket set, so a class that appears in the render and is absent here is a bucket the caller cannot see at all — and `held` is the one class the render treats as winning over every other, which makes its absence the most misleading of the set.
 
