@@ -129,6 +129,23 @@ var _ = ginkgo.Describe("OpenExecutor — daemon-wide vault read failure", func(
 		gomega.Expect(f.logs.lines).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.It("an unreadable vault the batch does not touch does not refuse the batch", func() {
+		f := newOpenExecutorFixture()
+		// A second configured vault is unreadable. The batch's rows name only v1, so
+		// probing every configured vault would refuse a batch whose own vault reads
+		// fine — the same over-broad refusal, one level up.
+		f.vaults.vaults = []Vault{
+			f.vault,
+			{Name: "elsewhere", Path: unreadableVaultPath(f.dir)},
+		}
+		f.executor = f.build()
+
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{openTaskRow("A")}, "caller-1")
+
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Reason).NotTo(gomega.Equal(OpenReasonDaemonUnreadable))
+	})
+
 	ginkgo.It("SC3: a broken page under a readable vault stays row-unreadable", func() {
 		f := newOpenExecutorFixture()
 		// A self-referencing symlink named `<name>.md`: the stat fails with ELOOP,

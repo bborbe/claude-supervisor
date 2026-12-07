@@ -116,10 +116,13 @@ func (e *openExecutor) openBatch(
 		// vault root: every row would fail identically, so it is answered once.
 		return e.refuseDaemon(ctx, rows, err)
 	}
-	// Probe the vault roots once, before any per-row read. Without this, a daemon
-	// that cannot read its vault at all reports one `row-unreadable` per row and
-	// the single fault is named nowhere.
-	if err := ProbeVaults(ctx, vaults); err != nil {
+	// Probe the vault roots this batch actually touches, once, before any per-row
+	// read. Without this, a daemon that cannot read its vault at all reports one
+	// `row-unreadable` per row and the single fault is named nowhere. Scoped to the
+	// batch rather than to every configured vault: an unrelated vault the daemon
+	// cannot read must not refuse a batch whose own rows are readable, which is the
+	// same over-broad refusal this change exists to remove, one level up.
+	if err := ProbeVaults(ctx, batchVaults(vaults, rows)); err != nil {
 		return e.refuseDaemon(ctx, rows, err)
 	}
 	for _, row := range rows {
@@ -636,6 +639,27 @@ func openVaultByName(vaults []Vault, name string) (*Vault, bool) {
 		}
 	}
 	return nil, false
+}
+
+// batchVaults returns the configured vaults this batch's rows name, in first-seen
+// order and without duplicates.
+//
+// A row naming a vault that is not configured contributes nothing here: that row
+// gets its own verdict, and probing a vault that does not exist would refuse a
+// batch that never touches it.
+func batchVaults(vaults []Vault, rows []OpenRow) []Vault {
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]Vault, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := seen[row.Vault]; ok {
+			continue
+		}
+		seen[row.Vault] = struct{}{}
+		if vault, ok := openVaultByName(vaults, row.Vault); ok {
+			out = append(out, *vault)
+		}
+	}
+	return out
 }
 
 // newOpenVerdict is the verdict a row carries before any fact is read.
