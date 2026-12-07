@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- feat: **a row resumed three times with no progress is stopped and reported `resume-churn` instead of resumed a fourth time.** The tick resumed a flagged row every interval whether or not the resume produced anything: on 2026-12-05 the wrapper logged 319 `turn closed with nothing pending` stops across 81 sessions, 148 row-opens across 31 rows, and 8 rows opened at least 10 times in one day (the worst 90). The tick now counts consecutive resumes per row key against the same progress fingerprint the stall clock uses (`progressReading`), persists the count beside `progress-stall.json` so a deploy cannot hand a churning row a fresh allowance, logs `resume row=<key> consecutive=<n>` on every resume, and withholds the fourth resume with reason `resume-churn`. A `# Progress` write or a ticked box resets the count, so a row that moves is never capped. Change set: `pkg/resume_churn.go`, `pkg/resume_churn_test.go`, `pkg/flagged_tick.go`, `CHANGELOG.md`. Task: f08bdeaa-3bc3-4122-8ff6-9ac42928fa38
+
 ## v0.90.2
 
 - refactor: **move the flagged tick's ledger and session-store readers into `pkg/flagged_tick_ledger.go`.** `pkg/flagged_tick.go` had grown to 2064 lines against the 2000-line lint limit, so `make precommit` failed on master. It was 1946 at v0.89.3, and the `.sleeping`-marker and restart merges pushed it over. The change is a pure move with no behaviour change: `readRows`, `ledgerRows`, `endedSessions`, `sessionStore`, `childLiveness`, `endedAtBySession`, `recentlySpawned`, `mergeChildSpawnTimes`, `labelKey`, `neverOpened` and `neverOpenedManager` move byte-identically, and `flagged_tick.go` drops the `errors` import they alone used. `flagged_tick.go` is now 1787 lines. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_ledger.go`, `CHANGELOG.md`. Task: ab4c8d07-6cb8-4018-b0c3-11774ffbdb8a
