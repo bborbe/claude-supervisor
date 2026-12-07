@@ -78,18 +78,26 @@ func (t *FlaggedTick) classifyLiveness(
 	return livenessAbsent
 }
 
+// projectsDir is the Claude projects root the transcripts live under.
+func (t *FlaggedTick) projectsDir() (string, error) {
+	if t.ProjectsDir != "" {
+		return t.ProjectsDir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "projects"), nil
+}
+
 // transcriptMtime is the session transcript's mtime, zero when it does not exist.
 func (t *FlaggedTick) transcriptMtime(row FlaggedRow) (time.Time, error) {
 	if row.Cwd == "" {
 		return time.Time{}, nil
 	}
-	dir := t.ProjectsDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return time.Time{}, err
-		}
-		dir = filepath.Join(home, ".claude", "projects")
+	dir, err := t.projectsDir()
+	if err != nil {
+		return time.Time{}, err
 	}
 	slug := strings.NewReplacer("/", "-", ".", "-").Replace(row.Cwd)
 	info, err := os.Stat(filepath.Join(dir, slug, row.SessionID+".jsonl"))

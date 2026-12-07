@@ -210,6 +210,64 @@ var _ = ginkgo.Describe("row state", func() {
 			gomega.Expect(tick.liveRowChanged(task, now.Add(31*time.Minute), change)).
 				To(gomega.BeFalse())
 		})
+
+		// Measured live on v0.89.4 (2026-12-07): a task page with no `cwd` field had a
+		// transcript written 5 minutes before the tick, and still read broken
+		// live-no-change, because the transcript was looked up by cwd alone.
+		ginkgo.Context("for a task page with no cwd", func() {
+			var (
+				projects string
+				tick     *FlaggedTick
+				change   *rowStateChangeTracker
+				task     FlaggedRow
+			)
+			const session = "0b9e5d1c-1111-4222-8333-944455556666"
+
+			ginkgo.BeforeEach(func() {
+				projects = ginkgo.GinkgoT().TempDir()
+				tick = &FlaggedTick{ProjectsDir: projects, Logf: func(string, ...any) {}}
+				change = newRowStateChangeTracker("")
+				task = FlaggedRow{
+					Kind: "task", Vault: "private-personal", Name: "t", SessionID: session,
+					ProgressHash: "h1", Met: "2/5",
+				}
+				// The page reading is first seen long before the tick under test, so only
+				// the transcript can make the row "changed".
+				gomega.Expect(tick.liveRowChanged(task, now.Add(-2*time.Hour), change)).To(gomega.BeTrue())
+			})
+
+			writeTranscript := func(mtime time.Time) {
+				dir := filepath.Join(projects, "-Users-someone-elsewhere")
+				gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+				path := filepath.Join(dir, session+".jsonl")
+				gomega.Expect(os.WriteFile(path, []byte("{}\n"), 0o600)).To(gomega.Succeed())
+				gomega.Expect(os.Chtimes(path, mtime, mtime)).To(gomega.Succeed())
+			}
+
+			ginkgo.It("finds the transcript by session id and reads a fresh write as changed", func() {
+				writeTranscript(now.Add(-5 * time.Minute))
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeTrue())
+			})
+
+			ginkgo.It("still reads a transcript older than the window as not changed", func() {
+				writeTranscript(now.Add(-45 * time.Minute))
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeFalse())
+			})
+
+			ginkgo.It("reads no transcript at all as not changed", func() {
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeFalse())
+			})
+
+			ginkgo.It("refuses a session id that would widen the glob", func() {
+				writeTranscript(now.Add(-5 * time.Minute))
+				// Asked of the lookup itself: a new key would be a first sighting, which
+				// the change clock reads as changed by design.
+				task.SessionID = "*"
+				mtime, err := tick.changeTranscriptMtime(task)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(mtime.IsZero()).To(gomega.BeTrue())
+			})
+		})
 	})
 
 	ginkgo.Describe("the change clock", func() {
