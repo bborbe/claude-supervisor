@@ -108,11 +108,27 @@ so a wrong pick is interruptable before the report runs — the same rule
    ```bash
    for SEC in "Success Criteria" "Tasks" "Definition of Done"; do
      grep -q "^# $SEC" "<page>" || continue        # absent section: no row, never 0/0
-     awk -v s="# $SEC" '/^# /{sec=$0} sec==s && /^[ \t]*[-*+][ \t]*\[[xX]\]/{t++} sec==s && /^[ \t]*[-*+][ \t]*\[[ \/]\]/{o++} END{print s" " (t+0)"/"(t+o+0)}' "<page>"
+     python3 -c "import re,sys
+name='# '+sys.argv[1]; sec=None; t=o=0
+for ln in open(sys.argv[2],encoding='utf-8'):
+    if ln.startswith('# '): sec=ln.rstrip('\n')
+    elif sec==name:
+        t+=1 if re.match(r'^[ \t]*[-*+][ \t]*\[[xX]\]',ln) else 0
+        o+=1 if re.match(r'^[ \t]*[-*+][ \t]*\[[ /]\]',ln) else 0
+print(name, f'{t}/{t+o}')" "$SEC" "<page>"
    done
    ```
 
-   ⚠️ **`awk` prints the label; no `printf`** — `Bash(printf:*)` is not granted, so a
+   ⚠️ **`python3`, not `awk`, and the difference is load-bearing.** The command is invoked
+   **with an argument**, and the harness substitutes shell positionals into the command body
+   before the session reads it — so an `awk` whose section tracker is `sec=$0` arrives as
+   `sec=<the first word of the argument>`, the comparison never matches, and every section
+   renders `0/0` while the page is full of boxes. Measured 2026-12-07 on the first real
+   invocation (`task-status "Add supervisor task-status Command"` → `sec=Add`). No `$0`,
+   `$1` or `$2` may appear in an executable block of a command that takes arguments; the
+   prose references to `$1` are documentation and are unaffected.
+
+   ⚠️ **`python3` prints the label; no `printf`** — `Bash(printf:*)` is not granted, so a
    `printf` here raises a permission prompt mid-snapshot for a label.
 
    ⚠️ **`sec==s`, not a regex** — `sec ~ /^# Success Criteria/` also matches a heading like
