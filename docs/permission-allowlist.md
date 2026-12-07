@@ -403,6 +403,16 @@ answer is a `permission` card carrying `decision: allow`; a pick answer is a `me
 supervisor:gate-answerer`, and the pick also writes `answerer_kind: manager` on the worker's
 answer marker, so neither is counted as the operator's.
 
+The `via` field in `permissions.jsonl` names the arm that answered, so a gate-answerer answer is not read as the operator's. claude-wrapper's board (`pkg/board.go`, `BoardDelivery.settle`) reads the store item's `answered_by` and records:
+
+| `answered_by` | `via` | Arm |
+|---|---|---|
+| `supervisor:gate-answerer` | `gate-answerer` | the gate-answerer's store answer |
+| `attention-board` | `wrapper` | an operator board click |
+| *(a by-hand `answer_permission`)* | `wrapper` | a manager calling `answer_permission` directly — never touches the store |
+
+A `question`-kind park answered through the gate-answerer therefore records `(via: gate-answerer, decided_by: store)`, distinguishable from a board click (`wrapper`, `store`) and a by-hand answer (`wrapper`, `manager`).
+
 | Card | Answered with | Answered when |
 |---|---|---|
 | `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
