@@ -144,7 +144,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			if ok {
 				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy
 				// is already the filtered list, so this sees exactly what the tick holds.
-				row.BlockedUnresolvable = blockersUnresolvable(
+				row.BlockedNeverClears, row.BlockedUnresolvable = blockersUnresolvable(
 					row.BlockedBy, item.Vault, kind.Kind, statuses,
 				)
 				rows = append(rows, row)
@@ -154,19 +154,33 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 	return s.admitAbsentGoalManagers(rows, index), nil
 }
 
-// DeferredRows lists the flagged in-progress rows the eligibility query HIDES
-// because their `defer_date` is in the future.
+// DeferredRows lists every flagged in-progress row that carries a `defer_date` —
+// the CANDIDATES for "the eligibility query hid this row".
+//
+// It deliberately does NOT decide whether the date has passed. The tick's own
+// query (`due=now`) already applied vault-api's rule, and the count's deferred
+// set is defined against that rule: `appendDeferredStates` drops every key the
+// tick considered, so a row survives only if the index's query hid it. Nothing
+// else hides a flagged in-progress row from the tick — `reportable` checks
+// `status` alone, and the goal/topic query has no `due` filter — so what remains
+// is exactly the deferred set, measured, not re-derived.
+//
+// ⚠️ Re-deriving it here was wrong twice. A 10-character copy dropped rows
+// deferred to later today (v0.89.1, defect C). Its replacement,
+// `sweepgate.IsDeferred`, reads `YYYY-MM-DDT00:00:00Z` as a calendar date ("due
+// today"), while vault-api reads the same value as an instant (UTC midnight, 01:00
+// local). Between local and UTC midnight those rows were in neither set: the
+// private count read 85 against 95 flagged at 00:10 on v0.89.2. Any second rule
+// can disagree with the index the same way; a subtraction cannot.
+//
+// The `defer_date` requirement keeps a row that merely lags the tick's cached row
+// set (flagged since the last refresh, never deferred) from being invented as
+// deferred.
 //
 // It is a COUNT-ONLY read: these rows are never opened, handed to a gate or
-// written to. The tick's own query filters `due=now`, so without this read a
-// future-deferred row is not merely skipped — it is invisible, and the four state
-// counts would silently omit it. Measured 2026-12-05: 30 of 77 flagged
-// in-progress tasks never reached the tick for exactly this reason.
-//
-// The rows carry only what the state classifier reads — key, kind, session and the
-// defer flag — because nothing downstream of the count may act on them. No cwd is
-// available: the vault-api list projection serves none for any kind, so these rows
-// cannot be liveness-checked and classify on their date alone.
+// written to. The rows carry only what the state classifier reads — key, kind,
+// session and the defer flag. No cwd is available: the vault-api list projection
+// serves none for any kind, so these rows cannot be liveness-checked.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
@@ -178,7 +192,7 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 			if !item.Flag || item.Status != "in_progress" {
 				continue
 			}
-			if !deferInFuture(s.now(), item.DeferDate) {
+			if strings.TrimSpace(item.DeferDate) == "" {
 				continue
 			}
 			rows = append(rows, FlaggedRow{
@@ -195,22 +209,6 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 		}
 	}
 	return rows, nil
-}
-
-// deferInFuture reports whether a raw `defer_date` is still ahead.
-//
-// An unparseable value is NOT counted: a date the index could not read is not
-// evidence that the row is parked on it, and inventing a waiting row from a
-// broken field would inflate the waiting count on a page defect.
-func deferInFuture(now time.Time, deferDate string) bool {
-	if deferDate == "" {
-		return false
-	}
-	date, err := time.Parse("2006-01-02", deferDate[:min(len(deferDate), 10)])
-	if err != nil {
-		return false
-	}
-	return date.After(now)
 }
 
 // subjectIndex builds the goal → topic map and every subject's recorded manager
@@ -324,23 +322,35 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	return out
 }
 
-// blockersUnresolvable reports whether any blocker can never complete: its status
-// is `aborted`, or its title resolves to no task in the index.
+// blockersUnresolvable reports whether any blocker can never complete, naming
+// the blocker and why: its status is `aborted`, or its title resolves to no
+// task in the index.
+//
+// The detail is what the broken-row card prints. A bare class name
+// (`blocked-never-clears`) tells the reader the row cannot move but not which
+// blocker to fix, and the row's page still shows the blocker looking
+// satisfied — so the card is the only place the cause is named.
 //
 // An absent key is read as "no such task", which is safe only because the
 // caller has already failed the whole read when the status map could not be
 // built — so a missing entry here is absence, not an unreadable store.
-func blockersUnresolvable(blockers []string, vault, kind string, statuses map[string]string) bool {
+func blockersUnresolvable(
+	blockers []string, vault, kind string, statuses map[string]string,
+) (string, bool) {
 	if len(blockers) == 0 || kind != "task" {
-		return false
+		return "", false
 	}
 	for _, name := range blockers {
+		title := wikilinkTitle(name)
 		status, ok := statuses[vaultSubjectKey(vault, "task", blockerName(name))]
-		if !ok || status == "aborted" {
-			return true
+		if !ok {
+			return fmt.Sprintf("%q resolves to no task", title), true
+		}
+		if status == "aborted" {
+			return fmt.Sprintf("%q is aborted", title), true
 		}
 	}
-	return false
+	return "", false
 }
 
 // taskFields is the page-only enrichment rowForItem applies to a task row.
@@ -369,15 +379,18 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
-		stopped:      frontmatterString(page.Frontmatter, "stopped") == "true",
-		stopDate:     frontmatterTime(page.Frontmatter, "stop_date"),
-		flagSetAt:    frontmatterTime(page.Frontmatter, "flag_set_at"),
+		role:      frontmatterString(page.Frontmatter, "role"),
+		mode:      frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy: frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:       frontmatterString(page.Frontmatter, "cwd"),
+		deferDate: frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy: frontmatterStrings(page.Frontmatter, "blocked_by"),
+		stopped:   truthy(frontmatterString(page.Frontmatter, "stopped")),
+		// parseStopInstant, not frontmatterTime: the by-name open reads these same
+		// fields with the same parser, and a page value in the marker's `+0100`
+		// layout must not be "no instant" to the tick and a real one to the open.
+		stopDate:     parseStopInstant(frontmatterString(page.Frontmatter, "stop_date")),
+		flagSetAt:    parseStopInstant(frontmatterString(page.Frontmatter, "flag_set_at")),
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
@@ -660,21 +673,6 @@ func frontmatterString(frontmatter map[string]any, key string) string {
 	default:
 		return strings.Trim(strings.TrimSpace(fmt.Sprint(value)), `"'`)
 	}
-}
-
-// frontmatterTime reads one timestamp out of the record endpoint's frontmatter
-// map, returning nil when the key is absent or the value does not parse. nil is
-// the "no readable instant" signal the reopen decision treats as fail-closed.
-func frontmatterTime(frontmatter map[string]any, key string) *time.Time {
-	raw := frontmatterString(frontmatter, key)
-	if raw == "" {
-		return nil
-	}
-	at, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return nil
-	}
-	return &at
 }
 
 // frontmatterStrings reads one list out of the frontmatter map. A single scalar is

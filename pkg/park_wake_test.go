@@ -38,15 +38,16 @@ type staticRoster struct {
 
 func (r *staticRoster) List(context.Context) ([]AgentRow, error) { return r.rows, r.err }
 
-// stubAnswerTier is a fixed AnswerTierResolver: the wake only reads Expected and
+// stubAnswerTier is a fixed AnswerTierResolver: the wake reads Expected, Tier and
 // the read-failure reason.
 type stubAnswerTier struct {
 	expected    string
+	tier        string
 	readFailure string
 }
 
 func (s stubAnswerTier) Resolve(context.Context, string, string) (AnswerTier, string) {
-	return AnswerTier{Expected: s.expected}, s.readFailure
+	return AnswerTier{Expected: s.expected, Tier: s.tier}, s.readFailure
 }
 
 func (r *staticRoster) Get(_ context.Context, agentID string) (*AgentRow, error) {
@@ -131,6 +132,90 @@ var _ = ginkgo.Describe("ParkWake", func() {
 			map[string]struct{}{"manager-1": {}},
 		)
 		wake.ExpectedTier = stubAnswerTier{readFailure: "the registry could not be read"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("manager-1"))
+	})
+
+	ginkgo.It("prefers a live parent over the resolver's fleet fallback", func() {
+		// The measured shape (2026-12-04, worker `bd67ad5c`): its task row carried no
+		// `claude_session_id` at spawn — the spawn named a vault and a label, never a task —
+		// so the resolver answered `fleet`. The roster nevertheless records the goal manager
+		// that spawned it. Returning the resolver's answer before consulting the roster sent
+		// the park to the fleet tier, which is the defect this row exists to fix.
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("manager-1"))
+	})
+
+	ginkgo.It("keeps the fleet answer when the roster records no parent", func() {
+		// The other half of the contract: a worker with genuinely no spawner recorded must
+		// still reach the fleet tier. Without this, "always prefer the parent" would pass the
+		// test above while breaking the correct fallback.
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: nil}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("falls back to the fleet answer when the recorded spawner is dead", func() {
+		// A dead spawner is the STRONGEST argument for the fleet rung, not against it:
+		// `answer-tier.py` answers `fleet` precisely when the goal/topic rung is not live.
+		// Recording `dead-manager` and waking nobody would discard the resolver's correct
+		// answer in the one case the fleet rung exists for (found in review, 2026-12-05).
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{}, // nothing live
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+	})
+
+	ginkgo.It("falls back to the fleet answer when the roster row records no spawner", func() {
+		// The `ParentSessionUnrecorded` sentinel: the row exists but the ledger never
+		// captured its spawner. That is "cannot say", and the resolver's fleet answer is
+		// the only one available.
+		unrecorded := ParentSessionUnrecorded
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: &unrecorded}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("still wakes the recorded parent when the resolver answered cannot-tell", func() {
+		// A non-fleet verdict with no Expected must not populate the fallback: the roster
+		// remains the only source, and a live parent still wins.
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "", tier: AnswerTierCannotTell}
 
 		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
 

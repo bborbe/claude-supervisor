@@ -457,6 +457,11 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
+	// StopMarkers reads the sweep-gate `.stopped` marker's instant, so the tick's
+	// stand-down rule decides the marker file and the page's `stopped` field with
+	// one predicate — the same one the by-name open runs. Nil falls back to the
+	// page field alone, which is what a test that predates this field gets.
+	StopMarkers StopMarkerReader
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -827,13 +832,23 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	cache := &flaggedRowCache{}
 	stateDir := t.flaggedCacheDir(ctx)
 	t.seedCacheFromDisk(cache, stateDir, interval)
-	go t.refreshLoop(ctx, cache, interval, stateDir)
+	// The refresh loop writes the row cache into stateDir, so Run must not return
+	// while it can still write: a caller that removes stateDir after Run returns
+	// (a test's TempDir cleanup, a daemon shutting down) would otherwise race a
+	// late `saveFlaggedCache`. Observed as "unlinkat … directory not empty" in
+	// the send-timeout spec even after that spec joined Run itself.
+	refreshDone := make(chan struct{})
+	go func() {
+		defer close(refreshDone)
+		t.refreshLoop(ctx, cache, interval, stateDir)
+	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		t.tickAndLog(ctx, cache)
 		select {
 		case <-ctx.Done():
+			<-refreshDone
 			return ctx.Err()
 		case <-ticker.C:
 		}
@@ -1111,7 +1126,22 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn); refused || skipped {
+	// The stand-down is decided from ONE rule over two sources, so read the
+	// sweep-gate `.stopped` marker here and hand it to the same predicate the open
+	// endpoint runs. A marker read failure HOLDS the row: Park refuses on the same
+	// read, so reopening here would hand the row an open that is then refused.
+	var markerStop *time.Time
+	if t.StopMarkers != nil {
+		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
+		if err != nil {
+			// Fail closed, matching the open path: Park refuses on the same read,
+			// so reopening here would hand the row an open that is then refused.
+			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonStopped, rowSkipped, false
+		}
+		markerStop = stop
+	}
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1919,6 +1949,7 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
+	markerStop *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -1926,12 +1957,12 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down outranks every derived state. A row whose
-	// stop_date is newer than its flag_set_at was stopped after it was flagged and
+	// The operator's stand-down outranks every derived state. A row whose stop
+	// instant is newer than its flag_set_at was stopped after it was flagged and
 	// must not be reopened; only a flag strictly newer than the stop reopens it.
-	// A nil stamp (absent or unparseable) is fail-closed — absent evidence never
-	// reopens a retired row.
-	if standDownHolds(row) {
+	// The stop instant is the later of the page's `stop_date` and the sweep-gate
+	// marker, so the marker file and the page field are decided by ONE rule.
+	if standDownHolds(row, markerStop) {
 		return reasonStopped, false, true
 	}
 	// The approval and defer states outrank liveness: a `todo` row is carded, never

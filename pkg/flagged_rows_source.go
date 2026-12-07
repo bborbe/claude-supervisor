@@ -87,6 +87,12 @@ type FlaggedRow struct {
 	// row whose blocker is gone still reads `blocked` every tick and nothing will
 	// ever clear it, which is a broken row rather than a waiting one.
 	BlockedUnresolvable bool `json:"-"`
+	// BlockedNeverClears names the blocker behind BlockedUnresolvable and why it
+	// cannot clear — `"<title>" is aborted` or `"<title>" resolves to no task`.
+	//
+	// It is the card's reason text: the class alone says the row cannot move but
+	// not what to fix. Empty when no blocker is unresolvable.
+	BlockedNeverClears string `json:"-"`
 	// ProgressTail is the last non-empty line of the page's `# Progress` section —
 	// what the row last said it was doing. The stall escalation quotes it so the
 	// card names the wait rather than only its hash. Populated by
@@ -243,6 +249,13 @@ func (s ExecFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
 	}
 	if err := json.Unmarshal(out, &payload); err != nil {
 		return nil, errors.Wrap(ctx, err, "decode flagged rows")
+	}
+	// Every row the flagged-rows predicate returns IS flagged — that is its
+	// eligibility rule — but `Flag` is `json:"-"`, so the decode leaves it false.
+	// Set it here, at the one source that knows, so a consumer that counts only
+	// flagged rows (the row-state classifier) does not silently drop them all.
+	for i := range payload.Rows {
+		payload.Rows[i].Flag = true
 	}
 	return payload.Rows, nil
 }
