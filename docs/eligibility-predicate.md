@@ -100,6 +100,16 @@ runs after the provenance and blocker refusals but **before the liveness
 guards**, so a stopped row reports `stopped` rather than `not-absent`,
 `already-live` or `recently-spawned`.
 
+The **`.sleeping` marker** is the next rung, in the same order the by-name open
+applies it: `stopped` → `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
+instant still in the future holds the row with reason `sleeping`, which classifies
+`waiting` — a date that passes on its own. A past instant falls through and the
+row is opened. An unreadable `.sleeping` file holds the row but reports
+`sleeping-unreadable`, which classifies **`broken`**: the row is held, yet nothing
+clears an unreadable marker, so it is not a wait. The sleep marker is not read at
+all when the stand-down already holds the row, so a stopped row reports `stopped`
+rather than `sleeping-unreadable`.
+
 ## The provenance rule — three states, not two
 
 `flag_set_by` folds into exactly three states (`ProvenanceClass` in

@@ -85,7 +85,7 @@ var _ = ginkgo.Describe("task spawn liveness", func() {
 
 		ginkgo.It("admits a stale spawn the probe proved gone", func() {
 			reason, refused, skipped := decision(
-				row, stale, livenessAbsent, now, true, false, true, nil,
+				row, stale, livenessAbsent, now, true, false, true, nil, nil,
 			)
 			gomega.Expect(refused).To(gomega.BeFalse())
 			gomega.Expect(skipped).To(gomega.BeFalse(), reason)
@@ -93,7 +93,7 @@ var _ = ginkgo.Describe("task spawn liveness", func() {
 
 		ginkgo.It("still holds the same row when the spawn is not proved gone", func() {
 			reason, refused, skipped := decision(
-				row, stale, livenessAbsent, now, true, false, false, nil,
+				row, stale, livenessAbsent, now, true, false, false, nil, nil,
 			)
 			gomega.Expect(refused).To(gomega.BeFalse())
 			gomega.Expect(skipped).To(gomega.BeTrue())
