@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.91.0
 
 - feat: **a row resumed three times with no progress is stopped and reported `resume-churn` instead of resumed a fourth time.** The tick resumed a flagged row every interval whether or not the resume produced anything: on 2026-12-05 the wrapper logged 319 `turn closed with nothing pending` stops across 81 sessions, 148 row-opens across 31 rows, and 8 rows opened at least 10 times in one day (the worst 90). The tick now counts consecutive resumes per row key against the same progress fingerprint the stall clock uses (`progressReading`), persists the count beside `progress-stall.json` so a deploy cannot hand a churning row a fresh allowance, logs `resume row=<key> consecutive=<n>` on every resume, and withholds the fourth resume with reason `resume-churn`. A `# Progress` write or a ticked box resets the count, so a row that moves is never capped. Change set: `pkg/resume_churn.go`, `pkg/resume_churn_test.go`, `pkg/flagged_tick.go`, `CHANGELOG.md`. Task: f08bdeaa-3bc3-4122-8ff6-9ac42928fa38
 
