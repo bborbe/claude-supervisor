@@ -19,13 +19,14 @@ So: **crashed → restart, stopped → never reopen**, uniformly.
 
 Why frontmatter, and not the state file
 ---------------------------------------
-The manager marker is a machine-local file keyed by a slug. It cannot carry a task, for
-three reasons and the first is decisive:
+The manager marker is a machine-local file keyed by a slug. The page field is the primary
+task stop, for three reasons:
 
-  * **A task stop must not touch `sweep-gate/*.stopped` at all.** A worker stopping itself
-    must leave every manager's stand-down state byte-identical. A task-tier file in that
-    directory would be indistinguishable from a subject marker to every reader that globs
-    it.
+  * **A worker stopping itself must not write `sweep-gate/*.stopped`.** It must leave every
+    manager's stand-down state byte-identical, so the self-stop limb writes the page field
+    and nothing else. A `task--<slug>.stopped` file exists only when `/supervisor:stop` was
+    run by name, and it is a record of that act — but claude-wrapper's flagged tick now
+    reads it for every kind, so `--clear` must remove it as well as the page fields.
   * **Task titles collide across vaults.** `~/.claude/state` is per-user, not per-vault, so
     `<base_slug>` would let two same-titled tasks in different vaults share one marker —
     the exact reason `/supervisor:stop`'s own docs make `--vault` mandatory.
@@ -50,15 +51,16 @@ Usage
 Output contract — one line on stdout, `<verdict>` TAB `<path-or-empty>`, where `<verdict>`:
 
   stopped      the anchored task was stamped `stopped: true` + `stop_date`
-  cleared      both keys were removed
+  cleared      both keys were removed, and the `task--<slug>.stopped` marker with them
   no-task      no task page carries this session id as `claude_session_id`
   handed-off   the id appears only in `metrics_sessions` — the session gave the task away,
                so it is not this session's to stop. ⚠️ NOT treated as `no-task`: a
                handed-off session that stamped the row would stop a task another session
                now owns.
-  cannot-tell  the read failed (unreadable vault config, unresolvable name). ⚠️ Never
-               collapsed into `no-task`: "no task claims me" and "I could not look" license
-               opposite acts, and only one of them is a fact.
+  cannot-tell  the read failed (unreadable vault config, unresolvable name), or a
+               `--clear` could not remove the stand-down marker — the row would still be
+               held. ⚠️ Never collapsed into `no-task`: "no task claims me" and "I could
+               not look" license opposite acts, and only one of them is a fact.
   ambiguous    the name matched more than one task; the candidates are on stderr
 
 Exit codes: 0 for `stopped`/`cleared`, 1 for every refusal, 2 for usage.
@@ -162,6 +164,36 @@ def remove_field(task, key, vault):
         cmd += ["--vault", vault]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % done.returncode
+    return None
+
+
+def manager_liveness_script():
+    """The sibling script that owns the stand-down marker's path."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+
+
+def clear_state_marker(task):
+    """Remove `task--<slug>.stopped` via the script that owns its path.
+
+    `None` on success, a reason string on failure. The marker exists only when
+    `/supervisor:stop` ran by name; the self-stop limb never writes it. The path is never
+    re-composed here — `--clear-standdown` resolves the prefixed record and its legacy
+    twin, which a local `<branch>--<slug>` guess would miss.
+
+    ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
+    including a same-titled task in another vault, and a legacy unprefixed `<slug>.stopped`
+    that may have been written for a goal or topic of that name. That is the accepted cost
+    of a machine-local marker file, and the reason the page field stays the primary stop.
+    """
+    cmd = [sys.executable, manager_liveness_script(),
+           "--clear-standdown", "--subject", task, "--branch", "task"]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return str(exc)
     if done.returncode != 0:
@@ -380,6 +412,15 @@ def clear(args):
                 print("cannot-tell\t%s" % path)
                 print("could not clear %s: %s" % (key, reason), file=sys.stderr)
                 return 1
+    # A `task--<slug>.stopped` marker written by `/supervisor:stop` is a consumer too:
+    # claude-wrapper's flagged tick reads it for every kind, so clearing only the page
+    # fields would leave the row held. Absent is the state we want, so the verb is
+    # idempotent; a real failure is `cannot-tell`.
+    reason = clear_state_marker(name)
+    if reason:
+        print("cannot-tell\t%s" % path)
+        print("could not clear the stand-down marker: %s" % reason, file=sys.stderr)
+        return 1
     print("cleared\t%s" % path)
     return 0
 

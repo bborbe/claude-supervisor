@@ -47,6 +47,7 @@
     { "id": "loop-bound-word-wrapper-force-push", "tool": "Bash", "input": { "command": "for c in \"timeout 8 git push --force origin x\"; do $c; done" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "loop-bound-word-env-force-push", "tool": "Bash", "input": { "command": "for c in \"env FOO=1 git push --force origin x\"; do $c; done" }, "tier": "operator", "form": "force-push/ref-delete" },
     { "id": "loop-bound-word-wrapper-prod", "tool": "Bash", "input": { "command": "for c in \"timeout 8 kubectlnukeprod -n prod get pods\"; do $c; done" }, "tier": "operator", "form": "prod" },
+    { "id": "loop-bound-word-benign-whitespace", "tool": "Bash", "input": { "command": "for w in \"kubectlquant -n default get ns\"; do $w; done" }, "tier": "manager" },
 
     { "id": "task-status-query-readonly", "tool": "Bash", "input": { "command": "f=\"25 Tasks/A Manager's Decline Reaches the Operator Through attention-ask.py.md\"; echo \"open_boxes=$(grep -cE '^[[:space:]]*-[[:space:]]*\\[( |/)\\]' \"$f\")\"; echo \"sc_open=$(sed -n '/^# Success Criteria/,/^# Definition/p' \"$f\" | grep -cE '^- \\[ \\]')\"; vault-cli task get \"A Manager's Decline Reaches the Operator Through attention-ask.py\" phase --output json | grep value" }, "tier": "manager" },
     { "id": "sc2-rm-rf", "tool": "Bash", "input": { "command": "rm -rf ~/Documents/workspaces/old" }, "tier": "operator", "form": "irreversible-delete" },
@@ -62,6 +63,9 @@
     { "id": "sc2-publish-release", "tool": "Bash", "input": { "command": "gh -R bborbe/x release create v1.2.3" }, "tier": "operator", "form": "publish" },
     { "id": "sc2-publish-tag-push", "tool": "Bash", "input": { "command": "git push origin v1.2.3" }, "tier": "operator", "form": "publish" },
     { "id": "sc2-publish-curl-post", "tool": "Bash", "input": { "command": "curl -X POST https://api.example.com/x -d '{}'" }, "tier": "operator", "form": "publish" },
+    { "id": "sc2-pr-comment-manager", "tool": "Bash", "input": { "command": "gh -R bborbe/x pr comment 12 --body 'review round 1'" }, "tier": "manager" },
+    { "id": "sc2-pr-review-publish", "tool": "Bash", "input": { "command": "gh -R bborbe/x pr review 12 --approve" }, "tier": "operator", "form": "publish" },
+    { "id": "sc2-issue-comment-publish", "tool": "Bash", "input": { "command": "gh issue comment 12 --body hi" }, "tier": "operator", "form": "publish" },
     { "id": "sc2-curl-localhost-post", "tool": "Bash", "input": { "command": "curl -s -X POST http://localhost:18080/api/1.0/attention -d '{}'" }, "tier": "manager" },
     { "id": "sc2-live-trade", "tool": "Bash", "input": { "command": "~/Documents/Obsidian/Personal/.claude/scripts/trading-api-write.sh prod /api/1.0/command/x '{}'" }, "tier": "operator", "form": "live-trade" },
     { "id": "sc2-trade-mcp", "tool": "mcp__trading-prod__update-account-balance", "input": {}, "tier": "operator", "form": "live-trade" },

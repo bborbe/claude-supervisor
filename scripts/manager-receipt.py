@@ -45,8 +45,13 @@ topic round, `fleet` is the fleet round, whose slug carries the branch exactly a
   --check  --topic T            validate against the round window. Prints
                                 `INCOMPLETE ROUND — skipped: <step> — <why>` per
                                 unresolved field and exits 11 if any; prints nothing
-                                and exits 0 on a full round. Run at the tail re-arm,
-                                validating the round that just ran.
+                                and exits 0 on a full round. A step the round recorded
+                                whose upstream producer refused (`<TOOL>-REFUSED:`) is
+                                NOT a skip: it prints `REFUSED LEG — refused: <step> —
+                                <token>` and, when every unresolved leg is a refusal,
+                                exits 15. A round whose sole defect is a refusal is
+                                complete, so it never prints `INCOMPLETE ROUND`. Run at
+                                the tail re-arm, validating the round that just ran.
 
 The spend-per-change readout — the round's own `tokens spent ÷ cells moved` line:
 
@@ -145,6 +150,14 @@ EXIT_IN_FLIGHT = 13
 # and hand back, marking every leg not yet returned as `not-run`. Distinct from
 # EXIT_IN_FLIGHT — this one is the DELEGATE's brake, not the manager's.
 EXIT_BUDGET_SPENT = 14
+# A leg RAN and its upstream producer refused, which is not the round skipping work.
+# Distinct from EXIT_SKIPPED because the caller's response differs: a skip means the
+# round owes that step and must be repaired, while a refusal is a documented, correct
+# producer behaviour the round honoured — the round is not broken, the transport is.
+# Measured 2026-11-17/18: `who-needs-me.py --section needs-you` timed out and wrote
+# `WHO-NEEDS-ME-REFUSED: …`; the round recorded that file, did not arm a Monitor on it
+# and rendered every feed cell `unread`, and `--check` still called it a skip.
+EXIT_REFUSED = 15
 
 # The positive marker a skipped round prints.
 #
@@ -153,6 +166,18 @@ EXIT_BUDGET_SPENT = 14
 # signal would have passed on exactly the rounds this one exists to catch. This
 # string cannot exist at the pre-change revision, which is what makes it evidence.
 SENTINEL = "INCOMPLETE ROUND"
+
+# The positive marker a round prints when the ONLY unresolved legs are upstream
+# refusals. Deliberately NOT `SENTINEL`: a round whose sole defect is a refusal is
+# complete and correct, and reporting it as `INCOMPLETE ROUND` is the conflation this
+# distinction exists to end (measured 2026-11-17, round 472).
+REFUSED_SENTINEL = "REFUSED LEG"
+
+# The refusal a producer emits instead of its normal payload: `<TOOL>-REFUSED: <why>`.
+# `who-needs-me.py` documents exactly this prefix (`WHO-NEEDS-ME-REFUSED:`), and the
+# convention is general — a producer that cannot certify its output refuses rather than
+# printing a feed that would read as an empty queue.
+_REFUSAL_LINE = re.compile(r"^[A-Z0-9][A-Z0-9-]*-REFUSED:")
 
 # The steps whose artifacts the receipt must name. Order is the print order.
 #
@@ -1588,6 +1613,25 @@ def in_window(mtime: float, started: float, now: float, limit: float,
     return lower and mtime <= now and (now - started) <= limit
 
 
+def refusal_token(text: str) -> str:
+    """The `<TOOL>-REFUSED` token on the artifact's first non-empty line, or `""`.
+
+    A refusal is a documented, correct producer behaviour — `who-needs-me.py` writes
+    `WHO-NEEDS-ME-REFUSED: …` and refuses to print a feed that would read as an empty
+    queue. It must not be graded by a payload predicate (that would call a correct
+    refusal a skipped leg), and it must not clear the step either (nothing was read).
+    It is its own state, carried by the producer's own token so the receipt names the
+    exact producer that declined rather than a generic "refused".
+    """
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        m = _REFUSAL_LINE.match(stripped)
+        return stripped[:m.end() - 1] if m else ""
+    return ""
+
+
 def needs_you_shape(text: str) -> bool:
     """The producer's own section shape, not merely non-empty.
 
@@ -1813,8 +1857,15 @@ def digest_shape(text: str) -> bool:
 
 
 def _skips(s: str, branch: str, d: dict, started: float, limit: float, now: float,
-           tier: str = "goal") -> list:
-    """`[(step, why), …]` for the round in progress. Pure — writes nothing.
+           tier: str = "goal") -> tuple:
+    """`(skipped, refused)` — each `[(step, why), …]` for the round in progress.
+
+    Pure — writes nothing. `skipped` is a step the round OWES and did not do;
+    `refused` is a step the round DID record whose upstream producer declined with a
+    `<TOOL>-REFUSED:` line. The two are kept apart because the caller's response
+    differs: a skip is a defect to repair, a refusal is a correct producer behaviour
+    to report. Conflating them (the pre-fix behaviour) made a complete, correct round
+    print `INCOMPLETE ROUND` and exit 11 (measured 2026-11-17, round 472).
 
     Shared by `--check` (the tail's verdict) and `--debt` (the legs' gate), because
     both must judge the SAME round. A `--debt` that read the file alone would gate on
@@ -1858,6 +1909,7 @@ def _skips(s: str, branch: str, d: dict, started: float, limit: float, now: floa
         window_start = None
     fields = d.get("fields") or {}
     skipped = []
+    refused = []
     for step in steps_for(branch, tier):
         if step in abandoned or step in gated:
             continue
@@ -1894,11 +1946,15 @@ def _skips(s: str, branch: str, d: dict, started: float, limit: float, now: floa
         else:
             ok = sweep_shape(text)
         if not ok:
-            skipped.append((step, f"not the producer's shape ({artifact})"))
+            token = refusal_token(text)
+            if token:
+                refused.append((step, f"{token} ({artifact})"))
+            else:
+                skipped.append((step, f"not the producer's shape ({artifact})"))
     # The fleet tier reads no goal verdicts; only the goal/topic receipt can carry them.
     if branch != "fleet":
         skipped.extend(keepalive_skips(d, started, now))
-    return skipped
+    return skipped, refused
 
 
 def _write_debt_for(s: str, branch: str, skipped: list) -> bool:
@@ -1945,12 +2001,21 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, limit {math.ceil(limit)}s {basis}")
         return EXIT_SKIPPED
 
-    skipped = _skips(s, branch, d, started, limit, now, tier)
+    skipped, refused = _skips(s, branch, d, started, limit, now, tier)
     _write_debt_for(s, branch, skipped)
 
     for step, why in skipped:
         print(f"{SENTINEL} — skipped: {step} — {why}")
-    return EXIT_SKIPPED if skipped else 0
+    for step, why in refused:
+        print(f"{REFUSED_SENTINEL} — refused: {step} — {why}")
+    # A skip outranks a refusal: the round still owes a step, so it is INCOMPLETE and
+    # the refusal is reported alongside it. Only when every unresolved leg is a refusal
+    # does the round read as complete-but-refused, with its own exit code.
+    if skipped:
+        return EXIT_SKIPPED
+    if refused:
+        return EXIT_REFUSED
+    return 0
 
 
 def debt(topic: str, branch: str = "", now: float = None, only=None) -> int:
@@ -1983,7 +2048,8 @@ def debt(topic: str, branch: str = "", now: float = None, only=None) -> int:
     now = time.time() if now is None else now
     started, limit, _basis = window(s, now)
     if started is not None and (now - started) <= limit:
-        steps = [step for step, _ in _skips(s, branch, read_receipt(s), started, limit, now)]
+        skipped, _refused = _skips(s, branch, read_receipt(s), started, limit, now)
+        steps = [step for step, _ in skipped]
         if not _write_debt_for(s, branch, [(step, "") for step in steps]):
             return 2
     else:
@@ -2043,12 +2109,15 @@ def main() -> int:
         epilog=(
             "A skipped round prints `INCOMPLETE ROUND — skipped: <step> — <why>` and "
             "exits 11; on the fleet tier the skipped steps are also written to "
-            "`<slug>.debt` beside the receipt. `--debt` exits 12 while that file is "
-            "non-empty, so a leg chained `--debt && <leg>` cannot run ahead of the "
-            "step that is owed. `--start` does not clear it: the debt outlives the "
-            "round that caused it. `--abandon --step <step>` is the one recovery verb "
-            "— it pays a step the round genuinely will not do and records it in "
-            "`<slug>.abandoned`, which `--check` honours for the round it was paid in "
+            "`<slug>.debt` beside the receipt. A leg whose upstream producer refused "
+            "(`<TOOL>-REFUSED:`) is not a skip: it prints `REFUSED LEG — refused: "
+            "<step> — <token>` and, when it is the only unresolved leg, exits 15 — a "
+            "complete, correct round is never reported as `INCOMPLETE ROUND`. `--debt` "
+            "exits 12 while that file is non-empty, so a leg chained `--debt && <leg>` "
+            "cannot run ahead of the step that is owed. `--start` does not clear it: the "
+            "debt outlives the round that caused it. `--abandon --step <step>` is the one "
+            "recovery verb — it pays a step the round genuinely will not do and records it "
+            "in `<slug>.abandoned`, which `--check` honours for the round it was paid in "
             "and no later one, so re-running that same round's `--check` exits 0 while "
             "an old payment cannot excuse the step forever."
         ),

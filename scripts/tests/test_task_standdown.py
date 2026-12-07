@@ -22,6 +22,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "task-standdown.py")
@@ -35,7 +36,15 @@ class TaskStanddownTest(unittest.TestCase):
     def setUp(self):
         self.writes = []
         self.removals = []
-        self._orig = (ts.set_field, ts.remove_field, ts.vaults, ts.anchored_task, ts._load)
+        self.marker_clears = []
+        self._orig = (
+            ts.set_field,
+            ts.remove_field,
+            ts.vaults,
+            ts.anchored_task,
+            ts._load,
+            ts.clear_state_marker,
+        )
         # ⚠️ A realpath root, because `vault_name_for()` compares realpaths: on macOS
         # `/tmp` is a symlink to `/private/tmp`, so a literal root would never match and
         # the vault would resolve to None.
@@ -46,9 +55,20 @@ class TaskStanddownTest(unittest.TestCase):
         ts.remove_field = lambda task, key, vault: (
             self.removals.append((task, key, vault)) or None
         )
+        # The sweep-gate marker clear shells out to a sibling script; stub the seam.
+        ts.clear_state_marker = lambda task: (
+            self.marker_clears.append(task) or None
+        )
 
     def tearDown(self):
-        (ts.set_field, ts.remove_field, ts.vaults, ts.anchored_task, ts._load) = self._orig
+        (
+            ts.set_field,
+            ts.remove_field,
+            ts.vaults,
+            ts.anchored_task,
+            ts._load,
+            ts.clear_state_marker,
+        ) = self._orig
 
     def stub_resolve(self, path, ambiguous=(), degraded=""):
         """Replace the `resolve-task-file.py` seam.
@@ -259,6 +279,43 @@ class TaskStanddownTest(unittest.TestCase):
                 self.assertEqual(1, code)
                 self.assertEqual("cannot-tell\t", out[0])
                 self.assertEqual([], self.writes)
+
+    def test_clear_also_removes_the_state_marker(self):
+        """The marker is a consumer now: a clear that leaves it holds the row."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "A Task.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("---\nstopped: true\nstop_date: 2026-11-10\n---\n")
+            self.stub_resolve(path)
+            code, out = self.run_main(["--clear", "--subject", "A Task", "--vault", "v"])
+
+        self.assertEqual(0, code)
+        self.assertEqual("cleared\t%s" % path, out[0])
+        self.assertEqual(self.marker_clears, ["A Task"])
+
+    def test_a_clear_that_cannot_remove_the_marker_is_cannot_tell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "A Task.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("---\nstopped: true\n---\n")
+            self.stub_resolve(path)
+            ts.clear_state_marker = lambda task: "manager-liveness.py timed out"
+            code, out = self.run_main(["--clear", "--subject", "A Task", "--vault", "v"])
+
+        self.assertEqual(1, code)
+        self.assertEqual("cannot-tell\t%s" % path, out[0])
+
+    def test_clear_state_marker_removes_the_file_through_manager_liveness(self):
+        """The argv is load-bearing: the stubs above would pass on a wrong flag or branch."""
+        real = self._orig[5]
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "task--a-task.stopped")
+            with open(marker, "w", encoding="utf-8") as handle:
+                handle.write("2026-11-30T12:08:21+0100")
+            with mock.patch.dict(os.environ, {"MANAGER_LIVENESS_STATE_DIR": tmp}):
+                reason = real("A Task")
+            self.assertIsNone(reason)
+            self.assertFalse(os.path.exists(marker))
 
     def test_clear_needs_a_subject(self):
         with self.assertRaises(SystemExit):

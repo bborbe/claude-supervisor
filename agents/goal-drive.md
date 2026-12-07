@@ -50,8 +50,13 @@ any row, run the gate — `python3` and the plugin path, never a repo-relative c
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/takeover-leg.py" \
-  --vault "<vault>" --tier <this leg's tier> --action <reap|nudge> --goal "<goal>"
+  --vault "<vault>" --tier <the tier your dispatch named: topic, else goal> --action <reap|nudge> --goal "<goal>"
 ```
+
+⚠️ **The tier is an INPUT.** A goal round names none, asks as `goal`;
+`agents/topic-drive-act.md` names `tier: topic` — ask as `topic` there. Asking as `goal` while
+a live topic manager keeps the goal answers `report topic` and holds every row this tier
+just proved it owns (the measured zero-act round, 2026-12-01).
 
 Act only on `act`; `hold` and `report` mean do nothing on that row — report it instead. Absent
 or error → `hold`: an unresolved owner is never permission to act. The script's docstring is
