@@ -233,3 +233,56 @@ func (t *FlaggedTick) mergeChildSpawnTimes(ctx context.Context, out map[string]t
 		}
 	}
 }
+
+// labelKey is the recently-spawned map's key for a spawn found by label.
+//
+// The prefix keeps a label from ever colliding with a session id. The key carries
+// no vault — the ledger row does not record one — so two same-named tasks in
+// different vaults suppress each other for one window. That errs toward not
+// opening, never toward a duplicate.
+func labelKey(label string) string {
+	return "label:" + label
+}
+
+// neverOpened reports whether the row is a flagged row that has never had a
+// session: the predicate read its liveness as `none` because there was no id to
+// probe, and routed it to a fresh open (`create`) or the operator's own
+// workspace (`direct`).
+//
+// ⚠️ The empty session id is load-bearing. Under `--no-liveness` the predicate
+// reports `none` for EVERY row, including ones that do have a session — and
+// opening those fresh would start a second conversation beside a live one.
+//
+// ⚠️ Tasks only. For a goal or topic the predicate returns `create` whenever its
+// manager chain is live OR unreadable (it routes to `open-manager` only on a
+// proven-dead chain), so admitting a goal/topic `none`+`create` row would open a
+// duplicate manager beside a live one.
+func neverOpened(row FlaggedRow) bool {
+	if row.Kind != "task" || row.Liveness != "none" || row.SessionID != "" {
+		return false
+	}
+	return row.Branch == "create" || row.Branch == "direct"
+}
+
+// neverOpenedManager reports whether the row is a goal or topic with no session
+// at all, on the predicate's `create` branch.
+//
+// ⚠️ Unlike neverOpened this is NOT sufficient to open: the predicate returns
+// `create` for a goal or topic whose manager chain is live OR unreadable, so the
+// tick probes the registry (see rowFreshness) before treating it as fresh.
+func neverOpenedManager(row FlaggedRow) bool {
+	if row.Kind != "goal" && row.Kind != "topic" {
+		return false
+	}
+	if row.Liveness != "none" || row.SessionID != "" {
+		return false
+	}
+	// ⚠️ `ResolveBranch` returns `open-manager` for a goal or topic whose chain is
+	// PROVEN dead — it never returns `create` for these kinds. Requiring `create`
+	// alone meant this branch never matched a real source row, so every flagged
+	// goal and topic was skipped as `not-absent` and the feature opened nothing.
+	// Measured 2026-11-21: two flagged never-opened rows, `branch: open-manager`,
+	// `liveness: none`, `session_id: null` — the tick logged `opened=0` and
+	// `not-absent:15` on every cycle.
+	return row.Branch == "create" || row.Branch == "open-manager"
+}

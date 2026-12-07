@@ -14,8 +14,6 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
-
-	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
 )
 
 const (
@@ -211,6 +209,14 @@ const (
 	// row is opened, not skipped, so the clock it inherited across a restart
 	// cannot suppress the resume the restart made necessary.
 	reasonStallResume = "stall-resume"
+	// reasonResumeChurn marks a row the tick has resumed resumeChurnLimit times in
+	// a row with no change to its progress fingerprint. The resumes themselves
+	// produced nothing: the worker ended its turn within minutes each time and the
+	// next tick resumed it again, so the row spent tokens and never moved.
+	//
+	// It is a SKIP, not a refusal: the row is not defective, it is churning, and a
+	// `# Progress` write clears it on the next tick.
+	reasonResumeChurn = "resume-churn"
 )
 
 // FlaggedTickResult is one tick's outcome, and the whole of what it logs.
@@ -522,6 +528,11 @@ type FlaggedTick struct {
 	// per tick. In-process only; the board lookup is the cross-restart guarantee.
 	stallEscalatedOnce sync.Once
 	stallEscalated     *stallEscalatedTracker
+	// resumeChurnOnce and resumeChurn count consecutive resumes that produced no
+	// progress, so a row the tick keeps reopening without moving is stopped rather
+	// than resumed forever. Persisted beside the stall clock.
+	resumeChurnOnce sync.Once
+	resumeChurn     *resumeChurnTracker
 	// rowStateChange is the per-row progress clock the state classifier reads. It is
 	// a SEPARATE clock from progressStall: that one decides whether the tick HOLDS a
 	// row, and stamping it here would change what the tick opens.
@@ -1191,118 +1202,6 @@ func (t *FlaggedTick) classify(
 	return "", rowEligible, retryNotLanded
 }
 
-// parkedHold runs the park gate: Evaluate (no write, no record) for a read-only
-// caller, Hold for the tick. A nil gate holds nothing.
-func (t *FlaggedTick) parkedHold(
-	ctx context.Context,
-	row FlaggedRow,
-	readOnly bool,
-) (string, bool) {
-	if t.Parked == nil {
-		return "", false
-	}
-	if readOnly {
-		return t.Parked.Evaluate(ctx, row)
-	}
-	return t.Parked.Hold(ctx, row)
-}
-
-// progressStalledHold reports whether row is waiting on something no field
-// declares: open boxes, execution phase, and a `# Progress` section unchanged for
-// progressStallThreshold.
-//
-// A row that fails any clause is not stalled. In particular a row with no open
-// box is finished, and a first sighting starts the clock rather than skipping —
-// see progressStallTracker.Stalled.
-func (t *FlaggedTick) progressStalledHold(
-	ctx context.Context,
-	row FlaggedRow,
-	now time.Time,
-	readOnly bool,
-	dead map[string]struct{},
-) (string, bool) {
-	if row.Kind != "task" {
-		return "", false
-	}
-	if row.Phase != "execution" {
-		return "", false
-	}
-	if sweepgate.OpenBoxCount(row.Met) < 1 {
-		return "", false
-	}
-	// A session that ended WITHOUT an exit record — a reboot, a crash, a killed
-	// child — is not evidence that the row is doing nothing: it is evidence that
-	// the thing that was doing the work was destroyed. Such a row is given one
-	// stall-free resume first, so the clock it inherited across the restart cannot
-	// hold it before it has had the chance to run again.
-	//
-	// A read-only caller (the GET endpoint) must not spend that allowance: it
-	// reports the verdict the tick would reach and leaves the allowance intact.
-	if t.stallResumeDue(row.SessionID, dead) {
-		if readOnly {
-			return "", false
-		}
-		t.rememberStallResume(row.SessionID)
-		t.logf("flagged-tick: %s row=%s — session ended without an exit record, allowing one resume",
-			reasonStallResume, row.Name)
-		return "", false
-	}
-	// The signal is the progress hash PLUS the checkbox reading: ticking a box is
-	// progress too, and a page with no `# Progress` section would otherwise hash a
-	// constant empty string and stall on that absence alone.
-	// A read-only caller (the GET endpoint) must not advance the clock: it reads
-	// the current verdict but never stamps it, so a GET cannot reset a row's stall
-	// timer or mask a stall from the tick.
-	if readOnly {
-		if !t.progressStallFor(ctx).StalledRead(row.Key(), row.ProgressHash+"|"+row.Met, now) {
-			return "", false
-		}
-		return reasonProgressStalled, true
-	}
-	if !t.progressStallFor(ctx).Stalled(row.Key(), row.ProgressHash+"|"+row.Met, now) {
-		return "", false
-	}
-	t.escalateStall(ctx, row)
-	return reasonProgressStalled, true
-}
-
-// stallResumeDue reports whether the row's session ended without an exit record
-// and has not yet been given its one stall-free resume.
-//
-// `dead` is the set of sessions the LEDGER reports as ended — which is exactly
-// the set that carries an exit record. A session that is not in it and is not
-// live was destroyed rather than stopped: a reboot, a crash, a killed child. Such
-// a session must not be held by a stall clock it inherited, so it is allowed one
-// resume first.
-//
-// The allowance is per session id, so a row that is resumed and then genuinely
-// stalls is held on its next session — the fix cannot be used to suppress the
-// gate forever.
-func (t *FlaggedTick) stallResumeDue(sessionID string, dead map[string]struct{}) bool {
-	if sessionID == "" {
-		return false
-	}
-	if _, ended := dead[sessionID]; ended {
-		return false
-	}
-	t.stallResumeMutex.Lock()
-	defer t.stallResumeMutex.Unlock()
-	return !t.stallResumed[sessionID]
-}
-
-// rememberStallResume records that the session's one stall-free resume is spent.
-func (t *FlaggedTick) rememberStallResume(sessionID string) {
-	if sessionID == "" {
-		return
-	}
-	t.stallResumeMutex.Lock()
-	defer t.stallResumeMutex.Unlock()
-	if t.stallResumed == nil {
-		t.stallResumed = map[string]bool{}
-	}
-	t.stallResumed[sessionID] = true
-}
-
 // rowFreshness decides whether a row with no session should be opened fresh.
 //
 // A task is fresh under neverOpened. A goal or topic is NOT: the predicate
@@ -1426,6 +1325,12 @@ func (t *FlaggedTick) gateRow(
 	r, act, retry := t.classify(ctx, row, recent, dead, childLive, childErr, now, readOnly, taskLive)
 	if act != rowEligible {
 		return r, act, "", retry
+	}
+	// The resume cap runs before the spawn caps: a churning row must not consume a
+	// slot it will not use. It is a skip, not a refusal, so the row keeps its place
+	// and a `# Progress` write clears it on the next tick.
+	if reason, held := t.resumeChurnHold(ctx, row); held {
+		return reason, rowSkipped, "", retry
 	}
 	if t.Caps != nil {
 		if err := t.Caps.CheckWorker(ctx, row.CapMode(), row.OperatorNamed()); err != nil {
@@ -1637,6 +1542,10 @@ func (t *FlaggedTick) commitOpened(
 	if t.Parked != nil {
 		t.Parked.Opened(ctx, row)
 	}
+	// Count this resume against the churn cap. The fingerprint is read from the row
+	// as the tick sees it, so a `# Progress` write that landed since the last resume
+	// restarts the count here rather than at the next gate.
+	t.recordResume(ctx, row, now)
 }
 
 // recordResumeDelay records one row this tick just opened into exactly one of
@@ -1676,59 +1585,6 @@ func (t *FlaggedTick) recordResumeDelay(
 	}
 	result.ResumeDelays = append(result.ResumeDelays,
 		row.Key()+"="+now.Sub(at).Round(time.Second).String())
-}
-
-// labelKey is the recently-spawned map's key for a spawn found by label.
-//
-// The prefix keeps a label from ever colliding with a session id. The key carries
-// no vault — the ledger row does not record one — so two same-named tasks in
-// different vaults suppress each other for one window. That errs toward not
-// opening, never toward a duplicate.
-func labelKey(label string) string {
-	return "label:" + label
-}
-
-// neverOpened reports whether the row is a flagged row that has never had a
-// session: the predicate read its liveness as `none` because there was no id to
-// probe, and routed it to a fresh open (`create`) or the operator's own
-// workspace (`direct`).
-//
-// ⚠️ The empty session id is load-bearing. Under `--no-liveness` the predicate
-// reports `none` for EVERY row, including ones that do have a session — and
-// opening those fresh would start a second conversation beside a live one.
-//
-// ⚠️ Tasks only. For a goal or topic the predicate returns `create` whenever its
-// manager chain is live OR unreadable (it routes to `open-manager` only on a
-// proven-dead chain), so admitting a goal/topic `none`+`create` row would open a
-// duplicate manager beside a live one.
-func neverOpened(row FlaggedRow) bool {
-	if row.Kind != "task" || row.Liveness != "none" || row.SessionID != "" {
-		return false
-	}
-	return row.Branch == "create" || row.Branch == "direct"
-}
-
-// neverOpenedManager reports whether the row is a goal or topic with no session
-// at all, on the predicate's `create` branch.
-//
-// ⚠️ Unlike neverOpened this is NOT sufficient to open: the predicate returns
-// `create` for a goal or topic whose manager chain is live OR unreadable, so the
-// tick probes the registry (see rowFreshness) before treating it as fresh.
-func neverOpenedManager(row FlaggedRow) bool {
-	if row.Kind != "goal" && row.Kind != "topic" {
-		return false
-	}
-	if row.Liveness != "none" || row.SessionID != "" {
-		return false
-	}
-	// ⚠️ `ResolveBranch` returns `open-manager` for a goal or topic whose chain is
-	// PROVEN dead — it never returns `create` for these kinds. Requiring `create`
-	// alone meant this branch never matched a real source row, so every flagged
-	// goal and topic was skipped as `not-absent` and the feature opened nothing.
-	// Measured 2026-11-21: two flagged never-opened rows, `branch: open-manager`,
-	// `liveness: none`, `session_id: null` — the tick logged `opened=0` and
-	// `not-absent:15` on every cycle.
-	return row.Branch == "create" || row.Branch == "open-manager"
 }
 
 func (t *FlaggedTick) now() time.Time {
