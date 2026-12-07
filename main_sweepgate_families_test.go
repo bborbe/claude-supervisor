@@ -70,6 +70,12 @@ var _ = ginkgo.Describe("gateConfigsFromVaults", func() {
 		// The arm-marker store is machine-global: both gates must read the whole
 		// store so each can withhold the other's arms by vault.
 		gomega.Expect(configs[1].StateDir).To(gomega.Equal(configs[0].StateDir))
+		// ...but the per-subject files are NOT shared: they are keyed by slug
+		// alone, so a shared root lets two families ticking the same slug overwrite
+		// each other's digest — and a digest that flips fires the manager wake on
+		// every pass.
+		gomega.Expect(configs[0].OutputDir).NotTo(gomega.Equal(configs[1].OutputDir))
+		gomega.Expect(configs[1].OutputDir).To(gomega.HavePrefix("/state/sweep-gate/vaults/"))
 	})
 
 	ginkgo.It("leaves the project dir empty for a vault that configures none", func() {

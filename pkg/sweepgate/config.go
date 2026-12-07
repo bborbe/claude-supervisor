@@ -57,6 +57,16 @@ type Config struct {
 	// makes the arm ambiguous, and unregisteredSubject refuses rather than ticking
 	// another vault's page.
 	SiblingVaults []string
+	// OutputDir is where this gate writes its own per-subject files — the digest,
+	// the tick frame, the rows and the card payload. Empty means StateDir.
+	//
+	// A consolidated daemon sets one per family. Those files are keyed by subject
+	// slug alone, so two gates ticking the same slug from different vaults would
+	// overwrite each other's digest on every pass — and a digest that flips is a
+	// verdict change, which fires the manager wake every tick. The arm markers
+	// stay in StateDir: they are machine-global by design, and each gate must read
+	// the whole store to withhold another vault's arms.
+	OutputDir string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
 	// Subjects are the subjects the daemon tick always covers. With Armed unset,
@@ -96,6 +106,17 @@ type Config struct {
 	// manager-wake.py, which types a wake prompt into the subject's manager pane.
 	// Empty disables the wake: the tick then only logs the change, as before.
 	WakeCmd []string
+}
+
+// outputDir is where this gate writes its own per-subject files.
+//
+// StateDir is the fallback so a single-vault daemon keeps writing exactly where it
+// always did; a consolidated daemon sets OutputDir per family.
+func (c Config) outputDir() string {
+	if strings.TrimSpace(c.OutputDir) != "" {
+		return c.OutputDir
+	}
+	return c.StateDir
 }
 
 // Validate reports whether the required fields are set.

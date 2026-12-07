@@ -781,6 +781,11 @@ func gateConfigsFromVaults(
 		}
 		cfg.SessionProjectDir = projectDirFor(vaults, name)
 		cfg.SiblingVaults = siblingVaultsFor(vaults, name, cfg.SessionProjectDir)
+		// Per-subject files are keyed by slug alone, so two families ticking the
+		// same slug would overwrite each other's digest — and a digest that flips
+		// is a verdict change, which fires the manager wake every pass. Each gate
+		// gets its own output root; the arm markers stay in the shared StateDir.
+		cfg.OutputDir = filepath.Join(base.StateDir, "vaults", gateOutputDirName(name))
 		if len(family.Topics) > 0 {
 			cfg.Subjects = append([]string(nil), family.Topics...)
 		}
@@ -793,6 +798,26 @@ func gateConfigsFromVaults(
 		return []sweepgate.Config{base}
 	}
 	return configs
+}
+
+// gateOutputDirName turns a vault name into a directory name for that gate's own
+// files. Anything outside the safe alphabet becomes a dash, so a configured name
+// can never escape the state directory.
+func gateOutputDirName(vaultName string) string {
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		case r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, strings.TrimSpace(vaultName))
+	if safe == "" || safe == "." || safe == ".." {
+		return "unknown-vault"
+	}
+	return safe
 }
 
 // vaultPathForName resolves a family's vault path from vault-cli config, falling

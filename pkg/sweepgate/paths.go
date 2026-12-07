@@ -55,17 +55,17 @@ func Slug(ctx context.Context, subject string) (string, error) {
 	return slug, nil
 }
 
-// StatePath is `<StateDir>/<slug>.json` — the stored digest record.
+// StatePath is `<OutputDir>/<slug>.json` — the stored digest record.
 func StatePath(ctx context.Context, cfg Config, subject string) (string, error) {
-	return sluggedPath(ctx, cfg.StateDir, subject, ".json")
+	return sluggedPath(ctx, cfg.outputDir(), subject, ".json")
 }
 
-// TickPath is `<StateDir>/<slug>.tick.txt` — the operator-facing frame.
+// TickPath is `<OutputDir>/<slug>.tick.txt` — the operator-facing frame.
 func TickPath(ctx context.Context, cfg Config, subject string) (string, error) {
-	return sluggedPath(ctx, cfg.StateDir, subject, ".tick.txt")
+	return sluggedPath(ctx, cfg.outputDir(), subject, ".tick.txt")
 }
 
-// RowsPath is `<StateDir>/<slug>.rows.json` — the classified rows as DATA.
+// RowsPath is `<OutputDir>/<slug>.rows.json` — the classified rows as DATA.
 //
 // The tick file is the rendered frame; this is the same tick's classification in
 // a form a reader can serve without re-running Prepare. It exists because the
@@ -76,12 +76,12 @@ func TickPath(ctx context.Context, cfg Config, subject string) (string, error) {
 // parsing it would reintroduce the "derive it again" defect the cached rows
 // exist to remove.
 func RowsPath(ctx context.Context, cfg Config, subject string) (string, error) {
-	return sluggedPath(ctx, cfg.StateDir, subject, ".rows.json")
+	return sluggedPath(ctx, cfg.outputDir(), subject, ".rows.json")
 }
 
-// CardPath is `<StateDir>/<slug>.card.json` — the card payload side file.
+// CardPath is `<OutputDir>/<slug>.card.json` — the card payload side file.
 func CardPath(ctx context.Context, cfg Config, subject string) (string, error) {
-	return sluggedPath(ctx, cfg.StateDir, subject, ".card.json")
+	return sluggedPath(ctx, cfg.outputDir(), subject, ".card.json")
 }
 
 // SettledPath is `<SettledDir>/<slug>.json` — the settled-ask memory.
