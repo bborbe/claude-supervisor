@@ -8,6 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`scripts/close-worker.py` treats an operator stop as a closable end state.** Before this, `task-not-terminal` refused every stopped session, because a stopped page stays `in_progress`. So a goal stood down with `/supervisor:stop` kept its tab live, and the board showed "held: stopped" and Live-local at the same time.
+  - A task closes when its page carries `stopped: true`. An operator re-flag strictly newer than `stop_date` cancels the stop (the `standdown-order.py` rule), and an agent-set flag does not.
+  - A goal or topic closes when its page carries `stopped: true`, or when the manager tier's `.stopped` marker exists for that subject on the same branch.
+  - Every other guard is unchanged.
+  - Change set: `scripts/close-worker.py`, `scripts/tests/test_close_worker.py`, `commands/close.md`, `CHANGELOG.md`. Task: 0624d737-b301-4fc9-8cca-727e99f5dda1
+
 ## v0.407.9
 
 - fix: **a manager round whose only unresolved leg is an upstream producer refusal is no longer reported `INCOMPLETE ROUND`.** `scripts/manager-receipt.py --check` graded every unresolved artifact through one vocabulary, so a `who-needs-me.py --section needs-you` refusal (`WHO-NEEDS-ME-REFUSED: …`, a documented, correct producer behaviour the round honoured) printed `INCOMPLETE ROUND — skipped: needs-you` and exited 11 — a complete, correct round read as broken (measured 2026-11-17, round 472). A recorded artifact whose first line is a `<TOOL>-REFUSED:` token is now its own state: `_skips()` returns `(skipped, refused)`, `--check` prints `REFUSED LEG — refused: <step> — <token>` and, when every unresolved leg is a refusal, exits `EXIT_REFUSED` (15); a genuine skip still prints `INCOMPLETE ROUND` and exits 11, and a skip outranks a refusal. Refusals are not written to the debt. Change set: `scripts/manager-receipt.py`, `scripts/tests/test_manager_receipt.py`, `CHANGELOG.md`. Task: e3f8e09d-6502-4943-a222-86871e6bc1a2

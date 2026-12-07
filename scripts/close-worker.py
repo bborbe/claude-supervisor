@@ -47,8 +47,9 @@ Eight refusals, each exit 1 with a stable reason token as the first line of outp
                       fail closed. A *proven* absence is a different fact and closes —
                       see `unanchored-closed` below.
   task-not-terminal   any task the session holds as `claude_session_id` is neither
-                      terminal (`completed`/`aborted`/`hold`) nor deferred to a future
-                      `defer_date` — one live task refuses the close even when another
+                      terminal (`completed`/`aborted`/`hold`), nor deferred to a future
+                      `defer_date`, nor stopped by the operator (`stopped: true`, unless
+                      a newer operator re-flag reopened it) — one live task refuses the close even when another
                       task bound to the same session has finished. Or, for a goal/topic
                       anchor, the page fails the goal/topic terminal-state rule below.
 
@@ -310,6 +311,45 @@ def _manager_liveness():
     if _MANAGER_LIVENESS is None:
         _MANAGER_LIVENESS = load_sibling("manager-liveness.py")
     return _MANAGER_LIVENESS
+
+
+_STANDDOWN_ORDER = None
+
+
+def _standdown_order():
+    global _STANDDOWN_ORDER
+    if _STANDDOWN_ORDER is None:
+        _STANDDOWN_ORDER = load_sibling("standdown-order.py")
+    return _STANDDOWN_ORDER
+
+
+def page_stopped(fm):
+    """Does the page's own `stopped: true` stand-down still hold?
+
+    A stop is the operator's own "end this", so it is a closable end state like a future
+    `defer_date`. The ordering rule is `standdown-order.py`'s: an operator re-flag strictly
+    newer than the stop reopens the row, so it no longer counts as stopped. That module's
+    `is_stopped()` reads a raw frontmatter block through `flag-provenance`, not the flat
+    dict this script holds, so the same rule is applied here on the dict.
+    """
+    order = _standdown_order()
+    if (fm.get("stopped") or "").strip().lower() not in order.TRUTHY:
+        return False
+    stopped_at = order.parse_instant(fm.get("stop_date"))
+    flag_on = (fm.get("flag") or "").strip().lower() in order.TRUTHY
+    by_operator = (fm.get("flag_set_by") or "").strip() in ("operator", "legacy")
+    flagged_at = order.parse_instant(fm.get("flag_set_at"))
+    if stopped_at is None or not (flag_on and by_operator) or flagged_at is None:
+        return True
+    return stopped_at > flagged_at
+
+
+def subject_stopped(kind, path, fm):
+    """A goal or topic stopped by its page field or by the manager tier's `.stopped` marker."""
+    if page_stopped(fm):
+        return True
+    name = os.path.splitext(os.path.basename(path))[0]
+    return _manager_liveness().is_subject_stopped(name, kind)
 
 
 def write_deliberate_end_marker(sid):
@@ -662,9 +702,10 @@ def page_verdict(page, today):
     Goal/topic terminal-state rule. The session may be closed when (1) it has handed the
     page over — its id is in `metrics_sessions` while `claude_session_id` names another
     session; or (2) the page's `status` is `completed` or `aborted`; or (3) the page carries
-    a future `defer_date`. It may NOT be closed while it is still the page's
-    `claude_session_id` on a non-terminal page (`in_progress`, `next`, `backlog`, `hold`, …)
-    with no future `defer_date`.
+    a future `defer_date`; or (4) the operator stopped it — the page's own `stopped: true`
+    or the manager tier's `.stopped` marker for this subject. It may NOT be closed while it
+    is still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
+    `backlog`, `hold`, …) with no future `defer_date` and no stop.
 
     The task rule does not transfer. A task's terminal status proves one session's work is
     finished; a goal or topic stays `in_progress` across many sessions, and its boxes and
@@ -680,6 +721,8 @@ def page_verdict(page, today):
         return None
     defer = fm.get("defer_date")
     if is_future(defer, today):
+        return None
+    if subject_stopped(kind, path, fm):
         return None
     return (
         "task-not-terminal",
@@ -1067,6 +1110,8 @@ def task_verdict(task, today):
         return None
     defer = fm.get("defer_date")
     if is_future(defer, today):
+        return None
+    if page_stopped(fm):
         return None
     if _defer_expired(defer, today):
         # The park lapsed. Without this branch the detail reads identically to a task that
