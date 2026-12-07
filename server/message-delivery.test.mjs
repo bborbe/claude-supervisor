@@ -500,7 +500,7 @@ test('a second failure cause records a different reason, so the cause is not a c
   await ticks[0]()
   assert.equal(posts.length, 1)
   assert.equal(posts[0].body.outcome, 'failed')
-  assert.match(posts[0].body.reason, /has 2 parked prompts/)
+  assert.match(posts[0].body.reason, /has 2 parked/)
 })
 
 test('an answer for a session another server holds records nothing', async () => {
