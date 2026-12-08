@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **`pkg/check/step_when.go` no longer trips gocognit.** `runStepWhen`'s triple-nested loop with three branches scored 22 (> 20), so `make lint` / `make precommit-go` went red on master from batch 1 (`a9284fa3`). The per-file comparison is extracted into `stepWhenFailure`, dropping the complexity; behaviour is unchanged (`go test ./pkg/check` green, `golangci-lint` 0 issues). Change set: `pkg/check/step_when.go`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
 - fix: **`docs/worker-session-states.md` says which operator work is card-sized.** The `decision` paragraph named only the task-sized case, and a reader given that file alone routed a plain yes/no into a `role: human` task. It now states that a yes/no or a pick between named options stays a `decision` with its card.
 
 ## v0.416.1
