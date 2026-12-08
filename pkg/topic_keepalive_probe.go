@@ -5,15 +5,11 @@
 package pkg
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/bborbe/errors"
 )
 
 // The two probes the topic keep-alive decision rests on, kept as script
@@ -64,7 +60,7 @@ func NewSessionLivenessProbe(script string) SessionLivenessProbe {
 	return func(ctx context.Context, sessionID string) (string, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
-		_, errText, code, err := runTopicProbeScript(
+		_, errText, code, err := runScript(
 			probeCtx, PythonBin, expandedDir(script), "--check", sessionID,
 		)
 		if err != nil {
@@ -100,7 +96,7 @@ func NewLoopStateProbe(script string) LoopStateProbe {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
 		allArgs := append([]string{expandedDir(script)}, args...)
-		out, _, code, err := runTopicProbeScript(probeCtx, PythonBin, allArgs...)
+		out, _, code, err := runScript(probeCtx, PythonBin, allArgs...)
 		if err != nil {
 			return LoopStateUnreadable, "", nil
 		}
@@ -133,7 +129,7 @@ func NewLiveSessionNamesProbe(script string) LiveSessionNamesProbe {
 	return func(ctx context.Context) ([]string, bool, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
-		out, _, code, err := runTopicProbeScript(
+		out, _, code, err := runScript(
 			probeCtx, PythonBin, expandedDir(script), "--list", "--json",
 		)
 		if err != nil || code != 0 {
@@ -183,39 +179,4 @@ func topicFirstLine(text string) string {
 		return text[:idx]
 	}
 	return text
-}
-
-// runTopicProbeScript runs one probe and returns STDOUT, STDERR and the exit
-// code.
-//
-// ⚠️ stderr is returned SEPARATELY, never merged into stdout: both probes print
-// their verdict on stdout and their diagnostics on stderr, and the ABSENT licence
-// is read from stderr. A non-zero exit is returned as a code, not an error — the
-// caller decides which codes are legitimate verdicts.
-func runTopicProbeScript(
-	ctx context.Context,
-	name string,
-	args ...string,
-) (string, string, int, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	var out bytes.Buffer
-	var errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
-	err := cmd.Run()
-	if err == nil {
-		return out.String(), errOut.String(), 0, nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		// A cancelled context SIGKILLs the child, and ExitCode() reports -1 for a
-		// signal-terminated process. Surface the cancellation as an error, which the
-		// callers read as "the probe could not answer" rather than as its verdict.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return out.String(), errOut.String(), -1, errors.Wrapf(ctx, ctxErr, "run %s cancelled", name)
-		}
-		return out.String(), errOut.String(), exitErr.ExitCode(), nil
-	}
-	return out.String(), errOut.String(), -1, errors.Wrapf(ctx, err, "run %s failed: %s",
-		name, strings.TrimSpace(errOut.String()))
 }
