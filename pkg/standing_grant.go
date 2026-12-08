@@ -377,19 +377,41 @@ func patternToken(tok string) bool {
 	if tok == "" {
 		return false
 	}
-	// Quoting makes a token one word, not one pattern: grep still parses a
-	// word beginning with `-` as an option, so `"-f/etc/passwd"` would read a
-	// file. Check the dash on the inner text.
-	inner := strings.Trim(tok, `"'`)
-	if strings.HasPrefix(inner, "-") {
+	// Scan quote-aware: a token may be PARTLY quoted, so `'/etc/'*` is one
+	// word whose trailing `*` is unquoted and glob-expands. Only characters
+	// outside quotes are checked for expansion, and the dash is checked on the
+	// inner text because grep parses `"-f/etc/passwd"` as an option.
+	var quote byte
+	var inner strings.Builder
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(tok) {
+				i++
+				inner.WriteByte(tok[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			inner.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		default:
+			if strings.ContainsRune("*?[]{}~$`", rune(c)) {
+				return false
+			}
+			inner.WriteByte(c)
+		}
+	}
+	if quote != 0 {
 		return false
 	}
-	if len(inner) != len(tok) {
-		return true
-	}
-	// An unquoted pattern is subject to glob, brace and variable expansion
-	// after the match, so `grep /etc/*` would read files the grant never named.
-	return !strings.ContainsAny(tok, "*?[]{}~$`")
+	return !strings.HasPrefix(inner.String(), "-")
 }
 
 // sedPrintScript is the only sed program a read-only tail may run: a range
