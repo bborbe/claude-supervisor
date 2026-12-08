@@ -111,30 +111,55 @@ func BuildFamilyConfigs(
 	}
 	configs := make([]FamilyConfig, 0, 1+len(values))
 	if len(values) == 0 {
-		names := splitVaultNames(vaultName)
-		if len(names) <= 1 {
-			configs = append(configs, base)
-		} else {
-			for i, name := range names {
-				config := base
-				config.Vault = DaemonVault{Name: name}
-				if i == 0 {
-					config.Vault.Path = vaultPath
-				}
-				configs = append(configs, config)
-			}
-		}
+		configs = append(configs, defaultFamilyConfigs(base, vaultName, vaultPath)...)
 	} else {
-		for _, value := range values {
-			parsed, err := ParseFamilyConfig(ctx, value)
-			if err != nil {
-				return nil, err
-			}
-			configs = append(configs, inherit(base, parsed))
+		parsed, err := parseFamilyConfigs(ctx, base, values)
+		if err != nil {
+			return nil, err
 		}
+		configs = append(configs, parsed...)
 	}
 	if err := refuseDuplicateFamilies(ctx, configs); err != nil {
 		return nil, err
+	}
+	return configs, nil
+}
+
+// defaultFamilyConfigs expands the `-vault` flag into one config per named
+// vault when no `-family` value is given. A single name yields exactly the
+// base config; a comma-separated list yields one per vault, the first carrying
+// the configured path.
+func defaultFamilyConfigs(base FamilyConfig, vaultName string, vaultPath string) []FamilyConfig {
+	names := splitVaultNames(vaultName)
+	if len(names) <= 1 {
+		return []FamilyConfig{base}
+	}
+	configs := make([]FamilyConfig, 0, len(names))
+	for i, name := range names {
+		config := base
+		config.Vault = DaemonVault{Name: name}
+		if i == 0 {
+			config.Vault.Path = vaultPath
+		}
+		configs = append(configs, config)
+	}
+	return configs
+}
+
+// parseFamilyConfigs turns each explicit `-family` value into a config that
+// inherits whatever the globals supply.
+func parseFamilyConfigs(
+	ctx context.Context,
+	base FamilyConfig,
+	values []string,
+) ([]FamilyConfig, error) {
+	configs := make([]FamilyConfig, 0, len(values))
+	for _, value := range values {
+		parsed, err := ParseFamilyConfig(ctx, value)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, inherit(base, parsed))
 	}
 	return configs, nil
 }

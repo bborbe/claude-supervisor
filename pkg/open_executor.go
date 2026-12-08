@@ -112,7 +112,18 @@ func (e *openExecutor) openBatch(
 	verdicts := make([]OpenVerdict, 0, len(rows))
 	vaults, err := e.listVaults(ctx)
 	if err != nil {
-		return e.refuseBatch(ctx, rows, verdicts, err)
+		// An unreadable vault list is the same daemon-wide fault as an unreadable
+		// vault root: every row would fail identically, so it is answered once.
+		return e.refuseDaemon(ctx, rows, err)
+	}
+	// Probe the vault roots this batch actually touches, once, before any per-row
+	// read. Without this, a daemon that cannot read its vault at all reports one
+	// `row-unreadable` per row and the single fault is named nowhere. Scoped to the
+	// batch rather than to every configured vault: an unrelated vault the daemon
+	// cannot read must not refuse a batch whose own rows are readable, which is the
+	// same over-broad refusal this change exists to remove, one level up.
+	if err := ProbeVaults(ctx, batchVaults(vaults, rows)); err != nil {
+		return e.refuseDaemon(ctx, rows, err)
 	}
 	for _, row := range rows {
 		if ctx.Err() != nil {
@@ -127,23 +138,26 @@ func (e *openExecutor) openBatch(
 	return verdicts
 }
 
-// refuseBatch refuses every row when the vault list itself could not be read.
-func (e *openExecutor) refuseBatch(
-	ctx context.Context,
+// refuseDaemon refuses the whole batch with ONE verdict when the daemon cannot
+// read its own vault.
+//
+// A vault-wide read failure is not a property of any row: every row would fail
+// the same way. Returning one refusal per row is what made a single broken
+// daemon read as N broken pages, with a diagnosis cost proportional to the row
+// count. The response therefore carries exactly one verdict, and its message
+// names the vault and the OS error. The log gets one line, not one per row.
+func (e *openExecutor) refuseDaemon(
+	_ context.Context,
 	rows []OpenRow,
-	verdicts []OpenVerdict,
 	err error,
 ) []OpenVerdict {
-	message := fmt.Sprintf("vault list unreadable: %v", err)
-	for _, row := range rows {
-		if ctx.Err() != nil {
-			break
-		}
-		verdict := newOpenVerdict(row)
-		verdict.refuse(OpenRefusal{Reason: OpenReasonRowUnreadable, Message: message})
-		verdicts = append(verdicts, e.finish(verdict))
-	}
-	return verdicts
+	verdict := OpenVerdict{Path: OpenPathNone}
+	verdict.refuse(OpenRefusal{
+		Reason:  OpenReasonDaemonUnreadable,
+		Message: fmt.Sprintf("daemon cannot read its vault: %v", err),
+	})
+	e.logf("open: reason=%s rows=%d error=%v", OpenReasonDaemonUnreadable, len(rows), err)
+	return []OpenVerdict{verdict}
 }
 
 // openRow decides and applies one row. Every return passes through finish, so
@@ -625,6 +639,27 @@ func openVaultByName(vaults []Vault, name string) (*Vault, bool) {
 		}
 	}
 	return nil, false
+}
+
+// batchVaults returns the configured vaults this batch's rows name, in first-seen
+// order and without duplicates.
+//
+// A row naming a vault that is not configured contributes nothing here: that row
+// gets its own verdict, and probing a vault that does not exist would refuse a
+// batch that never touches it.
+func batchVaults(vaults []Vault, rows []OpenRow) []Vault {
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]Vault, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := seen[row.Vault]; ok {
+			continue
+		}
+		seen[row.Vault] = struct{}{}
+		if vault, ok := openVaultByName(vaults, row.Vault); ok {
+			out = append(out, *vault)
+		}
+	}
+	return out
 }
 
 // newOpenVerdict is the verdict a row carries before any fact is read.
