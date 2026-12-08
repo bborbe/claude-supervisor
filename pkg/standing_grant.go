@@ -270,6 +270,11 @@ func scopeHeadSafe(head string) bool {
 	if strings.Contains(head, "&&") || strings.Contains(head, "||") {
 		return false
 	}
+	// ANSI-C quoting is not parsed here; a `$'\''` in the head can leave a
+	// real pipe inside a segment the splitter reads as quoted.
+	if strings.Contains(head, "$'") || strings.Contains(head, `$"`) {
+		return false
+	}
 	// A pipe must never survive in the head: the splitter and the shell
 	// disagreeing on a quote boundary would otherwise release `… | grep "…"
 	// | rm …` as a single granted command.
@@ -369,11 +374,17 @@ func digitsOnly(s string) bool {
 
 // patternToken reports whether tok is a single non-flag pattern operand.
 func patternToken(tok string) bool {
-	if tok == "" || strings.HasPrefix(tok, "-") {
+	if tok == "" {
 		return false
 	}
-	if (strings.HasPrefix(tok, `"`) && strings.HasSuffix(tok, `"`)) ||
-		(strings.HasPrefix(tok, `'`) && strings.HasSuffix(tok, `'`)) {
+	// Quoting makes a token one word, not one pattern: grep still parses a
+	// word beginning with `-` as an option, so `"-f/etc/passwd"` would read a
+	// file. Check the dash on the inner text.
+	inner := strings.Trim(tok, `"'`)
+	if strings.HasPrefix(inner, "-") {
+		return false
+	}
+	if len(inner) != len(tok) {
 		return true
 	}
 	// An unquoted pattern is subject to glob, brace and variable expansion

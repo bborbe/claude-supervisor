@@ -104,8 +104,8 @@ time. The reader therefore accepts a live command when **all** of these hold:
   exact `>/dev/null` (`/dev/nullx` is a file);
 - every `|` segment is itself checked for `;`, `&`, `<`, `>`, `$(`, `$'`,
   backtick, then must be one of four filters in its ONE accepted form:
-  `grep <pattern>` or `grep -E <pattern>` (the pattern quoted, or free of
-  glob/brace/`$` expansion); `head` / `tail` with no argument or `-n <digits>`;
+  `grep <pattern>` or `grep -E <pattern>` (the pattern quoted and not
+  beginning with `-`, or unquoted and free of glob/brace/`$` expansion); `head` / `tail` with no argument or `-n <digits>`;
   `sed -n <print-range>` (`1,80p`). There is no other flag: no long option, no
   abbreviation, no bundled short option, no file operand. `sort`, `jq`, `yq`,
   `cut`, `awk`, `tee`, `xargs`, shells and `rm` are refused.
