@@ -1,0 +1,30 @@
+{
+ "criteria_met": false,
+ "next_criterion": "SC2",
+ "verdicts": [
+  {
+   "task": "Task Open",
+   "verdict": "covered",
+   "criterion": "SC2",
+   "reason": "criterion SC2 already covered by a live task"
+  },
+  {
+   "task": "Task Live",
+   "verdict": "open",
+   "criterion": "SC2",
+   "reason": "closes open criterion SC2"
+  }
+ ],
+ "untraced": [],
+ "to_abort": [],
+ "card": {
+  "next_criterion": "SC2",
+  "producers": [
+   {
+    "task": "Task Open",
+    "criterion": "SC2"
+   }
+  ],
+  "dedupe_key": "1a89a7c452cf"
+ }
+}
