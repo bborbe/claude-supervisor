@@ -92,6 +92,21 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// A row whose OWN page could not be read is reported BY NAME and held, not
+		// dropped and not gated: gateRow would re-read the same unreadable page.
+		// This is the per-row isolation that keeps one bad page from failing the
+		// whole read — the readable rows below still return.
+		if row.RowError != "" {
+			out = append(out, OpenableEntry{
+				Vault:     row.Vault,
+				Kind:      row.Kind,
+				Name:      row.Name,
+				Decision:  OpenableDecisionHeld,
+				Reason:    OpenReasonRowUnreadable,
+				FlagSetBy: row.FlagSetBy,
+			})
+			continue
+		}
 		// The same gateRow the tick runs: classify, budget, caps-with-halt, park.
 		reason, action, halt, _ := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted, openCount, true, taskLive,
