@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a task under an apostrophe-named goal is no longer mis-tiered to the fleet manager.** `frontmatter_links()` read a task's `goals:` wikilink straight out of the raw frontmatter, so a YAML single-quoted scalar carrying an escaped apostrophe (`- '[[The controller''s cost fix]]'`) came back still doubled and matched no goal page. "No page" is the resolver's fall-through direction, so `keeper_detail` dropped to the **fleet** tier while `manager-for.py --goal` resolved the same goal correctly — every worker under such a goal sent its permission parks to a tier that does not own them and cannot answer them. Targets are now YAML-unescaped on the frontmatter side only; `_goals_section_links` reads markdown, not YAML, and is deliberately left alone (the same asymmetry `manager-predispatch.unescape_scalar` states). Change set: `scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `CHANGELOG.md`.
+
 ## v0.412.0
 
 - feat: **the Go daemon and PreToolUse hook are absorbed from `bborbe/claude-wrapper`, with history kept.** `main.go`, `cmd/`, `pkg/`, the Go test suite and `go.mod` now live here, and the module path is `github.com/bborbe/claude-supervisor`. History comes across by an unrelated-histories merge, not a `filter-repo` rewrite, so `git log -- main.go` still reaches the original commits and the ~120 sibling worktrees that reference claude-wrapper branches stay valid; `bborbe/claude-wrapper` keeps its own history and is archived separately. The binary name, launchd label and Homebrew cask name stay `claude-wrapper` on purpose — only the module path and the release source change. `make go-test` runs the Go suite (`make test` remains the server suite), and `make precommit-go` is the Go-side precommit. Change set: `main*.go`, `cmd/`, `pkg/`, `go.mod`, `go.sum`, `Makefile`, `.gitignore`, `.maintainer.yaml`, `README.md`, `LICENSE`, `CHANGELOG.md`.
