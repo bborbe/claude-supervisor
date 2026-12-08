@@ -109,6 +109,20 @@ class DialectAgreement(unittest.TestCase):
         self.assertEqual(drive_unverifiable.last_closer(ABSENT), "")
         self.assertEqual(wnm.closer_class(self.transcript(ABSENT)), "none")
 
+    def test_the_inline_declaration_is_extracted_from_the_condensed_line(self):
+        """The `⏰ Ends:` sits mid-line in the `📌` anchor, and the declaration is the ask.
+
+        Returning the whole line would also satisfy "found the closer", so the extraction
+        is asserted separately: it is the value a reader re-probes, and a bare `📌` marker
+        added to the tuple would not produce it.
+        """
+        line = drive_unverifiable.last_closer(CONDENSED)
+        self.assertEqual(
+            wnm._declared_wait().ends_text(line),
+            "either PR's reviewDecision turning APPROVED or a task file's Status: "
+            "leaving in_progress",
+        )
+
     def test_the_pane_reader_reports_the_same_dialects_as_the_class_reader(self):
         """Neither reader recognises a shape the other misses.
 
