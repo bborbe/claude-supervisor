@@ -89,6 +89,34 @@ var _ = ginkgo.Describe("fleetSlashCommandCLI", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 	})
 
+	// A queued session is recorded work, not a failure: on its own it must not turn
+	// the exit code red, and it gets its own count in the summary.
+	ginkgo.It("exits 0 and counts queued when the rest were delivered", func() {
+		srv := fleetSlashDaemon(pkg.FleetCommandReport{Results: []pkg.FleetCommandResult{
+			{SessionID: "s1", Outcome: pkg.FleetDelivered},
+			{SessionID: "s2", Outcome: pkg.FleetQueued, ItemID: "item-1"},
+		}}, http.StatusOK, nil)
+		defer srv.Close()
+		var stdout, stderr bytes.Buffer
+		code := fleetSlashCommandCLI(
+			context.Background(), srv.URL, "/mcp reconnect tts", "", &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("busy=0 queued=1 no-pane=0"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"item_id":"item-1"`))
+	})
+
+	ginkgo.It("still exits 1 when a queued session sits beside a busy one", func() {
+		srv := fleetSlashDaemon(pkg.FleetCommandReport{Results: []pkg.FleetCommandResult{
+			{SessionID: "s1", Outcome: pkg.FleetQueued, ItemID: "item-1"},
+			{SessionID: "s2", Outcome: pkg.FleetBusy},
+		}}, http.StatusOK, nil)
+		defer srv.Close()
+		var stdout, stderr bytes.Buffer
+		code := fleetSlashCommandCLI(
+			context.Background(), srv.URL, "/mcp reconnect tts", "", &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(1))
+	})
+
 	ginkgo.It("exits 1 for an empty population", func() {
 		srv := fleetSlashDaemon(pkg.FleetCommandReport{}, http.StatusOK, nil)
 		defer srv.Close()
@@ -139,6 +167,31 @@ var _ = ginkgo.Describe("reloadFleetCLI", func() {
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"session_id":"s1"`))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"outcome":"reloaded"`))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("reloaded=1"))
+	})
+
+	ginkgo.It("exits 0 and counts queued when the rest reloaded", func() {
+		srv := reloadDaemon(pkg.ReloadReport{Results: []pkg.ReloadResult{
+			{SessionID: "s1", Outcome: pkg.OutcomeReloaded},
+			{SessionID: "s2", Outcome: pkg.OutcomeQueued, ItemID: "item-1"},
+		}}, http.StatusOK)
+		defer srv.Close()
+		var stdout, stderr bytes.Buffer
+		code := reloadFleetCLI(context.Background(), srv.URL, "", &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
+			"reloaded=1 refused=0 busy=0 queued=1 no-pane=0 unverified=0"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"item_id":"item-1"`))
+	})
+
+	ginkgo.It("still exits 1 when a queued session sits beside a busy one", func() {
+		srv := reloadDaemon(pkg.ReloadReport{Results: []pkg.ReloadResult{
+			{SessionID: "s1", Outcome: pkg.OutcomeQueued, ItemID: "item-1"},
+			{SessionID: "s2", Outcome: pkg.OutcomeBusy},
+		}}, http.StatusOK)
+		defer srv.Close()
+		var stdout, stderr bytes.Buffer
+		code := reloadFleetCLI(context.Background(), srv.URL, "", &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(1))
 	})
 
 	ginkgo.It("exits 1 when a session is not reloaded", func() {

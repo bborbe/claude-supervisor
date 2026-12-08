@@ -192,7 +192,7 @@ func (c *child) endsAtTurnEnd() bool {
 	return true
 }
 
-// The three reasons a child must not be stopped. They are constants, not
+// The reasons a child must not be stopped. They are constants, not
 // literals, because they are the evidence a keep is logged against: the
 // headless turn-end path and `stopIfIdleAndUnparked` both read them from
 // `keepReasonLocked`, so the logged reason can never drift from the decision.
@@ -201,6 +201,7 @@ const (
 	reasonTurnOpen        = "a turn is open"
 	reasonRetryPending    = "a zero-turn retry is in flight"
 	reasonQuestionPending = "a question is pending"
+	reasonInboxPending    = "an inbox item is pending"
 )
 
 // A store error keeps the session — not orphaning a card is the right instinct —
@@ -235,6 +236,10 @@ func (c *child) keepReasonLocked() (string, bool) {
 		return reasonRetryPending, true
 	case c.session.Question != nil:
 		return reasonQuestionPending, true
+	case c.inboxPendingLocked():
+		// The child still owes a delivery. Stopping it here would turn an accepted
+		// item into `session-ended` at the very turn boundary it was waiting for.
+		return reasonInboxPending, true
 	}
 	return "", false
 }

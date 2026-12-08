@@ -73,6 +73,13 @@ type SessionRecord struct {
 	// answer undeliverable — the recorded-but-not-delivered defect this
 	// repository exists to remove.
 	Question *Question `json:"question,omitempty"`
+	// Inbox is what was recorded for the child and has not been dropped by
+	// retention.
+	//
+	// It is persisted because an accepted item is a promise to a caller that has
+	// already been answered: a successor that forgot it would leave the item
+	// unwritten with nothing to say it ever existed.
+	Inbox []InboxItem `json:"inbox,omitempty"`
 	// Dir is the store directory the record was read from. It is not part of the
 	// record on disk: List sets it, so a caller that must report a record whose
 	// own id is empty has the one name that still identifies it.
