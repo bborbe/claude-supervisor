@@ -1294,7 +1294,7 @@ type child struct {
 	// rather than guessing.
 	resumeNotificationSeen bool
 	// registryDir overrides where the stale registry row is removed from on exit.
-	// Empty means ~/.claude/sessions.
+	// Empty means Claude Code's default sessions directory.
 	registryDir string
 	// continuations counts consecutive turn-end continuations that produced no
 	// progress, and continuationFingerprint is the row's progress reading they are

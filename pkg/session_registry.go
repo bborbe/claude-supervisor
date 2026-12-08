@@ -348,10 +348,14 @@ func (c *child) removeStaleRegistryRow() {
 	sessionID := c.session.ID
 	pid := c.pid
 	dir := c.registryDir
+	ctx := c.ctx
 	c.mutex.RUnlock()
-	if err := RemoveStaleRow(context.Background(), dir, sessionID, pid); err != nil {
+	if ctx == nil {
+		return
+	}
+	if err := RemoveStaleRow(ctx, dir, sessionID, pid); err != nil {
 		log.Printf(
-			"WARNING: session %s: could not remove its stale registry row: %v",
+			"could not remove the stale registry row of session %s: %v",
 			sessionID,
 			err,
 		)

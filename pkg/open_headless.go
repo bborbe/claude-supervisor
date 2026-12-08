@@ -143,22 +143,20 @@ func awaitOpeningTurn(
 	defer deadline.Stop()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	first, err := get(ctx, id)
+	if err != nil {
+		// A read failure must neither fail a resume that may be fine nor hold the
+		// caller for the whole bound.
+		log.Printf("resume opening turn: read of %s failed, not waiting: %v", id, err)
+		return nil
+	}
+	if verdict := openingTurnVerdict(ctx, first, id); verdict != nil {
+		return verdict
+	}
+	if first != nil && (first.State == StateExited || first.AssistantTurns > 0) {
+		return nil
+	}
 	for {
-		session, err := get(ctx, id)
-		if err != nil {
-			// A read failure must neither fail a resume that may be fine nor hold the
-			// caller for the whole bound.
-			log.Printf("resume opening turn: read of %s failed, not waiting: %v", id, err)
-			return nil
-		}
-		if session != nil {
-			if failure := openingTurnFailure(ctx, session, id); failure != nil {
-				return failure
-			}
-			if session.State == StateExited || session.AssistantTurns > 0 {
-				return nil
-			}
-		}
 		select {
 		case <-ctx.Done():
 			// The caller is gone; the child keeps running and nothing is claimed.
@@ -168,12 +166,25 @@ func awaitOpeningTurn(
 			return nil
 		case <-ticker.C:
 		}
+		session, readErr := get(ctx, id)
+		if readErr != nil {
+			return nil
+		}
+		if verdict := openingTurnVerdict(ctx, session, id); verdict != nil {
+			return verdict
+		}
+		if session != nil && (session.State == StateExited || session.AssistantTurns > 0) {
+			return nil
+		}
 	}
 }
 
-// openingTurnFailure reports a child that exited before acting on its opening
-// turn, or nil when it acted or is still running.
-func openingTurnFailure(ctx context.Context, session *Session, id string) error {
+// openingTurnVerdict returns the resume failure for a child that exited before
+// acting, or nil when it acted or is still running.
+func openingTurnVerdict(ctx context.Context, session *Session, id string) error {
+	if session == nil {
+		return nil
+	}
 	if session.State != StateExited || session.AssistantTurns > 0 {
 		return nil
 	}
