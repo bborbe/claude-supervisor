@@ -130,6 +130,45 @@ var _ = ginkgo.Describe("command helper parity", func() {
 				strings.ReplaceAll(stderr.String(), root, "<DIR>"), exit)
 		}
 	})
+
+	ginkgo.It("wake-misses matches the captured scan", func() {
+		var fixture struct {
+			recordedRun
+			Tree        map[string]string `json:"tree"`
+			NowEpoch    float64           `json:"now_epoch"`
+			MaxAgeHours float64           `json:"max_age_hours"`
+			StateSubdir string            `json:"state_subdir"`
+		}
+		loadFixture("wake_misses.json", &fixture)
+		root := ginkgo.GinkgoT().TempDir()
+		materialise(filepath.Join(root, fixture.StateSubdir), fixture.Tree)
+
+		var stdout, stderr bytes.Buffer
+		exit := runWakeMisses(substitute(fixture.Args, root), &stdout, &stderr)
+		assertRun("wake-misses", fixture.recordedRun, stdout.String(), stderr.String(), exit)
+	})
+
+	ginkgo.It("undriven-plan matches the captured decision for every branch", func() {
+		var cases map[string]struct {
+			Payload json.RawMessage `json:"payload"`
+			Run     recordedRun     `json:"run"`
+		}
+		loadFixture("undriven_plan.json", &cases)
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+		for name, test := range cases {
+			var stdout, stderr bytes.Buffer
+			exit := runUndrivenPlan([]string{"decide"}, bytes.NewReader(test.Payload), &stdout, &stderr)
+			// A malformed-entry refusal names a Python exception class in the capture; the
+			// Go names the shape it refused. Both are exit 2 with no stdout, so the shared
+			// prefix is the parity that matters.
+			if strings.HasPrefix(test.Run.Stderr, "undriven-plan: malformed payload entry") {
+				gomega.Expect(stderr.String()).To(gomega.HavePrefix(
+					"undriven-plan: malformed payload entry"), name)
+				test.Run.Stderr = stderr.String()
+			}
+			assertRun("undriven-plan "+name, test.Run, stdout.String(), stderr.String(), exit)
+		}
+	})
 })
 
 // substitute replaces the fixture's `<DIR>` placeholder with the test's root.
@@ -144,7 +183,7 @@ func substitute(args []string, root string) []string {
 var _ = ginkgo.Describe("subcommand dispatch", func() {
 	ginkgo.It("registers this batch's helpers", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElements(
-			"closure-name-safe", "pane-less-report", "stamp-check",
+			"closure-name-safe", "pane-less-report", "stamp-check", "undriven-plan", "wake-misses",
 		))
 	})
 
