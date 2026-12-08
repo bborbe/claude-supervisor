@@ -189,3 +189,55 @@ var _ = ginkgo.Describe("usage", func() {
 		gomega.Expect(store.Run([]string{"bogus"})).To(gomega.Equal(2))
 	})
 })
+
+var _ = ginkgo.Describe("row-keyed subjects", func() {
+	ginkgo.It("claims a row key and normalises its whitespace", func() {
+		store, out, _ := newStore()
+		code := store.Run([]string{"claim", "--row", "  Some   Row ", "--layer", "fleet", "--asker", "a1"})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.Equal("claimed Some Row (layer fleet)\n"))
+	})
+
+	ginkgo.It("resolves a row key", func() {
+		store, out, _ := newStore()
+		_ = store.Run([]string{"claim", "--row", "R1", "--layer", "worker", "--asker", "a1"})
+		out.Reset()
+		gomega.Expect(store.Run([]string{"resolve", "--row", "R1", "--asker", "a1"})).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.Equal("resolved R1\n"))
+	})
+})
+
+var _ = ginkgo.Describe("robustness", func() {
+	ginkgo.It("reads a corrupt ledger as empty, not an error", func() {
+		store, out, _ := newStore()
+		gomega.Expect(os.WriteFile(store.Path, []byte("{not json"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(store.Run([]string{"list"})).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.Equal("asked-ledger: no open claims\n"))
+	})
+
+	ginkgo.It("records resolved_by when a different session resolves", func() {
+		store, _, _ := newStore()
+		_ = store.Run([]string{"claim", "--session", "s1", "--layer", "fleet", "--asker", "a1"})
+		_ = store.Run([]string{"resolve", "--session", "s1", "--asker", "a2"})
+		raw, err := os.ReadFile(store.Path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var data map[string]any
+		gomega.Expect(json.Unmarshal(raw, &data)).To(gomega.Succeed())
+		entry := data["entries"].(map[string]any)["s1"].(map[string]any)
+		gomega.Expect(entry["state"]).To(gomega.Equal("resolved"))
+		gomega.Expect(entry["resolved_by"]).To(gomega.Equal("a2"))
+	})
+
+	ginkgo.It("exits 1 when no asker can be resolved", func() {
+		store, _, _ := newStore()
+		previousCode := os.Getenv("CLAUDE_CODE_SESSION_ID")
+		previousSession := os.Getenv("CLAUDE_SESSION_ID")
+		_ = os.Setenv("CLAUDE_CODE_SESSION_ID", "")
+		_ = os.Setenv("CLAUDE_SESSION_ID", "")
+		defer func() {
+			_ = os.Setenv("CLAUDE_CODE_SESSION_ID", previousCode)
+			_ = os.Setenv("CLAUDE_SESSION_ID", previousSession)
+		}()
+		gomega.Expect(store.Run([]string{"claim", "--session", "s1", "--layer", "fleet"})).To(gomega.Equal(1))
+	})
+})

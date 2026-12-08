@@ -149,7 +149,10 @@ func (s *Store) claim(args []string) int {
 				entry["text"] = text
 			}
 			entry["asked_at"] = s.now()
-			s.write(data)
+			if err := s.write(data); err != nil {
+				fmt.Fprintf(s.Err, "asked-ledger claim: write: %v\n", err)
+				return 1
+			}
 			fmt.Fprintf(s.Out, "reclaimed %s (layer %s)\n", subject, opts["layer"])
 			return 0
 		}
@@ -169,7 +172,10 @@ func (s *Store) claim(args []string) int {
 		"state":       "open",
 		"resolved_at": nil,
 	}
-	s.write(data)
+	if err := s.write(data); err != nil {
+		fmt.Fprintf(s.Err, "asked-ledger claim: write: %v\n", err)
+		return 1
+	}
 	verb := "claimed"
 	if reopened {
 		verb = "reopened"
@@ -224,7 +230,10 @@ func (s *Store) resolve(args []string) int {
 	if asker != "" && asker != asString(entry["asker"]) {
 		entry["resolved_by"] = asker
 	}
-	s.write(data)
+	if err := s.write(data); err != nil {
+		fmt.Fprintf(s.Err, "asked-ledger resolve: write: %v\n", err)
+		return 1
+	}
 	fmt.Fprintf(s.Out, "resolved %s\n", subject)
 	return 0
 }
@@ -322,7 +331,10 @@ func (s *Store) prune(args []string) int {
 	}
 	sort.Strings(dropped)
 	data["entries"] = kept
-	s.write(data)
+	if err := s.write(data); err != nil {
+		fmt.Fprintf(s.Err, "asked-ledger prune: write: %v\n", err)
+		return 1
+	}
 	fmt.Fprintf(s.Out, "pruned %d entry(ies), kept %d\n", len(dropped), len(kept))
 	for _, sid := range dropped {
 		fmt.Fprintf(s.Out, "  - %s\n", sid)
@@ -356,21 +368,30 @@ func (s *Store) read() map[string]any {
 
 // write persists the ledger atomically: temp file in the same directory, then
 // rename, so no reader ever sees a partial write.
-func (s *Store) write(data map[string]any) {
+//
+// It returns any error rather than swallowing it: a claim that printed "claimed"
+// while the ledger was never persisted would defeat the exactly-once guarantee
+// this store exists to protect, and the retired Python raised and exited non-zero
+// on the same failure.
+func (s *Store) write(data map[string]any) error {
 	if parent := filepath.Dir(s.Path); parent != "" {
-		_ = os.MkdirAll(parent, 0o755)
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return err
+		}
 	}
 	encoded, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
 	tmp := s.Path + ".tmp." + strconv.Itoa(os.Getpid())
-	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o644); err != nil {
-		return
+	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o600); err != nil {
+		return err
 	}
 	if err := os.Rename(tmp, s.Path); err != nil {
 		_ = os.Remove(tmp)
+		return err
 	}
+	return nil
 }
 
 // fileLock is the sidecar flock held across a read-modify-write.
@@ -387,9 +408,9 @@ func (l *fileLock) release() {
 // acquire opens the sidecar lock and takes an exclusive flock.
 func (s *Store) acquire() (*fileLock, error) {
 	if parent := filepath.Dir(s.lockPath()); parent != "" {
-		_ = os.MkdirAll(parent, 0o755)
+		_ = os.MkdirAll(parent, 0o700)
 	}
-	file, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o644)
+	file, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}

@@ -2,7 +2,7 @@
 name: asked-ledger
 description: Claim, resolve and render the shared asked-ledger — which blocked session, or which session-less row, has already been batched to the operator, and by which layer. Use before batching blocked sessions into an AskUserQuestion in /supervisor:fleet-loop or /supervisor:goal-loop, and before the under-target card in /supervisor:goal-loop, so a subject both layers hold is asked exactly once and every open claim renders as one consolidated list. Subcommands claim | resolve | list | prune.
 argument-hint: "<claim|resolve|list|prune> [flags]"
-allowed-tools: Bash(asked-ledger:*)
+allowed-tools: Bash(claude-wrapper asked-ledger:*)
 ---
 
 The single home of the asked-ledger rules. Commands and agents point here instead of restating them or hardcoding the binary path.
