@@ -214,7 +214,17 @@ func (s *RosterToolServer) planRestart(
 				"nor a manager/human session",
 		)
 	}
-	if s.restartLoadPathStale(ctx, row, cwd) {
+	// A mode CHANGE is a genuine difference even when nothing on disk changed: the
+	// session comes back as a headless child instead of a tab (or the reverse), so the
+	// stale-load-path guard — which asks "would a restart reload identical code and buy
+	// nothing?" — does not apply. ⚠️ It must be a real change: `resolveRestartMode` marks
+	// any explicit headless/interactive request as an override, INCLUDING one identical to
+	// the recorded mode, and such a no-op must still be refused when nothing would load
+	// differently. A carried restart likewise keeps the mode, so for it the guard stands.
+	recordedMode := restartRowMode(row)
+	modeChanged := (recordedMode == SpawnModeHeadless || recordedMode == SpawnModeInteractive) &&
+		mode != recordedMode
+	if !modeChanged && s.restartLoadPathStale(ctx, row, cwd) {
 		return restartPlan{}, restartRefusal(
 			ctx, RestartRefusalStaleLoadPath, sessionID,
 			"nothing would load differently: no load-path copy, MCP config or launcher script is newer "+
@@ -573,6 +583,12 @@ func resolveRestartMode(
 // buys nothing, so it is refused rather than performed. An unparseable start
 // time returns false — the guard fails open only when it cannot prove the
 // session is current, never on a guess.
+//
+// ⚠️ It is consulted for every restart that does NOT change the mode. `planRestart`
+// skips it only when the resolved mode genuinely differs from the session's recorded
+// mode (an override that flips headless↔interactive): the "nothing would load
+// differently" premise is false there. An override to the SAME recorded mode is a
+// no-op and is still refused, as is a carried restart.
 func (s *RosterToolServer) restartLoadPathStale(
 	ctx context.Context,
 	row *LedgerRow,

@@ -23,10 +23,13 @@ type LapsedManagerDecision struct {
 	// SessionID is the subject's recorded `claude_session_id`. Empty when the
 	// page records none, which is exactly the `open` / `open-unflagged` case.
 	SessionID string
-	// Vault is the subject's vault. The open surface opens a row BY NAME, so a
-	// resume carries the vault the name lives in — a decision that drops it cannot
-	// resume.
+	// Vault is the subject's vault NAME. The open surface opens a row BY NAME, so
+	// a resume carries the vault the name lives in — a decision that drops it
+	// cannot resume.
 	Vault string
+	// VaultPath is the same vault's ROOT PATH. The claim, the record and the
+	// decision script all take the vault as a path, not a name.
+	VaultPath string
 	// Name is the subject's page name (topic, goal or task title). The resume act
 	// opens this name through the open surface.
 	Name string
@@ -53,7 +56,11 @@ type LapsedManagerProcedure struct {
 	// Claim takes the session's resume claim. ⚠️ Not optional: the model round
 	// still runs its own keep-alive leg until the round's rows are removed, and
 	// the claim is the only thing that stops two writers resuming one session.
-	Claim func(ctx context.Context, sessionID string) (bool, error)
+	//
+	// ⚠️ It carries the vault path and the subject because `topic-keepalive.py`
+	// requires both; a call with only the session id exits 2 and no claim is ever
+	// taken. The branch is the decision's own tier (`topic` / `goal`).
+	Claim KeepaliveClaim
 	// Hold is the hold check, run BEFORE the claim (hold → claim → act). A held
 	// session reports `skipped reason=hold`, one whose heldness is unknown reports
 	// `skipped reason=hold-unknown` — distinct, so an unreadable hold store is
@@ -129,7 +136,7 @@ func (p *LapsedManagerProcedure) performAct(
 	if held {
 		return holdEffect, nil
 	}
-	claimed, claimErr := p.Claim(ctx, decision.SessionID)
+	claimed, claimErr := p.Claim(ctx, decision.VaultPath, decision.Name, decision.Branch, decision.SessionID)
 	if claimErr != nil {
 		return KeepaliveEffect{}, errors.Wrapf(ctx, claimErr, "claim %s failed", decision.SessionID)
 	}
@@ -147,6 +154,15 @@ func (p *LapsedManagerProcedure) performAct(
 		actVerdict = "resume"
 	}
 	if actErr := p.Act(ctx, actVerdict, decision); actErr != nil {
+		// A refused open is a decision, not a failure: report it as a skip with the
+		// refusal's reason rather than a `resumed` line the surface never earned.
+		if reason, refused := AsOpenRefused(actErr); refused {
+			return KeepaliveEffect{
+				Result:    KeepaliveResultSkipped,
+				SessionID: decision.SessionID,
+				Reason:    "open-refused:" + reason,
+			}, nil
+		}
 		return KeepaliveEffect{}, errors.Wrapf(ctx, actErr, "act %s on %s failed", actVerdict, decision.SessionID)
 	}
 	// A `resume` enqueues a later-tick record (the session reads STARTING now); a
@@ -154,6 +170,9 @@ func (p *LapsedManagerProcedure) performAct(
 	if actVerdict == "resume" && p.Pending != nil {
 		record := PendingRecord{
 			SessionID: decision.SessionID,
+			Vault:     decision.VaultPath,
+			Task:      decision.Name,
+			Branch:    decision.Branch,
 			Kind:      "manager",
 			CreatedAt: p.now(),
 		}

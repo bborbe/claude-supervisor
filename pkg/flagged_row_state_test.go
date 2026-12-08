@@ -1,0 +1,621 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("row state", func() {
+	// The three precedence cases, in order. Each is one entry here and one test in
+	// the table below, because the order IS the contract: a live session decides
+	// before any hold.
+	ginkgo.DescribeTable("precedence",
+		func(in RowStateInput, wantState RowState, wantReason string) {
+			state, reason := ClassifyRowState(in)
+			gomega.Expect(state).To(gomega.Equal(wantState))
+			gomega.Expect(reason).To(gomega.Equal(wantReason))
+		},
+		ginkgo.Entry("case 0: an opened row is running with no probe",
+			RowStateInput{Opened: true, Reason: "blocked"},
+			RowStateRunning, rowReasonOpened),
+		ginkgo.Entry("case 0: a nudged row is running with no probe",
+			RowStateInput{Nudged: true},
+			RowStateRunning, rowReasonNudged),
+		ginkgo.Entry("case 1: a live row that changed is running even while held",
+			RowStateInput{Reason: reasonProgressStalled, Live: true, ChangedInWindow: true},
+			RowStateRunning, rowReasonLiveProgress),
+		ginkgo.Entry("case 2: a live row that did not change is broken",
+			RowStateInput{Reason: reasonNotAbsent, Live: true, ChangedInWindow: false},
+			RowStateBroken, rowReasonLiveNoChange),
+		ginkgo.Entry("case 3: no live session — the hold reason decides",
+			RowStateInput{Reason: reasonProgressStalled},
+			RowStateBroken, reasonProgressStalled),
+		ginkgo.Entry("a foreign-vault row is excluded from this loop's count",
+			RowStateInput{ForeignVault: true},
+			RowStateExcluded, reasonForeignVault),
+	)
+
+	// One entry per mapping row recorded in the task's `# Progress`. A new reason
+	// string in the tick needs an entry here, or it lands in the default `broken`
+	// arm unexamined.
+	ginkgo.DescribeTable("the reason → state mapping",
+		func(in RowStateInput, wantState RowState, wantReason string) {
+			state, reason := ClassifyRowState(in)
+			gomega.Expect(state).To(gomega.Equal(wantState))
+			gomega.Expect(reason).To(gomega.Equal(wantReason))
+		},
+		ginkgo.Entry("a future defer_date is waiting",
+			RowStateInput{Deferred: true}, RowStateWaiting, "deferred"),
+		ginkgo.Entry("a future .sleeping marker is waiting",
+			RowStateInput{Reason: reasonSleeping}, RowStateWaiting, reasonSleeping),
+		ginkgo.Entry("an unreadable .sleeping marker is broken",
+			RowStateInput{Reason: reasonSleepingUnreadable},
+			RowStateBroken, reasonSleepingUnreadable),
+		ginkgo.Entry("a non-terminal blocker is waiting",
+			RowStateInput{Reason: reasonBlocked, BlockedNonTerminal: true},
+			RowStateWaiting, reasonBlocked),
+		ginkgo.Entry("an aborted or missing blocker is broken",
+			RowStateInput{Reason: reasonBlocked, BlockedNonTerminal: false},
+			RowStateBroken, "blocked-never-clears"),
+		ginkgo.Entry("a broken blocker names the blocker and why it cannot clear",
+			RowStateInput{
+				Reason:             reasonBlocked,
+				BlockedNonTerminal: false,
+				BlockedNeverClears: `"Backstop Epoch Scan" is aborted`,
+			},
+			RowStateBroken,
+			`blocked-never-clears: "Backstop Epoch Scan" is aborted`),
+		ginkgo.Entry("parked-on-card is waiting on the operator",
+			RowStateInput{Reason: string(ParkedOnCard)},
+			RowStateWaitingOnOperator, string(ParkedOnCard)),
+		ginkgo.Entry("parked-on-pr is waiting",
+			RowStateInput{Reason: string(ParkedOnPR)}, RowStateWaiting, string(ParkedOnPR)),
+		ginkgo.Entry("parked-on-host is waiting",
+			RowStateInput{Reason: string(ParkedOnHost)}, RowStateWaiting, string(ParkedOnHost)),
+		ginkgo.Entry("parked-until is waiting",
+			RowStateInput{Reason: string(ParkedUntil)}, RowStateWaiting, string(ParkedUntil)),
+		// The open endpoint's refusals reach the tick as `<reason>: <message>`
+		// (recordOpenVerdict), never bare — so these entries use that real shape. A
+		// bare-string entry would pass while the live path misclassified the row.
+		ginkgo.Entry("an open in flight is waiting",
+			RowStateInput{Reason: "in-flight: another open of this row is running"},
+			RowStateWaiting, "in-flight: another open of this row is running"),
+		ginkgo.Entry("a park on a .sleeping window is waiting",
+			RowStateInput{Reason: `parked: "Row" is parked: row.sleeping 2026-12-29 — open it with force: true to override`},
+			RowStateWaiting, `parked: "Row" is parked: row.sleeping 2026-12-29 — open it with force: true to override`),
+		ginkgo.Entry("a park on a future defer_date is waiting",
+			RowStateInput{Reason: `parked: "Row" is parked: defer_date 2026-12-20 — open it with force: true to override`},
+			RowStateWaiting, `parked: "Row" is parked: defer_date 2026-12-20 — open it with force: true to override`),
+		ginkgo.Entry("a park on a .stopped marker is broken",
+			RowStateInput{Reason: `parked: "Row" is parked: goal--row.stopped 2026-10-28 — open it with force: true to override`},
+			RowStateBroken, `parked: "Row" is parked: goal--row.stopped 2026-10-28 — open it with force: true to override`),
+		ginkgo.Entry("a park whose marker could not be read is broken — fail closed",
+			RowStateInput{Reason: `parked: read park state for "Row" failed: permission denied`},
+			RowStateBroken, `parked: read park state for "Row" failed: permission denied`),
+		ginkgo.Entry("another open-endpoint refusal is broken",
+			RowStateInput{Reason: "target-unsupported: cluster target is not served locally"},
+			RowStateBroken, "target-unsupported: cluster target is not served locally"),
+		ginkgo.Entry("awaiting approval with a card is waiting on the operator",
+			RowStateInput{Reason: reasonAwaitingApproval, CardOpen: true},
+			RowStateWaitingOnOperator, reasonAwaitingApproval),
+		ginkgo.Entry("awaiting approval with no card is broken",
+			RowStateInput{Reason: reasonAwaitingApproval, CardOpen: false},
+			RowStateBroken, reasonAwaitingApproval+"-uncarded"),
+		ginkgo.Entry("progress-stalled is broken — the stall card is not an operator wait",
+			RowStateInput{Reason: reasonProgressStalled},
+			RowStateBroken, reasonProgressStalled),
+		ginkgo.Entry("caps refused is broken — no row-level observable",
+			RowStateInput{Reason: reasonCapsRefused + ": maxConcurrent reached"},
+			RowStateBroken, reasonCapsRefused+": maxConcurrent reached"),
+		ginkgo.Entry("unconsidered is broken",
+			RowStateInput{Reason: reasonUnconsidered}, RowStateBroken, reasonUnconsidered),
+		ginkgo.Entry("row budget is broken",
+			RowStateInput{Reason: reasonRowBudget}, RowStateBroken, reasonRowBudget),
+		ginkgo.Entry("recently-spawned with no live session is broken",
+			RowStateInput{Reason: reasonRecentlySpawned},
+			RowStateBroken, reasonRecentlySpawned),
+		ginkgo.Entry("stopped is broken",
+			RowStateInput{Reason: reasonStopped}, RowStateBroken, reasonStopped),
+		ginkgo.Entry("an agent-set flag is broken",
+			RowStateInput{Reason: "agent-set-flag"}, RowStateBroken, "agent-set-flag"),
+		ginkgo.Entry("an unrecorded provenance is broken",
+			RowStateInput{Reason: "flag-provenance-unrecorded"},
+			RowStateBroken, "flag-provenance-unrecorded"),
+		ginkgo.Entry("chain-unreadable is broken",
+			RowStateInput{Reason: reasonChainUnreadable},
+			RowStateBroken, reasonChainUnreadable),
+		ginkgo.Entry("indeterminate is broken",
+			RowStateInput{Reason: reasonIndeterminate}, RowStateBroken, reasonIndeterminate),
+		ginkgo.Entry("a parked probe error is broken",
+			RowStateInput{Reason: string(ParkedOnPR) + ": probe error"},
+			RowStateBroken, string(ParkedOnPR)+": probe error"),
+		ginkgo.Entry("an eligible row that was not opened is broken, not silently dropped",
+			RowStateInput{}, RowStateBroken, "eligible-but-not-opened"),
+	)
+
+	ginkgo.Describe("counts", func() {
+		ginkgo.It("sum to the number of counted rows, excluding foreign-vault rows", func() {
+			entries := []RowStateEntry{
+				{Key: "a", State: RowStateRunning},
+				{Key: "b", State: RowStateRunning},
+				{Key: "c", State: RowStateWaitingOnOperator},
+				{Key: "d", State: RowStateWaiting},
+				{Key: "e", State: RowStateBroken},
+				{Key: "f", State: RowStateExcluded},
+			}
+			counts := AggregateRowStates(entries)
+			gomega.Expect(counts.Total()).To(gomega.Equal(5))
+			gomega.Expect(counts.Running).To(gomega.Equal(2))
+			gomega.Expect(counts.Broken).To(gomega.Equal(1))
+		})
+
+		ginkgo.It("name only the broken rows on the card", func() {
+			entries := []RowStateEntry{
+				{Key: "a", State: RowStateRunning},
+				{Key: "b", State: RowStateBroken, Reason: reasonProgressStalled},
+				{Key: "c", State: RowStateWaiting},
+			}
+			broken := BrokenEntries(entries)
+			gomega.Expect(broken).To(gomega.HaveLen(1))
+			gomega.Expect(broken[0].Key).To(gomega.Equal("b"))
+		})
+
+		ginkgo.It("print every state on the line, including a zero", func() {
+			gomega.Expect(formatRowStateCounts(RowStateCounts{Running: 3, Broken: 0})).
+				To(gomega.Equal("running=3,waiting-on-operator=0,waiting=0,broken=0"))
+		})
+	})
+
+	ginkgo.Describe("the live change check", func() {
+		now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+		ginkgo.It("treats a live goal as running however long its reading has stood still", func() {
+			// A goal has no progress clock at all: ProgressHash and Met come from
+			// taskFields, which reads a TASK's record endpoint. Judging a goal by
+			// "unchanged for the window" would report every live manager as broken
+			// once the daemon had known it for 30 minutes.
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			goal := FlaggedRow{Kind: "goal", Vault: "private-personal", Name: "g"}
+			gomega.Expect(tick.liveRowChanged(goal, now, change)).To(gomega.BeTrue())
+			gomega.Expect(tick.liveRowChanged(goal, now.Add(time.Hour), change)).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("treats a live topic the same way", func() {
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			topic := FlaggedRow{Kind: "topic", Vault: "private-personal", Name: "t"}
+			gomega.Expect(tick.liveRowChanged(topic, now.Add(2*time.Hour), change)).
+				To(gomega.BeTrue())
+		})
+
+		ginkgo.It("still reports a TASK with no progress for the window as not changed", func() {
+			tick := &FlaggedTick{Logf: func(string, ...any) {}}
+			change := newRowStateChangeTracker("")
+			task := FlaggedRow{
+				Kind: "task", Vault: "private-personal", Name: "t",
+				ProgressHash: "h1", Met: "2/5",
+			}
+			gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeTrue())
+			gomega.Expect(tick.liveRowChanged(task, now.Add(31*time.Minute), change)).
+				To(gomega.BeFalse())
+		})
+
+		// Measured live on v0.89.4 (2026-12-07): a task page with no `cwd` field had a
+		// transcript written 5 minutes before the tick, and still read broken
+		// live-no-change, because the transcript was looked up by cwd alone.
+		ginkgo.Context("for a task page with no cwd", func() {
+			var (
+				projects string
+				tick     *FlaggedTick
+				change   *rowStateChangeTracker
+				task     FlaggedRow
+			)
+			const session = "0b9e5d1c-1111-4222-8333-944455556666"
+
+			ginkgo.BeforeEach(func() {
+				projects = ginkgo.GinkgoT().TempDir()
+				tick = &FlaggedTick{ProjectsDir: projects, Logf: func(string, ...any) {}}
+				change = newRowStateChangeTracker("")
+				task = FlaggedRow{
+					Kind: "task", Vault: "private-personal", Name: "t", SessionID: session,
+					ProgressHash: "h1", Met: "2/5",
+				}
+				// The page reading is first seen long before the tick under test, so only
+				// the transcript can make the row "changed".
+				gomega.Expect(tick.liveRowChanged(task, now.Add(-2*time.Hour), change)).To(gomega.BeTrue())
+			})
+
+			writeTranscript := func(mtime time.Time) {
+				dir := filepath.Join(projects, "-Users-someone-elsewhere")
+				gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+				path := filepath.Join(dir, session+".jsonl")
+				gomega.Expect(os.WriteFile(path, []byte("{}\n"), 0o600)).To(gomega.Succeed())
+				gomega.Expect(os.Chtimes(path, mtime, mtime)).To(gomega.Succeed())
+			}
+
+			ginkgo.It("finds the transcript by session id and reads a fresh write as changed", func() {
+				writeTranscript(now.Add(-5 * time.Minute))
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeTrue())
+			})
+
+			ginkgo.It("still reads a transcript older than the window as not changed", func() {
+				writeTranscript(now.Add(-45 * time.Minute))
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeFalse())
+			})
+
+			ginkgo.It("reads no transcript at all as not changed", func() {
+				gomega.Expect(tick.liveRowChanged(task, now, change)).To(gomega.BeFalse())
+			})
+
+			ginkgo.It("refuses a session id that would widen the glob", func() {
+				writeTranscript(now.Add(-5 * time.Minute))
+				// Asked of the lookup itself: a new key would be a first sighting, which
+				// the change clock reads as changed by design.
+				task.SessionID = "*"
+				mtime, err := tick.changeTranscriptMtime(task)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(mtime.IsZero()).To(gomega.BeTrue())
+			})
+		})
+	})
+
+	ginkgo.Describe("the change clock", func() {
+		var (
+			dir   string
+			now   time.Time
+			clock *rowStateChangeTracker
+		)
+
+		ginkgo.BeforeEach(func() {
+			dir = ginkgo.GinkgoT().TempDir()
+			now = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+			clock = newRowStateChangeTracker(dir)
+		})
+
+		ginkgo.It("reports a first sighting as changed, so a restart cannot invent broken rows", func() {
+			gomega.Expect(clock.Changed("row", "h1", now, 30*time.Minute)).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("reports a new reading as changed", func() {
+			clock.Changed("row", "h1", now, 30*time.Minute)
+			gomega.Expect(clock.Changed("row", "h2", now.Add(time.Minute), 30*time.Minute)).
+				To(gomega.BeTrue())
+		})
+
+		ginkgo.It("reports an unchanged reading inside the window as changed", func() {
+			clock.Changed("row", "h1", now, 30*time.Minute)
+			gomega.Expect(clock.Changed("row", "h1", now.Add(29*time.Minute), 30*time.Minute)).
+				To(gomega.BeTrue())
+		})
+
+		ginkgo.It("reports an unchanged reading past the window as not changed", func() {
+			clock.Changed("row", "h1", now, 30*time.Minute)
+			gomega.Expect(clock.Changed("row", "h1", now.Add(31*time.Minute), 30*time.Minute)).
+				To(gomega.BeFalse())
+		})
+
+		ginkgo.It("survives a restart by reading its file back", func() {
+			clock.Changed("row", "h1", now, 30*time.Minute)
+			gomega.Expect(filepath.Join(dir, rowStateChangeFileName)).To(gomega.BeAnExistingFile())
+			reloaded := newRowStateChangeTracker(dir)
+			gomega.Expect(reloaded.Changed("row", "h1", now.Add(31*time.Minute), 30*time.Minute)).
+				To(gomega.BeFalse())
+		})
+
+		ginkgo.It("keeps an unwritable directory working in memory", func() {
+			readOnly := newRowStateChangeTracker(filepath.Join(dir, "missing"))
+			gomega.Expect(readOnly.Changed("row", "h1", now, 30*time.Minute)).To(gomega.BeTrue())
+		})
+	})
+
+	ginkgo.Describe("the progress reading", func() {
+		ginkgo.It("moves when a box is ticked, even with an unchanged Progress body", func() {
+			before := FlaggedRow{ProgressHash: "same", Met: "3/8"}
+			after := FlaggedRow{ProgressHash: "same", Met: "4/8"}
+			gomega.Expect(progressReading(before)).NotTo(gomega.Equal(progressReading(after)))
+		})
+
+		ginkgo.It("does not move on a metrics_sessions append, which leaves both fields alone", func() {
+			before := FlaggedRow{ProgressHash: "same", Met: "3/8"}
+			after := FlaggedRow{ProgressHash: "same", Met: "3/8"}
+			gomega.Expect(progressReading(before)).To(gomega.Equal(progressReading(after)))
+		})
+	})
+
+	ginkgo.DescribeTable("which tick reasons mean a live session",
+		func(reason string, want bool) {
+			gomega.Expect(isLiveReason(reason)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("not-absent", reasonNotAbsent, true),
+		ginkgo.Entry("not-absent-dead", reasonNotAbsentDead, true),
+		// The open endpoint found the recorded session live, or a manager chain is
+		// live: a running manager must not be counted broken on its hold.
+		ginkgo.Entry("already-live", reasonAlreadyLive, true),
+		ginkgo.Entry("recently-spawned is NOT live — liveness ran first and found none",
+			reasonRecentlySpawned, false),
+		ginkgo.Entry("blocked", reasonBlocked, false),
+	)
+
+	ginkgo.Describe("the deferred read", func() {
+		now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+		// The deferred set is defined by SUBTRACTION against the tick's own query, not
+		// by a second date rule. A second rule was wrong twice: a 10-character copy
+		// dropped rows deferred to later today (v0.89.1), and sweepgate.IsDeferred
+		// read `YYYY-MM-DDT00:00:00Z` as a calendar date while vault-api read it as an
+		// instant, so between local and UTC midnight the rows were in neither set
+		// (v0.89.2: 85 counted against 95 flagged).
+		source := func(rows ...VaultAPIRow) VaultAPIFlaggedRowsSource {
+			return VaultAPIFlaggedRowsSource{Client: fakeVaultAPI{all: map[string][]VaultAPIRow{"task": rows}}}
+		}
+		deferred := func(id, title, deferDate string) VaultAPIRow {
+			row := taskRow(id, title)
+			row.SessionID = id
+			row.DeferDate = deferDate
+			return row
+		}
+
+		ginkgo.It("lists every flagged in-progress row that carries a defer_date, without judging the date", func() {
+			rows, err := source(
+				deferred("s-future", "future", "2026-12-20"),
+				deferred("s-utc-midnight", "utc midnight", "2026-12-07T00:00:00Z"),
+				deferred("s-past", "past", "2026-12-01"),
+			).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.HaveLen(3))
+		})
+
+		ginkgo.It("never invents a deferred row from one with no defer_date", func() {
+			// A row flagged since the tick's last cached read is missing from the tick
+			// for that reason alone; with no defer_date it is not a deferred row.
+			rows, err := source(taskRow("t-plain", "plain")).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("skips an unflagged or not-in-progress row", func() {
+			unflagged := deferred("s-unflagged", "unflagged", "2026-12-20")
+			unflagged.Flag = false
+			done := deferred("s-done", "done", "2026-12-20")
+			done.Status = "completed"
+			rows, err := source(unflagged, done).DeferredRows(context.Background())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("counts a row the query hid at local-after-UTC-midnight exactly once, as waiting", func() {
+			// The live v0.89.2 case: `2026-12-07T00:00:00Z` at 00:10 local (+01:00).
+			// vault-api's `due=now` hides it until 01:00, so it is NOT among the tick's
+			// rows. It must still be counted.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-hidden", "hidden", "2026-12-07T00:00:00Z")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			entries := tick.appendDeferredStates(context.Background(), nil)
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].Key).To(gomega.Equal("s-hidden"))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateWaiting))
+		})
+
+		ginkgo.It("does not double-count a deferred-dated row the query already returned", func() {
+			// A past `defer_date` makes the row due: vault-api returns it, the tick
+			// considers it, and the subtraction must drop the candidate.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-due", "due", "2026-12-01")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			considered := []RowStateEntry{{Kind: "task", Key: "s-due", State: RowStateBroken, Reason: "stopped"}}
+			entries := tick.appendDeferredStates(context.Background(), considered)
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+		})
+
+		ginkgo.It("keeps len(rows) == total with hidden and considered rows together", func() {
+			tick := &FlaggedTick{
+				Source: source(
+					deferred("s-hidden", "hidden", "2026-12-07T00:00:00Z"),
+					deferred("s-due", "due", "2026-12-01"),
+				),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{Kind: "task", Vault: "private-personal", Name: "due", SessionID: "s-due", Flag: true}}
+			result := &FlaggedTickResult{Refused: []string{"s-due: stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(2))
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
+		})
+
+		// Defect G, measured live on v0.93.2 (2026-12-07): a deferred flagged task and
+		// a considered flagged goal shared session a72e757d. The subtraction keyed by
+		// session id dropped the task as "already considered", so `total` read one
+		// short. The identity is (kind, key), so both rows are counted.
+		ginkgo.It("counts a deferred task and a considered goal that share one session id as two rows", func() {
+			const session = "a72e757d-fd2a-4249-9ac5-e1ff180b6aa1"
+			tick := &FlaggedTick{
+				Source:   source(deferred(session, "Prove Motion and Lip Sync on a Sung Passage", "2026-12-08T00:00:00Z")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{
+				Kind: "goal", Vault: "private-personal", Name: "Build a Character Post-Production Pipeline",
+				SessionID: session, Flag: true,
+			}}
+			result := &FlaggedTickResult{Refused: []string{session + ": stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(2))
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
+			kinds := map[string]RowState{}
+			for _, entry := range snapshot.Rows {
+				gomega.Expect(entry.Key).To(gomega.Equal(session))
+				kinds[entry.Kind] = entry.State
+			}
+			gomega.Expect(kinds).To(gomega.HaveKeyWithValue("task", RowStateWaiting))
+			gomega.Expect(kinds).To(gomega.HaveKey("goal"))
+		})
+
+		ginkgo.It("still subtracts a deferred row the query already returned, by kind and key", func() {
+			// The kind-qualified identity must not weaken the subtraction: the same row
+			// returned by both reads is still counted once.
+			tick := &FlaggedTick{
+				Source:   source(deferred("s-due", "due", "2026-12-01")),
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Logf:     func(string, ...any) {},
+			}
+			rows := []FlaggedRow{{Kind: "task", Vault: "private-personal", Name: "due", SessionID: "s-due", Flag: true}}
+			result := &FlaggedTickResult{Refused: []string{"s-due: stopped"}}
+			tick.attachRowStates(context.Background(), rows, result, now)
+			gomega.Expect(result.RowStateCounts.Total()).To(gomega.Equal(1))
+		})
+
+		ginkgo.It("still runs the live check for a deferred row that has a session", func() {
+			// The date says when the row was meant to start, not whether something is
+			// already working on it — so case 1 outranks the deferred arm.
+			state, _ := ClassifyRowState(RowStateInput{
+				Deferred: true, Live: true, ChangedInWindow: true,
+			})
+			gomega.Expect(state).To(gomega.Equal(RowStateRunning))
+		})
+
+		ginkgo.It("reports a deferred row with a stuck live session as broken", func() {
+			state, _ := ClassifyRowState(RowStateInput{
+				Deferred: true, Live: true, ChangedInWindow: false,
+			})
+			gomega.Expect(state).To(gomega.Equal(RowStateBroken))
+		})
+	})
+
+	ginkgo.Describe("the blocker probe", func() {
+		var statuses map[string]string
+
+		ginkgo.BeforeEach(func() {
+			statuses = map[string]string{
+				vaultSubjectKey("personal", "task", "live-blocker"):    "in_progress",
+				vaultSubjectKey("personal", "task", "done-blocker"):    "completed",
+				vaultSubjectKey("personal", "task", "aborted-blocker"): "aborted",
+			}
+		})
+
+		ginkgo.It("does not call a row unresolvable when its blocker is in progress", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"live-blocker"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("names the blocker and the reason it cannot clear when aborted", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"aborted-blocker"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(detail).To(gomega.Equal(`"aborted-blocker" is aborted`))
+		})
+
+		ginkgo.It("names the missing title when the blocker resolves to no task", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"[[No-Such-Task]]"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(detail).To(gomega.Equal(`"No-Such-Task" resolves to no task`))
+		})
+
+		ginkgo.It("never calls a goal or topic unresolvable", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"no-such-task"}, "personal", "goal", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
+		})
+	})
+
+	ginkgo.Describe("reason entries", func() {
+		ginkgo.It("keep the whole tail, so a caps error stays on the card", func() {
+			key, reason, ok := strings.Cut("personal/task/x: caps refused: maxConcurrent", ": ")
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(key).To(gomega.Equal("personal/task/x"))
+			gomega.Expect(reason).To(gomega.Equal("caps refused: maxConcurrent"))
+		})
+
+		ginkgo.It("index a skipped row's reason by its key", func() {
+			gomega.Expect(reasonByKey([]string{"a: blocked", "b: deferred"})).
+				To(gomega.Equal(map[string]string{"a": "blocked", "b": "deferred"}))
+		})
+	})
+
+	// The wiring from a source-built FlaggedRow into the classified reason. The
+	// producer (blockersUnresolvable) and the consumer (classifyHeldRow) are each
+	// tested alone; this drives one row through the seam between them, so a field
+	// dropped in classifyRowStates cannot leave the suite green.
+	ginkgo.Describe("the row-to-reason wiring", func() {
+		ginkgo.It("carries the blocker detail into the classified reason", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			rows := []FlaggedRow{{
+				Vault:               "personal",
+				Kind:                "task",
+				Name:                "held-row",
+				BlockedBy:           []string{"[[Backstop Epoch Scan]]"},
+				BlockedUnresolvable: true,
+				BlockedNeverClears:  `"Backstop Epoch Scan" is aborted`,
+				// The classifier counts FLAGGED rows only (an unflagged row is
+				// excluded, never classified), and every row the tick hands it from
+				// the eligible query is flagged.
+				Flag: true,
+			}}
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/held-row: blocked"},
+			}
+
+			entries := tick.classifyRowStates(context.Background(), rows, result, time.Now())
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(
+				`blocked-never-clears: "Backstop Epoch Scan" is aborted`))
+		})
+	})
+
+	ginkgo.Describe("the snapshot", func() {
+		ginkgo.It("reports no snapshot before the first tick, so a reader cannot see a false zero", func() {
+			tick := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}}
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(snapshot.Family).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("serves the stored tick and is not changed by a later edit to the caller's slice", func() {
+			tick := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}}
+			entries := []RowStateEntry{{Key: "a", State: RowStateBroken, Reason: "stopped"}}
+			at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+			tick.storeStates(entries, AggregateRowStates(entries), at)
+			entries[0].State = RowStateRunning
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(snapshot.TickedAt).To(gomega.Equal(at))
+			gomega.Expect(snapshot.Total).To(gomega.Equal(1))
+			gomega.Expect(snapshot.Counts.Broken).To(gomega.Equal(1))
+			gomega.Expect(snapshot.Rows[0].State).To(gomega.Equal(RowStateBroken))
+		})
+	})
+
+	ginkgo.It("leaves no state file behind when the directory is empty", func() {
+		clock := newRowStateChangeTracker("")
+		clock.Changed("row", "h1", time.Now(), time.Minute)
+		_, err := os.Stat(rowStateChangeFileName)
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+})

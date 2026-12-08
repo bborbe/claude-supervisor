@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -34,10 +35,27 @@ func startTickJobs(
 	surface *pkg.OpenSurface,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
+	vaultProbeInterval time.Duration,
 ) {
-	startLifecycleJobs(ctx, supervisor, now, registry, heartbeats, vaults)
+	startLifecycleJobs(
+		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
+	)
 	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now)
 }
+
+// keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
+//
+// Assembly reads the configured vaults through a `vault-cli config list` child
+// bounded by vaultListTimeout (2 s). That read is transiently slow right after a
+// daemon start — measured 2026-12-08: killed at the 2 s bound from the 05:55:13
+// start until 08:25, then healthy again at 08:25/08:40 — so giving up on the
+// first failure disables the whole keepalive leg (and the dead-worker resumer)
+// for the daemon's entire lifetime, long after the read recovers.
+const (
+	keepaliveAssemblyRetryInitial = 15 * time.Second
+	keepaliveAssemblyRetryMax     = 2 * time.Minute
+)
 
 // startKeepaliveIfEnabled assembles and starts the keepalive tick when the
 // -keepalive flag is set. Only the :18090 daemon sets it.
@@ -54,12 +72,55 @@ func startKeepaliveIfEnabled(
 	if !enabled {
 		return
 	}
-	job, err := newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now)
-	if err != nil {
-		log.Printf("WARNING: keepalive job assembly failed: %v", err)
-		return
+	go func() {
+		job := keepaliveAssemblyAttempts(
+			ctx,
+			func() (*pkg.KeepaliveJob, error) {
+				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now)
+			},
+			waitOrDone,
+		)
+		if job != nil {
+			startKeepaliveJob(ctx, job)
+		}
+	}()
+}
+
+// keepaliveAssemblyAttempts assembles the job, retrying with capped backoff
+// until it succeeds or ctx ends. It returns nil when ctx ended first.
+//
+// The retry is the fix for the permanent-disable defect: one transient failure
+// at startup must not cost the daemon its keepalive leg for good.
+func keepaliveAssemblyAttempts(
+	ctx context.Context,
+	assemble func() (*pkg.KeepaliveJob, error),
+	wait func(context.Context, time.Duration) bool,
+) *pkg.KeepaliveJob {
+	backoff := keepaliveAssemblyRetryInitial
+	for {
+		job, err := assemble()
+		if err == nil {
+			return job
+		}
+		log.Printf("WARNING: keepalive job assembly failed: %v — retrying in %s", err, backoff)
+		if !wait(ctx, backoff) {
+			return nil
+		}
+		backoff *= 2
+		if backoff > keepaliveAssemblyRetryMax {
+			backoff = keepaliveAssemblyRetryMax
+		}
 	}
-	startKeepaliveJob(ctx, job)
+}
+
+// waitOrDone sleeps for d, returning false if ctx ended first.
+func waitOrDone(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // startKeepaliveJob runs the keepalive tick as a background job, gated on the
@@ -104,8 +165,47 @@ func keepaliveOpener(surface *pkg.OpenSurface) pkg.KeepaliveOpener {
 		if err != nil {
 			return errors.Wrap(ctx, err, "marshal open row failed")
 		}
-		_, serveErr := surface.Serve(ctx, body, "")
-		return serveErr
+		// ⚠️ TICK mode, never `Serve`. The daemon has no caller session, and the
+		// request path refuses an empty caller with `no-caller-session` — so every
+		// keep-alive open was refused while the procedure still reported `resumed`.
+		encoded, serveErr := surface.ServeTick(ctx, body)
+		if serveErr != nil {
+			return serveErr
+		}
+		var response pkg.OpenResponseBody
+		if unmarshalErr := json.Unmarshal(encoded, &response); unmarshalErr != nil {
+			return errors.Wrap(ctx, unmarshalErr, "decode open verdicts failed")
+		}
+		// Exactly one row was submitted, so exactly one verdict must come back. A
+		// check written as "no refusal, so success" would also accept an EMPTY list.
+		if len(response.Verdicts) != 1 {
+			return errors.Errorf(ctx, "open of %s/%s returned %d verdicts, want 1", row.Vault, row.Name, len(response.Verdicts))
+		}
+		verdict := response.Verdicts[0]
+		// A refusal is answered in the body, not as an error. Surface it so the
+		// procedure logs `skipped reason=open-refused:<reason>` and never `resumed`.
+		if verdict.Reason != "" {
+			return &pkg.OpenRefusedError{Reason: verdict.Reason, Message: verdict.Message}
+		}
+		// ⚠️ "Not refused" is NOT "opened". `yours`, `live`, and a tick-mode `jump`
+		// all return with an EMPTY reason and start no session, so a check on the
+		// reason alone would log `resumed` for a row that never got one. Only
+		// `resume` and `create` produce a session, and they must name it.
+		switch verdict.Branch {
+		case pkg.OpenBranchResume, pkg.OpenBranchCreate:
+		default:
+			return &pkg.OpenRefusedError{
+				Reason:  "not-opened-" + verdict.Branch,
+				Message: "the open decided " + verdict.Branch + ", which starts no session",
+			}
+		}
+		if verdict.SessionID == "" {
+			return &pkg.OpenRefusedError{
+				Reason:  "not-opened-no-session",
+				Message: "the open produced no session id",
+			}
+		}
+		return nil
 	}
 }
 
@@ -190,7 +290,7 @@ func newKeepaliveProcedures(
 	topicLister, taskLister *pkg.KeepaliveLister,
 	act func(context.Context, string, pkg.LapsedManagerDecision) error,
 	hold pkg.KeepaliveHold,
-	claim func(context.Context, string) (bool, error),
+	claim pkg.KeepaliveClaim,
 	store pkg.PendingRecordStore,
 	tabs pkg.TabClient,
 	paneResolver func(string) (string, bool),
@@ -222,6 +322,7 @@ func newKeepaliveProcedures(
 			Act:       act,
 			Pending:   store,
 			Now:       now,
+			Logf:      func(format string, args ...any) { log.Printf(format, args...) },
 		},
 		&pkg.DecisionParkedWorkerProcedure{
 			Decide:  newDecisionParkDecide(filtered, base),
@@ -299,7 +400,18 @@ func newPendingDrain(
 	record := func(ctx context.Context, pending pkg.PendingRecord) error {
 		switch pending.Kind {
 		case "manager":
-			return pkg.NewKeepaliveRecordResume(keepaliveScript("topic-keepalive.py"))(ctx, pending.SessionID)
+			// ⚠️ A record written by v0.87.4 or earlier carries NO vault and NO
+			// subject — the old adapter passed only the session id. Re-recording it
+			// would fail every drain pass and, because the drain returns on the first
+			// error, block every entry behind it until the 45-minute max age. Drop it
+			// instead: its cap cannot arm, and one un-armed legacy resume is better
+			// than a wedged drain.
+			if pending.Vault == "" || pending.Task == "" {
+				return nil
+			}
+			return pkg.NewKeepaliveRecordResume(keepaliveScript("topic-keepalive.py"))(
+				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
+			)
 		case "worker":
 			return pkg.NewWorkerRecordResume(keepaliveScript("worker-keepalive.py"))(ctx, pending.Vault, pending.Task, pending.SessionID)
 		case "decision-park":
@@ -377,7 +489,14 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 		if advanceErr := lister.Advance(ctx, map[string]string{ref.Vault: ref.Name}); advanceErr != nil {
 			return pkg.LapsedManagerDecision{}, advanceErr
 		}
-		return pkg.LapsedManagerDecision{Verdict: verdict, SessionID: ref.SessionID, Vault: ref.Vault, Name: ref.Name, Branch: branch}, nil
+		return pkg.LapsedManagerDecision{
+			Verdict:   verdict,
+			SessionID: ref.SessionID,
+			Vault:     ref.Vault,
+			VaultPath: keepaliveVaultPath(vaults, ref.Vault),
+			Name:      ref.Name,
+			Branch:    branch,
+		}, nil
 	}
 }
 
@@ -399,7 +518,13 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault) func(co
 			if parseErr != nil {
 				return nil, parseErr
 			}
-			decisions = append(decisions, pkg.DeadWorkerDecision{Vault: ref.Vault, Task: ref.Name, SessionID: ref.SessionID, Verdict: verdict})
+			decisions = append(decisions, pkg.DeadWorkerDecision{
+				Vault:     ref.Vault,
+				VaultPath: keepaliveVaultPath(vaults, ref.Vault),
+				Task:      ref.Name,
+				SessionID: ref.SessionID,
+				Verdict:   verdict,
+			})
 			// The LAST page evaluated for this vault becomes its cursor, so the
 			// next tick starts after it. Without this the selection restarts at
 			// index 0 every tick and any page past the per-vault cap is never

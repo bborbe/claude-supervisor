@@ -76,7 +76,7 @@ func Sweep(base sweepgate.Config) http.Handler {
 		// timed out before answering — and a round that times out falls back to
 		// re-deriving the classification, the defect this endpoint exists to
 		// remove. The tick writes these rows on every tick.
-		rowsPath, err := sweepgate.RowsPath(ctx, cfg, subject)
+		rowsPath, err := sweepgate.RowsPathForRead(ctx, cfg, subject)
 		if err != nil {
 			writeError(resp, http.StatusInternalServerError, err)
 			return
