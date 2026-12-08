@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/check"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -349,6 +350,11 @@ func main() {
 	// the same dispatch the Makefile calls is reachable from the installed binary.
 	if len(os.Args) > 1 && os.Args[1] == "check" {
 		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
+	// `claude-wrapper send-delivery-drill <args>` runs the swallowed-submit drill.
+	if len(os.Args) > 1 && os.Args[1] == "send-delivery-drill" {
+		os.Exit(senddeliverydrill.New().Run(os.Args[2:]))
 	}
 
 	f := registerMainFlags()
