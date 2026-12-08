@@ -27,7 +27,9 @@ type Func func(root string, args []string, stdout, stderr io.Writer) int
 // script's basename without the `check-` prefix and the `.py` suffix.
 var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
+	"goal-row-clause":      runGoalRowClause,
 	"inflight-limb":        runInflightLimb,
+	"provenance-sentence":  runProvenanceSentence,
 	"round-gate-exit-code": runRoundGateExitCode,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
