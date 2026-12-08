@@ -8,7 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.416.0
+
+- feat: **`pkg/goalcondition` is the Go home of the `/goal` condition emitter.** Ported from `scripts/goal-condition.py` with identical arguments, stdout and exit codes (0 emitted · 1 no form fits · 2 unresolvable · 3 no Success Criteria · 4 headless/cluster row · 6 usage). `Emitter.Run` reads the task file (via `vault-cli task show` or `--file`), inlines every Success Criteria bullet, and picks the first of the `full` / `compact` / `probe` forms that fits the caps; the disk probe stays in every form. The Python script stays in place until its consumer `spawn-goal.py` (wrapper ticks) ports. Change set: `pkg/goalcondition/goalcondition.go`, `pkg/goalcondition/goalcondition_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
+
+- feat: **a worker that finds operator work in its own task picks a card or splits out a `role: human` task.** `commands/worker-drive.md` gains § Operator work found in the task (file the review task, add it to `blocked_by`, tell the manager, park on it); `docs/worker-session-states.md` scopes `decision` to card-sized work; `docs/role-mode-matrix.md` Rule 5 carries the operator's 2026-12-08 examples (bank CSV export, image review, play-test) and names the three places the test runs; `docs/attention-and-delegation.md` § 4 names them too.
 
 - feat: **batch 3 of the make-lint-checks port runs as Go.** `check-necessity-templates` is ported to the `check` subcommand (`claude-wrapper check necessity-templates`) with identical stdout and exit codes, and the `.py` script plus `test_check_necessity_templates.py` are deleted. Change set: `pkg/check/necessity_templates.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-necessity-templates.py`, `scripts/tests/test_check_necessity_templates.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
