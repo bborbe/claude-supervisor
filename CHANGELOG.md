@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **an answer from a spawned child now presents the per-child token it was issued at spawn, so the controller can verify the child's own identity.** Claude Code strips `CLAUDE_CODE_SESSION_ID` from a spawned child, so such an answer has no `resolved_by` and read unverified — that was the cause of 32 unverified writes in the attention observe window, not a caller forgetting a field. `post_answer` now sends `X-Child-Token` and `X-Child-Session` from `ATTENTION_CHILD_TOKEN` / `ATTENTION_CHILD_SESSION_ID`, which claude-wrapper injects at spawn and registers with the controller. Both halves are required: a token alone says nothing about which child holds it, so a partial pair is dropped rather than sent. Task: 7e04f272-8ade-49e6-aa2e-bd1a27e2e926
+
 - fix: **a task under an apostrophe-named goal is no longer mis-tiered to the fleet manager.** `frontmatter_links()` read a task's `goals:` wikilink straight out of the raw frontmatter, so a YAML single-quoted scalar carrying an escaped apostrophe (`- '[[The controller''s cost fix]]'`) came back still doubled and matched no goal page. "No page" is the resolver's fall-through direction, so `keeper_detail` dropped to the **fleet** tier while `manager-for.py --goal` resolved the same goal correctly — every worker under such a goal sent its permission parks to a tier that does not own them and cannot answer them. Targets are now YAML-unescaped on the frontmatter side only; `_goals_section_links` reads markdown, not YAML, and is deliberately left alone (the same asymmetry `manager-predispatch.unescape_scalar` states). Change set: `scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `CHANGELOG.md`.
 
 ## v0.413.0
