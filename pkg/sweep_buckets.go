@@ -303,17 +303,23 @@ func SweepBucketsFetchRows(
 		return nil, fmt.Sprintf("HTTP %d: %s", response.StatusCode, detail)
 	}
 
-	var entries []json.RawMessage
-	if err := json.Unmarshal(body, &entries); err != nil {
-		if !json.Valid(body) {
-			return nil, "unparseable body: " + err.Error()
-		}
+	// ⚠️ Decoded into `interface{}` FIRST, never straight into a slice. Go's
+	// `json.Unmarshal([]byte("null"), &[]T{})` succeeds and leaves a nil slice, so a
+	// `null` body would read as an empty success — while the Python's
+	// `isinstance(parsed, list)` refuses it. An empty bucket set reads as "nothing is
+	// tracked", which is the false-quiet this read exists to remove.
+	var parsed interface{}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, "unparseable body: " + err.Error()
+	}
+	list, ok := parsed.([]interface{})
+	if !ok {
 		return nil, "body is not a row list"
 	}
-	rows := make([]SweepBucketRow, 0, len(entries))
-	for _, entry := range entries {
-		var fields map[string]interface{}
-		if err := json.Unmarshal(entry, &fields); err != nil || fields == nil {
+	rows := make([]SweepBucketRow, 0, len(list))
+	for _, entry := range list {
+		fields, isObject := entry.(map[string]interface{})
+		if !isObject {
 			return nil, "row is not an object"
 		}
 		bucket, ok := fields["bucket"].(string)

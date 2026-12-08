@@ -122,6 +122,21 @@ func TestSweepBucketsCount(t *testing.T) {
 	}
 }
 
+func TestSweepBucketsFetchRowsRejectsANullBody(t *testing.T) {
+	// A `null` body must be refused, never read as an empty bucket set. Go's
+	// Unmarshal into a slice accepts `null` and yields a nil slice, so decoding
+	// straight into a slice would make this a silent empty success.
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`null`))
+	}))
+	defer server.Close()
+
+	_, reason := SweepBucketsFetchRows(t.Context(), SweepBucketsDefaultClient(), server.URL, "Deploy")
+	if reason != "body is not a row list" {
+		t.Fatalf("reason = %q, want %q", reason, "body is not a row list")
+	}
+}
+
 func TestSweepBucketsFetchRowsRejectsARowWithoutABucket(t *testing.T) {
 	// Not a fixture row: this pins the refusal message a caller renders, which the
 	// fixture set does not reach because it exercises the pure counters only.
