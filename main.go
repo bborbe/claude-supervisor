@@ -364,6 +364,12 @@ func main() {
 		return
 	}
 
+	// The ported helper subcommands run before anything binds a listener, so they
+	// can be invoked beside the live daemon.
+	if code, handled := helperCommand(flag.Args(), os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
 	if *f.mcpStdio {
 		runMCPStdio(*f.mcpLog, *f.wrapperURL, *f.sessionID, *f.mcpHold)
 		return
