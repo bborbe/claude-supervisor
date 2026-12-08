@@ -1479,7 +1479,7 @@ def write_standdown_marker(subject: str, branch: str) -> str:
     not the target's, so it would refuse on an unrelated count.
 
     Both callers share this one write so the path and shape cannot drift. `stopped_marker()` and
-    every reader (`owner.py`, `crashed-managers.py`, `open-queue.py`, `adopt-orphans.py`) key on
+    every reader (`owner.py`, the crashed-managers card, `open-queue.py`, `adopt-orphans.py`) key on
     the `<branch>--<base>.stopped` path this produces, so a second writer that re-derived the
     name would be the silent drift the module's own docstring warns about.
     """
@@ -1898,7 +1898,7 @@ def classify(s: str, now: float, defer_date=None) -> tuple:
     # `OK`, so the board showed them closed and the fleet showed them healthy.
     #
     # ⚠️ **A STALE cadence must keep reading STALE.** Every consumer acts on STALE / INVALID
-    # only — the `--check` sweep, `topic-keepalive.py`'s restart and `crashed-managers.py` —
+    # only — the `--check` sweep, `topic-keepalive.py`'s restart and the crashed-managers card —
     # so claiming this population for EXITED would drop the very managers that need
     # restarting out of both the alert set and the restart set. EXITED is therefore the
     # narrow answer for a record that still looks healthy.

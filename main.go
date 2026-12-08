@@ -368,6 +368,9 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The crashed-managers scan is a second one-shot: it never builds the
+	// supervisor. It exits the process when its mode flag is set.
+	maybeRunCrashedManagers(ctx)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their
