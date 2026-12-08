@@ -21,6 +21,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
+	"github.com/bborbe/claude-supervisor/pkg/askedledger"
 	"github.com/bborbe/claude-supervisor/pkg/check"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -350,6 +351,15 @@ func main() {
 	if code, handled := dispatchSubcommand(os.Args); handled {
 		os.Exit(code)
 	}
+	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
+	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
+	// asked-ledger claim --session …` is the Go replacement for
+	// `scripts/asked-ledger.py claim --session …`; the arguments after the
+	// subcommand word are identical to the script's.
+	if len(os.Args) > 1 && os.Args[1] == "asked-ledger" {
+		os.Exit(askedledger.NewStore().Run(os.Args[2:]))
+	}
+
 	// `claude-wrapper check <name>` runs one of the Go lint checks and exits, so
 	// the same dispatch the Makefile calls is reachable from the installed binary.
 	if len(os.Args) > 1 && os.Args[1] == "check" {
