@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.413.0
 
 - fix: **a session whose final record is a tool call now reports the closer it stated one record earlier.** `LastCloser` read only the LAST assistant record, so a session that ended its turn on a `tool_use` yielded an empty closer and its park/wait was invisible — the shape measured at 11:55:19 on 2026-12-08, where rows skipped `progress-stalled` mid-turn read `broken`. It now walks back to the last assistant record carrying text within the current turn, stopping at the last `result` event so a previous turn's closer is not reported for a new tool-only turn; only a result that ends the turn (nothing after it) is a fallback — a result with records after it belongs to a finished turn and is not reused. Change set: `pkg/parked_closer.go`, `pkg/parked_closer_test.go`, `pkg/session_registry.go`, `pkg/testdata/parked-closer/tool-only-buried.events.jsonl`, `docs/parked-waits.md`, `CHANGELOG.md`. Task: e7991780-574b-40c0-ae88-9f0075fdd75d
 
