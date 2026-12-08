@@ -223,7 +223,7 @@ subject — two sessions on one subject are a double writer.
 |---|---|---|---|---|
 | **Fleet manager** | the operator | **the operator** | `scripts/fleet-keepalive.py` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
 | **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | `scripts/topic-keepalive.py --branch topic`, for every topic page `scripts/topic-candidates.py` selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
-| **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) and, for a goal no topic declares, `scripts/topicless-goal-keepalive.py` | `scripts/topicless-goal-keepalive.py` answers `jump` / `resume` / `leave` / `absent` for a topicless goal, and refuses a goal a topic declares with `not-topicless`; `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
+| **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
 | **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `scripts/worker-keepalive.py` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
 | **Background sub-agent** | its worker | **no keeper, by decision 2026-11-08** | — | it dies with its parent session, so a worker never parks a wait on one |
@@ -330,11 +330,11 @@ manager, so a live topic that merely stopped its round is not a resumer.
   recorded id, so it decides nothing new and runs automatically; an open creates supervision
   and is the operator's act. The rulings are § The three tiers, rules 1 and 4.
 - **The flag gates an open, never a restart.** The design is that a crashed manager is resumed
-  without a flag; today that holds only where a keeper covers the goal. A **topicless** goal is
-  kept by `scripts/topicless-goal-keepalive.py`. A **topic-declared** goal's crashed manager is
-  **not** resumed today — nothing covers it (the `--branch goal` keep-alive is retired,
-  `docs/fleet-surface.md:1238`), so it comes back only when the operator flags the goal for the
-  wrapper's flagged tick. This states what ships today; the automatic path is a follow-up.
+  without a flag; today a goal's crashed manager is **not** resumed — nothing covers it (the
+  `--branch goal` keep-alive is retired, `docs/fleet-surface.md:1238`, and the topicless-goal
+  keeper was retired with the goal-manager tier on 2026-11-24), so it comes back only when the
+  operator flags the goal for the wrapper's flagged tick. This states what ships today; the
+  automatic path is a follow-up.
 - **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
 
 ## Command → tier
