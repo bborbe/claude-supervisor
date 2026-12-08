@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`pkg/operatorwords` is the Go home of the one operator-word table.** It exports the alternation as `Pattern` and the compiled case-insensitive matcher as `Words`, plus `Matches(text string) bool`, so the attention census and the vault's placement probe read the same set; neither may re-type it, because a second copy drifts silently and the two then disagree about the same card. `scripts/attention_operator_words.py` stays in place until its consumers port; the vault-local `.claude/scripts/attention-placement.py` is an out-of-repo consumer and blocks that deletion. Change set: `pkg/operatorwords/operatorwords.go`, `pkg/operatorwords/operatorwords_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
+
 ## v0.415.0
 
 - feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
