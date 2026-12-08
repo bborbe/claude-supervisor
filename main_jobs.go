@@ -125,7 +125,8 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 
 // runReloadFleetCLI POSTs a fleet reload to the running daemon and prints the
 // report as JSON-lines, a summary, and the population diff. It returns the exit
-// code: 0 when every session reloaded, 1 otherwise, 2 on a transport error.
+// code: 0 when every session reloaded or had the reload queued in its inbox, 1
+// otherwise, 2 on a transport error.
 func runReloadFleetCLI(ctx context.Context, daemonURL, sessionsCSV string) int {
 	return reloadFleetCLI(ctx, daemonURL, sessionsCSV, os.Stdout, os.Stderr)
 }
@@ -151,11 +152,14 @@ func reloadFleetCLI(ctx context.Context, daemonURL, sessionsCSV string, stdout, 
 		fmt.Fprintln(stdout, string(line))
 		counts[result.Outcome]++
 	}
-	fmt.Fprintf(stderr, "reloaded=%d refused=%d busy=%d no-pane=%d unverified=%d\n",
+	fmt.Fprintf(stderr, "reloaded=%d refused=%d busy=%d queued=%d no-pane=%d unverified=%d\n",
 		counts[pkg.OutcomeReloaded], counts[pkg.OutcomeRefused], counts[pkg.OutcomeBusy],
-		counts[pkg.OutcomeNoPane], counts[pkg.OutcomeUnverified])
+		counts[pkg.OutcomeQueued], counts[pkg.OutcomeNoPane], counts[pkg.OutcomeUnverified])
 	writeFleetPopulation(stdout, report.Missing, report.Extra)
-	if len(report.Results) > 0 && counts[pkg.OutcomeReloaded] == len(report.Results) {
+	// A queued session is not a failure: the reload is recorded and runs at that
+	// session's next turn boundary. Every other non-reloaded outcome still fails.
+	settled := counts[pkg.OutcomeReloaded] + counts[pkg.OutcomeQueued]
+	if len(report.Results) > 0 && settled == len(report.Results) {
 		return 0
 	}
 	return 1
@@ -163,7 +167,8 @@ func reloadFleetCLI(ctx context.Context, daemonURL, sessionsCSV string, stdout, 
 
 // runFleetSlashCommandCLI delivers one allowlisted slash command to every live
 // session and prints the report. It returns the exit code: 0 when every session
-// was delivered to, 1 otherwise, 2 on a transport error.
+// was delivered to or had the command queued in its inbox, 1 otherwise, 2 on a
+// transport error.
 func runFleetSlashCommandCLI(
 	ctx context.Context,
 	daemonURL, command, sessionsCSV string,
@@ -196,11 +201,12 @@ func fleetSlashCommandCLI(
 		fmt.Fprintln(stdout, string(line))
 		counts[result.Outcome]++
 	}
-	fmt.Fprintf(stderr, "delivered=%d refused=%d busy=%d no-pane=%d failed=%d\n",
+	fmt.Fprintf(stderr, "delivered=%d refused=%d busy=%d queued=%d no-pane=%d failed=%d\n",
 		counts[pkg.FleetDelivered], counts[pkg.FleetRefused], counts[pkg.FleetBusy],
-		counts[pkg.FleetNoPane], counts[pkg.FleetFailed])
+		counts[pkg.FleetQueued], counts[pkg.FleetNoPane], counts[pkg.FleetFailed])
 	writeFleetPopulation(stdout, report.Missing, report.Extra)
-	if len(report.Results) > 0 && counts[pkg.FleetDelivered] == len(report.Results) {
+	settled := counts[pkg.FleetDelivered] + counts[pkg.FleetQueued]
+	if len(report.Results) > 0 && settled == len(report.Results) {
 		return 0
 	}
 	return 1
@@ -783,6 +789,9 @@ func startDaemonJobs(
 	// The startup deadline is the only verb that can clear a child stuck in
 	// `starting`: it never emits an init event, so nothing else reaches it.
 	go startStartupSweeper(ctx, supervisor, pkg.StartupSweepInterval)
+	// The inbox's catch-all trigger: it delivers what a turn result did not, and
+	// it is the only thing that expires an item.
+	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.
@@ -988,4 +997,28 @@ func canonicalPath(path string) string {
 		return path
 	}
 	return absolute
+}
+
+// startInboxSweeper expires overdue inbox items and delivers the ones whose
+// child reached a turn boundary with nothing to announce it.
+//
+// A turn result triggers its own delivery; this covers what unblocks a child
+// without one — an answered question, a sequence releasing the session lock, a
+// write that failed and is worth another attempt. It runs on the process
+// lifetime, like the startup sweeper beside it.
+func startInboxSweeper(
+	ctx context.Context,
+	supervisor pkg.Supervisor,
+	interval time.Duration,
+) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			supervisor.SweepInbox(ctx)
+		}
+	}
 }

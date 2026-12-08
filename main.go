@@ -388,9 +388,14 @@ func main() {
 	}
 	store := pkg.NewSessionStoreWithFamilies(*f.stateDir, pkg.FamilySessionRoots(families))
 	parkedGate := newParkedGate(*f.stateDir, *f.attentionURL, now)
+	// One lock set for every writer that can put a turn on a child: a sequence,
+	// a plain message and an inbox delivery on the same child must not interleave.
+	// It is built before the supervisor because the supervisor is one of those
+	// writers.
+	locks := pkg.NewSessionLocks()
 	supervisor, ledger := newSupervisor(
 		ctx, *f.claudeBin, *f.listen, *f.attentionURL, store, decider, *f.permissionTimeout, now,
-		taskResolverFromFlag(*f.closeOnTerminalTaskDirs), *f.stateDir,
+		taskResolverFromFlag(*f.closeOnTerminalTaskDirs), *f.stateDir, locks,
 	)
 	// Re-adoption runs before the listener opens, so a supervisor that connects the
 	// instant the port is up already sees the sessions that survived the restart.
@@ -405,9 +410,6 @@ func main() {
 			len(report.Adopted), len(report.Skipped), strings.Join(report.SkippedSessions(), ","))
 	}
 
-	// One lock set for every route that can write a turn: a sequence and a
-	// plain message on the same child must not interleave.
-	locks := pkg.NewSessionLocks()
 	sequencer := pkg.NewSequencer(
 		supervisor, libtime.NewCurrentDateTime(), locks, 30*time.Minute)
 
@@ -494,6 +496,7 @@ func newSupervisor(
 	now libtime.CurrentDateTimeGetter,
 	taskResolver pkg.AnchoredTaskResolver,
 	stateDir string,
+	locks *pkg.SessionLocks,
 ) (pkg.Supervisor, pkg.LedgerReader) {
 	ledger := pkg.NewLedgerClient(attentionURL, nil, now)
 	supervisor := pkg.NewSupervisorWithPolicy(
@@ -529,6 +532,9 @@ func newSupervisor(
 			WakePath:    pkg.ParkWakeRecordPath(stateDir),
 			RefusalPath: pkg.TierRefusalRecordPath(stateDir),
 		}),
+		// An inbox delivery is written by the supervisor itself, so it needs the
+		// same lock the message route and the sequencer take.
+		pkg.WithSessionLocks(locks),
 	)
 	// Installed HERE, before any child can be spawned or adopted: the recorder is
 	// copied into each child at construction, so installing it later would leave

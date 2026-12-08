@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bborbe/errors"
 )
@@ -17,8 +18,10 @@ type skipReason string
 const (
 	// skipNone means the session may be delivered to.
 	skipNone skipReason = ""
-	// skipBusy means the session is mid-turn or parked on a gate. It is skipped,
-	// never interrupted: a delivery would cut the turn or answer the gate.
+	// skipBusy means the session is mid-turn or parked on a gate. Nothing is ever
+	// typed or written into it: a delivery would cut the turn or answer the gate.
+	// A headless child the supervisor holds gets the command queued in its inbox
+	// instead — see queueBusy.
 	skipBusy skipReason = "busy"
 	// skipNoPane means the session is a shell, not a Claude session, so it has no
 	// command surface.
@@ -95,4 +98,37 @@ func decideSession(
 		session.Detail = "shell session"
 	}
 	return session
+}
+
+// queueBusy records command in the inbox of a busy session the supervisor holds,
+// and returns the item id, or "" with the detail the `busy` outcome should carry.
+//
+// It is the one place the two fleet verbs turn "busy" into "queued", and it sits
+// before any transport is chosen on purpose. Only the supervisor can say whether
+// a session is one of its children, and it says so by refusing an id it does not
+// hold — so a busy TAB session falls through here with nothing typed into any
+// pane, exactly as before. Measured 2026-12-08: a fleet reload reported `busy`
+// for 21 of 32 sessions, 16 of them headless children this path now reaches.
+func queueBusy(
+	ctx context.Context,
+	deps ReloadFleetDeps,
+	session fleetSession,
+	command string,
+) (itemID string, detail string) {
+	if deps.Inbox == nil {
+		return "", session.Detail
+	}
+	item, deduplicated, err := deps.Inbox.Enqueue(
+		ctx, session.Entry.SessionID, InboxRequest{Text: command},
+	)
+	switch {
+	case err == nil && deduplicated:
+		return item.ID, fmt.Sprintf("inbox item %s already pending (%s)", item.ID, session.Detail)
+	case err == nil:
+		return item.ID, fmt.Sprintf("inbox item %s (%s)", item.ID, session.Detail)
+	case errors.Is(err, ErrSessionNotFound):
+		return "", session.Detail
+	default:
+		return "", fmt.Sprintf("%s; inbox refused: %v", session.Detail, err)
+	}
 }
