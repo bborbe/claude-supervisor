@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.410.0
 - feat: **the manager and fleet drive rounds read the measured progress window.** `commands/goal-drive.md` takes `progress-window.py` for every live worker and for the subject each tick; `commands/fleet-drive.md` and `agents/fleet-sweep-reader.md` read the same block, with `progressing` requiring A/B movement so a registry `busy <-> idle` flip with no artifact stays out. The sweep's classification table no longer reads `status changed since last sweep -> progressing`. Change set: `commands/steps/round-readings.md`, `agents/fleet-sweep-reader.md`, `docs/session-progress.md`, `scripts/progress-window.py`, `scripts/tests/test_progress_window.py`, `CHANGELOG.md`.
 
 
