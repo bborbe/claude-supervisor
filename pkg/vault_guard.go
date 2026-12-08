@@ -177,11 +177,7 @@ func ResolveDaemonVault(
 	}
 	if name != "" {
 		names := splitVaultNames(name)
-		if len(names) == 0 {
-			// `-vault ","` names nothing; fall through to the sweep path rather
-			// than indexing an empty slice at startup.
-			name = ""
-		} else {
+		if len(names) > 0 {
 			primary := resolveVault(list, names[0])
 			resolved := DaemonVault{Name: primary.Name, Path: primary.Path}
 			for _, extra := range names[1:] {
@@ -189,6 +185,8 @@ func ResolveDaemonVault(
 			}
 			return resolved
 		}
+		// `-vault ","` names nothing; fall through to the sweep path rather
+		// than indexing an empty slice at startup.
 	}
 	for _, vault := range list {
 		if vault.Path != "" && sameVaultPath(vault.Path, sweepPath) {

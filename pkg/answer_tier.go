@@ -55,6 +55,13 @@ func (t AnswerTier) Mismatch() bool {
 // the chain. It is never a refusal.
 const AnswerTierCannotTell = "cannot-tell"
 
+// AnswerTierFleet is the tier value the resolver uses when no goal or topic manager
+// keeps the worker. It is a FALLBACK, not a measurement of ownership: `resolve()`
+// answers it for a worker with no task row, for a row no goal or topic manager keeps,
+// and when the goal/topic rung is not live. It therefore never proves the fleet tier
+// is the right answer — only that the chain above it produced none.
+const AnswerTierFleet = "fleet"
+
 // AnswerTierResolver resolves the manager tier a worker's park must be answered by.
 type AnswerTierResolver interface {
 	// Resolve returns the verdict and, separately, a read-failure reason. An empty

@@ -18,6 +18,17 @@ import (
 // open-tab seam in this package, and two types of one name would not compile.
 type KeepaliveScriptRunner func(ctx context.Context, args ...string) (string, int, error)
 
+// KeepaliveClaim takes the resume claim for one session of one subject.
+//
+// ⚠️ **The vault and the subject are not optional, and neither is cosmetic.**
+// `topic-keepalive.py` declares `--vault` and `--subject` as `required=True`, so
+// a call carrying only `--claim-resume` exits 2 before the claim is attempted —
+// and the claim file's own path is derived from both
+// (`<state_path(vault, subject, branch)>.<token>.claim`). Measured 2026-12-05:
+// every `action=dead-worker` tick logged `claim <sid> printed no verdict (exit
+// 2)`, 1085 times, and no dead worker was ever resumed.
+type KeepaliveClaim func(ctx context.Context, vaultPath, subject, branch, sessionID string) (bool, error)
+
 // NewKeepaliveClaim builds the resume-claim adapter over `topic-keepalive.py`.
 //
 // ⚠️ **It shells out rather than creating the claim file itself.** The claim is
@@ -29,15 +40,29 @@ type KeepaliveScriptRunner func(ctx context.Context, args ...string) (string, in
 //
 // The two words the script answers with are opposite-handed: `claim-taken` means
 // THIS writer won and may act; `claimed` means another writer holds it.
-func NewKeepaliveClaim(run KeepaliveScriptRunner) func(ctx context.Context, sessionID string) (bool, error) {
-	return func(ctx context.Context, sessionID string) (bool, error) {
+func NewKeepaliveClaim(run KeepaliveScriptRunner) KeepaliveClaim {
+	return func(ctx context.Context, vaultPath, subject, branch, sessionID string) (bool, error) {
 		if run == nil {
 			return false, errors.New(ctx, "keepalive claim has no script runner")
 		}
 		if sessionID == "" {
 			return false, errors.New(ctx, "keepalive claim needs a session id")
 		}
-		output, code, err := run(ctx, "--claim-resume", sessionID)
+		if vaultPath == "" {
+			return false, errors.New(ctx, "keepalive claim needs a vault path")
+		}
+		if subject == "" {
+			return false, errors.New(ctx, "keepalive claim needs a subject")
+		}
+		if branch == "" {
+			branch = "topic"
+		}
+		output, code, err := run(ctx,
+			"--vault", vaultPath,
+			"--subject", subject,
+			"--branch", branch,
+			"--claim-resume", sessionID,
+		)
 		if err != nil {
 			return false, errors.Wrapf(ctx, err, "claim %s failed", sessionID)
 		}

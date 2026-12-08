@@ -6,6 +6,7 @@ package sweepgate
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
@@ -66,5 +67,63 @@ var _ = ginkgo.Describe("rejects a traversal subject", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cadencePath).
 			To(gomega.Equal(filepath.Join("/state", "topic--parity-topic.cadence")))
+	})
+
+	ginkgo.It("writes per-subject files under OutputDir when one is set", func() {
+		// Two gates ticking the same subject slug from different vaults must not
+		// share a digest: a flipped digest is a verdict change, which fires the
+		// manager wake on every pass. The arm markers stay in the shared StateDir.
+		first := Config{StateDir: "/state", OutputDir: "/state/vaults/a"}
+		second := Config{StateDir: "/state", OutputDir: "/state/vaults/b"}
+
+		firstState, err := StatePath(ctx, first, "Parity Topic")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		secondState, err := StatePath(ctx, second, "Parity Topic")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(firstState).NotTo(gomega.Equal(secondState))
+		gomega.Expect(firstState).To(gomega.Equal(filepath.Join("/state/vaults/a", "parity-topic.json")))
+
+		// The cadence record belongs to the arm, not the gate: it stays shared.
+		firstCadence, err := CadencePath(ctx, first, "goal", "Parity Topic")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		secondCadence, err := CadencePath(ctx, second, "goal", "Parity Topic")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(firstCadence).To(gomega.Equal(secondCadence))
+	})
+
+	ginkgo.It("finds a per-vault rows file when the reader holds no OutputDir", func() {
+		// /api/1.0/sweep is built from the flags alone, so it knows no family while
+		// each gate writes under <StateDir>/vaults/<vault>. Reading only the flat
+		// path answered 503 for every subject on a consolidated daemon, and a 503
+		// makes the consumer re-derive the classification this cache exists to
+		// replace.
+		stateDir := ginkgo.GinkgoT().TempDir()
+		perVault := filepath.Join(stateDir, "vaults", "seibert-brogrammers")
+		gomega.Expect(os.MkdirAll(perVault, 0o700)).To(gomega.Succeed())
+		written := filepath.Join(perVault, "parity-topic.rows.json")
+		gomega.Expect(os.WriteFile(written, []byte("[]"), 0o600)).To(gomega.Succeed())
+
+		reader := Config{StateDir: stateDir}
+		found, err := RowsPathForRead(ctx, reader, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(written))
+	})
+
+	ginkgo.It("prefers its own rows file when the reader does hold an OutputDir", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		own := filepath.Join(stateDir, "vaults", "a")
+		gomega.Expect(os.MkdirAll(own, 0o700)).To(gomega.Succeed())
+		ownFile := filepath.Join(own, "parity-topic.rows.json")
+		gomega.Expect(os.WriteFile(ownFile, []byte("[]"), 0o600)).To(gomega.Succeed())
+		other := filepath.Join(stateDir, "vaults", "b")
+		gomega.Expect(os.MkdirAll(other, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(other, "parity-topic.rows.json"), []byte("[]"), 0o600)).
+			To(gomega.Succeed())
+
+		found, err := RowsPathForRead(ctx, Config{StateDir: stateDir, OutputDir: own}, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(ownFile))
 	})
 })

@@ -246,6 +246,7 @@ func (c *ledgerClient) Post(
 		"claude-wrapper: POST %s session_id=%s spawner_session_id=%s",
 		LedgerPath, row.SessionID, row.SpawnerSessionID,
 	)
+	//nolint:gosec // G704: the URL is the operator-configured attention URL plus a constant path; no request value reaches it.
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, c.baseURL+LedgerPath, bytes.NewReader(encoded),
 	)
@@ -253,7 +254,7 @@ func (c *ledgerClient) Post(
 		return errors.Wrapf(ctx, err, "build ledger post failed")
 	}
 	request.Header.Set("Content-Type", "application/json")
-	resp, err := c.httpClient.Do(request)
+	resp, err := c.httpClient.Do(request) //nolint:gosec // G704: same operator-configured URL as above.
 	if err != nil {
 		return errors.Wrapf(ctx, err, "post ledger failed")
 	}

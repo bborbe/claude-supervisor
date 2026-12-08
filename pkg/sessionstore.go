@@ -196,12 +196,12 @@ func (s *sessionStore) dirFor(id string) string {
 	if err != nil {
 		return ""
 	}
-	if _, statErr := os.Stat(filepath.Join(primary, id)); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(primary, id)); statErr == nil { //nolint:gosec // G703: id is an internally generated session id, never caller-supplied path data
 		return filepath.Join(primary, id)
 	}
 	for _, root := range s.familyRoots() {
 		dir := filepath.Join(root, id)
-		if _, statErr := os.Stat(dir); statErr == nil {
+		if _, statErr := os.Stat(dir); statErr == nil { //nolint:gosec // G703: dir is a state root joined with an internally generated session id
 			return dir
 		}
 	}
@@ -382,7 +382,7 @@ func (s *sessionStore) Update(
 
 func (s *sessionStore) Load(ctx context.Context, id string) (*SessionRecord, error) {
 	path := filepath.Join(s.Dir(id), sessionRecordName)
-	encoded, err := os.ReadFile(path)
+	encoded, err := os.ReadFile(path) //nolint:gosec // G703: path is a state root joined with an internally generated session id and a fixed filename
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "read session record %q failed", path)
 	}
