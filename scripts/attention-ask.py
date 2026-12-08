@@ -1510,6 +1510,7 @@ def post_question(
     options,
     expires_at,
     mechanism=MECHANISM,
+    operator_only=False,
 ):
     body = {
         "producer_id": producer_id,
@@ -1520,6 +1521,18 @@ def post_question(
         "payload": payload,
         "answer_mechanism": mechanism,
     }
+    # ⚠️ `operator_only` is the store's ONE producer lever over routing, and the
+    # only way an arm can say "this card is the operator's": the store derives
+    # `target` from the producer and the payload, so a card that is not
+    # operator-only BY FORM lands on the producer's structural owner however the
+    # arm meant it. That is what defeated the manager-declined re-post — the flag
+    # was accepted and the card went straight back to the goal manager that had
+    # just declined it (measured 2026-12-08: re-post item `733550bb…` carried
+    # `target: goal:Only Operator-Worthy…`, and the goal manager skipped it).
+    # Sent only when the caller declares it, so every other post keeps the
+    # store's own resolution.
+    if operator_only:
+        body["operator_only"] = True
     # Omitted rather than sent empty. The schema treats an absent `context` and
     # an absent `expires_at` as pre-change/optional values, while "" would be a
     # *present* field holding nothing — the same distinction attention-answer.py
@@ -2013,6 +2026,14 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
             options=options,
             expires_at=expires_at,
             mechanism=mechanism,
+            # ⚠️ A manager-declined re-post is the operator's by definition — the
+            # manager has already said no, so the card must not resolve back to
+            # that same manager. `operator_only` is the store's sanctioned lever
+            # for exactly this ("a producer can say 'this is yours'"), and it is
+            # set from the VERIFIED decline only: `manager_declined` is true just
+            # after `manager_decline_verdict` accepted the cited card, so a
+            # worker cannot steer its own card at the operator by posting a flag.
+            operator_only=manager_declined,
         )
     except urllib.error.HTTPError as err:
         detail = err.read().decode(errors="replace")
