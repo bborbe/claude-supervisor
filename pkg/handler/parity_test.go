@@ -35,6 +35,7 @@ var sessionActions = []string{
 	"commands",
 	"model",
 	"permission-mode",
+	"inbox",
 }
 
 // sequencerProbes carries, per sequencer-backed action, the request that
