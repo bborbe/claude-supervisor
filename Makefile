@@ -181,8 +181,8 @@ check-acting-legs:
 # `SESSION UNREADABLE` — measured 2026-11-18, round 1795018507 selected 5 and refused exactly the
 # one row whose title contains an apostrophe.
 
-check-own-parks-routing:
-	@python3 scripts/check-own-parks-routing.py
+check-own-parks-routing: $(CHECK_BIN)
+	@$(CHECK_BIN) own-parks-routing
 
 # The topic act leg resolves the keeper at `--tier topic`, then dispatches the goal-drive leg,
 # whose gate tier is an INPUT. Unnamed it asks as `goal`, one rung below the keeper, answers

@@ -29,6 +29,7 @@ var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
+	"own-parks-routing":    runOwnParksRouting,
 	"round-gate-exit-code": runRoundGateExitCode,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
