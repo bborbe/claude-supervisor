@@ -57,3 +57,14 @@ The plugin prefix is required — a bare `round-readings-reader` resolves to a p
    ⚠️ **`ListAgents` is not read here.** The roster read belongs to the sweep step — `commands/steps/goal-sweep.md` owns it and passes it verbatim to its reader; a second read here would be a second roster the round has to reconcile.
 
 4. **⚠️ Write no reading into the dispatch that you have not taken this tick — and never batch a read with the dispatch that consumes it.** A **reading** is any value the prompt states as current: a feed count, a roster line, a liveness verdict, a task count. If a read's output is needed by a dispatch, the read **completes before the prompt is authored** — the read and the dispatch are **not** emitted in one message, because a prompt written in the same message as its own input has no output to quote and fills the slot from the previous tick instead. ⚠️ **A stale carry is worse than an omitted field:** an omission is visibly missing and the reader reports it as a caller bug, while a stale value has the same shape, position and confidence as a fresh one, so it silently disables the check it feeds. **When the read has not completed, leave the slot unstated** — never fill it from a prior tick. The rule's home is `agents/goal-sweep-reader.md`'s `<constraints>`; the Manager Session runbook § Step 4's reading-provenance paragraph is the operator's copy — this clause is its operational half, **not** the full statement.
+
+## The window — what moved, measured
+
+After the readings and before the sweep, take the measured window per live worker and for the subject:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/progress-window.py \
+  --session "<sid>" --anchor "<its task file>" --json
+```
+
+Render one row per live worker (verdict, open boxes, the box that moved), the block's own `Subject:` row, and one acts row per act this round took, naming whether A/B followed on its box. A by-hand round whose pre-dispatch gate exits 0 prints `FROZEN` and drives; "nothing changed" is the finding, not a reason to replay the stored table. The block also carries `BLOCKED-OPERATOR`, `WAITING-OK`, `WAITING-STALE` and `DRIFT` — read them, never re-derive them.

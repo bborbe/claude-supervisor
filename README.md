@@ -81,6 +81,7 @@ For a worker whose prompts you intend to answer yourself rather than letting its
 | `/supervisor:restart` | restart ONE named session — **worker or manager** — in one verb: kill, resume in its own role colour, and tell it what changed only when that is safe (a manager is told to re-arm its loop). `/supervisor:worker-restart` is a deprecated alias |
 | `/supervisor:open` | resolve a task, goal or topic by name, then jump to its live session, resume its recorded one, or spawn a new one (manager-only; needs `vault-cli`) |
 | `/supervisor:ready` | ready ONE named task to the spawn bar — audit → repair → re-audit inside a sub-agent — then open it or escalate naming the gap (cross-tier; needs `vault-cli`) |
+| `/supervisor:slash` | run one allowlisted slash command in other sessions, headless and tab — `/reload-plugins`, `/compact`, `/mcp reconnect <server>`, `/effort <level>`, `/model <name>` — in named sessions or `--all`; `/effort` and `/model` need named sessions |
 | `/supervisor:read-guides` | load every guide in `docs/` — start here to learn which commands your session tier may run |
 
 ## Configuration
@@ -243,7 +244,8 @@ The same boundary applies the other way: a tool the worker's own settings alread
 |---|---|
 | `spawn_agent(prompt, cwd?, label?, interactive?, resume?, policy?, env?, target?)` | start a worker — a real session in a tab by default, or headless with `interactive: false`. `policy` gives this one worker its own rules; headless only. `env` sets environment variables for **this worker only**, on both paths — how one session is pointed at a non-production backend without redirecting every session in a vault. `target` picks **where** the worker is created: omit for `local`, or `docker` / `k8s` / `k8s:<cluster>` for the A2A worker-controller backends — `k8s` is the default cluster and `k8s:<cluster>` (e.g. `k8s:nukedev`) names one explicitly, refused if unknown. It is **per-call only** — never from a config file — and an unknown value REFUSES rather than falling back. ⚠️ With `docker` / `k8s`, `interactive`, `resume`, `policy` and `env` are **refused**, because the controller creates the worker and there is no local process here to set one on. ⚠️ `target: "cluster"` was **retired 2026-10-15** |
 | `send_agent_message(agent_id, message)` | send a follow-up to a running worker. A **tab** worker: typed into its pane and submitted, **without taking the operator's focus** — `send-text --pane-id` reaches a background tab. A **cluster** worker: one more turn on its **existing session id** over HTTP, blocking until the pod answers, with the bearer token resolved inside the server so the caller passes no credential. A **headless** worker: no pane and no cluster session, but it IS addressable — the call returns its session-registry `name` with `sent: false`, and the caller delivers with `SendMessage(to: <name>)`, since the server cannot call that tool. Refused only when no registry entry exists — answer its prompts with `answer_permission` |
-| `run_slash_command(agent_id, command)` | run one allowlisted slash command in a local worker as a real command, not a message — exactly `/compact` or `/reload-plugins`. A **headless** worker gets it as a user turn on its stdin (where `send_agent_message` can only hand back a `SendMessage` name, and a peer message runs no command); a **tab** worker has it typed into its pane. Anything else is refused with `not allowlisted`; A2A / cluster workers are refused by name; a headless worker running a sequence is refused rather than interrupted. Served by claude-wrapper ≥ v0.32.0 |
+| `run_slash_command(agent_id, command)` | run one allowlisted slash command in a local worker as a real command, not a message — `/compact`, `/reload-plugins`, `/mcp reconnect <server>`, `/effort <level>` (`low`, `medium`, `high`, `xhigh`, `max`, `auto`) or `/model <name>` (one id or alias, no spaces). `/effort` and `/model` apply to a headless worker for that session only; a tab also saves them as the default for new sessions. This tool has no turn-level busy check — only the sequence lock below refuses — so it can write into a running turn; `fleet_slash_command` with one named session is the checked path. A **headless** worker gets it as a user turn on its stdin (where `send_agent_message` can only hand back a `SendMessage` name, and a peer message runs no command); a **tab** worker has it typed into its pane. Anything else is refused with `not allowlisted`; A2A / cluster workers are refused by name; a headless worker running a sequence is refused rather than interrupted. Served by claude-wrapper ≥ v0.32.0 |
+| `fleet_slash_command(command, sessions?)` | run one command from the `run_slash_command` allowlist in every live local session, or in the named `sessions`, and report one outcome per session (`delivered` / `queued` / `busy` / `refused` / `no-pane` / `failed`). A busy headless worker gets it queued in its inbox and run at its next turn boundary; a busy tab is skipped, never typed into. `/effort` and `/model` are refused unless `sessions` names at least one session, because a tab saves them as the default for new sessions |
 | `stop_agent(agent_id)` | stop an A2A worker (`docker` / `k8s`) — the third of the controller's `create` / `list` / `stop` operations to be reachable from here, so a worker a manager started can also be removed. Calls the controller's `stop` on the **worker id** `create` recorded (never a task name — one task can be spawned again, and a task-keyed stop would remove the successor), so the container, or the pod and its `Config` CR, are removed. ⚠️ It is a **control-plane call to the controller**, authenticated with the controller token — **not** a turn to the worker — so it needs no worker endpoint and no worker token, and it works on a row this server never spawned, **including one re-adopted after a reconnect** (those can be seen but not messaged). Scoped to A2A workers: a tab worker is closed in its tab, a cluster worker is the shared long-lived pod. ⚠️ A `TASK_STATE_FAILED` reply is an **unknown outcome**, not "still running" — the controller's store-copy failure lands after the executor has run, so reconcile against `list_agents` rather than assuming the stop did not happen |
 | `list_agents()` | every worker with status, pending-permission count, and `open_cards` — the worker's open attention-store cards (`{item_id, answer_mechanism, payload, created_at}`). This is where a **parked permission prompt** shows for a worker *this* server did not spawn: `pending_permissions` covers only the parks this process holds. The card's `payload` names the tool as its prefix (`Bash: …`); answer one with `attention-answer.py answer <item_id> --decision allow|deny`, which the spawning server delivers — the command waits for the store's delivery report and prints `ANSWERED` (exit 0) only on an observed `delivered`; `NOT_DELIVERED` / `UNCONFIRMED` (exit 3) means the worker is still parked. `open_cards` is `null` (not `[]`) when the store is unreachable — a different fact from "nothing open". Each row also carries `last_status` — the newest **pushed** status from a `docker` / `k8s` worker (`{worker_id, state, text, ts, age_s}`), or `null` when none has arrived — so a sweep shows a remote worker's own mid-turn progress without opening its pane or waiting for its turn to end |
 | `agent_status(agent_id)` | one worker: status, last message, **the current tool call and how long it has been held**, result, plus `session_status` / `awaiting_input`. `result.total_cost_usd` appears **only when the worker reached Anthropic itself** — under a router the SDK still prices from Anthropic's list, so the figure would describe a billing model the traffic never touched and it is omitted rather than disclaimed. It also carries `status_messages` — the `docker` / `k8s` worker's **pushed** A2A status entries (`{worker_id, state, text, ts}`, oldest first) — and `last_status`, the newest of those plus `age_s`. Both are always present and empty for every worker that is not an A2A one, so an empty array means the channel is quiet rather than unwired |
@@ -287,11 +289,37 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 Architecture, the spawn ledger and the known gaps are documented in [CLAUDE.md](CLAUDE.md) — that file is for agents working in the tree, not for using the plugin.
 
+## The Go daemon
+
+The supervisor's daemon and its PreToolUse hook are Go, and live in this repo
+(absorbed from `bborbe/claude-wrapper` on 2026-12-08, history preserved):
+
+| Path | What |
+|---|---|
+| `main.go`, `main_*.go` | the daemon — the flagged tick, the reaper, the keepalive cursor |
+| `cmd/hook` | the PreToolUse hook every session runs on every tool call |
+| `pkg/` | the daemon's packages (`handler`, `a2a`, `hook`, `sweepgate`, `fleetsnapshot`, …) |
+
+```bash
+make build          # build the daemon
+make install        # codesign + install to ~/.local/bin/claude-wrapper
+make install-hook   # build cmd/hook, smoke-test it, swap into ~/.claude/hooks/hook
+make go-test        # the Go suite
+```
+
+The installed names stay `claude-wrapper` on purpose: the launchd label
+(`de.bborbe.claude-wrapper`), the `~/.local/bin/claude-wrapper.sh` shim and the
+`bborbe/tap` cask all keep that name — only the module path
+(`github.com/bborbe/claude-supervisor`) and the release source change.
+
 ## Development
 
 ```bash
-make precommit   # versions, changelog, spawn mode, lint, tests
+make precommit      # plugin side: versions, changelog, spawn mode, content checks, server tests
+make precommit-go   # Go side: tidy, format, lint, go test
 ```
+
+`make test` is the server (JS) suite; `make go-test` is the Go suite — one name per suite, no shadowing.
 
 ## License
 

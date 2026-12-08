@@ -979,6 +979,12 @@ def render(report):
             text = o["text"].splitlines()[0][:100]
             lines.append(tag + "%s  %s%s" % (o["grade"], text, ref))
     lines.append("  Toward:    " + (" · ".join(report["toward"]) or "none"))
+    boxes = report["boxes"]
+    moved_boxes = sorted({b for o in report["moved"] for b in (o["boxes"] or [])})
+    lines.append("  Subject:   %d of %d boxes moved%s · %d open" % (
+        len(moved_boxes), boxes["total"],
+        (" (" + ", ".join(moved_boxes) + ")") if moved_boxes else "",
+        len(boxes["open"])))
     for o in report.get("drift") or []:
         lines.append("  Drift:     %s  %s (out of scope)" % (o["grade"], o["text"].splitlines()[0][:80]))
     if report.get("blocked"):

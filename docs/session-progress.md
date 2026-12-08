@@ -167,7 +167,7 @@ one token edit.
 | `LOOP` | the same normalized command ≥3× with an identical result |
 | `READ-LOOP` | ≥10 read-only calls and no write |
 | `OSCILLATE` | the working-tree diff returns to a state already seen in the window |
-| `DRIFT` | A/B movement that the anchor's scope rules out — needs a scope read, so it ships with the manager/fleet wiring, not with the worker MVP |
+| `DRIFT` | A/B movement that the anchor's scope rules out — an A/B observation whose changed paths all sit under a path the anchor's `# Out of Scope` names. A pathless anchor never drifts: there is no evidence to rule movement out with. **Shipped** with the manager/fleet wiring |
 
 ## The session may argue
 

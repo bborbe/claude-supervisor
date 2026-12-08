@@ -474,6 +474,27 @@ def resolved_session_id(environ=None):
     return (os.environ if environ is None else environ).get("CLAUDE_CODE_SESSION_ID", "")
 
 
+def _answer_headers():
+    """The headers an answer carries.
+
+    A spawned child has no `CLAUDE_CODE_SESSION_ID` — Claude Code strips it — so
+    it has no `resolved_by` to send and its answer was unverifiable. The wrapper
+    mints a token for each child at spawn and injects the pair below; presenting
+    it lets the controller prove the CHILD's identity rather than collapsing the
+    answer into the session that spawned it.
+
+    Both halves are required: a token alone says nothing about which child holds
+    it, so a partial pair is dropped rather than sent.
+    """
+    headers = {"Content-Type": "application/json"}
+    child_token = os.environ.get("ATTENTION_CHILD_TOKEN", "")
+    child_session = os.environ.get("ATTENTION_CHILD_SESSION_ID", "")
+    if child_token and child_session:
+        headers["X-Child-Token"] = child_token
+        headers["X-Child-Session"] = child_session
+    return headers
+
+
 def post_answer(item_id, answered_by, resolved_by="", decision="", answer=None,
                 invocation_id=""):
     body = {"answered_by": answered_by}
@@ -503,7 +524,7 @@ def post_answer(item_id, answered_by, resolved_by="", decision="", answer=None,
     req = urllib.request.Request(
         f"{STORE}/api/1.0/attention/{item_id}/answer",
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=_answer_headers(),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=STORE_TIMEOUT) as resp:

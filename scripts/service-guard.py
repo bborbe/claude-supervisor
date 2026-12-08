@@ -18,6 +18,25 @@ Config (JSON, default ~/.claude/state/service-guard.json):
       "max_footprint_mb": 150, "max_cpu_pct": 5,
       "task": "<owning task title>", "vault": "private-personal"}]
 
+An entry names its processes one of two ways, never both. `label` guards one
+launchd job, resolved by `launchctl list <label>`. `match` guards a set of
+processes that has no launchd job — `session-exit-record.py` runs once per live
+session — resolved by `pgrep -f <pattern>`, and it needs a display `name`:
+
+    [{"name": "session-exit-record.py",
+      "match": {"pgrep": "session-exit-record.py"},
+      "max_footprint_mb": 150, "max_cpu_pct": 5,
+      "task": "<owning task title>", "vault": "private-personal"}]
+
+A `match` entry's bars apply to the AGGREGATE: the SUM of every instance's CPU
+and the MAX of their footprints, with one line per instance printed under the
+aggregate line. A pattern that matches nothing is `UNKNOWN`, never `OK` — a
+vanished process and a healthy one must not render the same.
+
+⚠️ `pgrep -f` matches the whole command line as an extended regex, so keep the
+pattern specific: a bare `session-exit-record` also catches an editor or a
+`grep` holding that filename, and `.` matches any character.
+
 `max_cpu_pct` is optional. A missing config prints `service-guard: no config`
 and exits 0 — an unguarded machine is a statement, not an error.
 
@@ -47,7 +66,7 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
 DEFAULT_CONFIG = os.path.expanduser("~/.claude/state/service-guard.json")
@@ -84,6 +103,40 @@ def parse_launchctl_pid(text: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def display_name(service: dict) -> str:
+    """The name an entry is reported under: `label`, or `name` for a pattern entry."""
+    return service.get("label") or service.get("name", "?")
+
+
+def resolve_pids(service: dict, runner: Runner) -> list:
+    """Return every pid this entry guards, or [] when none is running.
+
+    ⚠️ `pgrep` exits 1 when nothing matches, and `run()` raises on any non-zero
+    exit. That status is read off the exception so a pattern matching nothing
+    reads as the zero-match case it is, rather than as a broken config — the
+    caller turns an empty list into `UNKNOWN`, never `OK`.
+    """
+    match = service.get("match")
+    if match is not None:
+        try:
+            out = runner(["pgrep", "-f", match["pgrep"]])
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 1:
+                return []
+            raise
+        return [int(tok) for tok in out.split() if tok.strip().isdigit()]
+    pid = parse_launchctl_pid(runner(["launchctl", "list", service["label"]]))
+    return [pid] if pid is not None else []
+
+
+@dataclass
+class Instance:
+    """One process of a `match` entry, as measured."""
+    pid: int
+    footprint_mb: float
+    cpu_pct: Optional[float] = None
+
+
 @dataclass
 class Reading:
     label: str
@@ -92,6 +145,11 @@ class Reading:
     footprint_mb: Optional[float] = None
     cpu_pct: Optional[float] = None
     reason: str = ""
+    # A `match` entry guards a set of processes, so it reports an aggregate:
+    # `footprint_mb` is the largest single footprint, `cpu_pct` the sum. The
+    # per-instance detail lives here and prints one line under the aggregate.
+    instances: list = field(default_factory=list)
+    max_footprint_pid: Optional[int] = None
 
     def line(self) -> str:
         if self.state == "OFF":
@@ -100,12 +158,28 @@ class Reading:
             return f"service-guard: {self.label} UNKNOWN — {self.reason}"
         cpu = f" · cpu {self.cpu_pct:.1f}%" if self.cpu_pct is not None else ""
         tail = f" — {self.reason}" if self.reason else ""
+        if self.instances:
+            n = len(self.instances)
+            word = "instance" if n == 1 else "instances"
+            return (f"service-guard: {self.label} {self.state}"
+                    f" · {n} {word}"
+                    f" · max footprint {self.footprint_mb:.0f} MB"
+                    f" (pid {self.max_footprint_pid}){cpu}{tail}")
         return (f"service-guard: {self.label} {self.state} · pid {self.pid}"
                 f" · footprint {self.footprint_mb:.0f} MB{cpu}{tail}")
 
+    def detail_lines(self) -> list:
+        """One line per instance, for a `match` entry's diagnosis."""
+        out = []
+        for inst in self.instances:
+            cpu = f" · cpu {inst.cpu_pct:.1f}%" if inst.cpu_pct is not None else ""
+            out.append(f"service-guard: {self.label} · pid {inst.pid}"
+                       f" · footprint {inst.footprint_mb:.0f} MB{cpu}")
+        return out
+
 
 def measure(service: dict, runner: Runner) -> Reading:
-    label = service["label"]
+    label = display_name(service)
     # ⚠️ OFF is a deliberate state, not a failure: a service stopped on purpose
     # must not read UNKNOWN (exit 1) every round — an always-red guard trains
     # the operator to ignore it. UNKNOWN stays reserved for "could not measure"
@@ -113,33 +187,56 @@ def measure(service: dict, runner: Runner) -> Reading:
     if service.get("enabled") is False:
         return Reading(label, "OFF", reason="disabled in config")
     try:
-        pid = parse_launchctl_pid(runner(["launchctl", "list", label]))
+        pids = resolve_pids(service, runner)
     except Exception as exc:  # noqa: BLE001 — every failure is an UNKNOWN reading
-        return Reading(label, "UNKNOWN", reason=f"launchctl list failed: {exc}")
-    if pid is None:
+        return Reading(label, "UNKNOWN", reason=f"pid lookup failed: {exc}")
+    if not pids:
+        # ⚠️ A pattern that matches nothing must never read OK: a vanished
+        # session and a healthy one would render the same line, and the round
+        # would report green on a daemon nobody measured.
+        if service.get("match") is not None:
+            return Reading(label, "UNKNOWN",
+                           reason=f"no process matched {service['match']['pgrep']!r}")
         return Reading(label, "UNKNOWN", reason="not running (no PID)")
-    try:
-        fp = parse_footprint_mb(runner(["footprint", "-p", str(pid)]))
-    except Exception as exc:  # noqa: BLE001
-        return Reading(label, "UNKNOWN", pid=pid, reason=f"footprint failed: {exc}")
-    if fp is None:
-        return Reading(label, "UNKNOWN", pid=pid, reason="no phys_footprint line")
-    cpu = None
-    if service.get("max_cpu_pct") is not None:
+    instances = []
+    for pid in pids:
         try:
-            cpu = float(runner(["ps", "-o", "pcpu=", "-p", str(pid)]).strip())
+            fp = parse_footprint_mb(runner(["footprint", "-p", str(pid)]))
         except Exception as exc:  # noqa: BLE001
-            return Reading(label, "UNKNOWN", pid=pid, footprint_mb=fp, reason=f"ps failed: {exc}")
+            return Reading(label, "UNKNOWN", pid=pid, reason=f"footprint failed: {exc}")
+        if fp is None:
+            return Reading(label, "UNKNOWN", pid=pid, reason="no phys_footprint line")
+        cpu = None
+        if service.get("max_cpu_pct") is not None:
+            try:
+                cpu = float(runner(["ps", "-o", "pcpu=", "-p", str(pid)]).strip())
+            except Exception as exc:  # noqa: BLE001
+                return Reading(label, "UNKNOWN", pid=pid, footprint_mb=fp, reason=f"ps failed: {exc}")
+        instances.append(Instance(pid, fp, cpu))
+    # The bar is written against the AGGREGATE for a pattern entry: the largest
+    # single footprint and the sum of every instance's CPU. Comparing each pid
+    # to the bar separately would let N modest instances pass a limit none of
+    # them individually meets — the exact drift a per-session daemon produces.
+    worst = max(instances, key=lambda i: i.footprint_mb)
+    cpu_sum = None
+    if service.get("max_cpu_pct") is not None:
+        cpu_sum = sum(i.cpu_pct or 0.0 for i in instances)
     over = []
-    if fp > service["max_footprint_mb"]:
-        over.append(f"footprint {fp:.0f} MB > {service['max_footprint_mb']} MB")
-    if cpu is not None and cpu > service["max_cpu_pct"]:
-        over.append(f"cpu {cpu:.1f}% > {service['max_cpu_pct']}%")
+    if worst.footprint_mb > service["max_footprint_mb"]:
+        over.append(f"footprint {worst.footprint_mb:.0f} MB > {service['max_footprint_mb']} MB")
+    if cpu_sum is not None and cpu_sum > service["max_cpu_pct"]:
+        over.append(f"cpu {cpu_sum:.1f}% > {service['max_cpu_pct']}%")
     state = "BREACH" if over else "OK"
-    return Reading(label, state, pid=pid, footprint_mb=fp, cpu_pct=cpu, reason="; ".join(over))
+    if service.get("match") is not None:
+        return Reading(label, state, footprint_mb=worst.footprint_mb, cpu_pct=cpu_sum,
+                       reason="; ".join(over), instances=instances,
+                       max_footprint_pid=worst.pid)
+    inst = instances[0]
+    return Reading(label, state, pid=inst.pid, footprint_mb=inst.footprint_mb,
+                   cpu_pct=inst.cpu_pct, reason="; ".join(over))
 
 
-REQUIRED_KEYS = ("label", "max_footprint_mb", "task", "vault")
+REQUIRED_KEYS = ("max_footprint_mb", "task", "vault")
 
 
 class ReopenFailed(Exception):
@@ -156,7 +253,25 @@ def validate(services) -> Optional[str]:
         missing = [k for k in REQUIRED_KEYS if k not in entry]
         if missing:
             return f"entry {i} missing {', '.join(missing)}"
-        for k in ("label", "task", "vault"):
+        has_label, has_match = "label" in entry, "match" in entry
+        # ⚠️ Exactly one: two pid sources on one entry would leave the bar
+        # comparing an aggregate against one process's numbers, and neither
+        # source could be trusted to say which.
+        if has_label == has_match:
+            return f"entry {i} must carry exactly one of label / match"
+        if has_match:
+            match = entry["match"]
+            if not isinstance(match, dict):
+                return f"entry {i} match must be an object"
+            pattern = match.get("pgrep")
+            if not isinstance(pattern, str) or not pattern.strip():
+                return f"entry {i} match.pgrep must be a non-empty string"
+            # ⚠️ Reaches `pgrep` argv: a leading dash would be read as a flag.
+            if pattern.startswith("-"):
+                return f"entry {i} match.pgrep must not start with '-'"
+            if "name" not in entry:
+                return f"entry {i} needs a name alongside match (its display key)"
+        for k in ("label" if has_label else "name", "task", "vault"):
             value = entry[k]
             if not isinstance(value, str) or not value.strip():
                 return f"entry {i} {k} must be a non-empty string"
@@ -207,19 +322,20 @@ def reopen(service: dict, runner: Runner) -> str:
     """
     base = ["vault-cli", "--vault", service["vault"], "task"]
     task = service["task"]
+    name = display_name(service)
     status = task_status(base, task, runner)
     if status == "aborted":
-        return (f"service-guard: {service['label']} owning row is aborted — "
+        return (f"service-guard: {name} owning row is aborted — "
                 f"not reopened (an operator rejection stands)")
     if status not in REOPENABLE_STATUSES:
-        return f"service-guard: {service['label']} owning row already open (status: {status})"
+        return f"service-guard: {name} owning row already open (status: {status})"
     try:
         runner(base + ["set", task, "phase", "execution"])
         runner(base + ["clear", task, "completed_date"])
         runner(base + ["set", task, "status", "in_progress"])
     except Exception as exc:  # noqa: BLE001 — surfaced as REOPEN FAILED
         raise ReopenFailed(f"reopen write failed: {exc}") from exc
-    return f"service-guard: {service['label']} REOPENED \"{task}\" (was {status})"
+    return f"service-guard: {name} REOPENED \"{task}\" (was {status})"
 
 
 def main(argv: Optional[list] = None, runner: Runner = run) -> int:
@@ -261,13 +377,15 @@ def main(argv: Optional[list] = None, runner: Runner = run) -> int:
                     outcomes.append(reopen(service, runner))
                 except Exception as exc:  # noqa: BLE001 — any failure is a REOPEN FAILED line
                     reopen_failed = True
-                    outcomes.append(f"service-guard: {service['label']} REOPEN FAILED — {exc}")
+                    outcomes.append(f"service-guard: {display_name(service)} REOPEN FAILED — {exc}")
 
     if args.json:
-        print(json.dumps({"readings": [r.__dict__ for r in readings], "outcomes": outcomes}))
+        print(json.dumps({"readings": [asdict(r) for r in readings], "outcomes": outcomes}))
     else:
         for r in readings:
             print(r.line())
+            for detail in r.detail_lines():
+                print(detail)
         for o in outcomes:
             print(o)
     # A structured flag, never a substring scan: an outcome line echoes the
