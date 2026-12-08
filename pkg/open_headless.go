@@ -8,6 +8,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -87,8 +88,132 @@ func (s *RosterToolServer) startHeadless(
 			return nil, "", "", errors.Wrapf(ctx, err, "deliver opening turn failed")
 		}
 	}
+	// A resume that returns before the child has acted reports a success the
+	// caller cannot tell from a delivered instruction. Wait for the first acted
+	// turn (or the exit) so a child that dies first is reported as the failure it
+	// is — see awaitOpeningTurn.
+	if strings.TrimSpace(body.Resume) != "" {
+		if err := awaitOpeningTurn(
+			ctx,
+			session.ID,
+			s.Supervisor.Get,
+			resumeOpeningTurnBound,
+			resumeOpeningTurnPoll,
+		); err != nil {
+			return nil, "", "", err
+		}
+	}
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
+}
+
+// resumeOpeningTurnBound bounds how long a resume waits for its child's first
+// acted turn.
+//
+// The measured failure this catches kills the child 2–6 s after the resume, and a
+// healthy resume reaches its first assistant message within seconds, so the bound
+// is reached only by a child that is alive and has produced nothing — a resume
+// that is broken anyway. It is the page's "first minute": a death anywhere in it
+// is reported, and a child still alive at the bound is not dead.
+//
+// A var rather than a const because the suite shortens it (pkg_suite_test.go): a
+// fake supervisor never reports an acted turn, so the real bound would hold every
+// resume-path spec for a full minute without exercising anything the value
+// protects. The wait's own behaviour is asserted with explicit bounds in
+// resume_turn_test.go.
+var resumeOpeningTurnBound = 60 * time.Second
+
+// resumeOpeningTurnPoll is how often the wait re-reads the child.
+const resumeOpeningTurnPoll = 100 * time.Millisecond
+
+// awaitOpeningTurn waits until the child has produced its first assistant turn,
+// or has exited, or the bound expires.
+//
+// A child that EXITS before any assistant turn is a resume that was never
+// delivered: the caller's prompt was written, the child consumed something else
+// (a replayed background-task notification is the measured case) and the process
+// did not survive it. It is reported as a resume failure naming the notification
+// when the child's own stream carried one. A child that is merely still alive at
+// the bound is not a failure — nothing has been shown to be wrong with it.
+//
+// `get` is the supervisor's own session read, passed in so the wait can be tested
+// without a live child.
+func awaitOpeningTurn(
+	ctx context.Context,
+	id string,
+	get func(context.Context, string) (*Session, error),
+	bound time.Duration,
+	poll time.Duration,
+) error {
+	deadline := time.NewTimer(bound)
+	defer deadline.Stop()
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
+	first, err := get(ctx, id)
+	if err != nil {
+		// A read failure must neither fail a resume that may be fine nor hold the
+		// caller for the whole bound.
+		log.Printf("resume opening turn: read of %s failed, not waiting: %v", id, err)
+		return nil
+	}
+	if verdict := openingTurnVerdict(ctx, first, id); verdict != nil {
+		return verdict
+	}
+	if first != nil && (first.State == StateExited || first.AssistantTurns > 0) {
+		return nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			// The caller is gone; the child keeps running and nothing is claimed.
+			return nil
+		case <-deadline.C:
+			// Still alive, nothing produced: not shown to be dead.
+			return nil
+		case <-ticker.C:
+		}
+		session, readErr := get(ctx, id)
+		if readErr != nil {
+			return nil
+		}
+		if verdict := openingTurnVerdict(ctx, session, id); verdict != nil {
+			return verdict
+		}
+		if session != nil && (session.State == StateExited || session.AssistantTurns > 0) {
+			return nil
+		}
+	}
+}
+
+// openingTurnVerdict returns the resume failure for a child that exited before
+// acting, or nil when it acted or is still running.
+func openingTurnVerdict(ctx context.Context, session *Session, id string) error {
+	if session == nil {
+		return nil
+	}
+	if session.State != StateExited || session.AssistantTurns > 0 {
+		return nil
+	}
+	return resumeFailure(
+		ResumeCodeExitedBeforeTurn,
+		errors.Errorf(
+			ctx,
+			"resumed session %s exited before acting on its opening turn — the "+
+				"resume was not delivered.%s Re-run the resume.",
+			id,
+			notificationClause(session.ResumeNotification),
+		),
+	)
+}
+
+// notificationClause names the replayed notification only when the child's own
+// stream carried one, so a death with no notification is not misattributed.
+func notificationClause(seen bool) string {
+	if !seen {
+		return ""
+	}
+	return " A background-task notification left by the previous session was replayed " +
+		"first (reason unfinished_at_resume) and the process did not survive it."
 }
 
 // headlessPreflight runs every guard of a headless spawn, in the order a refusal

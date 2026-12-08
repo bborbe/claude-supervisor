@@ -21,6 +21,12 @@ const (
 	// touched — the configured vault list was unreadable, or a guard subprocess
 	// was killed. The row may be perfectly fine.
 	ResumeCodePathBroken = "resume_path_broken"
+	// ResumeCodeExitedBeforeTurn: the resumed child was spawned and its opening
+	// turn written, but the process exited before producing any assistant turn —
+	// the resume reported success while the caller's instruction was never acted
+	// on. Measured 2026-12-08: a resume whose first input is a replayed
+	// background-task notification dies 2–6 s in; a re-run works.
+	ResumeCodeExitedBeforeTurn = "resume_exited_before_turn"
 )
 
 // ResumeError is a resume failure carrying a stable code.
