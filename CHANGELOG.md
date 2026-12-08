@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **delete the retired `scripts/topicless-goal-keepalive.py` refusing stub and its test.** The goal-manager tier merged into the topic tier (2026-11-24), so the script has been a refusing stub with no live caller since; `pkg/keepalive_topicless_block.go` still documents the retired BLOCK shape, but nothing invokes the script. Removing it takes two `.py` files off the tree toward the no-Python goal. Change set: `scripts/topicless-goal-keepalive.py`, `scripts/tests/test_topicless_goal_keepalive.py`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 ## v0.414.0
 
 - fix: **a `LAPSED` manager now raises one attention card naming it.** `scripts/crashed-managers.py`'s `evaluate()` acted on `STALE` only, and its `cadence_state()` docstring said `STALE` "is the only lapsed reading". A manager that reads `LAPSED` — its arm file past the hard cap while its transcript still moves, so its session reads `LIVE` but it will never be re-armed — therefore raised nothing: measured 2026-12-08, a goal manager read `LAPSED` at age 49840 s against a 2527 s cap (~13.8 h) and the lapse surfaced only when a person read a refused `spawn_agent`. `evaluate()` now cards `LAPSED` the same as `STALE` (the live-session and `status: in_progress` gates are unchanged), so the fleet round's `--post` raises one card per subject, deduped on `fleet-crashed-manager:<branch>--<base>`. The contract is documented in `docs/crashed-managers.md`. Change set: `scripts/crashed-managers.py`, `scripts/tests/test_crashed_managers.py`, `docs/crashed-managers.md`, `CHANGELOG.md`. Task: f2b05cc7-6bbf-4736-9b3b-b90e9bc563c3
