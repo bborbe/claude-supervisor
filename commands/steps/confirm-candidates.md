@@ -24,7 +24,7 @@ Read the payload the sweep hand-back named — **take the path off its `payload=
   - **Skip a pair already told** whose two rows have not changed since. Key the record on the two session ids (sorted) plus the artifact, and store each row's `status`/`phase`. Rounds overlap, so every read-modify-write holds an exclusive lock and replaces the file atomically, and the pair is recorded as told only **after** delivery:
 
     ```bash
-    python3 - "$MODE" "$SID_A" "$SID_B" "$ARTIFACT" "$STATE_A" "$STATE_B" <<'EOF'
+    python3 - claim "$SID_A" "$SID_B" "$ARTIFACT" "$STATE_A" "$STATE_B" <<'EOF'
     import fcntl, json, os, sys, tempfile, time
     d0 = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")) + "/state/fleet-drive"
     os.makedirs(d0, exist_ok=True); p = d0 + "/collision-told.json"
@@ -47,5 +47,5 @@ Read the payload the sweep hand-back named — **take the path off its `payload=
     EOF
     ```
 
-    Run it with `MODE=claim` first. `SUPPRESS` → send nothing and list the pair in Step 5's report as `already told, unchanged`. `SEND` → send the message to both sides; when both sends succeed run `MODE=confirm`, and when either fails run `MODE=release` so the next round retries. A claim left by a round that died expires after 15 minutes. A changed `status`/`phase` on either side re-arms the flag — that is new information worth a message.
+    Run it with `claim` as the first argument. `SUPPRESS` → send nothing and list the pair in Step 5's report as `already told, unchanged`. `SEND` → send the message to both sides; when both sends succeed run it again with `confirm`, and when either fails run it with `release` so the next round retries. A claim left by a round that died expires after 15 minutes. A changed `status`/`phase` on either side re-arms the flag — that is new information worth a message.
 - **Unmanaged topic (Step 2d):** **suggest, never auto-spawn** a manager — report the topic, its live workers and the command that would start one. When the operator says go, apply the spawn readiness precondition. If the topic page is absent, suggest creating the page (manager work) together with the spawn.
