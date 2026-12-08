@@ -28,6 +28,8 @@ Every `decision` run produces exactly one board card for its ask:
 
 Never add a second card for the same ask: no `📣 Board: yes` line and no manual `attention-ask.py post` on top of a waiting-verb closer. **Arm nothing to catch the answer** — `attention-controller`'s delivery arm pushes it into the pane on the store's write, so the answered-card watcher this page used to tell you to arm is retired, not optional.
 
+⚠️ **`decision` is for card-sized operator work only.** A yes/no, or a pick between named options, is card-sized: it stays a `decision` with its one card. Operator work that fails the size test in [`attention-and-delegation.md`](attention-and-delegation.md) § 4 is not a `decision` and gets no card: the worker splits it out as its own `role: human` task, adds it to its own task's `blocked_by`, and tells its manager (`commands/worker-drive.md` § Operator work found in the task). The session is then `working` while any row does not depend on the review, and `external` — parked on the review task reading `completed` — once none is left. A worker sitting in `decision` on a card that asks for an export, a review of generated output or a play-test has picked the wrong shape.
+
 ## Closed — session-close only on a terminal anchor
 
 `closed` covers `completed`, `aborted` and `hold`, but only `completed` and `aborted` are terminal: run `/vault-cli:sync-progress`, then `/vault-cli:session-close`, and stop. `hold` is parked, not finished — sync and report it, never end the session on it. This is the existing Never-end-the-session rule, not a new one.
