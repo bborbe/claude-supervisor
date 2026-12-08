@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.414.0
 
 - feat: **an answer from a spawned child now presents the per-child token it was issued at spawn, so the controller can verify the child's own identity.** Claude Code strips `CLAUDE_CODE_SESSION_ID` from a spawned child, so such an answer has no `resolved_by` and read unverified — that was the cause of 32 unverified writes in the attention observe window, not a caller forgetting a field. `post_answer` now sends `X-Child-Token` and `X-Child-Session` from `ATTENTION_CHILD_TOKEN` / `ATTENTION_CHILD_SESSION_ID`, which claude-wrapper injects at spawn and registers with the controller. Both halves are required: a token alone says nothing about which child holds it, so a partial pair is dropped rather than sent. Task: 7e04f272-8ade-49e6-aa2e-bd1a27e2e926
 ## v0.413.0
