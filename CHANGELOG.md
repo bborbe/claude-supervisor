@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.412.1
 
 - fix: **the daemon catches up with claude-wrapper's real master, four days past the snapshot the absorb imported.** The absorb merged `ffbe3c6d` — claude-wrapper's *stale local* master, `v0.86.0` of 2026-12-04 — rather than its `origin/master`, so the code arrived roughly 150 commits behind. This merges `origin/master` (`3e4e3a3`, `v0.94.6`) in, 186 commits: the headline is **concurrent sweep-gate ticks can no longer corrupt the fleet snapshot** and an unparseable store is quarantined rather than trusted, plus the closer/stall/keepalive, spawn-ended logging, sweep-regex memoisation, `stop`/`close` and permissions fixes released in v0.87.0–v0.94.6. Conflict resolutions: `README.md`, `CHANGELOG.md`, `.goreleaser.yaml` and `.github/workflows/release.yml` keep this repo's side (claude-wrapper's own release ladder is retired, so its cask/brew publish cannot race this one); `pkg/flagged_tick.go` keeps this repo's `sweepgate` import path. Change set: 130 Go files and `go.mod`/`go.sum`.
 
