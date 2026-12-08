@@ -145,7 +145,13 @@ func awaitOpeningTurn(
 	defer ticker.Stop()
 	for {
 		session, err := get(ctx, id)
-		if err == nil {
+		if err != nil {
+			// A read failure must neither fail a resume that may be fine nor hold the
+			// caller for the whole bound.
+			log.Printf("resume opening turn: read of %s failed, not waiting: %v", id, err)
+			return nil
+		}
+		if session != nil {
 			if failure := openingTurnFailure(ctx, session, id); failure != nil {
 				return failure
 			}
