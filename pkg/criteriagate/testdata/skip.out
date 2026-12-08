@@ -1,0 +1,15 @@
+{
+ "criteria_met": false,
+ "next_criterion": "SC1",
+ "verdicts": [
+  {
+   "task": "Task Open",
+   "verdict": "open",
+   "criterion": "SC1",
+   "reason": "closes open criterion SC1"
+  }
+ ],
+ "untraced": [],
+ "to_abort": [],
+ "card": null
+}
