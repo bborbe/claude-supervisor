@@ -433,8 +433,8 @@ const (
 	// startSendAttempts is the send-attempt bound a start command gets before it
 	// is reported as not delivered. A start command opens a whole manager turn, so
 	// one swallowed Enter must not cost the row its session: three attempts into
-	// the same pane recover the transient failures (a swallowed Enter, a lost
-	// keystroke) without spawning a second tab.
+	// the same pane recover a swallowed Enter without spawning a second tab or
+	// re-typing a message that already landed.
 	startSendAttempts = 3
 )
 
@@ -445,9 +445,8 @@ const (
 // drawn-but-occupied composer is swallowed (2026-09-20, 81 ms and 137 ms after a
 // placeholder sample), and the send's exit code reports only that keystrokes
 // reached the pty — true whether or not anything submitted. So the verdict is
-// the pane's own output, and an unconfirmed submit is retried — a bare Enter when
-// the message reached the composer, the message again when the keystrokes were
-// lost — before being reported as a failure.
+// the pane's own output, and an unconfirmed submit is retried with a bare Enter
+// before being reported as a failure.
 func SendWhenReady(
 	ctx context.Context,
 	tabs TabClient,
@@ -512,11 +511,11 @@ func SendWhenReadyWithin(
 // send-attempt bound as parameters so the spawn and open paths can choose their
 // own.
 //
-// A send is retried up to `attempts` times into the same pane. The first attempt
-// types the message; each retry re-presses Enter when the message already reached
-// the composer (the Enter was swallowed) or re-types it when the keystrokes were
-// lost — so a retry recovers both failure modes without double-submitting a
-// message that did land.
+// The message is typed once; each later attempt re-presses Enter. Re-typing is
+// deliberately NOT done: a message that already landed would then run twice, and
+// a bare Enter is harmless on an empty composer. So a retry recovers a swallowed
+// Enter (the dominant failure) without ever double-submitting; a message whose
+// keystrokes were entirely lost is reported as not delivered, not re-typed.
 func sendWhenReady(
 	ctx context.Context,
 	tabs TabClient,
@@ -531,61 +530,31 @@ func sendWhenReady(
 	if err := waitComposerWith(ctx, tabs, paneID, composerTimeout, now, ready); err != nil {
 		return err
 	}
-	for attempt := 1; attempt <= attempts; attempt++ {
-		if err := sendAttempt(ctx, tabs, paneID, text, attempt); err != nil {
-			return err
-		}
+	if err := tabs.SendText(ctx, paneID, text); err != nil {
+		return err
+	}
+	sends := 1
+	for {
 		if confirmSubmissionWith(ctx, tabs, paneID, text, now, confirmed) {
 			return nil
 		}
+		if sends >= attempts {
+			break
+		}
+		// Re-press Enter — harmless on an empty composer, and it submits a message
+		// whose first Enter was swallowed.
+		if err := tabs.SendText(ctx, paneID, ""); err != nil {
+			return err
+		}
+		sends++
 	}
 	return errors.Errorf(
 		ctx,
 		"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
 			"reached the pty but the message did not run, so it must not be reported as delivered",
 		paneID,
-		attempts,
+		sends,
 	)
-}
-
-// sendAttempt types the message on the first attempt; on a retry it re-presses
-// Enter when the message already reached the composer, or re-types it when the
-// keystrokes were lost.
-func sendAttempt(
-	ctx context.Context,
-	tabs TabClient,
-	paneID string,
-	text string,
-	attempt int,
-) error {
-	if attempt == 1 {
-		return tabs.SendText(ctx, paneID, text)
-	}
-	if messageReachedComposer(ctx, tabs, paneID, text) {
-		// The text is already on the pane, so only the submit is missing.
-		return tabs.SendText(ctx, paneID, "")
-	}
-	return tabs.SendText(ctx, paneID, text)
-}
-
-// messageReachedComposer reports whether the message's head is already on the
-// pane — in the composer or the transcript — so a retry re-presses Enter rather
-// than re-typing a message that would then appear twice.
-func messageReachedComposer(
-	ctx context.Context,
-	tabs TabClient,
-	paneID string,
-	text string,
-) bool {
-	head := submissionHead(text)
-	if head == "" {
-		return false
-	}
-	screen, err := tabs.Text(ctx, paneID)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(StripANSI(screen), head)
 }
 
 // waitComposerWith polls a pane until ready reports its composer accepting input.

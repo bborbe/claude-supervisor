@@ -39,7 +39,7 @@ wrapper executes those rules. It does not re-decide them.
 | `path` | `headless` · `tab` · `none` |
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
 | `session_id`, `pane_id` | set when known |
-| `start_failed` | `true` when a `create` tab opened but its start command never reached the pane; the row is not "opened" — it failed to start |
+| `start_failed` | `true` when a tab (resume or create) opened but its start command never reached the pane; the row is not "opened" — it failed to start |
 | `bind` | the endpoint's own page bind — a task row or a goal tab row — or `null`; see below |
 | `reason`, `remedy` | set only when `branch` is `refused`, or with `start_failed` (reason `start-failed`) |
 | `message` | free text: the refusal's detail, or a best-effort start-command note on an opened tab |

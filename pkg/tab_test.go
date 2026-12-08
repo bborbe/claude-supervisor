@@ -183,22 +183,15 @@ var _ = ginkgo.Describe("SendWhenReadyWithin", func() {
 })
 
 var _ = ginkgo.Describe("sendWhenReady bounded retry", func() {
-	ginkgo.It("re-presses Enter when the message reached the composer", func() {
+	ginkgo.It("re-presses Enter on a swallowed submit", func() {
 		tabs := &retryTabClient{confirmAt: 2}
 		err := SendWhenReadyWithin(
 			context.Background(), tabs, "pane-1", "hello", steppingClock(), time.Minute,
 		)
 		gomega.Expect(err).To(gomega.BeNil())
+		// Typed once, then a bare Enter — never re-typed, so a landed message cannot
+		// run twice.
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{"hello", ""}))
-	})
-
-	ginkgo.It("re-types the message when the keystrokes were lost", func() {
-		tabs := &retryTabClient{confirmAt: 2, lostFirst: true}
-		err := SendWhenReadyWithin(
-			context.Background(), tabs, "pane-1", "hello", steppingClock(), time.Minute,
-		)
-		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(tabs.texts).To(gomega.Equal([]string{"hello", "hello"}))
 	})
 
 	ginkgo.It("gives up after startSendAttempts sends and names the bound", func() {
@@ -213,12 +206,11 @@ var _ = ginkgo.Describe("sendWhenReady bounded retry", func() {
 })
 
 // retryTabClient models a pane whose first submits are swallowed: the message
-// sits on the composer line (or is lost entirely when lostFirst is set) until
-// confirmAt sends have arrived, after which a fresh prompt confirms it.
+// sits on the composer line until confirmAt sends have arrived, after which a
+// fresh prompt confirms it.
 type retryTabClient struct {
 	texts     []string
 	confirmAt int
-	lostFirst bool
 }
 
 func (f *retryTabClient) Spawn(context.Context, TabSpawnOptions) (string, error) {
@@ -235,9 +227,6 @@ func (f *retryTabClient) SendText(_ context.Context, _ string, text string) erro
 func (f *retryTabClient) Text(context.Context, string) (string, error) {
 	if len(f.texts) >= f.confirmAt {
 		return promptGlyph + " \n" + f.message() + "\n" + promptGlyph + " \n", nil
-	}
-	if f.lostFirst && len(f.texts) == 1 {
-		return promptGlyph + " \n", nil
 	}
 	return promptGlyph + " " + f.message() + "\n", nil
 }

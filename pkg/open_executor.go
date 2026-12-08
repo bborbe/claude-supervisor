@@ -557,6 +557,7 @@ func (e *openExecutor) openTabRow(
 		verdict.StartFailed = true
 		if verdict.Reason == "" {
 			verdict.Reason = OpenReasonStartFailed
+			verdict.Remedy = openRemedies[OpenReasonStartFailed]
 		}
 	}
 	// The opener's note is a convenience, not a record: a forced open already

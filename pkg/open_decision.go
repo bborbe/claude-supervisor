@@ -148,8 +148,9 @@ type OpenVerdict struct {
 	SessionID  string `json:"session_id"`
 	PaneID     string `json:"pane_id"`
 	// StartFailed reports that the tab opened but its start command never reached
-	// the pane, so the row is not "opened" — it failed to start. It is set on the
-	// create branch only; a live/resume row runs no start command.
+	// the pane, so the row is not "opened" — it failed to start. It is set on a
+	// tab resume or create whose start command did not land; a live/jump row never
+	// sends one.
 	StartFailed bool `json:"start_failed"`
 	// Bind is the endpoint's own record of the task bind it performed, or null
 	// on a row that binds nothing (tab, refused, no task). It is the only
