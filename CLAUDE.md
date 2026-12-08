@@ -26,7 +26,7 @@ manager session ──MCP──► supervisor server ──query()×N──► w
 
 ## Where a worker runs
 
-⚠️ **`server/supervisor.mjs` is NOT the supervisor tool a session binds — do not fix spawn behaviour there.** The live tool is the Go **`claude-wrapper`** daemon at `http://127.0.0.1:18090/supervisor/mcp`: every `cc-*` launcher loads `~/.claude/mcp-private-personal.json` with `--strict-mcp-config`, and this plugin ships no `.mcp.json`. Nothing on the operator's machine starts the JS server: it is reachable only from the drill scripts. Its stdio launcher `scripts/mcp-start.py` was deleted on 2026-11-26, so a deployment that wires an `.mcp.json` at a checkout has no entry point left to name. A spawn, model or permission fix belongs in `bborbe/claude-wrapper` — `pkg/roster_mcp.go` (spawn handler, `headlessModel`) and `pkg/spawn_cwd.go` (launcher + model resolution). Measured 2026-11-09: a headless-spawn model fix was written and tested in `server/supervisor.mjs`, then discarded — the live path was the Go daemon. A `PreToolUse` hook on the operator's machine now refuses edits to that file, so the redirect lands before the write.
+⚠️ **`server/supervisor.mjs` was deleted on 2026-12-08 — the live supervisor is the Go `claude-wrapper` daemon at `http://127.0.0.1:18090/supervisor/mcp`.** Every `cc-*` launcher loads `~/.claude/mcp-private-personal.json` with `--strict-mcp-config`, and this plugin ships no `.mcp.json`. A spawn, model or permission fix belongs in `bborbe/claude-wrapper` — `pkg/roster_mcp.go` (spawn handler, `headlessModel`), `pkg/spawn_cwd.go` (launcher + model resolution), and `pkg/policy_source.go` (the embedded approval policy, no longer shipped here as `server/policy.json`). The remaining `server/*.mjs` are shared library modules the Python scripts call through `node` (e.g. `spawn-mode.mjs` by `worker-target.py` and `propose-managers.py`), not a running server.
 
 `spawn_agent` requires `vault` or `cwd` and **refuses when neither is given**. `server/spawn-cwd.mjs` owns that resolution, and it is a pure function — no filesystem, no environment, no clock — so it is unit-testable without a server.
 
@@ -215,8 +215,6 @@ agents/goal-verify.md                  the goal tier's checks + report shape (di
 agents/fleet-drive.md                    the fleet drive leg — revive/blocked split, re-nudge ledger (called by /fleet-drive and by /fleet-loop every round)
 agents/gate-relay-read.md                the manager's gate relay, read leg — pane id in, ≤15-line per-pane summary out; declares no write tool at all
 agents/gate-relay-send.md                the manager's gate relay, send leg — the operator's answer into a tab worker's pane; never drives a selection modal
-server/supervisor.mjs                    the DEPRECATED MCP server — drill scripts only; the live tool is the Go claude-wrapper daemon
-server/policy.json                       bundled approval rules (see README § The approval policy)
 launchd/com.bborbe.fleet-keeper.plist    the fleet keeper — one tick a minute, no Claude session as its parent
 launchd/com.bborbe.rebase-agent.plist    the rebase agent
 launchd/com.bborbe.session-exit-daily.plist  the daily session exit
