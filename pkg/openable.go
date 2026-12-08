@@ -97,12 +97,22 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 		// This is the per-row isolation that keeps one bad page from failing the
 		// whole read — the readable rows below still return.
 		if row.RowError != "" {
+			// The foreign-vault gate runs FIRST, exactly as gateRow's classify does:
+			// a row from another family is not this daemon's to report, so it is
+			// tagged foreign and the merged handler drops it. Skipping this gate is
+			// what would leak one family's unreadable page into every family's
+			// /api/1.0/openable payload. Only an OWN-family unreadable row is held
+			// as row-unreadable.
+			reason := OpenReasonRowUnreadable
+			if err := RefuseForeignVault(ctx, t.OwnVault, row.Vault, ""); err != nil {
+				reason = ReasonForeignVault
+			}
 			out = append(out, OpenableEntry{
 				Vault:     row.Vault,
 				Kind:      row.Kind,
 				Name:      row.Name,
 				Decision:  OpenableDecisionHeld,
-				Reason:    OpenReasonRowUnreadable,
+				Reason:    reason,
 				FlagSetBy: row.FlagSetBy,
 			})
 			continue

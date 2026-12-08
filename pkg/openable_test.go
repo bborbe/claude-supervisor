@@ -71,6 +71,33 @@ var _ = ginkgo.Describe("Openable", func() {
 		gomega.Expect(byName["Broken"].Decision).To(gomega.Equal(OpenableDecisionHeld))
 		gomega.Expect(byName["Broken"].Reason).To(gomega.Equal(OpenReasonRowUnreadable))
 	})
+
+	ginkgo.It("an unreadable row from another family is tagged foreign, not row-unreadable", func() {
+		now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+		rows := []FlaggedRow{
+			{Kind: "task", Vault: "private-personal", Name: "own-broken", RowError: "vault-api answered 500 for tasks/own-broken"},
+			{Kind: "task", Vault: "seibert-brogrammers", Name: "foreign-broken", RowError: "vault-api answered 500 for tasks/foreign-broken"},
+		}
+		tick := newTick(staticSource{rows: rows}, nil, nil)
+		tick.OwnVault = DaemonVault{Name: "private-personal"}
+		tick.Now = fixedNow(now)
+
+		got, err := tick.Openable(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(got).To(gomega.HaveLen(2))
+
+		byName := map[string]OpenableEntry{}
+		for _, entry := range got {
+			byName[entry.Name] = entry
+		}
+		// Own-family unreadable page: held and named row-unreadable.
+		gomega.Expect(byName["own-broken"].Decision).To(gomega.Equal(OpenableDecisionHeld))
+		gomega.Expect(byName["own-broken"].Reason).To(gomega.Equal(OpenReasonRowUnreadable))
+		// Another family's unreadable page: tagged foreign so the merged handler
+		// drops it — it must NOT surface as row-unreadable in every family's read.
+		gomega.Expect(byName["foreign-broken"].Reason).To(gomega.Equal(ReasonForeignVault))
+		gomega.Expect(byName["foreign-broken"].Reason).NotTo(gomega.Equal(OpenReasonRowUnreadable))
+	})
 })
 
 // countingOpenExecutor counts the rows the tick actually hands to OpenTick.
