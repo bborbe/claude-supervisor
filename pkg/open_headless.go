@@ -115,7 +115,13 @@ func (s *RosterToolServer) startHeadless(
 // is reached only by a child that is alive and has produced nothing — a resume
 // that is broken anyway. It is the page's "first minute": a death anywhere in it
 // is reported, and a child still alive at the bound is not dead.
-const resumeOpeningTurnBound = 60 * time.Second
+//
+// A var rather than a const because the suite shortens it (pkg_suite_test.go): a
+// fake supervisor never reports an acted turn, so the real bound would hold every
+// resume-path spec for a full minute without exercising anything the value
+// protects. The wait's own behaviour is asserted with explicit bounds in
+// resume_turn_test.go.
+var resumeOpeningTurnBound = 60 * time.Second
 
 // resumeOpeningTurnPoll is how often the wait re-reads the child.
 const resumeOpeningTurnPoll = 100 * time.Millisecond
