@@ -7,8 +7,12 @@ package main
 import (
 	"io"
 	"os"
+	"time"
+
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/criteriagate"
+	"github.com/bborbe/claude-supervisor/pkg/reapline"
 	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 )
 
@@ -32,7 +36,14 @@ func helperCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 		return criteriagate.RunCLI(os.Stdin, stdout, stderr, args[1:]), true
 	case "stuck-idle":
 		return stuckidle.RunCLI(stdout, stderr, args[1:]), true
+	case "reap-line":
+		return reapline.RunCLI(stdout, stderr, args[1:], nowFunc), true
 	default:
 		return 0, false
 	}
+}
+
+// nowFunc is the clock the reap line's stamp is taken from.
+func nowFunc() time.Time {
+	return libtime.NewCurrentDateTime().Now().Time()
 }
