@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bborbe/attention-controller/pkg/windows"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 )
@@ -139,6 +140,15 @@ type Supervisor interface {
 	// it `wrapper-busy` because it is not idle. This is the only mechanism that
 	// can clear it without an external trigger.
 	EnforceStartupDeadline(ctx context.Context) int
+	// Enqueue records a message or an allowlisted slash command for a child and
+	// writes it only at a turn boundary, never into a running turn. The bool
+	// reports that an identical pending slash command absorbed the request.
+	Enqueue(ctx context.Context, id string, request InboxRequest) (InboxItem, bool, error)
+	// Inbox returns every inbox item the child retains, oldest first.
+	Inbox(ctx context.Context, id string) ([]InboxItem, error)
+	// SweepInbox expires overdue items and delivers to every child that reached a
+	// turn boundary without a trigger of its own.
+	SweepInbox(ctx context.Context)
 }
 
 // NewSupervisor creates a Supervisor that runs the given claude binary.
@@ -254,6 +264,9 @@ type supervisor struct {
 	selfURL string
 	// exitRecorder writes how each child ended. Nil disables the record.
 	exitRecorder SessionExitRecorder
+	// parkCauses reads what the record says happened to a park, so the timeout denial
+	// can name its cause. Nil yields an empty cause and the original sentence.
+	parkCauses ParkCauseReader
 	// store owns the durable half: the child's endpoints and the record that lets
 	// a successor find them.
 	store    SessionStore
@@ -277,6 +290,9 @@ type supervisor struct {
 	// disables the wake and leaves the park on its own timeout — the behaviour
 	// every build before this field had.
 	parkWaker ParkWaker
+	// locks is the session lock set an inbox delivery respects; nil means there
+	// is no lock to respect.
+	locks *SessionLocks
 }
 
 // Spawn starts one claude child in stream-json duplex mode.
@@ -741,7 +757,7 @@ func (s *supervisor) scheduleTimeout(
 		if err := s.Answer(s.ctx, id, question.RequestID, Answer{
 			Kind:     AnswerKindPermission,
 			Behavior: "deny",
-			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout),
+			Message:  timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout, s.parkCause(question.RequestID)),
 		}); err != nil {
 			log.Printf("WARNING: permission timeout for %s could not be delivered: %v",
 				question.RequestID, err)
@@ -752,7 +768,7 @@ func (s *supervisor) scheduleTimeout(
 			s.policy.Decider.RecordSettled(
 				s.ctx, id, c.policy, question,
 				"deny", DecidedByTimeout,
-				timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout), &latency,
+				timeoutDenialMessage(question.ToolName, s.policy.PermissionTimeout, s.parkCause(question.RequestID)), &latency,
 			)
 		}
 		log.Printf("permission timeout: denied %s for %s after %s",
@@ -767,16 +783,32 @@ func (s *supervisor) scheduleTimeout(
 // judged, not that a manager could still release it, and not what to do next.
 // The timeout is the one denial a headless worker can act on — the park was
 // escalated to the manager that owns it, so the message names that route.
-func timeoutDenialMessage(toolName string, hold time.Duration) string {
+//
+// ⚠️ One sentence for both outcomes is the defect this exists to remove: a park
+// that reached NO answerer and a park a manager was REFUSED must not both read
+// as "nothing happened", because they need different fixes. `cause` carries what
+// the record says — the wake ledger's result token and the classifier's refusal —
+// and appends it, so the worker can tell which of the two it hit.
+func timeoutDenialMessage(toolName string, hold time.Duration, cause ParkCause) string {
 	if toolName == "" {
 		toolName = "the command"
 	}
-	return fmt.Sprintf(
+	message := fmt.Sprintf(
 		"claude-wrapper: %s was escalated to your manager and not answered within %s; "+
 			"nothing was authorised. Route it to your manager (SendMessage) or have the manager "+
 			"answer the parked gate, then retry.",
 		toolName, hold,
 	)
+	return message + causeClause(cause)
+}
+
+// parkCause reads what the record says happened to `gateID`. A supervisor with no
+// reader yields an empty cause, and the denial keeps its original sentence.
+func (s *supervisor) parkCause(gateID string) ParkCause {
+	if s.parkCauses == nil {
+		return ParkCause{}
+	}
+	return s.parkCauses.Cause(gateID)
 }
 
 // PollAnswer reports whether the pending request has been answered yet.
@@ -967,6 +999,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 			StartedAt: s.now.Now().Time().UTC(),
 		},
 	}
+	s.wireInbox(c, nil)
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
 	go c.tail()
 	go c.watch()
@@ -983,52 +1016,16 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 // no tool configured blocks until killed — the failure this default avoids.
 const DefaultPermissionMode = "auto"
 
-// writeMCPConfig points the child at this binary's stdio MCP mode.
-//
-// A permission-prompt tool has to resolve to a real MCP tool, so the child is
-// given a generated config whose `command` is the running wrapper. The log path
-// is what makes the tool's payload observable: its schema is undocumented, so
-// the first runs record it verbatim rather than parsing a guess.
-func writeMCPConfig(
-	ctx context.Context,
-	id string,
-	selfURL string,
-	hold time.Duration,
-) (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "resolve own binary failed")
-	}
-	config := map[string]any{
-		"mcpServers": map[string]any{
-			"claude-wrapper": map[string]any{
-				"command": self,
-				"args": append([]string{
-					"--mcp-stdio",
-					"--mcp-log", filepath.Join(os.TempDir(), "claude-wrapper-"+id+".mcp.log"),
-					"--wrapper-url", selfURL,
-					"--session-id", id,
-				}, holdArgs(hold)...),
-			},
-		},
-	}
-	encoded, err := json.Marshal(config)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "marshal mcp config failed")
-	}
-	path := filepath.Join(os.TempDir(), "claude-wrapper-"+id+".mcp.json")
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		return "", errors.Wrapf(ctx, err, "write mcp config failed")
-	}
-	return path, nil
-}
-
 // DefaultPermissionTimeout is how long an unanswered headless park waits before
 // it is denied.
 //
-// The node server's value, kept because it is the number operators and runbooks
-// already reason about.
-const DefaultPermissionTimeout = 15 * time.Minute
+// ⚠️ READ from windows.Default, never a literal here. Rule R17 requires a
+// channel's window to outlast the card's route to its last answerer, and a
+// headless permission card climbs goal (120 s) → topic (300 s) → fleet (600 s)
+// → operator. The definition is `attention-controller`'s
+// `pkg/windows/windows.json`; a second copy of the number is what let it sit
+// below that route.
+var DefaultPermissionTimeout = windows.Default.HeadlessPark()
 
 // childHoldMargin keeps the child's own hold just past the daemon's timeout, so
 // the daemon's deny is the verdict the tool reads rather than the tool giving up
@@ -1281,6 +1278,18 @@ type child struct {
 	// zeroTurns tracks the turn in flight, so a close that produced nothing can be
 	// told apart from a finished turn — see retryZeroTurn.
 	zeroTurns zeroTurnGuard
+	// continuations counts consecutive turn-end continuations that produced no
+	// progress, and continuationFingerprint is the row's progress reading they are
+	// measured against. Both live on the child because the bound is per session —
+	// see tryContinuation.
+	continuations           int
+	continuationFingerprint string
+	// continuationPending is the single-flight reservation for a continuation
+	// turn. It is set when an evaluation claims the slot and cleared when the
+	// send returns, so a second turn-end evaluation in the same window returns
+	// without injecting a duplicate turn — the same shape as `retrying` for the
+	// zero-turn retry.
+	continuationPending bool
 	// retrying is set while a zero-turn re-send has been decided but not yet
 	// written. It is a reservation, not a status: the retry spends its budget
 	// under this mutex and then releases it to write, so without the flag a
@@ -1367,6 +1376,8 @@ type child struct {
 	cardRetryDelayValue time.Duration
 	// exitRecorder is the daemon's exit store; nil means the record is disabled.
 	exitRecorder SessionExitRecorder
+	// inbox holds what was recorded for this child and not yet written to it.
+	inbox childInbox
 }
 
 func (c *child) snapshot() *Session {
@@ -1471,8 +1482,12 @@ func (c *child) stopIfStillStarting(
 	return true, nil
 }
 
-// send writes one user turn to the child's stdin as JSONL.
-func (c *child) send(ctx context.Context, text string) error {
+// sendTurn writes one user turn to the child's stdin as JSONL. retryText is what
+// the zero-turn guard may re-send for it, and numbered, when set, is told the
+// turn's sequence under c.mutex before the write — see send and deliverInbox.
+func (c *child) sendTurn(
+	ctx context.Context, text string, retryText string, numbered func(turn uint64),
+) error {
 	c.mutex.RLock()
 	state := c.session.State
 	c.mutex.RUnlock()
@@ -1509,12 +1524,15 @@ func (c *child) send(ctx context.Context, text string) error {
 		return errors.Wrapf(ctx, ErrSessionExited, "session %q is ending", c.id)
 	}
 	c.pendingTurns++
-	c.zeroTurns.begin(text)
+	c.zeroTurns.begin(retryText)
 	// The turn's own sequence, taken here so it precedes any result that can close
 	// it: the row's writes are ordered by this number, and a turn that has not been
 	// numbered yet cannot be superseded.
 	c.turnSeq++
 	turn := c.turnSeq
+	if numbered != nil {
+		numbered(turn)
+	}
 	c.mutex.Unlock()
 
 	// Re-open the ledger row BEFORE the turn is written, and synchronously.
@@ -1828,6 +1846,7 @@ func (c *child) reap(exitCode *int) {
 	// A child killed mid-turn closes nothing, so the counter would otherwise
 	// stay positive for the life of the process and misreport the field.
 	c.pendingTurns = 0
+	c.settleInboxAtExitLocked()
 	c.session.Question = nil
 	c.session.Controls = []Control{}
 	c.session.ExitCode = exitCode
@@ -1889,6 +1908,8 @@ func (c *child) apply(seq int, event map[string]any, replayed bool) {
 		c.zeroTurns.close()
 		if !replayed {
 			c.recordTurnVerdict(event, c.closedTurnLocked())
+			// Before checkTerminalTask: its goroutine must already see the reservation.
+			c.inboxTurnClosedLocked(c.closedTurnLocked())
 			c.checkTerminalTask()
 		}
 	}
@@ -1950,66 +1971,5 @@ func (c *child) publish(seq int, event Event) {
 			close(ch)
 			delete(c.subscribers, id)
 		}
-	}
-}
-
-// subscribe returns everything the child has emitted so far plus a channel
-// carrying what follows. The replay is copied under the lock, so a caller never
-// races the reader goroutine.
-func (c *child) subscribe() ([]Event, <-chan Event, func()) {
-	replay, _, live, cancel, _ := c.subscribeFrom(-1)
-	return replay, live, cancel
-}
-
-// subscribeFrom returns the events from a resume point onwards.
-//
-// from is a sequence number this child handed out before; a negative value asks
-// for everything retained. firstSeq is the sequence number of replay[0], so a
-// caller can label each replayed event without the child having to carry a
-// number on every event.
-func (c *child) subscribeFrom(from int) ([]Event, int, <-chan Event, func(), error) {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	if from >= 0 && from < c.firstSeq {
-		return nil, 0, nil, nil, errors.Wrapf(context.Background(), ErrStreamGap,
-			"session %q no longer retains events before %d", c.id, c.firstSeq)
-	}
-	start := 0
-	if from > c.firstSeq {
-		start = from - c.firstSeq
-	}
-	if start > len(c.events) {
-		start = len(c.events)
-	}
-	replay := append([]Event{}, c.events[start:]...)
-	firstSeq := c.firstSeq + start
-	live := make(chan Event, subscriberBuffer)
-	if c.session.State == StateExited {
-		close(live)
-		return replay, firstSeq, live, func() {}, nil
-	}
-	id := c.nextSubID
-	c.nextSubID++
-	c.subscribers[id] = live
-	var once sync.Once
-	cancel := func() {
-		once.Do(func() {
-			c.mutex.Lock()
-			defer c.mutex.Unlock()
-			if existing, ok := c.subscribers[id]; ok {
-				close(existing)
-				delete(c.subscribers, id)
-			}
-		})
-	}
-	return replay, firstSeq, live, cancel, nil
-}
-
-// closeSubscribers ends every live stream. Called once the child is gone, so a
-// consumer stops waiting on events that can no longer arrive.
-func (c *child) closeSubscribers() {
-	for id, ch := range c.subscribers {
-		close(ch)
-		delete(c.subscribers, id)
 	}
 }
