@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`pkg/observablereprobe` probes a parked session's `⏰ Ends:` observable and prints a verdict.** Ported from `scripts/observable-reprobe.py`. `Observables(text, repo)` returns every distinct PR a declaration names (URLs, `owner/repo#n`, and bare `PR #n` resolved through the caller's repo, deduped on the resolved target); `Verdict(observables, probe, repo)` clears only when EVERY named PR has cleared, and treats a failed probe as `unprobeable` — never a clearance. `CLOSED` is a clearance distinct from `MERGED`. `ProbePR` reads the state via `gh pr view`. The Python script stays in place until `closer-gate-lint.py` and `wait-reprobe.py` port. Change set: `pkg/observablereprobe/observablereprobe.go`, `pkg/observablereprobe/observablereprobe_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
+
 ## v0.415.0
 
 - feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
