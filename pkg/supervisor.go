@@ -214,17 +214,24 @@ func NewSupervisorWithPolicy(
 	opts ...SupervisorOption,
 ) Supervisor {
 	s := &supervisor{
-		ctx:         ctx,
-		claudeBin:   claudeBin,
-		now:         now,
-		selfURL:     selfURL,
-		store:       store,
-		mutex:       sync.RWMutex{},
-		sessions:    map[string]*child{},
-		pending:     NewPending(),
-		policy:      policy,
-		ledger:      policy.Ledger,
-		transcripts: NewTranscriptReader(now),
+		ctx:       ctx,
+		claudeBin: claudeBin,
+		now:       now,
+		selfURL:   selfURL,
+		store:     store,
+		mutex:     sync.RWMutex{},
+		sessions:  map[string]*child{},
+		pending:   NewPending(),
+		policy:    policy,
+		ledger:    policy.Ledger,
+	}
+	// Built from the constructor's clock, and only when there is one: a supervisor
+	// assembled without a clock — every test that sets `now` after construction —
+	// gets no reader, and parkSettledWhileUnwatched then keeps the park. Wiring
+	// such a supervisor to a reader over a nil clock would panic inside the adopt
+	// path instead of degrading to the old behaviour.
+	if now != nil {
+		s.transcripts = NewTranscriptReader(now)
 	}
 	for _, opt := range opts {
 		opt(s)
