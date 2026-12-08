@@ -618,14 +618,21 @@ func (t *FlaggedTick) appendDeferredStates(
 
 // sessionCloser returns the row's last session's closing text, or "".
 //
-// A nil session store yields "" — the same fail-open direction every other read
-// here takes: no closer means the row keeps the verdict the tick's own hold
-// produced.
-func (t *FlaggedTick) sessionCloser(row FlaggedRow) string {
-	if t.Sessions == nil || row.SessionID == "" {
+// The store is resolved through sessionStore, never read off the field: main.go
+// wires no Sessions, so in the daemon the field is always nil and a direct read
+// would make every closer "" — the classification would silently never fire.
+// An unresolvable store still yields "" — the same fail-open direction every
+// other read here takes: no closer means the row keeps the verdict the tick's
+// own hold produced.
+func (t *FlaggedTick) sessionCloser(ctx context.Context, row FlaggedRow) string {
+	if row.SessionID == "" {
 		return ""
 	}
-	return LastCloser(filepath.Join(t.Sessions.Dir(row.SessionID), sessionEventsName))
+	store := t.sessionStore(ctx)
+	if store == nil {
+		return ""
+	}
+	return LastCloser(filepath.Join(store.Dir(row.SessionID), sessionEventsName))
 }
 
 // rowStateIdentity is a row's identity in the count: its kind plus its key.
@@ -700,7 +707,7 @@ func (t *FlaggedTick) classifyRowStates(
 		// can settle, so it is the only case read: a live row is judged by its
 		// progress, and an eligible row is being opened.
 		if row.Kind == "task" && !in.Live && in.Reason != "" {
-			if onOperator, ok := ClassifyStatedWait(t.sessionCloser(row)); ok {
+			if onOperator, ok := ClassifyStatedWait(t.sessionCloser(ctx, row)); ok {
 				in.StatedWait = reasonStatedWait
 				in.WaitOnOperator = onOperator
 			}

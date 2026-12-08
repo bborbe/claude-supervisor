@@ -5,6 +5,10 @@
 package pkg
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -27,6 +31,40 @@ var _ = ginkgo.Describe("ClassifyStatedWait", func() {
 		ginkgo.Entry("no stated wait", "Readiness audit launched", false, false),
 		ginkgo.Entry("an empty closer", "", false, false),
 	)
+})
+
+var _ = ginkgo.Describe("sessionCloser", func() {
+	ginkgo.It("resolves the session store when the field is nil, as it is in the daemon", func() {
+		// main.go wires no Sessions, so the daemon always has a nil field. A closer
+		// read off the field would be "" forever and the classification would never
+		// fire — the defect this spec exists to catch.
+		root := ginkgo.GinkgoT().TempDir()
+		ctx := context.Background()
+		tick := &FlaggedTick{
+			Getenv: func(key string) string {
+				if key == StateDirEnv {
+					return root
+				}
+				return ""
+			},
+		}
+		sessionID := "s1"
+		dir := filepath.Join(root, "sessions", sessionID)
+		gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+		record := `{"type":"assistant","message":{"content":[{"type":"text","text":"blocked on your observation line"}]}}`
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, sessionEventsName), []byte(record+"\n"), 0o600,
+		)).To(gomega.Succeed())
+
+		closer := tick.sessionCloser(ctx, FlaggedRow{Kind: "task", SessionID: sessionID})
+		gomega.Expect(closer).To(gomega.ContainSubstring("blocked on"))
+	})
+
+	ginkgo.It("returns nothing for a row with no session", func() {
+		tick := &FlaggedTick{Getenv: func(string) string { return "" }}
+		gomega.Expect(tick.sessionCloser(context.Background(), FlaggedRow{Kind: "task"})).
+			To(gomega.BeEmpty())
+	})
 })
 
 var _ = ginkgo.Describe("ClassifyRowState with a stated wait", func() {
