@@ -1079,7 +1079,7 @@ were one ended session's finished tasks in turn (permitted history); 3 were a cr
 stamp on an open task, one of them later worked by a different session whose id the task never
 took. Counting "2+ files" called all 33 defects. The rule calls none of the 30 a defect.
 
-`scripts/stamp-check.py <tasks_dir>` applies the rule. It exits 1 on a **violation** (one stamp on 2+
+`claude-wrapper stamp-check <tasks_dir>` applies the rule. It exits 1 on a **violation** (one stamp on 2+
 open tasks) and lists a **suspect** without failing: a stamp on one open task whose
 `metrics_sessions` names other workers but not the stamp. `/supervisor:fleet-verify` check 3 reads
 it. The field is read from the frontmatter block only, and an empty `claude_session_id:` is no
