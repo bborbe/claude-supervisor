@@ -86,7 +86,7 @@ them.** `task_title` and the task file path are read off the board, not authored
 and to `attention-ask.py poll` in § 3.2 — those values are already single-quoted for the same
 reason. A literal `'` in the value closes the quoting: escape it as `'\''`, and treat a value
 needing that as unreadable rather than proceeding. The subject additionally passes
-`closure-name-safe.py` first (§ 3.6), because it is the one value this step later interpolates
+`claude-wrapper closure-name-safe` first (§ 3.6), because it is the one value this step later interpolates
 into a double-quoted sink.
 
 ⚠️ **Never derive CLOSED from `unblocks: reap/close`.** That is the board's opinion; the
@@ -376,7 +376,7 @@ Goal managers exist; the takeover gate decides each.
 which is the opposite of how the query below is quoted.** The subject is a vault page name:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/closure-name-safe.py" '<subject>'
+claude-wrapper closure-name-safe '<subject>'
 ```
 
 ⚠️ **The single quotes ARE the gate.** Inside `"…"` the shell expands `$`, a backtick and `\`
@@ -464,7 +464,7 @@ verdict**: report the manager as unread and leave the loop alone.
 | `WRONG-BRANCH` | the record is on the tier its detail names | **no** — re-probe there; never drive a re-arm |
 | exit **3**, empty stdout | no record, no page: a mistyped or abbreviated name | **no** — report it unresolved, never `UNARMED` |
 | `INVALID` | a record **exists and cannot be read** — the manager's state is unknown, a probe failure, not a fact about the fleet | **no** — report the manager as unread and leave the loop alone. ⚠️ **Never a lapse**: `UNARMED` = never armed, `INVALID` = could not tell (`classify` docstring) |
-| `MISS` (`wake-misses.py`) | last gate wake reached no manager | **yes — `NO-LOOP`** (`steps/wake-misses.md`) |
+| `MISS` (`claude-wrapper wake-misses`) | last gate wake reached no manager | **yes — `NO-LOOP`** (`steps/wake-misses.md`) |
 
 ⚠️ **`STALE` is arithmetic, not a death verdict.** The constant has one home —
 `scripts/manager-liveness.py:90` (`SLACK = 180`) — and is not restated here, and a

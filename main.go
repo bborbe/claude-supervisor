@@ -343,6 +343,11 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
+	// A registered subcommand name is a one-shot helper, never the daemon. It runs
+	// before flag.Parse so the helper's own flags never reach the global flag set.
+	if code, handled := dispatchSubcommand(os.Args); handled {
+		os.Exit(code)
+	}
 	f := registerMainFlags()
 	flag.Parse()
 
