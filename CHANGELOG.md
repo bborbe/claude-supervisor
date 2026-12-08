@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
+
 ## v0.414.0
 
 - fix: **a `LAPSED` manager now raises one attention card naming it.** `scripts/crashed-managers.py`'s `evaluate()` acted on `STALE` only, and its `cadence_state()` docstring said `STALE` "is the only lapsed reading". A manager that reads `LAPSED` — its arm file past the hard cap while its transcript still moves, so its session reads `LIVE` but it will never be re-armed — therefore raised nothing: measured 2026-12-08, a goal manager read `LAPSED` at age 49840 s against a 2527 s cap (~13.8 h) and the lapse surfaced only when a person read a refused `spawn_agent`. `evaluate()` now cards `LAPSED` the same as `STALE` (the live-session and `status: in_progress` gates are unchanged), so the fleet round's `--post` raises one card per subject, deduped on `fleet-crashed-manager:<branch>--<base>`. The contract is documented in `docs/crashed-managers.md`. Change set: `scripts/crashed-managers.py`, `scripts/tests/test_crashed_managers.py`, `docs/crashed-managers.md`, `CHANGELOG.md`. Task: f2b05cc7-6bbf-4736-9b3b-b90e9bc563c3
