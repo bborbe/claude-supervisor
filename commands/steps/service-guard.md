@@ -12,7 +12,23 @@ A standing resource guard for the long-running local services the fleet depends 
 
 ## What it reads
 
-The config is `~/.claude/state/service-guard.json` — one entry per service: its launchd `label`, `max_footprint_mb`, optional `max_cpu_pct`, and the owning `task` + `vault`. The bars are the owning tasks' own success criteria; change them there first, then here. No config prints `service-guard: no config` — the machine is unguarded, which is a statement, not an error.
+The config is `~/.claude/state/service-guard.json` — one entry per service: its `max_footprint_mb`, optional `max_cpu_pct`, and the owning `task` + `vault`. The bars are the owning tasks' own success criteria; change them there first, then here. No config prints `service-guard: no config` — the machine is unguarded, which is a statement, not an error.
+
+An entry names its processes one of two ways, **never both** (`validate()` refuses anything else, and refuses the whole list on one bad entry):
+
+- **`label`** — one launchd job, resolved by `launchctl list <label>`. The entry's own `label` is its display name.
+- **`match`** — a set of processes with no launchd job, resolved by `pgrep -f <pattern>`. This is for a per-session daemon: `session-exit-record.py` runs once per live session, so it has no single label to ask for. Such an entry carries `"match": {"pgrep": "<pattern>"}` **plus a `name`**, which is its display name:
+
+```json
+{"name": "session-exit-record.py",
+ "match": {"pgrep": "session-exit-record.py"},
+ "max_footprint_mb": 150, "max_cpu_pct": 5,
+ "task": "<owning task title>", "vault": "private-personal"}
+```
+
+A `match` entry's bars apply to the **aggregate**, not to each process: the **sum** of every instance's CPU and the **max** of their footprints. One line per instance is printed under the aggregate line, so a drift inside one process stays visible even when the total is within bounds. Comparing each pid to the bar separately would let N modest instances pass a limit none of them individually meets — the exact drift a per-session daemon produces.
+
+⚠️ `pgrep -f` matches against the **whole command line** and treats the pattern as an extended regex, so keep it specific: a bare `session-exit-record` also matches an editor or a `grep` holding that filename, and `.` matches any character. Anchor on the executable's own name (`.py`) rather than a prefix, and re-read the printed instance list if the count ever looks higher than the session count.
 
 Memory is `footprint -p <pid>` → `phys_footprint`, **never `ps -o rss`**: on macOS the two diverge by more than an order of magnitude (measured 2026-11-02 — 18 MB RSS against 5,522 MB footprint), and every earlier reading that used RSS was wrong. CPU is `ps -o pcpu=`.
 
@@ -21,10 +37,10 @@ Memory is `footprint -p <pid>` → `phys_footprint`, **never `ps -o rss`**: on m
 - `OK` — nothing.
 - `BREACH` — with `--apply`, a `completed` owning row is set back to `phase: execution`, its `completed_date` cleared, then `status: in_progress` (written last, so a failed write leaves the row terminal and the next round retries); the line reads `REOPENED`. An open row is left as it is. An `aborted` row is the operator's rejection — it is reported (`aborted — not reopened`) and never reopened. Print every `BREACH` and `REOPENED` line in the round's report; a reopened row carries its original approval and is opened by the wrapper's flagged tick like any other.
 - `OFF` — the entry carries `"enabled": false`: a service stopped on purpose. Nothing is measured and the round stays green; delete the flag to guard it again.
-- `UNKNOWN` — the pid or footprint could not be read; the script exits non-zero. Print it as it comes back and never round it to `OK`: "within bounds" and "could not measure" must not render the same.
+- `UNKNOWN` — the pid or footprint could not be read, **or a `match` entry's pattern matched no process**; the script exits non-zero. Print it as it comes back and never round it to `OK`: "within bounds" and "could not measure" must not render the same, and a vanished session must not render green just because there was nothing left to measure.
 
 ## Exit codes
 
-`0` — every service measured (`OK` or `BREACH`) and every reopen succeeded. `1` — any `UNKNOWN` reading, any `REOPEN FAILED` line, or a `REFUSED` config (unreadable, or an entry missing `label` / `max_footprint_mb` / `task` / `vault`). A reopen reads the row with `--output json` and requires its `value`: an unknown task answers exit 0 with an error payload, which is a `REOPEN FAILED`, never an "already open" row. `--json` prints `{readings, outcomes}` for a caller that wants the fields.
+`0` — every service measured (`OK` or `BREACH`) and every reopen succeeded. `1` — any `UNKNOWN` reading (including a zero-match pattern), any `REOPEN FAILED` line, or a `REFUSED` config (unreadable, an entry missing `max_footprint_mb` / `task` / `vault`, or an entry carrying neither — or both — of `label` / `match`). A reopen reads the row with `--output json` and requires its `value`: an unknown task answers exit 0 with an error payload, which is a `REOPEN FAILED`, never an "already open" row. `--json` prints `{readings, outcomes}` for a caller that wants the fields; a `match` reading also carries its `instances` list.
 
 ⚠️ **The guard reopens; it never restarts.** A restart returns a process to its baseline and proves nothing about the leak, and it is production-touching besides. Restarting a guarded service stays the owning row's decision, under its own approval.
