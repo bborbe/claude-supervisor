@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+- fix: **concurrent sweep-gate ticks can no longer corrupt the fleet snapshot, and a corrupt one no longer stops the store.** `fleetsnapshot.Persist` wrote every caller's document to one fixed `fleet-snapshot.json.tmp`. Each sweep-gate subject ticks in its own process, so two writers wrote that file from offset 0 at once and the tail of the longer document survived past the end of the shorter one: a complete document followed by a stray `}`. That file was renamed into place on 2026-12-08 08:47; the load guard then refused every later persist (~830 `could not persist fleet snapshot` lines in four hours) and the keepalive's stalled-tabs job failed on the same file every tick. `Persist` now writes a uniquely named temp file and parses it back before the rename. A snapshot that does not parse is moved aside as `fleet-snapshot.json.corrupt-<timestamp>` and rebuilt in the same tick, with one attention card per quarantine; stall counters restart for that one round. A snapshot that cannot be read still refuses, as before. Change set: `pkg/fleetsnapshot/snapshot.go`, `pkg/fleetsnapshot/snapshot_test.go`, `pkg/sweepgate/tick.go`, `pkg/sweepgate/config.go`, `pkg/sweepgate/fleet_snapshot_test.go`, `main_jobs.go`, `main_snapshot_quarantine_test.go`, `CHANGELOG.md`. Task: ec2d3e86-609c-49e7-85c5-6a423a6cf555
+
 ## v0.94.5
 
 - fix: **a failed lapse publish reports the child's stderr, not only its exit code.** `runScript` returned the exit code with a nil error on a non-zero exit and dropped the child's stderr, and `NewLapsePublisher` formatted only `publish exited %d`. The daemon therefore logged `publish exited 126` once a minute for 43 owed lapses with no way to recover the cause (2026-12-08, 06:08–06:17Z). `runScript` now returns stderr separately and the publisher reports `publish exited N: <stderr>`. Change set: `pkg/lapse_exec.go`, `pkg/lapse_exec_test.go`, `pkg/keepalive_script.go`, `CHANGELOG.md`. Task: 97b73562-e56b-45ab-ae47-efd2130de835
