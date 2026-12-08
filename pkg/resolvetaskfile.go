@@ -28,7 +28,6 @@ var (
 	// not. It is a session-label rule, never a filename rule.
 	leadingDecoration = regexp.MustCompile(`^[^\p{L}\p{N}_(]+`)
 	whitespaceRun     = regexp.MustCompile(`\s+`)
-	foldCaser         = cases.Fold()
 )
 
 // VaultRef is one configured vault and the folders the resolver reads.
@@ -49,7 +48,7 @@ func dir(v VaultRef, key string) string {
 func NormalizeSessionName(name string) string {
 	text := strings.TrimSpace(norm.NFKC.String(name))
 	text = leadingDecoration.ReplaceAllString(text, "")
-	return foldCaser.String(strings.TrimSpace(whitespaceRun.ReplaceAllString(text, " ")))
+	return foldString(strings.TrimSpace(whitespaceRun.ReplaceAllString(text, " ")))
 }
 
 // NormalizeBasename is a casefolded, whitespace-collapsed filename key WITHOUT the
@@ -57,7 +56,7 @@ func NormalizeSessionName(name string) string {
 // `Notes.md` into one key and turn a unique resolution into a false ambiguity.
 func NormalizeBasename(text string) string {
 	normalized := strings.TrimSpace(norm.NFKC.String(text))
-	return foldCaser.String(whitespaceRun.ReplaceAllString(normalized, " "))
+	return foldString(whitespaceRun.ReplaceAllString(normalized, " "))
 }
 
 // Matches reports whether a directory entry's basename names this stem.
@@ -148,4 +147,10 @@ func resolveByPrefix(stem string, vaults []VaultRef) (string, []string) {
 		return goals[0], nil
 	}
 	return "", goals
+}
+
+// foldString casefolds a name. `cases.Fold()` returns a stateful Caser that x/text
+// documents as unsafe for concurrent use, so one is built per call rather than shared.
+func foldString(text string) string {
+	return cases.Fold().String(text)
 }

@@ -34,8 +34,30 @@ func ParseInstant(value string) (time.Time, bool) {
 	if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
 		return parsed, true
 	}
-	if parsed, err := time.ParseInLocation("2006-01-02T15:04:05.999999999", text, time.Local); err == nil {
-		return parsed, true
+	// Python's fromisoformat accepts a space separator, a value with no seconds, and a
+	// date-only value (read as local midnight) — all of which the vault writes.
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999-0700",
+		"2006-01-02T15:04-07:00",
+		"2006-01-02 15:04-07:00",
+	} {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed, true
+		}
+	}
+	for _, layout := range []string{
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04",
+		"2006-01-02",
+	} {
+		if parsed, err := time.ParseInLocation(layout, text, time.Local); err == nil {
+			return parsed, true
+		}
 	}
 	return time.Time{}, false
 }

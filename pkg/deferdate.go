@@ -70,6 +70,12 @@ func ParseDeferDate(ctx context.Context, value string) (time.Time, bool, error) 
 	zoned := []string{
 		time.RFC3339Nano,
 		"2006-01-02T15:04:05.999999999-0700",
+		// Python's fromisoformat also accepts a space separator and a value with no
+		// seconds; both appear in the vault's own frontmatter.
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999-0700",
+		"2006-01-02T15:04-07:00",
+		"2006-01-02 15:04-07:00",
 	}
 	for _, layout := range zoned {
 		if parsed, err := time.Parse(layout, iso); err == nil {
@@ -82,6 +88,8 @@ func ParseDeferDate(ctx context.Context, value string) (time.Time, bool, error) 
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02T15:04:05",
 		"2006-01-02 15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04",
 	}
 	for _, layout := range local {
 		if parsed, err := time.ParseInLocation(layout, iso, time.Local); err == nil {
