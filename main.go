@@ -532,6 +532,10 @@ func newSupervisor(
 			pkg.NewSessionRegistry(""),
 			pkg.NewHeartbeatClient(attentionURL, nil),
 		)),
+		// A spawned child has no CLAUDE_CODE_SESSION_ID to answer with, so it is
+		// issued a token at spawn and the binding registered with the controller.
+		// Empty disables it and the child runs unchanged.
+		pkg.WithAttentionURL(attentionURL),
 	)
 	// Installed HERE, before any child can be spawned or adopted: the recorder is
 	// copied into each child at construction, so installing it later would leave
