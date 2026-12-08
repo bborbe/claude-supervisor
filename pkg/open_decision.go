@@ -63,6 +63,7 @@ const (
 	OpenReasonVaultMismatch       = "vault-mismatch"
 	OpenReasonNoCallerSession     = "no-caller-session"
 	OpenReasonParked              = "parked"
+	OpenReasonStartFailed         = "start-failed"
 )
 
 // OpenWindowKeyHold is the role-map key no open may ever land in.
@@ -96,6 +97,7 @@ var openRemedies = map[string]string{
 	OpenReasonVaultMismatch:       "open the row through a daemon serving its own vault family, then re-run",
 	OpenReasonNoCallerSession:     "pass this session's id in the X-Claude-Code-Session-Id header, then re-run",
 	OpenReasonParked:              "wait for the park to clear, or re-run with force: true to open it anyway",
+	OpenReasonStartFailed:         "the tab is open but its first turn never ran — re-send the start command into that pane, or open the row again",
 }
 
 // openFlagTruthy is the supervisor's strict YAML-boolean predicate, mirrored
@@ -145,6 +147,10 @@ type OpenVerdict struct {
 	WindowID   *int   `json:"window_id"`
 	SessionID  string `json:"session_id"`
 	PaneID     string `json:"pane_id"`
+	// StartFailed reports that the tab opened but its start command never reached
+	// the pane, so the row is not "opened" — it failed to start. It is set on the
+	// create branch only; a live/resume row runs no start command.
+	StartFailed bool `json:"start_failed"`
 	// Bind is the endpoint's own record of the task bind it performed, or null
 	// on a row that binds nothing (tab, refused, no task). It is the only
 	// evidence that distinguishes the endpoint's write from a spawned child

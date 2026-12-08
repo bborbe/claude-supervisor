@@ -553,6 +553,12 @@ func (e *openExecutor) openTabRow(
 	verdict.WindowID = &windowID
 	verdict.SessionID = result.SessionID
 	verdict.PaneID = result.PaneID
+	if result.StartFailed {
+		verdict.StartFailed = true
+		if verdict.Reason == "" {
+			verdict.Reason = OpenReasonStartFailed
+		}
+	}
 	// The opener's note is a convenience, not a record: a forced open already
 	// carries the park override in Message, and overwriting it would erase the
 	// only evidence that a park was overridden.

@@ -182,6 +182,76 @@ var _ = ginkgo.Describe("SendWhenReadyWithin", func() {
 	})
 })
 
+var _ = ginkgo.Describe("sendWhenReady bounded retry", func() {
+	ginkgo.It("re-presses Enter when the message reached the composer", func() {
+		tabs := &retryTabClient{confirmAt: 2}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClock(), time.Minute,
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(tabs.texts).To(gomega.Equal([]string{"hello", ""}))
+	})
+
+	ginkgo.It("re-types the message when the keystrokes were lost", func() {
+		tabs := &retryTabClient{confirmAt: 2, lostFirst: true}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClock(), time.Minute,
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(tabs.texts).To(gomega.Equal([]string{"hello", "hello"}))
+	})
+
+	ginkgo.It("gives up after startSendAttempts sends and names the bound", func() {
+		tabs := &retryTabClient{confirmAt: 99}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClock(), time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("3 send attempts"))
+		gomega.Expect(tabs.texts).To(gomega.HaveLen(startSendAttempts))
+	})
+})
+
+// retryTabClient models a pane whose first submits are swallowed: the message
+// sits on the composer line (or is lost entirely when lostFirst is set) until
+// confirmAt sends have arrived, after which a fresh prompt confirms it.
+type retryTabClient struct {
+	texts     []string
+	confirmAt int
+	lostFirst bool
+}
+
+func (f *retryTabClient) Spawn(context.Context, TabSpawnOptions) (string, error) {
+	return "pane-1", nil
+}
+
+func (f *retryTabClient) Activate(context.Context, string) error { return nil }
+
+func (f *retryTabClient) SendText(_ context.Context, _ string, text string) error {
+	f.texts = append(f.texts, text)
+	return nil
+}
+
+func (f *retryTabClient) Text(context.Context, string) (string, error) {
+	if len(f.texts) >= f.confirmAt {
+		return promptGlyph + " \n" + f.message() + "\n" + promptGlyph + " \n", nil
+	}
+	if f.lostFirst && len(f.texts) == 1 {
+		return promptGlyph + " \n", nil
+	}
+	return promptGlyph + " " + f.message() + "\n", nil
+}
+
+// message is the first non-empty text sent — the start command itself.
+func (f *retryTabClient) message() string {
+	for _, text := range f.texts {
+		if text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 // escapedConfirmTabClient returns an escaped prompt line after the send — the
 // shape a `--escapes` pane read produces (a leading SGR before the glyph), where
 // raw SubmissionConfirmed misses the fresh prompt and SubmissionConfirmedVisible
