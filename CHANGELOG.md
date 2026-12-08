@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.409.3
 
 - fix: the fleet sweep tells a collision pair once — `confirm-candidates.md` skips a pair whose task pages record an ownership split, and a pair already told whose rows' `status`/`phase` are unchanged (recorded in `state/fleet-drive/collision-told.json` under an exclusive lock with an atomic replace, and marked told only after both sends succeed); one session had received the same flag 4 times from four round agents
 
