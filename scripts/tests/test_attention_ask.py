@@ -2074,6 +2074,16 @@ class ManagerDeclinePostTest(unittest.TestCase):
         self.assertEqual(captured["body"]["payload"], "Which surface?")
         self.assertIn(f"ITEM_ID: {STORE_ITEM_ID}", text)
 
+    def test_the_repost_is_operator_only_so_it_cannot_loop_back(self):
+        # ⚠️ The defect this pins: `--manager-declined` was ACCEPTED and the card
+        # still resolved to `goal:<the manager that declined it>`, because the
+        # store derives `target` from the producer and the payload and this
+        # payload is not operator-only by form. Measured 2026-12-08 — re-post
+        # `733550bb…` carried `target: goal:Only Operator-Worthy…`. The arm must
+        # therefore send the store's own lever, not rely on derivation.
+        _, _, captured, _ = self.run_post(self.CARD_ID)
+        self.assertIs(captured["body"]["operator_only"], True)
+
     def test_without_the_flag_the_gate_refuses_and_routes(self):
         # The control: the same live manager, the same card in the store — only
         # the flag is missing. A test that passed this too would not be reading
