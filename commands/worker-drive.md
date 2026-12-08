@@ -209,6 +209,13 @@ Both real levers in that session were found *after* the user pushed, never by th
 
 **One doable item voids the park.** A step runnable today (a reload, a re-trigger, a criterion to reword) is driven first, and the park is re-tested afterwards. A wait at or under the park threshold stays live under its watcher. This is the one exception to § Rules' *never end the session*: the anchor is not terminal, but it is deferred, and holding a slot on a clock buys nothing the `defer_date` does not.
 
+### Operator work found in the task — card or its own task
+
+A row needing work only the operator can do (an export from an external tool, a review of generated output, a play-test) takes the shape the size test in [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 4 gives — never a `(BLOCKING)` box, never a silent wait:
+
+- **Card-sized** → an attention card: this run's one closing ask.
+- **Task-sized** → no card: split it out as its own `role: human` task in this task's `blocked_by`, following [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 4 *A worker's own row*, then park on it.
+
 ## Step 4 — Never ask for a non-fork
 
 Ban list. If the next action is one of these, **do it and report it** — a question here is the failure mode, not politeness:
