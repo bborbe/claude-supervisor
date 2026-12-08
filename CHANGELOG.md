@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.94.4
 
 - fix: **the sweep gate memoises the frontmatter regexes it used to recompile per key per file.** `FMScalar`, `findScalarRest`, `findBlock` and `CheckboxCount` each built a pattern out of their argument and called `regexp.MustCompile` on every call, and a sweep pass calls them once per frontmatter field per task file over every subject. A 10 s CPU profile of the daemon on 2026-12-08 put **13.24 %** of samples in `regexp.Compile`, reached from `FMScalar` (69.31 %), `findBlock` (20.79 %) and `findScalarRest` (9.90 %). They now share a mutex-guarded map memo keyed by pattern string (`compiledCached`); the patterns are unchanged, so behaviour is unchanged, and the key vocabulary is the frontmatter field names and section headings — a bounded set. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/task_cache_test.go`, `CHANGELOG.md`. Task: ab2d029e-619e-45f7-877c-95fc687d9a5f
 
