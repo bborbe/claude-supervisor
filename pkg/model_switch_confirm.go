@@ -60,7 +60,10 @@ func ConfirmModelSwitch(
 	for attempt := 0; attempt < modelSwitchConfirmAttempts; attempt++ {
 		screen, err := tabs.Text(ctx, paneID)
 		if err != nil {
-			return err
+			// The command was already delivered. A pane read that fails here is
+			// not a delivery failure, and reporting one would tell the caller the
+			// command never landed when it did — so the confirm is best-effort.
+			return nil
 		}
 		if modelSwitchAsked(screen) {
 			return tabs.SendText(ctx, paneID, "")
