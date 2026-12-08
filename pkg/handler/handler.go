@@ -774,6 +774,8 @@ func statusFor(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, pkg.ErrInvalidInboxRequest):
 		return http.StatusBadRequest
+	case errors.Is(err, pkg.ErrInboxFull):
+		return http.StatusTooManyRequests
 	case errors.Is(err, pkg.ErrConfirmationRequired):
 		return http.StatusConflict
 	case errors.Is(err, pkg.ErrSessionNotIdle):

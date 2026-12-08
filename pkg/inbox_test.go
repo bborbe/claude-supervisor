@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -303,6 +304,33 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 
 		_, _, err = f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{Text: "hello", ExpiresIn: -time.Second})
 		gomega.Expect(stderrors.Is(err, ErrInvalidInboxRequest)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses an item once the child holds the maximum of unsettled items, and accepts again after one settles", func() {
+		f.startTurn(ctx)
+		for index := 0; index < InboxMaxPending; index++ {
+			f.enqueue(ctx, fmt.Sprintf("message %d", index))
+		}
+
+		_, _, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{Text: "one too many"})
+
+		gomega.Expect(stderrors.Is(err, ErrInboxFull)).To(gomega.BeTrue())
+		items, inboxErr := f.sup.Inbox(ctx, inboxSessionID)
+		gomega.Expect(inboxErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(items).To(gomega.HaveLen(InboxMaxPending))
+
+		// The running turn closes: the oldest item is written, the turn it opened
+		// closes, and that item is settled — so there is room for one more.
+		f.closeTurn()
+		gomega.Eventually(func() InboxItemState { return f.state(ctx, items[0].ID) }, "2s").
+			Should(gomega.Equal(DeliveredInboxItemState))
+		f.closeTurn()
+		gomega.Expect(f.state(ctx, items[0].ID)).To(gomega.Equal(RanInboxItemState))
+		gomega.Eventually(func() InboxItemState { return f.state(ctx, items[1].ID) }, "2s").
+			Should(gomega.Equal(DeliveredInboxItemState))
+
+		_, _, err = f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{Text: "room again"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	})
 
 	ginkgo.It("answers the existing sentinels for an unknown and an exited session", func() {

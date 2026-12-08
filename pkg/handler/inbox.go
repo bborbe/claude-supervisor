@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -79,7 +80,9 @@ func handleInboxPost(
 		writeError(resp, http.StatusBadRequest, errors.Wrapf(ctx, err, "decode body failed"))
 		return
 	}
-	if body.Text == "" {
+	// The same test the supervisor applies, so a whitespace-only text is refused
+	// here with the same answer rather than one layer further in.
+	if strings.TrimSpace(body.Text) == "" {
 		writeError(resp, http.StatusBadRequest, errors.Errorf(ctx, "text is required"))
 		return
 	}

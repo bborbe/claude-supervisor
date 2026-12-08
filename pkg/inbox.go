@@ -157,6 +157,12 @@ const (
 	InboxSweepInterval = 5 * time.Second
 	// inboxRetainedTerminal is how many settled items one child keeps for reading.
 	inboxRetainedTerminal = 50
+	// InboxMaxPending is how many unsettled items one child may hold. Retention
+	// never drops an unsettled item, every transition rewrites the whole list into
+	// the session record, and a pending item keeps a headless worker alive — so
+	// without a bound one caller could grow all three for as long as it kept
+	// posting.
+	InboxMaxPending = 100
 	// inboxReasonCloseUnobserved marks a delivered item whose turn was still open
 	// when the child left.
 	inboxReasonCloseUnobserved = "delivered, but the session ended before its turn closed"

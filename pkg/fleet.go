@@ -124,6 +124,12 @@ func queueBusy(
 	switch {
 	case err == nil && deduplicated:
 		return item.ID, fmt.Sprintf("inbox item %s already pending (%s)", item.ID, session.Detail)
+	case err == nil && item.State != AcceptedInboxItemState:
+		// The registry said busy but the supervisor saw a turn boundary and wrote the
+		// item at once. The registry lags the child's own stream, so the outcome
+		// stays `queued` — nothing observed the command run — and the detail says
+		// what actually happened.
+		return item.ID, fmt.Sprintf("inbox item %s %s at once (%s)", item.ID, item.State, session.Detail)
 	case err == nil:
 		return item.ID, fmt.Sprintf("inbox item %s (%s)", item.ID, session.Detail)
 	case errors.Is(err, ErrSessionNotFound):

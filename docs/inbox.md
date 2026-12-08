@@ -26,7 +26,8 @@ must be on the `run_slash_command` allowlist (`/compact`, `/reload-plugins`,
 `state` is `accepted` when the child is busy and `delivered` when it was already
 idle and the turn was written at once. `400` for empty text, a negative expiry
 or a slash command off the allowlist; `404` for a session the daemon does not
-hold.
+hold; `429` when the session already holds 100 unsettled items (see Expiry,
+retention and the pending bound).
 
 ### GET /api/1.0/sessions/{id}/inbox
 
@@ -119,6 +120,20 @@ sequence holds it the item stays `accepted` and the sweep tries again.
 A write that fails puts the item back to `accepted` with the error in `reason`,
 and the sweep retries it until it expires.
 
+Two cases where an item waits longer than the next turn, both consequences of
+the rules above rather than separate ones:
+
+- **A child that has never had a turn.** A freshly spawned stream-json child
+  rests in `starting` until its first turn is written, and `starting` is not a
+  turn boundary. Its item waits for the first turn to close — or ends
+  `session-ended` if the startup deadline stops the child first. Write a new
+  child's first turn with `POST …/message`, not the inbox.
+- **A child whose turn count is one too high.** `POST …/message` writes whatever
+  the child is doing; written into a tool-using turn, it merges into it and the
+  stream closes two written turns with one `result`. The daemon then counts a
+  turn that never closes, the child never reads as at a boundary, and its items
+  wait until they expire.
+
 ## Collapse
 
 A slash command whose text equals one already `accepted` for the same session is
@@ -126,7 +141,7 @@ not recorded a second time: the existing item is returned with
 `deduplicated: true`. Different commands (`/mcp reconnect a` and `/mcp reconnect
 b`) never collapse, and messages never collapse.
 
-## Expiry and retention
+## Expiry, retention and the pending bound
 
 An item may stay `accepted` for `expires_in_seconds`, 60 minutes when the request
 names none. The sweep turns an overdue one into `expired`; it is never written
@@ -134,6 +149,12 @@ afterwards.
 
 Each session keeps its 50 most recent terminal items. A non-terminal item is
 never dropped.
+
+A session holds at most 100 unsettled (`accepted` or `delivered`) items. The
+101st is refused with `429` and nothing is recorded; once an earlier item
+settles there is room again. Without the bound one caller could grow the list,
+the session record it is rewritten into on every transition, and the life of
+the worker it keeps alive, for as long as it kept posting.
 
 ## Keep-alive
 

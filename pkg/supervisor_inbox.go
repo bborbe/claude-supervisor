@@ -182,8 +182,24 @@ func (c *child) acceptInbox(
 			}
 		}
 	}
+	if pending := c.pendingInboxCountLocked(); pending >= InboxMaxPending {
+		return InboxItem{}, false, false, errors.Wrapf(ctx, ErrInboxFull,
+			"session %q already holds %d unsettled inbox items", c.id, pending)
+	}
 	c.inbox.items = trimInboxItems(append(c.inbox.items, item))
 	return item, false, c.reserveInboxLocked(), nil
+}
+
+// pendingInboxCountLocked counts the items not yet settled. The caller must hold
+// c.mutex.
+func (c *child) pendingInboxCountLocked() int {
+	pending := 0
+	for _, item := range c.inbox.items {
+		if !item.State.Terminal() {
+			pending++
+		}
+	}
+	return pending
 }
 
 // inboxPendingLocked reports whether the child still owes a delivery. The caller

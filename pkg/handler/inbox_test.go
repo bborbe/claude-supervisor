@@ -111,6 +111,7 @@ var _ = Describe("session inbox route", func() {
 			Expect(sup.enqueued).To(BeEmpty())
 		},
 		Entry("an empty text", `{"text":""}`),
+		Entry("a whitespace-only text", `{"text":"  \n\t"}`),
 		Entry("a missing text", `{}`),
 		Entry("a body that is not JSON", `not json`),
 		Entry("a negative expiry", `{"text":"hello","expires_in_seconds":-1}`),
@@ -123,6 +124,14 @@ var _ = Describe("session inbox route", func() {
 		rec := serve(http.MethodPost, `{"text":"/exit"}`)
 
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	It("answers 429 when the session's inbox is full", func() {
+		sup.inboxErr = errors.Wrapf(context.Background(), pkg.ErrInboxFull, "inbox full")
+
+		rec := serve(http.MethodPost, `{"text":"hello"}`)
+
+		Expect(rec.Code).To(Equal(http.StatusTooManyRequests))
 	})
 
 	It("answers 404 for an unknown session on both methods", func() {

@@ -104,6 +104,19 @@ var _ = ginkgo.Describe("fleet verbs and the inbox", func() {
 		return results
 	}
 
+	ginkgo.It("says the item was written at once when the registry reads busy but the child is at a boundary", func() {
+		// The registry lags the child's own stream: it can still say busy after the
+		// supervisor has seen the turn close.
+		registry.status[headlessIdle] = statusPtr("busy")
+
+		result := reloadResults()[headlessIdle]
+
+		gomega.Expect(result.Outcome).To(gomega.Equal(OutcomeQueued))
+		gomega.Expect(result.Detail).To(gomega.Equal(
+			"inbox item " + result.ItemID + " delivered at once (status busy)"))
+		gomega.Expect(idleIn.count()).To(gomega.Equal(1), "the item was written to the idle child")
+	})
+
 	ginkgo.It("queues the reload for a busy supervisor-held session and names the item", func() {
 		result := reloadResults()[headlessBusy]
 
