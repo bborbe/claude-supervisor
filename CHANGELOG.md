@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.416.0
 
 - chore: **delete the retired `scripts/topicless-goal-keepalive.py` refusing stub and its test.** The goal-manager tier merged into the topic tier (2026-11-24), so the script has been a refusing stub with no live caller since; `pkg/keepalive_topicless_block.go` still documents the retired BLOCK shape, but nothing invokes the script. Removing it takes two `.py` files off the tree toward the no-Python goal. Change set: `scripts/topicless-goal-keepalive.py`, `scripts/tests/test_topicless_goal_keepalive.py`, `docs/session-tiers.md`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
