@@ -31,6 +31,7 @@ var registry = map[string]Func{
 	"manager-proposal-row": runManagerProposalRow,
 	"own-parks-routing":    runOwnParksRouting,
 	"round-gate-exit-code": runRoundGateExitCode,
+	"spawn-target":         runSpawnTarget,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 }

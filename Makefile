@@ -58,8 +58,8 @@ check-spawn-mode:
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
 
-check-spawn-target:
-	@python3 scripts/check-spawn-target.py
+check-spawn-target: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-target
 
 # `/supervisor:open` is a thin caller of the wrapper's open endpoint. Fails if it regains a
 # spawn path of its own (the 2026-11-18 defect class) and fails if it loses the endpoint call.
