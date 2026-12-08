@@ -93,6 +93,21 @@ var _ = ginkgo.Describe("stuck idle", func() {
 		ginkgo.Entry("a previous-mtime that is not an integer", []string{
 			"--session", testSession, "--task", "x", "--previous-mtime", "soon",
 		}),
+		ginkgo.Entry("a stray positional argument", []string{
+			"--session", testSession, "--task", "x", "extra",
+		}),
+	)
+
+	ginkgo.DescribeTable("renders a task name the way Python's repr does",
+		func(path, want string) {
+			gomega.Expect(pyRepr(pyBasename(path))).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("a plain name", "task_open.md", `'task_open.md'`),
+		// An apostrophe and no double quote: Python chooses double quotes.
+		ginkgo.Entry("an apostrophe name",
+			"/vault/Cut the attention-controller's GC-Bound CPU.md",
+			`"Cut the attention-controller's GC-Bound CPU.md"`),
+		ginkgo.Entry("a trailing separator", "/vault/tasks/", `''`),
 	)
 
 	ginkgo.It("clears only the call a result names", func() {

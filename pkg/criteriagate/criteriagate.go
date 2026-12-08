@@ -309,7 +309,8 @@ func Decide(in Input) (*Output, error) {
 		ToAbort:  []Abort{},
 	}
 	for _, r := range in.Rows {
-		if strings.TrimSpace(r.Task) == "" {
+		// Python rejects an EMPTY task name only; a whitespace-only one is a name.
+		if r.Task == "" {
 			return nil, ErrMissingTask
 		}
 		out.Verdicts = append(out.Verdicts, verdictFor(r, rows, ticked, liveCriteria, allMet, in.Goal, out))

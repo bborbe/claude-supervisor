@@ -38,6 +38,12 @@ func RunCLI(stdout, stderr io.Writer, args []string, now NowFunc) int {
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
+	// Go's flag stops at the first non-flag word, so an unquoted `--task My Task`
+	// would silently take `My` and drop the rest. argparse refuses it; so does this.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "reap-line: unrecognized arguments: %s\n", strings.Join(fs.Args(), " "))
+		return ExitUsage
+	}
 
 	// --task and --subject are one required choice, not two optional flags: a
 	// caller that passed neither would get the task line with an empty name — a
@@ -96,13 +102,16 @@ func validLiveness(word string) bool {
 // `--now` override, including the `Z` suffix.
 func parseISO(value string) (time.Time, error) {
 	normalised := strings.Replace(value, "Z", "+00:00", 1)
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02T15:04:05",
-		"2006-01-02",
-	} {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if parsed, err := time.Parse(layout, normalised); err == nil {
+			return parsed, nil
+		}
+	}
+	// A value carrying no offset is NAIVE in Python, and `astimezone(utc)` reads a
+	// naive datetime as LOCAL time — not UTC. Parsing it as UTC would move the
+	// stamp by the machine's offset.
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02"} {
+		if parsed, err := time.ParseInLocation(layout, normalised, time.Local); err == nil {
 			return parsed, nil
 		}
 	}

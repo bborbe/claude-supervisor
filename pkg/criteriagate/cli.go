@@ -65,11 +65,16 @@ func decodePayload(body []byte) (Input, error) {
 	if raw == nil {
 		return Input{}, ErrNotObject
 	}
+	// Presence, not emptiness: the Python checks `key not in p`. `goal` may be null
+	// there — it renders as "None" in a reason — so only `goal_text` and `rows` are
+	// refused when null, because those two raise inside the Python and exit 2.
+	if _, ok := raw["goal"]; !ok {
+		return Input{}, ErrMissingGoal
+	}
 	for _, key := range []struct {
 		name string
 		err  error
 	}{
-		{"goal", ErrMissingGoal},
 		{"goal_text", ErrMissingGoalText},
 		{"rows", ErrMissingRows},
 	} {
@@ -104,12 +109,19 @@ func writeOutput(w io.Writer, out *Output) error {
 	return err
 }
 
-// escapeNonASCII rewrites every rune above U+007F as Python's ensure_ascii does.
+// escapeNonASCII rewrites everything outside the printable ASCII range as
+// Python's `ensure_ascii=True` does.
+//
+// DEL (0x7f) is in scope and non-obvious: Go's encoder emits it literally, while
+// Python escapes it as `\u007f`. Control characters below 0x20 never reach here —
+// `encoding/json` has already escaped them into backslash sequences.
 func escapeNonASCII(in []byte) []byte {
 	var out strings.Builder
 	out.Grow(len(in))
 	for _, r := range string(in) {
-		if r <= 0x7F {
+		// Below 0x7f is written raw — including the newlines and spaces the
+		// indentation is made of, which are STRUCTURE and must not be escaped.
+		if r < 0x7F {
 			out.WriteRune(r)
 			continue
 		}

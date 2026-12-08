@@ -71,6 +71,23 @@ var _ = ginkgo.Describe("criterion gate", func() {
 			To(gomega.Equal(ExitMalformed))
 	})
 
+	ginkgo.It("escapes DEL the way Python's ensure_ascii does", func() {
+		payload := `{"goal":"a` + "\x7f" + `b","goal_text":"# Success Criteria\n\n- [x] SC1: x\n","rows":[{"task":"T"}]}`
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(strings.NewReader(payload), &stdout, &stderr, []string{"decide"})
+		gomega.Expect(code).To(gomega.Equal(ExitOK), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`a\u007fb`))
+		gomega.Expect(stdout.String()).NotTo(gomega.ContainSubstring("\x7f"))
+	})
+
+	ginkgo.It("accepts a whitespace-only task name, as the Python does", func() {
+		payload := `{"goal":"g","goal_text":"","rows":[{"task":"  "}]}`
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(strings.NewReader(payload), &stdout, &stderr, []string{"decide"})
+		gomega.Expect(code).To(gomega.Equal(ExitOK), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"untraced"`))
+	})
+
 	ginkgo.It("sorts names before hashing the dedupe key", func() {
 		gomega.Expect(DedupeKey("g", []string{"b", "a"})).
 			To(gomega.Equal(DedupeKey("g", []string{"a", "b"})))

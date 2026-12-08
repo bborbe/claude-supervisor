@@ -77,6 +77,11 @@ var _ = ginkgo.Describe("reap line", func() {
 		ginkgo.Entry("a --now that is not ISO-8601", []string{
 			"--task", "t", "--session", testSession, "--liveness", "live", "--now", "yesterday",
 		}),
+		// argparse refuses an unrecognised positional; Go's flag would silently
+		// drop it, so an unquoted `--task My Task` must not pass as `My`.
+		ginkgo.Entry("a stray positional argument", []string{
+			"--task", "t", "--session", testSession, "--liveness", "live", "extra",
+		}),
 	)
 
 	ginkgo.It("resolves the plugin root from the environment when no flag is given", func() {

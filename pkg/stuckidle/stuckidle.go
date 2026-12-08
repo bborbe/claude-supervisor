@@ -22,9 +22,9 @@ package stuckidle
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -67,13 +67,16 @@ func ResolveTranscript(sessionID, projectsRoot string) string {
 	if err != nil || len(matches) == 0 {
 		return ""
 	}
-	if len(matches) == 1 {
-		return matches[0]
+	// A plain max scan on nanosecond mtimes: two transcripts of a resumed session
+	// can be written within the same second, and a second-precise or unstable
+	// comparison would pick between them arbitrarily.
+	best, bestTime := matches[0], modTimeNano(matches[0])
+	for _, candidate := range matches[1:] {
+		if when := modTimeNano(candidate); when > bestTime {
+			best, bestTime = candidate, when
+		}
 	}
-	sort.Slice(matches, func(i, j int) bool {
-		return modTime(matches[i]) > modTime(matches[j])
-	})
-	return matches[0]
+	return best
 }
 
 // TranscriptMTime returns the transcript's mtime in epoch seconds, and whether it
@@ -111,7 +114,7 @@ func DeclaredWait(taskFile string) (declared bool, readable bool) {
 	if err != nil {
 		return false, false
 	}
-	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
+	lines := splitLines(string(body))
 	tail := lines
 	if len(tail) > WaitWindow {
 		tail = tail[len(tail)-WaitWindow:]
@@ -244,6 +247,11 @@ func records(path string) []map[string]any {
 }
 
 // readTail returns the last maxBytes of a file.
+//
+// A SectionReader rather than one `Read`: a single Read may return fewer bytes
+// than the buffer holds, and the transcript is being written while it is read —
+// a short tail could drop the `tool_result` that proves a call finished, and the
+// call would then read as in flight.
 func readTail(path string, maxBytes int64) ([]byte, error) {
 	handle, err := os.Open(path)
 	if err != nil {
@@ -258,15 +266,24 @@ func readTail(path string, maxBytes int64) ([]byte, error) {
 	if info.Size() > maxBytes {
 		offset = info.Size() - maxBytes
 	}
-	if _, err := handle.Seek(offset, 0); err != nil {
-		return nil, err
+	return io.ReadAll(io.NewSectionReader(handle, offset, info.Size()-offset))
+}
+
+// splitLines splits text the way Python's `str.splitlines` does for the three
+// terminators a file actually carries.
+//
+// The trailing empty element a final newline leaves is DROPPED: keeping it would
+// make the 40-line wait window 39 real lines plus one empty string, and a wait
+// marker exactly 40 lines from the end would be missed — turning a legitimately
+// parked worker into `stuck`.
+func splitLines(text string) []string {
+	normalised := strings.ReplaceAll(text, "\r\n", "\n")
+	normalised = strings.ReplaceAll(normalised, "\r", "\n")
+	lines := strings.Split(normalised, "\n")
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
 	}
-	buf := make([]byte, info.Size()-offset)
-	n, err := handle.Read(buf)
-	if err != nil && n == 0 {
-		return nil, err
-	}
-	return buf[:n], nil
+	return lines
 }
 
 // stringOf returns a JSON string value, or "" for anything else.
@@ -283,13 +300,13 @@ func nameOrTool(value any) string {
 	return "tool"
 }
 
-// modTime returns a file's mtime in epoch seconds, or 0 when it cannot be read.
-func modTime(path string) int64 {
+// modTimeNano returns a file's mtime in nanoseconds, or 0 when it cannot be read.
+func modTimeNano(path string) int64 {
 	info, err := os.Stat(path)
 	if err != nil {
 		return 0
 	}
-	return info.ModTime().Unix()
+	return info.ModTime().UnixNano()
 }
 
 // expandUser resolves a leading `~` the way `os.path.expanduser` does.

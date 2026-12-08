@@ -126,11 +126,15 @@ func SubjectReapLine(subject, kind, status, session, liveness string, now time.T
 }
 
 // sid8 is the display handle. Short here is correct — the full id rides the line.
+//
+// Sliced by rune, not by byte: Python slices a str by code point, and a byte slice
+// would cut a non-ASCII value mid-rune and emit invalid UTF-8.
 func sid8(session string) string {
-	if len(session) <= 8 {
+	runes := []rune(session)
+	if len(runes) <= 8 {
 		return session
 	}
-	return session[:8]
+	return string(runes[:8])
 }
 
 // expandUser resolves a leading `~` the way `os.path.expanduser` does.
