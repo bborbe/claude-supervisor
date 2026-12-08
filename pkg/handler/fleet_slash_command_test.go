@@ -113,6 +113,16 @@ var _ = Describe("FleetSlashCommand handler", func() {
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
+	It("returns 400 when a session setting names no sessions", func() {
+		surface := &fakeFleetSlashSurface{err: pkg.ErrSlashCommandNeedsSessions}
+		rec := httptest.NewRecorder()
+		handler.FleetSlashCommand(surface).ServeHTTP(
+			rec,
+			fleetRequest(http.MethodPost, "localhost", `{"command":"/effort high"}`),
+		)
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
 	It("returns 500 when the surface errors", func() {
 		surface := &fakeFleetSlashSurface{err: errors.New("boom")}
 		rec := httptest.NewRecorder()

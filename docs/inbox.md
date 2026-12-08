@@ -12,7 +12,8 @@ nothing blocking — never into a running turn.
 Body: `{"text": "...", "expires_in_seconds": 3600}`. `expires_in_seconds` is
 optional (default 60 minutes). Text beginning with `/` is a slash command and
 must be on the `run_slash_command` allowlist (`/compact`, `/reload-plugins`,
-`/mcp reconnect <server>`); anything else is a message.
+`/mcp reconnect <server>`, `/effort <level>`, `/model <name>`); anything else
+is a message.
 
 `202`:
 
@@ -65,7 +66,9 @@ has its own `result`.
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
-(`/compact`, `/reload-plugins`, `/mcp reconnect <server>`); anything else is
+(`/compact`, `/reload-plugins`, `/mcp reconnect <server>`, `/effort <level>`
+with a level of `low`, `medium`, `high`, `xhigh`, `max` or `auto`, and
+`/model <name>` with one model id or alias); anything else is
 refused with `400` and nothing is recorded. An empty text is refused the same
 way.
 
