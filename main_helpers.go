@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/criteriagate"
+	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 )
 
 // helperCommand dispatches the one-shot helper subcommands ported out of Python.
@@ -29,6 +30,8 @@ func helperCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 	switch args[0] {
 	case "criterion-gate":
 		return criteriagate.RunCLI(os.Stdin, stdout, stderr, args[1:]), true
+	case "stuck-idle":
+		return stuckidle.RunCLI(stdout, stderr, args[1:]), true
 	default:
 		return 0, false
 	}
