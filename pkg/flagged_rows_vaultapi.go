@@ -123,7 +123,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 	// One unfiltered task read serves every blocker check this tick: the old scan
 	// resolved each blocker by reading its file, and a completed blocker must still
 	// be dropped or its row stays blocked forever.
-	statuses, err := s.taskStatuses(ctx)
+	statuses, err := s.blockerStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -298,28 +298,65 @@ func subjectLivenessInVault(
 	return &live
 }
 
-// taskStatuses maps a vault-qualified task title to its status, so a blocker that
-// has already completed is dropped rather than keeping its row blocked forever.
-//
-// The old scan resolved this by reading the blocker's file. The index knows the
-// same fact, and reading it from the unfiltered task list is exact — a slug guess
-// would not be, and a miss there silently keeps a row blocked.
-func (s VaultAPIFlaggedRowsSource) taskStatuses(ctx context.Context) (map[string]string, error) {
-	items, err := s.Client.ListAll(ctx, "task")
+// blockerStatus holds the two status indexes a blocker resolves against: task
+// titles and goal titles, each vault-qualified and case-folded. A `blocked_by`
+// may name either kind — a task blocked by an open goal is waiting on it, not
+// broken — so both are read once per tick.
+type blockerStatus struct {
+	tasks, goals map[string]string
+}
+
+// statusFor resolves a blocker name against tasks first, then goals. ok is false
+// only when the name resolves to neither, which is the one case that reads "no
+// such subject".
+func (b blockerStatus) statusFor(vault, name string) (status string, ok bool) {
+	key := blockerName(name)
+	if s, found := b.tasks[vaultSubjectKey(vault, "task", key)]; found {
+		return s, true
+	}
+	if s, found := b.goals[vaultSubjectKey(vault, "goal", key)]; found {
+		return s, true
+	}
+	return "", false
+}
+
+// statusIndexFrom lists every subject of one kind and maps its vault-qualified,
+// case-folded title to its status. Reading from the unfiltered list is exact — a
+// slug guess would not be, and a miss there silently keeps a row blocked.
+func statusIndexFrom(ctx context.Context, client VaultAPIClient, kind string) (map[string]string, error) {
+	items, err := client.ListAll(ctx, kind)
 	if err != nil {
 		return nil, err
 	}
 	statuses := make(map[string]string, len(items))
 	for _, item := range items {
-		statuses[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
+		statuses[vaultSubjectKey(item.Vault, kind, strings.ToLower(item.Title))] = item.Status
 	}
 	return statuses, nil
 }
 
+// blockerStatuses reads every task and goal status once per tick. The task read
+// is what the old scan did by reading each blocker's file; the goal read is new —
+// without it a blocker naming an open goal misses the map and reads
+// `blocked-never-clears` instead of waiting on the goal.
+func (s VaultAPIFlaggedRowsSource) blockerStatuses(ctx context.Context) (blockerStatus, error) {
+	tasks, err := statusIndexFrom(ctx, s.Client, "task")
+	if err != nil {
+		return blockerStatus{}, err
+	}
+	goals, err := statusIndexFrom(ctx, s.Client, "goal")
+	if err != nil {
+		return blockerStatus{}, err
+	}
+	return blockerStatus{tasks: tasks, goals: goals}, nil
+}
+
 // openBlockersOf drops the blockers the index reports as completed. "Cannot verify
 // it is done" stays blocked, and only a task's own blockers are resolved — the
-// same rule the page-reading version applied.
-func openBlockersOf(blockers []string, vault, kind string, statuses map[string]string) []string {
+// same rule the page-reading version applied. A blocker may name a task or a goal;
+// both resolve by status, so an open goal keeps the row blocked and a completed
+// goal drops it.
+func openBlockersOf(blockers []string, vault, kind string, statuses blockerStatus) []string {
 	if len(blockers) == 0 {
 		return nil
 	}
@@ -328,7 +365,7 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 	}
 	out := make([]string, 0, len(blockers))
 	for _, name := range blockers {
-		if statuses[vaultSubjectKey(vault, "task", blockerName(name))] == "completed" {
+		if status, ok := statuses.statusFor(vault, name); ok && status == "completed" {
 			continue
 		}
 		out = append(out, name)
@@ -337,28 +374,28 @@ func openBlockersOf(blockers []string, vault, kind string, statuses map[string]s
 }
 
 // blockersUnresolvable reports whether any blocker can never complete, naming
-// the blocker and why: its status is `aborted`, or its title resolves to no
-// task in the index.
+// the blocker and why: its status is `aborted`, or its title resolves to neither
+// a task nor a goal in the index.
 //
 // The detail is what the broken-row card prints. A bare class name
 // (`blocked-never-clears`) tells the reader the row cannot move but not which
 // blocker to fix, and the row's page still shows the blocker looking
 // satisfied — so the card is the only place the cause is named.
 //
-// An absent key is read as "no such task", which is safe only because the
-// caller has already failed the whole read when the status map could not be
+// An absent key is read as "no such subject", which is safe only because the
+// caller has already failed the whole read when the status indexes could not be
 // built — so a missing entry here is absence, not an unreadable store.
 func blockersUnresolvable(
-	blockers []string, vault, kind string, statuses map[string]string,
+	blockers []string, vault, kind string, statuses blockerStatus,
 ) (string, bool) {
 	if len(blockers) == 0 || kind != "task" {
 		return "", false
 	}
 	for _, name := range blockers {
 		title := wikilinkTitle(name)
-		status, ok := statuses[vaultSubjectKey(vault, "task", blockerName(name))]
+		status, ok := statuses.statusFor(vault, name)
 		if !ok {
-			return fmt.Sprintf("%q resolves to no task", title), true
+			return fmt.Sprintf("%q resolves to no task or goal", title), true
 		}
 		if status == "aborted" {
 			return fmt.Sprintf("%q is aborted", title), true
@@ -429,7 +466,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	kind string,
 	item VaultAPIRow,
 	index subjectIndex,
-	statuses map[string]string,
+	statuses blockerStatus,
 	liveByID map[string]LivenessState,
 	liveByName map[string]bool,
 	verdictErr error,
