@@ -345,5 +345,30 @@ class TestTwoClocks(unittest.TestCase):
         self.assertEqual(action, "fresh")
 
 
+class TestEndsText(unittest.TestCase):
+    """`ends_text()` is the one extractor both readers use — it must not invent a wait.
+
+    The `idx < 0` guard is the point. `str.find` returns -1 for an absent marker, and
+    slicing from `-1 + len(marker)` yields an unrelated tail of the string: before the
+    guard, `approve: start subtask 3` "declared" `start subtask 3`, and the closer class
+    in `who-needs-me.py` read every such closer as a `parked-wait`.
+    """
+
+    def test_the_declaration_is_extracted(self):
+        self.assertEqual(
+            dw.ends_text("📌 No task anchor · 🟡 WAITING · ⏰ Ends: PR #7 merged (gh)"),
+            "PR #7 merged (gh)",
+        )
+
+    def test_no_marker_reads_empty(self):
+        self.assertEqual(dw.ends_text("approve: start subtask 3"), "")
+
+    def test_a_bare_marker_reads_empty(self):
+        self.assertEqual(dw.ends_text("🟡 WAITING · ⏰ Ends:   "), "")
+
+    def test_an_empty_input_reads_empty(self):
+        self.assertEqual(dw.ends_text(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()

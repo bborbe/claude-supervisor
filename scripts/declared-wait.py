@@ -258,9 +258,31 @@ def wait_record(sid, state_dir=None, now=None):
 
 
 def _ends_text(detail):
-    """The text after the `⏰ Ends:` marker, stripped. "" when there is none."""
+    """The text after the `⏰ Ends:` marker, stripped. "" when there is none.
+
+    ⚠️ **The `idx < 0` guard is load-bearing.** `str.find` returns `-1` for an absent
+    marker, and slicing from `-1 + len(marker)` yields a tail of the string that has
+    nothing to do with `⏰ Ends:` — so a closer like `approve: start subtask 3` used to
+    "declare" `start subtask 3`. Every caller here happens to test `_has_ends()` first,
+    which is why it never surfaced; a reader that asks only for the text (the closer
+    class in `who-needs-me.py`) has no such guard available.
+    """
     idx = detail.find(ENDS_MARKER)
+    if idx < 0:
+        return ""
     return detail[idx + len(ENDS_MARKER):].strip()
+
+
+def ends_text(detail):
+    """The `⏰ Ends:` declaration in `detail`, or "" when it declares none.
+
+    The public name for `_ends_text`, so a second reader does not grow its own copy of
+    this extraction. `who-needs-me.py`'s closer class needs the same answer — "does this
+    closer name a re-probeable wait, and what does it name" — and the two must not drift:
+    `docs/closer-classes.md` already documents one duplicated table (class -> verdict)
+    and pins it with a test, and a second extractor would be the same class of defect.
+    """
+    return _ends_text(detail)
 
 
 def _number(value):

@@ -57,7 +57,26 @@ same count as `headless=<H>` on its payload header and counts line.
 
 `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/closer-verdict.py --class <class>` prints the verdict and its reason. The table above and that script's `VERDICTS` are two copies of one mapping, and `scripts/tests/test_closer_verdict.py` pins them together (`set(CLOSER_CLASSES) == set(VERDICTS)`) so a class added to one cannot silently miss the other.
 
-⚠️ **The class is read from the newest block carrying a `👤 You:` line in a bounded window, not from the final block alone.** A turn can be followed by a block that is not an answer — an idle compaction notice (`⮾ Compacted while idle`) or a `recap:` block — and a single-final-block read returned `none` whenever one trailed the closer (measured 2026-11-28, panes 293 and 212). `closer_from_transcript()` therefore reads the last `_CLOSER_BLOCK_SCAN` (8) assistant text blocks and returns the newest that carries a `👤 You:` line, skipping a block that is only a compaction/recap notice. The window is bounded so a long transcript never becomes a whole-file scan; `last_assistant_text()` still returns the single final block for the callers (task-link, cap-refusal) that need it.
+⚠️ **The class is read from the newest block carrying a closer line in a bounded window, not from the final block alone.** A turn can be followed by a block that is not an answer — an idle compaction notice (`⮾ Compacted while idle`) or a `recap:` block — and a single-final-block read returned `none` whenever one trailed the closer (measured 2026-11-28, panes 293 and 212). `closer_from_transcript()` therefore reads the last `_CLOSER_BLOCK_SCAN` (8) assistant text blocks and returns the newest that carries a closer line, skipping a block that is only a compaction/recap notice. The window is bounded so a long transcript never becomes a whole-file scan; `last_assistant_text()` still returns the single final block for the callers (task-link, cap-refusal) that need it.
+
+## The closer dialects
+
+A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `drive-unverifiable.py` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
+
+| dialect | shape | who writes it |
+|---|---|---|
+| explicit closer | `👤 You: …`, or a bare `pick —` / `approve:` / `review:` / `you run:` / `later (on …` | any session |
+| standalone declaration | a line beginning `⏰ Ends: …` | a clock-bound wait |
+| condensed closer | a `📌` line that ALSO carries a state token (`🟢` `🟡` `🔴` `🔵` `⚪`) or an `⏰ Ends:` — `📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` | a manager that puts the state inline and emits no `👤 You:` line |
+| resume block | `Open decision: …` — the only one of the four `/vault-cli:post-compact` labels that can ask anything | every session that compacts |
+
+⚠️ **A bare `📌 Task: …` anchor line is NOT a closer.** It is on every session and names the task rather than what the session waits on; matching it would class every row `ask` and suppress every real escalation.
+
+⚠️ **A resume block's class comes from its `Open decision:` field.** A non-empty decision is `ask`; empty / `none` / `nothing` is the block's way of saying the session needs nothing, and is normalised to the `nothing …` form `closer_class()` already understands rather than growing a second vocabulary.
+
+⚠️ **The `⏰ Ends:` text is extracted by `declared-wait.py`'s `ends_text()`, never by a second parser.** That script owns the marker and the extraction, and `parked-wait` is resolved through it, so a second copy would let the class and the verdict read different text out of the same closer. A closer whose declaration is non-empty classes `parked-wait` whatever else the line says — checked after the `nothing …` test, so a closer that explicitly needs nothing keeps its class.
+
+⚠️ **Why the set is this wide: three live sessions read as silence.** Measured 2026-11-22 (session `da114b4b`, a condensed goal-manager closer, three consecutive rounds), 2026-11-23 (pane 137, an `⏰ Ends:`-only closer) and 2026-12-08 (pane 18, a post-compact resume block). Each was healthy, each rendered a closer, and each produced an escalation card claiming the pane rendered no closer line. A probe that requires one dialect reports every other dialect as absence.
 
 ⚠️ **`parked-wait` carries a second input, so the class alone is not its verdict.** Pass the session id — `--class parked-wait --session <id or 8-char prefix>` — and the script resolves the session's newest `⏰ Ends:` declaration through `scripts/declared-wait.py`. The static `VERDICTS` map is the existing path and is resolved first; the declaration may only **widen** it, and only for `parked-wait`: `expired` → `revive`, everything else (live, absent, unreadable, ambiguous prefix) → the static `unverifiable`. That is why `test_only_routine_revives` still pins exactly one reviving class — the widening is dynamic and is pinned separately by `test_closer_verdict.py`'s `ExpiredDeclaration` class.
 
