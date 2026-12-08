@@ -328,23 +328,36 @@ class PatternEntryTest(unittest.TestCase):
         self.assertEqual(reading["state"], "OK")
         self.assertEqual([i["pid"] for i in reading["instances"]], [101, 102, 103])
 
-    def test_both_label_and_match_is_refused(self):
-        rc, out = run_main([dict(PATTERN_SERVICE, label="x")],
-                           match_runner({101: 10}, {101: 0.1}))
-        self.assertEqual(rc, 1)
-        self.assertIn("exactly one of label / match", out)
+    def test_dual_shape_is_accepted_and_resolves_by_pattern(self):
+        # Operator decision 2026-12-08: `label` + `match` together. `match`
+        # resolves the pids; `label` is only the display name. This is the shape
+        # a pre-`match` supervisor reads as one UNKNOWN entry, not a REFUSED list.
+        svc = dict(PATTERN_SERVICE, label="session-exit-record.py")
+        svc.pop("name")
+        runner = match_runner({101: 10, 102: 40}, {101: 0.2, 102: 0.3})
+        rc, out = run_main([svc], runner)
+        self.assertEqual(rc, 0)
+        self.assertIn("session-exit-record.py OK · 2 instances", out)
+        # resolved by pgrep, never launchctl
+        self.assertTrue(any(c[0] == "pgrep" for c in runner.calls))
+        self.assertFalse(any(c[0] == "launchctl" for c in runner.calls))
+
+    def test_dual_shape_prefers_label_over_name_for_display(self):
+        svc = dict(PATTERN_SERVICE, label="the-label")
+        r = sg.measure(svc, match_runner({101: 10}, {101: 0.1}))
+        self.assertEqual(r.label, "the-label")
 
     def test_neither_label_nor_match_is_refused(self):
         svc = {k: v for k, v in PATTERN_SERVICE.items() if k != "match"}
         rc, out = run_main([svc], runner_for())
         self.assertEqual(rc, 1)
-        self.assertIn("exactly one of label / match", out)
+        self.assertIn("needs a label or a match", out)
 
-    def test_match_without_name_is_refused(self):
+    def test_match_without_name_or_label_is_refused(self):
         svc = {k: v for k, v in PATTERN_SERVICE.items() if k != "name"}
         rc, out = run_main([svc], match_runner({101: 10}, {101: 0.1}))
         self.assertEqual(rc, 1)
-        self.assertIn("needs a name alongside match", out)
+        self.assertIn("needs a name (or label) alongside match", out)
 
     def test_bad_match_is_refused(self):
         for bad, needle in (
