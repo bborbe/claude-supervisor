@@ -1483,6 +1483,20 @@ class AnswerClaimRaceTest(unittest.TestCase):
                 err = urllib.error.HTTPError("u", 409, "conflict", {}, io.BytesIO(raw))
                 self.assertFalse(aa._claim_mismatch(err))
 
+    def test_a_string_error_field_still_reports_the_refusal(self):
+        # `{"error": "boom"}` is a dict, so the cached branch in
+        # `store_error_code` takes it and then `.get("code")` on the STRING that
+        # `cached.get("error")` returns raises AttributeError -- outside that
+        # function's try, so it escaped the whole answer path. The pre-PR arm
+        # degraded gracefully here; the cache must not reintroduce the raise.
+        err = urllib.error.HTTPError(
+            "u", 409, "conflict", {}, io.BytesIO(b'{"error": "boom"}')
+        )
+        rc, out, posted, _ = self._run([dict(self.ITEM)], [err])
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 1)
+        self.assertIn("LOST:", out)
+
 
 if __name__ == "__main__":
     unittest.main()

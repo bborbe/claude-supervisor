@@ -634,7 +634,17 @@ def store_error_code(err):
     """
     cached = getattr(err, "_body_cache", None)
     if isinstance(cached, dict):
-        return cached.get("error", {}).get("code", "")
+        # ⚠️ The cached branch needs the SAME shape guard as the fresh one below,
+        # and it is the easier one to get wrong: `isinstance(cached, dict)` is
+        # true for `{"error": "boom"}`, and `.get("code")` on the string that
+        # `cached.get("error")` returns raises AttributeError -- outside the try
+        # below, so it escapes `cmd_answer_permission` where the caller expects a
+        # label. The fresh branch only survives that shape because AttributeError
+        # is in its except tuple.
+        error = cached.get("error")
+        if not isinstance(error, dict):
+            return ""
+        return error.get("code", "")
     try:
         return json.load(err).get("error", {}).get("code", "")
     except (ValueError, OSError, AttributeError, http.client.HTTPException):
