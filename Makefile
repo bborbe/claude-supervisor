@@ -1,7 +1,20 @@
 default: precommit
 
-check-versions:
-	@python3 scripts/check-versions.py
+# ── Go `check` subcommand (pkg/check, cmd/check) ─────────────────────────
+#
+# The ported lint checks run as Go, not Python. Each check target below calls the
+# same `check` dispatch the installed `claude-wrapper check <name>` exposes;
+# `make precommit` builds the small cmd/check binary once and reuses it, so CI
+# (which runs `make precommit`) needs no pre-installed binary.
+CHECK_BIN ?= $(CURDIR)/.bin/claude-check
+CHECK_SRCS := $(wildcard pkg/check/*.go cmd/check/*.go) go.mod go.sum
+
+$(CHECK_BIN): $(CHECK_SRCS)
+	@mkdir -p $(dir $(CHECK_BIN))
+	@go build -o $(CHECK_BIN) ./cmd/check
+
+check-versions: $(CHECK_BIN)
+	@$(CHECK_BIN) versions
 
 check-changelog:
 	@python3 scripts/check-changelog.py
@@ -59,8 +72,8 @@ check-worker-target:
 check-recording-step:
 	@python3 scripts/check-recording-step.py
 
-check-bucket-clause:
-	@python3 scripts/check-bucket-clause.py
+check-bucket-clause: $(CHECK_BIN)
+	@$(CHECK_BIN) bucket-clause
 
 check-content-key-formula:
 	@python3 scripts/check-content-key-formula.py
@@ -74,8 +87,8 @@ check-provenance-sentence:
 check-necessity-templates:
 	@python3 scripts/check-necessity-templates.py
 
-check-inflight-limb:
-	@python3 scripts/check-inflight-limb.py
+check-inflight-limb: $(CHECK_BIN)
+	@$(CHECK_BIN) inflight-limb
 
 check-goal-row-clause:
 	@python3 scripts/check-goal-row-clause.py
@@ -89,8 +102,8 @@ check-budget:
 check-gate-class-order:
 	@python3 scripts/check-gate-class-order.py
 
-check-step-when:
-	@python3 scripts/check-step-when.py
+check-step-when: $(CHECK_BIN)
+	@$(CHECK_BIN) step-when
 
 # The round's row split is written in four places and they must agree — the first cut of the
 # 2026-11-19 row move edited three and left the fourth re-owning a moved row to the manager.
@@ -114,8 +127,8 @@ check-handback-size:
 
 # The round's hand-back must read the gate's exit code. Pins that the `check-handback-size.py`
 # invocation is not piped, captures `gate_rc=$?`, and is not deleted — an unread `$?` is silent.
-check-round-gate-exit-code:
-	@python3 scripts/check-round-gate-exit-code.py
+check-round-gate-exit-code: $(CHECK_BIN)
+	@$(CHECK_BIN) round-gate-exit-code
 
 check-round-overlap:
 	@python3 scripts/check-round-overlap.py
