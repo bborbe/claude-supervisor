@@ -21,6 +21,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
+	"github.com/bborbe/claude-supervisor/pkg/check"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
@@ -344,6 +345,12 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
+	// `claude-wrapper check <name>` runs one of the Go lint checks and exits, so
+	// the same dispatch the Makefile calls is reachable from the installed binary.
+	if len(os.Args) > 1 && os.Args[1] == "check" {
+		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	f := registerMainFlags()
 	flag.Parse()
 

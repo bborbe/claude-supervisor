@@ -43,7 +43,7 @@ gate_rc=$?
 echo "rc=$?"` reports the *pipe's last stage*, not the script — so a `handback-size FAILED` line can
 sit beside `rc=0` and read as a pass. Measured 2026-11-20: that exact piped form was the **only**
 live invocation in a manager session's whole transcript, and it logged `size_exit=0` over a real
-exit 1 while the gate never ran again. `scripts/check-round-gate-exit-code.py`, wired into
+exit 1 while the gate never ran again. `claude-wrapper check round-gate-exit-code`, wired into
 `precommit`, now fails the build when this block is piped before `gate_rc=$?`.
 
 ⚠️ **The `*` is the project slug and it is load-bearing** — every session lives at
