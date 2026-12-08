@@ -82,12 +82,13 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["task"]).To(gomega.Equal("Some Task"))
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
-		// Exact ORDERED calls: read, then stamp, then mark active, then append. This
-		// proves the owner is read before the stamp and each write runs exactly once —
-		// a mutant that skips the read or writes twice cannot pass.
+		// Exact ORDERED calls: read owner, stamp, read status, mark active, append.
+		// This proves the owner is read before the stamp and each write runs exactly
+		// once — a mutant that skips a read or writes twice cannot pass.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
@@ -109,6 +110,25 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 				"task", "set", "Some Task", "status", "in_progress",
 			},
 		))
+	})
+
+	// ⚠️ `hold` is the operator's alone in BOTH directions, and a terminal row must
+	// not be resurrected by a spawn. The session id is still stamped — the worker IS
+	// bound — but the status write is skipped, so an operator's hold survives a spawn.
+	ginkgo.It("leaves a held task's status alone while still stamping the session", func() {
+		runner.owner = ""
+		runner.status = "hold"
+		reply := spawn(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`)
+
+		gomega.Expect(bindOf(reply)["action"]).To(gomega.Equal("stamped"))
+		gomega.Expect(runner.countSub("set")).To(gomega.Equal(1), "only the session stamp may write")
+		gomega.Expect(runner.calls).To(gomega.ContainElement(
+			[]string{
+				"vault-cli", "--vault", "test-vault",
+				"task", "set", "Some Task", "claude_session_id", "s1",
+			},
+		))
+		gomega.Expect(runner.countSub("append-metrics-session")).To(gomega.Equal(1))
 	})
 
 	ginkgo.It("leaves another session's owner intact and appends instead", func() {
@@ -192,10 +212,12 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 
 // bindRunner is a CommandRunner over a fixed current owner and optional per-
 // subcommand errors. It answers the `task get … claude_session_id` read with
-// `owner` and records every argv so a spec can assert exactly which vault-cli
-// calls were made, in order.
+// `owner`, the `task get … status` read with `status` (default `next`), and records
+// every argv so a spec can assert exactly which vault-cli calls were made, in order.
 type bindRunner struct {
 	owner string
+	// status answers `task get … status`; empty means `next`.
+	status string
 	// errOn fails the call whose task subcommand is the key (get / set /
 	// append-metrics-session), so a spec can exercise each failure branch.
 	errOn map[string]error
@@ -205,16 +227,24 @@ type bindRunner struct {
 func (r *bindRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	r.calls = append(r.calls, call)
-	// argv layout: [vault-cli, --vault, <vault>, task, <sub>, ...]
-	if len(call) >= 5 && call[3] == "task" {
-		if err, ok := r.errOn[call[4]]; ok {
-			return nil, err
-		}
-		if call[4] == "get" {
-			return []byte(r.owner + "\n"), nil
-		}
+	// argv layout: [vault-cli, --vault, <vault>, task, <sub>, <task-name>, <field>?]
+	if len(call) < 5 || call[3] != "task" {
+		return nil, nil
 	}
-	return nil, nil
+	if err, ok := r.errOn[call[4]]; ok {
+		return nil, err
+	}
+	if call[4] != "get" || len(call) < 7 {
+		return nil, nil
+	}
+	if call[6] == "status" {
+		status := r.status
+		if status == "" {
+			status = "next"
+		}
+		return []byte(status + "\n"), nil
+	}
+	return []byte(r.owner + "\n"), nil
 }
 
 // countSub counts calls whose task subcommand is `sub`.

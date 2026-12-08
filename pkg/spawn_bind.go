@@ -94,10 +94,8 @@ func (s *RosterToolServer) bindSpawnedTask(
 		// at `next` reads UNOWNED while a live worker owns it. Stamped BEFORE the status
 		// write so a status failure still leaves the task bound to the session that
 		// owns it — the reverse order would leave an in_progress row with no owner.
-		if _, err := s.runVaultCLI(
-			ctx, vault, "task", "set", task, "status", "in_progress",
-		); err != nil {
-			return "", errors.Wrapf(ctx, err, "set status in_progress on task %q", task)
+		if err := s.promoteTaskToInProgress(ctx, vault, task); err != nil {
+			return "", err
 		}
 		action = OpenBindStamped
 	}
@@ -159,6 +157,57 @@ func (s *RosterToolServer) taskClaudeSessionID(
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// taskStatus reads the task's current `status`, same shell-out and trim as
+// taskClaudeSessionID.
+func (s *RosterToolServer) taskStatus(
+	ctx context.Context,
+	vault string,
+	task string,
+) (string, error) {
+	out, err := s.runVaultCLI(ctx, vault, "task", "get", task, "status")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// promotableStatus reports whether a spawn may move this status to `in_progress`.
+//
+// ⚠️ `hold` is the operator's alone in BOTH directions and a terminal row must not
+// be resurrected by a spawn, so neither is promoted. `next` (and its legacy `todo`
+// alias) and `backlog` are the states a spawn legitimately starts from; an
+// already-`in_progress` row is left as it is.
+func promotableStatus(status string) bool {
+	switch status {
+	case "next", "todo", "backlog":
+		return true
+	}
+	return false
+}
+
+// promoteTaskToInProgress moves a waiting task to `status: in_progress`, so its open
+// PR counts as owned under the binding guide's predicate. A task that is held,
+// terminal or already active is left alone.
+func (s *RosterToolServer) promoteTaskToInProgress(
+	ctx context.Context,
+	vault string,
+	task string,
+) error {
+	status, err := s.taskStatus(ctx, vault, task)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "read status of task %q", task)
+	}
+	if !promotableStatus(status) {
+		return nil
+	}
+	if _, err := s.runVaultCLI(
+		ctx, vault, "task", "set", task, "status", "in_progress",
+	); err != nil {
+		return errors.Wrapf(ctx, err, "set status in_progress on task %q", task)
+	}
+	return nil
 }
 
 // runVaultCLI runs one `vault-cli --vault <vault> …` as an argv, never a shell.
