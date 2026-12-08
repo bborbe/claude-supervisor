@@ -48,7 +48,7 @@ callers that still pass them working.
 Exit codes: 0 success · 1 a --session id that does not resolve · 2 no registry.
 """
 from __future__ import annotations
-import json, subprocess, sys
+import json, mmap, subprocess, sys
 from pathlib import Path
 
 HOME = Path.home()
@@ -121,22 +121,39 @@ def last_colour(path: Path) -> str | None:
 
     None means the transcript exists but carries no record: colour never set.
     """
-    colour = None
+    # Scan BACKWARDS for the marker and stop at the first line that parses with a colour:
+    # that is exactly the line a forward pass would have kept last (`… or colour` keeps
+    # the newest truthy value). Measured 2026-12-07: the forward line loop over 45 live
+    # transcripts cost 3.2 s of a fleet-board render; `rfind` over an mmap reads only
+    # the tail it needs. Match the quoted type VALUE, not `"type":"agent-color"` — the
+    # latter assumes compact separators, so a serialization change upstream would
+    # silently report every session as `default`.
+    marker = b'"agent-color"'
     try:
-        with path.open("r", errors="ignore") as fh:
-            for line in fh:
-                # Match the quoted type VALUE, not `"type":"agent-color"` — the
-                # latter assumes compact separators, so a serialization change
-                # upstream would silently report every session as `default`.
-                if '"agent-color"' not in line:
-                    continue
-                try:
-                    colour = json.loads(line).get("agentColor") or colour
-                except ValueError:
-                    continue
+        with path.open("rb") as fh:
+            try:
+                buf = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+            except ValueError:  # an empty file cannot be mapped
+                return None
+            with buf:
+                end = len(buf)
+                while True:
+                    at = buf.rfind(marker, 0, end)
+                    if at < 0:
+                        return None
+                    start = buf.rfind(b"\n", 0, at) + 1
+                    stop = buf.find(b"\n", at)
+                    stop = len(buf) if stop < 0 else stop
+                    line = buf[start:stop].decode("utf-8", errors="ignore")
+                    try:
+                        colour = json.loads(line).get("agentColor")
+                    except (ValueError, AttributeError):
+                        colour = None
+                    if colour:
+                        return colour
+                    end = start
     except OSError:
         return None
-    return colour
 
 
 def pid_ttys() -> dict[int, str] | None:
