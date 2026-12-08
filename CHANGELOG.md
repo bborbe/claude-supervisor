@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.94.1
 
 - fix: **a transient `vault-cli config list` timeout at daemon start no longer disables the whole keepalive leg for the daemon's lifetime.** `startKeepaliveIfEnabled` assembled the keepalive job once and, on any error, logged a WARNING and returned — so the dead-worker resumer (and every other keepalive procedure) never ran again until the next restart. Measured 2026-12-08: `vault-cli config list` was killed at its 2 s `vaultListTimeout` from the 05:55:13 daemon start until 08:25, then recovered at 08:25/08:40; `job=vault-probe` failed the same way every 15 min over that window, while `job=keepalive` logged nothing after the failed assembly. Assembly now retries with capped backoff (15 s doubling to 2 min) until it succeeds or the process stops, so a slow start costs a delayed keepalive leg, not a permanently absent one. Change set: `main_keepalive.go`, `main_keepalive_assembly_test.go`, `CHANGELOG.md`. Task: a6557ac3-febb-4eb7-941b-0ef3089984e7
 
