@@ -45,6 +45,21 @@ import (
 // `errors.Is` and quarantine the file — see Quarantine.
 var ErrCorrupt = stderrors.New("fleet snapshot is corrupt")
 
+// corruptError carries the parser's own error under the ErrCorrupt marker and
+// renders both on ONE line: the callers log it, and the wrapper's log is read by
+// line.
+type corruptError struct {
+	cause error
+}
+
+func (e corruptError) Error() string {
+	return ErrCorrupt.Error() + ": " + e.cause.Error()
+}
+
+func (e corruptError) Is(target error) bool { return target == ErrCorrupt }
+
+func (e corruptError) Unwrap() error { return e.cause }
+
 // Entry is one session's row in the fleet snapshot.
 type Entry struct {
 	Name       string `json:"name"`
@@ -79,7 +94,7 @@ func Load(ctx context.Context, path string) (Snapshot, error) {
 	var snap Snapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return empty, errors.Wrapf(
-			ctx, stderrors.Join(ErrCorrupt, err), "parse fleet snapshot %q failed", path,
+			ctx, corruptError{cause: err}, "parse fleet snapshot %q failed", path,
 		)
 	}
 	if snap.Sessions == nil {
@@ -144,7 +159,9 @@ func Persist(ctx context.Context, path string, snap Snapshot, loadErr error) err
 
 // writeTemp writes raw to a uniquely named temp file beside path and returns its
 // name once the bytes on disk parse back. The temp file is removed on any
-// failure, so a refused write leaves nothing behind.
+// failure, so a refused write leaves nothing behind. A process killed between
+// the create and the rename does leave its temp file; nothing reads it and
+// nothing sweeps it.
 func writeTemp(ctx context.Context, path string, raw []byte) (string, error) {
 	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {

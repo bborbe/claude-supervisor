@@ -128,6 +128,10 @@ var _ = ginkgo.Describe("Load", func() {
 
 		gomega.Expect(err).ToNot(gomega.BeNil())
 		gomega.Expect(errors.Is(err, ErrCorrupt)).To(gomega.BeTrue())
+		// The wrapper's log is read by line, so the marker and the parser's own
+		// message must not be split across two.
+		gomega.Expect(err.Error()).ToNot(gomega.ContainSubstring("\n"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("invalid character"))
 	})
 
 	ginkgo.It("does NOT call an unreadable path corrupt", func() {

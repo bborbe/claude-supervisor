@@ -170,6 +170,13 @@ func quarantineFleetSnapshot(
 	loadErr error,
 	stderr io.Writer,
 ) (fleetsnapshot.Snapshot, error) {
+	// Look again before moving anything. Subjects tick in separate processes, so
+	// another tick may have quarantined the corrupt file and written a good one
+	// since this tick's load — and a rename moves whatever is at the path now.
+	// Without this, the slower tick would quarantine the fresh store.
+	if current, err := fleetsnapshot.Load(ctx, snapPath); !stderrors.Is(err, fleetsnapshot.ErrCorrupt) {
+		return current, err
+	}
 	stamp := cfg.Now.Now().Time().UTC().Format("20060102T150405.000000000Z")
 	quarantined, err := fleetsnapshot.Quarantine(ctx, snapPath, stamp)
 	if err != nil {
