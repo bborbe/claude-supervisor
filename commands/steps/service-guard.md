@@ -14,13 +14,22 @@ A standing resource guard for the long-running local services the fleet depends 
 
 The config is `~/.claude/state/service-guard.json` — one entry per service: its `max_footprint_mb`, optional `max_cpu_pct`, and the owning `task` + `vault`. The bars are the owning tasks' own success criteria; change them there first, then here. No config prints `service-guard: no config` — the machine is unguarded, which is a statement, not an error.
 
-An entry names its processes one of two ways, **never both** (`validate()` refuses anything else, and refuses the whole list on one bad entry):
+An entry names its processes with `label`, with `match`, or with **both** (`validate()` refuses an entry carrying neither, and refuses the whole list on one bad entry):
 
 - **`label`** — one launchd job, resolved by `launchctl list <label>`. The entry's own `label` is its display name.
-- **`match`** — a set of processes with no launchd job, resolved by `pgrep -f <pattern>`. This is for a per-session daemon: `session-exit-record.py` runs once per live session, so it has no single label to ask for. Such an entry carries `"match": {"pgrep": "<pattern>"}` **plus a `name`**, which is its display name:
+- **`match`** — a set of processes with no launchd job, resolved by `pgrep -f <pattern>`. This is for a per-session daemon: `session-exit-record.py` runs once per live session, so it has no single label to ask for. Such an entry carries `"match": {"pgrep": "<pattern>"}` plus a display name — `name`, or `label` when both keys are present:
 
 ```json
 {"name": "session-exit-record.py",
+ "match": {"pgrep": "session-exit-record.py"},
+ "max_footprint_mb": 150, "max_cpu_pct": 5,
+ "task": "<owning task title>", "vault": "private-personal"}
+```
+
+⚠️ **An entry may carry both keys, and the live config does.** `match` resolves the pids; `label` is the display name. This is what keeps a mixed fleet readable: a supervisor predating `match` reads the `label`, `launchctl list` finds no such job, and reports **that one entry** `UNKNOWN` — the other entries are still measured. Without the `label`, such a version refuses the whole list on a missing `label` key and checks nothing at all.
+
+```json
+{"label": "session-exit-record.py",
  "match": {"pgrep": "session-exit-record.py"},
  "max_footprint_mb": 150, "max_cpu_pct": 5,
  "task": "<owning task title>", "vault": "private-personal"}
@@ -41,6 +50,6 @@ Memory is `footprint -p <pid>` → `phys_footprint`, **never `ps -o rss`**: on m
 
 ## Exit codes
 
-`0` — every service measured (`OK` or `BREACH`) and every reopen succeeded. `1` — any `UNKNOWN` reading (including a zero-match pattern), any `REOPEN FAILED` line, or a `REFUSED` config (unreadable, an entry missing `max_footprint_mb` / `task` / `vault`, or an entry carrying neither — or both — of `label` / `match`). A reopen reads the row with `--output json` and requires its `value`: an unknown task answers exit 0 with an error payload, which is a `REOPEN FAILED`, never an "already open" row. `--json` prints `{readings, outcomes}` for a caller that wants the fields; a `match` reading also carries its `instances` list.
+`0` — every service measured (`OK` or `BREACH`) and every reopen succeeded. `1` — any `UNKNOWN` reading (including a zero-match pattern), any `REOPEN FAILED` line, or a `REFUSED` config (unreadable, an entry missing `max_footprint_mb` / `task` / `vault`, an entry carrying neither `label` nor `match`, or a `match` with no display name). A reopen reads the row with `--output json` and requires its `value`: an unknown task answers exit 0 with an error payload, which is a `REOPEN FAILED`, never an "already open" row. `--json` prints `{readings, outcomes}` for a caller that wants the fields; a `match` reading also carries its `instances` list.
 
 ⚠️ **The guard reopens; it never restarts.** A restart returns a process to its baseline and proves nothing about the leak, and it is production-touching besides. Restarting a guarded service stays the owning row's decision, under its own approval.
