@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **the Go daemon and PreToolUse hook are absorbed from `bborbe/claude-wrapper`, with history kept.** `main.go`, `cmd/`, `pkg/`, the Go test suite and `go.mod` now live here, and the module path is `github.com/bborbe/claude-supervisor`. History comes across by an unrelated-histories merge, not a `filter-repo` rewrite, so `git log -- main.go` still reaches the original commits and the ~120 sibling worktrees that reference claude-wrapper branches stay valid; `bborbe/claude-wrapper` keeps its own history and is archived separately. The binary name, launchd label and Homebrew cask name stay `claude-wrapper` on purpose — only the module path and the release source change. `make go-test` runs the Go suite (`make test` remains the server suite), and `make precommit-go` is the Go-side precommit. Change set: `main*.go`, `cmd/`, `pkg/`, `go.mod`, `go.sum`, `Makefile`, `.gitignore`, `.maintainer.yaml`, `README.md`, `LICENSE`, `CHANGELOG.md`.
 
+## v0.410.0
+- feat: **the manager and fleet drive rounds read the measured progress window.** `commands/goal-drive.md` takes `progress-window.py` for every live worker and for the subject each tick; `commands/fleet-drive.md` and `agents/fleet-sweep-reader.md` read the same block, with `progressing` requiring A/B movement so a registry `busy <-> idle` flip with no artifact stays out. The sweep's classification table no longer reads `status changed since last sweep -> progressing`. Change set: `commands/steps/round-readings.md`, `agents/fleet-sweep-reader.md`, `docs/session-progress.md`, `scripts/progress-window.py`, `scripts/tests/test_progress_window.py`, `CHANGELOG.md`.
+
+
 ## v0.409.3
 
 - fix: the fleet sweep tells a collision pair once — `confirm-candidates.md` skips a pair whose task pages record an ownership split, and a pair already told whose rows' `status`/`phase` are unchanged (recorded in `state/fleet-drive/collision-told.json` under an exclusive lock with an atomic replace, and marked told only after both sends succeed); one session had received the same flag 4 times from four round agents
