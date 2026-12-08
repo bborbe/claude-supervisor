@@ -12,7 +12,7 @@ import (
 )
 
 // FleetOutcome is the per-session result of a fleet-wide slash delivery. Exactly
-// five values.
+// six values.
 //
 // There is no `reloaded` analogue here on purpose: a plugin reload leaves a
 // marker behind, so it can be verified after the fact, but a slash command's
@@ -29,6 +29,10 @@ const (
 	// FleetBusy means the session is mid-turn or parked on a gate. It is skipped,
 	// never interrupted.
 	FleetBusy FleetOutcome = "busy"
+	// FleetQueued means the session is busy AND a headless child the supervisor
+	// holds: the command was recorded in its inbox and runs at its next turn
+	// boundary.
+	FleetQueued FleetOutcome = "queued"
 	// FleetNoPane means a tab whose pane resolved by neither the ledger nor the
 	// pid→pane join, a headless child this daemon does not hold, or a shell.
 	FleetNoPane FleetOutcome = "no-pane"
@@ -41,6 +45,8 @@ type FleetCommandResult struct {
 	SessionID string       `json:"session_id"`
 	Outcome   FleetOutcome `json:"outcome"`
 	Detail    string       `json:"detail"`
+	// ItemID names the inbox item of a `queued` outcome.
+	ItemID string `json:"item_id,omitempty"`
 }
 
 // FleetCommandReport is the whole run: the command, one result per session, and
@@ -72,6 +78,19 @@ func RunFleetCommand(
 			"command %q is not allowlisted (allowed: %s)",
 			command,
 			allowedSlashCommandSummary(),
+		)
+	}
+	// A tab saves `/effort` and `/model` as the default for new sessions, so an
+	// unscoped run would rewrite that default once per idle tab. The caller has
+	// to name the sessions it means. Counted after toSet, the filter
+	// liveSessions itself applies: a list of blank ids is no list.
+	if isSessionSettingSlashCommand(command) && len(toSet(only)) == 0 {
+		return FleetCommandReport{}, errors.Wrapf(
+			ctx,
+			ErrSlashCommandNeedsSessions,
+			"command %q changes a session's own setting, and a tab saves it as the "+
+				"default for new sessions — name the sessions to deliver it to",
+			command,
 		)
 	}
 	sessions, err := liveSessions(ctx, deps, only)
@@ -108,6 +127,14 @@ func runFleetCommandOne(
 	command string,
 ) FleetCommandResult {
 	result := FleetCommandResult{SessionID: session.Entry.SessionID}
+	if session.Skip == skipBusy {
+		result.Outcome = FleetBusy
+		result.ItemID, result.Detail = queueBusy(ctx, deps, session, command)
+		if result.ItemID != "" {
+			result.Outcome = FleetQueued
+		}
+		return result
+	}
 	if outcome, detail, skip := commandSkipOutcome(session); skip {
 		result.Outcome, result.Detail = outcome, detail
 		return result
@@ -169,6 +196,7 @@ func (s *RosterToolServer) FleetSlashCommandReport(
 		Roster:   s.Roster,
 		Slash:    NewRosterSlashRunner(s),
 		Markers:  NewCacheMarkerReader(""),
+		Inbox:    s.inboxEnqueuer(),
 	}, command, only)
 }
 
@@ -178,18 +206,22 @@ func fleetSlashCommandToolDefinition() any {
 		"Run one allowlisted slash command in EVERY live local session — headless "+
 			"and tab — and report one outcome per session. Optional `sessions` "+
 			"scopes the run to named ids. Outcomes: `delivered` / `refused` / "+
-			"`busy` / `no-pane` / `failed`. Busy and parked sessions are skipped, "+
-			"never interrupted; a non-empty composer is refused. `delivered` means "+
+			"`busy` / `queued` / `no-pane` / `failed`. Busy and parked sessions are "+
+			"never interrupted: a headless one gets the command `queued` in its "+
+			"inbox (the result's `item_id`; it runs at the session's next turn "+
+			"boundary), a tab one is skipped as `busy`. A non-empty composer is "+
+			"refused. `delivered` means "+
 			"the command reached the session, not that its effect was observed. "+
-			"Same allowlist as run_slash_command: `/compact`, `/reload-plugins`, "+
-			"and `/mcp reconnect <server>` where `<server>` matches "+
-			"`^[a-z0-9][a-z0-9-]*$`.",
+			"Same allowlist as run_slash_command: "+slashCommandAllowlistDescription+
+			" `/effort` and `/model` are refused unless `sessions` names the "+
+			"sessions, so a fleet run cannot rewrite that default by accident.",
 		map[string]any{
 			"command": stringProp("the allowlisted command to deliver to every session"),
 			"sessions": map[string]any{
-				"type":        "array",
-				"items":       map[string]any{"type": "string"},
-				"description": "session ids to scope the run to; empty means every live session",
+				"type":  "array",
+				"items": map[string]any{"type": "string"},
+				"description": "session ids to scope the run to; empty means every live " +
+					"session, and is refused for `/effort` and `/model`",
 			},
 		},
 		"command")

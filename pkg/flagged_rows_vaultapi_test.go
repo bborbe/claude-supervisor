@@ -28,7 +28,12 @@ type fakeVaultAPI struct {
 	eligible map[string][]VaultAPIRow
 	all      map[string][]VaultAPIRow
 	pages    map[string]VaultAPIPage
-	err      error
+	// pageErr makes Page fail for ONE id, reproducing the live trigger: vault-api
+	// answers 500 for a single unreadable page while the rest read fine. A whole-
+	// client outage is `err`; a per-page failure must not be simulated by `err`,
+	// which fails every page and so cannot prove per-row isolation.
+	pageErr map[string]error
+	err     error
 }
 
 func (f fakeVaultAPI) List(_ context.Context, kind string) ([]VaultAPIRow, error) {
@@ -54,6 +59,9 @@ func (f fakeVaultAPI) ListAll(_ context.Context, kind string) ([]VaultAPIRow, er
 func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err
+	}
+	if err, ok := f.pageErr[id]; ok {
+		return VaultAPIPage{}, err
 	}
 	return f.pages[id], nil
 }
@@ -103,6 +111,40 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows[0].Kind).To(gomega.Equal("task"))
 		gomega.Expect(rows[0].Role).To(gomega.Equal(RoleAgent))
 		gomega.Expect(rows[0].Refused).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("one unreadable page is a named row error, the readable rows still return", func() {
+		// The live trigger: vault-api answers 500 for ONE page. Before the fix the
+		// loop returned on the first per-row error, failing the whole read; here the
+		// bad page must become a single named row and the other rows must survive.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRow("t1", "Alpha"),
+				taskRow("t2", "Broken"),
+				taskRow("t3", "Gamma"),
+			}},
+			pages: map[string]VaultAPIPage{
+				"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
+				"t3": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
+			},
+			pageErr: map[string]error{
+				"t2": stderrors.New("vault-api answered 500 for tasks/t2: vault-api unavailable"),
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(3))
+
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Alpha"].RowError).To(gomega.BeEmpty())
+		gomega.Expect(byName["Gamma"].RowError).To(gomega.BeEmpty())
+		gomega.Expect(byName["Broken"].RowError).To(gomega.ContainSubstring("500"))
+		gomega.Expect(byName["Broken"].Kind).To(gomega.Equal("task"))
+		gomega.Expect(byName["Broken"].Vault).To(gomega.Equal("private-personal"))
 	})
 
 	ginkgo.It("carries the provenance refusal for an agent-set flag", func() {
@@ -236,6 +278,44 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows[0].StopDate).NotTo(gomega.BeNil())
 		gomega.Expect(rows[0].StopDate.UTC().Format(time.RFC3339)).
 			To(gomega.Equal("2026-11-29T12:00:00Z"))
+	})
+
+	ginkgo.It("carries a goal's and topic's phase; an operator flag still opens a subject below execution", func() {
+		// vault-api serves phase on GoalItem/TopicItem. Before this the row's Phase
+		// was populated only for tasks. An operator-flagged subject below execution
+		// is not held (its manager runs the gate); an agent-flagged one is refused by
+		// provenance before the hold is ever consulted.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Operator Todo Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "operator", Phase: "todo"},
+					{ID: "g2", Title: "Agent Todo Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "agent", Phase: "todo"},
+					{ID: "g3", Title: "Planning Goal", Status: "in_progress", Flag: true,
+						Vault: "v", FlagSetBy: "operator", Phase: "planning"},
+				},
+				"topic": {{ID: "p1", Title: "Operator Todo Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Phase: "todo"}},
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(4))
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Operator Todo Goal"].Phase).To(gomega.Equal("todo"))
+		gomega.Expect(byName["Planning Goal"].Phase).To(gomega.Equal("planning"))
+		gomega.Expect(byName["Operator Todo Topic"].Phase).To(gomega.Equal("todo"))
+
+		gomega.Expect(heldStateReason(byName["Operator Todo Goal"])).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Operator Todo Topic"])).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Planning Goal"])).To(gomega.BeEmpty())
+		gomega.Expect(byName["Agent Todo Goal"].Refused).To(gomega.ContainElement(RefusalAgentSetFlag),
+			"decision() reads Refused before heldStateReason, so the refusal is what holds it")
 	})
 
 	ginkgo.It("keys the goal→topic map by the case-preserving title", func() {
@@ -425,6 +505,42 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 		gomega.Expect(rows[0].Branch).To(gomega.Equal("resume"))
 	})
 
+	ginkgo.It("holds an admitted absent goal still in the approval inbox instead of resuming it", func() {
+		// The one tick behaviour the goal phase changes. The admission path clears
+		// the provenance refusal of an unflagged, topic-declared goal, so the hold is
+		// the next gate it meets. With Phase empty (before vault-api's phase was
+		// decoded) an unapproved `todo` goal was resumed — into a manager whose loop
+		// refuses below execution and stands straight back down.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{
+				"goal": {
+					{ID: "g1", Title: "Inbox Goal", Status: "in_progress",
+						Vault: "v", SessionID: "s-inbox", Priority: 2, Phase: "todo"},
+					{ID: "g2", Title: "Running Goal", Status: "in_progress",
+						Vault: "v", SessionID: "s-running", Priority: 1, Phase: "execution"},
+				},
+			},
+			all: map[string][]VaultAPIRow{
+				"topic": {{
+					ID: "p1", Title: "A Topic", Vault: "v",
+					Goals: []string{"[[Inbox Goal]]", "[[Running Goal]]"},
+				}},
+			},
+		}
+
+		rows, err := source(client, liveTopic("A Topic")).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName).To(gomega.HaveKey("Inbox Goal"))
+		gomega.Expect(byName).To(gomega.HaveKey("Running Goal"))
+		gomega.Expect(byName["Inbox Goal"].Refused).To(gomega.BeEmpty())
+		gomega.Expect(heldStateReason(byName["Inbox Goal"])).To(gomega.Equal("awaiting-approval"))
+		gomega.Expect(heldStateReason(byName["Running Goal"])).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("admits at most the cap and marks the rest admission-capped", func() {
 		// The ruling's written rule: 3 absent rows yield exactly 2 admissions. The
 		// third is held for the next tick (admission-capped), not dropped — the
@@ -593,7 +709,7 @@ var _ = ginkgo.Describe("SC4 probe: crash versus deliberate close", func() {
 		// pre-fix tree the crashed row is refused, which is the broken state this
 		// task exists to remove.
 		verdictWord := func(row FlaggedRow) string {
-			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false)
+			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false, nil, nil)
 			switch {
 			case refused:
 				return "refuse"

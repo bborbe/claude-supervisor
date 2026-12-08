@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -80,12 +81,34 @@ var _ = ginkgo.Describe("task spawn liveness", func() {
 			&fakeTaskSessionProbe{}, stale, FlaggedRow{Name: "a task"}, false, false),
 	)
 
+	// The admission is the same for both shapes; only a row that carried a spawn
+	// record may be logged as a spawn that ended.
+	ginkgo.DescribeTable("only a recorded spawn is logged as ended",
+		func(recent map[string]time.Time, want []string) {
+			var lines []string
+			tick := &FlaggedTick{Logf: func(format string, args ...any) {
+				lines = append(lines, fmt.Sprintf(format, args...))
+			}}
+			tick.TaskSessions = &fakeTaskSessionProbe{}
+			admitted := tick.taskSpawnEnded(
+				FlaggedRow{Name: "a task"}, recent, now, true,
+				tick.taskSessionLiveness(context.Background()),
+			)
+			gomega.Expect(admitted).To(gomega.BeTrue())
+			gomega.Expect(lines).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("a stale recorded spawn", stale, []string{
+			"flagged-tick: spawn ended row=a task — admitting past recently-spawned",
+		}),
+		ginkgo.Entry("a row that was never spawned", map[string]time.Time{}, []string(nil)),
+	)
+
 	ginkgo.Describe("the decision", func() {
 		row := FlaggedRow{Name: "a task", Kind: "task", Liveness: "none", Branch: "create"}
 
 		ginkgo.It("admits a stale spawn the probe proved gone", func() {
 			reason, refused, skipped := decision(
-				row, stale, livenessAbsent, now, true, false, true,
+				row, stale, livenessAbsent, now, true, false, true, nil, nil,
 			)
 			gomega.Expect(refused).To(gomega.BeFalse())
 			gomega.Expect(skipped).To(gomega.BeFalse(), reason)
@@ -93,7 +116,7 @@ var _ = ginkgo.Describe("task spawn liveness", func() {
 
 		ginkgo.It("still holds the same row when the spawn is not proved gone", func() {
 			reason, refused, skipped := decision(
-				row, stale, livenessAbsent, now, true, false, false,
+				row, stale, livenessAbsent, now, true, false, false, nil, nil,
 			)
 			gomega.Expect(refused).To(gomega.BeFalse())
 			gomega.Expect(skipped).To(gomega.BeTrue())

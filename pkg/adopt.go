@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -113,37 +114,8 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			// silently allowing.
 			log.Printf("WARNING: adopt session %s: policy unavailable: %v", record.ID, policyErr)
 		}
-		c := &child{
-			id:           record.ID,
-			pid:          record.ChildPID,
-			procStart:    currentStart,
-			now:          s.now,
-			stdin:        files.Stdin,
-			eventsPath:   files.EventsPath,
-			subscribers:  map[int]chan Event{},
-			tailDone:     make(chan struct{}),
-			policy:       policy,
-			ledger:       s.ledger,
-			exitRecorder: s.exitRecorder,
-			ctx:          s.ctx,
-			taskResolver: s.policy.TaskResolver,
-			openCards:    s.policy.OpenCards,
-			session: Session{
-				ID:       record.ID,
-				State:    StateStarting,
-				Stall:    &Stall{},
-				Controls: []Control{ControlMessage},
-				Cwd:      record.Cwd,
-				// Mode is what a board answer is checked against: a permission gate
-				// releases only for a headless producer. Leaving it empty made every
-				// adopted headless worker look like a tab worker, so an answer that
-				// arrived during the restart gap was refused — the exact case this
-				// change exists to make deliverable.
-				Mode:      sessionMode(record.Options.Mode),
-				Role:      record.Options.Role,
-				StartedAt: record.StartedAt,
-			},
-		}
+		c := s.adoptedChild(record, files, policy, currentStart)
+		s.wireInbox(c, record.Inbox)
 		adoptedQuestion := s.restoreAdoptedQuestion(ctx, record, c)
 		s.mutex.Lock()
 		s.sessions[record.ID] = c
@@ -164,6 +136,48 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 		report.Adopted = append(report.Adopted, record.ID)
 	}
 	return report, nil
+}
+
+// adoptedChild rebuilds the in-memory child for a record that survived a
+// restart. State is derived from events, so a replay reconstructs exactly what
+// the previous daemon reported, including a turn left open across the restart.
+func (s *supervisor) adoptedChild(
+	record SessionRecord,
+	files *SessionFiles,
+	policy PolicyContext,
+	currentStart time.Time,
+) *child {
+	return &child{
+		id:           record.ID,
+		pid:          record.ChildPID,
+		procStart:    currentStart,
+		now:          s.now,
+		stdin:        files.Stdin,
+		eventsPath:   files.EventsPath,
+		subscribers:  map[int]chan Event{},
+		tailDone:     make(chan struct{}),
+		policy:       policy,
+		ledger:       s.ledger,
+		exitRecorder: s.exitRecorder,
+		ctx:          s.ctx,
+		taskResolver: s.policy.TaskResolver,
+		openCards:    s.policy.OpenCards,
+		session: Session{
+			ID:       record.ID,
+			State:    StateStarting,
+			Stall:    &Stall{},
+			Controls: []Control{ControlMessage},
+			Cwd:      record.Cwd,
+			// Mode is what a board answer is checked against: a permission gate
+			// releases only for a headless producer. Leaving it empty made every
+			// adopted headless worker look like a tab worker, so an answer that
+			// arrived during the restart gap was refused — the exact case this
+			// change exists to make deliverable.
+			Mode:      sessionMode(record.Options.Mode),
+			Role:      record.Options.Role,
+			StartedAt: record.StartedAt,
+		},
+	}
 }
 
 // restoreAdoptedQuestion rebuilds a park that was open when the previous daemon

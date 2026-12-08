@@ -38,6 +38,15 @@ type FlaggedRow struct {
 	Mode      string `json:"mode"`
 	SessionID string `json:"session_id"`
 	Liveness  string `json:"liveness"`
+	// RowError is non-empty when this row's OWN page could not be read. It is the
+	// per-row isolation field: instead of failing the whole read on the first bad
+	// page, the source answers a FlaggedRow carrying the error, so the readable
+	// rows still return and this one is reported by name. The tick refuses it with
+	// OpenReasonRowUnreadable; GET /api/1.0/openable reports it with the same token.
+	// Empty for every row read successfully. Not serialised: the read endpoint
+	// builds its own OpenableEntry, and the cross-repo JSON contract
+	// (scripts/flagged-rows.py) must not gain a field it does not know.
+	RowError string `json:"-"`
 	// FlagSetBy is the page's raw `flag_set_by` value, carried so the read
 	// endpoint GET /api/1.0/openable can report who set the flag. Empty when the
 	// source did not compute it (the exec source, a fixture).
@@ -79,6 +88,20 @@ type FlaggedRow struct {
 	// tick while this hash does not. Populated by VaultAPIFlaggedRowsSource from
 	// the task page's body; the exec source never sets it.
 	ProgressHash string `json:"-"`
+	// BlockedUnresolvable is set when one of the row's blockers can never
+	// complete — its status is `aborted`, or its title resolves to no task at all.
+	//
+	// `BlockedBy` already drops COMPLETED blockers, so a non-empty list normally
+	// means "a blocker still in progress". This field separates the other case: a
+	// row whose blocker is gone still reads `blocked` every tick and nothing will
+	// ever clear it, which is a broken row rather than a waiting one.
+	BlockedUnresolvable bool `json:"-"`
+	// BlockedNeverClears names the blocker behind BlockedUnresolvable and why it
+	// cannot clear — `"<title>" is aborted` or `"<title>" resolves to no task`.
+	//
+	// It is the card's reason text: the class alone says the row cannot move but
+	// not what to fix. Empty when no blocker is unresolvable.
+	BlockedNeverClears string `json:"-"`
 	// ProgressTail is the last non-empty line of the page's `# Progress` section —
 	// what the row last said it was doing. The stall escalation quotes it so the
 	// card names the wait rather than only its hash. Populated by
@@ -235,6 +258,13 @@ func (s ExecFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
 	}
 	if err := json.Unmarshal(out, &payload); err != nil {
 		return nil, errors.Wrap(ctx, err, "decode flagged rows")
+	}
+	// Every row the flagged-rows predicate returns IS flagged — that is its
+	// eligibility rule — but `Flag` is `json:"-"`, so the decode leaves it false.
+	// Set it here, at the one source that knows, so a consumer that counts only
+	// flagged rows (the row-state classifier) does not silently drop them all.
+	for i := range payload.Rows {
+		payload.Rows[i].Flag = true
 	}
 	return payload.Rows, nil
 }

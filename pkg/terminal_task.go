@@ -24,6 +24,10 @@ type AnchoredTask struct {
 	Path      string
 	Status    string
 	DeferDate string
+	// Progress is the page's progress fingerprint (`progressReading`), the pair the
+	// stall clock and the resume cap key on. It is empty when the page cannot be
+	// read, which the continuation treats as "unchanged" rather than as movement.
+	Progress string
 }
 
 // AnchoredTaskResolver finds the task a session is anchored on.
@@ -68,6 +72,9 @@ func (r *dirAnchoredTaskResolver) Resolve(
 			result.Path = path
 			result.Status = fields["status"]
 			result.DeferDate = fields["defer_date"]
+			// Read once per matched page, at turn end: the continuation compares it
+			// with the previous turn's reading to decide whether the worker moved.
+			result.Progress = progressReadingFor(path)
 		}
 	}
 	return result, nil
@@ -185,7 +192,7 @@ func (c *child) endsAtTurnEnd() bool {
 	return true
 }
 
-// The three reasons a child must not be stopped. They are constants, not
+// The reasons a child must not be stopped. They are constants, not
 // literals, because they are the evidence a keep is logged against: the
 // headless turn-end path and `stopIfIdleAndUnparked` both read them from
 // `keepReasonLocked`, so the logged reason can never drift from the decision.
@@ -194,6 +201,7 @@ const (
 	reasonTurnOpen        = "a turn is open"
 	reasonRetryPending    = "a zero-turn retry is in flight"
 	reasonQuestionPending = "a question is pending"
+	reasonInboxPending    = "an inbox item is pending"
 )
 
 // A store error keeps the session — not orphaning a card is the right instinct —
@@ -228,6 +236,10 @@ func (c *child) keepReasonLocked() (string, bool) {
 		return reasonRetryPending, true
 	case c.session.Question != nil:
 		return reasonQuestionPending, true
+	case c.inboxPendingLocked():
+		// The child still owes a delivery. Stopping it here would turn an accepted
+		// item into `session-ended` at the very turn boundary it was waiting for.
+		return reasonInboxPending, true
 	}
 	return "", false
 }
@@ -412,6 +424,19 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 				// exists to remove.
 			}
 		}
+	}
+
+	// A worker whose closer names its own next step is continued rather than
+	// stopped — bounded, so the continuation cannot loop. A waiting verb, an
+	// `⏰ Next:` naming someone else, or a spent bound falls through to the stop.
+	//
+	// It runs BEFORE the keep re-read below, and that order is safe: the claim
+	// re-reads the keep reasons under the same lock, so a turn written while the
+	// closer and the fingerprint were read is not duplicated; and it holds a
+	// single-flight reservation for the send, so a second turn-end evaluation in
+	// the same window returns without injecting a second turn.
+	if c.tryContinuation(ctx) {
+		return
 	}
 
 	c.mutex.Lock()

@@ -24,7 +24,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 		acts := &[]act{}
 		return &LapsedManagerProcedure{
 			Decide: func(context.Context) (LapsedManagerDecision, error) { return decision, nil },
-			Claim:  func(context.Context, string) (bool, error) { return claimGranted, nil },
+			Claim:  func(context.Context, string, string, string, string) (bool, error) { return claimGranted, nil },
 			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
 				*acts = append(*acts, act{verdict: verdict, sessionID: decision.SessionID})
 				return nil
@@ -79,7 +79,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 				Decide: func(context.Context) (LapsedManagerDecision, error) {
 					return LapsedManagerDecision{Verdict: "resume", SessionID: "s1"}, nil
 				},
-				Claim: func(context.Context, string) (bool, error) {
+				Claim: func(context.Context, string, string, string, string) (bool, error) {
 					claimed = true
 					return true, nil
 				},
@@ -104,7 +104,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 			Decide: func(context.Context) (LapsedManagerDecision, error) {
 				return LapsedManagerDecision{Verdict: "resume", SessionID: "s1"}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Hold: func(context.Context, string) (HoldState, error) {
 				return HoldNotHeld, errors.New(ctx, "hold store unreadable")
 			},
@@ -125,7 +125,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 				Decide: func(context.Context) (LapsedManagerDecision, error) {
 					return LapsedManagerDecision{Verdict: verdict, SessionID: "s1", Vault: "v", Name: "n"}, nil
 				},
-				Claim:   func(context.Context, string) (bool, error) { return true, nil },
+				Claim:   func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 				Act:     func(context.Context, string, LapsedManagerDecision) error { return nil },
 				Pending: store,
 				Now:     libtime.NewCurrentDateTime(),
@@ -166,7 +166,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 			Decide: func(context.Context) (LapsedManagerDecision, error) {
 				return LapsedManagerDecision{}, errors.New(ctx, "script crashed")
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -180,7 +180,7 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 			Decide: func(context.Context) (LapsedManagerDecision, error) {
 				return LapsedManagerDecision{Verdict: "resume", SessionID: "s1"}, nil
 			},
-			Claim: func(context.Context, string) (bool, error) { return true, nil },
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act: func(context.Context, string, LapsedManagerDecision) error {
 				return errors.New(ctx, "spawn refused")
 			},

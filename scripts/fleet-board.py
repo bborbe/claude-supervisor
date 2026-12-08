@@ -186,23 +186,48 @@ def frontmatter(text):
     return text[3:end] if end != -1 else ""
 
 
+def _unescape_yaml_scalar(text):
+    """Undo YAML's `''` escape for an apostrophe inside a single-quoted scalar.
+
+    ⚠️ **The FRONTMATTER side of a cross-file name comparison, and only that side.**
+    The vault writes these lists as `- '[[Name]]'`, and a name carrying an
+    apostrophe is stored as `- '[[The controller''s cost fix]]'`. `_WIKILINK` reads
+    the serialized text, so the target comes back still escaped and matches no
+    page title — and "no page" is the tier resolver's fall-through direction.
+    Measured 2026-12-08: `goals_of` returned
+    `The attention-controller''s Cost Fix Stays Fixed`, `keeper_detail` found no
+    goal and fell to the **fleet** tier, while `manager-for.py --goal` resolved
+    the same goal correctly. Every task under an apostrophe-named goal was
+    mis-tiered, and the fleet manager received parks it does not own.
+
+    `_goals_section_links` reads markdown, not YAML, so it never carries the
+    escape and is deliberately NOT unescaped — the asymmetry is the fix, the same
+    rule `manager-predispatch.unescape_scalar` states. A no-op for every name
+    carrying no `''`, which is every other name in the vault.
+    """
+    return text.replace("''", "'")
+
+
 def frontmatter_links(fm, key):
     """The wikilink targets under one frontmatter list key (`goals:`), in order.
 
     Reads only the list form. `goals: []` (the explicit "serves no goal" stamp)
     and an absent key both answer `[]`, which is the same answer the grouping
     wants for both — a task linked to no goal has no goal chain.
+
+    Targets are YAML-unescaped (see `_unescape_yaml_scalar`), so an apostrophe-named
+    goal matches its page instead of falling through to the fleet tier.
     """
     out, capturing = [], False
     key_re = re.compile(rf"^{re.escape(key)}\s*:")
     for line in fm.splitlines():
         if key_re.match(line):
             capturing = True
-            out.extend(_WIKILINK.findall(line))
+            out.extend(_unescape_yaml_scalar(t) for t in _WIKILINK.findall(line))
             continue
         if capturing:
             if _LIST_ITEM.match(line):
-                out.extend(_WIKILINK.findall(line))
+                out.extend(_unescape_yaml_scalar(t) for t in _WIKILINK.findall(line))
             elif line.strip():
                 capturing = False
     return out

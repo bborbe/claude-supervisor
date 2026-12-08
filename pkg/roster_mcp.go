@@ -206,6 +206,11 @@ type RosterToolServer struct {
 	// control. Empty refuses the same way AnswerPathScript does: the guard never
 	// fails open.
 	PermissionTierScript string
+	// TierRefusalRecorder persists an operator-tier refusal against the park it
+	// refused, so the timeout denial can name its cause instead of returning the
+	// same sentence for a refused park and one that reached nobody. Nil records
+	// nothing; the refusal text is unaffected.
+	TierRefusalRecorder RefusalRecorder
 	// AnswerTierScript is claude-supervisor's answer-tier.py
 	// (DefaultAnswerTierScript). answer_permission records which manager tier must
 	// answer a worker's park and whether the caller is that tier. Empty disables
@@ -464,6 +469,21 @@ func (s *RosterToolServer) spawnLocalAgent(
 			"interactive spawn is not this slice's surface — a tab worker is spawned and steered by the tab-spawn slice",
 		)
 	}
+	// ⚠️ A task-bearing spawn with no vault cannot bind, and the bind is what makes
+	// the task read owned: it writes `claude_session_id` and `status: in_progress`
+	// through vault-cli, which needs a vault. Refusing BEFORE startHeadless is the
+	// point — the pre-fix behaviour started the child and only then reported a failed
+	// bind, leaving a live worker whose task still read `next` and whose open PR read
+	// UNOWNED (measured 2026-12-08, `bborbe/claude-supervisor#1232` and `#1229`).
+	if strings.TrimSpace(body.Task) != "" && strings.TrimSpace(body.Vault) == "" {
+		return "", errors.Errorf(
+			ctx,
+			"spawn_agent names task %q but no vault, so the task cannot be bound to the "+
+				"spawned session — pass `vault` (the vault the task lives in) so the bind "+
+				"can write the task's claude_session_id and status",
+			body.Task,
+		)
+	}
 	session, mode, modeSource, err := s.startHeadless(ctx, body, sessionID, resolution, true)
 	if err != nil {
 		return "", err
@@ -641,163 +661,6 @@ func (s *RosterToolServer) vaultFor(
 		return nil, err
 	}
 	return findVault(ctx, vaults, target.Vault)
-}
-
-// answerPermission settles a parked permission request.
-func (s *RosterToolServer) answerPermission(
-	ctx context.Context,
-	args json.RawMessage,
-	sessionID string,
-) (string, error) {
-	var body struct {
-		AgentID   string            `json:"agent_id"`
-		RequestID string            `json:"request_id"`
-		Behavior  string            `json:"behavior"`
-		Answers   map[string]string `json:"answers"`
-	}
-	// ⚠️ The reach is recorded on ENTRY, before the arguments are even decoded. The fact it
-	// records is "this session's answer command reached the route", and a call refused for a
-	// missing field still proves that — which matters because the coverage sentinel names no
-	// agent and would otherwise be rejected before anything was written.
-	//
-	// The caller's own id is the key, never the target agent: the record is about the session
-	// that can answer, and `answer-path-check.py` looks it up by the session it is gating.
-	//
-	// A write failure is logged and dropped. It must not turn an answer into an error the
-	// manager reads as a denied permission.
-	if err := RecordAnswerReach(ctx, sessionID, "mcp-answer-permission", s.currentDateTime().Now()); err != nil {
-		// %q, not %s: the id reaches this from a request header, so a newline in it
-		// would let a caller forge a log line. %q escapes every control character,
-		// which is the fix; gosec's taint analysis flags the sink regardless of the
-		// verb, so the finding is a false positive once the escaping is in place.
-		//nolint:gosec // G706: %q escapes control characters, so no log line can be forged.
-		log.Printf("WARNING: answer reach record for %q failed: %v", sessionID, err)
-	}
-	if err := json.Unmarshal(args, &body); err != nil {
-		return "", errors.Wrapf(ctx, err, "decode arguments failed")
-	}
-	if body.AgentID == "" || body.RequestID == "" {
-		return "", errors.Errorf(ctx, "agent_id and request_id are required")
-	}
-	if body.Behavior != "allow" && body.Behavior != "deny" {
-		return "", errors.Errorf(ctx, "behavior must be allow or deny, got %q", body.Behavior)
-	}
-	if s.Supervisor == nil {
-		return "", errors.Errorf(ctx, "answer_permission is not wired")
-	}
-	session, err := s.Supervisor.Get(ctx, body.AgentID)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "read agent %s", body.AgentID)
-	}
-	kind := answerKindFor(session.Question)
-	if refusal := questionSelectionRefusal(kind, body.Behavior, body.Answers); refusal != "" {
-		return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
-	}
-	// The tier gate sits on the ANSWER, before Supervisor.Answer settles the park.
-	// closeSettledCard is downstream of the answer, so gating the card close alone
-	// would be too late: the answer has already settled the gate.
-	//
-	// ⚠️ The classification must be the park this answer settles. agent_id selects
-	// the session whose Question is classified, but Supervisor.Answer targets
-	// body.RequestID; a caller that sends one agent's id with another park's
-	// request_id would have a manager-tier Question checked while an operator-tier
-	// park was answered. RefuseSettledAnswer refuses on any mismatch so the
-	// classified park IS the answered park — the same settle answer_pending and the
-	// REST answer route apply, so the three surfaces cannot drift.
-	if kind == AnswerKindPermission {
-		if refusal := RefuseSettledAnswer(
-			ctx, s.tierGuard(), session.Question, body.RequestID, body.AgentID,
-		); refusal != "" {
-			return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
-		}
-	}
-	// Resolve the manager tier that MUST answer this worker's park, and REFUSE a
-	// caller that is not that tier. A spawner that answers is exactly the behaviour
-	// this task exists to end, and an observation-only record let it continue
-	// (measured 2026-12-01: three orphaned workers looping with
-	// `answer_tier.allowed:false` beside `behavior:allow`). The expected tier is
-	// woken by the attention store's manager-wake and answers on this same daemon,
-	// which is what delivers it through the child's stdin — so refusing the
-	// non-tier caller strands nothing. A probe that cannot run is cannot-tell, and
-	// never refuses.
-	tier, tierReadFailure := s.answerTier(ctx, session.ID, sessionID)
-	if tierReadFailure != "" {
-		log.Printf("WARNING: answer-tier probe for %q unavailable: %s", session.ID, tierReadFailure)
-	} else if tier.Mismatch() {
-		return "", errors.Errorf(
-			ctx,
-			"answer_permission refused: the expected tier for %q is %q (%s), not the caller %q — that tier is routed the park, and a spawner answer is the behaviour this task ends",
-			session.ID, tier.Expected, tier.Tier, sessionID,
-		)
-	}
-	if err := s.Supervisor.Answer(ctx, body.AgentID, body.RequestID, Answer{
-		Kind:     kind,
-		Behavior: body.Behavior,
-		// The selection is the answer for a question-kind park. Without it the
-		// child-side `questionVerdict` marshals `{"answers": null}`, the child's
-		// own schema check rejects it, and the worker stays parked while this call
-		// reports success — the defect this field exists to remove.
-		Answers: body.Answers,
-	}); err != nil {
-		return "", errors.Wrapf(ctx, err, "answer permission failed")
-	}
-	// The settle instant, captured before the bookkeeping below so `latency_ms`
-	// measures park-to-settle and excludes the post-settle work. ⚠️ It DOES include
-	// the tier probe above, which must precede the refusal decision — enforcement
-	// moves that latency onto the answer path by design.
-	settledAt := s.currentDateTime().Now()
-	// Record WHO answered, for the child's own hook to stamp on the close it
-	// writes. The close line's `answerer_kind` has no other source: by the time
-	// the hook runs, the answering keystroke is gone from the payload.
-	s.recordQuestionAnswerer(ctx, session.ID, sessionID, kind)
-	// The park is settled; close its attention card too, or the store keeps the
-	// gate open and every manager keeps waking on it. Best-effort and off the
-	// critical path: the answer has landed, so a slow or down store must never
-	// delay or fail the reply. Only a permission park has a permission card, and
-	// the close is detached from the request context so a returned call does not
-	// cancel it mid-flight.
-	if kind == AnswerKindPermission {
-		// The answered park, copied out before the goroutine runs: the close matches
-		// the card on this request id, so it must be the park the answer settled and
-		// not whatever the session reports once the answer has landed.
-		var settled *Question
-		if session.Question != nil {
-			copied := *session.Question
-			settled = &copied
-		}
-		go func() {
-			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			s.closeSettledCard(closeCtx, session.ID, settled, body.Behavior, sessionID)
-		}()
-	}
-	if s.Decider != nil && session.Question != nil {
-		// The manager's answer carries the same `latency_ms` the timeout path writes.
-		// `Question.RequestedAt` is stamped when this process registered the park, so the
-		// park-to-answer interval is already in hand here; passing nil recorded the verdict
-		// but dropped the only number the answer-speed reading is built from.
-		// Measured 2026-11-19: 0 of 2,024 manager rows carried the field over 7 days while
-		// 877 of 877 timeout rows did, so the goal's p90 clause had no producer at all.
-		latency := int(settledAt.Time().Sub(session.Question.RequestedAt).Milliseconds())
-		s.Decider.RecordSettled(
-			ctx, body.AgentID, PolicyContext{Cwd: session.Cwd}, *session.Question,
-			body.Behavior, DecidedByManager, "", &latency,
-		)
-	}
-	// Deliberately no per-argument log line: the caller-supplied strings are
-	// attacker-controlled and the decided_by record already carries the verdict.
-	_ = sessionID
-	reply := map[string]any{
-		"agent_id":   body.AgentID,
-		"request_id": body.RequestID,
-		"behavior":   body.Behavior,
-	}
-	// Additive: a probe that could not resolve the tier contributes no field, so
-	// the reply keeps its old shape for a daemon started without the script.
-	if tierReadFailure == "" {
-		reply["answer_tier"] = tier
-	}
-	return marshalJSON(ctx, reply)
 }
 
 // awaitPermission waits for a park to be settled, or returns a null answer.
