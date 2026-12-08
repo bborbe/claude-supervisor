@@ -28,6 +28,8 @@ An entry names its processes one of two ways, **never both** (`validate()` refus
 
 A `match` entry's bars apply to the **aggregate**, not to each process: the **sum** of every instance's CPU and the **max** of their footprints. One line per instance is printed under the aggregate line, so a drift inside one process stays visible even when the total is within bounds. Comparing each pid to the bar separately would let N modest instances pass a limit none of them individually meets — the exact drift a per-session daemon produces.
 
+⚠️ `pgrep -f` matches against the **whole command line** and treats the pattern as an extended regex, so keep it specific: a bare `session-exit-record` also matches an editor or a `grep` holding that filename, and `.` matches any character. Anchor on the executable's own name (`.py`) rather than a prefix, and re-read the printed instance list if the count ever looks higher than the session count.
+
 Memory is `footprint -p <pid>` → `phys_footprint`, **never `ps -o rss`**: on macOS the two diverge by more than an order of magnitude (measured 2026-11-02 — 18 MB RSS against 5,522 MB footprint), and every earlier reading that used RSS was wrong. CPU is `ps -o pcpu=`.
 
 ## What it does

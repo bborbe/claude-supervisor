@@ -33,6 +33,10 @@ and the MAX of their footprints, with one line per instance printed under the
 aggregate line. A pattern that matches nothing is `UNKNOWN`, never `OK` — a
 vanished process and a healthy one must not render the same.
 
+⚠️ `pgrep -f` matches the whole command line as an extended regex, so keep the
+pattern specific: a bare `session-exit-record` also catches an editor or a
+`grep` holding that filename, and `.` matches any character.
+
 `max_cpu_pct` is optional. A missing config prints `service-guard: no config`
 and exits 0 — an unguarded machine is a statement, not an error.
 
