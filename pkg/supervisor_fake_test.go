@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // fakeDurable supplies the durable half of the Supervisor interface to a test
@@ -25,6 +27,19 @@ func (fakeDurable) Adopt(context.Context) (AdoptReport, error) { return AdoptRep
 func (fakeDurable) Drain(context.Context, time.Duration) DrainReport { return DrainReport{} }
 
 func (fakeDurable) EnforceStartupDeadline(context.Context) int { return 0 }
+
+// Enqueue answers as a supervisor that holds no child does. A double embedding
+// this stands in for a daemon whose sessions are tabs, so "not found" is the true
+// answer and the fleet path under test keeps its pane behaviour.
+func (fakeDurable) Enqueue(ctx context.Context, id string, _ InboxRequest) (InboxItem, bool, error) {
+	return InboxItem{}, false, errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
+}
+
+func (fakeDurable) Inbox(ctx context.Context, id string) ([]InboxItem, error) {
+	return nil, errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
+}
+
+func (fakeDurable) SweepInbox(context.Context) {}
 
 func (fakeDurable) SubscribeFrom(
 	context.Context, string, int,
