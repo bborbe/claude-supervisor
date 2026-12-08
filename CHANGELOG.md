@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.414.0
+## Unreleased
 
 - fix: **a `LAPSED` manager now raises one attention card naming it.** `scripts/crashed-managers.py`'s `evaluate()` acted on `STALE` only, and its `cadence_state()` docstring said `STALE` "is the only lapsed reading". A manager that reads `LAPSED` — its arm file past the hard cap while its transcript still moves, so its session reads `LIVE` but it will never be re-armed — therefore raised nothing: measured 2026-12-08, a goal manager read `LAPSED` at age 49840 s against a 2527 s cap (~13.8 h) and the lapse surfaced only when a person read a refused `spawn_agent`. `evaluate()` now cards `LAPSED` the same as `STALE` (the live-session and `status: in_progress` gates are unchanged), so the fleet round's `--post` raises one card per subject, deduped on `fleet-crashed-manager:<branch>--<base>`. The contract is documented in `docs/crashed-managers.md`. Change set: `scripts/crashed-managers.py`, `scripts/tests/test_crashed_managers.py`, `docs/crashed-managers.md`, `CHANGELOG.md`. Task: f2b05cc7-6bbf-4736-9b3b-b90e9bc563c3
+
+## v0.414.0
 
 - feat: **an answer from a spawned child now presents the per-child token it was issued at spawn, so the controller can verify the child's own identity.** Claude Code strips `CLAUDE_CODE_SESSION_ID` from a spawned child, so such an answer has no `resolved_by` and read unverified — that was the cause of 32 unverified writes in the attention observe window, not a caller forgetting a field. `post_answer` now sends `X-Child-Token` and `X-Child-Session` from `ATTENTION_CHILD_TOKEN` / `ATTENTION_CHILD_SESSION_ID`, which claude-wrapper injects at spawn and registers with the controller. Both halves are required: a token alone says nothing about which child holds it, so a partial pair is dropped rather than sent. Task: 7e04f272-8ade-49e6-aa2e-bd1a27e2e926
 
