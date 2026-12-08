@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a `/model` send to a tab now answers the harness's "Switch model?" confirmation, so the switch actually happens.** Measured 2026-12-08 on the live daemon: `/model claude-haiku-5-5` typed and submitted into a tab left the pane showing `Switch model?` / `❯ 1. Yes, switch to Haiku 5.5` / `2. No, go back` / `Enter to confirm · Esc to cancel`, and the model did not change (`⎿ Kept model as Opus 5.5` after Esc). The pane path now reads the pane for up to three seconds after a `/model` send and presses Enter when that dialog is showing, which selects the default "Yes" — the command the caller already asked for. Every other allowlisted command is untouched: `/effort` lands without a dialog, and a bare Enter on an idle composer would submit an empty turn, so the confirm is gated on both the command prefix and the dialog's own two phrases. Change set: `pkg/model_switch_confirm.go`, `pkg/model_switch_confirm_test.go`, `pkg/run_slash_command.go`, `CHANGELOG.md`.
+
 ## v0.416.0
 
 - feat: **`pkg/observablereprobe` probes a parked session's `⏰ Ends:` observable and prints a verdict.** Ported from `scripts/observable-reprobe.py`. `Observables(text, repo)` returns every distinct PR a declaration names (URLs, `owner/repo#n`, and bare `PR #n` resolved through the caller's repo, deduped on the resolved target); `Verdict(observables, probe, repo)` clears only when EVERY named PR has cleared, and treats a failed probe as `unprobeable` — never a clearance. `CLOSED` is a clearance distinct from `MERGED`. `ProbePR` reads the state via `gh pr view`. The Python script stays in place until `closer-gate-lint.py` and `wait-reprobe.py` port. Change set: `pkg/observablereprobe/observablereprobe.go`, `pkg/observablereprobe/observablereprobe_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
