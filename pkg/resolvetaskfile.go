@@ -118,27 +118,34 @@ func Resolve(name string, vaults []VaultRef) (string, []string) {
 		return tasks[0], nil
 	}
 	goals := Hits(vaults, "goals_dir", stem, false)
-	if len(tasks) == 0 {
-		if len(goals) == 1 {
-			return goals[0], nil
-		}
-		if len(goals) == 0 {
-			tasks = Hits(vaults, "tasks_dir", stem, true)
-			if len(tasks) == 1 {
-				return tasks[0], nil
-			}
-			if len(tasks) == 0 {
-				goals = Hits(vaults, "goals_dir", stem, true)
-				if len(goals) == 1 {
-					return goals[0], nil
-				}
-				return "", goals
-			}
-			return "", tasks
-		}
+	if len(tasks) > 0 {
+		// An ambiguous tasks tier never consults goals_dir, so only its own candidates
+		// may be announced.
+		return "", tasks
+	}
+	if len(goals) == 1 {
+		return goals[0], nil
+	}
+	if len(goals) > 0 {
 		return "", goals
 	}
-	// An ambiguous tasks tier never consults goals_dir, so only its own candidates may
-	// be announced.
-	return "", tasks
+	return resolveByPrefix(stem, vaults)
+}
+
+// resolveByPrefix is the truncation tier, reached only when both exact tiers found
+// nothing. Tasks stay ahead of goals: a prefix guess must never displace an exact match
+// in the other folder.
+func resolveByPrefix(stem string, vaults []VaultRef) (string, []string) {
+	tasks := Hits(vaults, "tasks_dir", stem, true)
+	if len(tasks) == 1 {
+		return tasks[0], nil
+	}
+	if len(tasks) > 0 {
+		return "", tasks
+	}
+	goals := Hits(vaults, "goals_dir", stem, true)
+	if len(goals) == 1 {
+		return goals[0], nil
+	}
+	return "", goals
 }
