@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a `/model` send to a tab now answers the harness's "Switch model?" confirmation, so the switch actually happens.** Measured 2026-12-08 on the live daemon: `/model claude-haiku-5-5` typed and submitted into a tab left the pane showing `Switch model?` / `❯ 1. Yes, switch to Haiku 5.5` / `2. No, go back` / `Enter to confirm · Esc to cancel`, and the model did not change (`⎿ Kept model as Opus 5.5` after Esc). The pane path now reads the pane for up to three seconds after a `/model` send and presses Enter when that dialog is showing, which selects the default "Yes" — the command the caller already asked for. Every other allowlisted command is untouched: `/effort` lands without a dialog, and a bare Enter on an idle composer would submit an empty turn, so the confirm is gated on both the command prefix and the dialog's own two phrases. Change set: `pkg/model_switch_confirm.go`, `pkg/model_switch_confirm_test.go`, `pkg/run_slash_command.go`, `CHANGELOG.md`.
+
 ## v0.416.0
 
 - feat: **`pkg/goalcondition` is the Go home of the `/goal` condition emitter.** Ported from `scripts/goal-condition.py` with identical arguments, stdout and exit codes (0 emitted · 1 no form fits · 2 unresolvable · 3 no Success Criteria · 4 headless/cluster row · 6 usage). `Emitter.Run` reads the task file (via `vault-cli task show` or `--file`), inlines every Success Criteria bullet, and picks the first of the `full` / `compact` / `probe` forms that fits the caps; the disk probe stays in every form. The Python script stays in place until its consumer `spawn-goal.py` (wrapper ticks) ports. Change set: `pkg/goalcondition/goalcondition.go`, `pkg/goalcondition/goalcondition_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
