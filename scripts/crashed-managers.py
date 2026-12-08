@@ -10,11 +10,13 @@ holds approved work nobody opened?"* — and was removed from the round on the o
 
 The detection already exists in two pieces and neither is rebuilt here:
 
-  * `scripts/manager-liveness.py --state` classifies a subject `OK` / `STALE` / `STOPPED` /
-    `SLEEPING` / `UNARMED` / `INVALID`. `STALE` is the lapsed loop; `STOPPED` is a
+  * `scripts/manager-liveness.py --state` classifies a subject `OK` / `STALE` / `LAPSED` /
+    `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID`. `STALE` (dead loop) and `LAPSED` (alive but
+    past the hard cap, so it will not re-arm) are the two lapsed readings; `STOPPED` is a
     deliberate stand-down and `SLEEPING` is a date-gated wait — neither is **ever** a crash.
   * `scripts/session-liveness.py --check <id>` answers whether the manager session still
-    exists. `ABSENT` is an abandoned record; `LIVE` with a `STALE` cadence is the crash.
+    exists. `ABSENT` is an abandoned record; `LIVE` with a `STALE` or `LAPSED` cadence is the
+    crash.
 
 What was missing is the card, and the *population*. `scripts/topic-keepalive.py --branch goal`
 was the goal keep-alive, but it is retired (`docs/fleet-surface.md:1238` — "no `--goal`
@@ -123,9 +125,11 @@ POST_TIMEOUT = 60
 # detail) — and `IDLE` means a round and that work signal are both old while the gate is still
 # watching, i.e. armed and woken but producing nothing. Nothing here cards it; the topic tier
 # is what acts on a slot that produces nothing.
-# `WORKING` (no round, but the transcript moved) is not a lapse either, and neither is
-# `LAPSED` — past the hard cap the arm file is dead while the transcript still moves. LAPSED
-# names that state so the keep-alive leg can count it; it is not in any restart set.
+# `WORKING` (no round, but the transcript moved) is not a lapse. `LAPSED` (2026-12-08) IS one:
+# past the hard cap the arm file is dead while the transcript still moves, so the manager is
+# alive but will never be woken again — the harder case to notice, because its session reads
+# LIVE. It is carded like STALE, and is deliberately not in any restart set: the keep-alive legs
+# act on STALE / INVALID only, so naming the lapse does not restart a mid-turn manager.
 #: `EXITED` (2026-11-18) is a FRESH arm record naming a session that is gone. It is here so a
 #: positive identification is not folded into `PROBE_FAILED` — "this manager exited" and "the
 #: probe could not answer" are different facts. Not in any restart set, for the same reason as
@@ -508,7 +512,8 @@ def cadence_state(name: str, branch: str) -> str:
     transcript, resolved from the session id `--arm` records — so `OK` means a round OR work
     inside the limit, and `IDLE` means a live gate is watching a manager with neither. `IDLE`
     is in `CADENCE_STATES` (a state, not a probe failure) and is NOT a lapse, so it does not
-    card; `STALE` — no round, no work, no gate — is the only lapsed reading.
+    card; `STALE` — no round, no work, no gate — and `LAPSED` — past the hard cap with a moving
+    transcript — are the two lapsed readings, and both card.
     """
 
     def probe() -> str:
@@ -577,9 +582,9 @@ def evaluate(vault: str, branch: str, base: str) -> dict:
     if row["state"] == PROBE_FAILED:
         row["reason"] = "cadence probe could not answer — a probe failure is never a lapse"
         return row
-    if row["state"] != "STALE":
+    if row["state"] not in ("STALE", "LAPSED"):
         row["reason"] = (
-            f"cadence {row['state']} — only STALE is a lapse "
+            f"cadence {row['state']} — only STALE / LAPSED is a lapse "
             "(STOPPED is a stand-down, SLEEPING is a date-gated wait)"
         )
         return row
