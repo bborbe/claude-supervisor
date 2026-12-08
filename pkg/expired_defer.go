@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // This is a port of claude-supervisor's `scripts/expired-defer.py`. It keeps that
@@ -88,10 +90,15 @@ type ExpiredDeferRow struct {
 
 // ExpiredDeferConfig is one scan's inputs.
 type ExpiredDeferConfig struct {
-	// Roots is the repeatable `--root`; empty uses ExpiredDeferDefaultRoots.
+	// Roots is the repeatable `--root`. The caller supplies the default; this package
+	// deliberately carries no home-directory path.
 	Roots []string
-	// Today is `--today` (`YYYY-MM-DD`); empty uses the local date.
+	// Today is `--today` (`YYYY-MM-DD`); empty uses Now.
 	Today string
+	// Now is the clock an empty Today reads. Nil uses the wall clock, which is the one
+	// place this package touches it — injected so a test never depends on the day it
+	// runs.
+	Now func() time.Time
 	// JSON selects the detail envelope instead of the count line.
 	JSON bool
 	// Check exits 10 when the count is non-zero.
@@ -115,17 +122,6 @@ type expiredDeferJSONFailure struct {
 	Rows     []ExpiredDeferRow `json:"rows"`
 }
 
-// ExpiredDeferDefaultRoots are the three task roots the vault's regression metric
-// names. `private-agent` keeps its tasks under `tasks/`; the two Obsidian vaults use
-// the numbered `25 Tasks/`.
-func ExpiredDeferDefaultRoots() []string {
-	return []string{
-		expandedDir("~/Documents/Obsidian/private-personal/25 Tasks"),
-		expandedDir("~/Documents/Obsidian/private-agent/tasks"),
-		expandedDir("~/Documents/Obsidian/seibert-personal/25 Tasks"),
-	}
-}
-
 // RunExpiredDefer scans every root and returns the process exit code.
 //
 // A root that does not exist is skipped **and named on stderr**, never silently
@@ -136,16 +132,17 @@ func RunExpiredDefer(
 	stdout io.Writer,
 	stderr io.Writer,
 ) int {
-	today, err := expiredDeferToday(cfg.Today)
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	today, err := expiredDeferToday(ctx, cfg.Today, now())
 	if err != nil {
 		fmt.Fprintf(stderr, "expired-defer: %s\n", err)
 		return ExpiredDeferExitUsage
 	}
 	roots := cfg.Roots
-	if len(roots) == 0 {
-		roots = ExpiredDeferDefaultRoots()
-	}
-	rows, problems := ExpiredDeferScan(roots, today)
+	rows, problems := ExpiredDeferScan(ctx, roots, today)
 	for _, problem := range problems {
 		fmt.Fprintf(stderr, "expired-defer: %s\n", problem)
 	}
@@ -200,15 +197,14 @@ func expiredDeferNonNilRows(rows []ExpiredDeferRow) []ExpiredDeferRow {
 	return rows
 }
 
-// expiredDeferToday resolves `--today`, or the local date.
-func expiredDeferToday(value string) (time.Time, error) {
+// expiredDeferToday resolves `--today`, or the date `now` falls on.
+func expiredDeferToday(ctx context.Context, value string, now time.Time) (time.Time, error) {
 	if strings.TrimSpace(value) == "" {
-		now := time.Now()
 		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), nil
 	}
 	parsed, err := time.Parse("2006-01-02", strings.TrimSpace(value))
 	if err != nil {
-		return time.Time{}, fmt.Errorf("--today is not a YYYY-MM-DD date: %q", value)
+		return time.Time{}, errors.Errorf(ctx, "--today is not a YYYY-MM-DD date: %q", value)
 	}
 	return parsed, nil
 }
@@ -219,16 +215,31 @@ func expiredDeferToday(value string) (time.Time, error) {
 // A missing root, an unwalkable directory and an unreadable file all land in
 // `problems`, never in a silent skip: the caller prints `UNKNOWN (read failed)` rather
 // than a number it cannot stand behind.
-func ExpiredDeferScan(roots []string, today time.Time) ([]ExpiredDeferRow, []string) {
+//
+// ⚠️ **The walk is cancellable.** A full three-root scan measured over 300 s on a loaded
+// host, so a caller whose turn ends must be able to stop it rather than wait out a scan
+// nobody will read.
+func ExpiredDeferScan(
+	ctx context.Context,
+	roots []string,
+	today time.Time,
+) ([]ExpiredDeferRow, []string) {
 	rows := make([]ExpiredDeferRow, 0)
 	problems := make([]string, 0)
 	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			problems = append(problems, "scan cancelled: "+err.Error())
+			return rows, problems
+		}
 		info, err := os.Stat(root)
 		if err != nil || !info.IsDir() {
 			problems = append(problems, "root does not exist: "+root)
 			continue
 		}
 		walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("cannot walk %s: %v", path, err))
 				return nil
@@ -249,7 +260,7 @@ func ExpiredDeferScan(roots []string, today time.Time) ([]ExpiredDeferRow, []str
 			}
 			return nil
 		})
-		if walkErr != nil {
+		if walkErr != nil && !errors.Is(walkErr, context.Canceled) {
 			problems = append(problems, fmt.Sprintf("cannot walk %s: %v", root, walkErr))
 		}
 	}

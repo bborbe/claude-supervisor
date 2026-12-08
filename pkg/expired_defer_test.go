@@ -94,7 +94,7 @@ func TestExpiredDeferScan(t *testing.T) {
 	fixture := loadExpiredDeferFixture(t)
 	root := writeExpiredDeferTree(t)
 	rows, problems := ExpiredDeferScan(
-		[]string{root, filepath.Join(root, "missing")}, expiredDeferTestToday(t))
+		t.Context(), []string{root, filepath.Join(root, "missing")}, expiredDeferTestToday(t))
 
 	got := make([]map[string]string, 0, len(rows))
 	for _, row := range rows {

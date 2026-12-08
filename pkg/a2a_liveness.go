@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -58,26 +57,6 @@ const (
 	// A2ALivenessTimeout bounds one read and one probe, as the Python's 10 s did.
 	A2ALivenessTimeout = 10 * time.Second
 
-	// A2ALivenessLive is a live remote worker.
-	A2ALivenessLive = "LIVE"
-	// A2ALivenessFinished is a remote worker a stop record names — ended on purpose.
-	A2ALivenessFinished = "FINISHED"
-	// A2ALivenessOrphan is a readable ledger with no stop and every id positively
-	// not-live.
-	A2ALivenessOrphan = "ORPHAN"
-	// A2ALivenessUnverified is the question not answered.
-	A2ALivenessUnverified = "UNVERIFIED"
-	// A2ALivenessNotRemote is a row that is not this rule's business.
-	A2ALivenessNotRemote = "NOT-REMOTE"
-
-	// A2ALivenessExitLive and the rest mirror the verdicts, so a caller reads a token
-	// rather than a magic number.
-	A2ALivenessExitLive       = 0
-	A2ALivenessExitFinished   = 1
-	A2ALivenessExitOrphan     = 2
-	A2ALivenessExitUnverified = 3
-	A2ALivenessExitNotRemote  = 4
-
 	// A2ALivenessStopField is the field `stop_agent` writes. Named here once; the
 	// reader and the writer must agree.
 	A2ALivenessStopField = "stopped_at"
@@ -86,6 +65,36 @@ const (
 	a2aLivenessProbeLive   = 0
 	a2aLivenessProbeAbsent = 1
 )
+
+// A2ALivenessVerdict is the answer for one task's remote row.
+type A2ALivenessVerdict string
+
+const (
+	// A2ALivenessLive is a live remote worker.
+	A2ALivenessLive A2ALivenessVerdict = "LIVE"
+	// A2ALivenessFinished is a remote worker a stop record names — ended on purpose.
+	A2ALivenessFinished A2ALivenessVerdict = "FINISHED"
+	// A2ALivenessOrphan is a readable ledger with no stop and every id positively
+	// not-live.
+	A2ALivenessOrphan A2ALivenessVerdict = "ORPHAN"
+	// A2ALivenessUnverified is the question not answered.
+	A2ALivenessUnverified A2ALivenessVerdict = "UNVERIFIED"
+	// A2ALivenessNotRemote is a row that is not this rule's business.
+	A2ALivenessNotRemote A2ALivenessVerdict = "NOT-REMOTE"
+)
+
+// a2aLivenessExitCodes is the verdict → exit-code collection, so a caller reads a token
+// rather than a magic number and an unknown verdict cannot invent a code.
+var a2aLivenessExitCodes = map[A2ALivenessVerdict]int{
+	A2ALivenessLive:       0,
+	A2ALivenessFinished:   1,
+	A2ALivenessOrphan:     2,
+	A2ALivenessUnverified: 3,
+	A2ALivenessNotRemote:  4,
+}
+
+// String renders the verdict as the token the caller prints.
+func (v A2ALivenessVerdict) String() string { return string(v) }
 
 // a2aLivenessRemoteTargets are the A2A spawn targets. A row carrying one of these is
 // the row this rule owns.
@@ -113,9 +122,13 @@ type A2ALivenessProbes struct {
 type A2ALivenessConfig struct {
 	// TaskFile is the task whose row to resolve.
 	TaskFile string
-	// Endpoint is `--endpoint`; empty falls through to `$ATTENTION_STORE_URL`, then
+	// Endpoint is `--endpoint`; empty falls through to EndpointEnv, then
 	// A2ALivenessEndpointDefault.
 	Endpoint string
+	// EndpointEnv is the caller's read of `$ATTENTION_STORE_URL`. It is passed in
+	// rather than looked up so the decision layer has no process-environment
+	// dependency a test cannot set per case.
+	EndpointEnv string
 	// ScriptsDir holds `session-ids.py` and `session-liveness.py`; empty uses the
 	// deployed marketplace clone.
 	ScriptsDir string
@@ -148,10 +161,10 @@ func RunA2ALiveness(
 	if !ok || len(ids) == 0 {
 		fmt.Fprintf(stdout, "%s — no session id could be read from %s\n",
 			A2ALivenessUnverified, cfg.TaskFile)
-		return A2ALivenessExitUnverified
+		return a2aLivenessExitCodes[A2ALivenessUnverified]
 	}
 
-	rows, readable := probes.Ledger(ctx, A2ALivenessEndpoint(cfg.Endpoint))
+	rows, readable := probes.Ledger(ctx, A2ALivenessEndpoint(cfg.Endpoint, cfg.EndpointEnv))
 	var ledger []map[string]interface{}
 	if readable {
 		ledger = rows
@@ -166,37 +179,33 @@ func RunA2ALiveness(
 		liveness[id] = nil
 	}
 
-	result := A2ALivenessVerdict(ledger, readable, ids, liveness)
+	result := A2ALivenessDecide(ledger, readable, ids, liveness)
 	fmt.Fprintf(stdout, "%s — %s\n", result, cfg.TaskFile)
 	return A2ALivenessExitCode(result)
 }
 
 // A2ALivenessEndpoint resolves the store's base URL, the way every other reader in this
 // plugin resolves it.
-func A2ALivenessEndpoint(explicit string) string {
+//
+// ⚠️ **The environment value is an argument, not a lookup.** Reading `$ATTENTION_STORE_URL`
+// here would put a process-environment dependency in the decision layer, where a test
+// cannot set it per case; the caller (the flag wiring) owns that read.
+func A2ALivenessEndpoint(explicit string, envValue string) string {
 	if explicit != "" {
 		return strings.TrimRight(explicit, "/")
 	}
-	if env := os.Getenv("ATTENTION_STORE_URL"); env != "" {
-		return strings.TrimRight(env, "/")
+	if envValue != "" {
+		return strings.TrimRight(envValue, "/")
 	}
 	return A2ALivenessEndpointDefault
 }
 
 // A2ALivenessExitCode maps a verdict to its exit code.
-func A2ALivenessExitCode(verdict string) int {
-	switch verdict {
-	case A2ALivenessLive:
-		return A2ALivenessExitLive
-	case A2ALivenessFinished:
-		return A2ALivenessExitFinished
-	case A2ALivenessOrphan:
-		return A2ALivenessExitOrphan
-	case A2ALivenessNotRemote:
-		return A2ALivenessExitNotRemote
-	default:
-		return A2ALivenessExitUnverified
+func A2ALivenessExitCode(verdict A2ALivenessVerdict) int {
+	if code, ok := a2aLivenessExitCodes[verdict]; ok {
+		return code
 	}
+	return a2aLivenessExitCodes[A2ALivenessUnverified]
 }
 
 // A2ALivenessParseLedgerRows returns the ledger's rows, or ok=false when the read did
@@ -290,12 +299,12 @@ func A2ALivenessStoppedState(row map[string]interface{}) string {
 // BEFORE orphan, because ORPHAN is the one verdict that authorises stop+recreate —
 // reading a deliberately stopped worker as an orphan resurrects work someone ended on
 // purpose. Every remaining path fails to UNVERIFIED, never to ORPHAN.
-func A2ALivenessVerdict(
+func A2ALivenessDecide(
 	rows []map[string]interface{},
 	readable bool,
 	ids []string,
 	liveness map[string]interface{},
-) string {
+) A2ALivenessVerdict {
 	if !readable || len(ids) == 0 {
 		return A2ALivenessUnverified
 	}

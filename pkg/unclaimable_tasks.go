@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // This is a port of claude-supervisor's `scripts/unclaimable-tasks.py`: the fleet
@@ -127,7 +129,7 @@ func RunUnclaimableTasks(
 		roots = resolved
 	}
 
-	found, unreadableCount := UnclaimableScan(roots)
+	found, unreadableCount := UnclaimableScan(ctx, roots)
 	unreadable = unreadableCount
 	recent := make([]UnclaimableRow, 0)
 	undated := make([]UnclaimableRow, 0)
@@ -215,9 +217,9 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
 	out, err := command.Output()
 	if err != nil {
-		return nil, fmt.Errorf(
+		return nil, errors.Wrapf(ctx, err,
 			"no agent runtime vault resolved from vault-cli config; "+
-				"refusing to report 'none' for a pass that scanned nothing: %w", err)
+				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	var vaults []struct {
 		Path     string `json:"path"`
@@ -225,9 +227,9 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 		GoalsDir string `json:"goals_dir"`
 	}
 	if err := json.Unmarshal(out, &vaults); err != nil {
-		return nil, fmt.Errorf(
+		return nil, errors.Wrapf(ctx, err,
 			"no agent runtime vault resolved from vault-cli config; "+
-				"refusing to report 'none' for a pass that scanned nothing: %w", err)
+				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	roots := make([]string, 0)
 	for _, vault := range vaults {
@@ -249,8 +251,8 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 		}
 	}
 	if len(roots) == 0 {
-		return nil, fmt.Errorf(
-			"no agent runtime vault resolved from vault-cli config; " +
+		return nil, errors.Errorf(ctx,
+			"no agent runtime vault resolved from vault-cli config; "+
 				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	return roots, nil
@@ -258,16 +260,25 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 
 // UnclaimableScan returns the unclaimable rows under the roots, sorted newest first, and
 // the number of files it could not read.
-func UnclaimableScan(roots []string) ([]UnclaimableRow, int) {
+//
+// ⚠️ **The walk is cancellable**, so a caller whose turn ends stops rather than reading
+// a few thousand task files nobody will render.
+func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int) {
 	found := make([]UnclaimableRow, 0)
 	unreadable := 0
 	for _, root := range roots {
+		if ctx.Err() != nil {
+			break
+		}
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			unreadable++
 			continue
 		}
 		for _, entry := range entries {
+			if ctx.Err() != nil {
+				break
+			}
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 				continue
 			}

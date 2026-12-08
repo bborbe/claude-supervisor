@@ -99,10 +99,23 @@ func runSweepBucketsMode(ctx context.Context) int {
 		return pkg.SweepBucketsExitUsage
 	}
 	return pkg.RunSweepBuckets(ctx, pkg.SweepBucketsConfig{
-		Subjects: sweepBucketsSubjects,
-		BaseURL:  *sweepBucketsBaseURL,
-		JSON:     mode == "json",
+		Subjects:   sweepBucketsSubjects,
+		BaseURL:    *sweepBucketsBaseURL,
+		BaseURLEnv: os.Getenv("SUPERVISOR_WRAPPER_URL"),
+		JSON:       mode == "json",
 	}, os.Stdout, os.Stderr)
+}
+
+// expiredDeferDefaultRoots are the three task roots the vault's regression metric names.
+// `private-agent` keeps its tasks under `tasks/`; the two Obsidian vaults use the
+// numbered `25 Tasks/`. They live here rather than in `pkg` so the library carries no
+// home-directory path.
+func expiredDeferDefaultRoots() []string {
+	return []string{
+		expandHome("~/Documents/Obsidian/private-personal/25 Tasks"),
+		expandHome("~/Documents/Obsidian/private-agent/tasks"),
+		expandHome("~/Documents/Obsidian/seibert-personal/25 Tasks"),
+	}
 }
 
 func runExpiredDeferMode(ctx context.Context) int {
@@ -111,8 +124,12 @@ func runExpiredDeferMode(ctx context.Context) int {
 		fmt.Fprintf(os.Stderr, "unknown -expired-defer-mode %q (want text, json or check)\n", mode)
 		return pkg.ExpiredDeferExitUsage
 	}
+	roots := expiredDeferRoots
+	if len(roots) == 0 {
+		roots = expiredDeferDefaultRoots()
+	}
 	return pkg.RunExpiredDefer(ctx, pkg.ExpiredDeferConfig{
-		Roots: expiredDeferRoots,
+		Roots: roots,
 		Today: *expiredDeferToday,
 		JSON:  mode == "json",
 		Check: mode == "check",
@@ -121,9 +138,10 @@ func runExpiredDeferMode(ctx context.Context) int {
 
 func runA2ALivenessMode(ctx context.Context) int {
 	return pkg.RunA2ALiveness(ctx, pkg.A2ALivenessConfig{
-		TaskFile:   *a2aLivenessTask,
-		Endpoint:   *a2aLivenessEndpoint,
-		ScriptsDir: *a2aLivenessScriptsDir,
+		TaskFile:    *a2aLivenessTask,
+		Endpoint:    *a2aLivenessEndpoint,
+		EndpointEnv: os.Getenv("ATTENTION_STORE_URL"),
+		ScriptsDir:  *a2aLivenessScriptsDir,
 	}, os.Stdout, os.Stderr)
 }
 

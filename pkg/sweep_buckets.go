@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -82,9 +81,12 @@ type SweepBucketCount struct {
 type SweepBucketsConfig struct {
 	// Subjects is the repeatable `--subject`. At least one is required.
 	Subjects []string
-	// BaseURL is `--base-url`; empty falls through to `$SUPERVISOR_WRAPPER_URL`,
-	// then SweepBucketsDefaultBaseURL.
+	// BaseURL is `--base-url`; empty falls through to BaseURLEnv, then
+	// SweepBucketsDefaultBaseURL.
 	BaseURL string
+	// BaseURLEnv is the caller's read of `$SUPERVISOR_WRAPPER_URL`. It is passed in
+	// rather than looked up so this package has no process-environment dependency.
+	BaseURLEnv string
 	// JSON selects the machine-readable envelope instead of the text line.
 	JSON bool
 	// Client overrides the HTTP client. Empty builds the default one: a 10 s bound
@@ -143,7 +145,7 @@ func RunSweepBuckets(
 			return SweepBucketsExitUsage
 		}
 	}
-	baseURL, problem := SweepBucketsResolveBaseURL(cfg.BaseURL)
+	baseURL, problem := SweepBucketsResolveBaseURL(cfg.BaseURL, cfg.BaseURLEnv)
 	if problem != "" {
 		fmt.Fprintf(stderr, "bad-base-url: %s\n", problem)
 		return SweepBucketsExitUsage
@@ -233,10 +235,10 @@ func SweepBucketsDefaultClient() *http.Client {
 // ⚠️ **An ORIGIN, with no path.** A base URL carrying a path would hit
 // `<path>/api/1.0/sweep` and collect a route-level 404 — which a caller cannot tell
 // from a gate that is down.
-func SweepBucketsResolveBaseURL(cliValue string) (string, string) {
+func SweepBucketsResolveBaseURL(cliValue string, envValue string) (string, string) {
 	raw := strings.TrimSpace(cliValue)
 	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("SUPERVISOR_WRAPPER_URL"))
+		raw = strings.TrimSpace(envValue)
 	}
 	if raw == "" {
 		raw = SweepBucketsDefaultBaseURL

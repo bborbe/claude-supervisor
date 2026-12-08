@@ -49,7 +49,8 @@ func loadSweepBucketsFixture(t *testing.T) sweepBucketsFixture {
 }
 
 func TestSweepBucketsResolveBaseURL(t *testing.T) {
-	t.Setenv("SUPERVISOR_WRAPPER_URL", "")
+	// The environment value is an ARGUMENT, never a lookup: an empty one here is what
+	// the flag wiring passes when `$SUPERVISOR_WRAPPER_URL` is unset.
 	for _, row := range loadSweepBucketsFixture(t).ResolveBaseURL {
 		input := ""
 		if row.In != nil {
@@ -63,13 +64,20 @@ func TestSweepBucketsResolveBaseURL(t *testing.T) {
 		if row.Problem != nil {
 			wantProblem = *row.Problem
 		}
-		origin, problem := SweepBucketsResolveBaseURL(input)
+		origin, problem := SweepBucketsResolveBaseURL(input, "")
 		if origin != wantOrigin {
 			t.Errorf("resolve(%q) origin = %q, want %q", input, origin, wantOrigin)
 		}
 		if problem != wantProblem {
 			t.Errorf("resolve(%q) problem = %q, want %q", input, problem, wantProblem)
 		}
+	}
+}
+
+func TestSweepBucketsResolveBaseURLFallsThroughToTheEnvironmentValue(t *testing.T) {
+	origin, problem := SweepBucketsResolveBaseURL("", "http://127.0.0.1:18091")
+	if problem != "" || origin != "http://127.0.0.1:18091" {
+		t.Fatalf("origin = %q, problem = %q", origin, problem)
 	}
 }
 

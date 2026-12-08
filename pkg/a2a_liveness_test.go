@@ -95,7 +95,7 @@ func TestA2ALivenessVerdict(t *testing.T) {
 		// A nil `rows` in the fixture is the unreadable-ledger case; the capture
 		// records it as JSON null, which decodes to a nil slice.
 		readable := row.Rows != nil
-		if got := A2ALivenessVerdict(row.Rows, readable, row.IDs, row.Liveness); got != row.Verdict {
+		if got := A2ALivenessDecide(row.Rows, readable, row.IDs, row.Liveness); string(got) != row.Verdict {
 			t.Errorf("%s: verdict = %q, want %q", row.Case, got, row.Verdict)
 		}
 	}

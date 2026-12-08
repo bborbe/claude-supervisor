@@ -107,7 +107,7 @@ func TestUnclaimableWindowDate(t *testing.T) {
 func TestUnclaimableScan(t *testing.T) {
 	fixture := loadUnclaimableFixture(t)
 	root := writeUnclaimableTree(t)
-	found, unreadable := UnclaimableScan([]string{root})
+	found, unreadable := UnclaimableScan(t.Context(), []string{root})
 	if unreadable != 0 {
 		t.Fatalf("unreadable = %d, want 0", unreadable)
 	}
