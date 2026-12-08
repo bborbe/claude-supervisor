@@ -24,6 +24,19 @@ func WithLiveness(liveness Liveness) SupervisorOption {
 	}
 }
 
+// WithSessionLocks gives the supervisor the lock set every other turn writer
+// takes, so an inbox delivery is never written between two steps of a running
+// sequence — where its result would be read as that step's close.
+//
+// It must be the same instance the handlers and the sequencer use. Omitted, a
+// delivery respects no lock, which is correct only where nothing else writes
+// turns.
+func WithSessionLocks(locks *SessionLocks) SupervisorOption {
+	return func(s *supervisor) {
+		s.locks = locks
+	}
+}
+
 // WithParkCauseReader gives the supervisor a reader for what the record says
 // happened to a park, so a timeout denial names its cause instead of returning
 // one sentence for two different failures.

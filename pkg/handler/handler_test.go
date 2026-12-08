@@ -66,6 +66,14 @@ type fakeSupervisor struct {
 	question *pkg.Question
 	// answerCalls counts Answer calls, so a spec can prove a refusal preceded it.
 	answerCalls int
+	// enqueued and enqueuedIDs record every Enqueue call, inboxItems is what Inbox
+	// lists (nil on purpose by default, the case the route must render as `[]`),
+	// inboxDeduplicated is the flag Enqueue reports and inboxErr forces a refusal.
+	enqueued          []pkg.InboxRequest
+	enqueuedIDs       []string
+	inboxItems        []pkg.InboxItem
+	inboxDeduplicated bool
+	inboxErr          error
 }
 
 // popModel returns the next queued model, or "" once the queue is empty.
@@ -185,6 +193,33 @@ func (f *fakeSupervisor) Drain(_ context.Context, _ time.Duration) pkg.DrainRepo
 }
 
 func (f *fakeSupervisor) EnforceStartupDeadline(_ context.Context) int { return 0 }
+
+// Enqueue records the request and answers with a canned item, so a spec can
+// assert both what the route passed through and what it rendered.
+func (f *fakeSupervisor) Enqueue(
+	_ context.Context, id string, request pkg.InboxRequest,
+) (pkg.InboxItem, bool, error) {
+	if f.inboxErr != nil {
+		return pkg.InboxItem{}, false, f.inboxErr
+	}
+	f.enqueuedIDs = append(f.enqueuedIDs, id)
+	f.enqueued = append(f.enqueued, request)
+	return pkg.InboxItem{
+		ID:    "item-1",
+		Kind:  pkg.MessageInboxItemKind,
+		Text:  request.Text,
+		State: pkg.AcceptedInboxItemState,
+	}, f.inboxDeduplicated, nil
+}
+
+func (f *fakeSupervisor) Inbox(_ context.Context, _ string) ([]pkg.InboxItem, error) {
+	if f.inboxErr != nil {
+		return nil, f.inboxErr
+	}
+	return f.inboxItems, nil
+}
+
+func (f *fakeSupervisor) SweepInbox(_ context.Context) {}
 
 // openSupervisor hands the events route a LIVE channel instead of fakeSupervisor's
 // closed one, so a spec can write to the stream after the server's write deadline has
