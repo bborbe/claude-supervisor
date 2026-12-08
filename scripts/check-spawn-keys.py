@@ -61,6 +61,7 @@ def wrapper_root():
     candidates = []
     if os.environ.get("CLAUDE_WRAPPER_SRC"):
         candidates.append(os.environ["CLAUDE_WRAPPER_SRC"])
+    candidates.append(str(ROOT))
     candidates.append(str(pathlib.Path.home() / "Documents" / "workspaces" / "claude-wrapper"))
     candidates.append(str(ROOT.parent / "claude-wrapper"))
     for candidate in candidates:
