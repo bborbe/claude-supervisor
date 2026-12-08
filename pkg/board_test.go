@@ -1,0 +1,972 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/json"
+	stderrors "errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// boardSupervisor is a Supervisor whose List and Answer are the only methods the
+// delivery path reaches. The embedded interface supplies the rest and panics if
+// a test ever drives a method it did not fake, which is the signal we want.
+type boardSupervisor struct {
+	Supervisor
+	sessions  []Session
+	listErr   error
+	answerErr error
+	answered  []Answer
+	// answeredIDs records the session id each answer was sent to, so a spec can
+	// assert the routing target rather than only that something was answered.
+	answeredIDs []string
+}
+
+func (b *boardSupervisor) List(ctx context.Context) ([]Session, error) {
+	if b.listErr != nil {
+		return nil, b.listErr
+	}
+	return b.sessions, nil
+}
+
+func (b *boardSupervisor) Answer(
+	ctx context.Context,
+	id string,
+	requestID string,
+	answer Answer,
+) error {
+	if b.answerErr != nil {
+		return b.answerErr
+	}
+	b.answered = append(b.answered, answer)
+	b.answeredIDs = append(b.answeredIDs, id)
+	return nil
+}
+
+// boardStore is the attention store in memory.
+type fakeBoardStore struct {
+	items    []BoardItem
+	getErr   error
+	openErr  error
+	attempts []string
+	// carriers records the carrier of each recorded attempt, so a spec can assert
+	// the reason suffix (`:park-gone`) rather than only the outcome.
+	carriers  []string
+	targets   []string
+	openCalls int
+	answers   []string
+	// answerRequestIDs records the request id each close named, so a spec can
+	// assert the card was stamped with the gate it settled rather than only that
+	// something answered it.
+	answerRequestIDs []string
+	answerErr        error
+}
+
+func (s *fakeBoardStore) Open(ctx context.Context) ([]BoardItem, error) {
+	s.openCalls++
+	return s.items, s.openErr
+}
+
+func (s *fakeBoardStore) Answer(
+	ctx context.Context,
+	itemID string,
+	answeredBy string,
+	resolvedBy string,
+	decision string,
+	requestID string,
+) error {
+	s.answers = append(s.answers, itemID+"="+answeredBy+":"+decision)
+	s.answerRequestIDs = append(s.answerRequestIDs, requestID)
+	return s.answerErr
+}
+
+func (s *fakeBoardStore) Get(ctx context.Context, itemID string) (BoardItem, error) {
+	if s.getErr != nil {
+		return BoardItem{}, s.getErr
+	}
+	for _, item := range s.items {
+		if item.ItemID == itemID {
+			return item, nil
+		}
+	}
+	return BoardItem{}, stderrors.New("no such item " + itemID)
+}
+
+func (s *fakeBoardStore) RecordAttempt(
+	ctx context.Context,
+	itemID string,
+	carrier string,
+	outcome string,
+	targetSession string,
+) error {
+	s.attempts = append(s.attempts, itemID+"="+outcome)
+	s.carriers = append(s.carriers, carrier)
+	s.targets = append(s.targets, targetSession)
+	return nil
+}
+
+// fakeAnswerTier is an AnswerTierResolver whose verdict is fixed. `seen` records
+// the answerer the board arm passed, so a blank one — which the real probe
+// rejects — fails a test rather than silently disabling the rule.
+type fakeAnswerTier struct {
+	tier    AnswerTier
+	failure string
+	seen    *string
+}
+
+func (f fakeAnswerTier) Resolve(
+	ctx context.Context,
+	worker string,
+	answerer string,
+) (AnswerTier, string) {
+	if f.seen != nil {
+		*f.seen = answerer
+	}
+	return f.tier, f.failure
+}
+
+// parkedSession is one headless child holding a permission park.
+func parkedSession(mode string) *Session {
+	return &Session{
+		ID:        "session-1",
+		Cwd:       "/tmp",
+		Mode:      mode,
+		StartedAt: time.Now(),
+		Question: &Question{
+			RequestID:   "req-1",
+			ToolName:    "Bash",
+			Kind:        AnswerKindPermission,
+			RequestedAt: time.Now(),
+		},
+	}
+}
+
+func permissionItem(resolvedBy string) BoardItem {
+	return BoardItem{
+		ItemID:          "item-1",
+		State:           "answered",
+		AnswerMechanism: "permission",
+		ProducerID:      "session-1",
+		Decision:        "allow",
+		ResolvedBy:      resolvedBy,
+	}
+}
+
+var _ = ginkgo.Describe("board delivery", func() {
+	ginkgo.Describe("the arm guard", func() {
+		// ⚠️ A permission approval EXECUTES a command. This is the one class a
+		// scripted click must not be able to take, so the refusal is pinned here
+		// rather than left to the integration drill.
+		ginkgo.It("refuses a permission answer for a non-headless producer with no resolved_by", func() {
+			session := parkedSession("")
+			answer, ok := answerFor(permissionItem(""), "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(answer).To(gomega.Equal(Answer{}))
+		})
+
+		ginkgo.It("releases a headless producer's park", func() {
+			session := parkedSession("headless")
+			answer, ok := answerFor(permissionItem(""), "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(answer.Behavior).To(gomega.Equal("allow"))
+			gomega.Expect(answer.Kind).To(gomega.Equal(AnswerKindPermission))
+		})
+
+		ginkgo.It("releases a non-headless producer's park when the item carries resolved_by", func() {
+			session := parkedSession("")
+			answer, ok := answerFor(permissionItem("operator"), "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(answer.Behavior).To(gomega.Equal("allow"))
+		})
+
+		ginkgo.It("refuses an item that carries no decision", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.Decision = "maybe"
+
+			_, ok := answerFor(item, "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+	})
+
+	ginkgo.Describe("freshness", func() {
+		ginkgo.It("refuses an answer that predates the park it would settle", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.CreatedAt = session.Question.RequestedAt.Add(-time.Hour).Format(time.RFC3339)
+
+			_, ok := answerFor(item, "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("settles an answer given during the park", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.CreatedAt = session.Question.RequestedAt.Add(time.Second).Format(time.RFC3339)
+
+			_, ok := answerFor(item, "permission", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+		})
+	})
+
+	ginkgo.Describe("request identity", func() {
+		// ⚠️ A producer runs many parks over its life. A card answering an earlier
+		// gate must never settle the current one, and the current-park lookup alone
+		// is a producer-level join that cannot tell them apart.
+		ginkgo.It("refuses a card that names a gate other than the current park", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+		})
+
+		ginkgo.It("settles a card that names the current gate", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+			// The record names the session the arm actually typed into: without it a
+			// wrong-pane delivery is indistinguishable from a right one.
+			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
+		})
+
+		ginkgo.It("records a terminal park-gone attempt when the owner holds no park", func() {
+			// The park the card answers is gone: the session exists here but holds
+			// no question. A silent drop is indistinguishable from an answer no
+			// carrier tried, so the refusal must be recorded.
+			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp"}}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+		})
+
+		ginkgo.It("stays silent when the session is not this process's", func() {
+			// Not this process's session: a non-owner must not record an attempt,
+			// or ~N readers outvote the owner's real outcome.
+			supervisor := &boardSupervisor{}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), permissionItem(""), "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(store.attempts).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("settles a card that names no gate exactly as before", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), permissionItem(""), "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		ginkgo.It("refuses a message card that names a gate other than the current park", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.RequestID = "req-old"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "use the staging bucket"}
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+		})
+	})
+
+	ginkgo.Describe("the message arm", func() {
+		ginkgo.It("answers deny with the operator prefix, never allow", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "use the staging bucket"}
+
+			answer, ok := answerFor(item, "message", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			// An allow would run an AskUserQuestion in a tty-less session, where it
+			// waits and the worker exits unanswered.
+			gomega.Expect(answer.Behavior).To(gomega.Equal("deny"))
+			gomega.Expect(answer.Message).
+				To(gomega.Equal(OperatorPrefix + " use the staging bucket"))
+		})
+
+		ginkgo.It("answers a manager's answer in the manager's voice, never the operator's", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{
+				Kind:     "text",
+				Value:    "Manager answer, via supervisor: Approve",
+				Answerer: "manager",
+			}
+
+			answer, ok := answerFor(item, "message", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(answer.Behavior).To(gomega.Equal("deny"))
+			gomega.Expect(answer.Message).
+				To(gomega.Equal("Manager answer, via supervisor: Approve"))
+			gomega.Expect(answer.Message).NotTo(gomega.ContainSubstring("Operator answer"))
+		})
+
+		ginkgo.It("prefixes a bare manager label exactly once", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{Kind: "option", Value: "Approve", Answerer: "manager"}
+
+			answer, ok := answerFor(item, "message", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(answer.Message).
+				To(gomega.Equal("Manager answer, via supervisor: Approve"))
+		})
+
+		ginkgo.It("answers an explicit operator answer exactly as before", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "use the staging bucket", Answerer: "operator"}
+
+			answer, ok := answerFor(item, "message", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(answer.Message).
+				To(gomega.Equal(OperatorPrefix + " use the staging bucket"))
+		})
+
+		ginkgo.It("refuses a message card with no answer content", func() {
+			session := parkedSession("headless")
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+
+			_, ok := answerFor(item, "message", *session.Question, session)
+
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+	})
+
+	// ⚠️ Tested at three ends plus the read-failure arm: a resolved manager
+	// defers, no manager delivers, an unwired resolver delivers, and a probe read
+	// failure delivers. The unwired case is what catches a nil field shipped to
+	// production; "defer when unsure" would strand the worker on a 15-minute
+	// auto-deny.
+	ginkgo.Describe("the tier-aware question rule", func() {
+		questionSession := func() *Session {
+			session := parkedSession("headless")
+			session.Question.Kind = AnswerKindQuestion
+			session.Question.ToolName = "AskUserQuestion"
+			return session
+		}
+		questionItem := func() BoardItem {
+			item := permissionItem("")
+			item.AnswerMechanism = "message"
+			item.Answer = &BoardAnswer{Kind: "text", Value: "E2E-ALPHA"}
+			return item
+		}
+		synchronous := func(f func()) { f() }
+
+		ginkgo.It("defers to the manager channel when a manager is resolved", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			var seen string
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{
+					tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true},
+					seen: &seen,
+				},
+				async: synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			// answer-tier.py exits 2 on a blank answerer, so a blank one here would
+			// read as a probe failure and disable the rule in production.
+			gomega.Expect(seen).ToNot(gomega.BeEmpty())
+		})
+
+		ginkgo.It("delivers when no manager is resolved (cannot-tell)", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{Tier: AnswerTierCannotTell}},
+				async:      synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("deny"))
+		})
+
+		ginkgo.It("delivers when the resolver is unwired", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{Supervisor: supervisor, async: synchronous}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("delivers when the probe cannot be read", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*questionSession()}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{failure: "probe down"},
+				async:      synchronous,
+			}
+
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+		})
+
+		// ⚠️ SC2: the two arms must not both settle one park. The board arm sees
+		// the answered message card first and must contribute NOTHING; the single
+		// settle is the manager's `allow + answers`, which is the one that writes
+		// `answerer_kind: manager` (pkg/roster_mcp.go recordQuestionAnswerer). A
+		// second settle would be the deny+message arm overwriting the manager's.
+		ginkgo.It("settles a question park exactly once when the manager channel answers", func() {
+			session := questionSession()
+			supervisor := &boardSupervisor{sessions: []Session{*session}}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				AnswerTier: fakeAnswerTier{tier: AnswerTier{Expected: "mgr-1", Tier: "goal", Allowed: true}},
+				async:      synchronous,
+			}
+
+			// The board arm sees the answered message card and must not settle it.
+			err := delivery.deliver(context.Background(), questionItem(), "message")
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+
+			// The manager channel settles the park with allow + answers.
+			err = supervisor.Answer(context.Background(), session.ID, session.Question.RequestID, Answer{
+				Kind:     AnswerKindQuestion,
+				Behavior: "allow",
+				Answers:  map[string]string{"pick one": "Signal A"},
+			})
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+
+			// Exactly one settle, and it is the manager's — not the board's deny+message.
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("allow"))
+			gomega.Expect(supervisor.answered[0].Answers).ToNot(gomega.BeNil())
+		})
+	})
+
+	ginkgo.Describe("tick", func() {
+		ginkgo.It("drops a settled item from the watch set", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			store := &fakeBoardStore{items: []BoardItem{permissionItem("")}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.BeEmpty())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		// ⚠️ Deleting before delivering would discard the operator's answer on a
+		// transient failure and the park would fall through to its fail-open
+		// timeout. The item must stay watched so the next tick retries it.
+		ginkgo.It("keeps a failed delivery watched for the next tick", func() {
+			supervisor := &boardSupervisor{
+				sessions:  []Session{*parkedSession("headless")},
+				answerErr: stderrors.New("transport hiccup"),
+			}
+			store := &fakeBoardStore{items: []BoardItem{permissionItem("")}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.HaveKey("item-1"))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+		})
+
+		ginkgo.It("leaves a park alone when the store cannot be read", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			store := &fakeBoardStore{items: []BoardItem{permissionItem("")}, getErr: stderrors.New("gone")}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(watching).To(gomega.BeEmpty())
+		})
+	})
+})
+
+var _ = ginkgo.Describe("subject routing", func() {
+	ginkgo.DescribeTable("subjectSessionID resolves the card's subject",
+		func(item BoardItem, want string) {
+			gomega.Expect(subjectSessionID(item)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("owner ref names the subject", BoardItem{ProducerID: "manager", LivenessRef: "owner:worker"}, "worker"),
+		ginkgo.Entry("session ref names the subject", BoardItem{ProducerID: "manager", LivenessRef: "session:worker"}, "worker"),
+		ginkgo.Entry("heartbeat ref names the subject from its basename", BoardItem{ProducerID: "manager", LivenessRef: "heartbeat:/state/worker"}, "worker"),
+		ginkgo.Entry("no ref falls back to the producer", BoardItem{ProducerID: "worker"}, "worker"),
+		ginkgo.Entry("an unparseable ref falls back to the producer", BoardItem{ProducerID: "worker", LivenessRef: "garbage"}, "worker"),
+		ginkgo.Entry("an empty owner id falls back to the producer", BoardItem{ProducerID: "worker", LivenessRef: "owner:"}, "worker"),
+		ginkgo.Entry("a session-prefixed producer is stripped", BoardItem{ProducerID: "session:worker"}, "worker"),
+	)
+
+	ginkgo.It("routes a relayed card's answer to its subject, not its producer", func() {
+		worker := parkedSession("headless")
+		worker.ID = "worker"
+		manager := parkedSession("")
+		manager.ID = "manager"
+		supervisor := &boardSupervisor{sessions: []Session{*manager, *worker}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "manager"
+		item.LivenessRef = "owner:worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{"worker"}))
+	})
+
+	ginkgo.It("keeps producer routing for a card with no subject", func() {
+		worker := parkedSession("headless")
+		worker.ID = "worker"
+		supervisor := &boardSupervisor{sessions: []Session{*worker}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{"worker"}))
+	})
+
+	// A ref that parses but names a session the registry no longer holds resolves
+	// to NO owner, never to a stale one: falling back to the producer here would
+	// re-create the very defect this change fixes, delivering the worker's answer
+	// to the relaying manager.
+	ginkgo.It("does not fall back to the producer when the subject names no live session", func() {
+		manager := parkedSession("")
+		manager.ID = "manager"
+		supervisor := &boardSupervisor{sessions: []Session{*manager}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		item := permissionItem("")
+		item.ProducerID = "manager"
+		item.LivenessRef = "owner:worker"
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("answer close", func() {
+	ginkgo.Describe("settledCards", func() {
+		park := &Question{
+			RequestID:   "req-1",
+			Kind:        AnswerKindPermission,
+			ToolName:    "Bash",
+			RequestedAt: time.Now(),
+		}
+
+		ginkgo.It("returns the one open permission card for the answered park", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+				{ItemID: "b", State: "answered", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.HaveLen(1))
+			gomega.Expect(cards[0].ItemID).To(gomega.Equal("a"))
+		})
+
+		ginkgo.It("returns both when two open cards match the park", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+				{ItemID: "b", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.HaveLen(2))
+		})
+
+		ginkgo.It("ignores another producer's card", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s2", RequestID: "req-1"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("ignores a card that names a different request", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "other"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("matches a relayed card by its subject, not its producer", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "manager", LivenessRef: "owner:s1", RequestID: "req-1"},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.HaveLen(1))
+			gomega.Expect(cards[0].ItemID).To(gomega.Equal("a"))
+		})
+
+		ginkgo.It("does not match a relayed card for the manager's own id", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "manager", LivenessRef: "owner:s1", RequestID: "req-1"},
+			}, "manager", park)
+			gomega.Expect(cards).To(gomega.BeEmpty())
+		})
+	})
+
+	ginkgo.Describe("boardStore.Answer", func() {
+		ginkgo.It("posts answered_by, resolved_by, decision and the settled request id", func() {
+			var got map[string]string
+			var path string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path = r.URL.Path
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "req-1")).To(gomega.Succeed())
+			gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/answer"))
+			gomega.Expect(got).To(gomega.Equal(map[string]string{
+				"answered_by": "supervisor",
+				"resolved_by": "mgr-1",
+				"decision":    "allow",
+				"request_id":  "req-1",
+			}))
+		})
+
+		// A card class with no park behind it omits the field rather than sending
+		// an empty string: the store's own "no gate recorded" state is the absent
+		// key, and "" would read as a recorded value.
+		ginkgo.It("omits request_id when no gate is named", func() {
+			var got map[string]string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).To(gomega.Succeed())
+			gomega.Expect(got).To(gomega.Equal(map[string]string{
+				"answered_by": "supervisor",
+				"resolved_by": "mgr-1",
+				"decision":    "allow",
+			}))
+		})
+
+		ginkgo.It("treats 409 as already closed", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).To(gomega.Succeed())
+		})
+
+		ginkgo.It("fails on a server error", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			store := NewBoardStore(server.URL, nil)
+			gomega.Expect(store.Answer(context.Background(), "item-1", "supervisor", "mgr-1", "allow", "")).ToNot(gomega.Succeed())
+		})
+	})
+})
+
+var _ = ginkgo.Describe("boardStore", func() {
+	ginkgo.It("RecordAttempt posts the carrier and outcome to the attempt route", func() {
+		var got map[string]string
+		var path, method string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path = r.URL.Path
+			method = r.Method
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		store := NewBoardStore(server.URL, nil)
+		gomega.Expect(store.RecordAttempt(
+			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed", "session-1",
+		)).To(gomega.Succeed())
+
+		gomega.Expect(method).To(gomega.Equal(http.MethodPost))
+		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/attempt"))
+		gomega.Expect(got).To(gomega.Equal(map[string]string{
+			"carrier":        "claude-wrapper:board:park-gone",
+			"outcome":        "failed",
+			"target_session": "session-1",
+		}))
+	})
+
+	// The guard is a silent no-op if the single-item read omits request_id, so the
+	// decode is pinned against the wire shape the store sends.
+	ginkgo.It("Get decodes request_id from the single-item read", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"answered","request_id":"req-1"}`))
+		}))
+		defer server.Close()
+
+		store := NewBoardStore(server.URL, nil)
+		item, err := store.Get(context.Background(), "item-1")
+
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(item.RequestID).To(gomega.Equal("req-1"))
+	})
+})
+
+var _ = ginkgo.Describe("closeSettledCard", func() {
+	// settledPark is the park the answer settles: the current one, so a legacy
+	// card raised for it is not stale.
+	settledPark := func() *Question {
+		return &Question{
+			RequestID:   "req-1",
+			Kind:        AnswerKindPermission,
+			ToolName:    "Bash",
+			RequestedAt: time.Now(),
+		}
+	}
+	// freshCard is a legacy hook card — no request id — raised for settledPark.
+	freshCard := func(itemID string) BoardItem {
+		return BoardItem{
+			ItemID:          itemID,
+			State:           "open",
+			AnswerMechanism: "permission",
+			ProducerID:      "s1",
+			Payload:         "Bash: ls -la",
+			CreatedAt:       time.Now().Format(time.RFC3339),
+		}
+	}
+
+	ginkgo.It("closes the card that names the answered request id", func() {
+		store := &fakeBoardStore{items: []BoardItem{
+			{
+				ItemID: "a", State: "open", AnswerMechanism: "permission",
+				ProducerID: "s1", RequestID: "req-1",
+			},
+		}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.Equal([]string{"a=supervisor:allow"}))
+		gomega.Expect(store.answerRequestIDs).To(gomega.Equal([]string{"req-1"}))
+	})
+
+	// SC2 — the defect this task exists to fix. The producer holds ONE open
+	// operator-tier card, and a benign answer for a DIFFERENT request arrives. A
+	// close keyed on the producer alone stamped that card answered; it must stay
+	// open. The single-card fixture is what discriminates: with two open cards the
+	// pre-change code already skipped, so a two-card fixture would pass untouched.
+	ginkgo.It("leaves an operator-tier card open when a different request is answered", func() {
+		store := &fakeBoardStore{items: []BoardItem{
+			{
+				ItemID: "operator-card", State: "open", AnswerMechanism: "permission",
+				ProducerID: "s1", RequestID: "operator-req",
+			},
+		}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	// The live shape: the hook's permission card carries no request id, so the join
+	// is the park it was raised for. A card that predates this park belongs to an
+	// earlier gate and must not be stamped by this answer.
+	ginkgo.It("leaves a stale card open even when it names the same tool", func() {
+		stale := freshCard("old")
+		stale.CreatedAt = time.Now().Add(-time.Hour).Format(time.RFC3339)
+		store := &fakeBoardStore{items: []BoardItem{stale}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("leaves a card open when it names a different tool", func() {
+		card := freshCard("write-card")
+		card.Payload = "Write: /etc/hosts"
+		store := &fakeBoardStore{items: []BoardItem{card}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("closes a fresh legacy card raised for this park", func() {
+		store := &fakeBoardStore{items: []BoardItem{freshCard("a")}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.Equal([]string{"a=supervisor:allow"}))
+	})
+
+	ginkgo.It("closes nothing when two cards match the park", func() {
+		first := freshCard("a")
+		second := freshCard("b")
+		store := &fakeBoardStore{items: []BoardItem{first, second}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does nothing when the board is not wired", func() {
+		server := &RosterToolServer{}
+		gomega.Expect(func() {
+			server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+		}).ToNot(gomega.Panic())
+	})
+
+	ginkgo.It("does nothing when the answer settles no park", func() {
+		store := &fakeBoardStore{items: []BoardItem{freshCard("a")}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", nil, "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does nothing when the store cannot be read", func() {
+		store := &fakeBoardStore{openErr: stderrors.New("store down")}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("swallows an answer error without panicking", func() {
+		store := &fakeBoardStore{
+			items:     []BoardItem{freshCard("a")},
+			answerErr: stderrors.New("store rejected"),
+		}
+		server := &RosterToolServer{Board: store}
+
+		gomega.Expect(func() {
+			server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+		}).ToNot(gomega.Panic())
+	})
+})
+
+// A real record from the attention store, captured 2026-12-01 from
+// GET /api/1.0/attention/53cb2dcda9ef86891582cb68e0a3a1e9.
+//
+// This spec exists because every other delivery spec builds BoardItem by hand,
+// so none of them exercises the `json:"liveness_ref"` decode. That decode is the
+// only link between the store and the routing decision — a wrong tag or a
+// dropped field would leave every hand-built spec green while relayed answers
+// kept routing to the relaying manager.
+var _ = ginkgo.Describe("a relayed store record", func() {
+	ginkgo.It("decodes liveness_ref and routes the answer to the subject, not the producer", func() {
+		raw, readErr := os.ReadFile("testdata/board-item-relay.json")
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+
+		var item BoardItem
+		gomega.Expect(json.Unmarshal(raw, &item)).To(gomega.Succeed())
+
+		const subjectID = "c04f622a-0a75-4c19-a027-f745a1733a7b"
+		const producerID = "a360843f-abbd-4ba0-9eba-3c7f7d010fe1"
+		gomega.Expect(item.ProducerID).To(gomega.Equal(producerID))
+		gomega.Expect(item.LivenessRef).To(gomega.Equal("owner:" + subjectID))
+
+		createdAt, parseErr := time.Parse(time.RFC3339, item.CreatedAt)
+		gomega.Expect(parseErr).NotTo(gomega.HaveOccurred())
+
+		// The stored record is a `message` card from a past park. Drive the
+		// permission arm so the spec reaches the routing decision, and date the
+		// park before the card so the freshness guard does not refuse it.
+		item.AnswerMechanism = "permission"
+		item.Decision = "allow"
+		item.ResolvedBy = "operator"
+
+		subject := &Session{
+			ID:   subjectID,
+			Cwd:  "/tmp",
+			Mode: "headless",
+			Question: &Question{
+				RequestID:   "req-relay",
+				ToolName:    "Bash",
+				Kind:        AnswerKindPermission,
+				RequestedAt: createdAt.Add(-time.Minute),
+			},
+		}
+		supervisor := &boardSupervisor{sessions: []Session{*subject}}
+		delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+		gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+		gomega.Expect(supervisor.answeredIDs).To(gomega.Equal([]string{subjectID}))
+	})
+})

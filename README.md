@@ -287,11 +287,37 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 Architecture, the spawn ledger and the known gaps are documented in [CLAUDE.md](CLAUDE.md) — that file is for agents working in the tree, not for using the plugin.
 
+## The Go daemon
+
+The supervisor's daemon and its PreToolUse hook are Go, and live in this repo
+(absorbed from `bborbe/claude-wrapper` on 2026-12-08, history preserved):
+
+| Path | What |
+|---|---|
+| `main.go`, `main_*.go` | the daemon — the flagged tick, the reaper, the keepalive cursor |
+| `cmd/hook` | the PreToolUse hook every session runs on every tool call |
+| `pkg/` | the daemon's packages (`handler`, `a2a`, `hook`, `sweepgate`, `fleetsnapshot`, …) |
+
+```bash
+make build          # build the daemon
+make install        # codesign + install to ~/.local/bin/claude-wrapper
+make install-hook   # build cmd/hook, smoke-test it, swap into ~/.claude/hooks/hook
+make go-test        # the Go suite
+```
+
+The installed names stay `claude-wrapper` on purpose: the launchd label
+(`de.bborbe.claude-wrapper`), the `~/.local/bin/claude-wrapper.sh` shim and the
+`bborbe/tap` cask all keep that name — only the module path
+(`github.com/bborbe/claude-supervisor`) and the release source change.
+
 ## Development
 
 ```bash
-make precommit   # versions, changelog, spawn mode, lint, tests
+make precommit      # plugin side: versions, changelog, spawn mode, content checks, server tests
+make precommit-go   # Go side: tidy, format, lint, go test
 ```
+
+`make test` is the server (JS) suite; `make go-test` is the Go suite — one name per suite, no shadowing.
 
 ## License
 

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the Go daemon and PreToolUse hook are absorbed from `bborbe/claude-wrapper`, with history kept.** `main.go`, `cmd/`, `pkg/`, the Go test suite and `go.mod` now live here, and the module path is `github.com/bborbe/claude-supervisor`. History comes across by an unrelated-histories merge, not a `filter-repo` rewrite, so `git log -- main.go` still reaches the original commits and the ~120 sibling worktrees that reference claude-wrapper branches stay valid; `bborbe/claude-wrapper` keeps its own history and is archived separately. The binary name, launchd label and Homebrew cask name stay `claude-wrapper` on purpose — only the module path and the release source change. `make go-test` runs the Go suite (`make test` remains the server suite), and `make precommit-go` is the Go-side precommit. Change set: `main*.go`, `cmd/`, `pkg/`, `go.mod`, `go.sum`, `Makefile`, `.gitignore`, `.maintainer.yaml`, `README.md`, `LICENSE`, `CHANGELOG.md`.
+
 ## v0.409.0
 
 - fix: **a flagged topic-manager open no longer times out on the manager count, and the fleet board renders in under half the time.** `topic-spawn.py --topic-open` counted managers by running the whole `fleet-board.py --json` with no timeout. That run took 103 s on 2026-12-07, past the 30 s the claude-wrapper open endpoint allows this ceiling check, so every open on a flagged topic was refused `spawn-refused: … did not finish within 30s`. The count now comes from the new `fleet-board.py --manager-count` under a 20 s timeout; a timeout reads as an unreadable count. `--manager-count` skips the vault-wide task stamp walk: `build_grouping` decides the manager role in Rule 1 alone, so the manager set is unchanged (measured 4 s, 19 managers, equal to the `--json` count). The board itself, measured under load average 70–90, went from 38–94 s to 13–22 s, with roles unchanged for every session present in both runs:

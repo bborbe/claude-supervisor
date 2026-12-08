@@ -66,7 +66,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ASK = os.path.join(HERE, "attention-ask.py")
 
 DEFAULT_PORT = 18090
-DEFAULT_REPO = "bborbe/claude-wrapper"
+DEFAULT_REPO = "bborbe/claude-supervisor"
 
 AGREEMENT = "agreement"
 DIVERGENT = "divergent"
