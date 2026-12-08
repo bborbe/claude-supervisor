@@ -38,8 +38,14 @@ const (
 )
 
 // PaneLessStateDir is the default state directory, `~/.claude/state/pane-less`.
+// An unresolvable home is the empty string, which the caller's flag default
+// surfaces as a path under the current directory rather than a fabricated home.
 func PaneLessStateDir() string {
-	return filepath.Join(os.Getenv("HOME"), ".claude", "state", "pane-less")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".claude", "state", "pane-less")
+	}
+	return filepath.Join(home, ".claude", "state", "pane-less")
 }
 
 // PaneLessRecord is the on-disk counter for one session.
@@ -119,7 +125,7 @@ func readPaneLessCount(stateDir, session string) int {
 // the counter is observability, never a gate, and a failed write must not fail the
 // round that called it.
 func writePaneLessRecord(stateDir, session string, record PaneLessRecord) {
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+	if err := os.MkdirAll(stateDir, 0o750); err != nil {
 		return
 	}
 	body, err := json.Marshal(record)
@@ -128,7 +134,7 @@ func writePaneLessRecord(stateDir, session string, record PaneLessRecord) {
 	}
 	target := paneLessStatePath(stateDir, session)
 	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
 		return
 	}
 	if err := os.Rename(tmp, target); err != nil {

@@ -43,13 +43,15 @@ const (
 	WakeMissesDefaultMaxAgeHours = 48.0
 )
 
-// WakeMissesStateDir is the default state directory, honouring the gate's own env.
-func WakeMissesStateDir() string {
-	fromEnv := os.Getenv("SWEEP_GATE_LOOP_STATE_DIR")
-	if fromEnv != "" {
-		return fromEnv
+// WakeMissesDefaultStateDir is the sweep-gate loop state directory under the
+// user's home. The `SWEEP_GATE_LOOP_STATE_DIR` override belongs to the CLI, not to
+// this package: a library that reads the environment cannot be tested or reused.
+func WakeMissesDefaultStateDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".claude", "state", "sweep-gate-loop")
 	}
-	return filepath.Join(os.Getenv("HOME"), ".claude", "state", "sweep-gate-loop")
+	return filepath.Join(home, ".claude", "state", "sweep-gate-loop")
 }
 
 // WakeMissesConfig is one scan's input.

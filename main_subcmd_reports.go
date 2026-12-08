@@ -104,7 +104,7 @@ func runStampCheck(argv []string, out, errOut io.Writer) int {
 func runWakeMisses(argv []string, out, errOut io.Writer) int {
 	flags := flag.NewFlagSet("wake-misses", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	stateDir := flags.String("state-dir", pkg.WakeMissesStateDir(), "the sweep-gate loop state dir")
+	stateDir := flags.String("state-dir", wakeMissesStateDir(), "the sweep-gate loop state dir")
 	maxAgeHours := flags.Float64("max-age-hours", pkg.WakeMissesDefaultMaxAgeHours,
 		"window a miss is counted in")
 	now := flags.Float64("now", 0, "epoch override (tests and fixtures)")
@@ -121,6 +121,16 @@ func runWakeMisses(argv []string, out, errOut io.Writer) int {
 		}
 	}
 	return pkg.RunWakeMisses(cfg, out, errOut)
+}
+
+// wakeMissesStateDir is the flag default: the gate's own env override, else the
+// per-user state directory. The env read lives here, not in pkg — a library that
+// reads the environment cannot be tested or reused.
+func wakeMissesStateDir() string {
+	if fromEnv := os.Getenv("SWEEP_GATE_LOOP_STATE_DIR"); fromEnv != "" {
+		return fromEnv
+	}
+	return pkg.WakeMissesDefaultStateDir()
 }
 
 // runUndrivenPlan is `undriven-plan decide`, reading the payload from stdin.
