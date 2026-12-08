@@ -1,0 +1,20 @@
+{
+ "criteria_met": true,
+ "next_criterion": null,
+ "verdicts": [
+  {
+   "task": "Task Leftover",
+   "verdict": "criteria-met",
+   "criterion": null,
+   "reason": "goal criteria met \u2014 Met Goal"
+  }
+ ],
+ "untraced": [],
+ "to_abort": [
+  {
+   "task": "Task Leftover",
+   "reason": "goal criteria met \u2014 Met Goal"
+  }
+ ],
+ "card": null
+}
