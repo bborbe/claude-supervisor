@@ -215,6 +215,122 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 		gomega.Expect(withheld).To(gomega.HaveLen(1))
 	})
 
+	// The seibert family: every `seibert-*` vault's sessions run from one
+	// session_project_dir, so a manager of this vault legitimately runs outside it.
+	ginkgo.It("admits an unregistered manager running in the vault's session_project_dir", func() {
+		projectDir := ginkgo.GinkgoT().TempDir()
+		fixture.cfg.SessionProjectDir = projectDir
+		fixture.aliveIn(armedDeadSession, projectDir)
+		fixture.arm("goal--parity-goal", armedDeadSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Goal"}))
+		gomega.Expect(withheld).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("still withholds a cwd that is neither the vault nor its session_project_dir", func() {
+		// Widening the check must not widen it to "anywhere": a manager of a third
+		// vault, running in its own directory, must not tick this vault's page.
+		fixture.cfg.SessionProjectDir = ginkgo.GinkgoT().TempDir()
+		fixture.aliveIn(armedDeadSession, ginkgo.GinkgoT().TempDir())
+		fixture.arm("goal--parity-goal", armedDeadSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.ConsistOf(
+			"goal--parity-goal (arming session has no registration and does not run in this vault)"))
+	})
+
+	ginkgo.It("does not widen admission when no session_project_dir is configured", func() {
+		fixture.cfg.SessionProjectDir = ""
+		fixture.aliveIn(armedDeadSession, ginkgo.GinkgoT().TempDir())
+		fixture.arm("goal--parity-goal", armedDeadSession)
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("lets two gates sharing one session_project_dir tick only their own page", func() {
+		// Both seibert vaults' managers run from the same project dir, so the cwd
+		// cannot tell them apart. The page lookup is what must: each gate resolves
+		// the marker's slug in ITS OWN goals folder, so a vault without that page
+		// withholds rather than ticking the sibling's.
+		projectDir := ginkgo.GinkgoT().TempDir()
+		otherVault := ginkgo.GinkgoT().TempDir()
+		goalsDir := filepath.Join(otherVault, "24 Goals")
+		gomega.Expect(os.MkdirAll(goalsDir, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(goalsDir, "Other Goal.md"), []byte("# Other\n"), 0o600)).
+			To(gomega.Succeed())
+
+		fixture.aliveIn(armedDeadSession, projectDir)
+		fixture.arm("goal--parity-goal", armedDeadSession)
+		fixture.cfg.SessionProjectDir = projectDir
+		thisVault := fixture.cfg
+
+		siblingCfg := thisVault
+		siblingCfg.Vault = otherVault
+
+		ownSubjects, ownWithheld := ArmedSubjects(ctx, thisVault)
+		siblingSubjects, siblingWithheld := ArmedSubjects(ctx, siblingCfg)
+
+		gomega.Expect(ownSubjects).To(gomega.Equal([]string{"Parity Goal"}))
+		gomega.Expect(ownWithheld).To(gomega.BeEmpty())
+		gomega.Expect(siblingSubjects).To(gomega.BeEmpty())
+		gomega.Expect(siblingWithheld).To(gomega.ConsistOf(
+			"goal--parity-goal (no goal page in this vault)"))
+	})
+
+	ginkgo.It("refuses an arm whose slug a sibling vault sharing the project dir also holds", func() {
+		// The real cross-tick: every seibert vault's sessions run from ONE directory,
+		// so an unregistered arm says "some seibert vault" and nothing more. When a
+		// sibling holds a page with the same slug, ticking here would wake this
+		// vault's manager on a page the other vault's manager armed. Neither gate may
+		// guess — both refuse, and the reason names the sibling.
+		projectDir := ginkgo.GinkgoT().TempDir()
+		otherVault := ginkgo.GinkgoT().TempDir()
+		goalsDir := filepath.Join(otherVault, "24 Goals")
+		gomega.Expect(os.MkdirAll(goalsDir, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(goalsDir, "Parity Goal.md"), []byte("# Parity\n"), 0o600)).
+			To(gomega.Succeed())
+
+		fixture.aliveIn(armedDeadSession, projectDir)
+		fixture.arm("goal--parity-goal", armedDeadSession)
+		fixture.cfg.SessionProjectDir = projectDir
+		fixture.cfg.SiblingVaults = []string{otherVault}
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.BeEmpty())
+		gomega.Expect(withheld).To(gomega.HaveLen(1))
+		gomega.Expect(withheld[0]).To(gomega.ContainSubstring("shares its session_project_dir"))
+		gomega.Expect(withheld[0]).To(gomega.ContainSubstring(filepath.Base(otherVault)))
+	})
+
+	ginkgo.It("still admits when the sibling vault holds no page with that slug", func() {
+		// The refusal above must not become a blanket ban on a shared project dir:
+		// a sibling without the page leaves the arm unambiguous.
+		projectDir := ginkgo.GinkgoT().TempDir()
+		otherVault := ginkgo.GinkgoT().TempDir()
+		goalsDir := filepath.Join(otherVault, "24 Goals")
+		gomega.Expect(os.MkdirAll(goalsDir, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(goalsDir, "Other Goal.md"), []byte("# Other\n"), 0o600)).
+			To(gomega.Succeed())
+
+		fixture.aliveIn(armedDeadSession, projectDir)
+		fixture.arm("goal--parity-goal", armedDeadSession)
+		fixture.cfg.SessionProjectDir = projectDir
+		fixture.cfg.SiblingVaults = []string{otherVault}
+
+		subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+		gomega.Expect(subjects).To(gomega.Equal([]string{"Parity Goal"}))
+		gomega.Expect(withheld).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("withholds an unregistered arm whose slug matches no page of that branch", func() {
 		vault, err := filepath.Abs(fixture.cfg.Vault)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

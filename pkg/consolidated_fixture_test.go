@@ -86,4 +86,3 @@ var _ = ginkgo.Describe("consolidated daemon family fixture", func() {
 		)).NotTo(gomega.HaveOccurred())
 	})
 })
-

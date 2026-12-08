@@ -321,6 +321,35 @@ var _ = ginkgo.Describe("board delivery", func() {
 		})
 	})
 
+	ginkgo.Describe("the answering arm", func() {
+		// The store is the only place the answerer is known: `answered_by` is
+		// `supervisor:gate-answerer` for the gate-answerer and `attention-board`
+		// for an operator click. `via` must carry that difference, or both read as
+		// the shared `wrapper` constant.
+		ginkgo.It("records via=gate-answerer for a gate-answerer answer and wrapper for a board answer", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			log := &capturingPermissionLog{}
+			delivery := &BoardDelivery{
+				Supervisor: supervisor,
+				Store:      &fakeBoardStore{},
+				Decider:    &PermissionDecider{Log: log},
+			}
+
+			gate := permissionItem("")
+			gate.AnsweredBy = GateAnswererAnsweredBy
+			gomega.Expect(delivery.deliver(context.Background(), gate, "permission")).To(gomega.Succeed())
+
+			board := permissionItem("")
+			board.AnsweredBy = "attention-board"
+			gomega.Expect(delivery.deliver(context.Background(), board, "permission")).To(gomega.Succeed())
+
+			gomega.Expect(log.records).To(gomega.HaveLen(2))
+			gomega.Expect(log.records[0].Via).To(gomega.Equal("gate-answerer"))
+			gomega.Expect(log.records[1].Via).To(gomega.Equal("wrapper"))
+			gomega.Expect(log.records[0].Via).ToNot(gomega.Equal(log.records[1].Via))
+		})
+	})
+
 	ginkgo.Describe("the message arm", func() {
 		ginkgo.It("answers deny with the operator prefix, never allow", func() {
 			session := parkedSession("headless")

@@ -36,6 +36,11 @@ const ManagerPrefix = "Manager answer, via supervisor:"
 // ManagerAnswerer is the store's `answer.answerer` value for a manager's answer.
 const ManagerAnswerer = "manager"
 
+// GateAnswererAnsweredBy is the store's `answered_by` value the gate-answerer
+// writes. It is the discriminator `via` names, so a gate-answerer answer is not
+// recorded as the shared `wrapper` constant.
+const GateAnswererAnsweredBy = "supervisor:gate-answerer"
+
 // FreshnessSkew is how far an item may predate the park it would settle.
 //
 // The two timestamps are written by different processes, so an exact ordering
@@ -63,7 +68,13 @@ type BoardItem struct {
 	Answers    []BoardAnswer `json:"answers"`
 	Answer     *BoardAnswer  `json:"answer"`
 	ResolvedBy string        `json:"resolved_by"`
-	CreatedAt  string        `json:"created_at"`
+	// AnsweredBy is the arm that answered the card, as the store records it:
+	// `supervisor:gate-answerer` for the gate-answerer, `attention-board` for an
+	// operator board click, `manager` for a by-hand answer_permission. It is the
+	// only provenance the store exposes, so it is what lets `via` name the arm
+	// instead of the shared `wrapper` constant.
+	AnsweredBy string `json:"answered_by"`
+	CreatedAt  string `json:"created_at"`
 	// RequestID is the permission gate this card's answer settled — the wrapper's
 	// own request id, not the store's item id. The store stamps it on the
 	// open → answered transition from the answer body, so it is absent while the
@@ -486,7 +497,16 @@ func (d *BoardDelivery) settle(
 		return errors.Wrapf(ctx, err, "settle %s", question.RequestID)
 	}
 	if d.Decider != nil {
-		d.Decider.RecordSettled(
+		decider := d.Decider
+		if via := viaForAnsweredBy(item.AnsweredBy); via != "" {
+			// A per-settle copy, never a mutation of the shared decider: settle is
+			// reached from the tick loop and from a question-park goroutine, so
+			// setting d.Decider.Via in place would race.
+			copied := *d.Decider
+			copied.Via = via
+			decider = &copied
+		}
+		decider.RecordSettled(
 			ctx, session.ID, PolicyContext{Cwd: session.Cwd}, question,
 			answer.Behavior, DecidedByStore, answer.Message, nil,
 		)
@@ -498,6 +518,18 @@ func (d *BoardDelivery) settle(
 	}
 	log.Printf("board delivery: %s settled %s (%s)", mechanism, question.RequestID, item.ItemID)
 	return nil
+}
+
+// viaForAnsweredBy maps the store's `answered_by` provenance to the `via` value
+// the permission record carries. Only the gate-answerer is named today; every
+// other arm — an operator board click, a by-hand answer_permission — keeps the
+// default `wrapper`. A new answering arm extends this map, so `via` stays the
+// field that separates arms rather than a constant.
+func viaForAnsweredBy(answeredBy string) string {
+	if answeredBy == GateAnswererAnsweredBy {
+		return "gate-answerer"
+	}
+	return ""
 }
 
 // refusesOtherPark reports whether an item names a gate other than the current

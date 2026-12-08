@@ -66,6 +66,12 @@ type OpenExecutorDeps struct {
 	// Scripts runs the answer-path probe.
 	Scripts          ScriptRunner
 	AnswerPathScript string
+	// Stall resolves the progress clock a resume must clear. It is the SAME
+	// instance the row's vault family tick reads, so the reset is not undone by
+	// the tick's next write. Nil is legal — a test that does not exercise the
+	// clock gets no reset, and a daemon that cannot resolve its state dir keeps
+	// the pre-existing behaviour rather than inventing a location.
+	Stall StallClocksReader
 	// Logf receives the per-row log line and every WARNING; nil means log.Printf.
 	Logf func(format string, args ...any)
 }
@@ -112,7 +118,18 @@ func (e *openExecutor) openBatch(
 	verdicts := make([]OpenVerdict, 0, len(rows))
 	vaults, err := e.listVaults(ctx)
 	if err != nil {
-		return e.refuseBatch(ctx, rows, verdicts, err)
+		// An unreadable vault list is the same daemon-wide fault as an unreadable
+		// vault root: every row would fail identically, so it is answered once.
+		return e.refuseDaemon(ctx, rows, err)
+	}
+	// Probe the vault roots this batch actually touches, once, before any per-row
+	// read. Without this, a daemon that cannot read its vault at all reports one
+	// `row-unreadable` per row and the single fault is named nowhere. Scoped to the
+	// batch rather than to every configured vault: an unrelated vault the daemon
+	// cannot read must not refuse a batch whose own rows are readable, which is the
+	// same over-broad refusal this change exists to remove, one level up.
+	if err := ProbeVaults(ctx, batchVaults(vaults, rows)); err != nil {
+		return e.refuseDaemon(ctx, rows, err)
 	}
 	for _, row := range rows {
 		if ctx.Err() != nil {
@@ -127,23 +144,26 @@ func (e *openExecutor) openBatch(
 	return verdicts
 }
 
-// refuseBatch refuses every row when the vault list itself could not be read.
-func (e *openExecutor) refuseBatch(
-	ctx context.Context,
+// refuseDaemon refuses the whole batch with ONE verdict when the daemon cannot
+// read its own vault.
+//
+// A vault-wide read failure is not a property of any row: every row would fail
+// the same way. Returning one refusal per row is what made a single broken
+// daemon read as N broken pages, with a diagnosis cost proportional to the row
+// count. The response therefore carries exactly one verdict, and its message
+// names the vault and the OS error. The log gets one line, not one per row.
+func (e *openExecutor) refuseDaemon(
+	_ context.Context,
 	rows []OpenRow,
-	verdicts []OpenVerdict,
 	err error,
 ) []OpenVerdict {
-	message := fmt.Sprintf("vault list unreadable: %v", err)
-	for _, row := range rows {
-		if ctx.Err() != nil {
-			break
-		}
-		verdict := newOpenVerdict(row)
-		verdict.refuse(OpenRefusal{Reason: OpenReasonRowUnreadable, Message: message})
-		verdicts = append(verdicts, e.finish(verdict))
-	}
-	return verdicts
+	verdict := OpenVerdict{Path: OpenPathNone}
+	verdict.refuse(OpenRefusal{
+		Reason:  OpenReasonDaemonUnreadable,
+		Message: fmt.Sprintf("daemon cannot read its vault: %v", err),
+	})
+	e.logf("open: reason=%s rows=%d error=%v", OpenReasonDaemonUnreadable, len(rows), err)
+	return []OpenVerdict{verdict}
 }
 
 // openRow decides and applies one row. Every return passes through finish, so
@@ -385,15 +405,56 @@ func (e *openExecutor) applySpawn(
 	mode openCallerMode,
 	callerSessionID string,
 ) OpenVerdict {
+	var verdict OpenVerdict
 	switch decision.Verdict.Path {
 	case OpenPathHeadless:
-		return e.openHeadlessRow(ctx, sideCtx, row, decision, mode, callerSessionID)
+		verdict = e.openHeadlessRow(ctx, sideCtx, row, decision, mode, callerSessionID)
 	case OpenPathTab:
-		return e.openTabRow(
+		verdict = e.openTabRow(
 			ctx, sideCtx, vault, row, page, decision, mode, callerSessionID,
 		)
+	default:
+		return decision.Verdict
 	}
-	return decision.Verdict
+	e.resetResumedClock(row, decision, verdict)
+	return verdict
+}
+
+// resetResumedClock clears the resumed row's progress clock.
+//
+// The open endpoint is a resume path outside the flagged tick. Before this, a
+// row resumed here kept the `since` it already had, so the next tick judged it
+// stalled on a window that predated the new turn and resumed it again — the row
+// never left the `progress-stalled` set. The tick's own commitOpened/nudgeRow
+// already reset; this is the same reset, on the third resume path, through the
+// same clock instance.
+//
+// Only a RESUME that actually spawned is cleared. A create starts a session
+// that has no clock, and a refused verdict spawned nothing — its SessionID still
+// carries the id it WOULD have resumed, so the refusal is read from Branch, not
+// from an empty id.
+func (e *openExecutor) resetResumedClock(
+	row OpenRow,
+	decision OpenDecision,
+	verdict OpenVerdict,
+) {
+	if e.deps.Stall == nil || decision.Resume == "" {
+		return
+	}
+	if verdict.Branch == OpenBranchRefused {
+		return
+	}
+	clock := e.deps.Stall.For(row.Vault)
+	if clock == nil {
+		return
+	}
+	// The stale window is keyed by the session that was resumed. A resume that
+	// came back with a different session id clears both, so neither key can keep
+	// an inherited clock.
+	clock.Reset(decision.Resume)
+	if verdict.SessionID != "" && verdict.SessionID != decision.Resume {
+		clock.Reset(verdict.SessionID)
+	}
 }
 
 // openHeadlessRow probes (request mode), writes back, then spawns headless.
@@ -625,6 +686,27 @@ func openVaultByName(vaults []Vault, name string) (*Vault, bool) {
 		}
 	}
 	return nil, false
+}
+
+// batchVaults returns the configured vaults this batch's rows name, in first-seen
+// order and without duplicates.
+//
+// A row naming a vault that is not configured contributes nothing here: that row
+// gets its own verdict, and probing a vault that does not exist would refuse a
+// batch that never touches it.
+func batchVaults(vaults []Vault, rows []OpenRow) []Vault {
+	seen := make(map[string]struct{}, len(rows))
+	out := make([]Vault, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := seen[row.Vault]; ok {
+			continue
+		}
+		seen[row.Vault] = struct{}{}
+		if vault, ok := openVaultByName(vaults, row.Vault); ok {
+			out = append(out, *vault)
+		}
+	}
+	return out
 }
 
 // newOpenVerdict is the verdict a row carries before any fact is read.
