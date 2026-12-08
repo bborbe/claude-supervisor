@@ -1,0 +1,8 @@
+{
+  "goal": "Skip Goal",
+  "goal_text": "# Success Criteria\n\n- [ ] SC1: only criterion\n\n# Tasks\n\n- [ ] [[Task Open]] — closes SC1\n",
+  "rows": [
+    {"task": "Task Open", "phase": "todo", "approved": false, "live": false}
+  ],
+  "skip": true
+}

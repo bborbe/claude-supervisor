@@ -1,0 +1,7 @@
+{
+  "goal": "Met Goal",
+  "goal_text": "# Success Criteria\n\n- [x] SC1: only criterion\n\n# Tasks\n\n- [ ] [[Task Leftover]] — closes SC1\n",
+  "rows": [
+    {"task": "Task Leftover", "phase": "planning", "approved": true, "live": false}
+  ]
+}
