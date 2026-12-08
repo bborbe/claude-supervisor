@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## v0.94.4
 
+- fix: **the flagged tick no longer logs `spawn ended` for a row that was never spawned.** `taskSpawnEnded` logged `flagged-tick: spawn ended row=<name> — admitting past recently-spawned` whenever it admitted a row, including a row with no recorded spawn at all — the normal first open. Every read-only caller of the decision reaches the same line, so one never-opened row repeated the false statement until it opened (measured 2026-12-08 on v0.94.3: 33 lines for one row between 10:54:28 and 11:08:48, before its first open at 11:09:20). The line is now logged only when the row carried a spawn record; the admission itself is unchanged. Change set: `pkg/task_session_probe.go`, `pkg/task_session_probe_test.go`, `CHANGELOG.md`. Task: 276daa38-5d3c-48b7-918e-2ce865034470
+
+## v0.94.4
+
 - fix: **the sweep gate memoises the frontmatter regexes it used to recompile per key per file.** `FMScalar`, `findScalarRest`, `findBlock` and `CheckboxCount` each built a pattern out of their argument and called `regexp.MustCompile` on every call, and a sweep pass calls them once per frontmatter field per task file over every subject. A 10 s CPU profile of the daemon on 2026-12-08 put **13.24 %** of samples in `regexp.Compile`, reached from `FMScalar` (69.31 %), `findBlock` (20.79 %) and `findScalarRest` (9.90 %). They now share a mutex-guarded map memo keyed by pattern string (`compiledCached`); the patterns are unchanged, so behaviour is unchanged, and the key vocabulary is the frontmatter field names and section headings — a bounded set. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/task_cache_test.go`, `CHANGELOG.md`. Task: ab2d029e-619e-45f7-877c-95fc687d9a5f
 
 ## v0.94.3
