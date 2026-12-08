@@ -27,6 +27,17 @@ var _ = Describe("LoadConfig + ResolveController", func() {
 	var home string
 
 	BeforeEach(func() {
+		// supervisorconfig.Path honours $SUPERVISOR_CONFIG and $XDG_CONFIG_HOME
+		// BEFORE the home argument, so a runner that exports either makes every
+		// spec here read a file it never wrote — and an absent config is not an
+		// error, so the "refuses …" specs silently passed the load and failed on
+		// the assertion instead. Clear both for the duration of the spec.
+		for _, key := range []string{"SUPERVISOR_CONFIG", "XDG_CONFIG_HOME"} {
+			if value, ok := os.LookupEnv(key); ok {
+				DeferCleanup(os.Setenv, key, value)
+				Expect(os.Unsetenv(key)).To(Succeed())
+			}
+		}
 		var err error
 		home, err = os.MkdirTemp("", "a2a-config")
 		Expect(err).NotTo(HaveOccurred())

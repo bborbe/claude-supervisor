@@ -666,7 +666,14 @@ var _ = Describe("GitWriteAllows", func() {
 	root := tempRepo(map[string]string{})
 	repo := filepath.Join(root, "repo")
 	Expect(os.MkdirAll(repo, 0o755)).To(Succeed())
-	outside := tempRepo(map[string]string{})
+	// "Outside" must be outside both the roots and the temp allowance. A plain
+	// MkdirTemp lands under os.TempDir(), which the guard allows on purpose, so on
+	// a runner whose TMPDIR is /tmp the entry below read true and failed — the
+	// fixture, not the guard. The path need not exist: the guard resolves the
+	// longest existing prefix, and the user's home is outside both on every platform.
+	home, err := os.UserHomeDir()
+	Expect(err).NotTo(HaveOccurred())
+	outside := filepath.Join(home, "hook-outside-not-a-repo")
 	roots := []string{root}
 
 	DescribeTable("approves only a local additive write under the roots",
