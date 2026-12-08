@@ -74,6 +74,17 @@ class EvaluateTest(unittest.TestCase):
         row = cm.evaluate(self.vault, "goal", "topicless-goal")
         self.assertTrue(row["card"], row["reason"])
 
+    def test_a_live_lapsed_goal_manager_is_carded(self):
+        """`LAPSED` is a lapse (2026-12-08): the arm file is past the hard cap while the
+        session's transcript still moves, so the manager is alive but will not be re-armed.
+        Before this change `evaluate()` rejected every state but `STALE`, so a `LAPSED`
+        manager raised nothing — the defect this test pins."""
+        self.kept_goal("Lapsed Goal")
+        self.stub("LAPSED", "LIVE")
+        row = cm.evaluate(self.vault, "goal", "lapsed-goal")
+        self.assertTrue(row["card"], row["reason"])
+        self.assertEqual(row["state"], "LAPSED")
+
     def test_a_goal_with_no_status_is_not_carded(self):
         """A goal page with no status has no running manager to keep, so it is reported, never
         carded — even when nothing covers it."""
@@ -456,6 +467,53 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(rec.posted(), [], "--json posted a card")
         self.assertEqual(json.loads(out)["cards"], 1)
+
+    def test_a_lapsed_subject_posts_one_card_naming_it(self):
+        """The `--post` leg is the fleet round's card raiser: a `LAPSED` subject must produce
+        exactly one card whose payload names the subject and its tier."""
+        self.topic_page("Lapsed Topic")
+        self.cadence("topic", "lapsed-topic")
+        self.stub(state="LAPSED", verdict="LIVE")
+        rec = Recorder()
+        cm.subprocess.run = rec
+        code, out, _ = self.run_main("--post", "--vault", self.vault, "--state-dir", self.statedir)
+        self.assertEqual(code, 0, out)
+        posts = rec.posted()
+        self.assertEqual(len(posts), 1, posts)
+        payload = posts[0][posts[0].index("--payload") + 1]
+        self.assertIn("Lapsed Topic", payload)
+        self.assertIn("[topic]", payload)
+
+    def test_repeated_runs_reuse_one_dedup_key_per_lapsed_subject(self):
+        """One open card, not one per check: the store's open-scoped suppression is keyed on
+        the dedup key, so repeated `--post` runs must carry the SAME key for one subject."""
+        self.topic_page("Lapsed Topic")
+        self.cadence("topic", "lapsed-topic")
+        self.stub(state="LAPSED", verdict="LIVE")
+        rec = Recorder()
+        cm.subprocess.run = rec
+        for _ in range(3):
+            self.run_main("--post", "--vault", self.vault, "--state-dir", self.statedir)
+        keys = {a[a.index("--dedup-key") + 1] for a in rec.posted()}
+        self.assertEqual(keys, {"fleet-crashed-manager:topic--lapsed-topic"})
+        self.assertEqual(len(rec.posted()), 3)
+
+    def test_a_healthy_subject_reads_card_false_in_json(self):
+        """SC4's positive assertion: the diagnosis form names the healthy subject with
+        `card: false` — a reporter that never looked would also return zero cards."""
+        self.topic_page("Healthy Topic")
+        self.cadence("topic", "healthy-topic")
+        self.stub(state="OK", verdict="LIVE")
+        rec = Recorder()
+        cm.subprocess.run = rec
+        code, out, _ = self.run_main("--json", "--vault", self.vault, "--state-dir", self.statedir)
+        self.assertEqual(code, 0, out)
+        rows = json.loads(out)["rows"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["subject"], "Healthy Topic")
+        self.assertFalse(rows[0]["card"])
+        self.assertEqual(rows[0]["state"], "OK")
+        self.assertEqual(rec.posted(), [])
 
     def test_an_unreadable_state_dir_refuses_with_two(self):
         code, out, err = self.run_main("--json", "--vault", self.vault,
