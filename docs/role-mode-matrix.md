@@ -62,6 +62,10 @@ When a manager finds work only the operator can do inside a `role: agent` row it
 - **Yes → an attention card** (`scripts/attention-ask.py post`). The agent row cites the answered card.
 - **No → its own `role: human` row**, split out of the agent row. Bookkeeping: the new row's Success Criteria name its artifact; it goes into the agent row's `blocked_by`; the inline step becomes a pointer line; the split is a dated `# Progress` entry on the agent row.
 
+The line is the size of the operator's effort, not the topic. Operator examples, 2026-12-08 — **card:** a yes/no, a pick between named options. **Its own row:** exporting files from an external tool (the bank's CSV export), reviewing a batch of generated images, play-testing a game level and giving a verdict — *"real work … more than a few seconds"*.
+
+The test is applied wherever operator work is found, not only by a manager mid-drive: when a goal's tasks are planned and when a task is created (vault-cli `docs/task-writing.md` § Human review task gives the row's shape), and by a worker inside its own row (`commands/worker-drive.md` § Operator work found in the task).
+
 Never keep operator work inside the agent row as a `(BLOCKING)` box — nobody can tick it. Operator ruling, 2026-11-20: *"if it's very small, maybe the attention board card is fine, but for everything bigger that the manager wants to delegate to the human, we create dedicated tasks."* Shapes, channels, evidence ownership and both worked examples (Billomat re-registration; the discord-verify Discord app): [`attention-and-delegation.md`](attention-and-delegation.md).
 
 ## Labelling

@@ -258,6 +258,12 @@ func (s *RosterToolServer) runSlashCommandInPane(
 	); err != nil {
 		return true, "", err
 	}
+	// A `/model` send in a tab leaves the harness asking "Switch model?" — the
+	// command is typed and submitted but the switch does not happen until the
+	// dialog is answered. Every other allowlisted command lands on its own.
+	if err := ConfirmModelSwitch(ctx, s.Tabs, paneID, command); err != nil {
+		return true, "", err
+	}
 	response, err := marshalJSON(ctx, map[string]any{
 		"agent_id":   agentID,
 		"command":    command,
