@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a task under an apostrophe-named goal is no longer mis-tiered to the fleet manager.** `frontmatter_links()` read a task's `goals:` wikilink straight out of the raw frontmatter, so a YAML single-quoted scalar carrying an escaped apostrophe (`- '[[The controller''s cost fix]]'`) came back still doubled and matched no goal page. "No page" is the resolver's fall-through direction, so `keeper_detail` dropped to the **fleet** tier while `manager-for.py --goal` resolved the same goal correctly — every worker under such a goal sent its permission parks to a tier that does not own them and cannot answer them. Targets are now YAML-unescaped on the frontmatter side only; `_goals_section_links` reads markdown, not YAML, and is deliberately left alone (the same asymmetry `manager-predispatch.unescape_scalar` states). Change set: `scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `CHANGELOG.md`.
+
 ## v0.415.0
 
 - feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
