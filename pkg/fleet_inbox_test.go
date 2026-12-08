@@ -201,6 +201,42 @@ var _ = ginkgo.Describe("fleet verbs and the inbox", func() {
 		gomega.Expect(idleIn.count()).To(gomega.Equal(1))
 	})
 
+	ginkgo.It("queues a session setting for a busy headless session and leaves a busy tab untouched", func() {
+		report, err := RunFleetCommand(ctx, deps, "/effort high", []string{headlessBusy, tabBusy})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		gomega.Expect(outcomes(report.Results)).To(gomega.Equal(map[string]FleetOutcome{
+			headlessBusy: FleetQueued,
+			tabBusy:      FleetBusy,
+		}))
+		items, err := f.sup.Inbox(ctx, headlessBusy)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(items).To(gomega.HaveLen(1))
+		gomega.Expect(items[0].Text).To(gomega.Equal("/effort high"))
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty(), "zero SendText calls: a busy tab is never typed into")
+		gomega.Expect(idleIn.count()).To(gomega.Equal(0), "the unnamed idle session is not written")
+	})
+
+	ginkgo.It("collapses a repeated session setting and keeps a different one apart", func() {
+		itemID := func(command string) string {
+			report, err := RunFleetCommand(ctx, deps, command, []string{headlessBusy})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(report.Results).To(gomega.HaveLen(1))
+			gomega.Expect(report.Results[0].Outcome).To(gomega.Equal(FleetQueued))
+			return report.Results[0].ItemID
+		}
+
+		first := itemID("/effort high")
+		again := itemID("/effort high")
+		other := itemID("/effort low")
+
+		gomega.Expect(again).To(gomega.Equal(first))
+		gomega.Expect(other).NotTo(gomega.Equal(first))
+		items, err := f.sup.Inbox(ctx, headlessBusy)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(items).To(gomega.HaveLen(2))
+	})
+
 	// A typed nil would defeat the fleet path's own nil check and panic on the
 	// first busy session of a daemon that has no supervisor.
 	ginkgo.It("hands the fleet path a nil interface when the server has no supervisor", func() {
