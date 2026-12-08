@@ -374,7 +374,3 @@ func recentStamps(stamps []float64, now float64) []float64 {
 	}
 	return out
 }
-
-// ErrTopicKeepaliveNoSession is returned when a call that needs a session id
-// carries none.
-var ErrTopicKeepaliveNoSession = errors.New(context.Background(), "topic keepalive needs a session id")
