@@ -635,6 +635,27 @@ class TestVaultParsing(unittest.TestCase):
         fm = "goals:\n    - '[[Goal One]]'\nthemes:\n    - '[[Theme]]'\n"
         self.assertEqual(fb.frontmatter_links(fm, "goals"), ["Goal One"])
 
+    def test_frontmatter_links_unescapes_a_yaml_single_quoted_apostrophe(self):
+        """A `goals:` entry under an apostrophe-named goal is stored YAML-escaped.
+
+        `- '[[The controller''s cost fix]]'` is one scalar whose apostrophe YAML
+        doubles. Returning it still doubled matches no goal page, and "no page" is
+        the resolver's fall-through direction — measured 2026-12-08, every task
+        under such a goal was mis-tiered to the fleet manager, which cannot answer
+        a headless park. The control line pins the no-op half: a name carrying no
+        `''` is returned unchanged.
+        """
+        fm = (
+            "goals:\n"
+            "    - '[[The attention-controller''s Cost Fix Stays Fixed]]'\n"
+            "    - '[[Goal Without An Apostrophe]]'\n"
+            "status: in_progress\n"
+        )
+        self.assertEqual(
+            fb.frontmatter_links(fm, "goals"),
+            ["The attention-controller's Cost Fix Stays Fixed", "Goal Without An Apostrophe"],
+        )
+
     def test_goals_section_ignores_a_prose_mention(self):
         """The measured false positive: a note recording that a goal was REMOVED
         from the list names it, and reading whole lines claimed it as a member."""
