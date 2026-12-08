@@ -1,0 +1,126 @@
+{
+  "expired": [
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\n",
+      "case": "plain-expired",
+      "defer_date": "2026-12-01"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-31\n",
+      "case": "plain-future",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-08\n",
+      "case": "today",
+      "defer_date": null
+    },
+    {
+      "block": "status: next\ndefer_date: 2026-12-01\n",
+      "case": "not-in-progress",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\n",
+      "case": "no-defer",
+      "defer_date": null
+    },
+    {
+      "block": "defer_date: 2026-12-01\n",
+      "case": "no-status",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: \"2026-12-01\"\n",
+      "case": "quoted-date",
+      "defer_date": "2026-12-01"
+    },
+    {
+      "block": "status: 'in_progress'\ndefer_date: 2026-12-01\n",
+      "case": "quoted-status",
+      "defer_date": "2026-12-01"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\ncreated_by: recurring-task-creator\n",
+      "case": "recurring-creator",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\ncreated_by: 'recurring-task-creator'\n",
+      "case": "recurring-creator-quoted",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\nrecurring: daily\n",
+      "case": "recurring-key",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\nrecurring:\n",
+      "case": "recurring-bare",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\nrecurring: \"\"\n",
+      "case": "recurring-empty",
+      "defer_date": "2026-12-01"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01\ncreated_by: claude\n",
+      "case": "other-creator",
+      "defer_date": "2026-12-01"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-08T23:00:00Z\n",
+      "case": "rfc3339-same-day",
+      "defer_date": null
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-13-01\n",
+      "case": "bad-date",
+      "defer_date": null
+    },
+    {
+      "block": "  status: in_progress\ndefer_date: 2026-12-01\n",
+      "case": "indented-status",
+      "defer_date": null
+    }
+  ],
+  "frontmatter": [
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-01",
+      "file": "Expired Task.md"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-12-31",
+      "file": "Future Task.md"
+    },
+    {
+      "block": null,
+      "file": "No Frontmatter.md"
+    },
+    {
+      "block": null,
+      "file": "Not Markdown.txt"
+    },
+    {
+      "block": "status: in_progress\ndefer_date: 2026-11-15",
+      "file": "nested/Deep Task.md"
+    }
+  ],
+  "scan": {
+    "problems": [
+      "root does not exist: <root>/missing"
+    ],
+    "rows": [
+      {
+        "defer_date": "2026-12-01",
+        "path": "Expired Task.md"
+      },
+      {
+        "defer_date": "2026-11-15",
+        "path": "nested/Deep Task.md"
+      }
+    ]
+  }
+}
