@@ -18,12 +18,23 @@ Config (JSON, default ~/.claude/state/service-guard.json):
       "max_footprint_mb": 150, "max_cpu_pct": 5,
       "task": "<owning task title>", "vault": "private-personal"}]
 
-An entry names its processes one of two ways, never both. `label` guards one
-launchd job, resolved by `launchctl list <label>`. `match` guards a set of
-processes that has no launchd job — `session-exit-record.py` runs once per live
-session — resolved by `pgrep -f <pattern>`, and it needs a display `name`:
+An entry names its processes with `label`, with `match`, or with both. `label`
+guards one launchd job, resolved by `launchctl list <label>`. `match` guards a
+set of processes that has no launchd job — `session-exit-record.py` runs once
+per live session — resolved by `pgrep -f <pattern>`; it needs a display `name`
+unless a `label` is also present:
 
     [{"name": "session-exit-record.py",
+      "match": {"pgrep": "session-exit-record.py"},
+      "max_footprint_mb": 150, "max_cpu_pct": 5,
+      "task": "<owning task title>", "vault": "private-personal"}]
+
+An entry may carry BOTH keys: `match` resolves the pids and `label` is the
+display name. That dual shape is what keeps a mixed fleet readable — a
+supervisor predating `match` reads the label, `launchctl list` finds no such
+job, and reports that one entry `UNKNOWN` instead of refusing the whole list:
+
+    [{"label": "session-exit-record.py",
       "match": {"pgrep": "session-exit-record.py"},
       "max_footprint_mb": 150, "max_cpu_pct": 5,
       "task": "<owning task title>", "vault": "private-personal"}]
@@ -254,11 +265,8 @@ def validate(services) -> Optional[str]:
         if missing:
             return f"entry {i} missing {', '.join(missing)}"
         has_label, has_match = "label" in entry, "match" in entry
-        # ⚠️ Exactly one: two pid sources on one entry would leave the bar
-        # comparing an aggregate against one process's numbers, and neither
-        # source could be trusted to say which.
-        if has_label == has_match:
-            return f"entry {i} must carry exactly one of label / match"
+        if not has_label and not has_match:
+            return f"entry {i} needs a label or a match"
         if has_match:
             match = entry["match"]
             if not isinstance(match, dict):
@@ -269,8 +277,13 @@ def validate(services) -> Optional[str]:
             # ⚠️ Reaches `pgrep` argv: a leading dash would be read as a flag.
             if pattern.startswith("-"):
                 return f"entry {i} match.pgrep must not start with '-'"
-            if "name" not in entry:
-                return f"entry {i} needs a name alongside match (its display key)"
+            # ⚠️ A `match` entry needs a display name, and `label` serves that
+            # when present — which is the dual shape, and the reason it exists:
+            # a supervisor that predates `match` reads the label, fails
+            # `launchctl list`, and reports THIS entry UNKNOWN instead of
+            # refusing the whole list. `match` still resolves the pids here.
+            if not has_label and "name" not in entry:
+                return f"entry {i} needs a name (or label) alongside match"
         for k in ("label" if has_label else "name", "task", "vault"):
             value = entry[k]
             if not isinstance(value, str) or not value.strip():
