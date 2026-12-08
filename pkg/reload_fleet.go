@@ -16,7 +16,7 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// ReloadOutcome is the per-session result of a fleet reload. Exactly five
+// ReloadOutcome is the per-session result of a fleet reload. Exactly six
 // values, each with a single source.
 type ReloadOutcome string
 
@@ -30,6 +30,10 @@ const (
 	// OutcomeBusy means the session is mid-turn or parked on a gate, or its lock
 	// is held. It is skipped, never interrupted.
 	OutcomeBusy ReloadOutcome = "busy"
+	// OutcomeQueued means the session is busy AND a headless child the supervisor
+	// holds: the reload was recorded in its inbox and runs at its next turn
+	// boundary. It is not a success yet — the item's own state says when it ran.
+	OutcomeQueued ReloadOutcome = "queued"
 	// OutcomeNoPane means a tab whose pane resolved by neither the ledger nor the
 	// pid→pane join, a headless child this daemon does not hold, or a shell.
 	OutcomeNoPane ReloadOutcome = "no-pane"
@@ -43,6 +47,9 @@ type ReloadResult struct {
 	SessionID string        `json:"session_id"`
 	Outcome   ReloadOutcome `json:"outcome"`
 	Detail    string        `json:"detail"`
+	// ItemID names the inbox item of a `queued` outcome, so the caller can read
+	// what became of it at GET /api/1.0/sessions/{id}/inbox.
+	ItemID string `json:"item_id,omitempty"`
 }
 
 // ReloadReport is the whole run: per-session results plus the SC3 population
@@ -66,12 +73,16 @@ type MarkerReader interface {
 	Newest(pid int) (mtime time.Time, ok bool)
 }
 
-// ReloadFleetDeps is everything a fleet reload needs. Every field is required.
+// ReloadFleetDeps is everything a fleet reload needs. Every field but Inbox is
+// required.
 type ReloadFleetDeps struct {
-	Registry      SessionRegistry
-	Roster        Roster
-	Slash         SlashRunner
-	Markers       MarkerReader
+	Registry SessionRegistry
+	Roster   Roster
+	Slash    SlashRunner
+	Markers  MarkerReader
+	// Inbox, when set, receives the command for a busy session instead of the
+	// session being skipped outright. Nil keeps every busy session `busy`.
+	Inbox         InboxEnqueuer
 	SettleTimeout time.Duration
 	PollInterval  time.Duration
 }
@@ -128,6 +139,14 @@ func reloadOne(
 	session fleetSession,
 ) ReloadResult {
 	result := ReloadResult{SessionID: session.Entry.SessionID}
+	if session.Skip == skipBusy {
+		result.Outcome = OutcomeBusy
+		result.ItemID, result.Detail = queueBusy(ctx, deps, session, "/reload-plugins")
+		if result.ItemID != "" {
+			result.Outcome = OutcomeQueued
+		}
+		return result
+	}
 	if outcome, detail, skip := reloadSkipOutcome(session); skip {
 		result.Outcome, result.Detail = outcome, detail
 		return result
@@ -338,7 +357,18 @@ func (s *RosterToolServer) ReloadFleetReport(
 		Roster:   s.Roster,
 		Slash:    NewRosterSlashRunner(s),
 		Markers:  NewCacheMarkerReader(""),
+		Inbox:    s.inboxEnqueuer(),
 	}, only)
+}
+
+// inboxEnqueuer is the supervisor as the fleet path's inbox, or nil when this
+// server has no supervisor — a nil interface, never a typed nil, so the fleet
+// path's own nil check holds.
+func (s *RosterToolServer) inboxEnqueuer() InboxEnqueuer {
+	if s.Supervisor == nil {
+		return nil
+	}
+	return s.Supervisor
 }
 
 // reloadFleet is the reload_fleet MCP tool. Optional `sessions` scopes the run.
@@ -363,8 +393,11 @@ func reloadFleetToolDefinition() any {
 	return toolDef(ToolReloadFleet,
 		"Reload plugins in every live local session (headless and tab) and report one "+
 			"outcome per session. Optional `sessions` scopes the run to named ids. Outcomes: "+
-			"`reloaded` / `refused` / `busy` / `no-pane` / `unverified`. Busy and parked "+
-			"sessions are skipped, never interrupted; a non-empty composer is refused.",
+			"`reloaded` / `refused` / `busy` / `queued` / `no-pane` / `unverified`. Busy and "+
+			"parked sessions are never interrupted: a headless one gets the reload "+
+			"`queued` in its inbox (the result's `item_id`; it runs at the session's "+
+			"next turn boundary), a tab one is skipped as `busy`. A non-empty composer "+
+			"is refused.",
 		map[string]any{
 			"sessions": map[string]any{
 				"type":        "array",

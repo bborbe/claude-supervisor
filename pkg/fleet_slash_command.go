@@ -12,7 +12,7 @@ import (
 )
 
 // FleetOutcome is the per-session result of a fleet-wide slash delivery. Exactly
-// five values.
+// six values.
 //
 // There is no `reloaded` analogue here on purpose: a plugin reload leaves a
 // marker behind, so it can be verified after the fact, but a slash command's
@@ -29,6 +29,10 @@ const (
 	// FleetBusy means the session is mid-turn or parked on a gate. It is skipped,
 	// never interrupted.
 	FleetBusy FleetOutcome = "busy"
+	// FleetQueued means the session is busy AND a headless child the supervisor
+	// holds: the command was recorded in its inbox and runs at its next turn
+	// boundary.
+	FleetQueued FleetOutcome = "queued"
 	// FleetNoPane means a tab whose pane resolved by neither the ledger nor the
 	// pid→pane join, a headless child this daemon does not hold, or a shell.
 	FleetNoPane FleetOutcome = "no-pane"
@@ -41,6 +45,8 @@ type FleetCommandResult struct {
 	SessionID string       `json:"session_id"`
 	Outcome   FleetOutcome `json:"outcome"`
 	Detail    string       `json:"detail"`
+	// ItemID names the inbox item of a `queued` outcome.
+	ItemID string `json:"item_id,omitempty"`
 }
 
 // FleetCommandReport is the whole run: the command, one result per session, and
@@ -108,6 +114,14 @@ func runFleetCommandOne(
 	command string,
 ) FleetCommandResult {
 	result := FleetCommandResult{SessionID: session.Entry.SessionID}
+	if session.Skip == skipBusy {
+		result.Outcome = FleetBusy
+		result.ItemID, result.Detail = queueBusy(ctx, deps, session, command)
+		if result.ItemID != "" {
+			result.Outcome = FleetQueued
+		}
+		return result
+	}
 	if outcome, detail, skip := commandSkipOutcome(session); skip {
 		result.Outcome, result.Detail = outcome, detail
 		return result
@@ -169,6 +183,7 @@ func (s *RosterToolServer) FleetSlashCommandReport(
 		Roster:   s.Roster,
 		Slash:    NewRosterSlashRunner(s),
 		Markers:  NewCacheMarkerReader(""),
+		Inbox:    s.inboxEnqueuer(),
 	}, command, only)
 }
 
@@ -178,8 +193,11 @@ func fleetSlashCommandToolDefinition() any {
 		"Run one allowlisted slash command in EVERY live local session — headless "+
 			"and tab — and report one outcome per session. Optional `sessions` "+
 			"scopes the run to named ids. Outcomes: `delivered` / `refused` / "+
-			"`busy` / `no-pane` / `failed`. Busy and parked sessions are skipped, "+
-			"never interrupted; a non-empty composer is refused. `delivered` means "+
+			"`busy` / `queued` / `no-pane` / `failed`. Busy and parked sessions are "+
+			"never interrupted: a headless one gets the command `queued` in its "+
+			"inbox (the result's `item_id`; it runs at the session's next turn "+
+			"boundary), a tab one is skipped as `busy`. A non-empty composer is "+
+			"refused. `delivered` means "+
 			"the command reached the session, not that its effect was observed. "+
 			"Same allowlist as run_slash_command: `/compact`, `/reload-plugins`, "+
 			"and `/mcp reconnect <server>` where `<server>` matches "+

@@ -77,7 +77,6 @@ func Routes(
 	locks *pkg.SessionLocks,
 	guards ...pkg.PermissionTierGuard,
 ) []Route {
-	guard := firstGuard(guards)
 	return []Route{
 		{
 			Action: "answer",
@@ -85,7 +84,7 @@ func Routes(
 				ctx context.Context, resp http.ResponseWriter, req *http.Request,
 				id string, _ string,
 			) {
-				handleAnswer(ctx, resp, req, supervisor, guard, id)
+				handleAnswer(ctx, resp, req, supervisor, firstGuard(guards), id)
 			},
 			// An answer resolves a request the child already registered. It writes
 			// to the child's pending gate, not to a turn, so it starts no macro.
@@ -161,5 +160,25 @@ func Routes(
 			// turn, so the session lock serializes it and no macro runs.
 			SequencerFree: "control request, serialized by the session lock; runs no macro",
 		},
+		inboxRoute(supervisor),
+	}
+}
+
+// inboxRoute is the inbox row of the session action table. It is built here
+// rather than inline only because Routes sits at the linter's length ceiling.
+func inboxRoute(supervisor pkg.Supervisor) Route {
+	return Route{
+		Action: "inbox",
+		Handle: func(
+			ctx context.Context, resp http.ResponseWriter, req *http.Request,
+			id string, _ string,
+		) {
+			handleInbox(ctx, resp, req, supervisor, id)
+		},
+		// The route never writes a turn itself, which is why it takes no lock
+		// here: the supervisor writes the item at a turn boundary and takes the
+		// session lock for that write.
+		SequencerFree: "records an item and lists them; the supervisor writes the turn " +
+			"itself at a turn boundary and respects the session lock there",
 	}
 }

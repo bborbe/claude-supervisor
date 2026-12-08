@@ -140,6 +140,15 @@ type Supervisor interface {
 	// it `wrapper-busy` because it is not idle. This is the only mechanism that
 	// can clear it without an external trigger.
 	EnforceStartupDeadline(ctx context.Context) int
+	// Enqueue records a message or an allowlisted slash command for a child and
+	// writes it only at a turn boundary, never into a running turn. The bool
+	// reports that an identical pending slash command absorbed the request.
+	Enqueue(ctx context.Context, id string, request InboxRequest) (InboxItem, bool, error)
+	// Inbox returns every inbox item the child retains, oldest first.
+	Inbox(ctx context.Context, id string) ([]InboxItem, error)
+	// SweepInbox expires overdue items and delivers to every child that reached a
+	// turn boundary without a trigger of its own.
+	SweepInbox(ctx context.Context)
 }
 
 // NewSupervisor creates a Supervisor that runs the given claude binary.
@@ -239,6 +248,10 @@ type supervisor struct {
 	ctx       context.Context
 	claudeBin string
 	now       libtime.CurrentDateTimeGetter
+	// attentionURL is the attention controller's base URL. Empty disables the
+	// per-child token: no token is minted and no registration is attempted, so
+	// the child runs unchanged and its answers read unverified.
+	attentionURL string
 	// afterFunc arms the deny timer and reports when it fires. Nil means a real
 	// timer; a test injects one so the deadline computation and the answer race
 	// are exercised deterministically instead of against the wall clock.
@@ -281,6 +294,9 @@ type supervisor struct {
 	// disables the wake and leaves the park on its own timeout — the behaviour
 	// every build before this field had.
 	parkWaker ParkWaker
+	// locks is the session lock set an inbox delivery respects; nil means there
+	// is no lock to respect.
+	locks *SessionLocks
 }
 
 // Spawn starts one claude child in stream-json duplex mode.
@@ -918,7 +934,9 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	// The child inherits THIS process's environment unless it is given its own,
 	// so a caller's resolved environment would otherwise be discarded without a
 	// word — the child starts, answers, and behaves differently.
-	cmd.Env = spawnEnv(os.Environ(), options.Env)
+	// The child token is added to a COPY: it is minted for this spawn and must not
+	// reach the session record, which is the caller's own configuration.
+	cmd.Env = spawnEnv(os.Environ(), s.childTokenEnv(s.ctx, id, options.Env))
 	cmd.Stdin = files.ChildStdin
 	cmd.Stdout = files.EventsWriter
 	// The child is given its OWN write end of its own stdin, so a parent death
@@ -987,6 +1005,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 			StartedAt: s.now.Now().Time().UTC(),
 		},
 	}
+	s.wireInbox(c, nil)
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
 	go c.tail()
 	go c.watch()
@@ -1363,6 +1382,8 @@ type child struct {
 	cardRetryDelayValue time.Duration
 	// exitRecorder is the daemon's exit store; nil means the record is disabled.
 	exitRecorder SessionExitRecorder
+	// inbox holds what was recorded for this child and not yet written to it.
+	inbox childInbox
 }
 
 func (c *child) snapshot() *Session {
@@ -1467,8 +1488,12 @@ func (c *child) stopIfStillStarting(
 	return true, nil
 }
 
-// send writes one user turn to the child's stdin as JSONL.
-func (c *child) send(ctx context.Context, text string) error {
+// sendTurn writes one user turn to the child's stdin as JSONL. retryText is what
+// the zero-turn guard may re-send for it, and numbered, when set, is told the
+// turn's sequence under c.mutex before the write — see send and deliverInbox.
+func (c *child) sendTurn(
+	ctx context.Context, text string, retryText string, numbered func(turn uint64),
+) error {
 	c.mutex.RLock()
 	state := c.session.State
 	c.mutex.RUnlock()
@@ -1505,12 +1530,15 @@ func (c *child) send(ctx context.Context, text string) error {
 		return errors.Wrapf(ctx, ErrSessionExited, "session %q is ending", c.id)
 	}
 	c.pendingTurns++
-	c.zeroTurns.begin(text)
+	c.zeroTurns.begin(retryText)
 	// The turn's own sequence, taken here so it precedes any result that can close
 	// it: the row's writes are ordered by this number, and a turn that has not been
 	// numbered yet cannot be superseded.
 	c.turnSeq++
 	turn := c.turnSeq
+	if numbered != nil {
+		numbered(turn)
+	}
 	c.mutex.Unlock()
 
 	// Re-open the ledger row BEFORE the turn is written, and synchronously.
@@ -1824,6 +1852,7 @@ func (c *child) reap(exitCode *int) {
 	// A child killed mid-turn closes nothing, so the counter would otherwise
 	// stay positive for the life of the process and misreport the field.
 	c.pendingTurns = 0
+	c.settleInboxAtExitLocked()
 	c.session.Question = nil
 	c.session.Controls = []Control{}
 	c.session.ExitCode = exitCode
@@ -1885,6 +1914,8 @@ func (c *child) apply(seq int, event map[string]any, replayed bool) {
 		c.zeroTurns.close()
 		if !replayed {
 			c.recordTurnVerdict(event, c.closedTurnLocked())
+			// Before checkTerminalTask: its goroutine must already see the reservation.
+			c.inboxTurnClosedLocked(c.closedTurnLocked())
 			c.checkTerminalTask()
 		}
 	}
