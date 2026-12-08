@@ -100,6 +100,7 @@ var _ = ginkgo.Describe("the topic keep-alive parity", func() {
 	// lazily INSIDE the spec: a TempDir at container level is a DeferCleanup
 	// outside a node, which Ginkgo refuses.
 	var pythonHarnessPath string
+	var pythonHarnessBin string
 	var pythonHarnessBuilt bool
 	pythonHarness := func() string {
 		if pythonHarnessBuilt {
@@ -110,6 +111,18 @@ var _ = ginkgo.Describe("the topic keep-alive parity", func() {
 		reference := filepath.Join(scripts, "topic-keepalive.py")
 		if _, err := os.Stat(reference); err != nil {
 			return ""
+		}
+		// The reference needs a working interpreter. `PythonBin` is the macOS
+		// homebrew path the daemon uses; CI runs on Linux, where it does not exist,
+		// so fall back to `python3` on PATH — and skip the leg entirely when neither
+		// is there, rather than comparing against an empty stdout.
+		pythonBin := PythonBin
+		if _, err := os.Stat(pythonBin); err != nil {
+			found, lookErr := exec.LookPath("python3")
+			if lookErr != nil {
+				return ""
+			}
+			pythonBin = found
 		}
 		dir := ginkgo.GinkgoT().TempDir()
 		for _, name := range []string{"topic-keepalive.py", "owner.py", "flag_provenance.py"} {
@@ -137,6 +150,7 @@ sys.exit(codes.get(verdict, 2))
 import os, sys
 sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.environ.get("FIXTURE_LOOP_DETAIL", "") + "\n")
 `), 0o700)).To(gomega.Succeed())
+		pythonHarnessBin = pythonBin
 		pythonHarnessPath = filepath.Join(dir, "topic-keepalive.py")
 		return pythonHarnessPath
 	}
@@ -211,7 +225,7 @@ sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.envir
 			// The reference over a second, identically seeded copy.
 			pyRoots := ginkgo.GinkgoT().TempDir()
 			seedState(filepath.Join(pyRoots, "resumes"), filepath.Join(pyRoots, "flagged"), vaultBase, fixture)
-			cmd := exec.CommandContext(ctx, PythonBin, harness,
+			cmd := exec.CommandContext(ctx, pythonHarnessBin, harness,
 				"--vault", vault, "--subject", "My Topic", "--branch", "topic")
 			roster := fixture.Roster
 			if roster == nil {
