@@ -55,14 +55,18 @@ var allowedEffortPattern = regexp.MustCompile(`^/effort (low|medium|high|xhigh|m
 //
 // A pattern rather than a list because the model set is the router's
 // configuration, not code. The token covers a full id (`claude-haiku-5-5`), an
-// alias (`opus`) and the context suffix (`claude-fable-5-2[1m]`), and nothing
-// that could carry a second word or a second command. Whether the name is a
+// alias (`opus`), the context suffix (`claude-fable-5-2[1m]`) and the router's
+// own spellings (`provider,model`, `provider/model`), and nothing that could
+// carry a second word or a second command: no whitespace, no control character,
+// no shell metacharacter. `@` is left out on purpose: a tab worker receives the
+// line as typed keystrokes, and `@` opens the file-mention typeahead, which can
+// swallow the Enter that should submit it. Whether the name is a
 // model is the harness's answer: it validates the name and says so in its
 // reply.
 //
-// This delivers the command and nothing more. set_model stays the tool that
-// reads back which model served the next turn.
-var allowedModelPattern = regexp.MustCompile(`^/model [A-Za-z0-9][A-Za-z0-9._:\[\]-]*$`)
+// This delivers the command and nothing more. set_model, on the daemon's `/mcp`
+// face, stays the tool that reads back which model served the next turn.
+var allowedModelPattern = regexp.MustCompile(`^/model [A-Za-z0-9][A-Za-z0-9._:,/\[\]-]*$`)
 
 // isAllowedSlashCommand reports whether command may be written into a live
 // worker. The single-session path and the fleet path both call it, so the two
@@ -92,7 +96,7 @@ func allowedSlashCommandSummary() string {
 	return strings.Join(allowedSlashCommands, ", ") +
 		", /mcp reconnect <server> where <server> matches ^[a-z0-9][a-z0-9-]*$" +
 		", /effort <low|medium|high|xhigh|max|auto>" +
-		", /model <name> where <name> matches ^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]*$"
+		", /model <name> where <name> matches ^[A-Za-z0-9][A-Za-z0-9._:,/\\[\\]-]*$"
 }
 
 // slashCommandAllowlistDescription is the allowlist as the two MCP tool
@@ -103,8 +107,8 @@ const slashCommandAllowlistDescription = "`/compact`, `/reload-plugins`, " +
 	"`max`, `auto`, and `/model <name>` where `<name>` is one model id or alias " +
 	"with no spaces. `/effort` and `/model` apply to a headless worker for that " +
 	"session only; in a tab the harness also saves the value as the default for " +
-	"new sessions. `/model` only delivers the command — use `set_model` to read " +
-	"back which model served the next turn."
+	"new sessions. `/model` only delivers the command; which model then served a " +
+	"turn is read back by `set_model` on the daemon's `/mcp` face, not on this one."
 
 // runSlashCommandToolDefinition is the MCP schema for run_slash_command.
 func runSlashCommandToolDefinition() any {

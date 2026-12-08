@@ -1,14 +1,14 @@
 ---
 description: "Run one allowlisted slash command in other sessions — `/reload-plugins`, `/compact`, `/mcp reconnect <server>`, `/effort <level>`, `/model <name>` — in one named session, several, or `--all`. Headless and tab sessions alike; `/effort` and `/model` need named sessions."
 argument-hint: "<command> [<session-id>… | --all]"
-allowed-tools: mcp__supervisor__run_slash_command, mcp__supervisor__fleet_slash_command, mcp__supervisor__list_agents
+allowed-tools: mcp__supervisor__fleet_slash_command, mcp__supervisor__list_agents
 ---
 Deliver one slash command to other sessions: $ARGUMENTS
 
-This is the operator surface over two daemon tools. `run_slash_command` runs the command in
-one session; `fleet_slash_command` runs it in several, or in every live session. Both carry
-the same allowlist, fixed in the daemon (`pkg/run_slash_command.go`). This command adds no
-entry of its own and never rewrites what it was given.
+This is the operator surface over the daemon's `fleet_slash_command` tool, which runs the
+command in the named sessions or in every live one. Its allowlist is fixed in the daemon
+(`pkg/run_slash_command.go`). This command adds no entry of its own and never rewrites what
+it was given.
 
 ## 1. Split the arguments
 
@@ -32,9 +32,9 @@ No command in the arguments: print the table above and stop.
 
 ## 2. Resolve the target
 
-- **Session ids**: use them as given. A value that is not a session id (a title, a pane
-  number) is resolved through `mcp__supervisor__list_agents`: take the `session_id` of the
-  one row it matches. No row, or more than one: print the candidates and stop. Never guess.
+- **Session ids**: use them as given — full ids only. A value that is not a full session id
+  (a prefix, a title, a label) is not resolved here: print the live sessions from
+  `mcp__supervisor__list_agents` (`session_id` and label) and stop. Never guess.
 - **`--all`**: every live session.
 - **No target**: stop and say a target is required. This command never defaults to the
   whole fleet.
@@ -50,12 +50,14 @@ before calling any tool:
 
 ## 3. Call the tool
 
-- **One session**: `mcp__supervisor__run_slash_command` with `agent_id` and `command`.
-- **Several sessions**: `mcp__supervisor__fleet_slash_command` with `command` and `sessions`.
+- **Named sessions, one or several**: `mcp__supervisor__fleet_slash_command` with `command`
+  and `sessions` listing them.
 - **`--all`**: `mcp__supervisor__fleet_slash_command` with `command` and no `sessions`.
 
-One call, never a loop of single-session calls: the fleet tool queues the command for a busy
-headless session, and the single-session tool does not.
+Always the fleet tool, even for one session, and one call, never a loop: it checks each
+session first, queues the command for a busy headless session and skips a busy tab. The
+single-session `run_slash_command` has no busy check — it writes into a running turn — so
+this command never calls it.
 
 ## 4. Print the outcome
 
@@ -67,15 +69,15 @@ One line per session, then stop:
 
 | Outcome | Meaning |
 |---|---|
-| `delivered` / `sent: true` | the command reached the session |
+| `delivered` | the command reached the session |
 | `queued` | the session is a busy headless worker; the command runs at its next turn boundary (print the `item_id`) |
 | `busy` | a tab session mid-turn; skipped, never typed into |
 | `refused` | the pane's composer holds a draft or a modal; nothing was typed |
 | `no-pane` | no pane and no child this daemon holds |
 | `failed` | delivery returned an error; print it |
 
-`delivered` means the command arrived, not that it took effect. For `/model`, the served
-model is read back with the daemon's `set_model` tool, not here.
+`delivered` means the command arrived, not that it took effect. For `/model`, which model
+then served a turn is read back by the daemon's `set_model` tool on its `/mcp` face, not here.
 
 A tool refusal (`not allowlisted`, `needs named sessions`) is printed verbatim. Do not retry
 it with a different spelling.

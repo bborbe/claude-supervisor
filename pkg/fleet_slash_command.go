@@ -82,8 +82,9 @@ func RunFleetCommand(
 	}
 	// A tab saves `/effort` and `/model` as the default for new sessions, so an
 	// unscoped run would rewrite that default once per idle tab. The caller has
-	// to name the sessions it means.
-	if isSessionSettingSlashCommand(command) && len(only) == 0 {
+	// to name the sessions it means. Counted after toSet, the filter
+	// liveSessions itself applies: a list of blank ids is no list.
+	if isSessionSettingSlashCommand(command) && len(toSet(only)) == 0 {
 		return FleetCommandReport{}, errors.Wrapf(
 			ctx,
 			ErrSlashCommandNeedsSessions,
