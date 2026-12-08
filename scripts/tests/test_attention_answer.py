@@ -1381,15 +1381,8 @@ class PermissionAnswerMarkerTest(unittest.TestCase):
         self.assertIn("FINAL:", out)
 
 
-
-
 def _claim_conflict(reason="answer resolver does not match the live claim"):
-    """A 409 shaped like the store's claim-mismatch refusal, carrying the reason.
-
-    The retry is bounded to THIS reason, not to the code: `VALIDATION_ERROR` also
-    covers every other validation failure, so keying on the code alone would retry
-    a refusal that no re-read can fix.
-    """
+    """A 409 shaped like the store's claim-mismatch refusal, carrying the reason."""
     body = {"error": {"code": "VALIDATION_ERROR", "details": {"reason": reason}}}
     return urllib.error.HTTPError(
         "u", 409, "conflict", {}, io.BytesIO(json.dumps(body).encode())
@@ -1453,12 +1446,24 @@ class AnswerClaimRaceTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertEqual(posted.call_count, 1)
         self.assertIn("LOST:", out)
+
+    def test_a_repost_that_conflicts_again_reports_the_second_refusal(self):
+        # The retry is bounded at one: a hook that claims after the re-read too is
+        # reported, never papered over with a third attempt.
+        reread = dict(self.ITEM, can_release=True, invocation_id="inv-9")
+        posts = [_claim_conflict(), _claim_conflict()]
+        rc, out, posted, _ = self._run([reread], posts)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 2)
+        self.assertIn("LOST:", out)
+
     def test_a_409_for_another_reason_is_not_retried(self):
-        posts = [_claim_conflict("decision is required"), _claim_conflict("decision is required")]
+        posts = [_claim_conflict("decision is required")]
         rc, out, posted, _ = self._run([dict(self.ITEM)], posts)
         self.assertEqual(rc, 1, out)
         self.assertEqual(posted.call_count, 1)
         self.assertIn("LOST:", out)
+
 
 if __name__ == "__main__":
     unittest.main()
