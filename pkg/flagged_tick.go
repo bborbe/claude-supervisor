@@ -586,6 +586,13 @@ type FlaggedTick struct {
 	// Empty is the daemon's normal state; the probe that measures the broken-count
 	// path sets one key so that path fires on its first failure.
 	OpenRetryDisabled map[string]bool
+	// OpenFailOnce names the row keys whose open is failed once, with a transient
+	// message, before the real open runs — the probe's way of summoning the
+	// failure the retry exists for. Empty in normal operation.
+	OpenFailOnce map[string]bool
+	// openFailedOnce records, per row key, that the injected failure is spent.
+	// Guarded by openedMutex.
+	openFailedOnce map[string]bool
 	// stallResumeOnce and stallResume build the spent-allowance store lazily, so a
 	// fixture that never reaches the predicate never touches a state file.
 	stallResumeOnce sync.Once
@@ -1452,19 +1459,34 @@ func (t *FlaggedTick) openPending(
 		t.reopenPending(ctx, pending, retry, ended, now, result)
 		return
 	}
-	rows := make([]OpenRow, len(pending))
+	// A row the probe names fails its open once WITHOUT reaching the executor: the
+	// injected failure replaces the open, so the row is not opened and then
+	// reported as failed — it is simply not opened on this attempt. The rest of the
+	// batch goes through OpenTick as one call, as before.
+	var batch []OpenRow
+	var batchIdx []int
 	for i, row := range pending {
-		rows[i] = openRowFor(row)
+		if t.openFailOnceDue(row) {
+			t.rememberOpenFailedOnce(row.Key())
+			t.recordOpenFailure(row, "spawn failed", openFailOnceMessage, result)
+			continue
+		}
+		batch = append(batch, openRowFor(row))
+		batchIdx = append(batchIdx, i)
 	}
-	verdicts := t.Open.OpenTick(ctx, rows)
-	for i, row := range pending {
-		if i >= len(verdicts) {
+	if len(batch) == 0 {
+		return
+	}
+	verdicts := t.Open.OpenTick(ctx, batch)
+	for j, i := range batchIdx {
+		row := pending[i]
+		if j >= len(verdicts) {
 			// The executor stopped early (a cancelled context). The row was
 			// admitted but never opened, so it is accounted for, not dropped.
 			result.Refused = append(result.Refused, row.Key()+": "+reasonUnconsidered)
 			continue
 		}
-		t.recordOpenVerdict(ctx, row, retry[i], verdicts[i], ended, now, result)
+		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
 	}
 }
 
@@ -1513,6 +1535,11 @@ func (t *FlaggedTick) reopenPending(
 	result *FlaggedTickResult,
 ) {
 	for i, row := range pending {
+		if t.openFailOnceDue(row) {
+			t.rememberOpenFailedOnce(row.Key())
+			t.recordOpenFailure(row, "spawn failed", openFailOnceMessage, result)
+			continue
+		}
 		if err := t.Reopener.Reopen(ctx, row); err != nil {
 			t.recordOpenFailure(row, "spawn failed", err.Error(), result)
 			continue
