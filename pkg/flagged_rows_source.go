@@ -38,6 +38,15 @@ type FlaggedRow struct {
 	Mode      string `json:"mode"`
 	SessionID string `json:"session_id"`
 	Liveness  string `json:"liveness"`
+	// RowError is non-empty when this row's OWN page could not be read. It is the
+	// per-row isolation field: instead of failing the whole read on the first bad
+	// page, the source answers a FlaggedRow carrying the error, so the readable
+	// rows still return and this one is reported by name. The tick refuses it with
+	// OpenReasonRowUnreadable; GET /api/1.0/openable reports it with the same token.
+	// Empty for every row read successfully. Not serialised: the read endpoint
+	// builds its own OpenableEntry, and the cross-repo JSON contract
+	// (scripts/flagged-rows.py) must not gain a field it does not know.
+	RowError string `json:"-"`
 	// FlagSetBy is the page's raw `flag_set_by` value, carried so the read
 	// endpoint GET /api/1.0/openable can report who set the flag. Empty when the
 	// source did not compute it (the exec source, a fixture).
