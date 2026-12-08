@@ -1267,15 +1267,8 @@ def _is_non_answer(block):
     )
 
 
-#: The four labels `/vault-cli:post-compact` fixes for its resume block, in the order the
-#: command emits them (`commands/post-compact.md`: *do not rename, reword, add, or remove
-#: a field*). Only `Open decision:` can ask the operator anything, so it is the one that
-#: is read as the closer.
-_RESUME_LABELS = ("Next action:", "Live background:", "Un-pushed / uncommitted:",
-                  "Open decision:")
-
 #: A `📌` line counts as a condensed closer only when it also carries one of these, or an
-#: `⏰ Ends:` -- see `_condensed_closer()`. A bare `📌 Task:` anchor is on every session.
+#: `⏰ Ends:` -- see `_panel_closer()`. A bare `📌 Task:` anchor is on every session.
 _STATE_TOKENS = ("🟢", "🟡", "🔴", "🔵", "⚪")
 
 #: What a resume block's `Open decision:` reads when the block carries no decision. The
