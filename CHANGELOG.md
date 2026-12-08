@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.414.0
+## Unreleased
 
 - fix: **a `--manager-declined` re-post now targets the operator instead of looping back to the manager that declined it.** The flag was verified and accepted, and the card still resolved to `goal:<the declining manager>` — the store derives `target` from the producer and the payload, and the arm never sent the one lever it has (`operator_only`). Measured 2026-12-08: approve card `c44a917c…` (`target: goal:Only Operator-Worthy…`) was declined `no` by goal manager `d8f4586e`, `attention-controller-approve-run` printed `DECLINED (manager)` and exited `6`, and the re-post `733550bb…` carried `target: goal:Only Operator-Worthy…` and was dismissed `skip`. `post_question` gains an `operator_only` argument, and `_post_and_report` passes `manager_declined` into it — the store's documented producer lever ("a producer can say *this is yours*"), set only after `manager_decline_verdict` accepted the cited card, so a worker cannot steer its own card at the operator by posting a bare flag. Change set: `scripts/attention-ask.py`, `scripts/tests/test_attention_ask.py`, `CHANGELOG.md`. Task: 654431f0-4343-47c1-ab0d-d119d13c910f
+
+## v0.414.0
 
 - feat: **an answer from a spawned child now presents the per-child token it was issued at spawn, so the controller can verify the child's own identity.** Claude Code strips `CLAUDE_CODE_SESSION_ID` from a spawned child, so such an answer has no `resolved_by` and read unverified — that was the cause of 32 unverified writes in the attention observe window, not a caller forgetting a field. `post_answer` now sends `X-Child-Token` and `X-Child-Session` from `ATTENTION_CHILD_TOKEN` / `ATTENTION_CHILD_SESSION_ID`, which claude-wrapper injects at spawn and registers with the controller. Both halves are required: a token alone says nothing about which child holds it, so a partial pair is dropped rather than sent. Task: 7e04f272-8ade-49e6-aa2e-bd1a27e2e926
 
