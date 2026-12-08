@@ -270,6 +270,14 @@ var _ = ginkgo.Describe("parked closer", func() {
 				`{"type":"result","result":""}`,
 				`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash"}]}}`,
 			}, ""),
+			// A result that carries a wait but is followed by a new tool-only turn
+			// is a FINISHED turn's closer: the session moved past it, so it must not
+			// be reported again. Only a result that ends the turn is a fallback.
+			ginkgo.Entry("finished turn then a new tool-only turn yields no closer", "finished-then-tool-only", []string{
+				`{"type":"assistant","message":{"content":[{"type":"text","text":"⏰ Ends: card 3f9a1c7e answered"}]}}`,
+				`{"type":"result","result":"⏰ Ends: card 3f9a1c7e answered"}`,
+				`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash"}]}}`,
+			}, ""),
 			// A result event with no text never becomes the closer.
 			ginkgo.Entry("empty result ignored", "empty-result", []string{
 				`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash"}]}}`,

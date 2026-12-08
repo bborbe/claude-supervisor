@@ -110,9 +110,10 @@ func LastCloser(path string) string {
 // The closer is read from the CURRENT turn only: the last assistant record
 // carrying text after the last `result` event. A closer from a previous turn is
 // not this turn's wait — a session that finished one turn and then went
-// tool-only in the next must not report the finished turn's closer. When the
-// current turn carries no assistant text, the last `result` event's own text is
-// the fallback, because that result is the boundary the walk stops at.
+// tool-only in the next must not report the finished turn's closer. Only a
+// `result` event that ENDS the turn (nothing after it) is used as the fallback
+// when the current turn carries no assistant text; a result with records after
+// it belongs to a finished turn and is not reused.
 func lastCloserText(path string) (string, bool) {
 	lines, ok := readCloserTail(path)
 	if !ok {
@@ -146,7 +147,7 @@ func lastCloserText(path string) (string, bool) {
 			return text, true
 		}
 	}
-	if result != "" {
+	if result != "" && boundary == len(lines)-1 {
 		return result, true
 	}
 	return "", true
