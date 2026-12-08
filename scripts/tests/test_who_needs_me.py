@@ -2770,6 +2770,56 @@ class CloserClass(unittest.TestCase):
         # Same parser trap `reclassify_idle` guards: `&nbsp;` is not whitespace.
         self.assertEqual("routine", self.classify("👤 You: &nbsp;&nbsp;nothing"))
 
+    #: The condensed closer a goal manager renders — state inline in the `📌` line, no
+    #: `👤 You:` line at all. Measured 2026-11-22 on session `da114b4b`, which read
+    #: `class=none` for three consecutive rounds on exactly this shape.
+    CONDENSED = (
+        "🎯 Goal: Trading Services Move One by One to Their Own Repos — 8/8 SC · 4/4 DoD\n"
+        "📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · 19 parks answered · "
+        "2 PRs open, 0 merged · ⏰ Ends: either PR's reviewDecision turning APPROVED or a "
+        "task file's Status: leaving in_progress"
+    )
+
+    #: The four-label resume block `/vault-cli:post-compact` emits. Frozen schema, no
+    #: `👤 You:` line by contract; produced an "unverifiable" card 2026-12-08 (pane 18).
+    RESUME = (
+        "Next action: Drive the AI Character Studio topic's 5 open boxes\n"
+        "Live background: nothing running\n"
+        "Un-pushed / uncommitted: none\n"
+        "Open decision: %s"
+    )
+
+    def test_a_condensed_closer_is_a_parked_wait(self):
+        """The state inline in the `📌` line, with an `⏰ Ends:` — a clock-bound wait."""
+        self.assertEqual("parked-wait", self.classify(self.CONDENSED))
+
+    def test_a_standalone_ends_line_is_a_parked_wait(self):
+        self.assertEqual(
+            "parked-wait",
+            self.classify("⏰ Ends: gh -R bborbe/x pr view 7 --json reviewDecision"),
+        )
+
+    def test_a_resume_block_with_an_open_decision_is_ask(self):
+        self.assertEqual(
+            "ask",
+            self.classify(self.RESUME % "approve the topic-spawn for Trading Strategy Factory"),
+        )
+
+    def test_a_resume_block_with_no_open_decision_is_routine(self):
+        self.assertEqual("routine", self.classify(self.RESUME % "none"))
+
+    def test_a_bare_anchor_line_is_not_a_closer(self):
+        """`📌 Task: …` alone is the anchor every session renders, not a closer.
+
+        Classing it would make every row `ask` — the over-broad direction.
+        """
+        self.assertEqual(
+            "none",
+            self.classify(
+                "📌 Task: [Some Task](obsidian://open?vault=V&file=a) — execution, session ab12"
+            ),
+        )
+
     def test_a_capitalised_nothing_falls_through_to_ask(self):
         """Fail-closed, and pinned so a later "fix" cannot flip it to routine.
 

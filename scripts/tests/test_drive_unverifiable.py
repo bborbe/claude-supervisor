@@ -346,6 +346,66 @@ class TestCloserExtraction(unittest.TestCase):
     def test_no_closer(self):
         self.assertEqual(drive_unverifiable.last_closer("nothing here\n"), "")
 
+    #: The condensed closer a goal manager renders: the state inline in the `📌` line and
+    #: no `👤 You:` line anywhere. Measured 2026-11-22, session `da114b4b`, which read
+    #: `unverifiable` for three consecutive rounds on exactly these bytes.
+    CONDENSED = (
+        "  🎯 Goal: Trading Services Move One by One to Their Own Repos — 8/8 SC · 4/4 DoD\n"
+        "  📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · 19 parks answered ·"
+        " 2 PRs open, 0 merged · ⏰ Ends: either PR's reviewDecision turning APPROVED\n"
+        "  ✻ Brewed for 7s · done 8:55 PM\n"
+        "  ❯\n"
+    )
+
+    #: The four-label resume block `/vault-cli:post-compact` emits. Its schema is frozen
+    #: (`commands/post-compact.md`), it carries no `👤 You:` line by contract, and it
+    #: produced an "unverifiable" card on 2026-12-08 (pane 18).
+    RESUME = (
+        "  Next action: Drive the AI Character Studio topic's 5 open boxes\n"
+        "  Live background: nothing running\n"
+        "  Un-pushed / uncommitted: none\n"
+        "  Open decision: approve the topic-spawn for Trading Strategy Factory\n"
+        "  ✻ Worked for 49s · done 9:42 AM\n"
+        "  ❯\n"
+    )
+
+    def test_a_condensed_closer_is_found_without_a_you_line(self):
+        got = drive_unverifiable.last_closer(self.CONDENSED)
+        self.assertTrue(got.startswith("📌 No task anchor — goal manager"))
+        # The pre-fix tuple matched none of these lines, so the row escalated with
+        # "the pane renders no closer line" on a session that had rendered one.
+        self.assertIn("⏰ Ends:", got)
+
+    def test_a_post_compact_resume_block_is_found(self):
+        self.assertEqual(
+            drive_unverifiable.last_closer(self.RESUME),
+            "Open decision: approve the topic-spawn for Trading Strategy Factory",
+        )
+
+    def test_a_standalone_ends_line_is_found(self):
+        text = "  ⏰ Ends: gh -R bborbe/x pr view 7 --json reviewDecision turning APPROVED\n  ❯\n"
+        self.assertEqual(
+            drive_unverifiable.last_closer(text),
+            "⏰ Ends: gh -R bborbe/x pr view 7 --json reviewDecision turning APPROVED",
+        )
+
+    def test_a_bare_anchor_line_is_not_a_closer(self):
+        """`📌 Task: …` alone is the anchor, on every session — not a closer.
+
+        Matching it would report every row as nudged rather than escalated, which
+        suppresses the one card the operator actually needs.
+        """
+        text = (
+            "  📌 Task: [Some Task](obsidian://open?vault=V&file=a) — execution, session ab12\n"
+            "  ❯\n"
+        )
+        self.assertEqual(drive_unverifiable.last_closer(text), "")
+
+    def test_a_composer_and_status_bar_alone_render_no_closer(self):
+        """The absent case must stay absent — the regression the broadened set invites."""
+        text = "  ✻ Worked for 49s · done 9:42 AM\n  ⏵⏵ auto mode on\n  ❯\n"
+        self.assertEqual(drive_unverifiable.last_closer(text), "")
+
 
 class TestLedgerFields(unittest.TestCase):
     def test_merge_refuses_a_non_int_streak(self):
