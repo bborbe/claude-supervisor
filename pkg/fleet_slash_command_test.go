@@ -52,6 +52,18 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		),
 		ginkgo.Entry("a one-character name", "/mcp reconnect a"),
 		ginkgo.Entry("a name starting with a digit", "/mcp reconnect 2fa"),
+		ginkgo.Entry("effort low", "/effort low"),
+		ginkgo.Entry("effort medium", "/effort medium"),
+		ginkgo.Entry("effort high", "/effort high"),
+		ginkgo.Entry("effort xhigh", "/effort xhigh"),
+		ginkgo.Entry("effort max", "/effort max"),
+		ginkgo.Entry("effort auto", "/effort auto"),
+		ginkgo.Entry("a full model id", "/model claude-haiku-5-5"),
+		ginkgo.Entry("a model alias", "/model opus"),
+		ginkgo.Entry("a model id with a context suffix", "/model claude-fable-5-2[1m]"),
+		ginkgo.Entry("a model name with a colon and a dot", "/model provider:model-4.1"),
+		ginkgo.Entry("a router provider,model name", "/model deepseek,deepseek-v4-pro"),
+		ginkgo.Entry("a provider/model name", "/model openrouter/some-model"),
 	)
 
 	// The argument is a bare name token, so the line written into a pane can only
@@ -72,6 +84,31 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		ginkgo.Entry("a second argument", "/mcp reconnect tts --force"),
 		ginkgo.Entry("a shell separator", "/mcp reconnect tts; rm -rf /"),
 		ginkgo.Entry("a trailing newline", "/mcp reconnect tts\necho pwned"),
+		ginkgo.Entry("effort with no level", "/effort"),
+		ginkgo.Entry("effort with a trailing space", "/effort "),
+		ginkgo.Entry("an effort level the harness does not list", "/effort bogus"),
+		ginkgo.Entry("an uppercase effort level", "/effort LOW"),
+		ginkgo.Entry("effort with a second word", "/effort low extra"),
+		ginkgo.Entry("effort with a trailing newline", "/effort low\n/exit"),
+		ginkgo.Entry("model with no name", "/model"),
+		ginkgo.Entry("model with a trailing space", "/model "),
+		ginkgo.Entry("model with a second word", "/model a b"),
+		ginkgo.Entry("model with a control character", "/model opus\x07"),
+		ginkgo.Entry("model with a shell separator", "/model opus; rm -rf /"),
+		ginkgo.Entry("model with a leading hyphen", "/model --help"),
+		ginkgo.Entry("model with a trailing newline", "/model opus\n/exit"),
+		ginkgo.Entry("model with a carriage return", "/model opus\r/exit"),
+		ginkgo.Entry("model with an escape sequence", "/model opus\x1b[2J"),
+		ginkgo.Entry("model with a double space", "/model  opus"),
+		ginkgo.Entry("model with a tab separator", "/model\topus"),
+		ginkgo.Entry("model with a leading space", " /model opus"),
+		ginkgo.Entry("model with a non-ASCII name", "/model ópus"),
+		ginkgo.Entry("model with a command substitution", "/model $(id)"),
+		ginkgo.Entry("model with a backtick", "/model `id`"),
+		// `@` opens the file-mention typeahead in a tab, which can eat the Enter.
+		ginkgo.Entry("model with an at sign", "/model some-model@20261201"),
+		ginkgo.Entry("effort with a double space", "/effort  low"),
+		ginkgo.Entry("effort with a tab separator", "/effort\tlow"),
 		ginkgo.Entry("clear", "/clear"),
 		ginkgo.Entry("exit", "/exit"),
 		ginkgo.Entry("an argument appended to a fixed command", "/compact now"),
@@ -105,6 +142,54 @@ var _ = ginkgo.Describe("RunFleetCommand", func() {
 		gomega.Expect(slash.calls).To(gomega.Equal(map[string]int{"s1": 1, "s2": 1}))
 		gomega.Expect(report.Command).To(gomega.Equal("/mcp reconnect tts"))
 	})
+
+	ginkgo.DescribeTable(
+		"refuses a session setting when no sessions are named, delivering to nobody",
+		func(command string, only []string) {
+			registry := &reloadRegistry{
+				entries: []RegistryEntry{{PID: 10, SessionID: "s1"}, {PID: 11, SessionID: "s2"}},
+				status:  map[string]*string{"s1": statusPtr("idle"), "s2": statusPtr("idle")},
+			}
+			slash := &reloadSlash{}
+			report, err := RunFleetCommand(
+				ctx, reloadDeps(registry, &reloadRoster{}, slash, &reloadMarkers{}),
+				command, only,
+			)
+			gomega.Expect(errors.Is(err, ErrSlashCommandNeedsSessions)).To(gomega.BeTrue())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("name the sessions"))
+			gomega.Expect(report.Results).To(gomega.BeEmpty())
+			gomega.Expect(slash.calls).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("effort, no list", "/effort high", nil),
+		ginkgo.Entry("model, no list", "/model opus", nil),
+		ginkgo.Entry("effort, an empty list", "/effort high", []string{}),
+		// liveSessions drops blank ids, so a list of them would otherwise widen to
+		// every live session.
+		ginkgo.Entry("effort, one empty id", "/effort high", []string{""}),
+		ginkgo.Entry("model, one blank id", "/model opus", []string{" "}),
+	)
+
+	ginkgo.DescribeTable(
+		"delivers a session setting to the named session only",
+		func(command string) {
+			registry := &reloadRegistry{
+				entries: []RegistryEntry{{PID: 10, SessionID: "s1"}, {PID: 11, SessionID: "s2"}},
+				status:  map[string]*string{"s1": statusPtr("idle"), "s2": statusPtr("idle")},
+			}
+			slash := &reloadSlash{}
+			report, err := RunFleetCommand(
+				ctx, reloadDeps(registry, &reloadRoster{}, slash, &reloadMarkers{}),
+				command, []string{"s2"},
+			)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(outcomes(report.Results)).To(gomega.Equal(map[string]FleetOutcome{
+				"s2": FleetDelivered,
+			}))
+			gomega.Expect(slash.calls).To(gomega.Equal(map[string]int{"s2": 1}))
+		},
+		ginkgo.Entry("effort", "/effort high"),
+		ginkgo.Entry("model", "/model opus"),
+	)
 
 	ginkgo.It("skips a busy or waiting session without typing into it", func() {
 		registry := &reloadRegistry{

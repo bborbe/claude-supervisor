@@ -372,6 +372,7 @@ other side.
 | `/supervisor:worker-drive` | worker — drives its own anchored task | any manager — a manager moves workers with `goal-drive`, never by driving a task itself |
 | `/supervisor:restart` | fleet manager, topic manager — restarts ONE worker or ONE manager, in its own role colour, and tells a manager to re-arm its loop | worker — resuming a session is dispatch, and the script refuses `busy-target` for a session restarting itself |
 | `/supervisor:worker-restart` | fleet manager, topic manager — **DEPRECATED alias for `/supervisor:restart`, and the one exception to the prefix rule: `worker-` names the TARGET, not the invoker** | worker — same as `/supervisor:restart` |
+| `/supervisor:slash` | fleet manager, topic manager, and any tab session the operator types it in — delivers one allowlisted slash command (`/reload-plugins`, `/compact`, `/mcp reconnect`, `/effort`, `/model`) to named sessions or `--all` | worker — changing a peer session's model, effort or context is dispatch |
 | `/supervisor:read-guides` | any | — |
 | `/supervisor:jump` | any | — |
 | `/supervisor:close` | any | — |
