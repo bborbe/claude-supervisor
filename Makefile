@@ -110,8 +110,8 @@ check-step-when: $(CHECK_BIN)
 check-round-split:
 	@python3 scripts/check-round-split.py
 
-check-manager-proposal-row:
-	@python3 scripts/check-manager-proposal-row.py
+check-manager-proposal-row: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-proposal-row
 
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
