@@ -343,7 +343,7 @@ class TestRowShape(Case):
         self.assertEqual(code, 0, err)
         self.assertEqual(report["verdict"], "PROGRESSING")
         block = report["block"]
-        for field in ("⏱ Window", "Moved:", "Toward:", "Activity:"):
+        for field in ("⏱ Window", "Moved:", "Toward:", "Subject:", "Activity:"):
             self.assertIn(field, block)
 
 
@@ -701,7 +701,7 @@ class TestSources(Case):
         self.assertTrue(out[0].startswith("⏱ Window "), out)
         self.assertTrue(out[0].endswith(": PROGRESSING"), out)
         self.assertEqual([l.split(":")[0].strip() for l in out[1:]],
-                         ["Moved", "Toward", "Activity", "Claim"])
+                         ["Moved", "Toward", "Subject", "Activity", "Claim"])
 
     def test_json_carries_the_same_block_the_text_render_prints(self):
         self.tick(at(5))
