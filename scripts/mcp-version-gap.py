@@ -237,6 +237,16 @@ def parse_releases(text):
     return tags
 
 
+def module_repo(module):
+    """The GitHub repo a module path names: github.com/bborbe/claude-wrapper -> bborbe/claude-wrapper."""
+    if not module:
+        return None
+    parts = module.split("/")
+    if len(parts) >= 3 and parts[0] == "github.com":
+        return "/".join(parts[1:3])
+    return None
+
+
 def read_releases(repo, dump=None):
     """(tags, error) — the repo's released tags, newest first."""
     if dump is not None:
@@ -337,7 +347,7 @@ def compare(running, releases):
     return reading
 
 
-def probe(port=DEFAULT_PORT, repo=DEFAULT_REPO, pid=None, binary=None,
+def probe(port=DEFAULT_PORT, repo=None, pid=None, binary=None,
           build_info_dump=None, releases_dump=None, running_override=None,
           released_override=None, lsof=None, ps=None):
     """The whole reading, with every side's failure named rather than folded away.
@@ -399,6 +409,17 @@ def probe(port=DEFAULT_PORT, repo=DEFAULT_REPO, pid=None, binary=None,
         result["revision"] = info.get("revision")
         result["vcs_time"] = info.get("vcs_time")
         running_override = info.get("version")
+
+    # ⚠️ The repo the releases are read from follows the BINARY, not this file's default.
+    # The daemon and the plugin now live in one repo but do not share a version stream: a
+    # binary built from bborbe/claude-wrapper reports v0.94.x while bborbe/claude-supervisor
+    # tags v0.412.x, so comparing the two reads as a permanent, meaningless DIVERGENT —
+    # measured 2026-12-08, the day after the absorb, at 14:44. `go version -m` already
+    # names the module the binary was built from; that is the repo to compare against.
+    # `--repo` still wins when given, and a module that names no GitHub repo falls back.
+    if repo is None:
+        repo = module_repo(result.get("module")) or DEFAULT_REPO
+        result["repo"] = repo
 
     if released_override is not None:
         overrides["released"] = True
@@ -592,7 +613,7 @@ def _emit(result, args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Does the MCP server's binary match a release?")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--repo", default=None)
     parser.add_argument("--pid", type=int, help="skip lsof and use this pid")
     parser.add_argument("--binary", help="skip ps and use this binary path")
     parser.add_argument("--build-info", dest="build_info", metavar="FILE",

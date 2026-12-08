@@ -78,16 +78,37 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `stopped` | The operator's stand-down marker, written by `/supervisor:stop` | Read as true when the frontmatter value coerces to `"true"` — the quoted `"true"` and the unquoted YAML bool `true` both do; `stopped: false` or an absent marker is not stopped. A stopped row is then gated by the `stop_date`/`flag_set_at` comparison below |
-| `stop_date` | The instant the stand-down was written | The ordering rule: a row whose `stop_date` is newer than its `flag_set_at` is skipped with reason `stopped`; only a `flag_set_at` strictly newer than `stop_date` reopens it. A missing or unreadable stamp is fail-closed — absent evidence never reopens a retired row |
-| `flag_set_at` | The raw flag instant, never an `approved_at` fallback | Compared with `stop_date`: only a `flag_set_at` strictly newer than `stop_date` reopens a stopped row |
+| `stopped` | The operator's stand-down, on the page frontmatter | Read as true when the frontmatter value coerces to a truthy token (`true`, `yes`, `1`, any case). A stopped row is then gated by the `stop_date`/`flag_set_at` comparison below |
+| `stop_date` | The instant the stand-down was written | One of the two stop sources; the other is the sweep-gate `.stopped` marker. The **later** of the two decides |
+| `flag_set_at` | The raw flag instant, never an `approved_at` fallback | The ordering rule: a stop instant newer than `flag_set_at` is skipped with reason `stopped`; only a `flag_set_at` strictly newer than the stop reopens it. A missing or unreadable stamp is fail-closed — absent evidence never reopens a retired row |
 
-All three are read from the **task** record's frontmatter (`rowForItem` in
-`pkg/flagged_rows_vaultapi.go`). Only a task carries the marker, and only the
-task record endpoint serves these fields; goal and topic rows leave them zero
-and are unaffected. The stand-down check runs after the provenance and blocker
-refusals but **before the liveness guards**, so a stopped row reports `stopped`
-rather than `not-absent`, `already-live` or `recently-spawned`.
+**The stop sources are one rule** (`standDownHolds` / `stopOutranksFlag` /
+`latestStop` in `pkg/flagged_states.go`, shared with the by-name open's
+`stopPark` in `pkg/open_park.go`): the page's `stopped`/`stop_date` and the
+sweep-gate marker file `<kind>--<slug>.stopped` are both read, the later instant
+wins, and a stand-down with no readable instant from either source holds. This is
+what stops the tick and the open endpoint disagreeing about a row — a leftover
+marker the page does not carry holds in both, and a re-flag newer than the stop
+reopens in both.
+
+The page fields are read for a **task** from its record endpoint
+(`taskFields` in `pkg/flagged_rows_vaultapi.go`); a **goal or topic** carries
+`stopped`/`stop_date` on the list projection instead, and carries no
+`flag_set_at` (vault-api serves none), so a goal or topic row fails closed on
+recency in both readers. The marker is read for every kind. The stand-down check
+runs after the provenance and blocker refusals but **before the liveness
+guards**, so a stopped row reports `stopped` rather than `not-absent`,
+`already-live` or `recently-spawned`.
+
+The **`.sleeping` marker** is the next rung, in the same order the by-name open
+applies it: `stopped` → `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
+instant still in the future holds the row with reason `sleeping`, which classifies
+`waiting` — a date that passes on its own. A past instant falls through and the
+row is opened. An unreadable `.sleeping` file holds the row but reports
+`sleeping-unreadable`, which classifies **`broken`**: the row is held, yet nothing
+clears an unreadable marker, so it is not a wait. The sleep marker is not read at
+all when the stand-down already holds the row, so a stopped row reports `stopped`
+rather than `sleeping-unreadable`.
 
 ## The provenance rule — three states, not two
 
@@ -135,6 +156,23 @@ hold's population is a row the operator has not flagged.
 An operator-flagged `todo` row carrying a future `defer_date` holds as `deferred`
 rather than as the inbox — the row is already decided, so the date outranks it.
 
+**Goals and topics carry their phase too.** It is read off the list projection
+(vault-api serves `phase` on `GoalItem` / `TopicItem`; it is decoded into
+`VaultAPIRow.Phase`), while a task's comes from its record endpoint. An
+operator-flagged goal or topic below `execution` is **opened**, never held for
+its phase — its manager runs the `planning → execution` gate itself
+(claude-supervisor `docs/subject-resolution.md` § The phase precondition). A goal
+or topic flagged by anyone else never reaches this hold: `decision()` reads the
+provenance refusal first. The one row the hold changes is a goal the
+absent-manager admission path (`admitAbsentGoalManagers`) cleared of its
+refusal — an unflagged, topic-declared goal whose recorded manager is ABSENT. At
+`phase: todo` it now holds as `awaiting-approval` instead of being resumed into a
+manager whose loop would refuse below `execution` and stand straight back down.
+
+Changed 2026-12-05: a goal's and topic's `Phase` used to be populated only for
+`kind == "task"`, so the hold never saw an admitted `todo` goal and `/openable`
+reported no phase for goals and topics.
+
 Changed 2026-12-01 (`bborbe/claude-wrapper#265`): the hold used to apply to every
 `todo` row, which made the deterministic tick hold a row that
 `/supervisor:open --flagged` would open, and left a flag set on a `todo` task
@@ -157,6 +195,29 @@ non-empty `refused` list means the row is not opened, and the first entry is wha
 the log line reports. The unrecorded entry carries `: <remedy>` after the token,
 which `reasonClass` cuts off so `refused_by_reason=` still counts it under the
 bare token.
+
+## Transient open failures are retried
+
+A refusal that comes from the *open* — not from the predicate — is classified by
+its message (`pkg/flagged_open_retry.go`). A failure that clears on its own —
+`could not open a tab` (the terminal is not up yet), `connection refused` and
+`attention store` (the attention store is unreachable), `vault-api-unavailable` —
+is **retried** on each later tick, up to `transientOpenRetryLimit` (3) attempts,
+which is 45 minutes at the 15-minute interval. The row is reported as a skip with
+reason `transient-retry` until the count is spent, then lands in the broken count
+with its original reason and `(after N attempts)`.
+
+Everything else is permanent and goes to the broken count on its first
+occurrence. An **unknown** message is treated as permanent on purpose: a row
+retried forever is the silent drop this tick exists to remove, so the retry
+admits only reasons someone named.
+
+`CLAUDE_WRAPPER_OPEN_RETRY_DISABLED_ROWS` takes a comma-separated list of row
+keys (`<vault>/<kind>/<name>`) whose retry is switched off. It exists for the
+probe: with the retry working, no row reaches the broken count, so a criterion
+worded on "the row appears in the broken count" would pass on absence. The
+counter is per process and cleared on a successful open, so a row that recovers
+starts a fresh episode rather than inheriting an old count.
 
 ## What breaks if this drifts
 

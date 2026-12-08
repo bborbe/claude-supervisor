@@ -214,17 +214,25 @@ func ReadRegistration(
 // another vault's:
 //
 //   - the VAULT from the session's own working directory, which must be this
-//     gate's vault or inside it. A session running anywhere else is withheld —
-//     the marker store is global to the machine, so without a binding a manager
-//     of another vault would get a same-named page here ticked as its own;
+//     gate's vault, inside it, or inside the vault's configured
+//     session_project_dir. A session running anywhere else is withheld — the
+//     marker store is global to the machine, so without a binding a manager of
+//     another vault would get a same-named page here ticked as its own;
 //   - the NAME from this vault's own page folder: the one page of the branch
 //     whose name slugs to the marker's slug. Two such pages is a refusal.
+//
+// ⚠️ A SHARED session_project_dir is not a vault binding. Every seibert-* vault
+// runs its sessions from one directory, so the cwd says "some seibert vault" and
+// nothing more; a sibling vault holding a page with this slug would tick it too,
+// on a manager that never armed it. That case is refused rather than guessed —
+// see ambiguousAcrossSiblings.
 func unregisteredSubject(
 	ctx context.Context,
 	cfg Config,
 	sessionCwd, branch, slug string,
 ) (subject string, reason string) {
-	if !insideVault(ctx, cfg.Vault, sessionCwd) {
+	if !insideVault(ctx, cfg.Vault, sessionCwd) &&
+		!insideVault(ctx, cfg.SessionProjectDir, sessionCwd) {
 		return "", "arming session has no registration and does not run in this vault"
 	}
 	folder := "24 Goals"
@@ -248,12 +256,53 @@ func unregisteredSubject(
 	}
 	switch matches {
 	case 1:
+		if sibling, ambiguous := ambiguousAcrossSiblings(ctx, cfg, folder, slug); ambiguous {
+			return "", "arming session has no registration and vault " + sibling +
+				" shares its session_project_dir and holds a page with this slug"
+		}
 		return subject, ""
 	case 0:
 		return "", "no " + branch + " page in this vault"
 	default:
 		return "", "arming session has no registration and several pages share its slug"
 	}
+}
+
+// ambiguousAcrossSiblings reports the first sibling vault that holds a page with
+// this slug, or "" when none does.
+//
+// A sibling is a vault the daemon serves whose sessions run from the same
+// session_project_dir. When one of those holds the page too, the cwd cannot say
+// which vault the manager belongs to — every seibert-* vault runs its sessions
+// from one directory — so ticking here would wake a manager on another vault's
+// rows. Refusing is the only honest answer: the arm carries no other binding.
+//
+// An unreadable sibling folder counts as "no page": the alternative is a refusal
+// that names a vault whose folder could not even be read.
+func ambiguousAcrossSiblings(
+	ctx context.Context,
+	cfg Config,
+	folder, slug string,
+) (sibling string, ambiguous bool) {
+	for _, siblingVault := range cfg.SiblingVaults {
+		if strings.TrimSpace(siblingVault) == "" {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(siblingVault, folder))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name, isPage := strings.CutSuffix(entry.Name(), ".md")
+			if entry.IsDir() || !isPage {
+				continue
+			}
+			if pageSlug, slugErr := Slug(ctx, name); slugErr == nil && pageSlug == slug {
+				return filepath.Base(siblingVault), true
+			}
+		}
+	}
+	return "", false
 }
 
 // insideVault reports whether dir is the vault directory or lies inside it.

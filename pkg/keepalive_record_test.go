@@ -26,13 +26,21 @@ var _ = ginkgo.Describe("record-resume adapters", func() {
 	}
 
 	ginkgo.Describe("NewKeepaliveRecordResume", func() {
-		ginkgo.It("passes --record-resume and the session id", func() {
+		// ⚠️ THE SAME DEFECT AS THE CLAIM. `topic-keepalive.py` requires `--vault`
+		// and `--subject`, so a record call carrying only `--record-resume` exits 2:
+		// the cap never arms AND the claim is never released.
+		ginkgo.It("passes the vault, the subject, the branch and the session id", func() {
 			run, args := recording(0, nil)
 
-			err := NewKeepaliveRecordResume(run)(ctx, "s1")
+			err := NewKeepaliveRecordResume(run)(ctx, "/vaults/private-personal", "My Topic", "topic", "s1")
 
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-			gomega.Expect(*args).To(gomega.Equal([][]string{{"--record-resume", "s1"}}))
+			gomega.Expect(*args).To(gomega.Equal([][]string{{
+				"--vault", "/vaults/private-personal",
+				"--subject", "My Topic",
+				"--branch", "topic",
+				"--record-resume", "s1",
+			}}))
 		})
 
 		// ⚠️ A refusal means the resume did not take; reporting it as success would
@@ -40,22 +48,27 @@ var _ = ginkgo.Describe("record-resume adapters", func() {
 		ginkgo.It("errors on a non-zero exit", func() {
 			run, _ := recording(1, nil)
 
-			err := NewKeepaliveRecordResume(run)(ctx, "s1")
+			err := NewKeepaliveRecordResume(run)(ctx, "/v", "subject", "topic", "s1")
 
 			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
 
-		ginkgo.It("refuses an empty session id without running the script", func() {
-			run, args := recording(0, nil)
+		ginkgo.DescribeTable("refuses an incomplete call without running the script",
+			func(vault, subject, branch, sid string) {
+				run, args := recording(0, nil)
 
-			err := NewKeepaliveRecordResume(run)(ctx, "")
+				err := NewKeepaliveRecordResume(run)(ctx, vault, subject, branch, sid)
 
-			gomega.Expect(err).To(gomega.HaveOccurred())
-			gomega.Expect(*args).To(gomega.BeEmpty())
-		})
+				gomega.Expect(err).To(gomega.HaveOccurred())
+				gomega.Expect(*args).To(gomega.BeEmpty())
+			},
+			ginkgo.Entry("no vault", "", "subject", "topic", "s1"),
+			ginkgo.Entry("no subject", "/v", "", "topic", "s1"),
+			ginkgo.Entry("no session id", "/v", "subject", "topic", ""),
+		)
 
 		ginkgo.It("refuses an adapter wired without a runner", func() {
-			gomega.Expect(NewKeepaliveRecordResume(nil)(ctx, "s1")).To(gomega.HaveOccurred())
+			gomega.Expect(NewKeepaliveRecordResume(nil)(ctx, "/v", "subject", "topic", "s1")).To(gomega.HaveOccurred())
 		})
 	})
 

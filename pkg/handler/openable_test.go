@@ -48,13 +48,17 @@ var _ = ginkgo.Describe("NewMultiOpenableHandler", func() {
 				{Vault: "private-personal", Name: "p", Reason: pkg.ReasonForeignVault},
 			}},
 		)
-		rows := body["rows"].([]any)
+		rows, ok := body["rows"].([]any)
+		gomega.Expect(ok).To(gomega.BeTrue(), "rows is a []any")
 		gomega.Expect(rows).To(gomega.HaveLen(2))
 		names := make([]string, 0, len(rows))
 		for _, raw := range rows {
-			row := raw.(map[string]any)
+			row, ok := raw.(map[string]any)
+			gomega.Expect(ok).To(gomega.BeTrue(), "row is a map[string]any")
 			gomega.Expect(row["reason"]).NotTo(gomega.Equal(pkg.ReasonForeignVault))
-			names = append(names, row["name"].(string))
+			name, ok := row["name"].(string)
+			gomega.Expect(ok).To(gomega.BeTrue(), "name is a string")
+			names = append(names, name)
 		}
 		gomega.Expect(names).To(gomega.ConsistOf("p", "s"))
 	})
