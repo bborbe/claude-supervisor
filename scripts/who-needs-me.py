@@ -24,6 +24,13 @@ The feed answers "was a gate raised", never "is a gate open" — it is hook-writ
 and goes stale until the session's next tool call. Read the pane before reporting
 any gate as open.
 
+Only cards targeted at `operator` are rendered. The attention controller computes
+each card's target (`goal:<title>` → `topic:<title>` → `fleet` → `operator`) and
+climbs it one tier at `escalate_at`, so a manager-tier card is somebody else's to
+answer and is not shown as the operator's. An empty target reads as `operator`, and
+a row from the event-log fallback carries no target at all and is kept — the
+fallback must not empty the feed (see `operator_targeted`).
+
 A row is rendered only when its session is still live AND its pane still exists.
 Liveness is read from the session registry `~/.claude/sessions/<pid>.json`, per
 `vault-cli/docs/session-liveness.md`; the same source is read by the attention
@@ -105,6 +112,12 @@ ENRICHED = os.path.join(WATCHER_DIR, "enriched")
 # an acknowledgement is not a gate and must not be rendered as one. The mapping
 # is the watcher's own (`MECHANISM`), inverted.
 KIND_FROM_MECHANISM = {"permission": "permission", "message": "question"}
+
+# The one `target` value this board renders. The controller computes a card's target
+# from the producer's structural ownership and climbs it one tier at `escalate_at`;
+# the operator is the terminal rung, so every other value belongs to a manager's
+# feed. See `operator_targeted` for the two fail-open branches.
+OPERATOR_TARGET = "operator"
 
 # Rows rendered under `Needs you` before the list is cut. The manager reads a
 # summary, not a wall — the point is to help the operator choose, and a reader
@@ -297,6 +310,11 @@ def normalize_store_item(item, events):
         "ts": _parse_ts(item.get("created_at")),
         "source": "store",
     }
+    # The controller-computed tier that must answer this item. Absent stays absent,
+    # like every other field here: the event-log fallback carries no target, and an
+    # absent one must never read as "not the operator" (`operator_targeted`).
+    if item.get("target") is not None:
+        rec["target"] = item.get("target") or ""
     # Absent stays absent: only fields the event actually carried are copied, so
     # a missing pane is missing rather than defaulted to something plausible.
     for key in ("pane", "cwd", "host", "transcript", "event", "options", "tool_name"):
@@ -309,6 +327,27 @@ def normalize_store_item(item, events):
         if enriched.get(key):
             rec[key] = enriched[key]
     return rec
+
+
+def operator_targeted(rec):
+    """Whether this row belongs on the operator's board.
+
+    The attention controller computes a card's `target` at raise — `goal:<title>` →
+    `topic:<title>` → `fleet` → `operator` — and climbs it one tier at its
+    `escalate_at` (`docs/permission-allowlist.md` § *The target, and when the
+    manager does not act*). The board's contract is the terminal rung only, so a
+    card still addressed to a manager tier must not be presented as the operator's.
+
+    Two fail-open branches, both deliberate. An EMPTY target reads as `operator`
+    (the doc's rule, and what an older controller wrote). An ABSENT `target` key —
+    the event-log fallback, a legacy `.needs.json` snapshot — is kept: a stopped
+    store must blind no manager, and dropping a row for a field the fallback never
+    carried would empty the feed exactly when it is the only thing answering.
+    """
+    target = rec.get("target")
+    if target is None:
+        return True
+    return target in ("", OPERATOR_TARGET)
 
 
 def needs_source():
@@ -345,6 +384,15 @@ def needs_source():
     for item in items:
         rec = normalize_store_item(item, events)
         if rec is not None:
+            # The board renders the operator rung only. Measured 2026-12-07: a
+            # `goal:`-targeted card rendered in the operator's list 1m54s before
+            # its `escalate_at` — a question the routing was still holding, shown
+            # as if it had earned operator attention. The manager tier reads the
+            # same store itself (`gate-owner-filter.py` scopes by its own subject
+            # against `GET /api/1.0/attention`), so nothing here withholds a row
+            # from the surface that should have it.
+            if not operator_targeted(rec):
+                continue
             # ⚠️ Mark the row as STORE-VOUCHED. The store resolves the producer's
             # liveness server-side and drops dead askers as a side effect of this very
             # read (`store_items()`), so a row that came back from it has ALREADY had
