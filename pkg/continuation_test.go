@@ -53,6 +53,22 @@ var _ = ginkgo.Describe("bounded continuation", func() {
 			})
 		}
 
+		// The waiting tokens are matched word-anchored, not as substrings. Each word
+		// below contains one of them — decide/ci, discard/card, preview/review,
+		// awaiting/wait — and is an ordinary own-step word, so it must NOT suppress
+		// the continuation.
+		for _, next := range []string{
+			"⏰ Next: decide between the two options",
+			"⏰ Next: discard the temp file",
+			"⏰ Next: preview the rendered page",
+			"⏰ Next: clear the awaiting queue",
+		} {
+			next := next
+			ginkgo.It("still continues on an own-step word that contains a waiting token: "+next, func() {
+				gomega.Expect(closerWantsContinuation("👤 You: nothing\n" + next)).To(gomega.BeTrue())
+			})
+		}
+
 		ginkgo.It("never continues a closer with no ⏰ Next line", func() {
 			gomega.Expect(closerWantsContinuation("👤 You: nothing")).To(gomega.BeFalse())
 		})

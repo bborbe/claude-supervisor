@@ -9,6 +9,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
@@ -31,16 +32,41 @@ const continuationLimit = 3
 const continuationPrompt = "Continue with the next step you named in your last message. " +
 	"Do not stop to summarise — take the step."
 
-// waitingVerbs are the `👤 You:` tokens that mean the worker is waiting on
+// waitingVerbPatterns are the `👤 You:` forms that mean the worker is waiting on
 // someone else. A closer carrying any of them is never continued: the worker
 // asked for an answer, not for another turn.
-var waitingVerbs = []string{"pick", "approve:", "you run:", "review:", "later"}
+//
+// ⚠️ Every pattern is word-anchored. A substring match would read ordinary own-
+// step words as waits — `decide` contains `ci`, `discard` contains `card`,
+// `preview` contains `review`, `awaiting` contains `wait` — and stop a worker
+// that had a step to take. That is the defect this anchoring exists to prevent.
+var waitingVerbPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\bpick\b`),
+	regexp.MustCompile(`(?i)\bapprove:`),
+	regexp.MustCompile(`(?i)\byou run:`),
+	regexp.MustCompile(`(?i)\breview:`),
+	regexp.MustCompile(`(?i)\blater\b`),
+}
 
-// otherActorTokens are the markers that make an `⏰ Next:` line someone else's
-// step — the operator, a card, a pull request or CI, or a clock.
-var otherActorTokens = []string{
-	"operator", "card", "pr #", "pull request", "ci", "you run", "pick", "approve",
-	"review", "later", "wait", "clock", "deadline", "manager", "reply",
+// otherActorPatterns are the markers that make an `⏰ Next:` line someone else's
+// step — the operator, a card, a pull request or CI, a clock, a manager, a
+// reply. Word-anchored for the same reason as waitingVerbPatterns.
+var otherActorPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\boperator\b`),
+	regexp.MustCompile(`(?i)\bcard\b`),
+	regexp.MustCompile(`(?i)\bpr #`),
+	regexp.MustCompile(`(?i)\bpull request\b`),
+	regexp.MustCompile(`(?i)\bci\b`),
+	regexp.MustCompile(`(?i)\byou run\b`),
+	regexp.MustCompile(`(?i)\bpick\b`),
+	regexp.MustCompile(`(?i)\bapprove\b`),
+	regexp.MustCompile(`(?i)\breview\b`),
+	regexp.MustCompile(`(?i)\blater\b`),
+	regexp.MustCompile(`(?i)\bwait(?:ing)?\b`),
+	regexp.MustCompile(`(?i)\bclock\b`),
+	regexp.MustCompile(`(?i)\bdeadline\b`),
+	regexp.MustCompile(`(?i)\bmanager\b`),
+	regexp.MustCompile(`(?i)\breply\b`),
 }
 
 // closerWantsContinuation reports whether closer asks this session to take the
@@ -56,9 +82,8 @@ func closerWantsContinuation(closer string) bool {
 	}
 	you, next := closerLines(closer)
 	if you != "" {
-		lower := strings.ToLower(you)
-		for _, verb := range waitingVerbs {
-			if strings.Contains(lower, verb) {
+		for _, pattern := range waitingVerbPatterns {
+			if pattern.MatchString(you) {
 				return false
 			}
 		}
@@ -66,9 +91,8 @@ func closerWantsContinuation(closer string) bool {
 	if next == "" {
 		return false
 	}
-	lower := strings.ToLower(next)
-	for _, token := range otherActorTokens {
-		if strings.Contains(lower, token) {
+	for _, pattern := range otherActorPatterns {
+		if pattern.MatchString(next) {
 			return false
 		}
 	}
