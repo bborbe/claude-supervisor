@@ -54,7 +54,8 @@ func FleetSlashCommand(surface FleetSlashCommandSurface) http.Handler {
 		}
 		report, err := surface.FleetSlashCommandReport(ctx, body.Command, body.Sessions)
 		if err != nil {
-			if errors.Is(err, pkg.ErrSlashCommandNotAllowed) {
+			if errors.Is(err, pkg.ErrSlashCommandNotAllowed) ||
+				errors.Is(err, pkg.ErrSlashCommandNeedsSessions) {
 				writeError(resp, http.StatusBadRequest, err)
 				return
 			}
