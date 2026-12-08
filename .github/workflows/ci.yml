@@ -23,5 +23,14 @@ jobs:
       - name: Install server dependencies
         run: npm install --no-audit --no-fund
         working-directory: server
+      # The daemon and the PreToolUse hook are Go, and `make precommit` deliberately
+      # does not run the Go suite (a Go toolchain problem must not block the plugin
+      # checks). CI runs both halves: `go-test` here, then `precommit` below.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the Go suite
+        run: make go-test
       - name: Run precommit checks
         run: make precommit
