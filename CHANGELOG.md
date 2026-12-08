@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.415.0
+## Unreleased
 
 - feat: **the first batch of static lint checks now runs as Go, not Python.** `check-versions`, `check-bucket-clause`, `check-inflight-limb`, `check-round-gate-exit-code` and `check-step-when` are ported to a Go `check` subcommand family (`pkg/check` + `cmd/check`, reachable as `claude-wrapper check <name>`) with identical arguments, stdout and exit codes — parity captured from the Python before deletion — and the five `.py` scripts plus their three tests are deleted. `make precommit` builds the small `cmd/check` binary once and calls it, so CI needs no pre-installed binary. This is the first batch of the make-lint-checks port (33 scripts). Change set: `pkg/check/`, `cmd/check/`, `main.go`, `Makefile`, `.gitignore`, `commands/steps/round-dispatch.md`, deleted `scripts/check-{versions,bucket-clause,inflight-limb,round-gate-exit-code,step-when}.py` and `scripts/tests/test_check_{bucket_clause,inflight_limb,round_gate_exit_code}.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
+## v0.415.0
 
 - feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
 
