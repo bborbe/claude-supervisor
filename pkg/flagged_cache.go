@@ -58,13 +58,17 @@ type flaggedCacheFile struct {
 // `progress-stalled` — so it opens every held row on the first tick after a
 // restart.
 type flaggedCacheRow struct {
-	Kind         string     `json:"kind"`
-	Vault        string     `json:"vault"`
-	Name         string     `json:"name"`
-	Role         string     `json:"role"`
-	Mode         string     `json:"mode"`
-	SessionID    string     `json:"session_id"`
-	Liveness     string     `json:"liveness"`
+	Kind      string `json:"kind"`
+	Vault     string `json:"vault"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Mode      string `json:"mode"`
+	SessionID string `json:"session_id"`
+	Liveness  string `json:"liveness"`
+	// RowError mirrors FlaggedRow's per-row read error, in the same position so the
+	// plain struct cast below still holds. A cached unreadable row round-trips its
+	// error and is re-refused on the first tick after a restart, never opened.
+	RowError     string     `json:"row_error"`
 	FlagSetBy    string     `json:"flag_set_by"`
 	Cwd          string     `json:"cwd"`
 	Branch       string     `json:"branch"`

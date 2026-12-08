@@ -1,0 +1,8 @@
+{
+  "goal": "Covered Goal",
+  "goal_text": "# Success Criteria\n\n- [x] SC1: first criterion\n- [ ] SC2: second criterion\n\n# Tasks\n\n- [ ] [[Task Open]] — closes SC2\n- [ ] [[Task Live]] — closes SC2\n",
+  "rows": [
+    {"task": "Task Open", "phase": "todo", "approved": false, "live": false},
+    {"task": "Task Live", "phase": "execution", "approved": true, "live": true}
+  ]
+}
