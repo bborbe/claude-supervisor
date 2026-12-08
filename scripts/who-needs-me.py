@@ -24,6 +24,13 @@ The feed answers "was a gate raised", never "is a gate open" — it is hook-writ
 and goes stale until the session's next tool call. Read the pane before reporting
 any gate as open.
 
+Only cards targeted at `operator` are rendered. The attention controller computes
+each card's target (`goal:<title>` → `topic:<title>` → `fleet` → `operator`) and
+climbs it one tier at `escalate_at`, so a manager-tier card is somebody else's to
+answer and is not shown as the operator's. An empty target reads as `operator`, and
+a row from the event-log fallback carries no target at all and is kept — the
+fallback must not empty the feed (see `operator_targeted`).
+
 A row is rendered only when its session is still live AND its pane still exists.
 Liveness is read from the session registry `~/.claude/sessions/<pid>.json`, per
 `vault-cli/docs/session-liveness.md`; the same source is read by the attention
@@ -105,6 +112,12 @@ ENRICHED = os.path.join(WATCHER_DIR, "enriched")
 # an acknowledgement is not a gate and must not be rendered as one. The mapping
 # is the watcher's own (`MECHANISM`), inverted.
 KIND_FROM_MECHANISM = {"permission": "permission", "message": "question"}
+
+# The one `target` value this board renders. The controller computes a card's target
+# from the producer's structural ownership and climbs it one tier at `escalate_at`;
+# the operator is the terminal rung, so every other value belongs to a manager's
+# feed. See `operator_targeted` for the two fail-open branches.
+OPERATOR_TARGET = "operator"
 
 # Rows rendered under `Needs you` before the list is cut. The manager reads a
 # summary, not a wall — the point is to help the operator choose, and a reader
@@ -297,6 +310,11 @@ def normalize_store_item(item, events):
         "ts": _parse_ts(item.get("created_at")),
         "source": "store",
     }
+    # The controller-computed tier that must answer this item. Absent stays absent,
+    # like every other field here: the event-log fallback carries no target, and an
+    # absent one must never read as "not the operator" (`operator_targeted`).
+    if item.get("target") is not None:
+        rec["target"] = item.get("target") or ""
     # Absent stays absent: only fields the event actually carried are copied, so
     # a missing pane is missing rather than defaulted to something plausible.
     for key in ("pane", "cwd", "host", "transcript", "event", "options", "tool_name"):
@@ -311,6 +329,36 @@ def normalize_store_item(item, events):
     return rec
 
 
+# The session_ids the STORE returned this run, INCLUDING rows the board does not
+# render. `board_flags()` and `board_missing_gates()` ask "does a card exist for this
+# session?", which is a question about the STORE — a `goal:`-targeted card is a real
+# card — so the target filter must not turn its parked session into
+# `board-card-missing`. None until a store read succeeds: the fallback must assert
+# nothing about cards, exactly as `STORE_OK` does.
+STORE_CARDED = None
+
+
+def operator_targeted(rec):
+    """Whether this row belongs on the operator's board.
+
+    The attention controller computes a card's `target` at raise — `goal:<title>` →
+    `topic:<title>` → `fleet` → `operator` — and climbs it one tier at its
+    `escalate_at` (`docs/permission-allowlist.md` § *The target, and when the
+    manager does not act*). The board's contract is the terminal rung only, so a
+    card still addressed to a manager tier must not be presented as the operator's.
+
+    Two fail-open branches, both deliberate. An EMPTY target reads as `operator`
+    (the doc's rule, and what an older controller wrote). An ABSENT `target` key —
+    the event-log fallback, a legacy `.needs.json` snapshot — is kept: a stopped
+    store must blind no manager, and dropping a row for a field the fallback never
+    carried would empty the feed exactly when it is the only thing answering.
+    """
+    target = rec.get("target")
+    if target is None:
+        return True
+    return target in ("", OPERATOR_TARGET)
+
+
 def needs_source():
     """Open items from the store, or from the event log when it is unreachable.
 
@@ -319,12 +367,13 @@ def needs_source():
     print: a fallback that announced nothing would be indistinguishable from a
     healthy store, which is the failure this exists to prevent.
     """
-    global SOURCE_NOTE, STORE_OK, STORE_EVENTS
+    global SOURCE_NOTE, STORE_OK, STORE_EVENTS, STORE_CARDED
     try:
         items = store_items()
     except StoreUnreachable:
         STORE_OK = False
         STORE_EVENTS = None
+        STORE_CARDED = None
         SOURCE_NOTE = STORE_FALLBACK_NOTE
         # Stamp every row this fallback produced, so the ROW says where it came from.
         # The note above is printed once, before any row, and every row then renders
@@ -342,9 +391,22 @@ def needs_source():
     STORE_EVENTS = load_events()
     events = {r.get("item_id"): r for r in STORE_EVENTS}
     out = []
+    carded = set()
     for item in items:
         rec = normalize_store_item(item, events)
         if rec is not None:
+            # Every item the store returned is a CARD, whether or not the board
+            # renders it — collected before the target filter for that reason.
+            carded.add(rec.get("session_id"))
+            # The board renders the operator rung only. Measured 2026-12-07: a
+            # `goal:`-targeted card rendered in the operator's list 1m54s before
+            # its `escalate_at` — a question the routing was still holding, shown
+            # as if it had earned operator attention. The manager tier reads the
+            # same store itself (`gate-owner-filter.py` scopes by its own subject
+            # against `GET /api/1.0/attention`), so nothing here withholds a row
+            # from the surface that should have it.
+            if not operator_targeted(rec):
+                continue
             # ⚠️ Mark the row as STORE-VOUCHED. The store resolves the producer's
             # liveness server-side and drops dead askers as a side effect of this very
             # read (`store_items()`), so a row that came back from it has ALREADY had
@@ -359,6 +421,7 @@ def needs_source():
             # store held its open item throughout.
             rec["store_vouched"] = True
             out.append(rec)
+    STORE_CARDED = frozenset(carded)
     # The store carries only the kinds the watcher pushes — `permission` and
     # `question`. `idle` is not one of them, and it is not dead weight: the
     # reader PROMOTES an idle record to a real gate by reading its transcript
@@ -1204,30 +1267,117 @@ def _is_non_answer(block):
     )
 
 
+#: A `📌` line counts as a condensed closer only when it also carries one of these, or an
+#: `⏰ Ends:` -- see `_panel_closer()`. A bare `📌 Task:` anchor is on every session.
+_STATE_TOKENS = ("🟢", "🟡", "🔴", "🔵", "⚪")
+
+#: What a resume block's `Open decision:` reads when the block carries no decision. The
+#: block's way of saying "nothing needed" is normalised into the `nothing …` form
+#: `closer_class()` already recognises, rather than growing a second vocabulary.
+_NO_DECISION = ("", "none", "nothing", "n/a", "-")
+
+
+def _resume_closer(block):
+    """The closer a `/vault-cli:post-compact` resume block carries, or "" when none.
+
+    The block is a schema rather than a sentence: `commands/post-compact.md` fixes its
+    four labels, forbids renaming them, and the block carries **no `👤 You:` line at all**
+    -- by contract, not by omission. So every manager that compacted rendered as
+    `class=none` and got an "unverifiable" card (measured 2026-12-08, pane 18).
+
+    Of the four labels only `Open decision:` can name something the operator must settle;
+    the other three are status. A decision that is empty / `none` / `nothing` is the
+    block's way of saying the session needs nothing, so it is returned in the `nothing …`
+    form `closer_class()` already understands.
+    """
+    decision = None
+    for line in (block or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Open decision:"):
+            decision = normalize_closer(stripped.split(":", 1)[1])
+    if decision is None:
+        # No `Open decision:` label -> this block is not a resume block at all. Returning
+        # the "nothing" form here would class every ordinary block as a routine turn end
+        # and erase `none` entirely.
+        return ""
+    if decision.lower() not in _NO_DECISION:
+        return decision
+    return "nothing — post-compact resume block"
+
+
+def _panel_closer(block):
+    """The newest closer a block renders in a *panel* shape, or "" when it renders none.
+
+    Two shapes qualify, and both are missed by a `👤 You:`-only read:
+
+    * A standalone `⏰ Ends:` line — a clock-bound wait declared on its own line.
+    * A condensed `📌` line, which carries the state inline —
+      `📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …`. A
+      manager that writes this never emits a `👤 You:` line at all (measured 2026-11-22,
+      session `da114b4b`, three consecutive rounds of `unverifiable`).
+
+    A `📌` line with no state token and no `⏰ Ends:` is the bare anchor line every session
+    renders; returning it would class every row `ask`, so it is not a closer.
+    """
+    found = ""
+    for line in (block or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("⏰ Ends:"):
+            found = stripped
+        elif stripped.startswith("📌") and (
+            "⏰ Ends:" in stripped or any(t in stripped for t in _STATE_TOKENS)
+        ):
+            found = stripped
+    return found
+
+
+def _closer_line(block):
+    """The closer a single assistant block renders, in whichever dialect; "" when none.
+
+    Ordered by specificity, and the order is the rule:
+
+    1. A `👤 You:` line always wins -- it is the one shape that states the ask outright.
+    2. A resume block is read only when no `👤 You:` line exists; its four labels are
+       frozen and it carries no `👤 You:` line by contract.
+    3. A condensed `📌` closer or a standalone `⏰ Ends:` line is returned whole. The
+       caller extracts the declaration it needs (`declared-wait.py`'s `ends_text()`),
+       rather than this function inventing a second extractor.
+    """
+    lines = [l.strip() for l in (block or "").splitlines() if l.strip()]
+    you = [l for l in lines if l.startswith("👤 You:")]
+    if you:
+        return normalize_closer(you[-1].split(":", 1)[1])
+    resume = _resume_closer(block)
+    if resume:
+        return resume
+    return _panel_closer(block)
+
+
 def closer_from_transcript(rec):
-    """The newest `👤 You:` closer line in the last N assistant blocks; "" when absent.
+    """The newest closer line in the last N assistant blocks; "" when absent.
 
     The final block is read first (the historical read, and the seam every test stubs
-    through `last_assistant_text`). Only when that block carries no `👤 You:` line —
-    because a trailing compaction/recap notice was appended after the closer — does it
-    scan the bounded window (`_CLOSER_BLOCK_SCAN`) for the newest block that does. The
+    through `last_assistant_text`). Only when that block carries no closer — because a
+    trailing compaction/recap notice was appended after the closer — does it scan the
+    bounded window (`_CLOSER_BLOCK_SCAN`) for the newest block that does. The
     single-final-block read returned `class=none` whenever anything trailed the closer
     (measured 2026-11-28, panes 293 and 212).
-    """
-    def _you(block):
-        lines = [l.strip() for l in block.splitlines() if l.strip()]
-        you = [l for l in lines if l.startswith("👤 You:")]
-        return normalize_closer(you[-1].split(":", 1)[1]) if you else ""
 
+    ⚠️ **The `👤 You:` prefix is one dialect among several, not the definition.** A
+    closer is recognised in whichever shape the session's tier prescribes — see
+    `_closer_line()`. Keying on the prefix alone reported a healthy session as `none`
+    round after round (2026-11-22 condensed goal-manager closer; 2026-11-23 an
+    `⏰ Ends:`-only closer; 2026-12-08 a post-compact resume block).
+    """
     final = last_assistant_text(rec)
     if not _is_non_answer(final):
-        got = _you(final)
+        got = _closer_line(final)
         if got:
             return got
     for block in reversed(recent_assistant_texts(rec)):
         if _is_non_answer(block):
             continue
-        got = _you(block)
+        got = _closer_line(block)
         if got:
             return got
     return ""
@@ -1250,6 +1400,26 @@ CLOSER_CLASSES = ("ask", "routine", "parked-wait", "none")
 #: (`produce` trips `prod`); the direction is fail-closed, an over-match is `ask`.
 _DESTRUCTIVE = ("push", "merge", "deploy", "release", "tag", "apply", "buca",
                 "kubectl", "delete", "rm ", "trade", "session-close", "prod")
+
+_DECLARED_WAIT = None
+
+
+def _declared_wait():
+    """Import declared-wait.py (hyphenated filename -> importlib) — the one `⏰ Ends:` parser.
+
+    `ends_text()` there is what `closer-verdict.py` resolves a `parked-wait` declaration
+    with, so a second extractor here would let the class and the verdict read different
+    text out of the same closer — the drift `docs/closer-classes.md` already documents for
+    the duplicated class -> verdict table.
+    """
+    global _DECLARED_WAIT
+    if _DECLARED_WAIT is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
+        spec = importlib.util.spec_from_file_location("declared_wait", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DECLARED_WAIT = mod
+    return _DECLARED_WAIT
 
 
 def closer_class(rec):
@@ -1288,6 +1458,15 @@ def closer_class(rec):
         # A `nothing …` closer that still names a destructive verb is self-
         # contradictory, and no later test can catch it — see `_DESTRUCTIVE`.
         return "ask" if any(v in ask.lower() for v in _DESTRUCTIVE) else "routine"
+    if _declared_wait().ends_text(ask):
+        # A closer that names a re-probeable `⏰ Ends:` is a clock-bound wait, whatever
+        # else the line carries. This is the condensed form — `📌 No task anchor — goal
+        # manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` — which has no `👤 You:`
+        # line and which the prefix-only read called `none` for three consecutive rounds
+        # (measured 2026-11-22, session `da114b4b`). Checked AFTER `nothing` on purpose:
+        # a closer that explicitly says it needs nothing keeps its existing class, so
+        # this branch can only ever move a row out of `ask`/`none`, never out of `routine`.
+        return "parked-wait"
     return "ask"
 
 
@@ -1720,10 +1899,15 @@ def board_flags(rec, cause, carded=None, store_ok=True):
 def store_session_ids(records):
     """The session_ids the STORE returned this run -- the set a card exists for.
 
-    `store_vouched` is the marker `needs_source()` stamps on a row the store
-    itself produced, so this reads the provenance rather than re-asking the store
-    (which would be a second read, and the two could disagree).
+    Read from the store read's own snapshot (`STORE_CARDED`), not from `records`:
+    the board drops rows it does not render, and a `goal:`-targeted card is still a
+    card, so deriving this from the rendered rows would mark that session
+    `board-card-missing`. Falls back to the provenance scan when no store read has
+    run in this process (`STORE_CARDED is None`), which keeps the function usable on
+    an explicit record list.
     """
+    if STORE_CARDED is not None:
+        return set(STORE_CARDED)
     return {r.get("session_id") for r in records if r.get("store_vouched")}
 
 

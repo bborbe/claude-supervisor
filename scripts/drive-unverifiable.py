@@ -107,7 +107,44 @@ LINK_SCRIPT = os.path.join(HERE, "jump-link.py")
 #: leading indentation -- never by containment, because a pane discussing a closer (a task
 #: page, a session quoting another) would otherwise match. Same rule, same reason, as
 #: `agents/gate-relay-read.md` step 3.
-CLOSER_MARKERS = ("👤 You:", "pick —", "approve:", "review:", "you run:", "later (on")
+#:
+#: ⚠️ **This is the whole dialect set, not just the `👤 You:` form.** A session renders its
+#: closer in whichever shape its tier prescribes, and only the first six entries were
+#: recognised here, so every other shape read as "no closer":
+#:
+#:   * `👤 You:` and the bare verbs -- the explicit closer line.
+#:   * `⏰ Ends:` -- a clock-bound declaration rendered on its own line.
+#:   * the four frozen labels of a `/vault-cli:post-compact` resume block. That block is
+#:     the schema `commands/post-compact.md` fixes and forbids renaming, and it carries no
+#:     `👤 You:` line at all -- so every manager that compacted rendered as silent.
+#:
+#: The condensed `📌` form is NOT in this tuple: it is matched by `_is_condensed_closer()`,
+#: because a bare `📌 Task:` anchor line is on every session and would otherwise class every
+#: row as a closer.
+#:
+#: Measured 2026-11-22, 2026-11-23 and 2026-12-08: three distinct live sessions (a condensed
+#: goal-manager closer, an `⏰ Ends:`-only closer, a post-compact resume block) each read as
+#: `none` and each produced an escalation card saying the pane rendered no closer line.
+#: The harness's own lines are deliberately absent: `❯` (composer), `✻ …` (turn timer),
+#: `⏵⏵ auto mode on` and `※ recap:` are not closers, and matching one would suppress a
+#: real escalation.
+CLOSER_MARKERS = (
+    "👤 You:",
+    "pick —",
+    "approve:",
+    "review:",
+    "you run:",
+    "later (on",
+    "⏰ Ends:",
+    "Next action:",
+    "Live background:",
+    "Un-pushed / uncommitted:",
+    "Open decision:",
+)
+
+#: The state tokens a closer panel's state line carries. A `📌` line counts as a condensed
+#: closer only when one of these (or an `⏰ Ends:`) is on it -- see `_is_condensed_closer()`.
+STATE_TOKENS = ("🟢", "🟡", "🔴", "🔵", "⚪")
 
 #: The command a rendered line names as the pane read. A constant, not the invoking argv,
 #: so the payload records the same command every round and a reader can re-run it verbatim.
@@ -214,17 +251,43 @@ def render_link(pane, script=None):
     return lines[-1] if lines else ""
 
 
+def _is_condensed_closer(line):
+    """True when a stripped `📌` line is a condensed closer rather than a bare anchor.
+
+    `📌 Task: [...]` alone is the anchor line every session renders, and treating it as a
+    closer would report every row as nudged rather than escalated -- an over-match that
+    suppresses the one card the operator needs. The condensed closer is the anchor line
+    that ALSO carries the state (`📌 No task anchor — goal manager · 🟡 WAITING on 3
+    workers · … · ⏰ Ends: …`), because carrying the state is what makes it the closer
+    panel rather than the anchor.
+    """
+    if not line.startswith("📌"):
+        return False
+    return "⏰ Ends:" in line or any(t in line for t in STATE_TOKENS)
+
+
+def is_closer_line(line):
+    """True when a stripped pane line is a closer, in any of the recognised dialects."""
+    return line.startswith(CLOSER_MARKERS) or _is_condensed_closer(line)
+
+
 def last_closer(text):
     """The last closer line the pane renders, or "" when it renders none.
 
     Last, not first: a pane holds prior conversation, and the question a session is
     actually waiting on is the one at the bottom. Line-start matching, never containment
-    -- see CLOSER_MARKERS.
+    -- see CLOSER_MARKERS and `is_closer_line()`.
+
+    A closer is found wherever on the screen it renders. There is no tail anchor and no
+    fixed offset above the composer: the composer `❯` and the status bar sit below the
+    closer, so a positional read (last non-empty line, last N lines) misses it, and a
+    closer placed further up is missed by the same read. Scanning every line with
+    `is_closer_line()` is the whole rule.
     """
     found = ""
     for line in (text or "").splitlines():
         stripped = line.strip()
-        if stripped.startswith(CLOSER_MARKERS):
+        if is_closer_line(stripped):
             found = stripped
     return found
 

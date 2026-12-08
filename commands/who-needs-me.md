@@ -15,6 +15,8 @@ python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervis
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
 
 - `Needs you` — sessions blocked on a permission prompt or an `AskUserQuestion`. Oldest first. Each row leads with its cause class (`awaiting-operator`, `waiting-on-task`, `waiting-on-clock`, `cap-blocked`, `unknown`) and any board flag, so the reason a pane is parked is on the row rather than inferred.
+
+Only cards whose `target` is `operator` appear here. A card the controller addressed to `goal:<title>`, `topic:<title>` or `fleet` belongs to that manager's feed and climbs to the operator at its `escalate_at`; an empty target reads as `operator`.
 - `Board card missing` — parked panes the attention board carries no card for, flagged `board-card-missing` or `board-card-expired`. Its own section, never counted under `Needs you`: these rows have not had their liveness decided by the store, so counting them would put a re-judged row into the number a manager triages by.
 - `Probably stuck` — sessions inside a single tool call longer than the threshold (default 20 min). Usually a PR watch or a build that overran.
 - `Idle` — turn ended, waiting for a prompt. Counted on the last line, never listed individually.
