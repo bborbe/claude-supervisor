@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.415.0
 
 - feat: **`pkg/goalsdeclaration` is the Go home of the `goals:` reader.** It carries the five shapes a vault page writes — block wikilinks, block bare items (the shape the three old extractors dropped), nested list-of-list, inline scalar and inline flow list — plus the empty spellings, the quoted-comma rule, inline and full-line comments, the wikilink heading/alias split and YAML's `''` escape. `GoalNames(frontmatter string) []string` returns the declared names in file order, deduplicated, and nil when the key declares nothing. `scripts/goals-declaration.py` stays in place until its three consumers port. Change set: `pkg/goalsdeclaration/goalsdeclaration.go`, `pkg/goalsdeclaration/goalsdeclaration_test.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
 
