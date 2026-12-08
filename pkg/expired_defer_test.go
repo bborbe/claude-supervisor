@@ -5,6 +5,7 @@
 package pkg
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -126,6 +127,20 @@ func TestExpiredDeferScan(t *testing.T) {
 		if normalised[index] != want {
 			t.Errorf("problem %d = %q, want %q", index, normalised[index], want)
 		}
+	}
+}
+
+// TestExpiredDeferScanTreatsACancellationAsAProblem pins the false-clean guard: an
+// interrupted scan must report a problem (so the caller prints `UNKNOWN (read failed)`
+// and exits 3), never a complete count of whatever it reached.
+func TestExpiredDeferScanTreatsACancellationAsAProblem(t *testing.T) {
+	root := writeExpiredDeferTree(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, problems := ExpiredDeferScan(ctx, []string{root}, expiredDeferTestToday(t))
+	if len(problems) == 0 {
+		t.Fatal("a cancelled scan reported no problem — it would render a false clean count")
 	}
 }
 

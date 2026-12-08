@@ -260,7 +260,12 @@ func ExpiredDeferScan(
 			}
 			return nil
 		})
-		if walkErr != nil && !errors.Is(walkErr, context.Canceled) {
+		// ⚠️ A cancellation is a PROBLEM, never a silent stop. Suppressing it (the
+		// obvious `if !errors.Is(walkErr, context.Canceled)` guard) makes an
+		// interrupted scan report whatever it reached so far as a complete count —
+		// `expired-defer=0`, exit 0 — which is the false clean this counter exists to
+		// prevent. The caller renders `UNKNOWN (read failed)` and exits 3 instead.
+		if walkErr != nil {
 			problems = append(problems, fmt.Sprintf("cannot walk %s: %v", root, walkErr))
 		}
 	}
