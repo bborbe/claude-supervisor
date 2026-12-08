@@ -28,7 +28,12 @@ type fakeVaultAPI struct {
 	eligible map[string][]VaultAPIRow
 	all      map[string][]VaultAPIRow
 	pages    map[string]VaultAPIPage
-	err      error
+	// pageErr makes Page fail for ONE id, reproducing the live trigger: vault-api
+	// answers 500 for a single unreadable page while the rest read fine. A whole-
+	// client outage is `err`; a per-page failure must not be simulated by `err`,
+	// which fails every page and so cannot prove per-row isolation.
+	pageErr map[string]error
+	err     error
 }
 
 func (f fakeVaultAPI) List(_ context.Context, kind string) ([]VaultAPIRow, error) {
@@ -54,6 +59,9 @@ func (f fakeVaultAPI) ListAll(_ context.Context, kind string) ([]VaultAPIRow, er
 func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err
+	}
+	if err, ok := f.pageErr[id]; ok {
+		return VaultAPIPage{}, err
 	}
 	return f.pages[id], nil
 }
@@ -103,6 +111,40 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows[0].Kind).To(gomega.Equal("task"))
 		gomega.Expect(rows[0].Role).To(gomega.Equal(RoleAgent))
 		gomega.Expect(rows[0].Refused).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("one unreadable page is a named row error, the readable rows still return", func() {
+		// The live trigger: vault-api answers 500 for ONE page. Before the fix the
+		// loop returned on the first per-row error, failing the whole read; here the
+		// bad page must become a single named row and the other rows must survive.
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {
+				taskRow("t1", "Alpha"),
+				taskRow("t2", "Broken"),
+				taskRow("t3", "Gamma"),
+			}},
+			pages: map[string]VaultAPIPage{
+				"t1": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
+				"t3": taskPage(map[string]any{"role": "agent", "flag_set_by": "operator"}),
+			},
+			pageErr: map[string]error{
+				"t2": stderrors.New("vault-api answered 500 for tasks/t2: vault-api unavailable"),
+			},
+		}
+
+		rows, err := source(client, nil).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(3))
+
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Alpha"].RowError).To(gomega.BeEmpty())
+		gomega.Expect(byName["Gamma"].RowError).To(gomega.BeEmpty())
+		gomega.Expect(byName["Broken"].RowError).To(gomega.ContainSubstring("500"))
+		gomega.Expect(byName["Broken"].Kind).To(gomega.Equal("task"))
+		gomega.Expect(byName["Broken"].Vault).To(gomega.Equal("private-personal"))
 	})
 
 	ginkgo.It("carries the provenance refusal for an agent-set flag", func() {
