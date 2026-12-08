@@ -7,6 +7,7 @@ package pkg
 import (
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -114,6 +115,56 @@ var _ = ginkgo.Describe("bounded continuation", func() {
 			count, over := continuationStep("", 0, "")
 			gomega.Expect(count).To(gomega.Equal(1))
 			gomega.Expect(over).To(gomega.BeFalse())
+		})
+	})
+
+	// The single-flight reservation is what stops a duplicate turn-end in the same
+	// window from injecting a second continuation turn. Two evaluations racing must
+	// produce exactly one claim — the old code had no claim at all, so both would
+	// have sent.
+	ginkgo.Describe("claimContinuation", func() {
+		ginkgo.It("lets exactly one of two racing turn ends claim the slot", func() {
+			worker := &child{id: "race", session: Session{State: StateIdle}}
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			claims := make([]continuationClaim, 2)
+			for i := 0; i < 2; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					<-start
+					_, _, claims[i] = worker.claimContinuation("h1")
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			claimed := 0
+			for _, claim := range claims {
+				if claim == continuationClaimed {
+					claimed++
+				}
+			}
+			gomega.Expect(claimed).To(gomega.Equal(1))
+		})
+
+		ginkgo.It("refuses a second claim while the first is in flight", func() {
+			worker := &child{id: "seq", session: Session{State: StateIdle}}
+			_, _, first := worker.claimContinuation("h1")
+			gomega.Expect(first).To(gomega.Equal(continuationClaimed))
+
+			_, _, second := worker.claimContinuation("h1")
+			gomega.Expect(second).To(gomega.Equal(continuationInFlight))
+
+			worker.releaseContinuation()
+			_, _, third := worker.claimContinuation("h1")
+			gomega.Expect(third).To(gomega.Equal(continuationClaimed))
+		})
+
+		ginkgo.It("does not claim when a turn is already open", func() {
+			worker := &child{id: "open", session: Session{State: StateGenerating}}
+			_, _, claim := worker.claimContinuation("h1")
+			gomega.Expect(claim).To(gomega.Equal(continuationNotDue))
 		})
 	})
 

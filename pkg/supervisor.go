@@ -1271,6 +1271,12 @@ type child struct {
 	// see tryContinuation.
 	continuations           int
 	continuationFingerprint string
+	// continuationPending is the single-flight reservation for a continuation
+	// turn. It is set when an evaluation claims the slot and cleared when the
+	// send returns, so a second turn-end evaluation in the same window returns
+	// without injecting a duplicate turn — the same shape as `retrying` for the
+	// zero-turn retry.
+	continuationPending bool
 	// retrying is set while a zero-turn re-send has been decided but not yet
 	// written. It is a reservation, not a status: the retry spends its budget
 	// under this mutex and then releases it to write, so without the flag a

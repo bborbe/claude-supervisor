@@ -130,20 +130,75 @@ func continuationStep(prevFingerprint string, prevCount int, fingerprint string)
 	return count, count > continuationLimit
 }
 
+// continuationClaim is what one turn-end evaluation got from the single-flight
+// reservation.
+type continuationClaim int
+
+const (
+	// continuationNotDue means this turn end does not continue: no own-step
+	// closer, or a keep reason holds the child. The caller's stop path decides.
+	continuationNotDue continuationClaim = iota
+	// continuationInFlight means another evaluation in the same window already
+	// holds the slot. This one must not send a second turn, and must not stop
+	// the child either — the holder owns the next move.
+	continuationInFlight
+	// continuationClaimed means this evaluation owns the slot.
+	continuationClaimed
+)
+
+// claimContinuation reserves this turn end's continuation slot and advances the
+// count. It is the single-flight gate the zero-turn retry has as `retrying`.
+//
+// The keep reasons are re-read under the same lock: a turn written while the
+// closer and the fingerprint were read must not be duplicated by a continuation.
+func (c *child) claimContinuation(fingerprint string) (int, bool, continuationClaim) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.continuationPending {
+		return 0, false, continuationInFlight
+	}
+	if _, keep := c.keepReasonLocked(); keep {
+		return 0, false, continuationNotDue
+	}
+	count, over := continuationStep(c.continuationFingerprint, c.continuations, fingerprint)
+	c.continuations = count
+	c.continuationFingerprint = fingerprint
+	if over {
+		return count, true, continuationClaimed
+	}
+	c.continuationPending = true
+	return count, false, continuationClaimed
+}
+
+// releaseContinuation clears the single-flight reservation, once the send has
+// returned.
+func (c *child) releaseContinuation() {
+	c.mutex.Lock()
+	c.continuationPending = false
+	c.mutex.Unlock()
+}
+
 // tryContinuation continues a headless worker whose closer names its own next
 // step, instead of stopping it. It reports whether it took that decision; a false
 // return leaves the caller on the stop path.
+//
+// A true return means the turn end is handled — either this call sent the
+// continuation, or another evaluation in the same window already owns it. Either
+// way the caller must not stop the child.
 func (c *child) tryContinuation(ctx context.Context) bool {
 	closer := LastCloser(c.eventsPath)
 	if !closerWantsContinuation(closer) {
 		return false
 	}
 	fingerprint := c.rowProgress(ctx)
-	c.mutex.Lock()
-	count, over := continuationStep(c.continuationFingerprint, c.continuations, fingerprint)
-	c.continuations = count
-	c.continuationFingerprint = fingerprint
-	c.mutex.Unlock()
+	count, over, claim := c.claimContinuation(fingerprint)
+	switch claim {
+	case continuationInFlight:
+		log.Printf("agent %s: continuation already in flight — not sending a second turn", c.id)
+		return true
+	case continuationNotDue:
+		return false
+	}
 	if over {
 		log.Printf(
 			"agent %s: resume-churn — %d consecutive continuations with no progress; stopping the session",
@@ -151,6 +206,7 @@ func (c *child) tryContinuation(ctx context.Context) bool {
 		)
 		return false
 	}
+	defer c.releaseContinuation()
 	log.Printf("agent %s: continuation=%d — the closer names the session's own next step", c.id, count)
 	if err := c.send(ctx, continuationPrompt); err != nil {
 		log.Printf("WARNING: continuation=%d for %s could not be sent, stopping instead: %v", count, c.id, err)

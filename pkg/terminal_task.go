@@ -424,6 +424,12 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 	// A worker whose closer names its own next step is continued rather than
 	// stopped — bounded, so the continuation cannot loop. A waiting verb, an
 	// `⏰ Next:` naming someone else, or a spent bound falls through to the stop.
+	//
+	// It runs BEFORE the keep re-read below, and that order is safe: the claim
+	// re-reads the keep reasons under the same lock, so a turn written while the
+	// closer and the fingerprint were read is not duplicated; and it holds a
+	// single-flight reservation for the send, so a second turn-end evaluation in
+	// the same window returns without injecting a second turn.
 	if c.tryContinuation(ctx) {
 		return
 	}
