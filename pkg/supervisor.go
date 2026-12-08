@@ -1278,6 +1278,18 @@ type child struct {
 	// zeroTurns tracks the turn in flight, so a close that produced nothing can be
 	// told apart from a finished turn — see retryZeroTurn.
 	zeroTurns zeroTurnGuard
+	// resumeNotificationPending reports that a live `task_notification
+	// reason=unfinished_at_resume` has arrived and its own turn has not closed yet.
+	// The next live result belongs to the CLI's turn, not the daemon's, so
+	// applyResult must not close the daemon's turn on it.
+	resumeNotificationPending bool
+	// resumeNotificationSeen records that such a notification was ever replayed on
+	// this child, so a resume that dies before acting can name it as the trigger
+	// rather than guessing.
+	resumeNotificationSeen bool
+	// registryDir overrides where the stale registry row is removed from on exit.
+	// Empty means ~/.claude/sessions.
+	registryDir string
 	// continuations counts consecutive turn-end continuations that produced no
 	// progress, and continuationFingerprint is the row's progress reading they are
 	// measured against. Both live on the child because the bound is per session —
@@ -1391,6 +1403,7 @@ func (c *child) snapshot() *Session {
 	clone.Controls = append([]Control{}, c.session.Controls...)
 	clone.PendingTurns = c.pendingTurns
 	clone.AssistantTurns = c.zeroTurns.turns()
+	clone.ResumeNotification = c.resumeNotificationSeen
 	if c.session.Stall != nil {
 		stall := *c.session.Stall
 		stall.PendingHooks = append([]string{}, c.session.Stall.PendingHooks...)
@@ -1802,6 +1815,7 @@ func (c *child) watch() {
 	c.procGone.Store(true)
 	<-c.tailDone
 	c.reap(exitCode)
+	c.removeStaleRegistryRow()
 }
 
 // reap settles an exited child: state, counters, subscribers, and the replay buffer.
@@ -1889,29 +1903,22 @@ func (c *child) apply(seq int, event map[string]any, replayed bool) {
 	}
 	switch event["type"] {
 	case "system":
-		if event["subtype"] == "init" {
+		switch event["subtype"] {
+		case "init":
 			c.applyInit(event)
+		case "task_notification":
+			if !replayed {
+				c.applyResumeNotification(event)
+			}
 		}
 	case "assistant":
-		c.applyAssistant(event)
+		c.applyAssistant(event, replayed)
 	case "stream_event":
 		c.applyStreamEvent(event)
 	case "control_response":
 		c.applyControlResponse(event)
 	case "result":
-		c.session.State = StateIdle
-		if c.pendingTurns > 0 {
-			c.pendingTurns--
-		}
-		// Pop the turn this result closes, so the retry decision below and the exit
-		// record are both about THAT turn rather than the newest one written.
-		c.zeroTurns.close()
-		if !replayed {
-			c.recordTurnVerdict(event, c.closedTurnLocked())
-			// Before checkTerminalTask: its goroutine must already see the reservation.
-			c.inboxTurnClosedLocked(c.closedTurnLocked())
-			c.checkTerminalTask()
-		}
+		c.applyResult(event, replayed)
 	}
 	// The stall point describes a child that is still starting. Any event that
 	// moves the state on — init, an assistant message, a result — is proof the
