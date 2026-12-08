@@ -1128,6 +1128,14 @@ func (t *FlaggedTick) classify(
 	if err := RefuseForeignVault(ctx, t.OwnVault, row.Vault, ""); err != nil {
 		return reasonForeignVault, rowSkipped, false
 	}
+	// A row whose own page could not be read is refused BY NAME, not opened and
+	// not dropped: one unreadable page must not freeze the tick's whole row set.
+	// Checked AFTER the foreign gate so another family's unreadable row is still
+	// skipped as foreign — its owning daemon reports it, and refusing it here
+	// would surface it in every family's read.
+	if row.RowError != "" {
+		return OpenReasonRowUnreadable, rowRefused, false
+	}
 	// Provenance and blocked_by are checked FIRST, exactly as `decision` orders
 	// them: a refused or blocked row must not spend a registry probe (rowFreshness)
 	// or a retry (spawnNotLandedDue) it will never use, and must report its own
