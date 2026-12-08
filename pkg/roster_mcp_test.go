@@ -5,9 +5,12 @@
 package pkg
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -328,5 +331,70 @@ var _ = ginkgo.Describe("RosterToolServer", func() {
 		// Only the identifying path is surfaced — a Write's content must never
 		// reach the pending list, or a manager could read the file's body.
 		gomega.Expect(byAgent["w-write"]).NotTo(gomega.HaveKey("content"))
+	})
+})
+
+// ⚠️ SC3 (2026-12-08): a task-bearing spawn with no `vault` must be refused BEFORE
+// startHeadless. The pre-fix behaviour started the child and only then reported a
+// failed bind, so the caller got a live worker whose task still read `next` and
+// whose open PR read UNOWNED. The two cases below are the pair that makes the gate
+// discriminating: the first proves nothing starts without a vault, the second
+// proves the same call still starts a session once the vault is named.
+var _ = ginkgo.Describe("RosterToolServer.spawnLocalAgent refuses a task-bearing spawn with no vault", func() {
+	var (
+		ctx    context.Context
+		dir    string
+		server *RosterToolServer
+		runner *bindRunner
+		super  *toolSupervisor
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		var err error
+		dir, err = os.MkdirTemp("", "spawn-vault-refusal-*")
+		gomega.Expect(err).To(gomega.BeNil())
+		launcher := filepath.Join(dir, "cc-test")
+		gomega.Expect(os.WriteFile(launcher, []byte("claude \"$@\"\n"), 0o600)).To(gomega.Succeed())
+		runner = &bindRunner{}
+		// Live channel required: startHeadless sends the opening turn and the fake
+		// supervisor emits on `live` — a nil one blocks forever.
+		super = &toolSupervisor{live: make(chan Event, 64)}
+		server = withAnswerPath(&RosterToolServer{
+			Supervisor: super,
+			Spawner:    &fakeSpawner{},
+			Vaults: &fakeVaults{vaults: []Vault{{
+				Name: "test-vault", Path: dir, WorkerLauncher: launcher,
+			}}},
+			Runner: runner,
+		})
+	})
+
+	ginkgo.AfterEach(func() { _ = os.RemoveAll(dir) })
+
+	ginkgo.It("refuses before starting any session, naming the task and the fix", func() {
+		_, err := server.spawnAgent(
+			ctx,
+			json.RawMessage(`{"interactive":false,"cwd":"`+dir+`","task":"Some Task"}`),
+			"test-session",
+		)
+
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("Some Task"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("pass `vault`"))
+		gomega.Expect(super.spawned).To(gomega.BeEmpty(), "no child process may start")
+		gomega.Expect(runner.calls).To(gomega.BeEmpty(), "no vault means no vault-cli call")
+	})
+
+	ginkgo.It("starts the session when the same call names its vault", func() {
+		runner.owner = ""
+		_, err := server.spawnAgent(
+			ctx,
+			json.RawMessage(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`),
+			"test-session",
+		)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(super.spawned).To(gomega.HaveLen(1))
 	})
 })
