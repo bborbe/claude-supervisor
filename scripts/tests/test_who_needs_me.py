@@ -866,10 +866,13 @@ class AttentionStoreSource(unittest.TestCase):
         wnm._ENRICHED_CACHE.clear()
         self._store_items = wnm.store_items
         self._load_events = wnm.load_events
+        self._store_carded = wnm.STORE_CARDED
+        wnm.STORE_CARDED = None
 
     def tearDown(self):
         wnm.store_items = self._store_items
         wnm.load_events = self._load_events
+        wnm.STORE_CARDED = self._store_carded
         wnm._ENRICHED_CACHE.clear()
 
     def item(self, **over):
@@ -1065,6 +1068,22 @@ class AttentionStoreSource(unittest.TestCase):
         self.assertEqual("goal:g", rec["target"])
         self.assertFalse(wnm.operator_targeted(rec))
         self.assertTrue(wnm.operator_targeted(wnm.normalize_store_item(self.item(), {})))
+
+    def test_a_dropped_card_still_counts_as_a_card_for_board_hygiene(self):
+        """`board-card-missing` asks the STORE, not the board.
+
+        A `goal:`-targeted card is a real card, so filtering it out of the render
+        must not turn its parked session into a missing-card alarm.
+        """
+        wnm.store_items = lambda: [
+            self.item(item_id="store-op", dedup_key="log-op", producer_id="sess-op",
+                      target="operator"),
+            self.item(item_id="store-goal", dedup_key="log-goal", producer_id="sess-goal",
+                      target="goal:g"),
+        ]
+        wnm.load_events = lambda: []
+        wnm.needs_source()
+        self.assertEqual({"sess-op", "sess-goal"}, wnm.store_session_ids([]))
 
     def test_unvalidatable_pane_is_marked_not_presented(self):
         """Pane ids are recycled, so a stale one is another session's pane."""
