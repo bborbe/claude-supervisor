@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.411.0
 
 - feat: **the service guard can watch a per-session daemon, not only a launchd job.** `service-guard.py` resolved every entry's pid with `launchctl list <label>`, so a daemon with no label — `session-exit-record.py` runs once per live session, 8 instances on 2026-12-08 — could not be guarded at all and was covered by a manual reading only. An entry may now carry `"match": {"pgrep": "<pattern>"}` plus a display `name` instead of `label`; `validate()` requires exactly one of the two, and a `match.pgrep` reaching `pgrep` argv is refused a leading `-`. A pattern entry's bars apply to the aggregate — the **sum** of every instance's CPU and the **max** of their footprints — with one line per instance printed under the aggregate line, because comparing each pid to the bar separately would let N modest instances pass a limit none of them individually meets. A pattern matching nothing reads `UNKNOWN` and exits 1, never `OK`: a vanished session and a healthy one must not render the same. A label entry's output line is byte-identical to before. Change set: `scripts/service-guard.py`, `scripts/tests/test_service_guard.py`, `commands/steps/service-guard.md`, `CHANGELOG.md`.
 
