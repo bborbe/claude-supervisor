@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package goalcondition_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/goalcondition"
+)
+
+func TestGoalCondition(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Goal Condition Suite")
+}
+
+var fixedNow = time.Date(2026, time.December, 8, 18, 0, 0, 0, time.UTC)
+
+// emitter builds an emitter over a captured clock and streams.
+func emitter() (*goalcondition.Emitter, *bytes.Buffer, *bytes.Buffer) {
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	return &goalcondition.Emitter{
+		VaultCLI: func(string, string) ([]byte, error) { return []byte(`{}`), nil },
+		Now:      func() time.Time { return fixedNow },
+		Out:      out,
+		Err:      errOut,
+	}, out, errOut
+}
+
+// taskFile writes a task markdown file and returns its path.
+func taskFile(body string) string {
+	path := filepath.Join(ginkgo.GinkgoT().TempDir(), "Task.md")
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o644)).To(gomega.Succeed())
+	return path
+}
+
+const twoCriteria = "---\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] SC1: the thing works\n- [ ] second criterion\n\n# Definition of Done\n\n- [ ] done\n"
+
+var _ = ginkgo.Describe("Run", func() {
+	ginkgo.It("emits the full form with inlined criteria", func() {
+		e, out, errOut := emitter()
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("form=full"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`/goal Task "Task" (vault v) is finished.`))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("SC1 the thing works"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("SC2 second criterion"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("Status: completed"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("40 turns have passed"))
+	})
+
+	ginkgo.It("falls back to compact when full exceeds the compact cap", func() {
+		e, _, errOut := emitter()
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v", "--compact-at", "10"})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("form=compact"))
+	})
+
+	ginkgo.It("exits 1 when even the probe exceeds the cap", func() {
+		e, _, errOut := emitter()
+		code := e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v", "--max-chars", "5"})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("exceeds the cap"))
+	})
+
+	ginkgo.It("exits 3 when the task carries no Success Criteria", func() {
+		e, _, _ := emitter()
+		code := e.Run([]string{"--file", taskFile("---\nphase: execution\n---\n\n# Impact\n\nnone\n"), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(3))
+	})
+
+	ginkgo.It("exits 4 for a headless row", func() {
+		e, _, _ := emitter()
+		code := e.Run([]string{"--file", taskFile("---\nmode: headless\n---\n\n# Success Criteria\n\n- [ ] x\n"), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(4))
+	})
+
+	ginkgo.It("exits 4 for a cluster target", func() {
+		e, _, _ := emitter()
+		code := e.Run([]string{"--file", taskFile("---\ntarget: docker\n---\n\n# Success Criteria\n\n- [ ] x\n"), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(4))
+	})
+
+	ginkgo.It("exits 2 for an unreadable file", func() {
+		e, _, _ := emitter()
+		code := e.Run([]string{"--file", filepath.Join(ginkgo.GinkgoT().TempDir(), "missing.md"), "--vault", "v"})
+		gomega.Expect(code).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("exits 6 when --vault is missing", func() {
+		e, _, _ := emitter()
+		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria)})).To(gomega.Equal(6))
+	})
+
+	ginkgo.It("numbers an implicit criterion above the highest explicit id", func() {
+		e, out, _ := emitter()
+		body := "---\n---\n\n# Success Criteria\n\n- [ ] SC3: third\n- [ ] unnamed\n"
+		gomega.Expect(e.Run([]string{"--file", taskFile(body), "--vault", "v"})).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("SC4 unnamed"))
+	})
+})
