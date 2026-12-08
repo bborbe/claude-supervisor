@@ -21,6 +21,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
+	"github.com/bborbe/claude-supervisor/pkg/askedledger"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
@@ -343,6 +344,15 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
+	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
+	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
+	// asked-ledger claim --session …` is the Go replacement for
+	// `scripts/asked-ledger.py claim --session …`; the arguments after the
+	// subcommand word are identical to the script's.
+	if len(os.Args) > 1 && os.Args[1] == "asked-ledger" {
+		os.Exit(askedledger.NewStore().Run(os.Args[2:]))
+	}
+
 	f := registerMainFlags()
 	flag.Parse()
 

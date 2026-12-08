@@ -2,10 +2,10 @@
 name: asked-ledger
 description: Claim, resolve and render the shared asked-ledger — which blocked session, or which session-less row, has already been batched to the operator, and by which layer. Use before batching blocked sessions into an AskUserQuestion in /supervisor:fleet-loop or /supervisor:goal-loop, and before the under-target card in /supervisor:goal-loop, so a subject both layers hold is asked exactly once and every open claim renders as one consolidated list. Subcommands claim | resolve | list | prune.
 argument-hint: "<claim|resolve|list|prune> [flags]"
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py *)
+allowed-tools: Bash(asked-ledger:*)
 ---
 
-The single home of the asked-ledger rules. Commands and agents point here instead of restating them or hardcoding the script path.
+The single home of the asked-ledger rules. Commands and agents point here instead of restating them or hardcoding the binary path.
 
 ## What it is for
 
@@ -15,24 +15,26 @@ The ledger is the mark they were missing. Claim a subject before batching it; a 
 
 ## Invocation
 
+The subcommand lives on the `claude-wrapper` binary, resolved from `PATH` the way `python3` was. The arguments after `asked-ledger` are identical to the retired script's.
+
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py $ARGUMENTS
+claude-wrapper asked-ledger $ARGUMENTS
 ```
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py claim   --session <blocked-session-id> --layer <your-layer> --text "<the question>"
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py claim   --row '<row-key>'           --layer <your-layer> --text "<the question>"
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py resolve --session <blocked-session-id>
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py resolve --row '<row-key>'
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py list
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/asked-ledger.py prune
+claude-wrapper asked-ledger claim   --session <blocked-session-id> --layer <your-layer> --text "<the question>"
+claude-wrapper asked-ledger claim   --row '<row-key>'           --layer <your-layer> --text "<the question>"
+claude-wrapper asked-ledger resolve --session <blocked-session-id>
+claude-wrapper asked-ledger resolve --row '<row-key>'
+claude-wrapper asked-ledger list
+claude-wrapper asked-ledger prune
 ```
 
-⚠️ **Substitute `'<row-key>'` verbatim and keep it single-quoted.** A row key is a task name, not a uuid, so unlike `<blocked-session-id>` it can carry `"`, a backtick or `$(` — and inside double quotes those change the command instead of being passed through. ⚠️ **A key containing a single quote itself needs the `'\''` escape** — `'Fix the user'\''s parser'` — because otherwise the quote closes the string early and the argument word-splits before argparse ever sees it. Naming three of the four hazards would invite a reader to trust the fourth.
+⚠️ **Substitute `'<row-key>'` verbatim and keep it single-quoted.** A row key is a task name, not a uuid, so unlike `<blocked-session-id>` it can carry `"`, a backtick or `$(` — and inside double quotes those change the command instead of being passed through. ⚠️ **A key containing a single quote itself needs the `'\''` escape** — `'Fix the user'\''s parser'` — because otherwise the quote closes the string early and the argument word-splits before the parser ever sees it. Naming three of the four hazards would invite a reader to trust the fourth.
 
-Storage is on disk, never in context — `~/.claude/state/asked-ledger.json`, written only through the script (flock, then atomic tmp+rename). Never hand-edit the file.
+Storage is on disk, never in context — `~/.claude/state/asked-ledger.json`, written only through the binary (flock, then atomic tmp+rename). Never hand-edit the file.
 
-The `:-` fallback is load-bearing, not style: `CLAUDE_PLUGIN_ROOT` is unset in a Bash tool call (verified 2026-09-23), so the bare form expands to `/scripts/asked-ledger.py` and fails.
+⚠️ **There is no `${CLAUDE_PLUGIN_ROOT}` path any more.** `asked-ledger` is a subcommand of the Go `claude-wrapper`, which every session already has on `PATH`.
 
 ### Which `--layer` value you pass
 
@@ -44,7 +46,7 @@ The `:-` fallback is load-bearing, not style: `CLAUDE_PLUGIN_ROOT` is unset in a
 | **Manager** (goal/topic manager) | `worker` |
 | **Worker** | — never claims: a worker does not batch, so it never calls this ledger |
 
-`--layer` is `required` and accepts exactly those two tokens (`LAYERS` in `scripts/asked-ledger.py`). **`--layer manager` is a usage error**, not a third option — argparse exits **2** with `invalid choice: 'manager'`, at the exact moment you are trying to avoid a duplicate ask. The goal/topic manager's value is `worker`: the same token `commands/goal-loop.md` passes to `scripts/notify-gate.py --layer` for that manager's own gate publishing, where `--layer worker` means *every* topic manager in the fleet rather than one manager.
+`--layer` is `required` and accepts exactly those two tokens (`pkg/askedledger`'s layer set). **`--layer manager` is a usage error**, not a third option — the parser exits **2**, at the exact moment you are trying to avoid a duplicate ask. The goal/topic manager's value is `worker`: the same token `commands/goal-loop.md` passes to `scripts/notify-gate.py --layer` for that manager's own gate publishing, where `--layer worker` means *every* topic manager in the fleet rather than one manager.
 
 ## The claim contract — the one thing callers must act on
 
