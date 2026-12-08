@@ -368,6 +368,9 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The fleet-sweep helpers are four more one-shots: they read, print and exit,
+	// and never build the supervisor.
+	maybeRunFleetSweepHelpers(ctx)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their
