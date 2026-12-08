@@ -1464,6 +1464,25 @@ class AnswerClaimRaceTest(unittest.TestCase):
         self.assertEqual(posted.call_count, 1)
         self.assertIn("LOST:", out)
 
+    def test_a_non_object_409_body_is_not_a_claim_mismatch_and_does_not_raise(self):
+        # The same invariant the message path pins in
+        # `test_non_object_body_falls_back_to_the_generic_line`: a list, string,
+        # number or null body is valid JSON and must not raise out of the answer
+        # path. Reaching `body.get` on one would raise AttributeError instead of
+        # reporting the refusal.
+        for raw in (b'["not","an","object"]', b'"a string"', b'42', b'null'):
+            with self.subTest(body=raw):
+                err = urllib.error.HTTPError("u", 409, "conflict", {}, io.BytesIO(raw))
+                self.assertFalse(aa._claim_mismatch(err))
+
+    def test_a_non_object_error_field_is_not_a_claim_mismatch(self):
+        # `{"error": ...}` is the store's shape, but `error` itself may be a string
+        # and `details` a list; both parse fine and would raise on `.get`.
+        for raw in (b'{"error": "boom"}', b'{"error": {"details": []}}'):
+            with self.subTest(body=raw):
+                err = urllib.error.HTTPError("u", 409, "conflict", {}, io.BytesIO(raw))
+                self.assertFalse(aa._claim_mismatch(err))
+
 
 if __name__ == "__main__":
     unittest.main()

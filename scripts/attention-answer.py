@@ -599,7 +599,21 @@ def _claim_mismatch(err):
     except (ValueError, OSError, AttributeError, http.client.HTTPException):
         return False
     err._body_cache = body
-    details = body.get("error", {}).get("details") or {}
+    # ⚠️ Every step is shape-guarded, not just the parse. A body of `["not","an",
+    # "object"]`, `"a string"`, `42` or `null` is valid JSON and then raises
+    # AttributeError on `.get` -- out of the permission answer path, where the
+    # caller expects a verdict. The sibling message-path test
+    # `test_non_object_body_falls_back_to_the_generic_line` pins exactly this
+    # invariant, and nothing guarantees the store's `{"error": ...}` shape: a
+    # proxy, a future store, or a mid-body reset can all produce otherwise.
+    if not isinstance(body, dict):
+        return False
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return False
+    details = error.get("details")
+    if not isinstance(details, dict):
+        return False
     return details.get("reason") == CLAIM_MISMATCH_REASON
 
 
