@@ -103,7 +103,13 @@ func (g *zeroTurnGuard) turns() int {
 // A synthetic message is the child's own placeholder for a turn it did not send
 // to a model, so it must not count as output — counting it would make a stream
 // that died mid-flight read as a healthy turn.
-func (c *child) applyAssistant(event map[string]any) {
+//
+// ⚠️ `replayed` messages are the previous child's turns, re-read from
+// `events.jsonl` on a resume. Counting them against the turn this daemon just
+// wrote made a genuine zero-turn close read as a healthy one, so the retry never
+// fired and the child was stopped. The model is still taken from a replayed
+// message — that is a fact about the session, not a turn.
+func (c *child) applyAssistant(event map[string]any, replayed bool) {
 	message, ok := event["message"].(map[string]any)
 	if !ok {
 		return
@@ -111,6 +117,9 @@ func (c *child) applyAssistant(event map[string]any) {
 	if model, ok := message["model"].(string); ok && model != "" && model != syntheticModel {
 		c.session.Model = model
 		c.session.ModelSource = "assistant"
+	}
+	if replayed {
+		return
 	}
 	if model, _ := message["model"].(string); model != syntheticModel {
 		c.zeroTurns.recordAssistant()
