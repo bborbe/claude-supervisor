@@ -16,11 +16,21 @@ own contract, [`eligibility-predicate.md`](eligibility-predicate.md).
 
 ## What a park is
 
-A park is a closer that names an end-observable. The tick reads the last
-complete assistant record of the row's session, takes the last line carrying the
-machine-wait marker, and classifies that declaration into exactly one class. A
-closer with no such line leaves the row on the existing clock resume; it is not
-a park and nothing here applies to it.
+A park is a closer that names an end-observable. The tick reads the last text the
+row's session produced in its **current turn** — the last assistant record
+carrying text after the last `result` event, or that result event's own text when
+the current turn carries no assistant text and the result is the turn's last
+record — takes the last line carrying the machine-wait marker, and classifies
+that declaration into exactly one class. Reading the last assistant record that
+carries text, not only the final record, is what lets a session whose last act
+was a tool call still report the wait it stated one or more records earlier in
+the same turn. The walk stops at the last `result` event deliberately: a closer
+stated before it belongs to a previous turn, and returning it for a new tool-only
+turn would report a wait the session already moved past. The `result` fallback is
+gated the same way: a result with any record after it is a finished turn's, so it
+is used only when it ends the turn (nothing follows it). A closer with no such
+line leaves the row on the existing clock resume; it is not a park and nothing
+here applies to it.
 
 The tick records the observable's first reading as a baseline and holds the row
 while that reading is unchanged. A later tick opens the row when the observable

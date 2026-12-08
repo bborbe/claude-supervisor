@@ -503,13 +503,20 @@ var _ = ginkgo.Describe("row state", func() {
 	})
 
 	ginkgo.Describe("the blocker probe", func() {
-		var statuses map[string]string
+		var statuses blockerStatus
 
 		ginkgo.BeforeEach(func() {
-			statuses = map[string]string{
-				vaultSubjectKey("personal", "task", "live-blocker"):    "in_progress",
-				vaultSubjectKey("personal", "task", "done-blocker"):    "completed",
-				vaultSubjectKey("personal", "task", "aborted-blocker"): "aborted",
+			statuses = blockerStatus{
+				tasks: map[string]string{
+					vaultSubjectKey("personal", "task", "live-blocker"):    "in_progress",
+					vaultSubjectKey("personal", "task", "done-blocker"):    "completed",
+					vaultSubjectKey("personal", "task", "aborted-blocker"): "aborted",
+				},
+				goals: map[string]string{
+					vaultSubjectKey("personal", "goal", "open-goal"):    "backlog",
+					vaultSubjectKey("personal", "goal", "done-goal"):    "completed",
+					vaultSubjectKey("personal", "goal", "aborted-goal"): "aborted",
+				},
 			}
 		})
 
@@ -527,11 +534,11 @@ var _ = ginkgo.Describe("row state", func() {
 			gomega.Expect(detail).To(gomega.Equal(`"aborted-blocker" is aborted`))
 		})
 
-		ginkgo.It("names the missing title when the blocker resolves to no task", func() {
+		ginkgo.It("names the missing title when the blocker resolves to neither task nor goal", func() {
 			detail, dead := blockersUnresolvable(
 				[]string{"[[No-Such-Task]]"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeTrue())
-			gomega.Expect(detail).To(gomega.Equal(`"No-Such-Task" resolves to no task`))
+			gomega.Expect(detail).To(gomega.Equal(`"No-Such-Task" resolves to no task or goal`))
 		})
 
 		ginkgo.It("never calls a goal or topic unresolvable", func() {
@@ -539,6 +546,27 @@ var _ = ginkgo.Describe("row state", func() {
 				[]string{"no-such-task"}, "personal", "goal", statuses)
 			gomega.Expect(dead).To(gomega.BeFalse())
 			gomega.Expect(detail).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("keeps a row blocked by an open goal, and does not call it unresolvable", func() {
+			open := openBlockersOf([]string{"[[open-goal]]"}, "personal", "task", statuses)
+			gomega.Expect(open).To(gomega.Equal([]string{"[[open-goal]]"}))
+			detail, dead := blockersUnresolvable(
+				[]string{"[[open-goal]]"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("drops a blocker whose goal has completed", func() {
+			open := openBlockersOf([]string{"[[done-goal]]"}, "personal", "task", statuses)
+			gomega.Expect(open).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("names an aborted goal as the reason the row cannot clear", func() {
+			detail, dead := blockersUnresolvable(
+				[]string{"[[aborted-goal]]"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(detail).To(gomega.Equal(`"aborted-goal" is aborted`))
 		})
 	})
 

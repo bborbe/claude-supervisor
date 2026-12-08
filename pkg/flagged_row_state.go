@@ -706,7 +706,9 @@ func (t *FlaggedTick) classifyRowStates(
 		// A row with no live session and a hold reason is the only case the closer
 		// can settle, so it is the only case read: a live row is judged by its
 		// progress, and an eligible row is being opened.
-		if row.Kind == "task" && !in.Live && in.Reason != "" {
+		// A row whose own page could not be read has no readable closer to inspect,
+		// and re-reading it would re-hit the same failure: skip the closer read.
+		if row.Kind == "task" && !in.Live && in.Reason != "" && row.RowError == "" {
 			if onOperator, ok := ClassifyStatedWait(t.sessionCloser(ctx, row)); ok {
 				in.StatedWait = reasonStatedWait
 				in.WaitOnOperator = onOperator
