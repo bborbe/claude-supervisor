@@ -24,6 +24,13 @@ The feed answers "was a gate raised", never "is a gate open" — it is hook-writ
 and goes stale until the session's next tool call. Read the pane before reporting
 any gate as open.
 
+Only cards targeted at `operator` are rendered. The attention controller computes
+each card's target (`goal:<title>` → `topic:<title>` → `fleet` → `operator`) and
+climbs it one tier at `escalate_at`, so a manager-tier card is somebody else's to
+answer and is not shown as the operator's. An empty target reads as `operator`, and
+a row from the event-log fallback carries no target at all and is kept — the
+fallback must not empty the feed (see `operator_targeted`).
+
 A row is rendered only when its session is still live AND its pane still exists.
 Liveness is read from the session registry `~/.claude/sessions/<pid>.json`, per
 `vault-cli/docs/session-liveness.md`; the same source is read by the attention
@@ -105,6 +112,12 @@ ENRICHED = os.path.join(WATCHER_DIR, "enriched")
 # an acknowledgement is not a gate and must not be rendered as one. The mapping
 # is the watcher's own (`MECHANISM`), inverted.
 KIND_FROM_MECHANISM = {"permission": "permission", "message": "question"}
+
+# The one `target` value this board renders. The controller computes a card's target
+# from the producer's structural ownership and climbs it one tier at `escalate_at`;
+# the operator is the terminal rung, so every other value belongs to a manager's
+# feed. See `operator_targeted` for the two fail-open branches.
+OPERATOR_TARGET = "operator"
 
 # Rows rendered under `Needs you` before the list is cut. The manager reads a
 # summary, not a wall — the point is to help the operator choose, and a reader
@@ -297,6 +310,11 @@ def normalize_store_item(item, events):
         "ts": _parse_ts(item.get("created_at")),
         "source": "store",
     }
+    # The controller-computed tier that must answer this item. Absent stays absent,
+    # like every other field here: the event-log fallback carries no target, and an
+    # absent one must never read as "not the operator" (`operator_targeted`).
+    if item.get("target") is not None:
+        rec["target"] = item.get("target") or ""
     # Absent stays absent: only fields the event actually carried are copied, so
     # a missing pane is missing rather than defaulted to something plausible.
     for key in ("pane", "cwd", "host", "transcript", "event", "options", "tool_name"):
@@ -311,6 +329,36 @@ def normalize_store_item(item, events):
     return rec
 
 
+# The session_ids the STORE returned this run, INCLUDING rows the board does not
+# render. `board_flags()` and `board_missing_gates()` ask "does a card exist for this
+# session?", which is a question about the STORE — a `goal:`-targeted card is a real
+# card — so the target filter must not turn its parked session into
+# `board-card-missing`. None until a store read succeeds: the fallback must assert
+# nothing about cards, exactly as `STORE_OK` does.
+STORE_CARDED = None
+
+
+def operator_targeted(rec):
+    """Whether this row belongs on the operator's board.
+
+    The attention controller computes a card's `target` at raise — `goal:<title>` →
+    `topic:<title>` → `fleet` → `operator` — and climbs it one tier at its
+    `escalate_at` (`docs/permission-allowlist.md` § *The target, and when the
+    manager does not act*). The board's contract is the terminal rung only, so a
+    card still addressed to a manager tier must not be presented as the operator's.
+
+    Two fail-open branches, both deliberate. An EMPTY target reads as `operator`
+    (the doc's rule, and what an older controller wrote). An ABSENT `target` key —
+    the event-log fallback, a legacy `.needs.json` snapshot — is kept: a stopped
+    store must blind no manager, and dropping a row for a field the fallback never
+    carried would empty the feed exactly when it is the only thing answering.
+    """
+    target = rec.get("target")
+    if target is None:
+        return True
+    return target in ("", OPERATOR_TARGET)
+
+
 def needs_source():
     """Open items from the store, or from the event log when it is unreachable.
 
@@ -319,12 +367,13 @@ def needs_source():
     print: a fallback that announced nothing would be indistinguishable from a
     healthy store, which is the failure this exists to prevent.
     """
-    global SOURCE_NOTE, STORE_OK, STORE_EVENTS
+    global SOURCE_NOTE, STORE_OK, STORE_EVENTS, STORE_CARDED
     try:
         items = store_items()
     except StoreUnreachable:
         STORE_OK = False
         STORE_EVENTS = None
+        STORE_CARDED = None
         SOURCE_NOTE = STORE_FALLBACK_NOTE
         # Stamp every row this fallback produced, so the ROW says where it came from.
         # The note above is printed once, before any row, and every row then renders
@@ -342,9 +391,22 @@ def needs_source():
     STORE_EVENTS = load_events()
     events = {r.get("item_id"): r for r in STORE_EVENTS}
     out = []
+    carded = set()
     for item in items:
         rec = normalize_store_item(item, events)
         if rec is not None:
+            # Every item the store returned is a CARD, whether or not the board
+            # renders it — collected before the target filter for that reason.
+            carded.add(rec.get("session_id"))
+            # The board renders the operator rung only. Measured 2026-12-07: a
+            # `goal:`-targeted card rendered in the operator's list 1m54s before
+            # its `escalate_at` — a question the routing was still holding, shown
+            # as if it had earned operator attention. The manager tier reads the
+            # same store itself (`gate-owner-filter.py` scopes by its own subject
+            # against `GET /api/1.0/attention`), so nothing here withholds a row
+            # from the surface that should have it.
+            if not operator_targeted(rec):
+                continue
             # ⚠️ Mark the row as STORE-VOUCHED. The store resolves the producer's
             # liveness server-side and drops dead askers as a side effect of this very
             # read (`store_items()`), so a row that came back from it has ALREADY had
@@ -359,6 +421,7 @@ def needs_source():
             # store held its open item throughout.
             rec["store_vouched"] = True
             out.append(rec)
+    STORE_CARDED = frozenset(carded)
     # The store carries only the kinds the watcher pushes — `permission` and
     # `question`. `idle` is not one of them, and it is not dead weight: the
     # reader PROMOTES an idle record to a real gate by reading its transcript
@@ -1720,10 +1783,15 @@ def board_flags(rec, cause, carded=None, store_ok=True):
 def store_session_ids(records):
     """The session_ids the STORE returned this run -- the set a card exists for.
 
-    `store_vouched` is the marker `needs_source()` stamps on a row the store
-    itself produced, so this reads the provenance rather than re-asking the store
-    (which would be a second read, and the two could disagree).
+    Read from the store read's own snapshot (`STORE_CARDED`), not from `records`:
+    the board drops rows it does not render, and a `goal:`-targeted card is still a
+    card, so deriving this from the rendered rows would mark that session
+    `board-card-missing`. Falls back to the provenance scan when no store read has
+    run in this process (`STORE_CARDED is None`), which keeps the function usable on
+    an explicit record list.
     """
+    if STORE_CARDED is not None:
+        return set(STORE_CARDED)
     return {r.get("session_id") for r in records if r.get("store_vouched")}
 
 
