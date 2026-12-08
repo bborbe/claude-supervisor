@@ -115,6 +115,7 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			log.Printf("WARNING: adopt session %s: policy unavailable: %v", record.ID, policyErr)
 		}
 		c := s.adoptedChild(record, files, policy, currentStart)
+		s.wireInbox(c, record.Inbox)
 		adoptedQuestion := s.restoreAdoptedQuestion(record, c)
 		s.mutex.Lock()
 		s.sessions[record.ID] = c

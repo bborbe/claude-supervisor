@@ -48,8 +48,10 @@ const (
 	// not answer — a fact about the probe, distinct from INVALID, a fact about the
 	// record. Neither is STALE, so neither cards.
 	CrashedProbeFailed = "UNREADABLE"
-	// CrashedStale is the one lapsed cadence state.
-	CrashedStale = "STALE"
+	// CrashedStale and CrashedLapsed are the two lapsed cadence states: a dead loop, and one
+	// past the hard cap whose transcript still moves (alive but never re-armed).
+	CrashedStale  = "STALE"
+	CrashedLapsed = "LAPSED"
 )
 
 // crashedCadenceStates is the vocabulary `manager-liveness.py --state` can answer,
@@ -298,9 +300,9 @@ func crashedEvaluatePage(
 		row.Reason = "cadence probe could not answer — a probe failure is never a lapse"
 		return row, nil
 	}
-	if row.State != CrashedStale {
+	if row.State != CrashedStale && row.State != CrashedLapsed {
 		row.Reason = fmt.Sprintf(
-			"cadence %s — only STALE is a lapse "+
+			"cadence %s — only STALE / LAPSED is a lapse "+
 				"(STOPPED is a stand-down, SLEEPING is a date-gated wait)",
 			row.State,
 		)

@@ -7,6 +7,8 @@ require (
 	github.com/bborbe/collection v1.21.7
 	github.com/bborbe/errors v1.7.0
 	github.com/bborbe/time v1.27.28
+	github.com/bborbe/validation v1.5.10
+	github.com/golang/glog v1.2.5
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
 	go.yaml.in/yaml/v3 v3.0.6
@@ -20,13 +22,11 @@ require (
 	github.com/bborbe/math v1.4.20 // indirect
 	github.com/bborbe/parse v1.12.7 // indirect
 	github.com/bborbe/run v1.12.0 // indirect
-	github.com/bborbe/validation v1.5.10 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/getsentry/sentry-go v0.50.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
-	github.com/golang/glog v1.2.5 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/pprof v0.0.0-20261111065629-49901cbc7227 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect

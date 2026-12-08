@@ -73,6 +73,21 @@ func TestCrashedLiveLapsedInProgressGoalIsCarded(t *testing.T) {
 	}
 }
 
+func TestCrashedLapsedGoalIsCarded(t *testing.T) {
+	// LAPSED is a lapse (2026-12-08): the arm file is past the hard cap while the session's
+	// transcript still moves, so the manager is alive but will never be re-armed. Before this
+	// change evaluate() rejected every state but STALE, so a LAPSED manager raised nothing.
+	vault := crashedVault(t)
+	crashedKeptGoal(t, vault, "Lapsed Goal", "in_progress", "execution")
+	row := crashedEval(t, vault, "goal", "lapsed-goal", "LAPSED", "", "LIVE")
+	if !row.Card {
+		t.Fatalf("LAPSED must card, got reason %q", row.Reason)
+	}
+	if row.State != "LAPSED" {
+		t.Fatalf("expected state LAPSED, got %q", row.State)
+	}
+}
+
 func TestCrashedGoalWithNoStatusIsNotCarded(t *testing.T) {
 	vault := crashedVault(t)
 	crashedWrite(t, filepath.Join(vault, CrashedGoalsDir, "Lonely Goal.md"),

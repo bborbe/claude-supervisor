@@ -50,6 +50,12 @@ var crashedParityFixtures = []crashedParityFixture{
 		state: "STALE", detail: "age=100s limit=50s", verdict: "LIVE", expect: true,
 	},
 	{
+		name: "goal-lapsed-live-carded", branch: "goal", base: "lapsed-goal",
+		pages: []crashedParityPage{{CrashedGoalsDir, "Lapsed Goal.md",
+			"---\nclaude_session_id: aaaa1111-0000-0000-0000-000000000000\nstatus: in_progress\nphase: execution\n---\n"}},
+		state: "LAPSED", verdict: "LIVE", expect: true,
+	},
+	{
 		name: "goal-with-no-status-not-carded", branch: "goal", base: "lonely-goal",
 		pages: []crashedParityPage{{CrashedGoalsDir, "Lonely Goal.md",
 			"---\nclaude_session_id: aaaa1111-0000-0000-0000-000000000000\n---\n"}},
