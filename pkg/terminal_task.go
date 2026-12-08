@@ -24,6 +24,10 @@ type AnchoredTask struct {
 	Path      string
 	Status    string
 	DeferDate string
+	// Progress is the page's progress fingerprint (`progressReading`), the pair the
+	// stall clock and the resume cap key on. It is empty when the page cannot be
+	// read, which the continuation treats as "unchanged" rather than as movement.
+	Progress string
 }
 
 // AnchoredTaskResolver finds the task a session is anchored on.
@@ -68,6 +72,9 @@ func (r *dirAnchoredTaskResolver) Resolve(
 			result.Path = path
 			result.Status = fields["status"]
 			result.DeferDate = fields["defer_date"]
+			// Read once per matched page, at turn end: the continuation compares it
+			// with the previous turn's reading to decide whether the worker moved.
+			result.Progress = progressReadingFor(path)
 		}
 	}
 	return result, nil
@@ -412,6 +419,13 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 				// exists to remove.
 			}
 		}
+	}
+
+	// A worker whose closer names its own next step is continued rather than
+	// stopped — bounded, so the continuation cannot loop. A waiting verb, an
+	// `⏰ Next:` naming someone else, or a spent bound falls through to the stop.
+	if c.tryContinuation(ctx) {
+		return
 	}
 
 	c.mutex.Lock()

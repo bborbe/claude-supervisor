@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"bufio"
+	"context"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/bborbe/claude-wrapper/pkg/sweepgate"
+)
+
+// continuationLimit is how many consecutive continuations a session may take with
+// no change to its row's progress fingerprint before it is stopped.
+//
+// It is the bound the criterion names: continuation=1, 2 and 3 are sent, and the
+// fourth turn ending the same way stops the session with reason `resume-churn`.
+// The absence of a `continuation=4` line is the assertion, so this number is
+// load-bearing — a log-only implementation that never bounds the loop would keep
+// climbing past it.
+const continuationLimit = 3
+
+// continuationPrompt is the turn a continuation sends.
+//
+// It names the worker's own closing line rather than restating the task, so the
+// worker resumes the step it already chose instead of re-planning it.
+const continuationPrompt = "Continue with the next step you named in your last message. " +
+	"Do not stop to summarise — take the step."
+
+// waitingVerbs are the `👤 You:` tokens that mean the worker is waiting on
+// someone else. A closer carrying any of them is never continued: the worker
+// asked for an answer, not for another turn.
+var waitingVerbs = []string{"pick", "approve:", "you run:", "review:", "later"}
+
+// otherActorTokens are the markers that make an `⏰ Next:` line someone else's
+// step — the operator, a card, a pull request or CI, or a clock.
+var otherActorTokens = []string{
+	"operator", "card", "pr #", "pull request", "ci", "you run", "pick", "approve",
+	"review", "later", "wait", "clock", "deadline", "manager", "reply",
+}
+
+// closerWantsContinuation reports whether closer asks this session to take the
+// next step itself.
+//
+// The rule is fixed rather than left to the caller: the closer must carry NO
+// waiting verb on its `👤 You:` line, and its `⏰ Next:` line must name the
+// session — not the operator, a card, a pull request or CI, or a clock. A closer
+// with no `⏰ Next:` line names no step, so it is not continued either.
+func closerWantsContinuation(closer string) bool {
+	if strings.TrimSpace(closer) == "" {
+		return false
+	}
+	you, next := closerLines(closer)
+	if you != "" {
+		lower := strings.ToLower(you)
+		for _, verb := range waitingVerbs {
+			if strings.Contains(lower, verb) {
+				return false
+			}
+		}
+	}
+	if next == "" {
+		return false
+	}
+	lower := strings.ToLower(next)
+	for _, token := range otherActorTokens {
+		if strings.Contains(lower, token) {
+			return false
+		}
+	}
+	return true
+}
+
+// closerLines returns the last `👤 You:` and `⏰ Next:` lines of a closer.
+func closerLines(closer string) (you, next string) {
+	scanner := bufio.NewScanner(strings.NewReader(closer))
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		switch {
+		case strings.HasPrefix(line, "👤 You:"):
+			you = strings.TrimSpace(strings.TrimPrefix(line, "👤 You:"))
+		case strings.HasPrefix(line, "⏰ Next:"):
+			next = strings.TrimSpace(strings.TrimPrefix(line, "⏰ Next:"))
+		}
+	}
+	return you, next
+}
+
+// continuationStep decides the count a continuation lands on, and whether that
+// count is past the bound.
+//
+// A fingerprint that moved since the previous turn restarts the count at 1, so a
+// worker that makes progress is never stopped. An unreadable fingerprint counts
+// as unchanged, which keeps the bound in force when the row cannot be resolved —
+// fail-closed, because the alternative is an unbounded nudge loop.
+func continuationStep(prevFingerprint string, prevCount int, fingerprint string) (int, bool) {
+	if fingerprint != "" && prevFingerprint != fingerprint {
+		return 1, false
+	}
+	count := prevCount + 1
+	return count, count > continuationLimit
+}
+
+// tryContinuation continues a headless worker whose closer names its own next
+// step, instead of stopping it. It reports whether it took that decision; a false
+// return leaves the caller on the stop path.
+func (c *child) tryContinuation(ctx context.Context) bool {
+	closer := LastCloser(c.eventsPath)
+	if !closerWantsContinuation(closer) {
+		return false
+	}
+	fingerprint := c.rowProgress(ctx)
+	c.mutex.Lock()
+	count, over := continuationStep(c.continuationFingerprint, c.continuations, fingerprint)
+	c.continuations = count
+	c.continuationFingerprint = fingerprint
+	c.mutex.Unlock()
+	if over {
+		log.Printf(
+			"agent %s: resume-churn — %d consecutive continuations with no progress; stopping the session",
+			c.id, count,
+		)
+		return false
+	}
+	log.Printf("agent %s: continuation=%d — the closer names the session's own next step", c.id, count)
+	if err := c.send(ctx, continuationPrompt); err != nil {
+		log.Printf("WARNING: continuation=%d for %s could not be sent, stopping instead: %v", count, c.id, err)
+		return false
+	}
+	return true
+}
+
+// rowProgress resolves the session's anchored task and returns its progress
+// fingerprint, or "" when the row cannot be read.
+func (c *child) rowProgress(ctx context.Context) string {
+	if c.taskResolver == nil {
+		return ""
+	}
+	task, err := c.taskResolver.Resolve(ctx, c.id)
+	if err != nil || task.Matches != 1 {
+		return ""
+	}
+	return task.Progress
+}
+
+// progressReadingFor returns the page's progress fingerprint — the same pair the
+// stall clock and the resume cap key on, so all three agree about what "progress"
+// means.
+func progressReadingFor(path string) string {
+	body, err := readPageBody(path)
+	if err != nil {
+		return ""
+	}
+	return sweepgate.ProgressHash(body) + "|" + sweepgate.CheckboxCount(body, "")
+}
+
+// readPageBody returns the file's text after its frontmatter block.
+func readPageBody(path string) (string, error) {
+	content, err := os.ReadFile(path) // #nosec G304 -- path comes from the task resolver
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(string(content), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return string(content), nil
+	}
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			return strings.Join(lines[i+1:], "\n"), nil
+		}
+	}
+	return string(content), nil
+}
