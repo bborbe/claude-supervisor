@@ -33,6 +33,13 @@ deliberately — never to make a failing Go test pass.
 
 ## What each file pins
 
+- `spawn_ledger.json`, `own_park_check.json` (`capture_batch2.py`) — the HTTP-backed
+  pair. Each case serves a fixed ledger body at a fixed status from a local server;
+  the Go test sets `ATTENTION_STORE_URL` to its own `httptest` server. Pinned:
+  sorted-key JSON with Python's `", "` / `": "` separators, the `{}` / nil / 404
+  distinction, the `OWN` / `REFUSE` verdict lines (both spawn-edge spellings), and
+  the unparseable-body refusal. The read's elapsed milliseconds are normalised to
+  `<MS>` on both sides — the shape is pinned, the timing is not.
 - `closure_name_safe.json` — one `recordedRun` per name: `SAFE:` / `UNSAFE:` on
   stdout, the exit code (0 safe, 1 unsafe), and Python's `repr` of the name.
 - `pane_less_report.json` — the round plan, each round's stdout and exit, and the
