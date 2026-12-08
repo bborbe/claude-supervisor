@@ -212,6 +212,13 @@ func bashScopeMatches(stored string, live string) bool {
 	if strings.ContainsAny(stored, "\n\r") || strings.Contains(stored, "$'") {
 		return false
 	}
+	// A stored scope that ends in a dangling redirect or substitution opener
+	// would fuse with whatever the live command appends.
+	if strings.HasSuffix(stored, ">") || strings.HasSuffix(stored, "<") ||
+		strings.HasSuffix(stored, "$(") || strings.HasSuffix(stored, "`") ||
+		strings.HasSuffix(stored, "$") {
+		return false
+	}
 	if stored == live {
 		return true
 	}
@@ -391,6 +398,10 @@ func patternToken(tok string) bool {
 				inner.WriteByte(tok[i])
 				continue
 			}
+			if quote == '"' && c == '$' {
+				// `$` expands inside double quotes.
+				return false
+			}
 			if c == quote {
 				quote = 0
 				continue
@@ -399,6 +410,13 @@ func patternToken(tok string) bool {
 			continue
 		}
 		switch c {
+		case '\\':
+			// A backslash escapes the next byte, so `\-f` is a literal `-f`
+			// to grep: append the escaped byte and skip the expansion check.
+			if i+1 < len(tok) {
+				i++
+				inner.WriteByte(tok[i])
+			}
 		case '\'', '"':
 			quote = c
 		default:

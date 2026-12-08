@@ -181,6 +181,10 @@ var _ = ginkgo.Describe("a Bash standing grant is a command scope", func() {
 			`cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | grep *'a'`),
 		ginkgo.Entry("a partially quoted brace",
 			`cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | grep "/etc/"{passwd,hosts}`),
+		ginkgo.Entry("a double-quoted variable pattern",
+			`cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | grep "$FOO"`),
+		ginkgo.Entry("an escaped dash pattern",
+			`cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | grep \-f/etc/passwd`),
 		ginkgo.Entry("a filter outside the allowlist",
 			"cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | cut -c1-80"),
 		ginkgo.Entry("a sort tail",
@@ -255,6 +259,13 @@ var _ = ginkgo.Describe("a Bash standing grant is a command scope", func() {
 	ginkgo.It("refuses a stored scope ending in an open quote", func() {
 		writeGrant(`cd /repo/worktree && echo "`, "3030c01c")
 		gomega.Expect(release(`cd /repo/worktree && echo " hi" | rm -rf /tmp/x`)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a stored scope ending in a redirect or substitution opener", func() {
+		for _, stored := range []string{"cd /repo/worktree &&", "cd /repo/worktree >", "cd /repo/worktree <", "cd /repo/worktree $(", "cd /repo/worktree `", "cd /repo/worktree $"} {
+			writeGrant(stored, "3030c01c")
+			gomega.Expect(release(stored+" rm -rf /tmp/x")).To(gomega.BeFalse(), stored)
+		}
 	})
 
 	ginkgo.It("refuses a stored scope ending in a backslash", func() {

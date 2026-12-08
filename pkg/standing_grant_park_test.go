@@ -122,9 +122,9 @@ var _ = ginkgo.Describe("applyPolicy with a standing grant", func() {
 	// park-site seam rather than a live second daemon: a test daemon would
 	// share the attention store, session registry and wake queue with the
 	// operator's fleet, which the manager refused.
-	const scope = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run"
-	const observed = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run src/levels/level1-4.toolkit.test.ts 2>&1 | grep -E \"tail lanes|Test Files|Tests \" | head"
-	const bypass = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run src/levels/level1-4.toolkit.test.ts | sort -ro/tmp/x"
+	const scope = "cd /repo/worktree && npx vitest run"
+	const observed = "cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts 2>&1 | grep -E \"tail lanes|Test Files|Tests \" | head"
+	const bypass = "cd /repo/worktree && npx vitest run src/levels/level1-4.toolkit.test.ts | sort -ro/tmp/x"
 
 	writeBashGrant := func(input string, cardID string) {
 		body, err := json.Marshal(map[string]string{
