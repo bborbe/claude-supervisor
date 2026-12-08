@@ -22,9 +22,19 @@ import (
 // session already owns: that passes "the field names the spawned id" and fails the
 // rule that the original owner is left intact. So the current id is read first:
 //
-//   - empty → set it (`vault-cli task set … claude_session_id …`), action "stamped"
-//   - held  → leave it intact, record this session in metrics_sessions only,
-//     action "appended"
+//   - empty → set it (`vault-cli task set … claude_session_id …`) AND set
+//     `status: in_progress`, action "stamped"
+//   - held  → leave it intact — the owner's status is left as is too — record this
+//     session in metrics_sessions only, action "appended"
+//
+// ⚠️ The status write is the other half of ownership, not a nicety. The binding
+// guide counts a task as active iff `status: in_progress`, so a spawned worker's
+// task left at `next` makes its open PR read UNOWNED even though a live worker
+// owns it. Measured 2026-12-08: `bborbe/claude-supervisor#1232` (worker
+// 4ee61b33) and `#1229` (worker ffd31c40) both read unowned on both stages while
+// their workers were live. It runs only on the stamping branch: demoting a task
+// another live session owns would be a second bug, and that owner's status is
+// theirs to set.
 //
 // Both the read and the two writes shell out to `vault-cli` rather than writing
 // task frontmatter directly: vault-cli owns the ownership rule, and a second
@@ -78,6 +88,16 @@ func (s *RosterToolServer) bindSpawnedTask(
 			ctx, vault, "task", "set", task, "claude_session_id", sessionID,
 		); err != nil {
 			return "", errors.Wrapf(ctx, err, "stamp claude_session_id of task %q", task)
+		}
+		// ⚠️ The session id alone leaves the row inactive: the binding guide counts a
+		// task as active iff `status: in_progress`, so an open PR whose owning task sits
+		// at `next` reads UNOWNED while a live worker owns it. Stamped BEFORE the status
+		// write so a status failure still leaves the task bound to the session that
+		// owns it — the reverse order would leave an in_progress row with no owner.
+		if _, err := s.runVaultCLI(
+			ctx, vault, "task", "set", task, "status", "in_progress",
+		); err != nil {
+			return "", errors.Wrapf(ctx, err, "set status in_progress on task %q", task)
 		}
 		action = OpenBindStamped
 	}

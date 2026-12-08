@@ -82,14 +82,33 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["task"]).To(gomega.Equal("Some Task"))
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
-		// Exact ORDERED calls: read, then stamp, then append. This proves the owner
-		// is read before the stamp and each write runs exactly once — a mutant that
-		// skips the read or writes twice cannot pass.
+		// Exact ORDERED calls: read, then stamp, then mark active, then append. This
+		// proves the owner is read before the stamp and each write runs exactly once —
+		// a mutant that skips the read or writes twice cannot pass.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
+	})
+
+	// ⚠️ SC2 (2026-12-08): stamping the session id alone leaves the row INACTIVE. The
+	// binding guide counts a task as active iff `status: in_progress`, so a spawned
+	// worker's task left at `next` makes its open PR read UNOWNED while the worker is
+	// live — measured on `bborbe/claude-supervisor#1232` and `#1229`, both live and
+	// both unowned. This case fails on the pre-fix commit: no `status` call is made.
+	ginkgo.It("marks the stamped task active with status in_progress", func() {
+		runner.owner = ""
+		reply := spawn(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`)
+
+		gomega.Expect(bindOf(reply)["action"]).To(gomega.Equal("stamped"))
+		gomega.Expect(runner.calls).To(gomega.ContainElement(
+			[]string{
+				"vault-cli", "--vault", "test-vault",
+				"task", "set", "Some Task", "status", "in_progress",
+			},
+		))
 	})
 
 	ginkgo.It("leaves another session's owner intact and appends instead", func() {
@@ -148,13 +167,15 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(runner.countSub("append-metrics-session")).To(gomega.Equal(0))
 	})
 
+	// The bind itself still refuses a task with no vault. The SPAWN path now refuses
+	// this earlier (see roster_mcp_test.go), so this case pins the defence in depth
+	// on bindSpawnedTask itself rather than caller-visible spawn behaviour.
 	ginkgo.It("reports a failed bind when a task is named with no vault", func() {
-		reply := spawn(`{"interactive":false,"cwd":"` + dir + `","task":"Some Task"}`)
+		action, err := server.bindSpawnedTask(ctx, spawnAgentArgs{Task: "Some Task"}, "s1")
 
-		bind := bindOf(reply)
-		gomega.Expect(bind["action"]).To(gomega.Equal("failed"))
-		gomega.Expect(bind["error"]).To(gomega.ContainSubstring("no vault"))
-		gomega.Expect(reply["session_id"]).To(gomega.Equal("s1"))
+		gomega.Expect(action).To(gomega.BeEmpty())
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no vault"))
 		gomega.Expect(runner.calls).To(gomega.BeEmpty(), "no vault means no vault-cli call")
 	})
 
