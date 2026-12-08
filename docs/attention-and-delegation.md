@@ -36,6 +36,8 @@ The test the **manager** applies when it finds operator work inside a row it dri
 
 A fragment that fails the test is **split out** of the agent row — never kept inside it as a `(BLOCKING)` checkbox nobody owns.
 
+The manager mid-drive is one of three places the test runs. It also runs **before** the work starts — when a goal's tasks are planned and when a task is created, so the `role: human` row exists up front (vault-cli `plan-goal`, `task-creator`; row shape in vault-cli `docs/task-writing.md` § Human review task) — and **inside a worker's own row**, where the worker does the split bookkeeping below for itself (`commands/worker-drive.md` § Operator work found in the task).
+
 ### Worked examples (both 2026-11-20)
 
 - **Billomat re-registration, split out of its routing row.** The routing task carried "re-register the Billomat account" as an operator step. It fails the test — a web login and a mail confirmation, plus a new account id the routing row must cite — so it became its own `role: human` row, and the routing row waits on it through `blocked_by`.
@@ -49,6 +51,17 @@ When a fragment is split out, the manager:
 2. Adds the new row to the agent row's `blocked_by`, and replaces the inline step in the agent row's `# Tasks` with a one-line pointer to it.
 3. Records the split as a dated `# Progress` entry on the agent row, naming both rows.
 4. Resumes the agent row when the human row reads `completed` — its round reads that status; nobody re-asks.
+
+### A worker's own row
+
+A worker that finds task-sized operator work in the task it is anchored on does the split for itself — it does not wait for a manager round, and it does not post a card on top (the task is the ask; a card as well is one question on two channels):
+
+1. Files the review task: `/vault-cli:create-task "<what the operator does>"`, body shaped per vault-cli `docs/task-writing.md` § Human review task — the link, the numbered questions, the `Artifact:` line. The operator finds it on the board under the Human filter, so it must be finishable from its own page.
+2. Runs `vault-cli task add "<its task>" blocked_by "[[<review task>]]"`, replaces the inline step in `# Tasks` with a one-line pointer, and writes a dated `# Progress` entry naming both tasks.
+3. Tells its manager by `SendMessage` — one line naming the review task.
+4. Drives every row that does not depend on the review. When none is left, the wait is event-bound on the review task reading `completed`, and the worker parks per `commands/worker-drive.md` § Park a clock-bound session, with `--event "review task <name> completed"`.
+
+The review task lands at `phase: todo` like any new task. That is correct: the operator approves and works it in their own session (matrix Rule 4). The worker never approves, starts, or ticks it.
 
 ## 5. The channels and what each is for
 
