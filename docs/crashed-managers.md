@@ -1,0 +1,65 @@
+# Crashed managers — the lapse card contract
+
+The card raiser is `scripts/crashed-managers.py`, run as `--post` by the fleet round
+(`commands/steps/voice-notify.md`). It raises at most **one open attention card per uncovered
+subject** whose manager is alive but whose loop has lapsed, so a manager that stopped arming is
+named to a person instead of going silent.
+
+## The two lapsed readings
+
+`scripts/manager-liveness.py --state` classifies a subject's loop. Two of its answers are a lapse:
+
+| state | means |
+|---|---|
+| `STALE` | no round, no work, no gate — the loop is dead. |
+| `LAPSED` | the arm file is past the hard cap (`DECLARED_K × declared` for the model tiers, `GOAL_BOUND_K × observed` for the goal tier) while the manager's transcript still moves — the manager is alive but will not be woken again. |
+
+Both raise the same card. A `LAPSED` manager is the harder case to notice: its session reads
+`LIVE`, so nothing looks dead, but its loop will not re-arm and no keep-alive restarts it.
+
+## What cards
+
+A subject cards only when **all** of these hold:
+
+1. It has a page under `24 Goals/` (goal branch) or `23 Topics/` (topic branch). A record with no
+   page is an **abandoned record**, never a card.
+2. On the goal branch the page reads `status: in_progress`. A todo / backlog / completed goal has
+   no running manager to keep, so it is reported, never carded.
+3. `manager-liveness.py --state` reads `STALE` or `LAPSED`.
+4. The page records a `claude_session_id` and `session-liveness.py --check` answers `LIVE`. An
+   `ABSENT` session is an abandoned record; an undecidable probe is never a card.
+
+## What never cards
+
+`STOPPED` (a deliberate stand-down), `SLEEPING` (a date-gated wait), `OK`, `WORKING`, `IDLE`,
+`EXITED`, `UNARMED`, `WRONG-BRANCH`, and any probe failure (`INVALID` / `UNREADABLE`). A
+**fleet** record is counted and reported but never carded: it has no page to carry a session id,
+so live-but-lapsed cannot be established.
+
+## The card
+
+- **Dedup key** `fleet-crashed-manager:<branch>--<base>`. The store's open-scoped suppression
+  makes this **one open card per subject** however many times the reporter runs while the state
+  persists — not one card per check.
+- **Payload** names the subject, its tier (`[goal]` / `[topic]`), the live session id's first 8
+  characters, and the age/limit detail.
+- **Options** `restart it` (recommended) / `not now`.
+- **Output.** `--json` prints every row with `card: true|false` and the reason (the diagnosis
+  form, posts nothing). `--post` prints only the carded rows plus a summary count line.
+  Exit `2` is REFUSED (an unreadable state dir, vault folder, page or board) and must never be
+  read as "no crashed managers".
+
+## Scope
+
+Card only where no keep-alive covers the manager (operator decision 2026-10-29). A goal
+manager's own round, the wrapper's flagged tick and the topicless keeper all leave a **LIVE-but-
+lapsed** loop untouched, so such a goal manager is uncovered and carded; a topic manager is
+likewise uncovered. Nothing sits above a fleet manager, but with no page there is no session id
+to probe, so a fleet record is never carded.
+
+## History
+
+Until 2026-12-08 the reporter acted on `STALE` only. A goal manager that read `LAPSED` — alive,
+its transcript moving, but past the hard cap — raised nothing: measured on 2026-12-08, one read
+`LAPSED` at age 49840 s against a 2527 s cap (~13.8 h) and no card was raised until a person read
+a refused spawn. `LAPSED` is now carded the same as `STALE`.
