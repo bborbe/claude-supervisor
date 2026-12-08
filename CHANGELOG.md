@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.94.3
 
 - fix: **Stop now closes a session resumed as an interactive tab instead of answering "nothing to close".** A session resumed as a tab keeps the old headless child record (`state: exited`, `exit_code: -1`) while the harness registry lists the tab with a live pid, and `Stopper.closeChild` answered on the child record alone — so the operator's ⏹ Stop wrote the markers, cleared the flag, logged `result=closed`, and left the tab process running (measured 2026-12-08 08:33:59 on the throwaway task fixture: `detail="… had already ended (state exited, exit code -1): nothing to close"` while pid 15759 kept running). The exited branch now consults the harness registry: a live pid carrying the id falls through to close-worker.py, which resolves the pid and ends it; no live pid keeps `closed` and says so (`no live process carries this session id`); an unreadable registry answers `refused:liveness-unknown` rather than a false `closed`. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_children_test.go`, `main_jobs.go`, `CHANGELOG.md`. Task: 4b081dbc-8235-429f-b0c4-302111da912f
 
