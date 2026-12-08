@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## v0.94.5
 
 - fix: **a failed lapse publish reports the child's stderr, not only its exit code.** `runScript` returned the exit code with a nil error on a non-zero exit and dropped the child's stderr, and `NewLapsePublisher` formatted only `publish exited %d`. The daemon therefore logged `publish exited 126` once a minute for 43 owed lapses with no way to recover the cause (2026-12-08, 06:08–06:17Z). `runScript` now returns stderr separately and the publisher reports `publish exited N: <stderr>`. Change set: `pkg/lapse_exec.go`, `pkg/lapse_exec_test.go`, `pkg/keepalive_script.go`, `CHANGELOG.md`. Task: 97b73562-e56b-45ab-ae47-efd2130de835
 - fix: **the flagged tick no longer logs `spawn ended` for a row that was never spawned.** `taskSpawnEnded` logged `flagged-tick: spawn ended row=<name> — admitting past recently-spawned` whenever it admitted a row, including a row with no recorded spawn at all — the normal first open. Every read-only caller of the decision reaches the same line, so one never-opened row repeated the false statement until it opened (measured 2026-12-08 on v0.94.3: 33 lines for one row between 10:54:28 and 11:08:48, before its first open at 11:09:20). The line is now logged only when the row carried a spawn record; the admission itself is unchanged. Change set: `pkg/task_session_probe.go`, `pkg/task_session_probe_test.go`, `CHANGELOG.md`. Task: 276daa38-5d3c-48b7-918e-2ce865034470
