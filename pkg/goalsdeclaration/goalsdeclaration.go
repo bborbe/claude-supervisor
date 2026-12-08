@@ -61,8 +61,8 @@ const quotes = "'\""
 // without them, since the key is matched by line either way. An absent key and
 // every empty spelling return nil.
 //
-// YAML's `''` escape is undone on the returned names, so a declaration written
-// `- '[[Bob''s goal]]'` resolves to `Bob's goal` and matches the page it names.
+// YAML's `”` escape is undone on the returned names, so a declaration written
+// `- '[[Bob”s goal]]'` resolves to `Bob's goal` and matches the page it names.
 func GoalNames(frontmatter string) []string {
 	if frontmatter == "" {
 		return nil
@@ -197,7 +197,7 @@ func stripComment(value string) string {
 // splitOutsideQuotes splits on commas that are not inside a quoted item.
 //
 // A quoted item's own comma is not a separator: `['[[Name, With Comma]]']` is ONE
-// name. YAML's doubled `''` is an escaped apostrophe, not a close-then-open, so
+// name. YAML's doubled `”` is an escaped apostrophe, not a close-then-open, so
 // the pair is consumed as one unit and unescaped later.
 func splitOutsideQuotes(text string) []string {
 	parts := make([]string, 0, 4)
