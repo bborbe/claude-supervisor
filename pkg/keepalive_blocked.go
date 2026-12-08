@@ -18,7 +18,9 @@ import (
 // "is this blocker still open", and a second copy in the keep-alive leg would
 // drift from it — the tick would skip a row the keep-alive resumed, or the other
 // way round. A blocker counts as resolved only when the index reports it
-// `completed`; "cannot verify it is done" stays blocked.
+// `completed`; "cannot verify it is done" stays blocked. The index covers goals
+// as well as tasks, so a task blocked by an open goal stays blocked and one
+// blocked by a completed goal clears.
 //
 // ⚠️ **A row the index does not carry answers no blockers.** It cannot be proven
 // gated, and the resume act reports `missing-row` if the page is genuinely gone.
@@ -36,12 +38,12 @@ func NewVaultAPIBlockers(
 			return nil, errors.Wrap(ctx, err, "list tasks failed")
 		}
 		want := strings.ToLower(strings.TrimSpace(task))
-		statuses := make(map[string]string, len(items))
+		tasks := make(map[string]string, len(items))
 		var vault string
 		var blockedBy []string
 		found := false
 		for _, item := range items {
-			statuses[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
+			tasks[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
 			if !found && strings.ToLower(item.Title) == want {
 				vault = item.Vault
 				blockedBy = item.BlockedBy
@@ -51,7 +53,11 @@ func NewVaultAPIBlockers(
 		if !found {
 			return nil, nil
 		}
-		open := openBlockersOf(blockedBy, vault, "task", statuses)
+		goals, err := statusIndexFrom(ctx, client, "goal")
+		if err != nil {
+			return nil, errors.Wrap(ctx, err, "list goals failed")
+		}
+		open := openBlockersOf(blockedBy, vault, "task", blockerStatus{tasks: tasks, goals: goals})
 		names := make([]string, 0, len(open))
 		for _, blocker := range open {
 			names = append(names, wikilinkTitle(blocker))

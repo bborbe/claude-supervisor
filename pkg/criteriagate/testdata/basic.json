@@ -1,0 +1,11 @@
+{
+  "goal": "Test Goal",
+  "goal_text": "# Success Criteria\n\n- [x] SC1: first criterion\n- [ ] SC2: second criterion\n\n# Definition of Done\n\n- [ ] DoD1: done thing\n\n# Tasks\n\n- [ ] [[Task Open]] — closes SC2\n- [x] [[Task Ticked]] — closes SC1\n- [ ] [[Task Supports]] — supports SC2\n- [ ] [[Task NoCrit]] — no criterion: prose only\n- [ ] [[Task Untraced]]\n",
+  "rows": [
+    {"task": "Task Open", "phase": "todo", "approved": false, "live": false},
+    {"task": "Task Ticked", "phase": "planning", "approved": true, "live": false},
+    {"task": "Task Supports", "phase": "todo", "approved": false, "live": false},
+    {"task": "Task NoCrit", "phase": "todo", "approved": false, "live": false},
+    {"task": "Task Untraced", "phase": "todo", "approved": false, "live": false}
+  ]
+}
