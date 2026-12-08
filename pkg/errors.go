@@ -55,6 +55,13 @@ var (
 	// ErrSlashCommandNotAllowed is returned when run_slash_command is asked for
 	// a command outside its fixed allowlist.
 	ErrSlashCommandNotAllowed = stderrors.New("slash command not allowlisted")
+	// ErrInvalidInboxRequest is returned when an inbox item is refused before
+	// anything is recorded — an empty text, a negative expiry.
+	ErrInvalidInboxRequest = stderrors.New("invalid inbox request")
+	// ErrInboxFull is returned when a child already holds InboxMaxPending
+	// unsettled inbox items. Nothing is recorded; the caller may retry once
+	// earlier items have settled.
+	ErrInboxFull = stderrors.New("inbox full")
 	// ErrConfirmationRequired is returned when a macro contains a
 	// production-touching step and the caller supplied no confirmation.
 	ErrConfirmationRequired = stderrors.New("confirmation required")
