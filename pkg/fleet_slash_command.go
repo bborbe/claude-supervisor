@@ -80,6 +80,18 @@ func RunFleetCommand(
 			allowedSlashCommandSummary(),
 		)
 	}
+	// A tab saves `/effort` and `/model` as the default for new sessions, so an
+	// unscoped run would rewrite that default once per idle tab. The caller has
+	// to name the sessions it means.
+	if isSessionSettingSlashCommand(command) && len(only) == 0 {
+		return FleetCommandReport{}, errors.Wrapf(
+			ctx,
+			ErrSlashCommandNeedsSessions,
+			"command %q changes a session's own setting, and a tab saves it as the "+
+				"default for new sessions — name the sessions to deliver it to",
+			command,
+		)
+	}
 	sessions, err := liveSessions(ctx, deps, only)
 	if err != nil {
 		return FleetCommandReport{}, err
@@ -199,15 +211,16 @@ func fleetSlashCommandToolDefinition() any {
 			"boundary), a tab one is skipped as `busy`. A non-empty composer is "+
 			"refused. `delivered` means "+
 			"the command reached the session, not that its effect was observed. "+
-			"Same allowlist as run_slash_command: `/compact`, `/reload-plugins`, "+
-			"and `/mcp reconnect <server>` where `<server>` matches "+
-			"`^[a-z0-9][a-z0-9-]*$`.",
+			"Same allowlist as run_slash_command: "+slashCommandAllowlistDescription+
+			" `/effort` and `/model` are refused unless `sessions` names the "+
+			"sessions, so a fleet run cannot rewrite that default by accident.",
 		map[string]any{
 			"command": stringProp("the allowlisted command to deliver to every session"),
 			"sessions": map[string]any{
-				"type":        "array",
-				"items":       map[string]any{"type": "string"},
-				"description": "session ids to scope the run to; empty means every live session",
+				"type":  "array",
+				"items": map[string]any{"type": "string"},
+				"description": "session ids to scope the run to; empty means every live " +
+					"session, and is refused for `/effort` and `/model`",
 			},
 		},
 		"command")

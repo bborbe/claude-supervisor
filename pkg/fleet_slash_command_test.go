@@ -52,6 +52,16 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		),
 		ginkgo.Entry("a one-character name", "/mcp reconnect a"),
 		ginkgo.Entry("a name starting with a digit", "/mcp reconnect 2fa"),
+		ginkgo.Entry("effort low", "/effort low"),
+		ginkgo.Entry("effort medium", "/effort medium"),
+		ginkgo.Entry("effort high", "/effort high"),
+		ginkgo.Entry("effort xhigh", "/effort xhigh"),
+		ginkgo.Entry("effort max", "/effort max"),
+		ginkgo.Entry("effort auto", "/effort auto"),
+		ginkgo.Entry("a full model id", "/model claude-haiku-5-5"),
+		ginkgo.Entry("a model alias", "/model opus"),
+		ginkgo.Entry("a model id with a context suffix", "/model claude-fable-5-2[1m]"),
+		ginkgo.Entry("a model name with a colon and a dot", "/model provider:model-4.1"),
 	)
 
 	// The argument is a bare name token, so the line written into a pane can only
@@ -72,6 +82,19 @@ var _ = ginkgo.Describe("isAllowedSlashCommand", func() {
 		ginkgo.Entry("a second argument", "/mcp reconnect tts --force"),
 		ginkgo.Entry("a shell separator", "/mcp reconnect tts; rm -rf /"),
 		ginkgo.Entry("a trailing newline", "/mcp reconnect tts\necho pwned"),
+		ginkgo.Entry("effort with no level", "/effort"),
+		ginkgo.Entry("effort with a trailing space", "/effort "),
+		ginkgo.Entry("an effort level the harness does not list", "/effort bogus"),
+		ginkgo.Entry("an uppercase effort level", "/effort LOW"),
+		ginkgo.Entry("effort with a second word", "/effort low extra"),
+		ginkgo.Entry("effort with a trailing newline", "/effort low\n/exit"),
+		ginkgo.Entry("model with no name", "/model"),
+		ginkgo.Entry("model with a trailing space", "/model "),
+		ginkgo.Entry("model with a second word", "/model a b"),
+		ginkgo.Entry("model with a control character", "/model opus\x07"),
+		ginkgo.Entry("model with a shell separator", "/model opus; rm -rf /"),
+		ginkgo.Entry("model with a leading hyphen", "/model --help"),
+		ginkgo.Entry("model with a trailing newline", "/model opus\n/exit"),
 		ginkgo.Entry("clear", "/clear"),
 		ginkgo.Entry("exit", "/exit"),
 		ginkgo.Entry("an argument appended to a fixed command", "/compact now"),
@@ -105,6 +128,49 @@ var _ = ginkgo.Describe("RunFleetCommand", func() {
 		gomega.Expect(slash.calls).To(gomega.Equal(map[string]int{"s1": 1, "s2": 1}))
 		gomega.Expect(report.Command).To(gomega.Equal("/mcp reconnect tts"))
 	})
+
+	ginkgo.DescribeTable(
+		"refuses a session setting when no sessions are named, delivering to nobody",
+		func(command string) {
+			registry := &reloadRegistry{
+				entries: []RegistryEntry{{PID: 10, SessionID: "s1"}, {PID: 11, SessionID: "s2"}},
+				status:  map[string]*string{"s1": statusPtr("idle"), "s2": statusPtr("idle")},
+			}
+			slash := &reloadSlash{}
+			report, err := RunFleetCommand(
+				ctx, reloadDeps(registry, &reloadRoster{}, slash, &reloadMarkers{}),
+				command, nil,
+			)
+			gomega.Expect(errors.Is(err, ErrSlashCommandNeedsSessions)).To(gomega.BeTrue())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("name the sessions"))
+			gomega.Expect(report.Results).To(gomega.BeEmpty())
+			gomega.Expect(slash.calls).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("effort", "/effort high"),
+		ginkgo.Entry("model", "/model opus"),
+	)
+
+	ginkgo.DescribeTable(
+		"delivers a session setting to the named session only",
+		func(command string) {
+			registry := &reloadRegistry{
+				entries: []RegistryEntry{{PID: 10, SessionID: "s1"}, {PID: 11, SessionID: "s2"}},
+				status:  map[string]*string{"s1": statusPtr("idle"), "s2": statusPtr("idle")},
+			}
+			slash := &reloadSlash{}
+			report, err := RunFleetCommand(
+				ctx, reloadDeps(registry, &reloadRoster{}, slash, &reloadMarkers{}),
+				command, []string{"s2"},
+			)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(outcomes(report.Results)).To(gomega.Equal(map[string]FleetOutcome{
+				"s2": FleetDelivered,
+			}))
+			gomega.Expect(slash.calls).To(gomega.Equal(map[string]int{"s2": 1}))
+		},
+		ginkgo.Entry("effort", "/effort high"),
+		ginkgo.Entry("model", "/model opus"),
+	)
 
 	ginkgo.It("skips a busy or waiting session without typing into it", func() {
 		registry := &reloadRegistry{

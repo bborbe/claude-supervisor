@@ -55,6 +55,10 @@ var (
 	// ErrSlashCommandNotAllowed is returned when run_slash_command is asked for
 	// a command outside its fixed allowlist.
 	ErrSlashCommandNotAllowed = stderrors.New("slash command not allowlisted")
+	// ErrSlashCommandNeedsSessions is returned when a fleet run is asked to
+	// deliver `/effort` or `/model` without naming the sessions. Nothing is
+	// delivered.
+	ErrSlashCommandNeedsSessions = stderrors.New("slash command needs named sessions")
 	// ErrInvalidInboxRequest is returned when an inbox item is refused before
 	// anything is recorded — an empty text, a negative expiry.
 	ErrInvalidInboxRequest = stderrors.New("invalid inbox request")
