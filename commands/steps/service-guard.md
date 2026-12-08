@@ -26,7 +26,19 @@ An entry names its processes with `label`, with `match`, or with **both** (`vali
  "task": "<owning task title>", "vault": "private-personal"}
 ```
 
-⚠️ **An entry may carry both keys, and the live config does.** `match` resolves the pids; `label` is the display name. This is what keeps a mixed fleet readable: a supervisor predating `match` reads the `label`, `launchctl list` finds no such job, and reports **that one entry** `UNKNOWN` — the other entries are still measured. Without the `label`, such a version refuses the whole list on a missing `label` key and checks nothing at all.
+⚠️ **An entry may carry both keys — but which shape is safe depends on the versions still running, and the three bands must be read together.** `match` resolves the pids; `label` is the display name.
+
+| entry shape | ≤0.409.x | 0.411.0–0.414.1 | this version |
+|---|---|---|---|
+| `label` only | measured | measured | measured |
+| `match` only | **REFUSED** (whole list) | measured | measured |
+| `label` + `match` | one entry `UNKNOWN` | **REFUSED** (whole list) | measured |
+
+`REFUSED` means that session measures **nothing at all** — every entry in the file goes unguarded while it runs the guard step, so a stale session is worse than no guard. 0.411.0 introduced `match` together with an exactly-one-of rule, which is why the dual shape is rejected there and not by ≤0.409.x, which simply ignores the unknown key.
+
+**So do not switch the live config to a `match` or dual entry until the fleet has moved past the band that refuses it.** Check before writing: `python3 $P/plugin-version-census.py --no-panes`, and count the sessions in `0.411.0`–`0.414.1` (for a dual entry) or `≤0.409.x` (for a `match`-only entry). Measured 2026-12-08 on 44 live sessions: 8 on ≤0.409.2, 36 on 0.411.0–0.414.1 — a dual entry would have been refused by 36 of 44.
+
+The dual shape is still the target: it is the only one under which an ancient straggler reads one entry `UNKNOWN` instead of refusing everything. `label`-only is the only shape every band accepts, and it guards no pattern.
 
 ```json
 {"label": "session-exit-record.py",
