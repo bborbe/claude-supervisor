@@ -6,7 +6,7 @@
     "agents/fleet-sweep-reader.md": 47746,
     "agents/goal-drive.md": 152200,
     "agents/goal-sweep-reader.md": 170102,
-    "commands/fleet-loop.md": 6375,
+    "commands/fleet-loop.md": 6295,
     "commands/goal-drive.md": 10237,
     "commands/goal-loop.md": 32179,
     "commands/goal-status.md": 49020,

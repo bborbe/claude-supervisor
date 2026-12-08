@@ -866,10 +866,13 @@ class AttentionStoreSource(unittest.TestCase):
         wnm._ENRICHED_CACHE.clear()
         self._store_items = wnm.store_items
         self._load_events = wnm.load_events
+        self._store_carded = wnm.STORE_CARDED
+        wnm.STORE_CARDED = None
 
     def tearDown(self):
         wnm.store_items = self._store_items
         wnm.load_events = self._load_events
+        wnm.STORE_CARDED = self._store_carded
         wnm._ENRICHED_CACHE.clear()
 
     def item(self, **over):
@@ -996,6 +999,91 @@ class AttentionStoreSource(unittest.TestCase):
         wnm.store_items = lambda: []
         wnm.load_events = lambda: [{"item_id": "idle-1", "session_id": "s", "kind": "idle"}]
         self.assertEqual(1, len(wnm.needs_source()))
+
+    def test_operator_targeted_card_is_rendered(self):
+        wnm.store_items = lambda: [self.item(target="operator")]
+        wnm.load_events = lambda: []
+        self.assertEqual(1, len(wnm.needs_source()))
+
+    def test_goal_targeted_card_is_not_rendered(self):
+        """The board is the operator rung only.
+
+        Measured 2026-12-07: a `goal:`-targeted card rendered in the operator's
+        list 1m54s before its `escalate_at`, i.e. a question the routing was still
+        holding, shown as if it had earned operator attention.
+        """
+        wnm.store_items = lambda: [self.item(target="goal:Echo Sky Run")]
+        wnm.load_events = lambda: []
+        self.assertEqual([], wnm.needs_source())
+
+    def test_topic_and_fleet_targets_are_not_rendered(self):
+        wnm.store_items = lambda: [
+            self.item(item_id="store-1", target="topic:Attention Routing"),
+            self.item(item_id="store-2", target="fleet"),
+        ]
+        wnm.load_events = lambda: []
+        self.assertEqual([], wnm.needs_source())
+
+    def test_the_filter_keeps_the_operator_row_of_a_mixed_read(self):
+        """Both directions on ONE fixture set, per the task's SC3.
+
+        Removing the filter makes this the four-row read the operator saw on
+        2026-12-07; it must be one row here, and the row must be the operator's.
+        """
+        wnm.store_items = lambda: [
+            self.item(item_id="store-op", dedup_key="log-op", target="operator"),
+            self.item(item_id="store-goal", dedup_key="log-goal", target="goal:g"),
+            self.item(item_id="store-topic", dedup_key="log-topic", target="topic:t"),
+            self.item(item_id="store-fleet", dedup_key="log-fleet", target="fleet"),
+        ]
+        wnm.load_events = lambda: []
+        rows = wnm.needs_source()
+        self.assertEqual(["log-op"], [r.get("item_id") for r in rows])
+
+    def test_empty_target_reads_as_operator(self):
+        """An empty target is the doc's rule: it targets the operator."""
+        wnm.store_items = lambda: [self.item(target="")]
+        wnm.load_events = lambda: []
+        self.assertEqual(1, len(wnm.needs_source()))
+
+    def test_absent_target_is_kept(self):
+        """Fail open: a row with no target at all must not be dropped.
+
+        The event-log fallback and a legacy `.needs.json` snapshot carry no
+        target, and a stopped store must blind no manager — dropping these would
+        empty the feed exactly when the fallback is the only thing answering.
+        """
+        wnm.store_items = lambda: [self.item()]
+        wnm.load_events = lambda: []
+        self.assertEqual(1, len(wnm.needs_source()))
+
+    def test_the_dropped_card_is_still_normalised(self):
+        """The drop is a render decision, not a read that forgets the item.
+
+        A filter placed in `normalize_store_item` would look identical from here,
+        so pin the boundary: the record keeps its `target` and the read discards
+        it at the feed.
+        """
+        rec = wnm.normalize_store_item(self.item(target="goal:g"), {})
+        self.assertEqual("goal:g", rec["target"])
+        self.assertFalse(wnm.operator_targeted(rec))
+        self.assertTrue(wnm.operator_targeted(wnm.normalize_store_item(self.item(), {})))
+
+    def test_a_dropped_card_still_counts_as_a_card_for_board_hygiene(self):
+        """`board-card-missing` asks the STORE, not the board.
+
+        A `goal:`-targeted card is a real card, so filtering it out of the render
+        must not turn its parked session into a missing-card alarm.
+        """
+        wnm.store_items = lambda: [
+            self.item(item_id="store-op", dedup_key="log-op", producer_id="sess-op",
+                      target="operator"),
+            self.item(item_id="store-goal", dedup_key="log-goal", producer_id="sess-goal",
+                      target="goal:g"),
+        ]
+        wnm.load_events = lambda: []
+        wnm.needs_source()
+        self.assertEqual({"sess-op", "sess-goal"}, wnm.store_session_ids([]))
 
     def test_unvalidatable_pane_is_marked_not_presented(self):
         """Pane ids are recycled, so a stale one is another session's pane."""

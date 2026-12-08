@@ -251,12 +251,15 @@ export function startMessageDelivery({
   // happened, and writing it first would record an attempt that may not occur. A failure
   // here is logged rather than thrown — the park has already been settled, and a missing
   // trail entry must not be reported as a failed delivery.
-  async function recordAttempt(itemId, outcome) {
+  // ⚠️ `reason` is the arm's own account of WHY the attempt ended as it did, and
+  // the controller stores it verbatim on the attempt record. Without it a `failed`
+  // record says a delivery did not happen and nothing about the cause, which is
+  // the state that cannot be diagnosed after the fact.
+  async function recordAttempt(itemId, outcome, reason) {
     try {
-      await postJson(`/api/1.0/attention/${itemId}/attempt`, {
-        carrier: 'supervisor:message-delivery',
-        outcome,
-      })
+      const body = { carrier: 'supervisor:message-delivery', outcome }
+      if (reason) body.reason = reason
+      await postJson(`/api/1.0/attention/${itemId}/attempt`, body)
     } catch (error) {
       log(`attention item ${itemId} delivery attempt record failed (${outcome}): ${error.message}`)
     }
@@ -325,7 +328,7 @@ export function startMessageDelivery({
           // non-owners wrote `failed` too, ~25 of them would claim an attempt they never
           // made, and — the trail keeps one record per item — outvote the owner's real
           // outcome. Measured live 2026-09-30: 19 `failed` records, 0 `delivered`.
-          if (target.owner) await recordAttempt(itemId, 'failed')
+          if (target.owner) await recordAttempt(itemId, 'failed', target.reason)
           continue
         }
         log(`message ${target.requestId} answered by the attention store (item ${itemId})`)
