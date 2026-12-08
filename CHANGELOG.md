@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a permission answer retries a claim-mismatch `409` once, so a claim that registers after the item read no longer refuses the answer.** `cmd_answer_permission` reads the item once and derives `invocation_id` from `can_release`; a hook that claims in the gap between that read and the POST leaves the arm posting its own session as `resolved_by` against a now-live claim, the store refuses it `409 answer resolver does not match the live claim`, and the gate then closes unanswered — which a pane-less worker reads as a deny. Measured 2026-12-08: **138 of 330** tier-manager items refused this way, on eight live sessions all running a build that already carried the invocation_id fix, so the read/post gap — not the caller — is the remaining defect. The retry is **bounded and gated**: one re-read, and a repost only if the re-read now shows the claim; a repost with no new `invocation_id` would be a guaranteed second `409`, so it fails as today instead. Keyed on the refusal's **reason**, never on `VALIDATION_ERROR` at large, so a closed card or a malformed decision is not re-posted. Change set: `scripts/attention-answer.py`, `scripts/tests/test_attention_answer.py`, `CHANGELOG.md`. Task: a99ad53a-bdb4-493e-b285-e569ff3e3206
+
 ## v0.409.3
 
 - fix: the fleet sweep tells a collision pair once — `confirm-candidates.md` skips a pair whose task pages record an ownership split, and a pair already told whose rows' `status`/`phase` are unchanged (recorded in `state/fleet-drive/collision-told.json` under an exclusive lock with an atomic replace, and marked told only after both sends succeed); one session had received the same flag 4 times from four round agents
