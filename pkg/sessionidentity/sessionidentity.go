@@ -108,12 +108,16 @@ func (r *Registry) Read() (map[string]Entry, bool) {
 		return nil, false
 	}
 	out := make(map[string]Entry, len(paths))
+	// pidKnown records whether a record carried an integer pid, so a record with no
+	// pid at all can read "cannot tell" (nil) rather than death.
+	pidKnown := make(map[string]bool, len(paths))
 	type occupiedEntry struct {
 		sid       string
 		pid       int
 		procStart string
 	}
 	occupied := make([]occupiedEntry, 0, len(paths))
+	occupiedBySid := make(map[string][]occupiedEntry, len(paths))
 	for _, path := range paths {
 		rec, ok := readJSON(path)
 		if !ok {
@@ -132,7 +136,7 @@ func (r *Registry) Read() (map[string]Entry, bool) {
 				held = true
 			}
 		}
-		alive := held
+		pidKnown[sid] = pidOK
 		out[sid] = Entry{
 			PID:         pid,
 			Status:      asString(rec["status"]),
@@ -140,48 +144,84 @@ func (r *Registry) Read() (map[string]Entry, bool) {
 			FormerNames: formerNames(rec["formerNames"]),
 			CWD:         asString(rec["cwd"]),
 			NameSource:  asString(rec["nameSource"]),
-			Alive:       &alive,
 		}
 		if held {
-			occupied = append(occupied, occupiedEntry{sid: sid, pid: pid, procStart: asString(rec["procStart"])})
+			entry := occupiedEntry{sid: sid, pid: pid, procStart: asString(rec["procStart"])}
+			occupied = append(occupied, entry)
+			occupiedBySid[sid] = append(occupiedBySid[sid], entry)
 		}
 	}
-	if len(occupied) == 0 {
-		return out, true
-	}
-	// Identity pass, after every file is read so the probe sees the whole occupied
-	// set at once and can answer each pid from the shared cache.
-	deadline := time.Now().Add(secondsDuration(psBudget()))
-	pids := make([]int, 0, len(occupied))
-	for _, o := range occupied {
-		pids = append(pids, o.pid)
-	}
-	starts := psStarts(pids, false, deadline)
-	// A mismatch is re-proved UNCACHED before it is allowed to become a negative.
-	// Inside the TTL a cached entry is the start time of whatever process last
-	// held that pid, so a pid the OS recycled within the window hands back the dead
-	// holder's start, disagrees with the live holder's record, and would publish
-	// ABSENT for a session that is alive. Only the mismatch arm pays for the
-	// re-read, and the entry is dropped first so a failed re-read leaves the pid
-	// UNKNOWN rather than reinstating the value just declined.
-	doubtful := make([]int, 0, len(occupied))
-	for _, o := range occupied {
-		if id := pidIdentity(o.pid, o.procStart, starts); id != nil && !*id {
-			doubtful = append(doubtful, o.pid)
+	if len(occupied) > 0 {
+		// Identity pass, after every file is read so the probe sees the whole
+		// occupied set at once and can answer each pid from the shared cache.
+		deadline := time.Now().Add(secondsDuration(psBudget()))
+		pids := make([]int, 0, len(occupied))
+		for _, o := range occupied {
+			pids = append(pids, o.pid)
+		}
+		starts := psStarts(pids, false, deadline)
+		// A mismatch is re-proved UNCACHED before it is allowed to become a negative.
+		// Inside the TTL a cached entry is the start time of whatever process last
+		// held that pid, so a pid the OS recycled within the window hands back the dead
+		// holder's start, disagrees with the live holder's record, and would publish
+		// ABSENT for a session that is alive. Only the mismatch arm pays for the
+		// re-read, and the entry is dropped first so a failed re-read leaves the pid
+		// UNKNOWN rather than reinstating the value just declined.
+		doubtful := make([]int, 0, len(occupied))
+		for _, o := range occupied {
+			if id := pidIdentity(o.pid, o.procStart, starts); id != nil && !*id {
+				doubtful = append(doubtful, o.pid)
+			}
+		}
+		if len(doubtful) > 0 {
+			for _, pid := range doubtful {
+				delete(starts, pid)
+			}
+			for pid, start := range psStarts(doubtful, true, deadline) {
+				starts[pid] = start
+			}
+		}
+		// Collapse each session id over EVERY occupied record that claims it, not
+		// just the last one read. A proven-live record wins over a dead or unknown
+		// one: ABSENT is the one answer that permits a resume onto a live
+		// conversation, so a second file claiming the same id must never be able to
+		// mask a live claimant. Reading order is not stable, so a last-record-wins
+		// collapse would report the same pair differently on different runs.
+		aggregate := func(records []occupiedEntry) *bool {
+			sawUnknown := false
+			for _, o := range records {
+				id := pidIdentity(o.pid, o.procStart, starts)
+				if id == nil {
+					sawUnknown = true
+					continue
+				}
+				if *id {
+					live := true
+					return &live
+				}
+			}
+			if sawUnknown {
+				return nil
+			}
+			dead := false
+			return &dead
+		}
+		for sid, records := range occupiedBySid {
+			entry := out[sid]
+			entry.Alive = aggregate(records)
+			out[sid] = entry
 		}
 	}
-	if len(doubtful) > 0 {
-		for _, pid := range doubtful {
-			delete(starts, pid)
+	// A record with no integer pid is "cannot tell", never death.
+	for sid, entry := range out {
+		if _, occupiedSid := occupiedBySid[sid]; occupiedSid {
+			continue
 		}
-		for pid, start := range psStarts(doubtful, true, deadline) {
-			starts[pid] = start
+		if pidKnown[sid] {
+			dead := false
+			entry.Alive = &dead
 		}
-	}
-	for _, o := range occupied {
-		entry := out[o.sid]
-		entry.Alive = pidIdentity(o.pid, o.procStart, starts)
-		out[o.sid] = entry
+		out[sid] = entry
 	}
 	return out, true
 }
@@ -276,6 +316,11 @@ func psStarts(pids []int, refresh bool, deadline time.Time) map[int]int64 {
 	if len(pids) == 0 {
 		return out
 	}
+	// The cache is one shared map, mutated in place here and written by
+	// saveStartCache. Hold the mutex across the whole read-modify-write so two
+	// concurrent callers cannot race on it.
+	startCacheMu.Lock()
+	defer startCacheMu.Unlock()
 	nowSec := nowSeconds()
 	unique := uniqueSorted(pids)
 	cache := loadStartCache()
@@ -427,8 +472,6 @@ func loadStartCache() map[int]cacheEntry {
 // writable parent is followed and truncated, and this file is read as an identity
 // assertion.
 func saveStartCache(cache map[int]cacheEntry) {
-	startCacheMu.Lock()
-	defer startCacheMu.Unlock()
 	path := startCachePath()
 	tmp := path + ".tmp." + strconv.Itoa(os.Getpid())
 	owned := false

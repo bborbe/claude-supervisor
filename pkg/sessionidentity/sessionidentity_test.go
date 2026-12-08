@@ -110,6 +110,29 @@ var _ = ginkgo.Describe("Registry.Read", func() {
 		gomega.Expect(entries["stale"].Alive).NotTo(gomega.BeNil())
 		gomega.Expect(*entries["stale"].Alive).To(gomega.BeFalse())
 	})
+
+	ginkgo.It("reports cannot-tell when a record carries no pid", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRecord(dir, "nopid.json", map[string]any{"sessionId": "nopid"})
+		entries, _ := sessionidentity.NewRegistry(dir).Read()
+		gomega.Expect(entries["nopid"].Alive).To(gomega.BeNil())
+	})
+
+	ginkgo.It("keeps a live claimant alive when two files claim one id and both pids are occupied", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		// a.json: this process, matching procStart -> alive. b.json: the parent
+		// process, mismatching procStart -> not alive. The live claimant must win
+		// whichever file is read last.
+		writeRecord(dir, "a.json", map[string]any{
+			"sessionId": "dup", "pid": os.Getpid(), "procStart": myProcStartUTC(),
+		})
+		writeRecord(dir, "b.json", map[string]any{
+			"sessionId": "dup", "pid": os.Getppid(), "procStart": "Wed Sep 30 19:18:21 2026",
+		})
+		entries, _ := sessionidentity.NewRegistry(dir).Read()
+		gomega.Expect(entries["dup"].Alive).NotTo(gomega.BeNil())
+		gomega.Expect(*entries["dup"].Alive).To(gomega.BeTrue())
+	})
 })
 
 var _ = ginkgo.Describe("Registry.ReadEntries", func() {
