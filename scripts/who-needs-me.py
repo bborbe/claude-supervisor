@@ -1267,30 +1267,124 @@ def _is_non_answer(block):
     )
 
 
+#: The four labels `/vault-cli:post-compact` fixes for its resume block, in the order the
+#: command emits them (`commands/post-compact.md`: *do not rename, reword, add, or remove
+#: a field*). Only `Open decision:` can ask the operator anything, so it is the one that
+#: is read as the closer.
+_RESUME_LABELS = ("Next action:", "Live background:", "Un-pushed / uncommitted:",
+                  "Open decision:")
+
+#: A `📌` line counts as a condensed closer only when it also carries one of these, or an
+#: `⏰ Ends:` -- see `_condensed_closer()`. A bare `📌 Task:` anchor is on every session.
+_STATE_TOKENS = ("🟢", "🟡", "🔴", "🔵", "⚪")
+
+#: What a resume block's `Open decision:` reads when the block carries no decision. The
+#: block's way of saying "nothing needed" is normalised into the `nothing …` form
+#: `closer_class()` already recognises, rather than growing a second vocabulary.
+_NO_DECISION = ("", "none", "nothing", "n/a", "-")
+
+
+def _resume_closer(block):
+    """The closer a `/vault-cli:post-compact` resume block carries, or "" when none.
+
+    The block is a schema rather than a sentence: `commands/post-compact.md` fixes its
+    four labels, forbids renaming them, and the block carries **no `👤 You:` line at all**
+    -- by contract, not by omission. So every manager that compacted rendered as
+    `class=none` and got an "unverifiable" card (measured 2026-12-08, pane 18).
+
+    Of the four labels only `Open decision:` can name something the operator must settle;
+    the other three are status. A decision that is empty / `none` / `nothing` is the
+    block's way of saying the session needs nothing, so it is returned in the `nothing …`
+    form `closer_class()` already understands.
+    """
+    decision = None
+    for line in (block or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Open decision:"):
+            decision = normalize_closer(stripped.split(":", 1)[1])
+    if decision is None:
+        # No `Open decision:` label -> this block is not a resume block at all. Returning
+        # the "nothing" form here would class every ordinary block as a routine turn end
+        # and erase `none` entirely.
+        return ""
+    if decision.lower() not in _NO_DECISION:
+        return decision
+    return "nothing — post-compact resume block"
+
+
+def _panel_closer(block):
+    """The newest closer a block renders in a *panel* shape, or "" when it renders none.
+
+    Two shapes qualify, and both are missed by a `👤 You:`-only read:
+
+    * A standalone `⏰ Ends:` line — a clock-bound wait declared on its own line.
+    * A condensed `📌` line, which carries the state inline —
+      `📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …`. A
+      manager that writes this never emits a `👤 You:` line at all (measured 2026-11-22,
+      session `da114b4b`, three consecutive rounds of `unverifiable`).
+
+    A `📌` line with no state token and no `⏰ Ends:` is the bare anchor line every session
+    renders; returning it would class every row `ask`, so it is not a closer.
+    """
+    found = ""
+    for line in (block or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("⏰ Ends:"):
+            found = stripped
+        elif stripped.startswith("📌") and (
+            "⏰ Ends:" in stripped or any(t in stripped for t in _STATE_TOKENS)
+        ):
+            found = stripped
+    return found
+
+
+def _closer_line(block):
+    """The closer a single assistant block renders, in whichever dialect; "" when none.
+
+    Ordered by specificity, and the order is the rule:
+
+    1. A `👤 You:` line always wins -- it is the one shape that states the ask outright.
+    2. A resume block is read only when no `👤 You:` line exists; its four labels are
+       frozen and it carries no `👤 You:` line by contract.
+    3. A condensed `📌` closer or a standalone `⏰ Ends:` line is returned whole. The
+       caller extracts the declaration it needs (`declared-wait.py`'s `ends_text()`),
+       rather than this function inventing a second extractor.
+    """
+    lines = [l.strip() for l in (block or "").splitlines() if l.strip()]
+    you = [l for l in lines if l.startswith("👤 You:")]
+    if you:
+        return normalize_closer(you[-1].split(":", 1)[1])
+    resume = _resume_closer(block)
+    if resume:
+        return resume
+    return _panel_closer(block)
+
+
 def closer_from_transcript(rec):
-    """The newest `👤 You:` closer line in the last N assistant blocks; "" when absent.
+    """The newest closer line in the last N assistant blocks; "" when absent.
 
     The final block is read first (the historical read, and the seam every test stubs
-    through `last_assistant_text`). Only when that block carries no `👤 You:` line —
-    because a trailing compaction/recap notice was appended after the closer — does it
-    scan the bounded window (`_CLOSER_BLOCK_SCAN`) for the newest block that does. The
+    through `last_assistant_text`). Only when that block carries no closer — because a
+    trailing compaction/recap notice was appended after the closer — does it scan the
+    bounded window (`_CLOSER_BLOCK_SCAN`) for the newest block that does. The
     single-final-block read returned `class=none` whenever anything trailed the closer
     (measured 2026-11-28, panes 293 and 212).
-    """
-    def _you(block):
-        lines = [l.strip() for l in block.splitlines() if l.strip()]
-        you = [l for l in lines if l.startswith("👤 You:")]
-        return normalize_closer(you[-1].split(":", 1)[1]) if you else ""
 
+    ⚠️ **The `👤 You:` prefix is one dialect among several, not the definition.** A
+    closer is recognised in whichever shape the session's tier prescribes — see
+    `_closer_line()`. Keying on the prefix alone reported a healthy session as `none`
+    round after round (2026-11-22 condensed goal-manager closer; 2026-11-23 an
+    `⏰ Ends:`-only closer; 2026-12-08 a post-compact resume block).
+    """
     final = last_assistant_text(rec)
     if not _is_non_answer(final):
-        got = _you(final)
+        got = _closer_line(final)
         if got:
             return got
     for block in reversed(recent_assistant_texts(rec)):
         if _is_non_answer(block):
             continue
-        got = _you(block)
+        got = _closer_line(block)
         if got:
             return got
     return ""
@@ -1313,6 +1407,26 @@ CLOSER_CLASSES = ("ask", "routine", "parked-wait", "none")
 #: (`produce` trips `prod`); the direction is fail-closed, an over-match is `ask`.
 _DESTRUCTIVE = ("push", "merge", "deploy", "release", "tag", "apply", "buca",
                 "kubectl", "delete", "rm ", "trade", "session-close", "prod")
+
+_DECLARED_WAIT = None
+
+
+def _declared_wait():
+    """Import declared-wait.py (hyphenated filename -> importlib) — the one `⏰ Ends:` parser.
+
+    `ends_text()` there is what `closer-verdict.py` resolves a `parked-wait` declaration
+    with, so a second extractor here would let the class and the verdict read different
+    text out of the same closer — the drift `docs/closer-classes.md` already documents for
+    the duplicated class -> verdict table.
+    """
+    global _DECLARED_WAIT
+    if _DECLARED_WAIT is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
+        spec = importlib.util.spec_from_file_location("declared_wait", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DECLARED_WAIT = mod
+    return _DECLARED_WAIT
 
 
 def closer_class(rec):
@@ -1351,6 +1465,15 @@ def closer_class(rec):
         # A `nothing …` closer that still names a destructive verb is self-
         # contradictory, and no later test can catch it — see `_DESTRUCTIVE`.
         return "ask" if any(v in ask.lower() for v in _DESTRUCTIVE) else "routine"
+    if _declared_wait().ends_text(ask):
+        # A closer that names a re-probeable `⏰ Ends:` is a clock-bound wait, whatever
+        # else the line carries. This is the condensed form — `📌 No task anchor — goal
+        # manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` — which has no `👤 You:`
+        # line and which the prefix-only read called `none` for three consecutive rounds
+        # (measured 2026-11-22, session `da114b4b`). Checked AFTER `nothing` on purpose:
+        # a closer that explicitly says it needs nothing keeps its existing class, so
+        # this branch can only ever move a row out of `ask`/`none`, never out of `routine`.
+        return "parked-wait"
     return "ask"
 
 
