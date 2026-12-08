@@ -27,13 +27,13 @@ question rather than a matter of reading a brief.
 
 ## What this list is not
 
-It is **not** a sandbox, and it is **not** the policy's embedded default rule set. The policy
+It is **not** a sandbox, and it is **not** the shipped `server/policy.json`. The policy
 decides what runs *without waking anyone*; this list decides what a **manager** may answer
 when a prompt does reach one. Two consequences, both load-bearing:
 
 - A command the policy already allows never reaches a manager, so listing it here is dead
   weight. `Read`, `Glob`, `Grep` and cwd-confined `Write`/`Edit` are answered by
-  the policy (embedded in `claude-wrapper`) before `canUseTool` is called — they are **out of scope** for this
+  `server/policy.json` before `canUseTool` is called — they are **out of scope** for this
   page.
 - Adding an entry here does **not** stop a prompt being raised. It only tells the manager
   what to answer when one is.
@@ -482,7 +482,7 @@ show    [--key <key>]
 - **Re-asking per action instead of asking once is a documented deviation.** This section is the rule's single home; `commands/goal-loop.md` § Manager contract, `commands/steps/rules.md` and `skills/supervising-workers/SKILL.md` point here.
 - **One consumer today:** `docs/subject-resolution.md` § The phase precondition lets a
   loop run `/vault-cli:execute-goal` when a stored grant exists. The parked-call read-back
-  is not here — the JS server was removed on 2026-12-08, and permission work
+  is not here — `server/supervisor.mjs` is the deprecated MCP server and permission work
   belongs in `bborbe/claude-wrapper` (repo `CLAUDE.md` line 29).
 - ⚠️ **Known gap:** the provenance binding is card-id → answer, not card-id → key, so an
   entry citing *another* real answered standing card still passes `check`. Closing it
