@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,22 @@ def run_main(services, runner, *args):
     finally:
         os.unlink(fh.name)
     return rc, out.getvalue()
+
+
+PATTERN_SERVICE = {"name": "session-exit-record.py",
+                   "match": {"pgrep": "session-exit-record.py"},
+                   "max_footprint_mb": 150, "max_cpu_pct": 5,
+                   "task": "Some Task", "vault": "v"}
+
+
+def match_runner(footprints, cpus, pids=None):
+    """A runner for a `match` entry — `footprints` / `cpus` keyed by pid."""
+    pids = list(footprints) if pids is None else pids
+    outputs = {("pgrep", "-f"): "\n".join(str(p) for p in pids) + "\n"}
+    for pid in pids:
+        outputs[("footprint", "-p", str(pid))] = f"phys_footprint: {footprints[pid]} MB"
+        outputs[("ps", "-o", "pcpu=", "-p", str(pid))] = f"{cpus[pid]}\n"
+    return FakeRunner(outputs)
 
 
 class ParseTest(unittest.TestCase):
@@ -247,6 +264,101 @@ class MainTest(unittest.TestCase):
         rc, out = run_main([SERVICE], runner_for(fp="garbage"))
         self.assertEqual(rc, 1)
         self.assertIn("UNKNOWN", out)
+
+
+class PatternEntryTest(unittest.TestCase):
+    """A `match` entry guards a set of processes: aggregate bars, per-instance lines."""
+
+    # Known values, chosen so max and sum cannot be confused: footprints
+    # 10/40/25 (max 40, sum 75), CPU 0.2/0.3/0.4 (max 0.4, sum 0.9).
+    FP = {101: 10, 102: 40, 103: 25}
+    CPU = {101: 0.2, 102: 0.3, 103: 0.4}
+
+    def test_aggregate_is_max_footprint_and_summed_cpu(self):
+        r = sg.measure(PATTERN_SERVICE, match_runner(self.FP, self.CPU))
+        self.assertEqual(r.state, "OK")
+        self.assertEqual(r.footprint_mb, 40.0)  # the max, never 75 (the sum)
+        self.assertAlmostEqual(r.cpu_pct, 0.9)  # the sum, never 0.4 (the max)
+        self.assertEqual(r.max_footprint_pid, 102)
+        self.assertEqual(len(r.instances), 3)
+
+    def test_breach_names_the_pid_holding_the_max(self):
+        svc = dict(PATTERN_SERVICE, max_footprint_mb=1)
+        rc, out = run_main([svc], match_runner(self.FP, self.CPU))
+        self.assertEqual(rc, 0)
+        self.assertIn("BREACH", out)
+        self.assertIn("(pid 102)", out)
+        details = [ln for ln in out.splitlines()
+                   if ln.startswith("service-guard: session-exit-record.py · pid")]
+        self.assertEqual(len(details), 3)  # one per instance
+
+    def test_zero_match_reads_unknown_and_exits_one(self):
+        rc, out = run_main([PATTERN_SERVICE], match_runner({}, {}, pids=[]))
+        self.assertEqual(rc, 1)
+        self.assertIn("UNKNOWN", out)
+        self.assertIn("no process matched", out)
+        self.assertNotIn(" OK ", out)
+
+    def test_pgrep_exit_one_is_zero_match_not_a_failure(self):
+        # `pgrep` exits 1 on no match, and `run()` raises on any non-zero exit.
+        runner = FakeRunner({("pgrep", "-f"): subprocess.CalledProcessError(1, ["pgrep"])})
+        self.assertEqual(sg.resolve_pids(PATTERN_SERVICE, runner), [])
+
+    def test_other_pgrep_failure_reads_unknown(self):
+        runner = FakeRunner({("pgrep", "-f"): subprocess.CalledProcessError(2, ["pgrep"])})
+        rc, out = run_main([PATTERN_SERVICE], runner)
+        self.assertEqual(rc, 1)
+        self.assertIn("UNKNOWN", out)
+        self.assertIn("pid lookup failed", out)
+
+    def test_label_entry_line_is_unchanged(self):
+        r = sg.measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="1.0"))
+        self.assertEqual(r.line(), "service-guard: com.example.svc OK · pid 56681"
+                                   " · footprint 100 MB · cpu 1.0%")
+        self.assertEqual(r.detail_lines(), [])
+
+    def test_single_instance_pattern_reports_the_aggregate(self):
+        r = sg.measure(PATTERN_SERVICE, match_runner({101: 10}, {101: 0.5}))
+        self.assertEqual(r.state, "OK")
+        self.assertIn("1 instance ·", r.line())
+
+    def test_json_carries_the_instances(self):
+        _, out = run_main([PATTERN_SERVICE], match_runner(self.FP, self.CPU), "--json")
+        reading = json.loads(out)["readings"][0]
+        self.assertEqual(reading["state"], "OK")
+        self.assertEqual([i["pid"] for i in reading["instances"]], [101, 102, 103])
+
+    def test_both_label_and_match_is_refused(self):
+        rc, out = run_main([dict(PATTERN_SERVICE, label="x")],
+                           match_runner({101: 10}, {101: 0.1}))
+        self.assertEqual(rc, 1)
+        self.assertIn("exactly one of label / match", out)
+
+    def test_neither_label_nor_match_is_refused(self):
+        svc = {k: v for k, v in PATTERN_SERVICE.items() if k != "match"}
+        rc, out = run_main([svc], runner_for())
+        self.assertEqual(rc, 1)
+        self.assertIn("exactly one of label / match", out)
+
+    def test_match_without_name_is_refused(self):
+        svc = {k: v for k, v in PATTERN_SERVICE.items() if k != "name"}
+        rc, out = run_main([svc], match_runner({101: 10}, {101: 0.1}))
+        self.assertEqual(rc, 1)
+        self.assertIn("needs a name alongside match", out)
+
+    def test_bad_match_is_refused(self):
+        for bad, needle in (
+            ({"pgrep": ""}, "non-empty string"),
+            ({"pgrep": 5}, "non-empty string"),
+            ({"pgrep": "-x"}, "must not start with '-'"),
+            ("notadict", "must be an object"),
+        ):
+            with self.subTest(bad=bad):
+                rc, out = run_main([dict(PATTERN_SERVICE, match=bad)],
+                                   match_runner({101: 10}, {101: 0.1}))
+                self.assertEqual(rc, 1)
+                self.assertIn("REFUSED", out)
+                self.assertIn(needle, out)
 
 
 if __name__ == "__main__":
