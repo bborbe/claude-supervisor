@@ -3,7 +3,7 @@ name: fleet-sweep-reader
 description: Compute the fleet sweep's read half (Steps 0b–3 of /supervisor:fleet-loop) — read the four channels and the open-items ledger, diff against the previous snapshot, run the orphan reverse index, find collision and unmanaged-topic candidates, classify every session, stamp the round's digest marker, write the digest render to its payload path, and return the ≤ 1 KB bucket-count hand-back. Never acts, never messages, never writes anything but the snapshot and the payload.
 model: sonnet
 tools: Read, Bash, Skill
-allowed-tools: Bash(python3:*), Bash(grep:*), Bash(date:*), Bash(cat:*), Bash(ls:*), Bash(head:*), Bash(wc:*), Bash(vault-cli:*), Bash(claude-wrapper:*)
+allowed-tools: Bash(python3:*), Bash(attention-controller-board-count:*), Bash(grep:*), Bash(date:*), Bash(cat:*), Bash(ls:*), Bash(head:*), Bash(wc:*), Bash(vault-cli:*), Bash(claude-wrapper:*)
 color: yellow
 ---
 
