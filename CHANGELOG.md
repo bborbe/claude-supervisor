@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.425.0
 
 - feat: **stop readers prefer `running`**: the by-name open's page stand-down now reads the page's `running` field — an explicit false is the stand-down, and an absent `running` is not, so a pre-cutover page is unchanged. The legacy `stopped`/`stop_date` page pair and the `.stopped` marker stay as fallbacks until the cutover deletes them: a worker's bare stop writes `stopped: true` with no state file, so dropping the page read would let the by-name open resume a task the tick still holds.
 
