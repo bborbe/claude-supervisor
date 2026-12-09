@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port the wake's manager resolution — the union of both registries, with a live session outranking a newer dead one
 - feat: port the manager wake's decision to Go — the resolution branches, the hold guard and the typed prompt, with every side effect injected
 - feat: swap the fleet keeper to the in-process decision — `fleet-keeper.py` is no longer exec'd by any Go file
 - feat: port the fleet keeper's answer gate — the card poll, the death corroboration, the consumed marker written before the resume, and the defer-window drop
