@@ -41,11 +41,52 @@ var allowedSlashCommands = StringList{"/compact", "/reload-plugins"}
 // anchor, so a trailing newline does not match.
 var allowedMCPReconnectPattern = regexp.MustCompile(`^/mcp reconnect [a-z0-9][a-z0-9-]*$`)
 
+// allowedEffortPattern admits `/effort <level>` for exactly the levels the
+// harness lists.
+//
+// The set is the harness's own: `/effort bogus` answers `Unknown option: bogus.
+// Options: low, medium, high, xhigh, max, auto` (Claude Code 2.1.337, read
+// 2026-12-08). It is closed here rather than left to the harness because that
+// answer arrives with `is_error: false` — a level the harness does not know
+// would otherwise report as delivered.
+var allowedEffortPattern = regexp.MustCompile(`^/effort (low|medium|high|xhigh|max|auto)$`)
+
+// allowedModelPattern admits `/model <name>` for one bare name token.
+//
+// A pattern rather than a list because the model set is the router's
+// configuration, not code. The token covers a full id (`claude-haiku-5-5`), an
+// alias (`opus`), the context suffix (`claude-fable-5-2[1m]`) and the router's
+// own spellings (`provider,model`, `provider/model`), and nothing that could
+// carry a second word or a second command: no whitespace, no control character,
+// no shell metacharacter. `@` is left out on purpose: a tab worker receives the
+// line as typed keystrokes, and `@` opens the file-mention typeahead, which can
+// swallow the Enter that should submit it. Whether the name is a
+// model is the harness's answer: it validates the name and says so in its
+// reply.
+//
+// This delivers the command and nothing more. set_model, on the daemon's `/mcp`
+// face, stays the tool that reads back which model served the next turn.
+var allowedModelPattern = regexp.MustCompile(`^/model [A-Za-z0-9][A-Za-z0-9._:,/\[\]-]*$`)
+
 // isAllowedSlashCommand reports whether command may be written into a live
 // worker. The single-session path and the fleet path both call it, so the two
 // surfaces cannot drift.
 func isAllowedSlashCommand(command string) bool {
-	return allowedSlashCommands.Contains(command) || allowedMCPReconnectPattern.MatchString(command)
+	return allowedSlashCommands.Contains(command) ||
+		allowedMCPReconnectPattern.MatchString(command) ||
+		isSessionSettingSlashCommand(command)
+}
+
+// isSessionSettingSlashCommand reports whether command changes a session's own
+// model or effort.
+//
+// These two are singled out because a tab session saves the value as the
+// default for every new session ("saved as your default for new sessions"),
+// while a headless child applies it to itself only ("this session only"). A
+// fleet run with no named sessions would therefore rewrite the operator's
+// default once per idle tab, so the fleet path refuses it — see RunFleetCommand.
+func isSessionSettingSlashCommand(command string) bool {
+	return allowedEffortPattern.MatchString(command) || allowedModelPattern.MatchString(command)
 }
 
 // allowedSlashCommandSummary renders the allowlist for a refusal message, so a
@@ -53,8 +94,21 @@ func isAllowedSlashCommand(command string) bool {
 // admitted.
 func allowedSlashCommandSummary() string {
 	return strings.Join(allowedSlashCommands, ", ") +
-		", /mcp reconnect <server> where <server> matches ^[a-z0-9][a-z0-9-]*$"
+		", /mcp reconnect <server> where <server> matches ^[a-z0-9][a-z0-9-]*$" +
+		", /effort <low|medium|high|xhigh|max|auto>" +
+		", /model <name> where <name> matches ^[A-Za-z0-9][A-Za-z0-9._:,/\\[\\]-]*$"
 }
+
+// slashCommandAllowlistDescription is the allowlist as the two MCP tool
+// descriptions state it, kept in one place so they cannot drift.
+const slashCommandAllowlistDescription = "`/compact`, `/reload-plugins`, " +
+	"`/mcp reconnect <server>` where `<server>` matches `^[a-z0-9][a-z0-9-]*$`, " +
+	"`/effort <level>` where `<level>` is one of `low`, `medium`, `high`, `xhigh`, " +
+	"`max`, `auto`, and `/model <name>` where `<name>` is one model id or alias " +
+	"with no spaces. `/effort` and `/model` apply to a headless worker for that " +
+	"session only; in a tab the harness also saves the value as the default for " +
+	"new sessions. `/model` only delivers the command; which model then served a " +
+	"turn is read back by `set_model` on the daemon's `/mcp` face, not on this one."
 
 // runSlashCommandToolDefinition is the MCP schema for run_slash_command.
 func runSlashCommandToolDefinition() any {
@@ -62,8 +116,7 @@ func runSlashCommandToolDefinition() any {
 		"Run one allowlisted slash command in a local worker, as a real command "+
 			"rather than a message. A HEADLESS worker receives it as a user turn on "+
 			"its stdin; a TAB worker has it typed into its pane. Allowlist: "+
-			"`/compact`, `/reload-plugins`, and `/mcp reconnect <server>` where "+
-			"`<server>` matches `^[a-z0-9][a-z0-9-]*$` — anything else is "+
+			slashCommandAllowlistDescription+" Anything else is "+
 			"refused with `not allowlisted`. A2A and cluster workers are refused: "+
 			"this daemon holds neither their stdin nor a pane. Use it where "+
 			"`send_agent_message` would only hand back a `SendMessage` name, which "+
@@ -71,7 +124,8 @@ func runSlashCommandToolDefinition() any {
 		map[string]any{
 			"agent_id": stringProp("id of the local worker to run the command in"),
 			"command": stringProp(
-				"exactly `/compact`, `/reload-plugins`, or `/mcp reconnect <server>`",
+				"exactly `/compact`, `/reload-plugins`, `/mcp reconnect <server>`, " +
+					"`/effort <level>` or `/model <name>`",
 			),
 		},
 		"agent_id", "command")
@@ -202,6 +256,12 @@ func (s *RosterToolServer) runSlashCommandInPane(
 	if err := SendWhenReadyWith(
 		ctx, s.Tabs, paneID, command, s.currentDateTime(), PaneIsReady, SubmissionConfirmedVisible,
 	); err != nil {
+		return true, "", err
+	}
+	// A `/model` send in a tab leaves the harness asking "Switch model?" — the
+	// command is typed and submitted but the switch does not happen until the
+	// dialog is answered. Every other allowlisted command lands on its own.
+	if err := ConfirmModelSwitch(ctx, s.Tabs, paneID, command); err != nil {
 		return true, "", err
 	}
 	response, err := marshalJSON(ctx, map[string]any{

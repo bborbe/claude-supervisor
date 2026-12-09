@@ -1,0 +1,118 @@
+[
+  {
+    "ledger": [
+      {
+        "label": "Own Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-own-1",
+        "spawned_at": "2026-12-08T10:00:00Z",
+        "spawner_session_id": "self-1"
+      },
+      {
+        "label": "Other Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-other-2",
+        "spawner_session_id": "other-9"
+      },
+      {
+        "label": "Legacy Row",
+        "parent_session": "self-1",
+        "session_id": "sess-legacy-3"
+      },
+      {
+        "label": "No Spawner",
+        "session_id": "sess-orphan-4"
+      },
+      {
+        "label": "No Id",
+        "session_id": ""
+      },
+      "not-a-row"
+    ],
+    "name": "ok",
+    "run": {
+      "args": [
+        "--json"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\"sess-legacy-3\": {\"label\": \"Legacy Row\", \"parent_session\": \"self-1\", \"session_id\": \"sess-legacy-3\"}, \"sess-orphan-4\": {\"label\": \"No Spawner\", \"session_id\": \"sess-orphan-4\"}, \"sess-other-2\": {\"label\": \"Other Worker\", \"resumed_from\": \"\", \"role\": \"agent\", \"session_id\": \"sess-other-2\", \"spawner_session_id\": \"other-9\"}, \"sess-own-1\": {\"label\": \"Own Worker\", \"resumed_from\": \"\", \"role\": \"agent\", \"session_id\": \"sess-own-1\", \"spawned_at\": \"2026-12-08T10:00:00Z\", \"spawner_session_id\": \"self-1\"}}\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [],
+    "name": "empty",
+    "run": {
+      "args": [
+        "--json"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{}\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": {
+      "error": "not found"
+    },
+    "name": "not_found",
+    "run": {
+      "args": [
+        "--json"
+      ],
+      "exit": 2,
+      "stderr": "session-ledger read failed after <MS> ms: HTTP 404 (attempt 1 of 2, retrying)\nsession-ledger read failed after <MS> ms: HTTP 404\nspawn-ledger: unreadable\n",
+      "stdout": ""
+    },
+    "status": 404
+  },
+  {
+    "ledger": {
+      "rows": [
+        {
+          "label": "Own Worker",
+          "resumed_from": "",
+          "role": "agent",
+          "session_id": "sess-own-1",
+          "spawned_at": "2026-12-08T10:00:00Z",
+          "spawner_session_id": "self-1"
+        },
+        {
+          "label": "Other Worker",
+          "resumed_from": "",
+          "role": "agent",
+          "session_id": "sess-other-2",
+          "spawner_session_id": "other-9"
+        },
+        {
+          "label": "Legacy Row",
+          "parent_session": "self-1",
+          "session_id": "sess-legacy-3"
+        },
+        {
+          "label": "No Spawner",
+          "session_id": "sess-orphan-4"
+        },
+        {
+          "label": "No Id",
+          "session_id": ""
+        },
+        "not-a-row"
+      ]
+    },
+    "name": "not_array",
+    "run": {
+      "args": [
+        "--json"
+      ],
+      "exit": 2,
+      "stderr": "session-ledger read failed after <MS> ms: unparseable body: expected a JSON array, got dict (attempt 1 of 2, retrying)\nsession-ledger read failed after <MS> ms: unparseable body: expected a JSON array, got dict\nspawn-ledger: unreadable\n",
+      "stdout": ""
+    },
+    "status": 200
+  }
+]

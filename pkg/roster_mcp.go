@@ -469,6 +469,21 @@ func (s *RosterToolServer) spawnLocalAgent(
 			"interactive spawn is not this slice's surface — a tab worker is spawned and steered by the tab-spawn slice",
 		)
 	}
+	// ⚠️ A task-bearing spawn with no vault cannot bind, and the bind is what makes
+	// the task read owned: it writes `claude_session_id` and `status: in_progress`
+	// through vault-cli, which needs a vault. Refusing BEFORE startHeadless is the
+	// point — the pre-fix behaviour started the child and only then reported a failed
+	// bind, leaving a live worker whose task still read `next` and whose open PR read
+	// UNOWNED (measured 2026-12-08, `bborbe/claude-supervisor#1232` and `#1229`).
+	if strings.TrimSpace(body.Task) != "" && strings.TrimSpace(body.Vault) == "" {
+		return "", errors.Errorf(
+			ctx,
+			"spawn_agent names task %q but no vault, so the task cannot be bound to the "+
+				"spawned session — pass `vault` (the vault the task lives in) so the bind "+
+				"can write the task's claude_session_id and status",
+			body.Task,
+		)
+	}
 	session, mode, modeSource, err := s.startHeadless(ctx, body, sessionID, resolution, true)
 	if err != nil {
 		return "", err
