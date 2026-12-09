@@ -404,7 +404,7 @@ def action_for(page, census_reason, live, frontmatter_of, manager_of=None, now=N
     return "open", f"approved (phase {phase}) with no live session"
 
 
-def classify(census, index, live, manager_of=None, now=None):
+def classify(census, index, live, manager_of=None, now=None, slot=None):
     """One plan per census: every end-of-chain blocker, its action, and the rows it frees.
 
     `manager_of` is `(vault, subject) -> manager or None`, backed in `main` by
@@ -461,6 +461,13 @@ def classify(census, index, live, manager_of=None, now=None):
             "action": action,
             "why": why,
             "frees": sorted(freed),
+            # The freed rows whose own session is live — running, and stuck on this blocker.
+            # The card names these first, as the reason to start it.
+            "frees_live": sorted(
+                f for f in freed
+                for s in [((index.get(vault, f) or {}).get("claude_session_id") or "")]
+                if s and s in live
+            ),
             # Routing targets for the non-operator kinds. `own_manager` is the blocker's own
             # recorded session (a goal's manager); `freed_managers` are the live sessions of the
             # blocked rows it holds — the managers that own the edge a `drop blocker` asks them to
@@ -487,6 +494,9 @@ def classify(census, index, live, manager_of=None, now=None):
         "claimed": claimed,
         "blockers": blockers,
         "cycles": uniq_cycles,
+        # The worker count and target read this round (`read_slot`); `row_cards` recommends an
+        # option that opens a session only when it shows a free slot.
+        "slot": slot,
     }
 
 
@@ -513,17 +523,82 @@ def row_card_options(row):
     return ["start now", f"leave as {label}"], "start now"
 
 
-def row_card_payload(row):
-    """One row's card body: what it is, what answering frees, and what each option does."""
+def read_slot(run=None):
+    """`{"count": int|None, "target": int|"unlimited"|None}` — the live worker count and target.
+
+    Both halves come from the scripts that own them: the target from `worker-target.py` (which
+    calls the server's own `resolveMaxConcurrent`), the count from `worker-sessions.py --count`.
+    A failed or unparseable read is `None`, never a default — `slot_free` reads `None` as "do not
+    recommend", so an unreadable fleet can never be reported as having room.
+    """
+    run = run or _run_bounded
+
+    def one(script, *args):
+        try:
+            res = run([sys.executable, os.path.join(HERE, script), *args])
+        except Exception:  # noqa: BLE001 — a hung or missing script is an unknown read
+            return None
+        out = (res.stdout or "").strip()
+        if res.returncode != 0 or not out:
+            return None
+        if out == "unlimited":
+            return out
+        try:
+            return int(out)
+        except ValueError:
+            return None
+
+    count = one("worker-sessions.py", "--count")
+    return {"count": count if isinstance(count, int) else None, "target": one("worker-target.py")}
+
+
+def slot_free(slot):
+    """True only when a live count is under a known target. Any unknown half is False."""
+    slot = slot or {}
+    count, target = slot.get("count"), slot.get("target")
+    if not isinstance(count, int):
+        return False
+    if target == "unlimited":
+        return True
+    return isinstance(target, int) and count < target
+
+
+def _slot_line(slot, recommended):
+    slot = slot or {}
+    count, target = slot.get("count"), slot.get("target")
+    if not isinstance(count, int) or target is None:
+        return "The worker count or target could not be read, so nothing is recommended."
+    if slot_free(slot):
+        return f"A session slot is free ({count} of {target} workers), so `{recommended}` is recommended."
+    return f"No session slot is free ({count} of {target} workers), so nothing is recommended."
+
+
+def freed_label(row, name):
+    """Why freeing `name` matters: it is running and stuck, or flagged and waiting to start.
+
+    Every freed row is operator-flagged by construction — `classify` builds `frees` from census
+    rows only, and the census lists flagged rows only — so the state that separates them is
+    whether the row's own session is live.
+    """
+    if name in (row.get("frees_live") or ()):
+        return f"{name} (running, cannot continue without it)"
+    return f"{name} (flagged, waiting)"
+
+
+def row_card_payload(row, slot=None):
+    """One row's card body: what it is, why to start it, and what each option does."""
     options, recommended = row_card_options(row)
     n = len(row["frees"])
-    freed = ", ".join(row["frees"][:3]) + (f" +{n - 3} more" if n > 3 else "")
+    live = set(row.get("frees_live") or ())
+    ordered = sorted(row["frees"], key=lambda f: (f not in live, f))
+    freed = ", ".join(freed_label(row, f) for f in ordered[:3]) + (f" +{n - 3} more" if n > 3 else "")
     effect = "approves it and opens it" if row["action"] == "approve" else "sets it in_progress and opens it"
     return (
         f"{row['name']} — {row['action']}: {row['why']}.\n"
-        f"`{recommended}` {effect}, freeing {n} blocked row{'' if n == 1 else 's'}"
+        f"`{recommended}` {effect}, which unblocks {n} row{'' if n == 1 else 's'}"
         + (f": {freed}." if freed else ".")
         + f"\n`{options[1]}` leaves the row and its {n} blocked row{'' if n == 1 else 's'} as they are."
+        + f"\n{_slot_line(slot, recommended)}"
     )
 
 
@@ -547,9 +622,13 @@ def row_cards(plan):
     """
     rows = [b for b in plan["blockers"] if b["action"] in OPERATOR_KINDS]
     rows.sort(key=lambda b: (-len(b["frees"]), b["name"]))
+    slot = plan.get("slot")
+    # Both options open a session, so neither is recommended unless a slot is known to be free.
+    room = slot_free(slot)
     out = []
     for b in rows:
         options, recommended = row_card_options(b)
+        recommended = recommended if room else ""
         out.append({
             "vault": b["vault"],
             "name": b["name"],
@@ -561,7 +640,7 @@ def row_cards(plan):
             "phase": b.get("phase") or "",
             "options": options,
             "recommend": recommended,
-            "payload": row_card_payload(b),
+            "payload": row_card_payload(b, slot),
             "frees": b["frees"],
             "dedup_key": row_card_key(b),
             # The liveness ref names the blocked row's own session, so the board can tell the
@@ -985,7 +1064,7 @@ def main(argv=None):
         try:
             index = Index(base=args.vault_api)
             live = live_sessions(_get_json(args.wrapper.rstrip("/") + "/api/1.0/liveness"))
-            plan = classify(census, index, live, manager_of=manager_resolver())
+            plan = classify(census, index, live, manager_of=manager_resolver(), slot=read_slot())
         except Exception as err:  # noqa: BLE001 — any unreadable source refuses the card
             print(f"flagged drive: page, liveness or manager read failed ({err}) — no card")
             return 3
