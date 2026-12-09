@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.420.0
 
 - feat: **`reap-line` is a `claude-wrapper` subcommand, so the goal-drive leg's reap hand-over stops paying a Python interpreter start per reaped row.** `claude-wrapper reap-line` takes the same `--task` / `--subject` / `--subject-kind` / `--subject-status` / `--session` / `--liveness` / `--now` / `--plugin-root` flags and prints the same one-line render — the deliverable `✅ REAP:` line or `reap moot — no live recipient` — with the same exit codes (`0` for either render, `2` for a usage error), and the same rule that only `live` delivers. Parity is pinned by the Python's own captured renders in `pkg/reapline/testdata/` (task live/absent/parked, subject live). ⚠️ `scripts/reap-line.py` itself **stays**: `scripts/subject-reap.py` imports its `subject_reap_line`, and that script belongs to the command-helpers port, so the `.py` is deleted there, not here. The old doc↔script lockstep (`scripts/tests/test_reap_wiring.py`) is replaced by a Go one in `pkg/reapline/wiring_test.go`, which reads the documented invocation out of `agents/goal-drive.md` and executes it in both directions. Change set: `pkg/reapline/`, `main_helpers.go`, `agents/goal-drive.md`, `scripts/tests/test_reap_wiring.py`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 61f16a6c-9696-40f1-aac4-d7333cc524b6
 
