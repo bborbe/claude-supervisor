@@ -305,6 +305,22 @@ class CliTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertIn("not a directory", err.getvalue())
 
+    def test_the_store_is_keyed_by_session(self):
+        """Two fleet managers must never share one digest store.
+
+        A shared `fleet.json` lets the second manager compare its classification
+        against the first's, read NOCHANGE, and skip readings on a round whose
+        inputs it never saw.
+        """
+        a = self.mod._default_state_path("aaaa")
+        b = self.mod._default_state_path("bbbb")
+        self.assertNotEqual(a, b)
+        self.assertTrue(a.endswith("fleet-aaaa.json"))
+        self.assertTrue(b.endswith("fleet-bbbb.json"))
+
+    def test_an_empty_session_still_yields_a_distinct_store(self):
+        self.assertTrue(self.mod._default_state_path("").endswith("fleet-unkeyed.json"))
+
     def test_script_runs_as_a_subprocess(self):
         result = subprocess.run(
             [

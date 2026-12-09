@@ -12,9 +12,11 @@ When: every tick — take all seven readings (commands in the step)
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --save
+  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
 gate_rc=$?
 ```
+
+⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
 ⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0` and the gate is skipped on a round that moved.
 

@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
 
-DEFAULT_STATE = os.path.expanduser("~/.claude/state/fleet-readings/fleet.json")
+DEFAULT_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
 DEFAULT_ATTENTION = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention"
 )
@@ -188,6 +188,24 @@ def _liveness_term(row: dict) -> int:
     return int(row.get("liveness", "none") == "none")
 
 
+def _default_state_path(session: str) -> str:
+    """One store per fleet manager, never one shared file.
+
+    ⚠️ **A single shared `fleet.json` is a correctness bug, not a convenience.** Two
+    fleet managers running concurrently would read each other's digest: the second
+    manager's round compares its own classification against the first's, reads
+    `NOCHANGE`, and skips readings on a round whose inputs it never saw. Keying the
+    store by the manager session makes that impossible — a manager only ever compares
+    against its own previous round.
+
+    `session` is the **manager's** id, not the delegate's: the fleet round runs in a
+    per-round subagent whose own session id changes every tick and would produce a
+    fresh store (and therefore a permanent `CHANGE`) each round.
+    """
+    slug = session.strip() or "unkeyed"
+    return os.path.join(DEFAULT_STATE_DIR, f"fleet-{slug}.json")
+
+
 def _stored_digest(path: str) -> str | None:
     try:
         with open(path, encoding="utf-8") as fh:
@@ -219,7 +237,16 @@ def _save(path: str, digest: str, basis: str) -> None:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tasks-dir", required=True, help="the vault's tasks directory")
-    ap.add_argument("--state", default=DEFAULT_STATE, help="the digest store")
+    ap.add_argument(
+        "--session",
+        default=os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+        help="the fleet manager's session id; keys the digest store",
+    )
+    ap.add_argument(
+        "--state",
+        default="",
+        help="the digest store (default: one per --session under ~/.claude/state/fleet-readings)",
+    )
     ap.add_argument("--attention-dir", default=DEFAULT_ATTENTION)
     ap.add_argument("--save", action="store_true", help="record the digest after the verdict")
     ap.add_argument(
@@ -234,6 +261,8 @@ def main(argv: list[str]) -> int:
         print(f"fleet-readings-gate: not a directory: {args.tasks_dir}", file=sys.stderr)
         return EXIT_FAILED
 
+    state = args.state or _default_state_path(args.session)
+
     today = (args.now or datetime.now(timezone.utc).date().isoformat())[:10]
     try:
         rows, attention = collect(args.tasks_dir, args.attention_dir, today)
@@ -243,7 +272,7 @@ def main(argv: list[str]) -> int:
 
     digest = digest_of(rows, attention)
     basis = f"{len(rows)} rows · {len(attention)} attention terms"
-    stored = _stored_digest(args.state)
+    stored = _stored_digest(state)
 
     if stored is None:
         verdict, reason = "CHANGE", "no readable stored digest (first run or unreadable state)"
@@ -261,7 +290,7 @@ def main(argv: list[str]) -> int:
     print(f"park: {basis}", file=sys.stderr)
 
     if args.save:
-        _save(args.state, digest, basis)
+        _save(state, digest, basis)
     return EXIT_CHANGE if verdict == "CHANGE" else EXIT_NOCHANGE
 
 
