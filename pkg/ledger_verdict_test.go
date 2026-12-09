@@ -159,9 +159,18 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		gomega.Expect(sup.Send(ctx, session.ID, "do the thing")).To(gomega.Succeed())
 		defer func() { _ = sup.Stop(context.Background(), session.ID) }()
 
-		gomega.Eventually(func() int {
-			return len(ledger.patchRecords())
-		}, "5s").Should(gomega.BeNumerically(">=", 2))
+		// Wait for the TERMINAL write, not merely for a second record: asserting on
+		// `records[len-1]` after "at least two writes" can read the row before the
+		// done verdict lands, which is a race in the test, not in the ordering it
+		// pins. Measured 2026-12-09 — this spec failed three runs in a row on CI
+		// under parallel load while passing in isolation.
+		gomega.Eventually(func() string {
+			records := ledger.patchRecords()
+			if len(records) == 0 {
+				return ""
+			}
+			return patchStatusOf(records[len(records)-1].patch)
+		}, "5s").Should(gomega.Equal("done"))
 
 		// The FIRST write for this session must be the re-open. If the child's
 		// result could overtake it, a finished turn would be left reading
