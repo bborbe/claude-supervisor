@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.425.1
 
 - fix: **`ProgressHash` ends the `# Progress` section at the next real `# ` heading, not at a `# ` line inside a fenced code block.** `cutSection`'s literal `"\n# "` terminator matched a shell comment inside a fenced block — measured 2026-12-09 on a row whose Progress carries `# after: …` lines in a fenced `vault-cli` transcript: the hash froze at `351adc1b6f15f5f0` and an appended entry never moved it, so the row could not leave `progress-stalled`. The section boundary is now line-based and fence-aware (`cutProgressSection`): `## ` sub-headings stay inside, a fenced `# ` line is content, and a real H1 still ends the section. `ProgressTail` reads the same boundary, so the escalation quotes the section's true last line instead of the line before the fence. Change set: `pkg/sweepgate/task.go`, `pkg/sweepgate/task_test.go`, `pkg/sweepgate/testdata/progress_two_subheadings.md`, `CHANGELOG.md`. Task: 4b9d0998-f452-4ab1-b4e1-d9f0d780ddf2
 
