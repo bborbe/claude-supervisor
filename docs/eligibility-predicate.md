@@ -80,12 +80,20 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**`running` is the only reopen signal.** There is no stand-down rung: the old
-`standDownHolds` / `stopOutranksFlag` / `latestStop` comparison over
-`stopped`/`stop_date`/`flag_set_at` and the `<kind>--<slug>.stopped` marker is
-gone, from the tick and from the by-name open alike. A leftover `stopped: true` /
-`stop_date` on a page, or a leftover `.stopped` file, is read by nothing and
-changes nothing.
+**`running` is the preferred reopen signal; the stop mark is still read as its
+fallback.** The read is dual, and both halves are live on this branch:
+
+- `pkg/flagged_tick.go` still runs `standDownHolds` / `stopOutranksFlag` /
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and still wires
+  `StopMarkers` (`main_jobs.go`).
+- `pkg/open_park.go`'s `stopPark` prefers the page's `running: false` and falls
+  back to the legacy `stopped`/`stop_date` fields and the
+  `<kind>--<slug>.stopped` marker.
+
+So a leftover `stopped: true` / `stop_date` on a page, or a leftover `.stopped`
+file, **still holds a row**. Removing the fallback belongs to
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]],
+not here.
 
 ⚠️ **Nothing in the stop path clears `running` yet.** `managerfleet/stop.go` and
 the `task-/goal-standdown.py` scripts still clear only `flag` and write

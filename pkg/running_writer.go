@@ -6,7 +6,10 @@ package pkg
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 
 	"github.com/bborbe/errors"
 )
@@ -35,9 +38,24 @@ func (s VaultCLIRunningSetter) SetRunning(
 	ctx context.Context,
 	kind, vault, name string,
 ) error {
+	// The kind reaches argv, so it is validated against the three the tick knows
+	// rather than passed through: an unexpected value would otherwise become an
+	// arbitrary subcommand argument.
+	switch kind {
+	case "task", "goal", "topic":
+	default:
+		return errors.Wrapf(ctx, os.ErrInvalid, "unknown kind %q", kind)
+	}
+	if strings.TrimSpace(name) == "" {
+		return errors.Wrapf(ctx, os.ErrInvalid, "empty %s name", kind)
+	}
 	binary := s.Binary
 	if binary == "" {
 		binary = "vault-cli"
+	} else if !filepath.IsAbs(binary) {
+		// A relative override would resolve against PATH, so a caller could be made
+		// to exec an unrelated binary of the same name.
+		return errors.Wrapf(ctx, os.ErrInvalid, "binary %q is not an absolute path", binary)
 	}
 	// argv, no shell: the page name is vault-controlled and never interpolated.
 	out, err := exec.CommandContext( //nolint:gosec // argv is fixed; the name is one argv element
