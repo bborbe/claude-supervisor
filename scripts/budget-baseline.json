@@ -4,7 +4,7 @@
   "files": {
     "agents/fleet-drive.md": 52174,
     "agents/fleet-sweep-reader.md": 48474,
-    "agents/goal-drive.md": 152163,
+    "agents/goal-drive.md": 152075,
     "agents/goal-sweep-reader.md": 170151,
     "commands/fleet-loop.md": 6295,
     "commands/goal-drive.md": 10233,
