@@ -7,6 +7,7 @@ allowed-tools:
   - Glob
   - Task
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
+  - Bash(claude-wrapper:*)
   - Bash(wezterm cli list *)
   - Bash(wezterm cli get-text *)
   - Bash(git status *)
