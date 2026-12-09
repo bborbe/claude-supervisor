@@ -788,7 +788,7 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         # The sweep's own --save heals it; the next predicate is frozen.
@@ -811,7 +811,7 @@ class TestFrozenSettle(Base):
         # and the sweep's own `--save` writes it.
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.stale_digest()
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         rc, out = self.check("ATopic")
@@ -830,7 +830,7 @@ class TestFrozenSettle(Base):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(rec, fh)
         before = self.read_state("ATopic")
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 0, out)
         self.assertIn("FROZEN", out)
         self.assertEqual(self.read_state("ATopic"), before)
@@ -854,7 +854,7 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         self.assertIn("digest differs", out)
@@ -884,7 +884,7 @@ class TestFrozenSettle(Base):
         self.registry(sid, status="waiting")  # the worker now holds a gate
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         self.assertIn("live inputs moved", out)
@@ -909,7 +909,7 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         self.assertIn("live inputs moved", out)
@@ -932,7 +932,7 @@ class TestFrozenSettle(Base):
             json.dump({"version": 1, "holds": {sid: {"reason": "operator"}}}, fh)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         rc, out = self.check("ATopic")
@@ -949,7 +949,7 @@ class TestFrozenSettle(Base):
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
-        rc, out = self.predicate("--persist")
+        rc, out = self.predicate()
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
         self.assertIn("digest differs", out)
@@ -4319,6 +4319,20 @@ class TestActionRelevantDigest(Base):
     def test_a_membership_change_moves_the_digest(self):
         before = self._digest()
         self.task("AExtra", sid="", goals="AGoal")  # a new tracked row
+        self.assertNotEqual(self._digest(), before)
+
+    def test_a_box_tick_moves_the_digest(self):
+        """A checkbox tick changes the rendered `Met` cell, so it must move the digest.
+
+        The mtime conjunct that used to catch a tick is gone, so `met` is a digest input:
+        without it a worker ticking a Success-Criteria/Tasks box would replay a stale
+        `Met` cell (the reviewer's CHANGES_REQUESTED finding).
+        """
+        before = self._digest()
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("- [ ] one", "- [x] one"),
+        )
         self.assertNotEqual(self._digest(), before)
 
 
