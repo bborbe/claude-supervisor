@@ -580,6 +580,46 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
 			gomega.Expect(watching).To(gomega.BeEmpty())
 		})
+
+		// ⚠️ A HELD card — the store's ordinary shape for an answered permission
+		// card it has not delivered yet — is `open` with `answered_at` set, NOT
+		// `answered`. Reading state alone skipped it forever, and this arm is the
+		// only channel an operator-tier headless park has: the controller's answer
+		// route is tier-guarded and refuses it by design.
+		ginkgo.It("settles a held card that is open with an answered_at", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.State = "open"
+			item.AnsweredAt = time.Now().UTC().Format(time.RFC3339)
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.BeEmpty())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("allow"))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		// The other half of the same predicate: an open card that carries NO answer
+		// is not ours. Settling it would answer a gate the operator never decided.
+		ginkgo.It("leaves an open card with no answered_at alone", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.State = "open"
+			item.AnsweredAt = ""
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.BeEmpty())
+			gomega.Expect(watching).To(gomega.HaveKey("item-1"))
+		})
 	})
 })
 

@@ -149,3 +149,39 @@ var _ = ginkgo.Describe("spawnMode", func() {
 		gomega.Expect(spawnMode("mode: \"headless\"\n")).To(gomega.Equal("headless"))
 	})
 })
+
+// A name carrying an apostrophe is written by the vault as a YAML single-quoted
+// scalar with the apostrophe doubled (`''`). Read verbatim, the target matches no
+// page and the row is silently dropped — so every shape must be unescaped.
+var _ = ginkgo.Describe("unescapes YAML's doubled apostrophe in every shape", func() {
+	ginkgo.It("reads a block-list item", func() {
+		fm := fmOf("---\ngoals:\n  - '[[The Fleet''s Jobs]]'\n---\n")
+		gomega.Expect(FMWikilinks(fm, "goals")).To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("reads a quoted-wikilink scalar", func() {
+		fm := fmOf("---\ngoals: '[[The Fleet''s Jobs]]'\n---\n")
+		gomega.Expect(FMWikilinks(fm, "goals")).To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("reads a flow list", func() {
+		fm := fmOf("---\ngoals: ['[[The Fleet''s Jobs]]', '[[Other Goal]]']\n---\n")
+		gomega.Expect(FMWikilinks(fm, "goals")).
+			To(gomega.Equal([]string{"The Fleet's Jobs", "Other Goal"}))
+	})
+
+	ginkgo.It("reads a bare quoted item", func() {
+		fm := fmOf("---\ngoals:\n  - 'The Fleet''s Jobs'\n---\n")
+		gomega.Expect(FMWikilinks(fm, "goals")).To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("unescapes blocked_by through FMList", func() {
+		fm := fmOf("---\nblocked_by:\n  - '[[The Fleet''s Jobs]]'\n---\n")
+		gomega.Expect(FMList(fm, "blocked_by")).To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("leaves a name carrying no doubled apostrophe untouched", func() {
+		fm := fmOf("---\ngoals:\n  - '[[Goal One]]'\n---\n")
+		gomega.Expect(FMWikilinks(fm, "goals")).To(gomega.Equal([]string{"Goal One"}))
+	})
+})

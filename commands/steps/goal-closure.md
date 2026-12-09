@@ -52,7 +52,7 @@ inline citation on the same line. Never change the box's own text.
   claim it implements. A `[[task]]` or `[[goal]]` proves a box only when its own Success Criteria
   restate that box's outcome. If you cannot match them, the box has no evidence.
 - **Strip a wikilink alias** (`[[Name|alias]]` → `Name`) and run every page-sourced name,
-  `owner/repo` and tag through `closure-name-safe.py` (Step 1 below, single-quoted) before it
+  `owner/repo` and tag through `claude-wrapper closure-name-safe` (Step 1 below, single-quoted) before it
   reaches a command. On exit 1, the box has no evidence.
 - **No resolvable citation → leave the box `[ ]`.** Do not card a page whose work is still
   running, and never card the linked-tasks box: Step 0b produces its evidence. Once nothing
@@ -105,7 +105,7 @@ goal can close; the verb itself is the gate that would otherwise refuse on them.
 terminal status, so an aborted-but-still-linked task passes the verb's `closureMemberItems` check
 exactly as an unlinked one did — the link survives, and the task stays findable from the goal.
 
-1. List the linked tasks yourself. Run every task name through `closure-name-safe.py`
+1. List the linked tasks yourself. Run every task name through `claude-wrapper closure-name-safe`
    (single-quoted, Step 1 below). A name that fails holds the close: report it and close
    nothing this tick. Read each task's entries with
    `vault-cli task get "<task>" goals --output json --vault "<vault>"`. The JSON `value` is the
@@ -165,7 +165,7 @@ subject's Step 1.
    ⚠️ **Check the name first, with the script rather than with your own eye — and single-quote
    the check, which is the opposite of how the verb itself is quoted:**
    ```bash
-   python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/closure-name-safe.py" '<name>'
+   claude-wrapper closure-name-safe '<name>'
    ```
    ⚠️ **The single quotes are the gate.** Inside `"…"` the shell expands `$`, a backtick and `\`
    **before** the script runs, so a name carrying `$(…)` executes on the way in and the script
