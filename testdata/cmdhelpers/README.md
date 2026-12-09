@@ -60,6 +60,13 @@ deliberately — never to make a failing Go test pass.
   (0 opened, 1 not opened, 2 unreadable), the `⚙` glyph / ` (2)` suffix fold, the
   resume row, and the newest-row rule. The read's elapsed milliseconds are normalised
   to `<MS>`; `--now` is pinned so the window never depends on the wall clock.
+- `check_spawn_ledger.json` (`capture_batch6.py`) — the spawn-ledger gate over HTTP.
+  Each case serves a fixed ledger body at a fixed status and pins the whole report
+  (stdout and stderr, timing normalised) plus the exit code: a decided new worker, a
+  `config`-sourced one, a resume, an out-of-window row, a missing `mode_source`, an
+  undated row, a non-object row, an unreadable store, both `role: agent` cases with
+  their `role: human` / headless controls, an absent and a blank `role`, a resumed
+  agent row, a row failing both classes, and two offenders in sorted order.
 
 ## Known, intentional deviations
 
