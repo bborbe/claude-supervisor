@@ -66,8 +66,8 @@ check-spawn-target:
 check-open-hand-run:
 	@python3 scripts/check-open-hand-run.py
 
-check-worker-target:
-	@python3 scripts/check-worker-target.py
+check-worker-target: $(CHECK_BIN)
+	@$(CHECK_BIN) worker-target
 
 check-recording-step:
 	@python3 scripts/check-recording-step.py

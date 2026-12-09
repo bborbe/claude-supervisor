@@ -33,6 +33,7 @@ var registry = map[string]Func{
 	"round-gate-exit-code": runRoundGateExitCode,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
+	"worker-target":        runWorkerTarget,
 }
 
 // Run dispatches one check by name and returns its exit code. An unknown or
