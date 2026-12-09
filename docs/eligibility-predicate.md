@@ -83,10 +83,17 @@ reads; everything else is ignored.
 **`running` is the only reopen signal.** There is no stand-down rung: the old
 `standDownHolds` / `stopOutranksFlag` / `latestStop` comparison over
 `stopped`/`stop_date`/`flag_set_at` and the `<kind>--<slug>.stopped` marker is
-gone, from the tick and from the by-name open alike. A stopped row is one whose
-`running` was cleared — Stop on the board clears it, a `defer_date` parks it, and
-`status: hold` keeps it down. A leftover `stopped: true` / `stop_date` on a page,
-or a leftover `.stopped` file, is read by nothing and changes nothing.
+gone, from the tick and from the by-name open alike. A leftover `stopped: true` /
+`stop_date` on a page, or a leftover `.stopped` file, is read by nothing and
+changes nothing.
+
+⚠️ **Nothing in the stop path clears `running` yet.** `managerfleet/stop.go` and
+the `task-/goal-standdown.py` scripts still clear only `flag` and write
+`stopped`/`stop_date`/`.stopped`, so a row the tick opened keeps `running` and is
+reopened on the next tick even after a Stop. That is the sibling task
+[[supervisor stop Clears running and Writes No .stopped Marker]]'s arm and is out
+of scope here; until it lands, the two mechanisms to keep a row down are a future
+`defer_date` and `status: hold`. A stopped page is not one of them.
 
 A row that is **not flagged** is eligible only through `running`. The provenance
 refusal is therefore skipped for an unflagged running row: there is no flag to
