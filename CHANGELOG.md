@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port the wake's pane write — the composer confirmation, the swallowed-Enter re-press and the WOKEN/FAILED/UNVERIFIED split
 - feat: port the wake's pane lookup — the pid-to-tty-to-pane join, its five miss reasons and the transient retry
 - feat: port the wake's manager resolution — the union of both registries, with a live session outranking a newer dead one
 - feat: port the manager wake's decision to Go — the resolution branches, the hold guard and the typed prompt, with every side effect injected
