@@ -173,8 +173,8 @@ check-headless-reap-close:
 # and 5c are exactly that — yet they are the only two rows that ACT. Without the carve-out the
 # round delegates them read-only and prints a count it was told to print — measured 2026-11-01, a
 # round instructed its sub-agent to print `opened=0` and resumed none of the 8 rows it read `resume`.
-check-acting-legs:
-	@python3 scripts/check-acting-legs.py
+check-acting-legs: $(CHECK_BIN)
+	@$(CHECK_BIN) acting-legs
 
 # The open leg hands `/supervisor:open` the row's raw `name`, never the `shlex.quote`d `action`:
 # `Skill` runs no shell, so the escape survives literally and an apostrophe title reads as

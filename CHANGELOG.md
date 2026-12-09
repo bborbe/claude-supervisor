@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target` and `check-round-overlap` are ported to the `check` subcommand (`claude-wrapper check worker-target` / `round-overlap`) with identical stdout and exit codes, and the `.py` files plus `test_check_worker_target.py` / `test_check_round_overlap.py` are deleted. Change set: `pkg/check/worker_target.go`, `pkg/check/round_overlap.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-worker-target.py`, `scripts/check-round-overlap.py`, `scripts/tests/test_check_worker_target.py`, `scripts/tests/test_check_round_overlap.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check worker-target` / `round-overlap` / `acting-legs`) with identical stdout and exit codes, and the `.py` files plus their tests are deleted. Change set: `pkg/check/worker_target.go`, `pkg/check/round_overlap.go`, `pkg/check/acting_legs.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-worker-target.py`, `scripts/check-round-overlap.py`, `scripts/check-acting-legs.py`, `scripts/tests/test_check_worker_target.py`, `scripts/tests/test_check_round_overlap.py`, `scripts/tests/test_check_acting_legs.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.417.0
 
