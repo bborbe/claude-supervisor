@@ -8,11 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.425.2
+## Unreleased
 
 - feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap`, `check-acting-legs`, `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their seven `.py` scripts plus six tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 - feat: **the hand-back contract checks run as Go.** `check-handback-keys` and `check-handback-size` are ported to the `check` subcommand with identical stdout and exit codes across every mode, and their `.py` plus tests are deleted. `check-handback-size` reuses the Go `handbackLegs` registry, so the two share one source; `commands/steps/round-dispatch.md` now invokes `claude-wrapper check handback-size`, and `round-gate-exit-code` pins the new gate command. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
+## v0.425.2
 
 - fix: **a task parked by its parent goal's `defer_date` is classified `waiting`, not `broken`, and a `blocked_by` that resolves to no page is named `page-defect`.** `VaultAPIFlaggedRowsSource` read `defer_date` only from the task's record endpoint, so a task carrying no date of its own under a future-deferred goal fell through to the stall clock and counted `broken / progress-stalled` — measured on `1d64f08a` ([[Give Every Approved Task a Manager Who Owns Its Start, Not Just an Assignee]]) under [[Operator Oversees only Managers, not Workers]]. The subject index now carries each goal's `defer_date`, and a task with no date of its own inherits its parent goal's, so `heldStateReason` holds it and the classifier reports `waiting / deferred`. Separately, `blockersUnresolvable` now distinguishes an aborted blocker (a dead wait) from a title that resolves to no page (a broken reference): the latter is classified `page-defect: "<title>" resolves to no task or goal` instead of being folded into `blocked-never-clears`, and the blocker status index reads topics so an existing topic resolves as a real wait. Change set: `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_source.go`, `pkg/flagged_row_state.go`, `pkg/flagged_cache.go`, their tests, `CHANGELOG.md`. Task: 8e710205-69b3-4130-9d87-cae70eb2ce5c
 
