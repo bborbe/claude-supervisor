@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.419.0
 
 - feat: **`expired-defer` is a Go flag mode on `claude-wrapper`, and its Python is deleted.** `-expired-defer-mode text|json|check` with `-expired-defer-today` and the repeatable `-expired-defer-root`. Arguments, stdout and exit codes are unchanged — the `expired-defer=<n>` line the fleet sweep pastes into its digest, the `UNKNOWN (read failed)` token, the `--json` envelopes and the 0/2/3/10 codes — and the port is asserted against fixtures captured from the Python before its deletion (`testdata/fleet-sweep/expired_defer.json`). The three-root scan is now ctx-cancellable, which it was not while a full scan measured over 300 s. Verified on real input beside the Python at `origin/master`: both print `expired-defer=8`. `agents/fleet-sweep-reader.md` names the new mode. Change set: `pkg/expired_defer.go`, `pkg/expired_defer_test.go`, `main_expired_defer.go`, `main.go`, `testdata/fleet-sweep/expired_defer.json`, `agents/fleet-sweep-reader.md`, `CHANGELOG.md`. Task: ded0fe9b-9544-4c23-b0e4-ffb6ed3ca48f
 
