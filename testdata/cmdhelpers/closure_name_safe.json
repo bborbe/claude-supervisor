@@ -1,0 +1,74 @@
+[
+  {
+    "args": [
+      "plain-name"
+    ],
+    "exit": 0,
+    "stderr": "",
+    "stdout": "SAFE: 'plain-name'\n"
+  },
+  {
+    "args": [
+      "a b"
+    ],
+    "exit": 0,
+    "stderr": "",
+    "stdout": "SAFE: 'a b'\n"
+  },
+  {
+    "args": [
+      "quote\"inside"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "UNSAFE: 'quote\"inside' carries '\"' \u2014 do not interpolate it into a shell word\n"
+  },
+  {
+    "args": [
+      "dollar$sign"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "UNSAFE: 'dollar$sign' carries '$' \u2014 do not interpolate it into a shell word\n"
+  },
+  {
+    "args": [
+      "back`tick"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "UNSAFE: 'back`tick' carries '`' \u2014 do not interpolate it into a shell word\n"
+  },
+  {
+    "args": [
+      "back\\slash"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "UNSAFE: 'back\\\\slash' carries '\\\\' \u2014 do not interpolate it into a shell word\n"
+  },
+  {
+    "args": [
+      "mixed $ and `"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "UNSAFE: 'mixed $ and `' carries '$' '`' \u2014 do not interpolate it into a shell word\n"
+  },
+  {
+    "args": [
+      "single'quote"
+    ],
+    "exit": 0,
+    "stderr": "",
+    "stdout": "SAFE: \"single'quote\"\n"
+  },
+  {
+    "args": [
+      "tab\there"
+    ],
+    "exit": 0,
+    "stderr": "",
+    "stdout": "SAFE: 'tab\\there'\n"
+  }
+]
