@@ -22,6 +22,14 @@ import (
 // The child is a real shell process speaking the same JSONL protocol, because
 // what is under test is the point in the event stream where the verdict is
 // derived — a mock child would pin the mock, not the stream.
+// verdictTimeout is generous on purpose. The child is a real shell process and CI
+// runs this package alongside every other one (-p=18), so a 5 s budget is a
+// latency assertion the specs never mean to make. Measured 2026-12-09: four CI
+// runs failed across three specs in this file (`:123`, `:261`, `:148`), each
+// passing in isolation. Every spec here asserts ordering and terminal state, so a
+// longer budget costs nothing on the passing path.
+const verdictTimeout = "20s"
+
 var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	var (
 		ctx   context.Context
@@ -120,7 +128,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 
 		gomega.Eventually(func() string {
 			return patchStatusOf(patchFor(ledger, session.ID))
-		}, "5s").Should(gomega.Equal("done"))
+		}, verdictTimeout).Should(gomega.Equal("done"))
 
 		patch := patchFor(ledger, session.ID)
 		var result map[string]any
@@ -145,7 +153,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 
 		gomega.Eventually(func() string {
 			return patchStatusOf(patchFor(ledger, session.ID))
-		}, "5s").Should(gomega.Equal("error"))
+		}, verdictTimeout).Should(gomega.Equal("error"))
 	})
 
 	ginkgo.It("re-opens the row before writing the turn, so a fast result is the later write", func() {
@@ -170,7 +178,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 				return ""
 			}
 			return patchStatusOf(records[len(records)-1].patch)
-		}, "5s").Should(gomega.Equal("done"))
+		}, verdictTimeout).Should(gomega.Equal("done"))
 
 		// The FIRST write for this session must be the re-open. If the child's
 		// result could overtake it, a finished turn would be left reading
@@ -196,7 +204,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 
 		gomega.Eventually(func() string {
 			return patchStatusOf(patchFor(ledger, session.ID))
-		}, "5s").Should(gomega.Equal("error"))
+		}, verdictTimeout).Should(gomega.Equal("error"))
 
 		var result map[string]any
 		gomega.Expect(json.Unmarshal(patchFor(ledger, session.ID)["result"], &result)).
@@ -222,7 +230,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 			c := sup.sessions[session.ID]
 			sup.mutex.RUnlock()
 			return c.snapshot().State
-		}, "5s").Should(gomega.Equal(StateIdle))
+		}, verdictTimeout).Should(gomega.Equal(StateIdle))
 	})
 
 	// ⚠️ The spawn path and the adopt path each build a `child` by hand, and a
@@ -267,7 +275,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 
 		gomega.Eventually(func() string {
 			return patchStatusOf(patchFor(ledger, session.ID))
-		}, "5s").Should(gomega.Equal("done"))
+		}, verdictTimeout).Should(gomega.Equal("done"))
 
 		// A successor daemon over the same store adopts the surviving child and
 		// replays its event file, which contains that turn's result.
@@ -399,14 +407,14 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 			c := sup.sessions[session.ID]
 			sup.mutex.RUnlock()
 			return c.snapshot().State
-		}, "5s").Should(gomega.Equal(StateGenerating))
+		}, verdictTimeout).Should(gomega.Equal(StateGenerating))
 
 		cancel() // the SIGTERM that cancels the process context before the drain
 		gomega.Expect(os.WriteFile(release, nil, 0o600)).To(gomega.Succeed())
 
 		gomega.Eventually(func() string {
 			return patchStatusOf(patchFor(ledger.fake, session.ID))
-		}, "5s").Should(gomega.Equal("done"))
+		}, verdictTimeout).Should(gomega.Equal("done"))
 	})
 })
 
