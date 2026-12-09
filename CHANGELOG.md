@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a task whose frontmatter outgrows the 2048-byte head cap still resolves its `goals:`, so its parks reach its own manager instead of the fleet tier.** `fleet-board.py`'s `_load_task` read `frontmatter(_read(path, TASK_HEAD))`; a task file whose closing `---` sat past the cap returned `''`, `goals_of` answered `[]`, and the tier resolver fell through to the fleet manager — which cannot release a headless park. Measured 2026-12-09 on the loaded 0.416.1 copy: 134 of the private-personal vault's 15,122 task files sat past the cap and every sampled one answered `[]`. `_read_task_head` now reads the head and widens to the whole page when the frontmatter block does not close inside it — the same rule `session-scope.py`'s `_read_task` already applies — so the full read is paid only by the files that need it. Change set: `scripts/fleet-board.py`, `scripts/tests/test_fleet_board.py`, `CHANGELOG.md`. Task: 5a816190-7caa-49f1-8d7d-62a991dd4658
+
 ## v0.418.0
 
 - feat: **`send-delivery-drill` is a Go subcommand of `claude-wrapper`.** `claude-wrapper send-delivery-drill --pane-id … --i-spawned-this-pane` reproduces the swallowed-submit drop and proves it is the pane's state, not the text: a BUSY run types into a mid-turn pane and is expected to strand in the composer, an IDLE run types the same text into a settled pane and is expected to submit, and both read the pane back with `get-text` so the verdict is the pane's own state rather than the send's exit code. Ported from `scripts/send-delivery-drill.py` with identical flags, stdout and exit codes (0 reproduced, 1 not reproduced/partial, 2 refused or pane missing); the `.py` stays until `transport-read-check.py`'s SITE_LIST stops naming it. Change set: `pkg/senddeliverydrill/senddeliverydrill.go`, `pkg/senddeliverydrill/senddeliverydrill_test.go`, `main.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e

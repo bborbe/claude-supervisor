@@ -98,13 +98,13 @@ class TestRoleClassificationUnchanged(unittest.TestCase):
 
     def test_task_frontmatter_is_read_only_when_asked(self):
         reads = []
-        real = fb._read
+        real = fb._read_task_head
 
-        def counting(path, limit=None):
+        def counting(path):
             reads.append(path)
-            return real(path, limit)
+            return real(path)
 
-        fb._read = counting
+        fb._read_task_head = counting
         try:
             index = self._index()
             task_reads = [p for p in reads if "25 Tasks" in p]
@@ -114,7 +114,7 @@ class TestRoleClassificationUnchanged(unittest.TestCase):
                              "the later same-titled file with links wins, as before")
             self.assertEqual(index.goals_of("Unknown"), [])
         finally:
-            fb._read = real
+            fb._read_task_head = real
 
     def test_manager_role_does_not_depend_on_task_titles(self):
         registry = {
