@@ -138,8 +138,8 @@ absence alone does not say this run closed it. Every number is read from Step 4m
 
 **`NO-LOOP` counts only § 3.6's two real cases** — a manager with a live, non-terminal subject
 carrying runnable work and no loop, and a subject whose last actionable gate wake missed (a
-`MISS` line from `wake-misses.py`: `NO-MANAGER`, `NO-PANE`, `HEADLESS`, or a failed wake run),
-each subject counted once. Print `wake-misses.py`'s `measured` / `unmeasured` counts beside it;
+`MISS` line from `claude-wrapper wake-misses`: `NO-MANAGER`, `NO-PANE`, `HEADLESS`, or a failed wake run),
+each subject counted once. Print `claude-wrapper wake-misses`'s `measured` / `unmeasured` counts beside it;
 `measured=0` means no wake was checked, and the line says so rather than reading green. Terminal subjects and auto-quiet stand-downs are counted
 separately on the managers line and never make the verdict red. A run that reports a finished
 goal as "manager without a loop" has replaced one wrong number with another.

@@ -461,7 +461,7 @@ output — the fleet table.
   enforcement that does not exist.
 - **The goal round files the task an undriven SC/DoD box needs, and routes it by its door** —
   goal-round row 4d (`commands/steps/goal-plan-undriven.md`, decision in
-  `scripts/undriven-plan.py`). At most one file per goal per tick. A two-way row it filed
+  `claude-wrapper undriven-plan`). At most one file per goal per tick. A two-way row it filed
   is approved `--by manager` and opens through the ordinary `To open` path; a one-way row
   waits on the round's approve card; a wide-reach row gets a `### Decision:` block and a
   talk-through. Every other `phase: todo` row stays the operator's —
