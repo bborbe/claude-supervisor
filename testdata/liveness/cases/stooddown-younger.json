@@ -1,0 +1,9 @@
+{
+  "case": "stooddown-younger",
+  "script": "manager-liveness.py",
+  "args": ["--stood-down-past", "60"],
+  "why": "Negative case: a stand-down inside the bound is not a close candidate, so stdout is empty and the exit is still 0.",
+  "files": [
+    {"path": "goal--some-goal.stopped", "age_seconds": 600, "content": "@iso_mtime"}
+  ]
+}

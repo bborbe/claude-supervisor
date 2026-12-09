@@ -1,0 +1,9 @@
+{
+  "case": "stooddown-sleeping-excluded",
+  "script": "manager-liveness.py",
+  "args": ["--stood-down-past", "60"],
+  "why": "A sleep writes .sleeping, never .stopped, so a date-gated subject is excluded structurally however long it waits. Negative case with a 3 h age that would otherwise qualify.",
+  "files": [
+    {"path": "goal--sleeping-goal.sleeping", "age_seconds": 10800, "content": "@iso_mtime"}
+  ]
+}

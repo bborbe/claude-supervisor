@@ -1,0 +1,9 @@
+{
+  "case": "stooddown-unreadable",
+  "script": "manager-liveness.py",
+  "args": ["--stood-down-past", "60"],
+  "why": "An unreadable marker is reported on stderr and never guessed at; the scan still completes, so the exit is 0 and stdout stays empty.",
+  "files": [
+    {"path": "goal--broken-goal.stopped", "age_seconds": 7200, "content": "not-a-timestamp\n"}
+  ]
+}

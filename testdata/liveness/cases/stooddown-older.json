@@ -1,0 +1,9 @@
+{
+  "case": "stooddown-older",
+  "script": "manager-liveness.py",
+  "args": ["--stood-down-past", "60"],
+  "why": "A stand-down older than the bound is a close candidate: exactly one row, oldest first.",
+  "files": [
+    {"path": "goal--some-goal.stopped", "age_seconds": 7200, "content": "@iso_mtime"}
+  ]
+}
