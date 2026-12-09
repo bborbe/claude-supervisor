@@ -241,6 +241,13 @@ type Session struct {
 	// never fills it, so an empty LastEvent on a resume is the finding that the
 	// resumed child emitted nothing — not a lost record.
 	Stall *Stall `json:"stall,omitempty"`
+	// ResumeNotification reports that the CLI replayed an unfinished background
+	// task as a turn of its own on this child (`task_notification
+	// reason=unfinished_at_resume`).
+	//
+	// It is what lets a resume that dies before acting name the notification as
+	// the measured trigger instead of reporting an anonymous exit.
+	ResumeNotification bool `json:"resume_notification,omitempty"`
 }
 
 // Stall is the stall point of a child that rested in StateStarting until the

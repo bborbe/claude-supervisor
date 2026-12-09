@@ -10,6 +10,7 @@ allowed-tools:
   - mcp__supervisor__manager_drive
   - mcp__supervisor__manager_park
   - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - Bash(wezterm cli list:*)
   - Bash(wezterm cli get-text:*)
   - Bash(vault-cli:*)
