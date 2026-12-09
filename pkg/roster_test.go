@@ -32,8 +32,19 @@ func (s *rosterSupervisor) List(context.Context) ([]Session, error) {
 	return s.sessions, s.err
 }
 
-func (s *rosterSupervisor) Get(context.Context, string) (*Session, error) {
-	panic("Get is not used by the roster")
+func (s *rosterSupervisor) Get(_ context.Context, id string) (*Session, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	for _, session := range s.sessions {
+		if session.ID == id {
+			return &session, nil
+		}
+	}
+	// The resume path reads the spawned child's own state (awaitOpeningTurn). This
+	// fake has no child, so it reports an idle session; the suite's shortened bound
+	// (pkg_suite_test.go) makes that a 20 ms wait, not a minute.
+	return &Session{ID: id, State: StateIdle}, nil
 }
 
 func (s *rosterSupervisor) Send(context.Context, string, string) error {

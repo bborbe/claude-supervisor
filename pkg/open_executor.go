@@ -497,6 +497,14 @@ func (e *openExecutor) openHeadlessRow(
 	}
 	verdict.SessionID = session.ID
 	verdict.Bind = bind
+	// A resume is reported with a NON-EMPTY message so a caller can tell a
+	// delivered resume from the bare success it used to be indistinguishable from
+	// at call time. SpawnOpenHeadless only returns here after the child acted on
+	// its opening turn (or was still alive at the bound), so this message is
+	// earned, not assumed.
+	if decision.Resume != "" {
+		verdict.Message = "resumed; the opening turn started"
+	}
 	return verdict
 }
 
