@@ -196,7 +196,7 @@ func newE2EHarness(ctx context.Context) *e2eHarness {
 	)
 	mux := http.NewServeMux()
 	mux.Handle("/api/1.0/sessions", handler.Sessions(supervisor))
-	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, nil, locks))
+	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, nil, locks, handler.SessionExtras{}))
 	server.Config.Handler = mux
 	server.Start()
 

@@ -286,7 +286,7 @@ var _ = Describe("handler", func() {
 		sup := &fakeSupervisor{getErr: pkg.ErrSessionNotFound}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/nope", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
 
@@ -295,7 +295,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1","behavior":"allow"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 	})
 
@@ -304,7 +304,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1","answers":{"Pick one":"a"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 	})
 
@@ -315,7 +315,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))
 		Expect(sup.answerCalls).To(Equal(0))
 	})
@@ -325,7 +325,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1","behavior":"maybe"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))
 		Expect(sup.answerCalls).To(Equal(0))
 	})
@@ -338,7 +338,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1","kind":"bogus","tool_name":"Bash"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/question", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
@@ -349,7 +349,7 @@ var _ = Describe("handler", func() {
 		sup := &fakeSupervisor{}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodDelete, "/api/1.0/sessions/a/question/r1", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusNoContent))
 		Expect(sup.forgot).To(Equal([][2]string{{"a", "r1"}}))
 	})
@@ -359,7 +359,7 @@ var _ = Describe("handler", func() {
 		sup := &fakeSupervisor{}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodDelete, "/api/1.0/sessions/a/question/", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 		Expect(sup.forgot).To(BeEmpty())
 	})
@@ -372,7 +372,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"request_id":"r1","answers":{"Pick one":"a"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))
 	})
 
@@ -385,7 +385,7 @@ var _ = Describe("handler", func() {
 		}}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/events", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Header().Get("Content-Type")).To(Equal("text/event-stream"))
 		// Assert the payloads, not a frame count: the closing `event: end` frame
@@ -408,7 +408,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/events", nil)
 		req.Header.Set("Last-Event-ID", "2")
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		// The fake holds two events, numbered 0 and 1; resuming at 2 skips both and
 		// the stream closes because its live channel is already closed.
@@ -428,7 +428,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/events", nil)
 		req.Header.Set("Last-Event-ID", "0")
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).NotTo(ContainSubstring(`data: {"type":"assistant"}`),
 			"event 0 was already consumed; resuming from 0 must start at 1")
@@ -441,7 +441,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/events", nil)
 		req.Header.Set("Last-Event-ID", "2")
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusConflict))
 	})
 
@@ -450,7 +450,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/events", nil)
 		req.Header.Set("Last-Event-ID", "not-a-number")
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
@@ -474,7 +474,7 @@ var _ = Describe("handler", func() {
 	It("keeps the stream open past the server's WriteTimeout", func() {
 		live := make(chan pkg.Event, 1)
 		sup := &openSupervisor{live: live}
-		srv := httptest.NewUnstartedServer(handler.Session(sup, nil, pkg.NewSessionLocks()))
+		srv := httptest.NewUnstartedServer(handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}))
 		srv.Config.WriteTimeout = 100 * time.Millisecond
 		srv.Start()
 		defer srv.Close()
@@ -506,7 +506,7 @@ var _ = Describe("handler", func() {
 	It("flushes the response headers before the first event arrives", func() {
 		live := make(chan pkg.Event, 1) // never written to
 		sup := &openSupervisor{live: live}
-		srv := httptest.NewUnstartedServer(handler.Session(sup, nil, pkg.NewSessionLocks()))
+		srv := httptest.NewUnstartedServer(handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}))
 		srv.Start()
 		// Order matters: deferred LIFO, so connections are torn down BEFORE Close waits on
 		// them. Without the first defer a failed run hangs in Close instead of reporting.
@@ -537,7 +537,7 @@ var _ = Describe("handler", func() {
 		sup := &fakeSupervisor{}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/events", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
 	})
 
@@ -548,7 +548,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"compact"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusConflict))
 	})
 
@@ -557,7 +557,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"nope","confirm":"yes"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
@@ -565,7 +565,7 @@ var _ = Describe("handler", func() {
 		sup := &fakeSupervisor{}
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/1.0/sessions/a/commands", nil)
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
 	})
 
@@ -582,7 +582,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"compact","confirm":"yes"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		var got pkg.SequenceResult
@@ -609,7 +609,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"compact","confirm":"yes"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		var got pkg.SequenceResult
@@ -629,7 +629,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"text":"/cost"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/message", body)
-		handler.Session(&fakeSupervisor{}, nil, locks).ServeHTTP(rec, req)
+		handler.Session(&fakeSupervisor{}, nil, locks, handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusConflict))
 	})
 
@@ -639,7 +639,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"compact","confirm":"yes"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(&fakeSupervisor{}, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(&fakeSupervisor{}, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
 	})
 
@@ -648,7 +648,7 @@ var _ = Describe("handler", func() {
 		rec := httptest.NewRecorder()
 		body := strings.NewReader(`{"macro":"compact","confirm":"yes"}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/commands", body)
-		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(&fakeSupervisor{}, seq, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusConflict))
 	})
 })
@@ -662,7 +662,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/model",
 			strings.NewReader(`{"model":"new-model"}`))
-		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		var change pkg.ModelChange
 		Expect(json.Unmarshal(rec.Body.Bytes(), &change)).To(Succeed())
@@ -679,7 +679,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/model",
 			strings.NewReader(`{"model":"alias"}`))
-		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		var change pkg.ModelChange
 		Expect(json.Unmarshal(rec.Body.Bytes(), &change)).To(Succeed())
@@ -692,7 +692,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/model",
 			strings.NewReader(`{}`))
-		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
@@ -703,7 +703,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/model",
 			strings.NewReader(`{"model":"deepseek-v4-flash"}`))
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
 	})
 
@@ -725,7 +725,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/model",
 			strings.NewReader(`{"model":"deepseek-v4-flash"}`))
-		handler.Session(sup, seq, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, seq, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		var change pkg.ModelChange
 		Expect(json.Unmarshal(rec.Body.Bytes(), &change)).To(Succeed())
@@ -739,7 +739,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/permission-mode",
 			strings.NewReader(`{"mode":"acceptEdits"}`))
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(sup.permissionModes).To(Equal([]string{"acceptEdits"}))
 		// The body must carry the child's answer, not the caller's request — an
@@ -757,7 +757,7 @@ var _ = Describe("session change routes", func() {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/permission-mode",
 			strings.NewReader(`{"mode":"nonsense"}`))
-		handler.Session(sup, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 })

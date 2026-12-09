@@ -95,6 +95,18 @@ type SessionRegistry interface {
 	NamesForSession(ctx context.Context, sessionID string) ([]string, error)
 }
 
+// RegistryLocator is the optional half of a session registry that can report
+// the registry file backing a session.
+//
+// It is a separate interface rather than a SessionRegistry method so a test
+// fake that only needs the read methods is not forced to implement it. The
+// activity route type-asserts it and reports an empty location when absent.
+type RegistryLocator interface {
+	// Location returns the registry file backing a session, or "" when the
+	// registry does not list it.
+	Location(ctx context.Context, sessionID string) (string, error)
+}
+
 // NewSessionRegistry creates a SessionRegistry over dir.
 //
 // dir defaults to ~/.claude/sessions when empty.
@@ -113,6 +125,9 @@ type registryFile struct {
 	Status    string `json:"status"`
 	Cwd       string `json:"cwd"`
 	Name      string `json:"name"`
+	// path is the file the entry was read from, recorded so Location can report
+	// the real registry file rather than deriving a name the registry never used.
+	path string
 }
 
 func (r *sessionRegistry) directory(ctx context.Context) (string, error) {
@@ -156,6 +171,7 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 		if entry.SessionID == "" || entry.PID <= 0 {
 			continue
 		}
+		entry.path = filepath.Join(dir, name.Name())
 		result = append(result, entry)
 	}
 	return result, nil
@@ -202,7 +218,7 @@ func (r *sessionRegistry) Live(ctx context.Context) ([]RegistryEntry, error) {
 		if !pidAlive(entry.PID) {
 			continue
 		}
-		live = append(live, RegistryEntry(entry))
+		live = append(live, registryEntryOf(entry))
 	}
 	return live, nil
 }
@@ -215,9 +231,22 @@ func (r *sessionRegistry) Entries(ctx context.Context) ([]RegistryEntry, error) 
 	}
 	entries := make([]RegistryEntry, len(all))
 	for i, entry := range all {
-		entries[i] = RegistryEntry(entry)
+		entries[i] = registryEntryOf(entry)
 	}
 	return entries, nil
+}
+
+// registryEntryOf copies the exported fields of a registryFile onto a
+// RegistryEntry. A direct conversion would fail now that registryFile also
+// carries the file path, which is an internal detail the public type omits.
+func registryEntryOf(entry registryFile) RegistryEntry {
+	return RegistryEntry{
+		PID:       entry.PID,
+		SessionID: entry.SessionID,
+		Status:    entry.Status,
+		Cwd:       entry.Cwd,
+		Name:      entry.Name,
+	}
 }
 
 // Named returns the session ids registered under a tab title.
@@ -262,6 +291,23 @@ func (r *sessionRegistry) NamesForSession(ctx context.Context, sessionID string)
 		names = append(names, entry.Name)
 	}
 	return names, nil
+}
+
+// Location returns the registry file backing a session, or "" when unlisted.
+func (r *sessionRegistry) Location(ctx context.Context, sessionID string) (string, error) {
+	if sessionID == "" {
+		return "", nil
+	}
+	all, err := r.entries(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range all {
+		if entry.SessionID == sessionID {
+			return entry.path, nil
+		}
+	}
+	return "", nil
 }
 
 // pidAlive reports whether a pid names a running process.
@@ -406,6 +452,19 @@ type TranscriptReader interface {
 	Answered(ctx context.Context, sessionID string, cwd *string, toolUseID string) (bool, error)
 }
 
+// TranscriptMtimeReader is the optional half of a transcript reader that can
+// report a transcript file's modification time.
+//
+// It is a separate interface rather than a TranscriptReader method so a test
+// fake that only needs the other reads is not forced to implement it. The
+// activity route type-asserts it and reports no transcript time when absent.
+type TranscriptMtimeReader interface {
+	// Mtime returns the transcript file's modification time, or nil when the
+	// session has no transcript on disk — a tab that has not spoken yet, which is
+	// a normal state rather than a failure.
+	Mtime(ctx context.Context, sessionID string, cwd *string) (*time.Time, error)
+}
+
 // NewTranscriptReader creates a TranscriptReader.
 //
 // now is injected rather than read from the clock: the held duration of a tool
@@ -436,6 +495,27 @@ type transcriptReader struct {
 // a roster sweep reads every worker — reading each file whole would turn one
 // status call into a read of the fleet's entire history.
 const transcriptTailBytes = 256 * 1024
+
+// Mtime returns the transcript file's modification time, or nil when absent.
+func (t *transcriptReader) Mtime(
+	ctx context.Context,
+	sessionID string,
+	cwd *string,
+) (*time.Time, error) {
+	path, err := t.transcriptPath(ctx, sessionID, cwd)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, errors.Wrapf(ctx, err, "stat transcript %q failed", path)
+	}
+	mtime := info.ModTime()
+	return &mtime, nil
+}
 
 // transcriptPath resolves ~/.claude/projects/<cwd-slug>/<session-id>.jsonl.
 //
