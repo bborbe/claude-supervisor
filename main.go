@@ -346,6 +346,11 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
+	// A registered subcommand name is a one-shot helper, never the daemon. It runs
+	// before flag.Parse so the helper's own flags never reach the global flag set.
+	if code, handled := dispatchSubcommand(os.Args); handled {
+		os.Exit(code)
+	}
 	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
 	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
 	// asked-ledger claim --session …` is the Go replacement for
@@ -392,6 +397,8 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The sweep-buckets read is another one-shot: it reads, prints and exits.
+	maybeRunSweepBuckets(ctx)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their
