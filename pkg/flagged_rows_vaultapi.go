@@ -86,10 +86,17 @@ type VaultAPIFlaggedRowsSource struct {
 }
 
 // subjectIndex is what one scan of a vault's subject pages yields: the goal →
-// topic map, and every subject's recorded manager session.
+// topic map, every subject's recorded manager session, and each goal's own
+// `defer_date`.
 type subjectIndex struct {
 	TopicOf  map[string]string
 	Sessions map[string]string
+	// DeferDateOf is each goal's `defer_date`, keyed by vault + goal title. A task
+	// carries its own `defer_date` on its record endpoint; the parent goal's date
+	// lives only on the goal's list projection. Without this map a task under a
+	// deferred goal — carrying no date of its own — read as a stalled row and
+	// counted broken, although it waits on a date that will pass on its own.
+	DeferDateOf map[string]string
 }
 
 // Rows asks vault-api which rows are eligible and enriches each answer.
@@ -158,7 +165,7 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			if ok {
 				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy
 				// is already the filtered list, so this sees exactly what the tick holds.
-				row.BlockedNeverClears, row.BlockedUnresolvable = blockersUnresolvable(
+				row.BlockedNeverClears, row.BlockedUnresolvable, row.BlockedPageDefect = blockersUnresolvable(
 					row.BlockedBy, item.Vault, kind.Kind, statuses,
 				)
 				rows = append(rows, row)
@@ -231,7 +238,11 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 // An outage is returned rather than swallowed: a half-built index resolves owners
 // wrongly and silently, which is worse than a skipped tick.
 func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectIndex, error) {
-	index := subjectIndex{TopicOf: map[string]string{}, Sessions: map[string]string{}}
+	index := subjectIndex{
+		TopicOf:     map[string]string{},
+		Sessions:    map[string]string{},
+		DeferDateOf: map[string]string{},
+	}
 	for _, kind := range []string{"goal", "topic"} {
 		items, err := s.Client.ListAll(ctx, kind)
 		if err != nil {
@@ -245,6 +256,12 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 			if item.SessionID != "" {
 				index.Sessions[vaultSubjectKey(item.Vault, kind, item.Title)] = item.SessionID
 			}
+			// A goal's defer_date is the only place a task's inherited park lives.
+			// Recorded before the topic-only branch below, because a goal is never a
+			// topic and would otherwise be skipped.
+			if kind == "goal" && strings.TrimSpace(item.DeferDate) != "" {
+				index.DeferDateOf[vaultSubjectKey(item.Vault, "goal", item.Title)] = item.DeferDate
+			}
 			if kind != "topic" {
 				continue
 			}
@@ -256,6 +273,46 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 		}
 	}
 	return index, nil
+}
+
+// parentGoalDeferDate returns the first non-empty `defer_date` among a task's
+// parent goals, or "".
+//
+// The task endpoint serves only the task's own date, so a task parked by its
+// parent goal has no date of its own to read. The goal titles on the task's list
+// projection are wikilinks; `wikilinkTitle` normalises them to the same title the
+// goal index is keyed by. A task with no goals, or whose goals carry no date,
+// answers "" and keeps the task's own (empty) reading.
+func (index subjectIndex) parentGoalDeferDate(vault string, goals []string) string {
+	for _, goal := range goals {
+		title := wikilinkTitle(goal)
+		if deferDate := index.DeferDateOf[vaultSubjectKey(vault, "goal", title)]; strings.TrimSpace(deferDate) != "" {
+			return deferDate
+		}
+	}
+	return ""
+}
+
+// rowDeferred reports whether the row waits on a date that will pass on its own.
+//
+// The task's own `defer_date` is authoritative when present. Only a task with no
+// date of its own inherits its parent goal's, and only the task kind is inherited:
+// a goal's own date is already read from its list projection. `rowForItem` calls
+// this rather than inlining it because that function is at its funlen budget.
+func (s VaultAPIFlaggedRowsSource) rowDeferred(
+	kind string, task sweepgate.Task, item VaultAPIRow, index subjectIndex,
+) bool {
+	if sweepgate.IsDeferred(s.now(), task) {
+		return true
+	}
+	if kind != "task" || strings.TrimSpace(task.DeferDate) != "" {
+		return false
+	}
+	parentDeferDate := index.parentGoalDeferDate(item.Vault, item.Goals)
+	if parentDeferDate == "" {
+		return false
+	}
+	return sweepgate.IsDeferred(s.now(), sweepgate.Task{DeferDate: parentDeferDate})
 }
 
 // vaultSubjectKey namespaces a subject by its vault, so two vaults that both have
@@ -298,23 +355,27 @@ func subjectLivenessInVault(
 	return &live
 }
 
-// blockerStatus holds the two status indexes a blocker resolves against: task
-// titles and goal titles, each vault-qualified and case-folded. A `blocked_by`
-// may name either kind — a task blocked by an open goal is waiting on it, not
-// broken — so both are read once per tick.
+// blockerStatus holds the status indexes a blocker resolves against: task, goal
+// and topic titles, each vault-qualified and case-folded. A `blocked_by` may name
+// any of the three kinds — a task blocked by an open goal or topic is waiting on
+// it, not broken — so all three are read once per tick. Including topics is what
+// keeps a valid topic blocker from reading as a page defect.
 type blockerStatus struct {
-	tasks, goals map[string]string
+	tasks, goals, topics map[string]string
 }
 
-// statusFor resolves a blocker name against tasks first, then goals. ok is false
-// only when the name resolves to neither, which is the one case that reads "no
-// such subject".
+// statusFor resolves a blocker name against tasks, then goals, then topics. ok is
+// false only when the name resolves to none of them, which is the one case that
+// reads "no such subject".
 func (b blockerStatus) statusFor(vault, name string) (status string, ok bool) {
 	key := blockerName(name)
 	if s, found := b.tasks[vaultSubjectKey(vault, "task", key)]; found {
 		return s, true
 	}
 	if s, found := b.goals[vaultSubjectKey(vault, "goal", key)]; found {
+		return s, true
+	}
+	if s, found := b.topics[vaultSubjectKey(vault, "topic", key)]; found {
 		return s, true
 	}
 	return "", false
@@ -335,10 +396,10 @@ func statusIndexFrom(ctx context.Context, client VaultAPIClient, kind string) (m
 	return statuses, nil
 }
 
-// blockerStatuses reads every task and goal status once per tick. The task read
-// is what the old scan did by reading each blocker's file; the goal read is new —
-// without it a blocker naming an open goal misses the map and reads
-// `blocked-never-clears` instead of waiting on the goal.
+// blockerStatuses reads every task, goal and topic status once per tick. The task
+// read is what the old scan did by reading each blocker's file; the goal and topic
+// reads are new — without them a blocker naming an open goal or topic misses the
+// map and reads `blocked-never-clears` instead of waiting on it.
 func (s VaultAPIFlaggedRowsSource) blockerStatuses(ctx context.Context) (blockerStatus, error) {
 	tasks, err := statusIndexFrom(ctx, s.Client, "task")
 	if err != nil {
@@ -348,7 +409,11 @@ func (s VaultAPIFlaggedRowsSource) blockerStatuses(ctx context.Context) (blocker
 	if err != nil {
 		return blockerStatus{}, err
 	}
-	return blockerStatus{tasks: tasks, goals: goals}, nil
+	topics, err := statusIndexFrom(ctx, s.Client, "topic")
+	if err != nil {
+		return blockerStatus{}, err
+	}
+	return blockerStatus{tasks: tasks, goals: goals, topics: topics}, nil
 }
 
 // openBlockersOf drops the blockers the index reports as completed. "Cannot verify
@@ -382,26 +447,33 @@ func openBlockersOf(blockers []string, vault, kind string, statuses blockerStatu
 // blocker to fix, and the row's page still shows the blocker looking
 // satisfied — so the card is the only place the cause is named.
 //
+// `pageDefect` separates the two dead ends the reader could not tell apart: an
+// ABORTED blocker is a real wait that ended, while a blocker whose title resolves
+// to no page at all is a broken reference in the row's own `blocked_by`. The
+// classifier names the latter as `page-defect` rather than folding it into
+// `blocked-never-clears`, because the fix is to repair the row's page, not to
+// chase a blocker that does not exist.
+//
 // An absent key is read as "no such subject", which is safe only because the
 // caller has already failed the whole read when the status indexes could not be
 // built — so a missing entry here is absence, not an unreadable store.
 func blockersUnresolvable(
 	blockers []string, vault, kind string, statuses blockerStatus,
-) (string, bool) {
+) (string, bool, bool) {
 	if len(blockers) == 0 || kind != "task" {
-		return "", false
+		return "", false, false
 	}
 	for _, name := range blockers {
 		title := wikilinkTitle(name)
 		status, ok := statuses.statusFor(vault, name)
 		if !ok {
-			return fmt.Sprintf("%q resolves to no task or goal", title), true
+			return fmt.Sprintf("%q resolves to no task or goal", title), true, true
 		}
 		if status == "aborted" {
-			return fmt.Sprintf("%q is aborted", title), true
+			return fmt.Sprintf("%q is aborted", title), true, false
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // taskFields is the page-only enrichment rowForItem applies to a task row.
@@ -526,7 +598,12 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	if !reportable(task) {
 		return FlaggedRow{}, false, nil
 	}
-	deferred := sweepgate.IsDeferred(s.now(), task)
+	// A task's own `defer_date` is the record endpoint's; a parent goal's lives on
+	// the goal's list projection. A task with no date of its own that sits under a
+	// deferred goal waits on that goal's date exactly as a task with its own does,
+	// so the row is held and classified `deferred` rather than reported stalled.
+	// The task's own date wins when both exist: it is the more specific park.
+	deferred := s.rowDeferred(kind, task, item, index)
 	normalisedRole := normaliseRole(task.Role)
 	live := rowLiveness(task.Session, liveByID, verdictErr)
 

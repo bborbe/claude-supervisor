@@ -65,9 +65,10 @@ func Session(
 	supervisor pkg.Supervisor,
 	sequencer pkg.Sequencer,
 	locks *pkg.SessionLocks,
+	extras SessionExtras,
 	guards ...pkg.PermissionTierGuard,
 ) http.Handler {
-	routes := Routes(supervisor, sequencer, locks, guards...)
+	routes := Routes(supervisor, sequencer, locks, extras, guards...)
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		rest := strings.TrimPrefix(req.URL.Path, "/api/1.0/sessions/")

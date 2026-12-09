@@ -248,12 +248,14 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
        IFS= read -r -d '' LREF
        IFS= read -r -d '' REC
        IFS= read -r -d '' PAY
+       IFS= read -r -d '' SUBJ
        IFS= read -r -d '' PLAN
        while IFS= read -r -d '' o; do OPT+=(--option "$o"); done
      } < <(printf '%s' "$row" | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
 fields = [r["dedup_key"], r["liveness_ref"], r["recommend"], r["payload"],
+          r.get("subject_page", ""),
           json.dumps({"row_card": True, "blockers": [r]})] + list(r["options"])
 sys.stdout.write("\0".join(fields) + "\0")')
      STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
@@ -264,6 +266,7 @@ sys.stdout.write("\0".join(fields) + "\0")')
        --payload "$PAY" \
        "${OPT[@]}" --recommend "$REC" \
        ${LREF:+--liveness-ref "$LREF"} \
+       ${SUBJ:+--subject-page "$SUBJ"} \
        --risk routine)
      printf '%s\n' "$OUT"
      ID=$(printf '%s\n' "$OUT" | sed -n 's/^ITEM_ID: //p')
