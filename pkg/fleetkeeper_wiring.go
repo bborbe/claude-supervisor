@@ -610,38 +610,6 @@ func NewFleetKeepaliveProbe(now libtime.CurrentDateTimeGetter) func(context.Cont
 // fleetKeepaliveExit is the INNER probe's contract — not the keeper's own exit.
 var fleetKeepaliveExit = map[string]int{"ok": 0, "stale": 10, "unknown": 2}
 
-// NewSessionLivenessProbe answers one session's liveness word from
-// `session-liveness.py`'s EXIT CODE.
-//
-// ⚠️ The exit code, never the text: the script prints `ABSENT` to stderr and exits 1.
-// This is a different script from the three this task ports, so it stays exec'd.
-func NewSessionLivenessProbe() func(context.Context, string) string {
-	return func(ctx context.Context, sessionID string) string {
-		if sessionID == "" {
-			return "UNKNOWN"
-		}
-		_, _, code, err := runScript(ctx, PythonBin,
-			expandedDir(SupervisorScriptsDir+"/session-liveness.py"), "--check", sessionID)
-		if err != nil {
-			return "UNKNOWN"
-		}
-		switch code {
-		case 0:
-			return "LIVE"
-		case 1:
-			return "ABSENT"
-		case 2:
-			return "UNKNOWN"
-		case 3:
-			return "AMBIGUOUS"
-		case 4:
-			return "MALFORMED"
-		default:
-			return "UNKNOWN"
-		}
-	}
-}
-
 // NewAttentionAskPoster posts one card and returns its item id, empty on failure.
 //
 // ⚠️ `--producer-id` is mandatory here, not a nicety: `attention-ask.py` defaults the

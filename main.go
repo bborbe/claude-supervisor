@@ -816,8 +816,15 @@ func lifecycleJobs(
 				ProjectsDir: fleetProjectsDir,
 				WrapperBin:  pkg.DefaultClaudeWrapperBin,
 				Keepalive:   pkg.NewFleetKeepaliveProbe(now),
-				Verdicts:    pkg.NewSessionLivenessProbe(),
-				Notify:      pkg.NewAttentionAskPoster(expandHome(*attentionAskScriptFlag)),
+				Verdicts: func(ctx context.Context, sessionID string) string {
+					// Master's probe is the canonical one: it requires the ABSENT word on
+					// stderr before trusting exit 1, so an I/O error never becomes
+					// permission to resume.
+					verdict, _ := pkg.NewSessionLivenessProbe(
+						pkg.SupervisorScriptsDir+"/session-liveness.py")(ctx, sessionID)
+					return verdict
+				},
+				Notify: pkg.NewAttentionAskPoster(expandHome(*attentionAskScriptFlag)),
 			}),
 		},
 		// The daily metric over the store the exit recorder writes. It is the

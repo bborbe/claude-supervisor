@@ -47,6 +47,11 @@ func KeepaliveEffectForVerdict(ctx context.Context, verdict string) (KeepaliveEf
 		// resumed. `kept` is right — there is nothing to act on — but the reason
 		// names it, so a retired manager is distinguishable from an armed one.
 		return KeepaliveEffect{Result: KeepaliveResultKept, Reason: "stand-down"}, nil
+	case "page-defect":
+		// The page records no session id, but a LIVE session carries this subject's
+		// manager name — the PAGE lost its id. Nothing is acted on (opening a second
+		// manager is the failure the verdict prevents), so `kept` with the reason.
+		return KeepaliveEffect{Result: KeepaliveResultKept, Reason: "page-defect"}, nil
 	case "leave", "jump", "stopped", "sleeping", "working":
 		return KeepaliveEffect{Result: KeepaliveResultKept, Reason: verdict}, nil
 	case "cannot-tell":

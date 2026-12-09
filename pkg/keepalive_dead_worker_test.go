@@ -39,7 +39,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		acts := &[]actCall{}
 		return &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) { return decisions, nil },
-			Claim:     granting(),
+			Claim:     func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
 				*acts = append(*acts, actCall{verdict: verdict, decision: decision})
 				return nil
@@ -244,7 +244,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 				}
 				return HoldNotHeld, nil
 			},
-			Claim: granting(),
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act: func(_ context.Context, verdict string, decision LapsedManagerDecision) error {
 				*acts = append(*acts, actCall{verdict: verdict, decision: decision})
 				return nil
@@ -273,7 +273,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 					Verdict:   "resume",
 				}}, nil
 			},
-			Claim:   granting(),
+			Claim:   func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act:     func(context.Context, string, LapsedManagerDecision) error { return nil },
 			Pending: store,
 			Now:     libtime.NewCurrentDateTime(),
@@ -299,7 +299,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 				}, nil
 			},
 			Hold:  func(context.Context, string) (HoldState, error) { return HoldUnknown, nil },
-			Claim: granting(),
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -398,7 +398,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return nil, errors.New(ctx, "script crashed")
 			},
-			Claim: granting(),
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}
 
@@ -415,7 +415,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return []DeadWorkerDecision{{Vault: "v", Task: "t1", SessionID: "s1", Verdict: "resume"}}, nil
 			},
-			Claim: granting(),
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act: func(context.Context, string, LapsedManagerDecision) error {
 				return errors.New(ctx, "open surface exploded")
 			},
@@ -434,7 +434,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			gomega.Expect(err).To(gomega.HaveOccurred())
 		},
 		ginkgo.Entry("no decision source", &DeadWorkerProcedure{
-			Claim: granting(),
+			Claim: func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 			Act:   func(context.Context, string, LapsedManagerDecision) error { return nil },
 		}),
 		ginkgo.Entry("no claim source", &DeadWorkerProcedure{
@@ -443,7 +443,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 		}),
 		ginkgo.Entry("no act", &DeadWorkerProcedure{
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) { return nil, nil },
-			Claim:     granting(),
+			Claim:     func(context.Context, string, string, string, string) (bool, error) { return true, nil },
 		}),
 	)
 })
