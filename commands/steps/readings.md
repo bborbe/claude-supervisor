@@ -8,6 +8,24 @@ user-invocable: false
 
 When: every tick — take all seven readings (commands in the step)
 
+⚠️ **Run the gate before the first reading.** It hashes the inputs the readings render — each tracked row's `status`, `phase`, liveness of its owned ids (DEATH only), `blocked_by`, `defer_date` and membership, plus each owned session's attention events and open-card state — and answers `NOCHANGE` when none of them moved:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+  --tasks-dir "<vault>/<tasks-dir>" --save
+gate_rc=$?
+```
+
+⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0` and the gate is skipped on a round that moved.
+
+**`gate_rc` 10 (`CHANGE <reason>`)** → take every reading below, exactly as before.
+
+**`gate_rc` 0 (`NOCHANGE`)** → take **no** reading. Print one line — `readings: skipped (digest unchanged)` — and continue to the next step. ⚠️ **The line is not optional:** a skipped round and a dead round must never render the same.
+
+**`gate_rc` 2** → the gate could not read its inputs. Take every reading (fail-open) and print `readings: gate refused — <the stderr reason>` beside them. A refusal is never a skip.
+
+⚠️ **A row crossing the frozen-file threshold is a change even though no hashed input moved** — its rendered cell flips while the digest stands still. Pass `--frozen-crossing` when this round's frozen-tree predicate fires, so the readings re-render the row that just went quiet.
+
 ## The plugin staleness reading — who is executing an old body
 
 Every tick prints the fleet's spread across plugin versions:

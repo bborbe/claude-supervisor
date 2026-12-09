@@ -103,7 +103,7 @@ once, reading its step file yourself:
 | 9 | Verify a named cause | `steps/cause-verify.md` |
 | 10 | Escalate — render the material and route it; row 11 asks | `steps/escalate.md` |
 | 12 | Covered-subject invariant — when a covered subject's manager is live | `steps/covered-subject-invariant.md` |
-| 15 | Readings — every round, dispatch `supervisor:round-readings-reader` | `steps/readings.md` |
+| 15 | Readings — every round, gated: skipped when the fleet-readings digest is unchanged | `steps/readings.md` |
 | 16 | Flagged batch card — every round; one card for the approval-only rows, never an approval | `steps/flagged-batch-card.md` |
 | 16b | Flagged drive — every round, after row 16; one card for the blocked rows' blockers. On an ANSWERED card it approves the confirmed `approve` rows and appends every confirmed row to `flagged-drive/to-open.txt`; it never opens — the manager's round tail does | `steps/flagged-drive.md` |
 | 18 | Persist — only when the snapshot path is missing or its write failed | `steps/persist.md` |
