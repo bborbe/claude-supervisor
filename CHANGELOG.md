@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: add the liveness parity fixture harness — the frozen reference closure, the age-based recipe materialiser and the golden generator for porting the daemon's three exec'd liveness verdicts to Go
+- docs: add the liveness verdicts in Go spec
+
 ## v0.422.1
 
 - fix: **the gate-owner filter recognises a goal manager by its subject page, so a pre-field `spawn_agent(role="manager")` spawner no longer re-escalates its workers' gates to the declaring topic.** A spawn-ledger record with no `role: manager` read as a worker, so `spawner_verdict()` emitted `worker-spawner` to every watcher — including the topic that declares the worker's goal — while the spawner's own watcher emitted `own-worker`, typing one park into two manager panes and burning one manager turn off the park's 15-minute deny window. `_subject_is_manager()` now reads the goal pages' `claude_session_id` stamps (`Scope.managers`) and drops `peer-manager` when the spawner is a goal manager by subject; the goal manager's `own-worker` stays the single wake, and a worker-spawned worker (stamped on no goal page) still emits `worker-spawner`. Change set: `scripts/gate-owner-filter.py`, `scripts/session-scope.py`, `scripts/tests/test_gate_owner_filter.py`, `CHANGELOG.md`.
