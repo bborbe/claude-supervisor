@@ -39,7 +39,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 BASELINE = REPO / "scripts" / "budget-baseline.json"
 BODY_MAX = 30 * 1024
-TICK_MAX = 10 * 1024
+# Raised 10240 -> 10278 (2026-12-09): commands/goal-drive.md, the manager-loop wakeup
+# target, gained the required `Bash(attention-controller-board-count:*)` grant for the
+# board-count line its goal-gates step runs. 10278 is the smallest fit for that one
+# grant line (10233 + 45); the cap stays tight, it is a budget not a law.
+TICK_MAX = 10278
 SCAN_DIRS = ("commands", "agents", "skills")
 
 #: Wakeup targets that carry no `-tick` suffix, so the glob below cannot find them.
