@@ -29,7 +29,7 @@ Check all three, in order. If any one fails, **do nothing**: answer no park, dis
 3. **Ownership.** Each `list_agents` row **carrying a park** — a `pending_question` with a `request_id`, or a non-empty `pending_permissions` — carries its own `agent_id` and `session_id`. Run:
 
    ```bash
-   python3 $P/own-park-check.py --self "$CLAUDE_CODE_SESSION_ID" --session <worker-session-id> [--session …]
+   claude-wrapper own-park-check --self "$CLAUDE_CODE_SESSION_ID" --session <worker-session-id> [--session …]
    ```
 
    Only workers printed as `OWN <sid>` are in scope. `REFUSE` lines are out of scope, and so is any row whose `session_id` is empty. **Any non-zero exit** (`2` = unreadable ledger or no session id of your own; anything else = the check itself failed) → skip with `own-parks: skipped — ownership unverifiable`. This server only holds its own workers' parks (a `rehydrated` row's `pending_permissions` is always `[]` — its `pending_question` is **not**, which is exactly why the ownership check rather than the field is what bounds this step). The check is still needed: a worker whose ledger row is missing, or names another spawner, is not provably this session's.

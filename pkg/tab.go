@@ -430,6 +430,12 @@ const (
 	composerDeadline = 8 * time.Second
 	confirmDeadline  = 8 * time.Second
 	panePollInterval = 100 * time.Millisecond
+	// startSendAttempts is the send-attempt bound a start command gets before it
+	// is reported as not delivered. A start command opens a whole manager turn, so
+	// one swallowed Enter must not cost the row its session: three attempts into
+	// the same pane recover a swallowed Enter without spawning a second tab or
+	// re-typing a message that already landed.
+	startSendAttempts = 3
 )
 
 // SendWhenReady waits for an empty composer, types text and confirms the submit
@@ -439,8 +445,8 @@ const (
 // drawn-but-occupied composer is swallowed (2026-09-20, 81 ms and 137 ms after a
 // placeholder sample), and the send's exit code reports only that keystrokes
 // reached the pty — true whether or not anything submitted. So the verdict is
-// the pane's own output, and an unconfirmed submit is retried once with a bare
-// Enter before being reported as a failure.
+// the pane's own output, and an unconfirmed submit is retried with a bare Enter
+// before being reported as a failure.
 func SendWhenReady(
 	ctx context.Context,
 	tabs TabClient,
@@ -477,7 +483,7 @@ func SendWhenReadyWith(
 	ready func(string) bool,
 	confirmed func(screen, message string) bool,
 ) error {
-	return sendWhenReady(ctx, tabs, paneID, text, now, composerDeadline, ready, confirmed)
+	return sendWhenReady(ctx, tabs, paneID, text, now, composerDeadline, 2, ready, confirmed)
 }
 
 // SendWhenReadyWithin is SendWhenReady with the composer wait given by the
@@ -496,11 +502,20 @@ func SendWhenReadyWithin(
 	now libtime.CurrentDateTimeGetter,
 	wait time.Duration,
 ) error {
-	return sendWhenReady(ctx, tabs, paneID, text, now, wait, ComposerReady, SubmissionConfirmedVisible)
+	return sendWhenReady(
+		ctx, tabs, paneID, text, now, wait, startSendAttempts, ComposerReady, SubmissionConfirmedVisible,
+	)
 }
 
-// sendWhenReady is the shared ready-gated send, with the composer wait as a
-// parameter so the spawn and open paths can choose their own bound.
+// sendWhenReady is the shared ready-gated send, with the composer wait and the
+// send-attempt bound as parameters so the spawn and open paths can choose their
+// own.
+//
+// The message is typed once; each later attempt re-presses Enter. Re-typing is
+// deliberately NOT done: a message that already landed would then run twice, and
+// a bare Enter is harmless on an empty composer. So a retry recovers a swallowed
+// Enter (the dominant failure) without ever double-submitting; a message whose
+// keystrokes were entirely lost is reported as not delivered, not re-typed.
 func sendWhenReady(
 	ctx context.Context,
 	tabs TabClient,
@@ -508,6 +523,7 @@ func sendWhenReady(
 	text string,
 	now libtime.CurrentDateTimeGetter,
 	composerTimeout time.Duration,
+	attempts int,
 	ready func(string) bool,
 	confirmed func(screen, message string) bool,
 ) error {
@@ -517,22 +533,27 @@ func sendWhenReady(
 	if err := tabs.SendText(ctx, paneID, text); err != nil {
 		return err
 	}
-	if confirmSubmissionWith(ctx, tabs, paneID, text, now, confirmed) {
-		return nil
-	}
-	// The Enter was swallowed. An extra Enter on an empty composer is harmless,
-	// so one retry is cheaper than reporting a message that never ran.
-	if err := tabs.SendText(ctx, paneID, ""); err != nil {
-		return err
-	}
-	if confirmSubmissionWith(ctx, tabs, paneID, text, now, confirmed) {
-		return nil
+	sends := 1
+	for {
+		if confirmSubmissionWith(ctx, tabs, paneID, text, now, confirmed) {
+			return nil
+		}
+		if sends >= attempts {
+			break
+		}
+		// Re-press Enter — harmless on an empty composer, and it submits a message
+		// whose first Enter was swallowed.
+		if err := tabs.SendText(ctx, paneID, ""); err != nil {
+			return err
+		}
+		sends++
 	}
 	return errors.Errorf(
 		ctx,
-		"pane %s never showed the message as submitted — the keystrokes reached the pty "+
-			"but the Enter did not take effect, so the message must not be reported as delivered",
+		"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
+			"reached the pty but the message did not run, so it must not be reported as delivered",
 		paneID,
+		sends,
 	)
 }
 
