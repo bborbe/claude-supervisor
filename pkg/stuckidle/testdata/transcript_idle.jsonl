@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"start work"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"working on it"}]}}
