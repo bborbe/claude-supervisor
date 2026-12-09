@@ -149,6 +149,12 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
+**The park gate no longer reads a stop.** `Park` returns a `.sleeping` marker or a future
+`defer_date`, and nothing else; a `.stopped` file and a page's `stopped`/`stop_date` are read by
+no path here. A stopped subject is one whose `running` was cleared, which is not a park — the
+by-name open never refused it, and does not now. `force: true` still overrides the two parks that
+remain, and an unreadable marker still fails closed.
+
 ## Vault-family guard
 
 A daemon serves exactly one vault **family** — the vault it was launched for and every vault
