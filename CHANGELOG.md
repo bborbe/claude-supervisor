@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.426.0
+## Unreleased
 
 - chore: **this repo opts into automatic Go updates.** `.maintainer.yaml` gains `goUpdate: autoUpdate: true`, so the Go-version watcher may open update PRs. Change set: `.maintainer.yaml`, `CHANGELOG.md`.
+
+## v0.426.0
+
 - feat: **batch 4 of the make-lint-checks port runs as Go.** `check-manager-proposal-row`, `check-own-parks-routing` and `check-spawn-target` are ported to the `check` subcommand (`claude-wrapper check manager-proposal-row|own-parks-routing|spawn-target`) with identical stdout and exit codes, and their three `.py` scripts plus the two tests are deleted. Parity is pinned by `pkg/check/checks_batch4_test.go` (fixture specs plus a shipped-tree spec asserting each check's exact success line). The two prose references that named the deleted scripts — `commands/steps/own-parks.md` and `docs/fleet-surface.md` — now name the Go check. Change set: `pkg/check/manager_proposal_row.go`, `pkg/check/own_parks_routing.go`, `pkg/check/spawn_target.go`, `pkg/check/checks_batch4_test.go`, `pkg/check/check.go`, `Makefile`, `commands/steps/own-parks.md`, `docs/fleet-surface.md`, deleted `scripts/check-manager-proposal-row.py`, `scripts/check-own-parks-routing.py`, `scripts/check-spawn-target.py`, `scripts/tests/test_check_manager_proposal_row.py`, `scripts/tests/test_check_spawn_target.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **batch 3 of the make-lint-checks port runs as Go.** `check-necessity-templates` is ported to the `check` subcommand (`claude-wrapper check necessity-templates`) with identical stdout and exit codes, and the `.py` script plus `test_check_necessity_templates.py` are deleted. Parity is pinned by `pkg/check/checks_batch3_test.go` — seven fixture specs over the row shapes, the retired goal-sentence source, the `product:` row and the consumer's serving-row rule, plus a shipped-tree spec asserting the exact success line. Change set: `pkg/check/necessity_templates.go`, `pkg/check/checks_batch3_test.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-necessity-templates.py`, `scripts/tests/test_check_necessity_templates.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
