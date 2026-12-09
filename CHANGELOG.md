@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.425.2
 
 - feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap`, `check-acting-legs`, `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their seven `.py` scripts plus six tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
