@@ -30,7 +30,7 @@ var _ = Describe("session inbox route", func() {
 	serve := func(method, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, "/api/1.0/sessions/abc/inbox", strings.NewReader(body))
-		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+		handler.Session(sup, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 		return rec
 	}
 
