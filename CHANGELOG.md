@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.422.0
 
 - feat: **the fleet round's board line now runs the Go `attention-controller-board-count` instead of `scripts/attention-board.py`.** The three invocation sites (`commands/steps/needs-input.md`, `commands/steps/drive.md`, `commands/steps/goal-gates.md`) now run the installed binary directly (it exits 3 with `board unavailable` when the board is unreachable); the prose mention in `commands/goal-loop.md` names the binary. The Python script and its `scripts/tests/test_attention_board.py` are deleted. Output, flags (`--store` / `--timeout` / `--json`) and exit codes (0 / 3) are identical — the port lives in `bborbe/attention-controller` `cmd/board-count` and was merged as bborbe/attention-controller#467. Part of [[Port the attention-controller Client Scripts to the attention-controller Go Service]]. Change set: `commands/steps/needs-input.md`, `commands/steps/drive.md`, `commands/steps/goal-gates.md`, `commands/goal-loop.md`, `scripts/attention-board.py` (deleted), `scripts/tests/test_attention_board.py` (deleted), `CHANGELOG.md`. Task: 8873a117-f1e3-471e-89fe-266f646a5c19
 
