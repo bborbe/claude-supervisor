@@ -75,7 +75,7 @@ var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
 	postAnswer := func(sup *fakeSupervisor, body string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/1.0/sessions/a/answer", strings.NewReader(body))
-		handler.Session(sup, nil, pkg.NewSessionLocks(), guard).ServeHTTP(recorder, req)
+		handler.Session(sup, nil, pkg.NewSessionLocks(), handler.SessionExtras{}, guard).ServeHTTP(recorder, req)
 		return recorder
 	}
 
