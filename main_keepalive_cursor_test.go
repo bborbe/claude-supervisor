@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -40,14 +42,43 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 		saved = nil
 		saveCalls = 0
 		scriptName = ""
-		original := keepaliveScript
+		// The topic tier decides in Go now; its two probes are stubbed and the
+		// page it reads is written into a temp vault, so the fixture exercises the
+		// REAL decider (page read → loop probe → verdict) without a live fleet.
+		vaultDir := ginkgo.GinkgoT().TempDir()
+		topicDir := filepath.Join(vaultDir, "23 Topics")
+		gomega.Expect(os.MkdirAll(topicDir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(topicDir, "Collaborative AI Workspace.md"),
+			[]byte("---\nclaude_session_id: 94c5889a-4287-42b6-8eb5-59e803e93571\n---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+
+		originalDecide := newTopicKeepaliveDecide
+		newTopicKeepaliveDecide = func(_, subject, branch string) *pkg.TopicKeepaliveDecider {
+			return &pkg.TopicKeepaliveDecider{
+				VaultPath: vaultDir,
+				Subject:   subject,
+				Branch:    branch,
+				Session: func(context.Context, string) (string, error) {
+					return pkg.SessionVerdictLive, nil
+				},
+				Loop: func(context.Context, string, string, string) (string, string, error) {
+					return pkg.LoopStateStopped, "", nil
+				},
+				Store: pkg.NewTopicKeepaliveStore(vaultDir, subject, branch),
+			}
+		}
+		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
+
+		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
 				scriptName = name
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
-		ginkgo.DeferCleanup(func() { keepaliveScript = original })
+		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
 	})
 
 	ginkgo.It("saves the evaluated topic page as the cursor, so the next tick starts after it", func() {
@@ -68,10 +99,10 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			Cap:    20,
 		}
 
-		_, err := newManagerDecide(lister, vaults, "topic")(ctx)
+		decision, err := newManagerDecide(lister, vaults, "topic")(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(scriptName).To(gomega.Equal("topic-keepalive.py"))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
 		gomega.Expect(saveCalls).To(gomega.Equal(1), "a tick that never advances re-evaluates the same page forever")
 		gomega.Expect(saved).To(gomega.Equal(map[string]string{
 			"private-personal": "Collaborative AI Workspace",

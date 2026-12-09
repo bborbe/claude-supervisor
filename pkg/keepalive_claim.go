@@ -20,31 +20,30 @@ type KeepaliveScriptRunner func(ctx context.Context, args ...string) (string, in
 
 // KeepaliveClaim takes the resume claim for one session of one subject.
 //
-// ⚠️ **The vault and the subject are not optional, and neither is cosmetic.**
-// `topic-keepalive.py` declares `--vault` and `--subject` as `required=True`, so
-// a call carrying only `--claim-resume` exits 2 before the claim is attempted —
-// and the claim file's own path is derived from both
-// (`<state_path(vault, subject, branch)>.<token>.claim`). Measured 2026-12-05:
-// every `action=dead-worker` tick logged `claim <sid> printed no verdict (exit
-// 2)`, 1085 times, and no dead worker was ever resumed.
+// ⚠️ **The vault and the subject are not optional, and neither is cosmetic.** The
+// claim file's path is derived from both
+// (`<state_path(vault, subject, branch)>.<token>.claim`), so a claim taken
+// without them cannot be found — or released — by the record that follows. The
+// script-backed predecessor required `--vault` and `--subject` for the same
+// reason; measured 2026-12-05, every `action=dead-worker` tick logged
+// `claim <sid> printed no verdict (exit 2)` 1085 times and no dead worker was
+// ever resumed.
 type KeepaliveClaim func(ctx context.Context, vaultPath, subject, branch, sessionID string) (bool, error)
 
-// NewKeepaliveClaim builds the resume-claim adapter over `topic-keepalive.py`.
+// NewTopicKeepaliveClaim builds the topic tier's resume claim over the store the
+// decider reads.
 //
-// ⚠️ **It shells out rather than creating the claim file itself.** The claim is
-// an `O_EXCL` file whose name is `<state_path>.<_claim_token(sid)>.claim`, and the
-// token derivation is the script's. Re-deriving it in Go would be a second
-// definition of the one thing that decides whether two writers collide — and a
-// second definition that is *subtly* different fails exactly the way the guard
-// exists to prevent: both writers win.
+// It no longer shells out: the claim is an `O_EXCL` file whose name and token
+// derivation are now Go's, in one place (`TopicKeepaliveStore`), so the deciding
+// probe and the acting step cannot disagree about which file decides the race.
 //
-// The two words the script answers with are opposite-handed: `claim-taken` means
-// THIS writer won and may act; `claimed` means another writer holds it.
-func NewKeepaliveClaim(run KeepaliveScriptRunner) KeepaliveClaim {
-	return func(ctx context.Context, vaultPath, subject, branch, sessionID string) (bool, error) {
-		if run == nil {
-			return false, errors.New(ctx, "keepalive claim has no script runner")
-		}
+// The return is the acting step's answer: true means THIS writer won and may act;
+// false means another writer holds a fresh claim.
+func NewTopicKeepaliveClaim() KeepaliveClaim {
+	return func(
+		ctx context.Context,
+		vaultPath, subject, branch, sessionID string,
+	) (bool, error) {
 		if sessionID == "" {
 			return false, errors.New(ctx, "keepalive claim needs a session id")
 		}
@@ -57,26 +56,7 @@ func NewKeepaliveClaim(run KeepaliveScriptRunner) KeepaliveClaim {
 		if branch == "" {
 			branch = "topic"
 		}
-		output, code, err := run(ctx,
-			"--vault", vaultPath,
-			"--subject", subject,
-			"--branch", branch,
-			"--claim-resume", sessionID,
-		)
-		if err != nil {
-			return false, errors.Wrapf(ctx, err, "claim %s failed", sessionID)
-		}
-		verdict, parseErr := ParseTopicKeepaliveVerdict(ctx, output)
-		if parseErr != nil {
-			return false, errors.Wrapf(ctx, parseErr, "claim %s printed no verdict (exit %d)", sessionID, code)
-		}
-		switch verdict {
-		case "claim-taken":
-			return true, nil
-		case "claimed":
-			return false, nil
-		default:
-			return false, errors.Errorf(ctx, "claim %s answered %q (exit %d)", sessionID, verdict, code)
-		}
+		refusal := NewTopicKeepaliveStore(vaultPath, subject, branch).TakeClaim(sessionID)
+		return refusal == "", nil
 	}
 }
