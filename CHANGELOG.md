@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a task parked by its parent goal's `defer_date` is classified `waiting`, not `broken`, and a `blocked_by` that resolves to no page is named `page-defect`.** `VaultAPIFlaggedRowsSource` read `defer_date` only from the task's record endpoint, so a task carrying no date of its own under a future-deferred goal fell through to the stall clock and counted `broken / progress-stalled` — measured on `1d64f08a` ([[Give Every Approved Task a Manager Who Owns Its Start, Not Just an Assignee]]) under [[Operator Oversees only Managers, not Workers]]. The subject index now carries each goal's `defer_date`, and a task with no date of its own inherits its parent goal's, so `heldStateReason` holds it and the classifier reports `waiting / deferred`. Separately, `blockersUnresolvable` now distinguishes an aborted blocker (a dead wait) from a title that resolves to no page (a broken reference): the latter is classified `page-defect: "<title>" resolves to no task or goal` instead of being folded into `blocked-never-clears`. Change set: `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_rows_source.go`, `pkg/flagged_row_state.go`, `pkg/flagged_cache.go`, their tests, `CHANGELOG.md`. Task: 8e710205-69b3-4130-9d87-cae70eb2ce5c
+
 ## v0.425.0
 
 - feat: **stop readers prefer `running`**: the by-name open's page stand-down now reads the page's `running` field — an explicit false is the stand-down, and an absent `running` is not, so a pre-cutover page is unchanged. The legacy `stopped`/`stop_date` page pair and the `.stopped` marker stay as fallbacks until the cutover deletes them: a worker's bare stop writes `stopped: true` with no state file, so dropping the page read would let the by-name open resume a task the tick still holds.
