@@ -132,7 +132,15 @@ func RunUnclaimableTasks(
 		roots = resolved
 	}
 
-	found, unreadableCount := UnclaimableScan(ctx, roots)
+	found, unreadableCount, cancelled := UnclaimableScan(ctx, roots)
+	if cancelled {
+		// ⚠️ A cancelled walk is a FAILED read, never a short one. Rendering the rows it
+		// reached would print a complete-looking count for a partial scan — the exact
+		// false-quiet this section exists to prevent. `expired-defer` fails the same way.
+		fmt.Fprintln(stdout, "unclaimable:")
+		fmt.Fprintln(stdout, "  UNKNOWN (read failed — scan cancelled)")
+		return UnclaimableExitNoRoots
+	}
 	unreadable = unreadableCount
 	recent := make([]UnclaimableRow, 0)
 	undated := make([]UnclaimableRow, 0)
@@ -278,12 +286,16 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 // the number of files it could not read.
 //
 // ⚠️ **The walk is cancellable**, so a caller whose turn ends stops rather than reading
-// a few thousand task files nobody will render.
-func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int) {
+// a few thousand task files nobody will render — and `cancelled` is returned so the
+// caller can refuse to render a partial scan as a complete one. A silent break here is
+// the "partial scan reads clean" failure this section exists to prevent.
+func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int, bool) {
 	found := make([]UnclaimableRow, 0)
 	unreadable := 0
+	cancelled := false
 	for _, root := range roots {
 		if ctx.Err() != nil {
+			cancelled = true
 			break
 		}
 		entries, err := os.ReadDir(root)
@@ -293,6 +305,7 @@ func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int
 		}
 		for _, entry := range entries {
 			if ctx.Err() != nil {
+				cancelled = true
 				break
 			}
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
@@ -328,7 +341,7 @@ func UnclaimableScan(ctx context.Context, roots []string) ([]UnclaimableRow, int
 		}
 		return found[i].File > found[j].File
 	})
-	return found, unreadable
+	return found, unreadable, cancelled
 }
 
 // UnclaimableFrontmatter returns a task file's frontmatter fields, and ok=false when the

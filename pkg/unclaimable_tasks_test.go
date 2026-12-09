@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -157,10 +158,27 @@ func TestRunUnclaimableTasksJSONEnvelope(t *testing.T) {
 	}
 }
 
+// TestUnclaimableScanReportsCancellation pins the false-clean guard: a cancelled walk
+// must be reported as cancelled so the caller renders UNKNOWN instead of a count of
+// whatever it happened to reach.
+func TestUnclaimableScanReportsCancellation(t *testing.T) {
+	root := writeUnclaimableTree(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, _, cancelled := UnclaimableScan(ctx, []string{root})
+	if !cancelled {
+		t.Fatal("a cancelled scan reported complete — it would render a partial count as clean")
+	}
+}
+
 func TestUnclaimableScan(t *testing.T) {
 	fixture := loadUnclaimableFixture(t)
 	root := writeUnclaimableTree(t)
-	found, unreadable := UnclaimableScan(t.Context(), []string{root})
+	found, unreadable, cancelled := UnclaimableScan(t.Context(), []string{root})
+	if cancelled {
+		t.Fatal("an uncancelled scan reported cancelled")
+	}
 	if unreadable != 0 {
 		t.Fatalf("unreadable = %d, want 0", unreadable)
 	}

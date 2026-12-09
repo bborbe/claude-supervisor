@@ -3,7 +3,7 @@ name: goal-sweep-reader
 description: Compute the worker sweep's read-and-render half — read a tracked task set, classify into the bucket set the vault's own runbook declares, extract full session-id sets with `python3 scripts/session-ids.py` (by field, never by line start, never by shape), flag orphan candidates and live collisions, render the status table, and — when the caller passes the topic's member goals — read topic-level necessity, reporting which tasks are needed, which are the goal's product, and which advance nothing. Use when a sweep command (`/supervisor:goal-loop` or `/supervisor:goal-status`) needs that computation, which is both of them on every run. Never probes liveness, never acts, and writes exactly one thing — the rendered payload, at the deterministic path the gate reads.
 model: sonnet
 tools: Read, Bash
-allowed-tools: Bash(grep:*), Bash(python3:*), Bash(head:*), Bash(wc:*), Bash(find:*), Bash(stat:*)
+allowed-tools: Bash(grep:*), Bash(python3:*), Bash(head:*), Bash(wc:*), Bash(find:*), Bash(stat:*), Bash(claude-wrapper:*)
 color: yellow
 ---
 
