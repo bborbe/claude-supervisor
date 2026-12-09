@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -45,6 +46,15 @@ func assertRun(label string, want recordedRun, stdout, stderr string, exit int) 
 		return
 	}
 	gomega.Expect(stderr).To(gomega.Equal(want.Stderr), label+": stderr")
+}
+
+// materialise writes a captured file tree under root.
+func materialise(root string, tree map[string]string) {
+	for relative, body := range tree {
+		path := filepath.Join(root, relative)
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+	}
 }
 
 var _ = ginkgo.Describe("command helper parity", func() {
@@ -130,6 +140,15 @@ var _ = ginkgo.Describe("command helper parity", func() {
 		}
 	})
 })
+
+// substitute replaces the fixture's `<DIR>` placeholder with the test's root.
+func substitute(args []string, root string) []string {
+	out := make([]string, len(args))
+	for index, arg := range args {
+		out[index] = strings.ReplaceAll(arg, "<DIR>", root)
+	}
+	return out
+}
 
 var _ = ginkgo.Describe("subcommand dispatch", func() {
 	ginkgo.It("registers this batch's helpers", func() {
