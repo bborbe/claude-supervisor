@@ -7,6 +7,7 @@ allowed-tools:
   - Glob
   - Task
   - Bash(python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/*)
+  - Bash(claude-wrapper:*)
   - Bash(wezterm cli list *)
   - Bash(wezterm cli get-text *)
   - Bash(git status *)
@@ -93,7 +94,7 @@ render the same.
    to come first, which is how a busy session with open boxes was once told its work was done.
    Apply the **stamp rule** ([`docs/fleet-surface.md` § Session stamps](../docs/fleet-surface.md)):
    a session may carry many stamps, but **at most one on an open task**. Run
-   `python3 "$S/stamp-check.py" "<tasks_dir>" --json` and report from its document — never count
+   `claude-wrapper stamp-check "<tasks_dir>" --json` and report from its document — never count
    stamps by hand. **FAIL** on any `violations` entry (one stamp on 2+ open tasks), naming the stamp
    and every open file. List `suspects` as findings without failing — a creating session's stamp
    left on an open task that `metrics_sessions` shows someone else worked. Report the `permitted`
