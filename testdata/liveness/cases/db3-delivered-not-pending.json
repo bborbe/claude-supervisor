@@ -1,0 +1,9 @@
+{
+  "case": "db3-delivered-not-pending",
+  "script": "manager-liveness.py",
+  "args": ["--delivered", "goal--a"],
+  "why": "Negative case: a slug with no pending entry is idempotent, not an error. The sender acks every slug it was told about, and one can be superseded between the check and the ack.",
+  "files": [
+    {"path": "liveness-pending.json", "content": "{}\n"}
+  ]
+}

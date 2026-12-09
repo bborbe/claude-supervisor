@@ -1,0 +1,8 @@
+{
+  "case": "db4-stop-happy",
+  "script": "manager-liveness.py",
+  "args": ["--stop", "--subject=some goal", "--branch=goal"],
+  "why": "The stand-down writes .stopped and .reset and prints the slug. CLAUDE_CODE_SESSION_ID is cleared because the reference runs its caller-liveness guard whenever it is set, and the generator would otherwise inherit the operator's session and silently take a different branch.",
+  "env": {"CLAUDE_CODE_SESSION_ID": "", "CLAUDE_SESSION_ID": ""},
+  "files": []
+}

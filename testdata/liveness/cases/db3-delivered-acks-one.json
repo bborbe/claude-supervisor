@@ -1,0 +1,9 @@
+{
+  "case": "db3-delivered-acks-one",
+  "script": "manager-liveness.py",
+  "args": ["--delivered", "goal--a"],
+  "why": "The ack moves one slug from owed to reported and prints the ack line. It stores the CROSSING time, not now, so a manager that re-armed while the report was owed still starts a new lapse.",
+  "files": [
+    {"path": "liveness-pending.json", "content": "{\"goal--a\": {\"detected_at\": 1700000000.0, \"detail\": \"cadence aged\", \"attempts\": 0, \"last_error\": null, \"emits\": 1}}\n"}
+  ]
+}

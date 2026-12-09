@@ -1,0 +1,11 @@
+{
+  "case": "db4-stop-legacy-migrated",
+  "script": "manager-liveness.py",
+  "args": ["--stop", "--subject=some goal", "--branch=goal"],
+  "why": "A pre-split unprefixed record is retired in the same write, and a legacy .stopped is RENAMED onto the prefixed twin rather than removed — deleting it would destroy a stand-down still in force.",
+  "env": {"CLAUDE_CODE_SESSION_ID": "", "CLAUDE_SESSION_ID": ""},
+  "files": [
+    {"path": "some-goal.cadence", "age_seconds": 3600, "content": "1700000000\n"},
+    {"path": "some-goal.stopped", "age_seconds": 7200, "content": "@iso_mtime"}
+  ]
+}

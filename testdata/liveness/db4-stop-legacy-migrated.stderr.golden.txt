@@ -1,0 +1,2 @@
+migrated legacy some-goal (cadence)
+migrated legacy some-goal.stopped -> goal--some-goal.stopped

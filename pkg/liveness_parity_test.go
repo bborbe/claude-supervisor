@@ -39,21 +39,21 @@ const (
 
 // parityRecipe is one `testdata/liveness/cases/*.json`.
 type parityRecipe struct {
-	Case  string `json:"case"`
-	Script string `json:"script"`
-	Args  []string `json:"args"`
-	Files []struct {
-		Path       string `json:"path"`
+	Case   string   `json:"case"`
+	Script string   `json:"script"`
+	Args   []string `json:"args"`
+	Files  []struct {
+		Path       string  `json:"path"`
 		AgeSeconds float64 `json:"age_seconds"`
-		Content    string `json:"content"`
+		Content    string  `json:"content"`
 	} `json:"files"`
 	Dirs []string          `json:"dirs"`
 	Env  map[string]string `json:"env"`
 }
 
-// materialize writes the recipe under dest and returns the instant it was built
-// against. It mirrors `testdata/liveness/materialize.py`; a divergence between the
-// two would make every golden unreachable, so the renderer is the same code path.
+// materialize writes the recipe under dest. It mirrors
+// `testdata/liveness/materialize.py`; a divergence between the two would make
+// every golden unreachable, so the renderer is the same code path.
 func (r parityRecipe) materialize(dest string, now time.Time) error {
 	for _, dir := range r.Dirs {
 		if err := os.MkdirAll(filepath.Join(dest, dir), 0o755); err != nil {
@@ -80,8 +80,21 @@ func (r parityRecipe) materialize(dest string, now time.Time) error {
 	return nil
 }
 
-// stoodDownBound is the bound a recipe's `--stood-down-past <minutes>` asks for.
-func (r parityRecipe) stoodDownBound() (time.Duration, error) {
+// argValue returns the value of `--name=value` or `--name value`.
+func (r parityRecipe) argValue(name string) string {
+	for i, arg := range r.Args {
+		if strings.HasPrefix(arg, "--"+name+"=") {
+			return strings.TrimPrefix(arg, "--"+name+"=")
+		}
+		if arg == "--"+name && i+1 < len(r.Args) {
+			return r.Args[i+1]
+		}
+	}
+	return ""
+}
+
+// bound returns the bound a recipe's `--stood-down-past <minutes>` asks for.
+func (r parityRecipe) bound() (time.Duration, error) {
 	if len(r.Args) < 2 {
 		return 0, fmt.Errorf("recipe %s has no bound argument", r.Case)
 	}
@@ -95,48 +108,103 @@ func (r parityRecipe) stoodDownBound() (time.Duration, error) {
 var _ = ginkgo.Describe("liveness parity", func() {
 	ctx := context.Background()
 
-	ginkgo.Describe("--stood-down-past", func() {
-		ginkgo.It("reproduces every golden byte for byte", func() {
-			recipes, err := filepath.Glob(filepath.Join(parityCaseDir, "*.json"))
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(recipes).NotTo(gomega.BeEmpty())
-
-			checked := 0
-			for _, recipePath := range recipes {
-				raw, readErr := os.ReadFile(recipePath)
-				gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
-				var recipe parityRecipe
-				gomega.Expect(json.Unmarshal(raw, &recipe)).To(gomega.Succeed())
-				if recipe.Script != "manager-liveness.py" || len(recipe.Args) == 0 ||
-					recipe.Args[0] != "--stood-down-past" {
-					continue
-				}
-				checkStoodDownCase(ctx, recipe)
-				checked++
-			}
-			// A glob that silently matches nothing would make this test vacuous.
-			gomega.Expect(checked).To(gomega.BeNumerically(">=", 4))
-			ginkgo.GinkgoWriter.Printf("stood-down-past cases checked=%d", checked)
-		})
+	ginkgo.It("reproduces every golden byte for byte", func() {
+		recipes := loadRecipes()
+		checked := map[string]int{}
+		for _, recipe := range recipes {
+			checkCase(ctx, recipe)
+			checked[recipe.Args[0]]++
+		}
+		// A glob that silently matches nothing would make this test vacuous, and a
+		// verb with no case would let its port ship unproven.
+		for _, verb := range []string{"--stood-down-past", "--delivered", "--stop"} {
+			gomega.Expect(checked[verb]).To(gomega.BeNumerically(">=", 2),
+				"verb %s needs at least one positive and one negative case", verb)
+		}
+		ginkgo.GinkgoWriter.Printf("parity cases checked=%v", checked)
 	})
 })
 
-// checkStoodDownCase replays one recipe and compares it to its goldens.
-func checkStoodDownCase(ctx context.Context, recipe parityRecipe) {
-	bound, err := recipe.stoodDownBound()
+// loadRecipes reads every checked-in recipe.
+func loadRecipes() []parityRecipe {
+	paths, err := filepath.Glob(filepath.Join(parityCaseDir, "*.json"))
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(paths).NotTo(gomega.BeEmpty())
+	recipes := make([]parityRecipe, 0, len(paths))
+	for _, path := range paths {
+		raw, readErr := os.ReadFile(path)
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+		var recipe parityRecipe
+		gomega.Expect(json.Unmarshal(raw, &recipe)).To(gomega.Succeed())
+		gomega.Expect(recipe.Args).NotTo(gomega.BeEmpty(), "recipe %s has no args", path)
+		recipes = append(recipes, recipe)
+	}
+	return recipes
+}
 
-	// One instant for materialisation AND the call, so an age is exact.
+// checkCase replays one recipe through its verb and compares it to the goldens.
+func checkCase(ctx context.Context, recipe parityRecipe) {
 	now := time.Now()
 	stateDir := ginkgo.GinkgoT().TempDir()
 	gomega.Expect(recipe.materialize(stateDir, now)).To(gomega.Succeed())
 
-	got := StoodDownPast(ctx, stateDir, bound, now)
+	var stdout, stderr string
+	var exitCode int
+	switch recipe.Args[0] {
+	case "--stood-down-past":
+		bound, err := recipe.bound()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		result := StoodDownPast(ctx, stateDir, bound, now)
+		stdout, stderr, exitCode = result.Stdout(), result.Stderr(), result.ExitCode
+	case "--delivered":
+		result, err := Delivered(ctx, stateDir, recipe.Args[1])
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		stdout, stderr, exitCode = result.Message+"\n", "", result.ExitCode
+	case "--stop":
+		result, err := Stop(ctx, stateDir, recipe.argValue("subject"),
+			recipe.argValue("branch"), recipe.Env["CLAUDE_CODE_SESSION_ID"], now, nil)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		stdout, stderr, exitCode = renderStop(result)
+		assertStopMarkers(stateDir, result.Slug)
+	default:
+		ginkgo.Fail("recipe " + recipe.Case + " names an unported verb " + recipe.Args[0])
+	}
 
 	stdoutGolden, stderrGolden, exitGolden := readGoldens(recipe.Case)
-	gomega.Expect(got.Stdout()).To(gomega.Equal(stdoutGolden), "stdout for case %s", recipe.Case)
-	gomega.Expect(got.Stderr()).To(gomega.Equal(stderrGolden), "stderr for case %s", recipe.Case)
-	gomega.Expect(got.ExitCode).To(gomega.Equal(exitGolden), "exit for case %s", recipe.Case)
+	gomega.Expect(stdout).To(gomega.Equal(stdoutGolden), "stdout for case %s", recipe.Case)
+	gomega.Expect(stderr).To(gomega.Equal(stderrGolden), "stderr for case %s", recipe.Case)
+	gomega.Expect(exitCode).To(gomega.Equal(exitGolden), "exit for case %s", recipe.Case)
+}
+
+// renderStop turns a StopResult into the reference's stdout and stderr text.
+func renderStop(result StopResult) (string, string, int) {
+	stdout := ""
+	if result.Message != "" {
+		stdout = result.Message + "\n"
+	}
+	var stderr strings.Builder
+	for _, warning := range result.Warnings {
+		stderr.WriteString(warning)
+		stderr.WriteString("\n")
+	}
+	return stdout, stderr.String(), result.ExitCode
+}
+
+// assertStopMarkers checks the two files a stand-down writes. This is deliberately
+// NOT golden-backed: the marker holds the run's clock, and a golden of it could
+// only ever pass by comparing a timestamp the reference never emitted to stdout.
+func assertStopMarkers(stateDir, slug string) {
+	gomega.Expect(slug).NotTo(gomega.BeEmpty(), "a stand-down that did not refuse writes a slug")
+	raw, err := os.ReadFile(filepath.Join(stateDir, slug+".stopped"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	_, parseErr := time.Parse(markerTimeLayout, strings.TrimSpace(string(raw)))
+	gomega.Expect(parseErr).NotTo(gomega.HaveOccurred(),
+		"the marker must use the format --stood-down-past parses")
+
+	reset, err := os.ReadFile(filepath.Join(stateDir, slug+".reset"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	_, atoiErr := strconv.ParseInt(strings.TrimSpace(string(reset)), 10, 64)
+	gomega.Expect(atoiErr).NotTo(gomega.HaveOccurred(), "the reset marker holds an epoch")
 }
 
 // readGoldens reads one case's three goldens, stripping the stdout provenance line.
@@ -161,3 +229,80 @@ func readGoldens(caseName string) (string, string, int) {
 
 	return parts[1], string(stderrRaw), exitCode
 }
+
+var _ = ginkgo.Describe("--delivered", func() {
+	ctx := context.Background()
+
+	ginkgo.It("moves the CROSSING time into the notified ledger, not now", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		const crossing = 1700000000.0
+		seed := `{"goal--a": {"detected_at": 1700000000.0, "detail": "d", "attempts": 0,` +
+			` "last_error": null, "emits": 1}}` + "\n"
+		gomega.Expect(os.WriteFile(filepath.Join(stateDir, PendingFile),
+			[]byte(seed), 0o644)).To(gomega.Succeed())
+
+		result, err := Delivered(ctx, stateDir, "goal--a")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.Message).To(gomega.Equal("delivered goal--a"))
+
+		// The ledger is the real subject of this test, and it is not golden-backed:
+		// a port that printed the right line and wrote nothing would pass the golden.
+		pending, err := readPendingLedger(stateDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pending).NotTo(gomega.HaveKey("goal--a"))
+
+		notified, err := readNotifiedLedger(stateDir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(notified).To(gomega.HaveKeyWithValue("goal--a", crossing))
+	})
+})
+
+var _ = ginkgo.Describe("--stop", func() {
+	ctx := context.Background()
+
+	ginkgo.It("refuses while the caller still has live workers, and writes no marker", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		probe := func(context.Context, string) ([]string, error) {
+			return []string{"aaaaaaaa1111", "bbbbbbbb2222"}, nil
+		}
+		result, err := Stop(ctx, stateDir, "some goal", "goal", "caller-sid", time.Now(), probe)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.ExitCode).To(gomega.Equal(stopRefusedLiveWorkersExit))
+		gomega.Expect(result.Warnings).To(gomega.HaveLen(1))
+		// ⚠️ 8 characters, joined with ", " — the reference's `c[:8]` per id.
+		gomega.Expect(result.Warnings[0]).To(gomega.HavePrefix(
+			"refused: live-workers aaaaaaaa, bbbbbbbb — caller-sid still has 2 live worker(s);"))
+
+		_, statErr := os.Stat(filepath.Join(stateDir, "goal--some-goal.stopped"))
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue(),
+			"a refused stand-down must not write the marker")
+	})
+
+	ginkgo.It("writes the marker and warns when the liveness join is unknown", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		probe := func(context.Context, string) ([]string, error) { return nil, nil }
+		result, err := Stop(ctx, stateDir, "some goal", "goal", "caller-sid", time.Now(), probe)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.ExitCode).To(gomega.Equal(0))
+		gomega.Expect(result.Warnings).To(gomega.HaveLen(1))
+		gomega.Expect(result.Warnings[0]).To(gomega.HavePrefix(
+			"warning: liveness-unknown — caller-sid's live workers could not be counted;"))
+
+		// The marker is LOAD-BEARING: it is what stops the keep-alive restarting the
+		// subject, so an unknown join writes it rather than skipping it.
+		_, statErr := os.Stat(filepath.Join(stateDir, "goal--some-goal.stopped"))
+		gomega.Expect(statErr).NotTo(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("skips the guard entirely when there is no caller session", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		probe := func(context.Context, string) ([]string, error) {
+			ginkgo.Fail("the guard must not run without a caller session")
+			return nil, nil
+		}
+		result, err := Stop(ctx, stateDir, "some goal", "goal", "", time.Now(), probe)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.ExitCode).To(gomega.Equal(0))
+		gomega.Expect(result.Warnings).To(gomega.BeEmpty())
+	})
+})
