@@ -64,8 +64,18 @@ for recipe in $RECIPES; do
 
     # shellcheck disable=SC2046
     set -- $(jq -r '.args[]' "$recipe")
+    # A case may pin environment variables it needs to be deterministic. The
+    # `--stop` cases must clear CLAUDE_CODE_SESSION_ID: the reference runs its
+    # caller-liveness guard whenever it is set, so a generator inheriting the
+    # operator's session would silently take the refused branch instead of the
+    # happy path.
+    env_args=()
+    while IFS= read -r pair; do
+        [ -n "$pair" ] || continue
+        env_args+=("$pair")
+    done < <(jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"' "$recipe")
     set +e
-    MANAGER_LIVENESS_STATE_DIR="$state_dir" "$PYTHON" "$reference" "$@" \
+    env "${env_args[@]}" MANAGER_LIVENESS_STATE_DIR="$state_dir" "$PYTHON" "$reference" "$@" \
         >"$HERE/$case_name.golden.txt.tmp" 2>"$HERE/$case_name.stderr.golden.txt.tmp"
     code=$?
     set -e
