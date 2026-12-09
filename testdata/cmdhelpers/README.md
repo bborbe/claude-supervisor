@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batch 3) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–4) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py` in this directory |
 
 ## Regenerating
 
@@ -60,6 +60,14 @@ deliberately — never to make a failing Go test pass.
   (0 opened, 1 not opened, 2 unreadable), the `⚙` glyph / ` (2)` suffix fold, the
   resume row, and the newest-row rule. The read's elapsed milliseconds are normalised
   to `<MS>`; `--now` is pinned so the window never depends on the wall clock.
+- `manager_coverage_gate.json` (`capture_batch4.py`) — the coverage gate's dispatch
+  list. Each case materialises its own `--tracked` file (raw content recorded line by
+  line) and pins the stdout owner lines, the exit code (0 no-change, 10 change, 2
+  usage) and a stable stderr substring. Covered: the no-change token and the sweep
+  reader's rendered line, the change token with names, the prose-change and
+  `uncomputable` fail-open branches, a change whose prose mentions "no change", the
+  long multi-word and comma-bearing names, the whitespace-separated refusal, the
+  full-path match, the subject-page rule, the absent delta, and both usage errors.
 
 ## Known, intentional deviations
 
@@ -74,3 +82,9 @@ deliberately — never to make a failing Go test pass.
 - **`opened-recently` emits non-ASCII as UTF-8, not `\uXXXX`.** As with
   `spawn-ledger`, the `--json` document writes a `⚙` label as the raw character where
   Python's `json.dump` escapes it. The text row is raw in both.
+- **`manager-coverage-gate`'s absent-delta diagnostic names `''`, not `None`.** The
+  Python printed `unrecognised delta None — …` because `argparse` leaves the default as
+  `None`; the Go flag default is the empty string, so the line reads
+  `unrecognised delta '' — …`. Both are exit 10 with every owner on stdout, and the
+  fixture pins that exit code plus the `unrecognised delta` substring, not the
+  diagnostic's rendering of the absent value.
