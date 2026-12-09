@@ -464,7 +464,7 @@ verdict**: report the manager as unread and leave the loop alone.
 | `WRONG-BRANCH` | the record is on the tier its detail names | **no** — re-probe there; never drive a re-arm |
 | exit **3**, empty stdout | no record, no page: a mistyped or abbreviated name | **no** — report it unresolved, never `UNARMED` |
 | `INVALID` | a record **exists and cannot be read** — the manager's state is unknown, a probe failure, not a fact about the fleet | **no** — report the manager as unread and leave the loop alone. ⚠️ **Never a lapse**: `UNARMED` = never armed, `INVALID` = could not tell (`classify` docstring) |
-| `MISS` (`wake-misses.py`) | last gate wake reached no manager | **yes — `NO-LOOP`** (`steps/wake-misses.md`) |
+| `MISS` (`claude-wrapper wake-misses`) | last gate wake reached no manager | **yes — `NO-LOOP`** (`steps/wake-misses.md`) |
 
 ⚠️ **`STALE` is arithmetic, not a death verdict.** The constant has one home —
 `scripts/manager-liveness.py:90` (`SLACK = 180`) — and is not restated here, and a
