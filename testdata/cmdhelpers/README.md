@@ -1,8 +1,7 @@
 # Command-helper parity fixtures
 
-Golden fixtures for the Go ports of claude-supervisor's command-invoked helpers.
-This batch covers `closure-name-safe.py` and `pane-less-report.py` — now
-`claude-wrapper <name>` subcommands.
+Golden fixtures for the Go ports of claude-supervisor's command-invoked helpers —
+the `claude-wrapper <name>` subcommands, captured batch by batch.
 
 **The oracle is the Python, captured before any deletion.** The Go tests are
 asserted against these files; they are never regenerated from the Go's own output,
@@ -13,9 +12,9 @@ which would make the comparison self-referential.
 | | |
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
-| Source revision | `origin/master` at the branch cut, 2026-12-08 |
-| Captured | 2026-12-08 |
-| Generator | `capture.py` in this directory |
+| Source revision | `origin/master` at each batch's branch cut |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batch 3) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py` in this directory |
 
 ## Regenerating
 
@@ -54,9 +53,24 @@ deliberately — never to make a failing Go test pass.
   final on-disk counter. Rounds 1–4 are pane-less (the line fires at round 3), round
   5 carries a pane (resets), round 6 counts again, round 7 is the empty-session usage
   error.
+- `opened_recently.json` (`capture_batch3.py`) — the HTTP-backed read of the spawn
+  ledger. Each case serves a fixed ledger body at a fixed status from a local server
+  (or, for `unreadable_dead`, a port nothing listens on) and pins the tab-separated
+  `<spawned_at>\t<session_id>\t<label>` row, the `--json` document, the exit codes
+  (0 opened, 1 not opened, 2 unreadable), the `⚙` glyph / ` (2)` suffix fold, the
+  resume row, and the newest-row rule. The read's elapsed milliseconds are normalised
+  to `<MS>`; `--now` is pinned so the window never depends on the wall clock.
 
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
   `usage: closure-name-safe.py <name>` (its own `argv[0]` basename); the Go prints
   `usage: closure-name-safe <name>`. Only the exit code (2) is asserted for that case.
+- **`opened-recently`'s unreachable-endpoint case pins the refusal line, not the
+  cause.** The Python's reader prints `ECONNREFUSED ([Errno 61] Connection refused)`;
+  the Go client prints its own `*url.Error: … connect: connection refused`. Both are
+  exit 2 with the same final `the session ledger could not be read` line, and the Go
+  test asserts that line plus the exit code, not the client's wording.
+- **`opened-recently` emits non-ASCII as UTF-8, not `\uXXXX`.** As with
+  `spawn-ledger`, the `--json` document writes a `⚙` label as the raw character where
+  Python's `json.dump` escapes it. The text row is raw in both.

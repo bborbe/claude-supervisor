@@ -81,8 +81,8 @@ check-content-key-formula:
 check-subject-write-scope:
 	@python3 scripts/check-subject-write-scope.py
 
-check-provenance-sentence:
-	@python3 scripts/check-provenance-sentence.py
+check-provenance-sentence: $(CHECK_BIN)
+	@$(CHECK_BIN) provenance-sentence
 
 check-necessity-templates:
 	@python3 scripts/check-necessity-templates.py
@@ -90,8 +90,8 @@ check-necessity-templates:
 check-inflight-limb: $(CHECK_BIN)
 	@$(CHECK_BIN) inflight-limb
 
-check-goal-row-clause:
-	@python3 scripts/check-goal-row-clause.py
+check-goal-row-clause: $(CHECK_BIN)
+	@$(CHECK_BIN) goal-row-clause
 
 check-topic-goal-row-legend:
 	@python3 scripts/check-topic-goal-row-legend.py
