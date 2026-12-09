@@ -37,6 +37,7 @@ var registry = map[string]Func{
 	"recording-step":       runRecordingStep,
 	"round-gate-exit-code": runRoundGateExitCode,
 	"round-overlap":        runRoundOverlap,
+	"spawn-mode":           runSpawnMode,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,

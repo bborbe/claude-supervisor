@@ -52,8 +52,8 @@ check-changelog-unreleased-fold:
 changelog-archive:
 	@python3 scripts/changelog-archive.py
 
-check-spawn-mode:
-	@python3 scripts/check-spawn-mode.py
+check-spawn-mode: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-mode
 
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
