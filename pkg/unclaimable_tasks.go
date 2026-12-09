@@ -114,7 +114,10 @@ func RunUnclaimableTasks(
 		since = UnclaimableDefaultSince
 	}
 	limit := cfg.Limit
-	if limit <= 0 {
+	// ⚠️ `limit < 0` is "unset" and falls back to the flag's own default; `limit == 0`
+	// is a caller who asked for NO rows, which the Python honoured as `recent[:0]`.
+	// Clamping 0 up to 10 would print ten rows to a caller who asked for none.
+	if limit < 0 {
 		limit = 10
 	}
 
@@ -232,10 +235,19 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	roots := make([]string, 0)
+	seen := make(map[string]bool)
 	for _, vault := range vaults {
 		path := expandedDir(vault.Path)
 		if path == "" {
 			continue
+		}
+		// ⚠️ Resolve to the real path before anything else, exactly as the Python's
+		// `os.path.realpath` did. Two configured vaults that resolve to the same
+		// directory (a symlink and its target, or the `~/Documents/Obsidian/Personal`
+		// alias) must count once: keyed on the configured path they would be scanned
+		// twice, double-counting every unclaimable row in the digest.
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			path = resolved
 		}
 		if !unclaimableRuntimeVaults[filepath.Base(path)] {
 			continue
@@ -245,7 +257,11 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 				continue
 			}
 			candidate := filepath.Join(path, sub)
+			if seen[candidate] {
+				continue
+			}
 			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				seen[candidate] = true
 				roots = append(roots, candidate)
 			}
 		}

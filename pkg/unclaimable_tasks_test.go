@@ -5,9 +5,11 @@
 package pkg
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -100,6 +102,57 @@ func TestUnclaimableWindowDate(t *testing.T) {
 	for _, row := range loadUnclaimableFixture(t).WindowDate {
 		if got := UnclaimableWindowDate(row.Fields); got != row.Window {
 			t.Errorf("window(%v) = %q, want %q", row.Fields, got, row.Window)
+		}
+	}
+}
+
+// TestRunUnclaimableTasksRendersTheSection pins the end-to-end output the digest pastes:
+// the header, the counts line and the exit code. The parser tests above cover the
+// per-field rules; this covers the render the Python suite also asserted.
+func TestRunUnclaimableTasksRendersTheSection(t *testing.T) {
+	root := writeUnclaimableTree(t)
+	var stdout, stderr bytes.Buffer
+
+	code := RunUnclaimableTasks(t.Context(), UnclaimableConfig{
+		Since: "2026-11-01",
+		Limit: 10,
+		Roots: []string{root},
+	}, &stdout, &stderr)
+	if code != UnclaimableExitOK {
+		t.Fatalf("exit = %d, want %d (stderr %q)", code, UnclaimableExitOK, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.HasPrefix(out, "unclaimable:\n") {
+		t.Errorf("output does not open with the section header: %q", out)
+	}
+	if !strings.Contains(out, "recent: 3 (since 2026-11-01)") {
+		t.Errorf("counts line missing or wrong: %q", out)
+	}
+	if !strings.Contains(out, "undated: 1") {
+		t.Errorf("undated count missing: %q", out)
+	}
+}
+
+func TestRunUnclaimableTasksJSONEnvelope(t *testing.T) {
+	root := writeUnclaimableTree(t)
+	var stdout, stderr bytes.Buffer
+
+	code := RunUnclaimableTasks(t.Context(), UnclaimableConfig{
+		Since: "2026-11-01",
+		Limit: 10,
+		Roots: []string{root},
+		JSON:  true,
+	}, &stdout, &stderr)
+	if code != UnclaimableExitOK {
+		t.Fatalf("exit = %d, want %d", code, UnclaimableExitOK)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
+		t.Fatalf("stdout is not JSON: %v (%q)", err, stdout.String())
+	}
+	for _, key := range []string{"since", "all_time", "recent", "undated", "unreadable", "rows"} {
+		if _, ok := payload[key]; !ok {
+			t.Errorf("envelope is missing %q", key)
 		}
 	}
 }
