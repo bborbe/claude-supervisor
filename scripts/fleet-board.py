@@ -481,12 +481,11 @@ def _pages(vault, subdirs):
             yield from sorted(glob.glob(os.path.join(d, "*.md")))
 
 
-def _read(path, limit=None):
-    """A page's text, or `''`. `limit` reads only the head — the task pass visits
-    tens of thousands of files and needs nothing but their frontmatter."""
+def _read(path):
+    """A page's text, or `''`."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read(limit) if limit else fh.read()
+            return fh.read()
     except OSError:
         return ""
 
