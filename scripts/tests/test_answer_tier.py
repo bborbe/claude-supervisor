@@ -83,14 +83,13 @@ class SpawnLedgerTest(unittest.TestCase):
     fleet, so the read can never turn an unknown into a false owner.
     """
 
-    REGISTRY = {
-        "fleet": {"name": at.fb.ROOT_NAME},
-        "spawner": {"name": "⚙ some worker"},
-    }
+    REGISTRY = {"fleet": {"name": at.fb.ROOT_NAME}}
+    LIVE = {"spawner": {"alive": True}}
 
-    def _resolve(self, ledger):
+    def _resolve(self, ledger, liveness=None):
         return at.resolve(
-            "w1", self.REGISTRY, titles={}, meta={}, roots=[], ledger=ledger)
+            "w1", self.REGISTRY, titles={}, meta={}, roots=[], ledger=ledger,
+            liveness=self.LIVE if liveness is None else liveness)
 
     def test_a_live_spawner_wins_over_the_fleet_fallback(self):
         ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
@@ -120,23 +119,40 @@ class SpawnLedgerTest(unittest.TestCase):
         self.assertEqual(tier, "fleet")
         self.assertEqual(expected, "fleet")
 
-    def test_a_dead_spawner_still_falls_to_fleet(self):
+    def test_a_spawner_absent_from_the_registry_still_falls_to_fleet(self):
         ledger = {"w1": {"session_id": "w1", "spawner_session_id": "gone"}}
         tier, expected, _reason = self._resolve(ledger)
         self.assertEqual(tier, "fleet")
         self.assertEqual(expected, "fleet")
 
+    def test_a_dead_spawner_still_falls_to_fleet(self):
+        # `alive: False` — the pid is gone, or another process holds it.
+        ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
+        tier, expected, _reason = self._resolve(
+            ledger, liveness={"spawner": {"alive": False}})
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
+    def test_an_unprovable_spawner_identity_still_falls_to_fleet(self):
+        # `alive: None` is cannot-tell, never life: an occupied pid whose identity
+        # cannot be established must not be typed as a live manager.
+        ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
+        tier, expected, _reason = self._resolve(
+            ledger, liveness={"spawner": {"alive": None}})
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
     def test_the_ledger_never_overrides_an_indexed_worker(self):
         # Control (SC2): a worker the vault CAN answer resolves through managed_by,
-        # even when a ledger row names a spawner — the read is scoped to the branch
-        # where the vault answers nothing.
+        # even when a ledger row names a live spawner — the read is scoped to the
+        # branch where the vault answers nothing.
         meta = {"w1": {"title": "T", "path": "/v/tasks/T.md"}}
         ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
         index = _Index("goal", "Ship It")
         with mock.patch.object(at.owner, "of_subject", return_value=_Own("owner", "goal-mgr")):
             tier, expected, _reason = at.resolve(
                 "w1", self.REGISTRY, titles={}, meta=meta, roots=["/v"],
-                index_for=lambda _vault: index, ledger=ledger)
+                index_for=lambda _vault: index, ledger=ledger, liveness=self.LIVE)
         self.assertEqual(tier, "goal")
         self.assertEqual(expected, "goal-mgr")
 

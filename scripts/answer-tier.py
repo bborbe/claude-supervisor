@@ -67,6 +67,9 @@ fs = _load("fleet_sessions", "fleet-sessions.py")
 # never a second spelling of the spawn edge (`own-park-check.py` already reads both).
 sl = _load("spawn_ledger", "spawn-ledger.py")
 opc = _load("own_park_check", "own-park-check.py")
+# The ONE liveness reader. `registry_records()` is a row set, not a liveness verdict:
+# it keeps every entry, so a membership test there reads a crashed spawner as live.
+si = _load("session_identity", "session-identity.py")
 
 CANNOT_TELL = "cannot-tell"
 SPAWNER = "spawner"
@@ -100,27 +103,33 @@ def fleet_manager_session(registry):
     return ""
 
 
-def spawner_session(worker, registry, ledger):
+def spawner_session(worker, liveness, ledger):
     """The live manager that spawned `worker`, from the ledger — or `''`.
 
-    ⚠️ **Liveness comes from the registry, never from the row.** The ledger's own
-    `status` is not a liveness source (measured 2026-10-01: 824 of 1075 entries read
-    `running` against 26 live registry sessions), so a row naming a spawner that has
-    since exited must not out-rank a live Fleet Manager. The registry is the store
-    `fleet_manager_session` already reads, and it is the only one that answers "is
-    this session running now".
+    ⚠️ **Liveness comes from `session-identity.py`'s `alive`, never from the ledger
+    row and never from bare registry membership.** The row's own `status` is not a
+    liveness source (measured 2026-10-01: 824 of 1075 entries read `running` against
+    26 live registry sessions), and `fleet-board.py`'s `registry_records()` returns
+    EVERY entry, stale ones included — a membership test there reads a crashed
+    spawner as live and types the park to a dead session. `session-identity.py`
+    answers `alive` as a THREE-state: `True` (pid occupied and `procStart` matches),
+    `False` (gone or a different process holds the pid), and `None` (occupied but
+    identity unprovable). Only `True` counts here; `False` and `None` both fall to
+    fleet, because an unprovable identity is not a live manager.
 
     ⚠️ **Every unknown is `''`, so the caller falls to fleet exactly as it did before
     this read existed.** An unreadable ledger (`None`), a missing row, a row with no
-    spawner under either spelling, and a dead spawner are all `''` — the change can
-    turn a known spawner into an expected tier, never an unknown into a false owner.
+    spawner under either spelling, a dead spawner, and a spawner whose liveness
+    cannot be proven are all `''` — the change can turn a known live spawner into an
+    expected tier, never an unknown into a false owner.
     """
     if not ledger:
         return ""
     spawner = opc.spawner_of(ledger.get(worker))
     if not spawner:
         return ""
-    if spawner not in registry:
+    rec = (liveness or {}).get(spawner) or {}
+    if rec.get("alive") is not True:
         return ""
     return spawner
 
@@ -142,13 +151,17 @@ def _managed_by_owner(vault, index, managed_by):
     return kind, owner.of_subject(vault, title, kind)
 
 
-def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None, ledger=_LIVE):
+def resolve(
+    worker, registry, titles=None, meta=None, roots=None, index_for=None,
+    ledger=_LIVE, liveness=_LIVE,
+):
     """`(tier, expected_session_id, reason)` for one worker.
 
-    `registry` is the session registry; the task index, vault roots, vault index and
-    spawn ledger are injectable so a test can drive this without a live fleet. When
-    they are omitted the live readers are used; an injected `ledger=None` means the
-    ledger could not be read, and falls to fleet rather than to a live read.
+    `registry` is the session registry; the task index, vault roots, vault index,
+    spawn ledger and liveness map are injectable so a test can drive this without a
+    live fleet. When they are omitted the live readers are used; an injected
+    `ledger=None` means the ledger could not be read, and falls to fleet rather than
+    to a live read.
     """
     if titles is None or meta is None:
         titles, meta = fs.build_task_index()
@@ -159,7 +172,12 @@ def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None
         # edge that still answers who opened it — a freshly spawned worker hits this
         # branch while its task page still names its predecessor.
         rows = sl.read_ledger() if ledger is _LIVE else ledger
-        spawner = spawner_session(worker, registry, rows)
+        # Read liveness only when the ledger actually carries rows: an empty or
+        # unreadable ledger answers fleet without a second store to consult.
+        spawner = ""
+        if rows:
+            live = si.read_registry() if liveness is _LIVE else liveness
+            spawner = spawner_session(worker, live, rows)
         if spawner:
             return SPAWNER, spawner, (
                 "the worker has no task file, but the spawn ledger names %s as the "
