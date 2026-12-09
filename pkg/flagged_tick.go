@@ -1513,6 +1513,14 @@ func (t *FlaggedTick) recordOpenVerdict(
 	now time.Time,
 	result *FlaggedTickResult,
 ) {
+	// A tab that opened but whose start command never landed is NOT opened: its
+	// first turn did not run, so the row is a failure the tick records (broken),
+	// never "opened". This is the live tick path — `reopenThroughDecision` is the
+	// no-executor fallback and carries the same guard.
+	if verdict.StartFailed {
+		t.recordOpenFailure(row, verdict.Reason, verdict.Message, result)
+		return
+	}
 	switch verdict.Branch {
 	case OpenBranchResume, OpenBranchCreate:
 		t.commitOpened(ctx, row, retryNotLanded, now)

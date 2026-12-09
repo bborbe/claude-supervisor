@@ -3,7 +3,7 @@ name: fleet-drive
 description: Perform the fleet sweep's drive leg — read the digest render at the `payload=` path the caller passes, split its `parked` rows into revive (observed routine-continue closer, no verified blocker) and blocked (verified blocker), suppress re-nudges through a session-keyed ledger, close a nudged row still idle at the second round, draft reap-evidence messages for finished rows (before any nudge), write the drafted reaps, nudges and escalation groups to its own payload, and return the ≤ 1 KB drive-verdict hand-back. Dispatched by the fleet round `/supervisor:fleet-drive` on every round (armed by `/supervisor:fleet-loop`, or run by hand). Consumes the classification the sweep already produced; never builds a second one, never sends.
 model: sonnet
 tools: Read, Bash, Write, Task
-allowed-tools: Bash(vault-cli:*), Bash(gh:*), Bash(grep:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(date:*), Bash(git:*), Bash(python3:*)
+allowed-tools: Bash(vault-cli:*), Bash(gh:*), Bash(grep:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(date:*), Bash(git:*), Bash(python3:*), Bash(attention-controller-board-count:*)
 color: red
 ---
 
@@ -64,7 +64,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 
    ```bash
    python3 -c "import os,sys;print(int(os.path.getmtime(sys.argv[1])))" "<task file>"   # mtime
-   python3 $P/spawn-ledger.py --json                                                    # the ledger
+   claude-wrapper spawn-ledger --json                                                    # ledger
    ```
 
    ⚠️ **Each half has already failed here once, and both failed silently.** `date -r "<file>" +%s` is GNU-only — BSD/macOS `date -r` takes epoch *input*, so it errors on this fleet's macOS host — hence the portable `os.path.getmtime` idiom from `agents/fleet-sweep-reader.md:95` rather than a `date` call. And `spawn-ledger.py` is a library module: run without `--json` it printed nothing and exited `0`, so a caller read empty stdout as "no rows". `--json` prints the ledger as one object and exits **2** when the ledger is unreadable — `None` is never `{}`, for the reason its module docstring gives.

@@ -1,0 +1,136 @@
+[
+  {
+    "ledger": [
+      {
+        "label": "Own Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-own-1",
+        "spawned_at": "2026-12-08T10:00:00Z",
+        "spawner_session_id": "self-1"
+      },
+      {
+        "label": "Other Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-other-2",
+        "spawner_session_id": "other-9"
+      },
+      {
+        "label": "Legacy Row",
+        "parent_session": "self-1",
+        "session_id": "sess-legacy-3"
+      },
+      {
+        "label": "No Spawner",
+        "session_id": "sess-orphan-4"
+      },
+      {
+        "label": "No Id",
+        "session_id": ""
+      },
+      "not-a-row"
+    ],
+    "name": "own_and_others",
+    "run": {
+      "args": [
+        "--self",
+        "self-1",
+        "--session",
+        "sess-own-1",
+        "--session",
+        "sess-other-2",
+        "--session",
+        "sess-legacy-3",
+        "--session",
+        "sess-orphan-4",
+        "--session",
+        "missing"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "OWN sess-own-1\nREFUSE sess-other-2 spawned by other-9, not this session\nOWN sess-legacy-3\nREFUSE sess-orphan-4 ledger row names no spawner\nREFUSE missing no spawn-ledger row for this worker\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "label": "Own Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-own-1",
+        "spawned_at": "2026-12-08T10:00:00Z",
+        "spawner_session_id": "self-1"
+      },
+      {
+        "label": "Other Worker",
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "sess-other-2",
+        "spawner_session_id": "other-9"
+      },
+      {
+        "label": "Legacy Row",
+        "parent_session": "self-1",
+        "session_id": "sess-legacy-3"
+      },
+      {
+        "label": "No Spawner",
+        "session_id": "sess-orphan-4"
+      },
+      {
+        "label": "No Id",
+        "session_id": ""
+      },
+      "not-a-row"
+    ],
+    "name": "no_self",
+    "run": {
+      "args": [
+        "--self",
+        "",
+        "--session",
+        "sess-own-1"
+      ],
+      "exit": 2,
+      "stderr": "",
+      "stdout": "REFUSE sess-own-1 no --self session id\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": {
+      "error": "not found"
+    },
+    "name": "unreadable",
+    "run": {
+      "args": [
+        "--self",
+        "self-1",
+        "--session",
+        "sess-own-1"
+      ],
+      "exit": 2,
+      "stderr": "session-ledger read failed after <MS> ms: HTTP 404 (attempt 1 of 2, retrying)\nsession-ledger read failed after <MS> ms: HTTP 404\n",
+      "stdout": "REFUSE sess-own-1 spawn ledger unreadable\n"
+    },
+    "status": 404
+  },
+  {
+    "ledger": [],
+    "name": "empty_store",
+    "run": {
+      "args": [
+        "--self",
+        "self-1",
+        "--session",
+        "sess-own-1"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "REFUSE sess-own-1 no spawn-ledger row for this worker\n"
+    },
+    "status": 200
+  }
+]

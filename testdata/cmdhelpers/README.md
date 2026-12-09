@@ -33,6 +33,16 @@ deliberately — never to make a failing Go test pass.
 
 ## What each file pins
 
+- `spawn_ledger.json`, `own_park_check.json` (`capture_batch2.py`) — the HTTP-backed
+  pair. Each case serves a fixed ledger body at a fixed status from a local server;
+  the Go test sets `ATTENTION_STORE_URL` to its own `httptest` server. Pinned:
+  sorted-key JSON with Python's `", "` / `": "` separators, the `{}` / nil / 404
+  distinction, the `OWN` / `REFUSE` verdict lines (both spawn-edge spellings), and
+  the unparseable-body refusal. The read's elapsed milliseconds are normalised to
+  `<MS>` on both sides — the shape is pinned, the timing is not.
+- `stamp_check.json` — the task tree plus four runs: the text report (violation,
+  suspect, permitted), the `--json` document, a missing directory, and an empty
+  directory. Both error cases exit 2.
 - `wake_misses.json` — the ledger tree, the fixed `--now` epoch, and the one run:
   `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
 - `undriven_plan.json` — one payload per branch (no change, open below cap, held at
