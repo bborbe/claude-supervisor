@@ -1,0 +1,25 @@
+{
+  "args": [
+    "--state-dir",
+    "<DIR>/sweep-gate-loop",
+    "--max-age-hours",
+    "48",
+    "--now",
+    "1796828400"
+  ],
+  "exit": 0,
+  "max_age_hours": 48,
+  "now_epoch": 1796828400,
+  "state_subdir": "sweep-gate-loop",
+  "stderr": "",
+  "stdout": "MISS\tprivate-personal\tThe Miss Subject\t2026-12-08T11:00:00+00:00\tNO-PANE\t-\tunknown\nSTALE\tprivate-personal\tstale\t2026-12-01T10:00:00+00:00\tNO-PANE\t-\tunknown\nwake-misses=1 stale=1 measured=5 unmeasured=1\n",
+  "tree": {
+    "private-personal/guarded.ledger.txt": "2026-12-08T11:40:00+00:00\twake=SKIP:busy\tsession=eeee5555\tlive=yes\n",
+    "private-personal/miss.json": "{\"topic\": \"The Miss Subject\"}",
+    "private-personal/miss.ledger.txt": "2026-12-08T10:00:00+00:00\twake=WOKEN\tsession=aaaa1111\tlive=yes\n2026-12-08T11:00:00+00:00\twake=NO-PANE\tsession=bbbb2222\tlive=no\n",
+    "private-personal/no-column.ledger.txt": "2026-12-08T11:50:00+00:00\tno wake here\n",
+    "private-personal/none-only.ledger.txt": "2026-12-08T11:45:00+00:00\twake=none\n",
+    "private-personal/reached.ledger.txt": "2026-12-08T11:30:00+00:00\twake=WOKEN\tsession=dddd4444\tlive=yes\n",
+    "private-personal/stale.ledger.txt": "2026-12-01T10:00:00+00:00\twake=NO-PANE\tsession=cccc3333\tlive=unknown\n"
+  }
+}
