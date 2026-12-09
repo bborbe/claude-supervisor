@@ -202,7 +202,24 @@ class CollectTests(unittest.TestCase):
         open(os.path.join(self.attention, "11111111-1111-1111-1111-111111111111.open.json"), "w").close()
         self.assertNotEqual(before, self.digest())
 
-    def test_a_new_events_line_moves_the_digest(self):
+    def test_a_cleared_card_moves_the_digest(self):
+        """The inverse of the open-card test — a cleared card must move it too.
+
+        A digest that only hashed "is a card open" as a boolean would pass the open
+        test and miss the clear; both directions are asserted so the attention term
+        cannot be one-sided.
+        """
+        sid = "44444444-4444-4444-4444-444444444444"
+        write_task(self.tasks, "A Row", session=sid)
+        card = os.path.join(self.attention, f"{sid}.open.json")
+        with open(card, "w", encoding="utf-8"):
+            pass
+        before = self.digest()
+        os.unlink(card)
+        self.assertNotEqual(before, self.digest())
+
+    def test_a_new_ends_event_moves_the_digest(self):
+        """An `⏰ Ends:` declaration is an external-wait input, not incidental text."""
         sid = "22222222-2222-2222-2222-222222222222"
         write_task(self.tasks, "A Row", session=sid)
         before = self.digest()
