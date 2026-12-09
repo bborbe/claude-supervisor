@@ -151,17 +151,26 @@ func (g *StandingGrant) covers(question Question) bool {
 
 // standingGrantInputMatches compares the stored input against the live call.
 //
-// Bash stores the command text; every other tool stores the JSON of its input.
-// The JSON side is canonicalized on both ends before comparison, so a stored
-// `{"a": 1}` and a live `{"a":1}` are the same call — the store's writer and
-// this reader must not disagree on whitespace alone.
+// Bash stores a command SCOPE: the operator's grant card names an action ("run
+// npx vitest in the … worktree"), and the worker composes the exact command
+// each time — a different test file, a pipe into `grep`, a `2>&1` redirect. An
+// exact comparison therefore never matched the calls the grant was written for
+// (measured 2026-12-07: zero `decided_by: standing-grant` rows in the whole
+// log). The live command must start with the stored text at a word boundary,
+// and everything after it may only be the command's own arguments plus a pipe
+// into read-only filters — see `bashScopeMatches`.
+//
+// Every other tool stores the JSON of its input. The JSON side is canonicalized
+// on both ends before comparison, so a stored `{"a": 1}` and a live `{"a":1}`
+// are the same call — the store's writer and this reader must not disagree on
+// whitespace alone.
 func standingGrantInputMatches(stored string, question Question) bool {
 	if question.ToolName == "Bash" {
 		command, ok := question.Input["command"].(string)
 		if !ok {
 			return false
 		}
-		return stored == command
+		return bashScopeMatches(stored, command)
 	}
 	live, err := json.Marshal(question.Input)
 	if err != nil {
@@ -171,6 +180,342 @@ func standingGrantInputMatches(stored string, question Question) bool {
 		return canonical == string(live)
 	}
 	return stored == string(live)
+}
+
+// bashScopeMatches reports whether live is inside the scope the stored grant
+// approved: an exact match, or the stored text as a word-boundary prefix whose
+// remainder is the command's own arguments plus a pipe into read-only filters.
+func bashScopeMatches(stored string, live string) bool {
+	stored = strings.TrimSpace(stored)
+	live = strings.TrimSpace(live)
+	if stored == "" || live == "" {
+		return false
+	}
+	// The stored text is validated BEFORE the exact-match shortcut: a grant
+	// whose own text spans lines or ends inside a quote is not a safe scope,
+	// however exactly the live command copies it.
+	// A stored scope ending in a separator would match any following command
+	// by shape alone.
+	if strings.HasSuffix(stored, "&&") || strings.HasSuffix(stored, "||") ||
+		strings.HasSuffix(stored, "|") || strings.HasSuffix(stored, ";") ||
+		strings.HasSuffix(stored, "&") {
+		return false
+	}
+	// The remainder is parsed with quote state reset, so a stored scope that
+	// ends inside a quote (or on a backslash) would let bash see a pipe the
+	// matcher reads as literal.
+	if !balancedQuotes(stored) || strings.HasSuffix(stored, `\`) {
+		return false
+	}
+	// Shell expansions and ANSI-C quoting are not parsed here, so a stored
+	// scope that uses them (or spans lines) cannot be matched safely.
+	if strings.ContainsAny(stored, "\n\r") || strings.Contains(stored, "$'") {
+		return false
+	}
+	// A stored scope that ends in a dangling redirect or substitution opener
+	// would fuse with whatever the live command appends.
+	if strings.HasSuffix(stored, ">") || strings.HasSuffix(stored, "<") ||
+		strings.HasSuffix(stored, "$(") || strings.HasSuffix(stored, "`") ||
+		strings.HasSuffix(stored, "$") {
+		return false
+	}
+	if stored == live {
+		return true
+	}
+	if !strings.HasPrefix(live, stored) {
+		return false
+	}
+	rest := live[len(stored):]
+	if rest == "" {
+		return true
+	}
+	// A newline ends the command, so `stored + "\n" + anything` is a second
+	// command wearing the grant. Refuse multi-line calls outright.
+	if strings.ContainsAny(rest, "\n\r") {
+		return false
+	}
+	if !shellBoundary(rest[0]) {
+		return false
+	}
+	return scopeTailAllowed(rest)
+}
+
+// shellBoundary reports whether c can follow a granted command without fusing
+// it into a different word (`git commit` must not cover `git commitment`).
+func shellBoundary(c byte) bool {
+	switch c {
+	case ' ', '\t', ';', '&', '|', '>', '<', ')':
+		return true
+	default:
+		return false
+	}
+}
+
+// scopeTailAllowed reports whether everything after the granted prefix stays
+// inside the action the operator approved: the command's own arguments, then a
+// pipe into read-only filters. Any separator, substitution or write is refused.
+func scopeTailAllowed(rest string) bool {
+	if strings.Contains(rest, "`") || strings.Contains(rest, "$(") {
+		return false
+	}
+	parts := splitUnquoted(rest, '|')
+	if !scopeHeadSafe(parts[0]) {
+		return false
+	}
+	for _, segment := range parts[1:] {
+		if !readOnlyFilter(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+// scopeHeadSafe refuses a separator or a write between the granted prefix and
+// the first pipe. `2>&1` and `>/dev/null` are output redirections, not writes to
+// a file the caller chose.
+func scopeHeadSafe(head string) bool {
+	if strings.Contains(head, "&&") || strings.Contains(head, "||") {
+		return false
+	}
+	// ANSI-C quoting is not parsed here; a `$'\''` in the head can leave a
+	// real pipe inside a segment the splitter reads as quoted.
+	if strings.Contains(head, "$'") || strings.Contains(head, `$"`) {
+		return false
+	}
+	// A pipe must never survive in the head: the splitter and the shell
+	// disagreeing on a quote boundary would otherwise release `… | grep "…"
+	// | rm …` as a single granted command.
+	if len(splitUnquoted(head, '|')) != 1 {
+		return false
+	}
+	for i := 0; i < len(head); i++ {
+		switch head[i] {
+		case ';', '&', '<':
+			// `&` only ever arrives here outside an accepted `>&N` duplication;
+			// `<` is a here-string or process substitution, both executable.
+			return false
+		case '>':
+			switch {
+			case strings.HasPrefix(head[i:], ">&1"),
+				strings.HasPrefix(head[i:], ">&2"),
+				strings.HasPrefix(head[i:], ">&-"):
+				i += 2
+				// `2>&1rm` is a redirect to a FILE named `1rm`, not a
+				// duplication: the byte after the fd must end the redirect.
+				if i+1 < len(head) && !shellBoundary(head[i+1]) {
+					return false
+				}
+			case strings.HasPrefix(head[i:], ">/dev/null"):
+				i += len(">/dev/null") - 1
+				if i+1 < len(head) && !shellBoundary(head[i+1]) {
+					// `/dev/nullx` is a file, not the null device.
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// readOnlyFilter reports whether one pipe segment is a filter a scope tail may
+// use. The set is deliberately tiny and each filter has ONE accepted form, so
+// there is no flag grammar to bypass — GNU long-option abbreviations, bundled
+// short options and attached operands all have nowhere to hide.
+func readOnlyFilter(segment string) bool {
+	if strings.ContainsAny(segment, "`;<>&") || strings.Contains(segment, "$(") ||
+		strings.Contains(segment, "$'") {
+		return false
+	}
+	if len(splitUnquoted(segment, '|')) != 1 {
+		return false
+	}
+	fields := shellFields(segment)
+	if len(fields) == 0 {
+		return false
+	}
+	if strings.Contains(fields[0], "/") || !readOnlyFilters[fields[0]] {
+		return false
+	}
+	return filterArgsAllowed(fields[0], fields[1:])
+}
+
+// readOnlyFilters is the allowlist of filters a tail may pipe into.
+var readOnlyFilters = map[string]bool{
+	"grep": true, "head": true, "tail": true, "sed": true,
+}
+
+// filterArgsAllowed accepts exactly one documented form per filter.
+func filterArgsAllowed(name string, args []string) bool {
+	switch name {
+	case "head", "tail":
+		return len(args) == 0 || (len(args) == 2 && args[0] == "-n" && digitsOnly(args[1]))
+	case "grep":
+		if len(args) == 2 && args[0] == "-E" {
+			return patternToken(args[1])
+		}
+		return len(args) == 1 && patternToken(args[0])
+	case "sed":
+		if len(args) != 2 || args[0] != "-n" {
+			return false
+		}
+		return sedPrintScript.MatchString(strings.Trim(args[1], `'"`))
+	default:
+		return false
+	}
+}
+
+// digitsOnly reports whether s is a non-empty decimal number.
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// patternToken reports whether tok is a single non-flag pattern operand.
+func patternToken(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	// Scan quote-aware: a token may be PARTLY quoted, so `'/etc/'*` is one
+	// word whose trailing `*` is unquoted and glob-expands. Only characters
+	// outside quotes are checked for expansion, and the dash is checked on the
+	// inner text because grep parses `"-f/etc/passwd"` as an option.
+	var quote byte
+	var inner strings.Builder
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(tok) {
+				i++
+				inner.WriteByte(tok[i])
+				continue
+			}
+			if quote == '"' && c == '$' {
+				// `$` expands inside double quotes.
+				return false
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			inner.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\\':
+			// A backslash escapes the next byte, so `\-f` is a literal `-f`
+			// to grep: append the escaped byte and skip the expansion check.
+			if i+1 < len(tok) {
+				i++
+				inner.WriteByte(tok[i])
+			}
+		case '\'', '"':
+			quote = c
+		default:
+			if strings.ContainsRune("*?[]{}~$`", rune(c)) {
+				return false
+			}
+			inner.WriteByte(c)
+		}
+	}
+	if quote != 0 {
+		return false
+	}
+	return !strings.HasPrefix(inner.String(), "-")
+}
+
+// sedPrintScript is the only sed program a read-only tail may run: a range
+// followed by `p` (`1,80p`, `$p`).
+var sedPrintScript = regexp.MustCompile(`^[0-9,$;]*p$`)
+
+// balancedQuotes reports whether s closes every quote it opens, so the text
+// after it can be parsed from a clean state.
+func balancedQuotes(s string) bool {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			i++
+		case '\'', '"':
+			quote = c
+		}
+	}
+	return quote == 0
+}
+
+// shellFields splits on whitespace outside quotes, so a quoted pattern with a
+// space stays one operand.
+func shellFields(s string) []string {
+	raw := splitUnquoted(strings.TrimSpace(s), ' ')
+	fields := make([]string, 0, len(raw))
+	for _, field := range raw {
+		if trimmed := strings.TrimSpace(field); trimmed != "" {
+			fields = append(fields, trimmed)
+		}
+	}
+	return fields
+}
+
+// splitUnquoted splits s on sep outside single and double quotes, so a regex
+// alternation inside `grep -E "a|b"` is not mistaken for a pipe.
+func splitUnquoted(s string, sep byte) []string {
+	segments := make([]string, 0, 2)
+	var current strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			current.WriteByte(c)
+			// Inside double quotes bash lets a backslash escape the next
+			// byte; closing the quote early there leaves a real pipe in the
+			// head segment and releases an ungranted command.
+			if quote == '"' && c == '\\' && i+1 < len(s) {
+				i++
+				current.WriteByte(s[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+			current.WriteByte(c)
+		case '\\':
+			current.WriteByte(c)
+			if i+1 < len(s) {
+				i++
+				current.WriteByte(s[i])
+			}
+		case sep:
+			segments = append(segments, current.String())
+			current.Reset()
+		default:
+			current.WriteByte(c)
+		}
+	}
+	return append(segments, current.String())
 }
 
 // canonicalJSON re-encodes a JSON document through `any`, which sorts object
