@@ -36,6 +36,9 @@ var sessionActions = []string{
 	"model",
 	"permission-mode",
 	"inbox",
+	"activity",
+	"pane",
+	"jump",
 }
 
 // sequencerProbes carries, per sequencer-backed action, the request that
@@ -53,7 +56,7 @@ var _ = Describe("session route parity", func() {
 	// against the wrong handler. The literal list is what makes the omission
 	// visible; the length check is what catches a stray extra row.
 	It("registers every session action exactly once", func() {
-		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{})
 
 		seen := map[string]int{}
 		for _, route := range routes {
@@ -71,7 +74,7 @@ var _ = Describe("session route parity", func() {
 	// be stated. Without this a row can silently drop an invariant by declaring
 	// the flag false and saying nothing.
 	It("explains every row that does not need a sequencer", func() {
-		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{})
 		for _, route := range routes {
 			if route.NeedsSequencer {
 				continue
@@ -85,7 +88,7 @@ var _ = Describe("session route parity", func() {
 	// empty population: a table where every row declares false runs neither case
 	// and stays green.
 	It("keeps the invariant populations non-empty", func() {
-		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{})
 
 		var needsSequencer, multiStep int
 		for _, route := range routes {
@@ -113,11 +116,11 @@ var _ = Describe("session route parity", func() {
 	// before it validates anything, so even a 405 proves the route honours the
 	// invariant, and no per-row payload is needed.
 	It("clears the write deadline on every route", func() {
-		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{})
 		for _, route := range routes {
 			By("action " + route.Action)
 			srv := httptest.NewUnstartedServer(
-				handler.Session(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks()))
+				handler.Session(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{}))
 			srv.Config.WriteTimeout = time.Nanosecond
 			srv.Start()
 
@@ -148,7 +151,7 @@ var _ = Describe("session route parity", func() {
 	// a block. The bounded goroutine is what makes "never a block" assertable —
 	// a handler that waits would otherwise hang the whole suite.
 	It("answers 503 within 2s when a sequencer-backed row has no sequencer", func() {
-		routes := handler.Routes(&fakeSupervisor{}, nil, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, nil, pkg.NewSessionLocks(), handler.SessionExtras{})
 		for _, route := range routes {
 			if !route.NeedsSequencer {
 				continue
@@ -165,7 +168,7 @@ var _ = Describe("session route parity", func() {
 			go func() {
 				defer GinkgoRecover()
 				defer close(done)
-				handler.Session(&fakeSupervisor{}, nil, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+				handler.Session(&fakeSupervisor{}, nil, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 			}()
 			Eventually(done).WithTimeout(2*time.Second).
 				Should(BeClosed(), "action %q blocked instead of failing fast", route.Action)
@@ -180,7 +183,7 @@ var _ = Describe("session route parity", func() {
 	// `aborted` — so the assertion reads the decoded body rather than a Go type,
 	// and requires the steps report alongside it either way.
 	It("reports a partial run on every multi-step row", func() {
-		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks())
+		routes := handler.Routes(&fakeSupervisor{}, &fakeSequencer{}, pkg.NewSessionLocks(), handler.SessionExtras{})
 		for _, route := range routes {
 			if !route.MultiStep {
 				continue
@@ -202,7 +205,7 @@ var _ = Describe("session route parity", func() {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost,
 				"/api/1.0/sessions/a/"+route.Action, strings.NewReader(payload))
-			handler.Session(sup, seq, pkg.NewSessionLocks()).ServeHTTP(rec, req)
+			handler.Session(sup, seq, pkg.NewSessionLocks(), handler.SessionExtras{}).ServeHTTP(rec, req)
 
 			Expect(rec.Code).To(Equal(http.StatusOK),
 				"action %q answered %d for a partial run", route.Action, rec.Code)
