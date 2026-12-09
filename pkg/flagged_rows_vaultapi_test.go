@@ -367,6 +367,66 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 			"a blocker that already completed must not keep the row blocked")
 	})
 
+	ginkgo.It("classifies a task under a future-deferred parent goal as deferred, not stalled", func() {
+		// The live specimen: a task with no `defer_date` of its own whose parent goal
+		// carries a future one. The task endpoint serves only the task's own date, so
+		// without the goal lookup the row read `broken / progress-stalled` although it
+		// waits on a date that will pass on its own.
+		child := taskRow("t-child", "Child of a Deferred Goal")
+		child.Goals = []string{"[[Deferred Parent Goal]]"}
+		parent := VaultAPIRow{
+			ID: "g-parent", Title: "Deferred Parent Goal", Status: "in_progress",
+			Flag: true, Vault: "private-personal", FlagSetBy: "operator",
+			DeferDate: "2026-12-20T02:00:00+01:00",
+		}
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {child}},
+			all:      map[string][]VaultAPIRow{"goal": {parent}},
+			pages: map[string]VaultAPIPage{
+				"t-child": taskPage(map[string]any{
+					"role": "agent", "flag_set_by": "operator", "phase": "execution",
+				}),
+			},
+		}
+		src := source(client, nil)
+		src.Now = fixedNow(time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC))
+
+		rows, err := src.Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Deferred).To(gomega.BeTrue(),
+			"a parent goal's future defer_date defers the task, with no date of its own")
+		gomega.Expect(rows[0].DeferDate).To(gomega.BeEmpty(),
+			"the row carries no defer_date of its own; the inherited park is the parent's")
+	})
+
+	ginkgo.It("does not defer a task whose parent goal's defer_date has already passed", func() {
+		child := taskRow("t-child", "Child of a Dead-Park Goal")
+		child.Goals = []string{"[[Past-Dated Goal]]"}
+		parent := VaultAPIRow{
+			ID: "g-parent", Title: "Past-Dated Goal", Status: "in_progress",
+			Flag: true, Vault: "private-personal", FlagSetBy: "operator",
+			DeferDate: "2026-12-01T02:00:00+01:00",
+		}
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {child}},
+			all:      map[string][]VaultAPIRow{"goal": {parent}},
+			pages: map[string]VaultAPIPage{
+				"t-child": taskPage(map[string]any{
+					"role": "agent", "flag_set_by": "operator", "phase": "execution",
+				}),
+			},
+		}
+		src := source(client, nil)
+		src.Now = fixedNow(time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC))
+
+		rows, err := src.Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Deferred).To(gomega.BeFalse(),
+			"an expired parent defer is a dead park, not a wait")
+	})
+
 	ginkgo.It("reads goals and topics from their own lists", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{
