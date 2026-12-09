@@ -324,12 +324,17 @@ class TestVerdict(Base):
         rc, _ = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE)
 
-    def test_progress_write_is_change(self):
-        """The Progress hash is the signal that status/phase alone would miss."""
+    def test_progress_write_alone_is_not_a_change(self):
+        """A Progress write moves no classification input, so the digest is unchanged.
+
+        The task's defect: the old digest hashed `progress_hash`, so any live worker's
+        Progress write moved it and forced a full sweep every tick. The action-relevant
+        digest excludes it — a Progress-only edit is NOCHANGE, even on a live-worker goal.
+        """
         self.prime("ATopic")
         self.task("ATask", sid="", progress="- 2026-09-26: moved.")
         rc, _ = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE)
+        self.assertEqual(rc, self.m.EXIT_NOCHANGE)
 
     def test_print_replays_stored_table(self):
         self.save("ATopic", "Subject: x\n+---+\n| a |\n+---+\n")
@@ -770,7 +775,13 @@ class TestFrozenSettle(Base):
     def predicate(self, *extra):
         return self.run_gate("--subject", "ATopic", "--predicate", *extra)
 
-    def test_a_frozen_predicate_with_persist_settles_a_stale_digest(self):
+    def test_a_stale_digest_is_not_frozen_and_heals_on_save(self):
+        """A stale stored digest dispatches one sweep and self-heals on `--save`.
+
+        With `--print` and `--predicate` both keyed on the action-relevant digest they can
+        no longer disagree, so a stale digest is NOT-FROZEN rather than settled: one bounded
+        sweep runs, its `--save` rewrites the digest, and the next predicate is FROZEN.
+        """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
@@ -778,20 +789,21 @@ class TestFrozenSettle(Base):
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
         rc, out = self.predicate("--persist")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT-FROZEN", out)
+        # The sweep's own --save heals it; the next predicate is frozen.
+        self.save("ATopic")
+        rc, out = self.predicate()
         self.assertEqual(rc, 0, out)
         self.assertIn("FROZEN", out)
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_NOCHANGE, out)
 
-    def test_without_persist_the_stale_digest_survives(self):
+    def test_a_stale_digest_is_not_frozen_without_persist(self):
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
         rc, out = self.predicate()
-        self.assertEqual(rc, 0, out)
-        self.assertIn("FROZEN", out)
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT-FROZEN", out)
         self.assertIn("digest differs", out)
 
     def test_persist_does_nothing_when_the_verdict_is_not_frozen(self):
@@ -825,34 +837,27 @@ class TestFrozenSettle(Base):
         self.assertNotIn("table", json.loads(self.read_state("ATopic")))
 
     def test_a_change_landing_after_the_render_is_not_frozen(self):
-        """The render-currency conjunct: `quiet` does not prove the table is current.
+        """A classification change landing after the render moves the digest → NOT-FROZEN.
 
-        A write that landed while the manager was down is older than the window but newer
-        than the render. Settling it away keeps the pre-change table, and the next
-        `--print` compares equal and replays it forever — the change is never swept.
+        The render-currency conjunct is gone: the predicate keys on the action-relevant
+        digest, so a new tracked row (membership) added after the stored sweep moves the
+        digest and dispatches. The stored table is not replayed over it.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.save("ATopic")  # rendered now
-        # Backdate the record: as if the render predated the newest write.
-        path = self.m.state_path("ATopic")
-        rec = json.loads(self.read_state("ATopic"))
-        rec["recorded_at"] = (
-            datetime.now().astimezone() - timedelta(hours=2)
-        ).isoformat(timespec="seconds")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(rec, fh)
-        # The change landed after that render, and the tree has been quiet since.
-        self.task("AGoalTask", sid="", progress="landed after the render", goals="AGoal")
-        old = time.time() - 3600
-        os.utime(os.path.join(self.vault, "25 Tasks", "AGoalTask.md"), (old, old))
+        # A classification change (status flip) on a tracked row, after the save.
+        self.write(
+            "25 Tasks/AGoalTask.md",
+            TASK.format(sid="", progress="").replace("in_progress", "completed"),
+        )
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
         rc, out = self.predicate("--persist")
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("render predates", out)
+        self.assertIn("digest differs", out)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
@@ -933,57 +938,29 @@ class TestFrozenSettle(Base):
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
 
-    def test_a_change_landing_between_the_verdict_and_the_digest_is_still_dispatched(self):
-        """The fail-closed window: the digest must describe the verdict's OWN snapshot.
+    def test_a_stale_digest_dispatches_instead_of_settling(self):
+        """A stored digest that differs from the current one is NOT-FROZEN.
 
-        A settle that re-reads the tracked set at a later instant than the FROZEN verdict
-        bakes a content change landing in that window into the stored digest, and the
-        next `--print` then compares equal — the change is silently never dispatched, in
-        a gate whose whole purpose is to remove that class of suppression.
-
-        The injection point is the verdict's second conjunct, which runs after the tracked
-        set was read and before the settle writes — in both builds, so the mutation lands
-        exactly in the window rather than in an artefact of the new ordering.
+        `--print` and `--predicate` are now keyed on the SAME action-relevant digest, so
+        they can no longer disagree — the old settle workaround (write the digest on a
+        FROZEN verdict) is unnecessary. A stale digest dispatches one sweep whose `--save`
+        heals it; the next tick is FROZEN. No suppression, one bounded extra sweep.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
         self.stale_digest()
-
-        real = self.m.open_asked_of_you
-        fired = []
-
-        def change_then_ask():
-            if not fired:
-                fired.append(True)
-                self.task(
-                    "AGoalTask", sid="", progress="landed mid-settle", goals="AGoal"
-                )
-                old = time.time() - 3600
-                os.utime(os.path.join(self.vault, "25 Tasks", "AGoalTask.md"), (old, old))
-            return real()
-
-        self.m.open_asked_of_you = change_then_ask
-        try:
-            rc, out = self.predicate("--persist")
-        finally:
-            self.m.open_asked_of_you = real
-        self.assertEqual(rc, 0, out)
-        self.assertIn("FROZEN", out)
-        self.assertEqual(fired, [True], "the injection point never ran")
-        rc, out = self.check("ATopic")
-        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        rc, out = self.predicate("--persist")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NOT-FROZEN", out)
         self.assertIn("digest differs", out)
+        self.save("ATopic")
+        self.assertEqual(self.predicate()[0], 0)
 
-    def test_settle_reads_the_tracked_set_exactly_once(self):
-        """Mechanism pin for the test above: one read, shared by verdict and digest.
-
-        The behavioural test proves the change is dispatched; this one names why, so a
-        future edit that re-adds a read inside `settle_digest` fails even when it happens
-        to compute the same digest that tick.
-        """
+    def test_the_verdict_and_digest_share_one_read_of_the_tracked_set(self):
+        """Mechanism pin: `gate_snapshot` reads the tracked set exactly once per verdict."""
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
-        self.stale_digest()
+        self.save("ATopic")
 
         reads = []
         real = self.m.resolve_tracked
@@ -994,7 +971,7 @@ class TestFrozenSettle(Base):
 
         self.m.resolve_tracked = counting
         try:
-            rc, out = self.predicate("--persist")
+            rc, out = self.predicate()
         finally:
             self.m.resolve_tracked = real
         self.assertEqual(rc, 0, out)
@@ -4295,6 +4272,54 @@ class TestPayloadSubjectGuard(Base):
         rc, out = self.run_gate("--subject", "ATopic", "--save")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)  # the first save is a CHANGE
         self.assertTrue(os.path.exists(self.m.state_path("ATopic")))
+
+
+class TestActionRelevantDigest(Base):
+    """DoD2: the digest keys on classification inputs, not file text.
+
+    An unrelated Progress write leaves it unchanged; a status / defer_date / liveness /
+    blocked_by / membership change each moves it. `blocked_by` and `defer_date` are new
+    inputs (the old digest hashed `progress_hash` and raw `session` instead).
+    """
+
+    def _digest(self):
+        _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+        return self.m.digest_of(payload["tracked"])
+
+    def test_a_progress_write_does_not_move_the_digest(self):
+        before = self._digest()
+        self.task("ATask", sid="", progress="- 2026-12-09: wrote something.")
+        self.assertEqual(self._digest(), before)
+
+    def test_a_status_change_moves_the_digest(self):
+        before = self._digest()
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace("in_progress", "completed"),
+        )
+        self.assertNotEqual(self._digest(), before)
+
+    def test_a_defer_date_change_moves_the_digest(self):
+        self.task("ATask", sid="", defer="2026-12-20")
+        before = self._digest()
+        self.task("ATask", sid="", defer="2026-12-21")
+        self.assertNotEqual(self._digest(), before)
+
+    def test_a_blocked_by_change_moves_the_digest(self):
+        before = self._digest()
+        self.write(
+            "25 Tasks/ATask.md",
+            TASK.format(sid="", progress="").replace(
+                "goals:\n    - '[[AGoal]]'",
+                "goals:\n    - '[[AGoal]]'\nblocked_by:\n    - '[[AGoalTask]]'",
+            ),
+        )
+        self.assertNotEqual(self._digest(), before)
+
+    def test_a_membership_change_moves_the_digest(self):
+        before = self._digest()
+        self.task("AExtra", sid="", goals="AGoal")  # a new tracked row
+        self.assertNotEqual(self._digest(), before)
 
 
 if __name__ == "__main__":

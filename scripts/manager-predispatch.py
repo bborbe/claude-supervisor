@@ -772,6 +772,12 @@ def read_task(path: str) -> dict | None:
         # silently leaves the tracked set. See `_goals_declaration` for the measurement.
         "goals": _goals_declaration().goal_names(fm),
         "progress_hash": progress_hash(text),
+        # The DECLARED blocker list, as a stable string. It is a classification input: a
+        # row's declared blockers changing moves what the sweep would classify it as. The
+        # raw body is hashed (not the resolved verdict) because `read_task` is a pure read
+        # with no `tasks_dir`/index to resolve against; a blocker COMPLETING still moves
+        # the digest through that blocker row's own `status` (it is tracked too).
+        "blocked_by": fm_list_body(fm, "blocked_by") or "",
         "met": checkbox_count(text),
         "mtime": mtime,
     }
@@ -1029,11 +1035,22 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     mtimes = [t["mtime"] for t in tracked if t.get("mtime")]
     newest = max(mtimes) if mtimes else None
     window = intervals * interval_seconds
-    quiet = newest is None or (now - newest) >= window
     asks = open_asked_of_you()
     stored_live = snapshot["prev"].get("live_digest")
     live_stable = isinstance(stored_live, str) and stored_live == snapshot["live_digest"]
     render_current = render_postdates(snapshot["recorded_at"], newest)
+    # ⚠️ The action-relevant DIGEST decides frozenness, not mtime and not render currency.
+    # A live worker's Progress write moves a file's mtime and `progress_hash` but no
+    # classification input, so keying on mtime re-dispatched a full sweep every tick (the
+    # task's r17–r20 measurement: 972–1325 s rounds against a 675–749 s limit). `digest_of`
+    # now hashes only status / phase / defer_date / blocked_by / liveness / stuck / held +
+    # membership, so an unchanged digest means the sweep would render the same table and
+    # skipping it is correct. `quiet`/`render_current` stay in the returned dict for the
+    # NOT-FROZEN message and the tests, but no longer gate: a moved mtime with an unchanged
+    # digest is FROZEN by design.
+    digest_stable = (
+        isinstance(snapshot["stored"], str) and snapshot["stored"] == snapshot["digest"]
+    )
     # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
     # is named rather than folded into `live_stable` so the predicate can say WHICH row's
     # defer moved instead of only that something did.
@@ -1049,15 +1066,14 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
     defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
     return {
-        "frozen": bool(
-            quiet and not asks and live_stable and render_current and deferred_stable
-        ),
+        "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
         "newest_mtime": newest,
         "quiet_seconds": None if newest is None else int(now - newest),
         "window_seconds": window,
         "open_asks": [i.get("text", "") for i in asks],
         "live_stable": live_stable,
+        "digest_stable": digest_stable,
         "render_current": render_current,
         "deferred_moved": deferred_moved,
         "defer_map": defer_map,
@@ -1141,14 +1157,14 @@ def predicate(vault: str, subject: str, persist: bool = False) -> int:
         if persist:
             settle_digest(subject, snapshot)
         print(
-            f"FROZEN — newest tracked mtime {v['quiet_seconds']}s ago "
-            f"(window {v['window_seconds']}s), 0 open asked-of-you, {v['tracked']} tracked"
+            f"FROZEN — digest unchanged, 0 open asked-of-you, {v['tracked']} tracked"
         )
         return 0
     why = []
-    if v["quiet_seconds"] is not None and v["quiet_seconds"] < v["window_seconds"]:
+    if not v.get("digest_stable"):
         why.append(
-            f"a tracked file moved {v['quiet_seconds']}s ago (window {v['window_seconds']}s)"
+            "digest differs (a classification input moved: status, phase, defer_date, "
+            "blocked_by, liveness, stuck, hold or membership)"
         )
     if v["open_asks"]:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
@@ -1161,8 +1177,6 @@ def predicate(vault: str, subject: str, persist: bool = False) -> int:
         why.append(
             f"defer moved for {name!r} (defer_date {v['defer_map'].get(name)!r}, now {stamp})"
         )
-    if not v["render_current"]:
-        why.append("the stored render predates a tracked write (or cannot be dated)")
     print(f"NOT-FROZEN — {'; '.join(why) or 'no tracked files'}")
     return 1
 
@@ -2109,7 +2123,8 @@ def digest_of(tracked: list[dict]) -> str:
         h.update(
             (
                 f"{t['name']}|{t['status']}|{t['phase']}|{t['session']}"
-                f"|{t.get('progress_hash', '')}|{liveness_change_term(t)}"
+                f"|{t.get('defer_date', '')}|{t.get('blocked_by', '')}"
+                f"|{liveness_change_term(t)}"
                 f"|{int(bool(t.get('stuck')))}|{int(is_held(t['session']))}\n"
             ).encode()
         )
