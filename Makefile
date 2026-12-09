@@ -84,8 +84,8 @@ check-subject-write-scope:
 check-provenance-sentence: $(CHECK_BIN)
 	@$(CHECK_BIN) provenance-sentence
 
-check-necessity-templates:
-	@python3 scripts/check-necessity-templates.py
+check-necessity-templates: $(CHECK_BIN)
+	@$(CHECK_BIN) necessity-templates
 
 check-inflight-limb: $(CHECK_BIN)
 	@$(CHECK_BIN) inflight-limb
