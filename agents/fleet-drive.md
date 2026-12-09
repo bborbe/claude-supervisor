@@ -64,7 +64,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 
    ```bash
    python3 -c "import os,sys;print(int(os.path.getmtime(sys.argv[1])))" "<task file>"   # mtime
-   python3 $P/spawn-ledger.py --json                                                    # the ledger
+   claude-wrapper spawn-ledger --json                                                    # ledger
    ```
 
    ⚠️ **Each half has already failed here once, and both failed silently.** `date -r "<file>" +%s` is GNU-only — BSD/macOS `date -r` takes epoch *input*, so it errors on this fleet's macOS host — hence the portable `os.path.getmtime` idiom from `agents/fleet-sweep-reader.md:95` rather than a `date` call. And `spawn-ledger.py` is a library module: run without `--json` it printed nothing and exited `0`, so a caller read empty stdout as "no rows". `--json` prints the ledger as one object and exits **2** when the ledger is unreadable — `None` is never `{}`, for the reason its module docstring gives.

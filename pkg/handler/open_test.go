@@ -443,7 +443,7 @@ var _ = Describe("Open handler", func() {
 var openVerdictKeys = []string{
 	"kind", "vault", "name", "role", "role_source", "mode", "mode_note",
 	"branch", "path", "window_key", "window_id", "session_id", "pane_id",
-	"bind", "reason", "remedy", "message",
+	"start_failed", "bind", "reason", "remedy", "message",
 }
 
 var openTokenSets = map[string][]string{
@@ -457,12 +457,12 @@ var openTokenSets = map[string][]string{
 		"missing-row", "row-unreadable", "undecidable-role", "manager-mode-headless",
 		"truncated-id", "liveness-unreadable", "answer-path", "role-map-key-missing",
 		"hold-window", "goal-loop-unsupported", "target-unsupported", "in-flight",
-		"spawn-refused",
+		"spawn-refused", "start-failed",
 	},
 }
 
 var _ = Describe("Open verdict shape", func() {
-	It("AC5: every verdict carries all 17 fields and only documented tokens", func() {
+	It("AC5: every verdict carries all 18 fields and only documented tokens", func() {
 		f := newOpenTestFixtureWithDir()
 		writeOpenTestCallerPages(f.dir)
 

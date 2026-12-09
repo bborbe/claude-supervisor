@@ -86,9 +86,10 @@ REQUIRED = [
         "idiom is `os.path.getmtime`, as `agents/goal-sweep-reader.md:95` already uses.",
     ),
     (
-        "spawn-ledger.py --json",
-        "`spawn-ledger.py` is a library module: run bare it prints nothing and exits 0, so a "
-        "caller reads empty stdout as 'no rows'. The `--json` CLI is what makes it executable.",
+        "claude-wrapper spawn-ledger --json",
+        "`spawn-ledger` is a library module behind the CLI: run bare the Python printed nothing "
+        "and exited 0, so a caller reads empty stdout as 'no rows'. The `--json` CLI is what "
+        "makes it executable, and it is the Go subcommand that the step now runs.",
     ),
     (
         "compare the first 8 characters of `session_id`",
