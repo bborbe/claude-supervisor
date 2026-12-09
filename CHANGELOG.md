@@ -8,7 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.417.0
+
+- feat: **`sweep-buckets` is a Go flag mode on `claude-wrapper`, and its Python is deleted.** `-sweep-buckets-mode text|json` with the repeatable `-sweep-buckets-subject` and `-sweep-buckets-base-url`. Arguments, stdout and exit codes are unchanged — the `pages=…` line the fleet sweep pastes into its digest, the `--json` envelope (byte-identical to the Python's `json.dumps(indent=2, sort_keys=True)`) and the 0/1/2 exit codes — and the port is asserted against fixtures captured from the Python before its deletion (`testdata/fleet-sweep/`, `capture.py` kept as the provenance record). Verified on real input beside the Python at `origin/master`: identical text and JSON on the live wrapper's 503 path. `agents/fleet-sweep-reader.md` names the new mode. Change set: `pkg/sweep_buckets.go`, `pkg/sweep_buckets_test.go`, `main_sweep_buckets.go`, `main.go`, `testdata/fleet-sweep/`, `agents/fleet-sweep-reader.md`, `CHANGELOG.md`. Task: ded0fe9b-9544-4c23-b0e4-ffb6ed3ca48f
 
 - feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target` and `check-round-overlap` are ported to the `check` subcommand (`claude-wrapper check worker-target` / `round-overlap`) with identical stdout and exit codes, and the `.py` files plus `test_check_worker_target.py` / `test_check_round_overlap.py` are deleted. Change set: `pkg/check/worker_target.go`, `pkg/check/round_overlap.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-worker-target.py`, `scripts/check-round-overlap.py`, `scripts/tests/test_check_worker_target.py`, `scripts/tests/test_check_round_overlap.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
