@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.418.0
+## Unreleased
 
 - feat: **the fleet round's board line now runs the Go `attention-controller-board-count` instead of `scripts/attention-board.py`.** The three invocation sites (`commands/steps/needs-input.md`, `commands/steps/drive.md`, `commands/steps/goal-gates.md`) now run the installed binary directly (it exits 3 with `board unavailable` when the board is unreachable); the prose mention in `commands/goal-loop.md` names the binary. The Python script and its `scripts/tests/test_attention_board.py` are deleted. Output, flags (`--store` / `--timeout` / `--json`) and exit codes (0 / 3) are identical — the port lives in `bborbe/attention-controller` `cmd/board-count` and was merged as bborbe/attention-controller#467. Part of [[Port the attention-controller Client Scripts to the attention-controller Go Service]]. Change set: `commands/steps/needs-input.md`, `commands/steps/drive.md`, `commands/steps/goal-gates.md`, `commands/goal-loop.md`, `scripts/attention-board.py` (deleted), `scripts/tests/test_attention_board.py` (deleted), `CHANGELOG.md`. Task: 8873a117-f1e3-471e-89fe-266f646a5c19
+
+## v0.418.0
 
 - feat: **`send-delivery-drill` is a Go subcommand of `claude-wrapper`.** `claude-wrapper send-delivery-drill --pane-id … --i-spawned-this-pane` reproduces the swallowed-submit drop and proves it is the pane's state, not the text: a BUSY run types into a mid-turn pane and is expected to strand in the composer, an IDLE run types the same text into a settled pane and is expected to submit, and both read the pane back with `get-text` so the verdict is the pane's own state rather than the send's exit code. Ported from `scripts/send-delivery-drill.py` with identical flags, stdout and exit codes (0 reproduced, 1 not reproduced/partial, 2 refused or pane missing); the `.py` stays until `transport-read-check.py`'s SITE_LIST stops naming it. Change set: `pkg/senddeliverydrill/senddeliverydrill.go`, `pkg/senddeliverydrill/senddeliverydrill_test.go`, `main.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
 
