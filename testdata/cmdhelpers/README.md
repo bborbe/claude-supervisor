@@ -36,6 +36,11 @@ deliberately — never to make a failing Go test pass.
 - `stamp_check.json` — the task tree plus four runs: the text report (violation,
   suspect, permitted), the `--json` document, a missing directory, and an empty
   directory. Both error cases exit 2.
+- `wake_misses.json` — the ledger tree, the fixed `--now` epoch, and the one run:
+  `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
+- `undriven_plan.json` — one payload per branch (no change, open below cap, held at
+  cap, talk-through, re-scope, dedup, card, card already open, one file per round,
+  pending approval, and malformed payloads).
 - `closure_name_safe.json` — one `recordedRun` per name: `SAFE:` / `UNSAFE:` on
   stdout, the exit code (0 safe, 1 unsafe), and Python's `repr` of the name.
 - `pane_less_report.json` — the round plan, each round's stdout and exit, and the
