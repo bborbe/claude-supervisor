@@ -80,8 +80,9 @@ func NewTabClient(bin string) TabClient {
 // Measured 2026-11-18 on freshly spawned Claude Code panes: text and `\r` sent
 // in one send-text submitted 0/5 times, the Enter swallowed while the composer
 // still held the text; the same text, a 1 s pause, then `\r` as its own
-// send-text submitted 5/5. One second matches claude-supervisor's
-// `scripts/spawn-goal.py`, the sender that already worked.
+// send-text submitted 5/5. One second matches the delay measured on the
+// sender that already worked (`scripts/spawn-goal.py`, removed 2026-12-10 as
+// unused — see its removal note in `transport-read-check.py`).
 const defaultSubmitDelay = time.Second
 
 func newTabClientWithSubmitDelay(bin string, submitDelay time.Duration) TabClient {

@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **batch 4 of the make-lint-checks port runs as Go.** `check-manager-proposal-row`, `check-own-parks-routing` and `check-spawn-target` are ported to the `check` subcommand (`claude-wrapper check manager-proposal-row|own-parks-routing|spawn-target`) with identical stdout and exit codes, and their three `.py` scripts plus the two tests are deleted. Parity is pinned by `pkg/check/checks_batch4_test.go` (fixture specs plus a shipped-tree spec asserting each check's exact success line). The two prose references that named the deleted scripts — `commands/steps/own-parks.md` and `docs/fleet-surface.md` — now name the Go check. Change set: `pkg/check/manager_proposal_row.go`, `pkg/check/own_parks_routing.go`, `pkg/check/spawn_target.go`, `pkg/check/checks_batch4_test.go`, `pkg/check/check.go`, `Makefile`, `commands/steps/own-parks.md`, `docs/fleet-surface.md`, deleted `scripts/check-manager-proposal-row.py`, `scripts/check-own-parks-routing.py`, `scripts/check-spawn-target.py`, `scripts/tests/test_check_manager_proposal_row.py`, `scripts/tests/test_check_spawn_target.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- chore: **`scripts/spawn-goal.py` is removed as dead code.** Nothing invokes it — its only reader was `scripts/transport-read-check.py`, whose two entries (and the `sg` fixture/drive pair) are retired with a note. Deleting a script nothing calls removes the interpreter start without adding a Go subcommand with no user.
 
 ## v0.425.2
 
