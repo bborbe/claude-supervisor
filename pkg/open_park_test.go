@@ -261,6 +261,22 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
 	})
 
+	ginkgo.It("parks a page whose running is false even when the marker is unreadable", func() {
+		// `running` is checked first, so a fail-closed marker cannot override the
+		// page's explicit stand-down.
+		dir := parkStateDir(map[string]string{
+			"goal--some-goal.stopped": "not-an-instant",
+		})
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{"running": "false"}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("running"))
+	})
+
 	ginkgo.It("prefers running over the legacy page stopped field", func() {
 		dir := parkStateDir(nil)
 		reader := NewSweepGateParkReader(dir, fixedNow(now))
