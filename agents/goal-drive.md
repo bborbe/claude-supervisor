@@ -3,7 +3,7 @@ name: goal-drive
 description: Perform the worker sweep's act leg for ONE subject — reap the finished, nudge stuck or error-marked workers, run the auto-resume gate on confirmed orphans. Reap runs BEFORE drive, always. Dispatched by `/supervisor:goal-drive` (operator, by hand) and by `/supervisor:goal-loop` (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
 model: sonnet
 tools: Read, Bash, SendMessage, Task
-allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(pgrep:*), Bash(ps:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(date:*), Bash(gh:*), Bash(git tag:*), Bash(wezterm cli list:*), Bash(kubectl*:*)
+allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(pgrep:*), Bash(ps:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(attention-controller-board-count:*), Bash(date:*), Bash(gh:*), Bash(git tag:*), Bash(wezterm cli list:*), Bash(kubectl*:*)
 color: red
 ---
 
