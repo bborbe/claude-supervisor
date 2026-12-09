@@ -10,3 +10,5 @@ release:
   changelogRewrite: false
 prReviewer:
   autoApprove: true
+goUpdate:
+  autoUpdate: true
