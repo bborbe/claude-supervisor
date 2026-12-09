@@ -20,6 +20,11 @@
 # the captured stdout is therefore byte-reproducible without normalisation.
 set -eu
 
+# ⚠️ Never write bytecode into the frozen reference tree. A `.pyc` embeds absolute
+# paths, is not reproducible by this script, and a stale one can shadow the frozen
+# source — so the reference directory must hold source only.
+export PYTHONDONTWRITEBYTECODE=1
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 REFERENCE_DIR="$HERE/reference"
 CASES_DIR="$HERE/cases"
