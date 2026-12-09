@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **the session-stamp rule's check is a `claude-wrapper stamp-check` subcommand, and the Python is deleted.** Same arguments (`stamp-check <tasks_dir> [--json]`), same stdout, same exit codes (0 clean, 1 violation, 2 an unreadable vault — never reported clean). The Python was deleted only after its output was captured into `testdata/cmdhelpers/stamp_check.json` and the Go asserted against it. Change set: `main_subcmd_reports.go`, `main_subcommands_test.go`, `pkg/stampcheck.go`, `testdata/cmdhelpers/stamp_check.json`, `testdata/cmdhelpers/README.md`, `commands/fleet-verify.md`, `docs/fleet-surface.md`, deleted `scripts/stamp-check.py` and `scripts/tests/test_stamp_check.py`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
+- feat: **the session-stamp rule's check is a `claude-wrapper stamp-check` subcommand, and the Python is deleted.** Same arguments (`stamp-check <tasks_dir> [--json]`), same stdout, same exit codes (0 clean, 1 violation, 2 an unreadable vault — never reported clean). The Python was deleted only after its output was captured into `testdata/cmdhelpers/stamp_check.json` and the Go asserted against it. Change set: `main_subcmd_reports.go`, `main_subcommands_test.go`, `pkg/stampcheck.go`, `pkg/stampcheck_test.go`, `testdata/cmdhelpers/stamp_check.json`, `testdata/cmdhelpers/README.md`, `commands/fleet-verify.md`, `docs/fleet-surface.md`, deleted `scripts/stamp-check.py` and `scripts/tests/test_stamp_check.py`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
 
 ## v0.418.0
 
