@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port the fleet keeper's decision to Go — the branch table, the lapse timer and the two answer-gated routes, with every side effect injected
 - test: pin `--check` with six golden cases — owed, retry, recovered, stand-down inside its grace, stand-down past grace, legacy record skipped
 - feat: retire every `manager-liveness.py` exec — the liveness sweep, the ack, the stand-down sweep and the stop marker all decide in-process now
 - feat: port `--check` to Go — the lapse ledger, the superseded-pending rule and `emit_lapse`
