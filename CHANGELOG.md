@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.418.0
 
 - feat: **`send-delivery-drill` is a Go subcommand of `claude-wrapper`.** `claude-wrapper send-delivery-drill --pane-id … --i-spawned-this-pane` reproduces the swallowed-submit drop and proves it is the pane's state, not the text: a BUSY run types into a mid-turn pane and is expected to strand in the composer, an IDLE run types the same text into a settled pane and is expected to submit, and both read the pane back with `get-text` so the verdict is the pane's own state rather than the send's exit code. Ported from `scripts/send-delivery-drill.py` with identical flags, stdout and exit codes (0 reproduced, 1 not reproduced/partial, 2 refused or pane missing); the `.py` stays until `transport-read-check.py`'s SITE_LIST stops naming it. Change set: `pkg/senddeliverydrill/senddeliverydrill.go`, `pkg/senddeliverydrill/senddeliverydrill_test.go`, `main.go`, `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
 
