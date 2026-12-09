@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- test: pin the keeper's two spawn routes' argv by driving the wiring, not the helper
 - chore: clear every lint finding the port introduced
 - test: pin the tick-log render and the in-process decision for both wired jobs
 - feat: swap the sweep gate's wake to the in-process decision — `manager-wake.py` is no longer exec'd and the `--sweep-gate-wake-cmd` flag is gone
