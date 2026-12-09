@@ -36,11 +36,7 @@ var _ = ginkgo.Describe("the keeper's restart argv", func() {
 	readArgv := func(path string) []string {
 		raw, err := os.ReadFile(path)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		out := []string{}
-		for _, line := range splitNonEmpty(string(raw)) {
-			out = append(out, line)
-		}
-		return out
+		return splitNonEmpty(string(raw))
 	}
 
 	ginkgo.It("resumes with --restart-absent and KILLS nothing", func() {
