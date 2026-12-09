@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **stop readers prefer `running`**: the by-name open's page stand-down now reads the page's `running` field — an explicit false is the stand-down, and an absent `running` is not, so a pre-cutover page is unchanged. The legacy `stopped`/`stop_date` page pair and the `.stopped` marker stay as fallbacks until the cutover deletes them: a worker's bare stop writes `stopped: true` with no state file, so dropping the page read would let the by-name open resume a task the tick still holds.
+
 ## v0.424.0
 
 - feat: **a fleet blocker card says why to start the blocker, and recommends an option that opens a session only when a slot is free.** `scripts/flagged-blockers.py`'s `row_cards` marked `start now` / `approve and open` recommended on every card, with no input — measured 2026-12-09, three cards at once each recommending a new session. `classify` now records the round's worker count and target (`read_slot`: `worker-sessions.py --count` and `worker-target.py`, `None` on any failed read) and each blocker's `frees_live` — the freed rows whose own session is live. A card is recommended only when the count is under a known target; at or over it, or on an unknown read, it carries no recommendation, and the option labels are unchanged so `act`'s answer matching still holds. The payload names each freed row's state — `(running, cannot continue without it)` first, then `(flagged, waiting)` — and a line stating the slot reading behind the recommendation. Change set: `scripts/flagged-blockers.py`, `scripts/tests/test_flagged_blockers.py`, `CHANGELOG.md`. Task: 7c3e1f52-9a4b-4d86-b1e0-5a2d8f6c9b14
