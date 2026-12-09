@@ -152,11 +152,11 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 5c. **Restart a stuck HEADLESS row — the second unchanged round.** 5b closes a tab; a headless row has no pane, so `close-idle-tab.py` refuses it `not-tab` and the row would otherwise sit `unverifiable` for ever while its task keeps open boxes and no live owner. For every candidate step 5 marked `revive` whose row carries **no pane** (headless), probe it:
 
    ```bash
-   python3 $P/stuck-idle.py --session "<full session id>" --task "<task file>" \
+   claude-wrapper stuck-idle --session "<full session id>" --task "<task file>" \
      --previous-mtime "<the previous round's transcript mtime, or none>"
    ```
 
-   The three conjuncts are the script's — transcript unchanged for two rounds, no tool in flight, no declared wait — and it prints `-> stuck | not-stuck | unverifiable`. ⚠️ **Never re-derive a conjunct here.** `scripts/tests/test_stuck_idle.py` pins each one; a second reading written in prose drifts from it, and the drift is silent because both readings look authoritative.
+   The three conjuncts are the script's — transcript unchanged for two rounds, no tool in flight, no declared wait — and it prints `-> stuck | not-stuck | unverifiable`. ⚠️ **Never re-derive a conjunct here.** `pkg/stuckidle` pins each one; a second reading written in prose drifts from it, and the drift is silent because both readings look authoritative.
    - `-> stuck` → run `python3 $P/stuck-heal.py --session "<full session id>" --task "<task name>" --kind idle-no-wait` and copy its `-> <action>` verbatim into a `RESUMES` line. Verdict **`stuck`**.
    - `-> not-stuck` → the row keeps its `revive` verdict; fall through to step 6 and draft the nudge.
    - `-> unverifiable` → verdict **`unverifiable`** (no transcript, or the ledger carried no reading), never a resume. A probe that could not run is not a worker that is fine.
