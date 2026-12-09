@@ -94,8 +94,11 @@ func Hits(vaults []VaultRef, key, stem string, prefix bool) []string {
 			if !Matches(NormalizeBasename(entry.Name()), stem, prefix) {
 				continue
 			}
-			info, statErr := entry.Info()
-			if statErr != nil || info.IsDir() {
+			// os.Stat, not entry.Info(): DirEntry.Info is lstat-based, so a symlink
+			// reads as a non-directory regular entry. Python's os.path.isfile follows
+			// the link, so a symlinked page resolves there and would not here.
+			info, statErr := os.Stat(filepath.Join(full, entry.Name()))
+			if statErr != nil || !info.Mode().IsRegular() {
 				continue
 			}
 			found = append(found, filepath.Join(full, entry.Name()))

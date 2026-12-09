@@ -19,6 +19,11 @@ import tempfile
 from datetime import datetime, date
 
 TZ = os.environ.get("TZ", "")
+if TZ != "Europe/Berlin":
+    raise SystemExit(
+        "capture.py must run under TZ=Europe/Berlin: date-only values resolve to "
+        "LOCAL midnight, so the fixtures are not reproducible in another zone "
+        "(got TZ=%r)" % TZ)
 
 
 def load(scripts_dir, name, filename):

@@ -132,9 +132,8 @@ func AsNow(ctx context.Context, now interface{}) (time.Time, error) {
 	case nil:
 		return time.Now(), nil
 	case time.Time:
-		if value.Location() == nil {
-			return value.In(time.Local), nil
-		}
+		// Location() never returns nil — a zero-zone time reports UTC — so there is no
+		// nil case to convert here; the caller passes an already-zoned value.
 		return value, nil
 	case []int:
 		if len(value) >= 3 {
