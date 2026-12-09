@@ -325,7 +325,7 @@ class VaultIndex:
     def _load_task(self, key):
         """Read one task's `goals` / `managed_by` into the eager maps, once."""
         for path in self._task_paths.pop(key, ()):
-            block = frontmatter(_read(path, TASK_HEAD))
+            block = frontmatter(_read_task_head(path))
             links = frontmatter_links(block, "goals")
             if links:
                 self.task_goals[key] = [l.strip() for l in links]
@@ -487,6 +487,29 @@ def _read(path, limit=None):
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             return fh.read(limit) if limit else fh.read()
+    except OSError:
+        return ""
+
+
+def _read_task_head(path):
+    """A task page's frontmatter-bearing head, widened when the block does not
+    close inside `TASK_HEAD`.
+
+    The task pass visits every task file, so it reads only the head — but
+    `metrics_sessions` grows by one entry per resume and a task that outgrows the
+    cap loses its whole frontmatter to `frontmatter()`: no closing `---` in the
+    head returns `''`, `goals:` reads `[]`, and the tier resolver falls through to
+    the fleet manager, which cannot release a headless park. Measured 2026-12-09:
+    134 of 15,122 task files in the private-personal vault sat past the cap. The
+    widening costs the full read only for those files — the same rule
+    `session-scope.py`'s `_read_task` already applies to the same pages.
+    """
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            head = fh.read(TASK_HEAD)
+            if head.startswith("---") and head.find("\n---", 3) < 0:
+                head += fh.read()
+            return head
     except OSError:
         return ""
 
