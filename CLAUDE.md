@@ -126,11 +126,11 @@ Every worker blocker — a permission prompt, a question, a stall — is a recor
 
 | store | keyed by | lifetime | says |
 |---|---|---|---|
-| `scripts/asked-ledger.py` | blocked session | pruned by age + liveness | who was **asked**, and who resolved the ask |
+| `claude-wrapper asked-ledger` | blocked session | pruned by age + liveness | who was **asked**, and who resolved the ask |
 | `scripts/drive-ledger.py` | session | per round | nudged / reaped / unverifiable **this round** |
 | **the incident ledger** | `incident:<session>:<kind>` | permanent | **which blocker, whose, since when, its deadline, and how it ended** |
 
-`asked-ledger.py` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `drive-ledger.py` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
+`claude-wrapper asked-ledger` does carry `resolved_by`, but only when the resolver differs from the asker, and neither it nor `drive-ledger.py` carries an outcome or a deadline — so neither can say whether the worker ever resumed. That gap, not a missing field, is why this is a third store.
 
 ⚠️ **A stall is a duration, not an event, and it issues no attention card.** Its `detected_by` is the drive verdict that named it (`drive:<verdict>@<round>`), its `card_id` is empty at detection, and `SUPERVISOR_INCIDENT_STALL_ROUNDS` (default 2) is the threshold. Do not fabricate a card id to fill the field — a fabricated id is a join that never resolves and it reads as provenance.
 
@@ -166,6 +166,7 @@ scripts/progress-window.py                       its measured window — verdict
 commands/restart.md                              restart ONE named session, worker or manager — kill, resume, re-orient
 commands/worker-restart.md                       DEPRECATED alias for commands/restart.md
 commands/close.md                                close ONE finished session — eight guards, never a resume
+commands/slash.md                                run one allowlisted slash command (`/effort`, `/model`, `/reload-plugins` …) in named sessions or `--all`, through `fleet_slash_command`
 scripts/restart-precheck.py                      its read-only pre-kill probe: worktree, transcript, cause of death
 scripts/restart-worker.py                        the kill+resume leg — eight refusals, never a broad `kill`
 scripts/resolve-launcher.py                      the resume's launcher + chip, resolved by code — a thin CLI over `restart-worker.py`'s `resolve_launcher`, called by `commands/open.md` § 3.1

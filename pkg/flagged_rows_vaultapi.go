@@ -139,7 +139,21 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 				ctx, kind.Kind, item, index, statuses, liveByID, liveByName, verdictErr,
 			)
 			if rowErr != nil {
-				return nil, rowErr
+				// One page's read failure is that ROW's failure, never the whole
+				// read's. A single unreadable page must not 500 the flagged read for
+				// every vault family; the tick refuses this row by name and the
+				// readable rows below still return. The row carries only what the
+				// index already served (kind, vault, title, flag), which is enough to
+				// name it in the payload and in the tick's refusal.
+				rows = append(rows, FlaggedRow{
+					Kind:     kind.Kind,
+					Vault:    item.Vault,
+					Name:     item.Title,
+					Flag:     item.Flag,
+					Priority: item.Priority,
+					RowError: rowErr.Error(),
+				})
+				continue
 			}
 			if ok {
 				// Set here, not in rowForItem, which is at its length budget. row.BlockedBy

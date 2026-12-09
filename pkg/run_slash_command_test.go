@@ -78,6 +78,10 @@ var _ = ginkgo.Describe("RosterToolServer.runSlashCommand", func() {
 		ginkgo.Entry("a reconnect with a second argument", "/mcp reconnect tts --force"),
 		ginkgo.Entry("a reconnect with an uppercase name", "/mcp reconnect TTS"),
 		ginkgo.Entry("a reconnect with a shell separator", "/mcp reconnect tts; rm -rf /"),
+		ginkgo.Entry("an effort level the harness does not list", "/effort bogus"),
+		ginkgo.Entry("effort with a second word", "/effort low extra"),
+		ginkgo.Entry("model with no name", "/model"),
+		ginkgo.Entry("model with a second word", "/model a b"),
 		ginkgo.Entry("plain text", "hello"),
 		ginkgo.Entry("empty", ""),
 	)
@@ -99,6 +103,8 @@ var _ = ginkgo.Describe("RosterToolServer.runSlashCommand", func() {
 		ginkgo.Entry("compact", "/compact"),
 		ginkgo.Entry("reload-plugins", "/reload-plugins"),
 		ginkgo.Entry("reconnect of a configured MCP server", "/mcp reconnect semantic-search"),
+		ginkgo.Entry("an effort level", "/effort high"),
+		ginkgo.Entry("a model id with a context suffix", "/model claude-fable-5-2[1m]"),
 	)
 
 	ginkgo.It("refuses a headless worker that is running a sequence, writing nothing", func() {

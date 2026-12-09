@@ -3,7 +3,7 @@ name: fleet-drive
 description: Perform the fleet sweep's drive leg — read the digest render at the `payload=` path the caller passes, split its `parked` rows into revive (observed routine-continue closer, no verified blocker) and blocked (verified blocker), suppress re-nudges through a session-keyed ledger, close a nudged row still idle at the second round, draft reap-evidence messages for finished rows (before any nudge), write the drafted reaps, nudges and escalation groups to its own payload, and return the ≤ 1 KB drive-verdict hand-back. Dispatched by the fleet round `/supervisor:fleet-drive` on every round (armed by `/supervisor:fleet-loop`, or run by hand). Consumes the classification the sweep already produced; never builds a second one, never sends.
 model: sonnet
 tools: Read, Bash, Write, Task
-allowed-tools: Bash(vault-cli:*), Bash(gh:*), Bash(grep:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(date:*), Bash(git:*), Bash(python3:*)
+allowed-tools: Bash(vault-cli:*), Bash(gh:*), Bash(grep:*), Bash(cat:*), Bash(mkdir:*), Bash(mv:*), Bash(date:*), Bash(git:*), Bash(python3:*), Bash(attention-controller-board-count:*)
 color: red
 ---
 
@@ -64,7 +64,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 
    ```bash
    python3 -c "import os,sys;print(int(os.path.getmtime(sys.argv[1])))" "<task file>"   # mtime
-   python3 $P/spawn-ledger.py --json                                                    # the ledger
+   claude-wrapper spawn-ledger --json                                                    # ledger
    ```
 
    ⚠️ **Each half has already failed here once, and both failed silently.** `date -r "<file>" +%s` is GNU-only — BSD/macOS `date -r` takes epoch *input*, so it errors on this fleet's macOS host — hence the portable `os.path.getmtime` idiom from `agents/fleet-sweep-reader.md:95` rather than a `date` call. And `spawn-ledger.py` is a library module: run without `--json` it printed nothing and exited `0`, so a caller read empty stdout as "no rows". `--json` prints the ledger as one object and exits **2** when the ledger is unreadable — `None` is never `{}`, for the reason its module docstring gives.
@@ -152,11 +152,11 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 5c. **Restart a stuck HEADLESS row — the second unchanged round.** 5b closes a tab; a headless row has no pane, so `close-idle-tab.py` refuses it `not-tab` and the row would otherwise sit `unverifiable` for ever while its task keeps open boxes and no live owner. For every candidate step 5 marked `revive` whose row carries **no pane** (headless), probe it:
 
    ```bash
-   python3 $P/stuck-idle.py --session "<full session id>" --task "<task file>" \
+   claude-wrapper stuck-idle --session "<full session id>" --task "<task file>" \
      --previous-mtime "<the previous round's transcript mtime, or none>"
    ```
 
-   The three conjuncts are the script's — transcript unchanged for two rounds, no tool in flight, no declared wait — and it prints `-> stuck | not-stuck | unverifiable`. ⚠️ **Never re-derive a conjunct here.** `scripts/tests/test_stuck_idle.py` pins each one; a second reading written in prose drifts from it, and the drift is silent because both readings look authoritative.
+   The three conjuncts are the script's — transcript unchanged for two rounds, no tool in flight, no declared wait — and it prints `-> stuck | not-stuck | unverifiable`. ⚠️ **Never re-derive a conjunct here.** `pkg/stuckidle` pins each one; a second reading written in prose drifts from it, and the drift is silent because both readings look authoritative.
    - `-> stuck` → run `python3 $P/stuck-heal.py --session "<full session id>" --task "<task name>" --kind idle-no-wait` and copy its `-> <action>` verbatim into a `RESUMES` line. Verdict **`stuck`**.
    - `-> not-stuck` → the row keeps its `revive` verdict; fall through to step 6 and draft the nudge.
    - `-> unverifiable` → verdict **`unverifiable`** (no transcript, or the ledger carried no reading), never a resume. A probe that could not run is not a worker that is fine.

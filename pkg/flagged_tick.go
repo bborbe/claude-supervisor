@@ -586,6 +586,13 @@ type FlaggedTick struct {
 	// Empty is the daemon's normal state; the probe that measures the broken-count
 	// path sets one key so that path fires on its first failure.
 	OpenRetryDisabled map[string]bool
+	// OpenFailOnce names the row keys whose open is failed once, with a transient
+	// message, before the real open runs — the probe's way of summoning the
+	// failure the retry exists for. Empty in normal operation.
+	OpenFailOnce map[string]bool
+	// openFailedOnce records, per row key, that the injected failure is spent.
+	// Guarded by openedMutex.
+	openFailedOnce map[string]bool
 	// stallResumeOnce and stallResume build the spent-allowance store lazily, so a
 	// fixture that never reaches the predicate never touches a state file.
 	stallResumeOnce sync.Once
@@ -1121,6 +1128,14 @@ func (t *FlaggedTick) classify(
 	if err := RefuseForeignVault(ctx, t.OwnVault, row.Vault, ""); err != nil {
 		return reasonForeignVault, rowSkipped, false
 	}
+	// A row whose own page could not be read is refused BY NAME, not opened and
+	// not dropped: one unreadable page must not freeze the tick's whole row set.
+	// Checked AFTER the foreign gate so another family's unreadable row is still
+	// skipped as foreign — its owning daemon reports it, and refusing it here
+	// would surface it in every family's read.
+	if row.RowError != "" {
+		return OpenReasonRowUnreadable, rowRefused, false
+	}
 	// Provenance and blocked_by are checked FIRST, exactly as `decision` orders
 	// them: a refused or blocked row must not spend a registry probe (rowFreshness)
 	// or a retry (spawnNotLandedDue) it will never use, and must report its own
@@ -1452,19 +1467,34 @@ func (t *FlaggedTick) openPending(
 		t.reopenPending(ctx, pending, retry, ended, now, result)
 		return
 	}
-	rows := make([]OpenRow, len(pending))
+	// A row the probe names fails its open once WITHOUT reaching the executor: the
+	// injected failure replaces the open, so the row is not opened and then
+	// reported as failed — it is simply not opened on this attempt. The rest of the
+	// batch goes through OpenTick as one call, as before.
+	var batch []OpenRow
+	var batchIdx []int
 	for i, row := range pending {
-		rows[i] = openRowFor(row)
+		if t.openFailOnceDue(row) {
+			t.rememberOpenFailedOnce(row.Key())
+			t.recordOpenFailure(row, "spawn failed", openFailOnceMessage, result)
+			continue
+		}
+		batch = append(batch, openRowFor(row))
+		batchIdx = append(batchIdx, i)
 	}
-	verdicts := t.Open.OpenTick(ctx, rows)
-	for i, row := range pending {
-		if i >= len(verdicts) {
+	if len(batch) == 0 {
+		return
+	}
+	verdicts := t.Open.OpenTick(ctx, batch)
+	for j, i := range batchIdx {
+		row := pending[i]
+		if j >= len(verdicts) {
 			// The executor stopped early (a cancelled context). The row was
 			// admitted but never opened, so it is accounted for, not dropped.
 			result.Refused = append(result.Refused, row.Key()+": "+reasonUnconsidered)
 			continue
 		}
-		t.recordOpenVerdict(ctx, row, retry[i], verdicts[i], ended, now, result)
+		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
 	}
 }
 
@@ -1483,6 +1513,14 @@ func (t *FlaggedTick) recordOpenVerdict(
 	now time.Time,
 	result *FlaggedTickResult,
 ) {
+	// A tab that opened but whose start command never landed is NOT opened: its
+	// first turn did not run, so the row is a failure the tick records (broken),
+	// never "opened". This is the live tick path — `reopenThroughDecision` is the
+	// no-executor fallback and carries the same guard.
+	if verdict.StartFailed {
+		t.recordOpenFailure(row, verdict.Reason, verdict.Message, result)
+		return
+	}
 	switch verdict.Branch {
 	case OpenBranchResume, OpenBranchCreate:
 		t.commitOpened(ctx, row, retryNotLanded, now)
@@ -1513,6 +1551,11 @@ func (t *FlaggedTick) reopenPending(
 	result *FlaggedTickResult,
 ) {
 	for i, row := range pending {
+		if t.openFailOnceDue(row) {
+			t.rememberOpenFailedOnce(row.Key())
+			t.recordOpenFailure(row, "spawn failed", openFailOnceMessage, result)
+			continue
+		}
 		if err := t.Reopener.Reopen(ctx, row); err != nil {
 			t.recordOpenFailure(row, "spawn failed", err.Error(), result)
 			continue

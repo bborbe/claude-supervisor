@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -283,6 +285,83 @@ func pidAlive(pid int) bool {
 	return strings.Contains(err.Error(), "operation not permitted")
 }
 
+// RemoveStaleRow removes a pid-keyed registry file left behind by a session that
+// exited without deleting it — the SIGKILL path, where the CLI never gets to run
+// its own cleanup.
+//
+// The registry's own contract is that the file is DELETED when the session exits,
+// and every reader relies on that (see RegistryEntry). A child this daemon
+// SIGKILLs cannot delete its own row, so it stays and reads `busy` forever — the
+// stale row a board, a triage pass and a keep-alive scan all read as WORKING.
+//
+// The file is removed ONLY when it names both this pid and this session id: a pid
+// is reused, and a row another live session has since written under the same pid
+// is not ours to delete.
+func RemoveStaleRow(ctx context.Context, dir string, sessionID string, pid int) error {
+	if pid <= 0 || sessionID == "" {
+		return nil
+	}
+	// A LIVE pid's row is not stale, and removing it would delete a working
+	// session's own entry. This is the known-positive control against a
+	// "delete every row" fix: only an exited pid is cleaned up.
+	if pidAlive(pid) {
+		return nil
+	}
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return errors.Wrapf(ctx, err, "resolve home dir failed")
+		}
+		dir = filepath.Join(home, ".claude", "sessions")
+	}
+	path := filepath.Join(dir, strconv.Itoa(pid)+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return errors.Wrapf(ctx, err, "read registry row %q failed", path)
+	}
+	var entry registryFile
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		// Not ours to interpret: a foreign or half-written file is left alone.
+		return nil
+	}
+	if entry.SessionID != sessionID || entry.PID != pid {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return errors.Wrapf(ctx, err, "remove registry row %q failed", path)
+	}
+	return nil
+}
+
+// removeStaleRegistryRow deletes the pid-keyed registry row a killed child left
+// behind.
+//
+// A child this daemon SIGKILLs never runs Claude Code's own registry cleanup, so
+// its row stays and reads `busy` forever — a dead pid claiming to work. The row is
+// removed only when it names this child's own session id and pid, so a reused pid
+// owned by another live session is left alone.
+func (c *child) removeStaleRegistryRow() {
+	c.mutex.RLock()
+	sessionID := c.session.ID
+	pid := c.pid
+	dir := c.registryDir
+	ctx := c.ctx
+	c.mutex.RUnlock()
+	if ctx == nil {
+		return
+	}
+	if err := RemoveStaleRow(ctx, dir, sessionID, pid); err != nil {
+		log.Printf(
+			"could not remove the stale registry row of session %s: %v",
+			sessionID,
+			err,
+		)
+	}
+}
+
 // TranscriptState is one session's read-time transcript facts.
 //
 // Both fields come from ONE read of the same 256 KiB tail window. They were two
@@ -313,6 +392,18 @@ type TranscriptReader interface {
 	// A nil or empty cwd means the registry did not list the session, so there is
 	// no transcript path to derive — nil state, nil error.
 	State(ctx context.Context, sessionID string, cwd *string) (*TranscriptState, error)
+	// Answered reports whether the transcript already carries a tool_result for
+	// toolUseID.
+	//
+	// It answers the one question a session record cannot: whether a park rebuilt
+	// from that record still describes an open prompt. The record says a question
+	// was open when the previous daemon died; the transcript says whether anything
+	// closed it since. Same read as State, asked about one specific call.
+	//
+	// A nil or empty cwd means there is no transcript path to derive, which is
+	// reported as false — the caller keeps the park, because "could not read" is
+	// never evidence that a gate is over.
+	Answered(ctx context.Context, sessionID string, cwd *string, toolUseID string) (bool, error)
 }
 
 // NewTranscriptReader creates a TranscriptReader.
@@ -436,6 +527,10 @@ type transcriptRecord struct {
 	Type      string          `json:"type"`
 	Timestamp string          `json:"timestamp"`
 	Message   json.RawMessage `json:"message"`
+	// Result is a completed turn's final text, carried only by a `result` event.
+	// LastCloser reads it as the fallback when no assistant record in the tail
+	// carries text; assistant text always takes precedence.
+	Result string `json:"result"`
 }
 
 // messageBody is the part of a message this package reads.
@@ -494,6 +589,39 @@ func (t *transcriptReader) State(
 		}
 	}
 	return state, nil
+}
+
+// Answered reports whether the transcript already carries a tool_result for
+// toolUseID. See the interface for why a caller needs it.
+//
+// One forward pass over the same tail window State reads, stopping at the first
+// match: the result is a yes/no, so the newest answer is not more true than an
+// older one.
+func (t *transcriptReader) Answered(
+	ctx context.Context,
+	sessionID string,
+	cwd *string,
+	toolUseID string,
+) (bool, error) {
+	if toolUseID == "" {
+		return false, nil
+	}
+	records, err := t.tailLines(ctx, sessionID, cwd)
+	if err != nil {
+		return false, err
+	}
+	for _, record := range records {
+		var body messageBody
+		if json.Unmarshal(record.Message, &body) != nil {
+			continue
+		}
+		for _, block := range body.Content {
+			if block.Type == "tool_result" && block.ToolUseID == toolUseID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // lastTextOf renders one assistant message's text blocks, or nil when it has none.
