@@ -1,0 +1,19 @@
+{
+  "case": "db2-check-emits-owed",
+  "script": "manager-liveness.py",
+  "args": [
+    "--check"
+  ],
+  "why": "An owed lapse is emitted with its CROSSING time. The pending entry is seeded so the crossing is fixed: a freshly detected one would carry the run clock and could not be a golden. The cadence is dated far enough back that the seeded crossing is NOT superseded by the last re-arm \u2014 otherwise the sweep drops it and stamps a fresh clock.",
+  "files": [
+    {
+      "path": "goal--a.cadence",
+      "age_seconds": 100000000,
+      "content": "900\n"
+    },
+    {
+      "path": "liveness-pending.json",
+      "content": "{\"goal--a\": {\"detected_at\": 1700000000.0, \"detail\": \"cadence aged\", \"attempts\": 2, \"last_error\": \"transport down\", \"emits\": 0}}\n"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "case": "db2-check-recovered",
+  "script": "manager-liveness.py",
+  "args": ["--check"],
+  "why": "A subject the operator was already told about, now healthy, prints RECOVERED and leaves the reported set. Negative case for the lapse branch.",
+  "files": [
+    {"path": "goal--a.cadence", "age_seconds": 60, "content": "900\n"},
+    {"path": "liveness-notified.json", "content": "{\"goal--a\": 1700000000.0}\n"}
+  ]
+}

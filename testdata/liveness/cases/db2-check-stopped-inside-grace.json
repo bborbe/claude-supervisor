@@ -1,0 +1,10 @@
+{
+  "case": "db2-check-stopped-inside-grace",
+  "script": "manager-liveness.py",
+  "args": ["--check"],
+  "why": "Negative case: a stand-down inside two of its own periods is NOT reported. Reporting at once would fire on every ordinary stand-down.",
+  "files": [
+    {"path": "goal--a.cadence", "age_seconds": 60, "content": "900\n"},
+    {"path": "goal--a.stopped", "age_seconds": 600, "content": "@iso_mtime"}
+  ]
+}

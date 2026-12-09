@@ -1,0 +1,19 @@
+{
+  "case": "db2-check-retry",
+  "script": "manager-liveness.py",
+  "args": [
+    "--check"
+  ],
+  "why": "A lapse already emitted once is re-emitted with a TRAILING retry=1, and keeps its original crossing. This is the retry: a failed send is never consumed. The cadence is dated far enough back that the seeded crossing is NOT superseded by the last re-arm \u2014 otherwise the sweep drops it and stamps a fresh clock.",
+  "files": [
+    {
+      "path": "goal--a.cadence",
+      "age_seconds": 100000000,
+      "content": "900\n"
+    },
+    {
+      "path": "liveness-pending.json",
+      "content": "{\"goal--a\": {\"detected_at\": 1700000000.0, \"detail\": \"cadence aged\", \"attempts\": 3, \"last_error\": null, \"emits\": 1}}\n"
+    }
+  ]
+}

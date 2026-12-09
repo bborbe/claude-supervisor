@@ -1,0 +1,11 @@
+{
+  "case": "db2-check-stopped-past-grace",
+  "script": "manager-liveness.py",
+  "args": ["--check"],
+  "why": "A stand-down past two of its own periods IS reported, with age and threshold in the detail. The stopped episode is seeded so its crossing is fixed.",
+  "files": [
+    {"path": "goal--a.cadence", "age_seconds": 3600, "content": "900\n"},
+    {"path": "goal--a.stopped", "age_seconds": 7200, "content": "@iso_mtime"},
+    {"path": "liveness-pending.json", "content": "{\"goal--a\": {\"detected_at\": 1700000000.0, \"detail\": \"marker present\", \"attempts\": 0, \"last_error\": null, \"emits\": 0, \"kind\": \"stopped\"}}\n"}
+  ]
+}

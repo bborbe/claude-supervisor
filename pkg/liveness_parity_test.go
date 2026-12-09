@@ -117,7 +117,7 @@ var _ = ginkgo.Describe("liveness parity", func() {
 		}
 		// A glob that silently matches nothing would make this test vacuous, and a
 		// verb with no case would let its port ship unproven.
-		for _, verb := range []string{"--stood-down-past", "--delivered", "--stop"} {
+		for _, verb := range []string{"--stood-down-past", "--delivered", "--stop", "--check"} {
 			gomega.Expect(checked[verb]).To(gomega.BeNumerically(">=", 2),
 				"verb %s needs at least one positive and one negative case", verb)
 		}
@@ -156,6 +156,15 @@ func checkCase(ctx context.Context, recipe parityRecipe) {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		result := StoodDownPast(ctx, stateDir, bound, now)
 		stdout, stderr, exitCode = result.Stdout(), result.Stderr(), result.ExitCode
+	case "--check":
+		result, checkErr := Check(CheckConfig{
+			StateDir:         stateDir,
+			GateLoopStateDir: ginkgo.GinkgoT().TempDir(),
+			ProjectsDir:      ginkgo.GinkgoT().TempDir(),
+			Now:              now,
+		})
+		gomega.Expect(checkErr).NotTo(gomega.HaveOccurred())
+		stdout, stderr, exitCode = result.Stdout(), "", result.ExitCode
 	case "--delivered":
 		result, err := Delivered(ctx, stateDir, recipe.Args[1])
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

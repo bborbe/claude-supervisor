@@ -1,0 +1,10 @@
+{
+  "case": "db2-check-legacy-skipped",
+  "script": "manager-liveness.py",
+  "args": ["--check"],
+  "why": "Negative case: a pre-split flat record is skipped once its prefixed twin exists. Without this, every migrated manager leaves a record that reads STALE forever while the manager is healthy.",
+  "files": [
+    {"path": "goal--a.cadence", "age_seconds": 60, "content": "900\n"},
+    {"path": "a.cadence", "age_seconds": 36000, "content": "900\n"}
+  ]
+}
