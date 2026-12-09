@@ -312,6 +312,26 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-mismatch"}))
 		})
 
+		// The arm that answered is provenance, never the join: an answer written
+		// by any path must be refused on the same command comparison.
+		ginkgo.DescribeTable("refuses an unbound card showing an earlier call whatever arm answered it",
+			func(answeredBy string) {
+				supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+				item := permissionItem("")
+				item.Payload = "Bash: go test ./pkg/..."
+				item.AnsweredBy = answeredBy
+				store := &fakeBoardStore{}
+				delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+				gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+				gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+				gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-mismatch"}))
+			},
+			ginkgo.Entry("operator board click", "attention-board"),
+			ginkgo.Entry("gate-answerer", GateAnswererAnsweredBy),
+			ginkgo.Entry("manager answer", "manager"),
+		)
+
 		ginkgo.It("refuses a card whose call shares a leading stanza with the park's", func() {
 			// Exact, never prefix: `ls -la` is a prefix of `ls -la /tmp`, and the
 			// two calls are different parks of the same producer.
