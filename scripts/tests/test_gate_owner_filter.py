@@ -3665,6 +3665,47 @@ class TheKeeperRouteThroughTheRealResolver(_KeeperVault):
             "fleet": (gf.DROP, "peer-manager"),
         })
 
+    def test_a_spawner_with_a_record_but_no_manager_role_is_still_a_manager(self):
+        """A goal manager spawned `spawn_agent(role="manager")` before the role field
+        existed carries a spawn-ledger record with no `role`, so `is_manager()` reads it
+        as a worker and the declaring topic re-escalates its workers' gates.
+
+        The double-type: the goal manager's own watcher emits `own-worker` (spawner==self),
+        and the topic manager's watcher emits `worker-spawner` — two panes woken for one
+        park. The spawner owns it by its subject page (a `24 Goals/` manager).
+        """
+        ledger = {
+            GOAL_WORKER: {"session_id": GOAL_WORKER, "parent_session": GOAL_MANAGER},
+            GOAL_MANAGER: {"session_id": GOAL_MANAGER},  # no role -> is_manager False
+        }
+        scope = self.scope_for(TOPIC_MANAGER)
+        # The topic manager's watcher must DROP: the spawner is a goal manager by its
+        # subject page, so this is not a worker-spawner.
+        self.assertEqual(
+            gf.verdict(GOAL_WORKER, GOAL_MANAGER, ledger, set(self.live), TOPIC_MANAGER,
+                       None, scope, FLEET_MANAGER),
+            (gf.DROP, "peer-manager"),
+        )
+        # The goal manager remains the single wake: own-worker, unchanged.
+        self.assertEqual(
+            gf.verdict(GOAL_WORKER, GOAL_MANAGER, ledger, set(self.live), GOAL_MANAGER,
+                       None, scope, FLEET_MANAGER),
+            (gf.EMIT, "own-worker"),
+        )
+
+    def test_a_spawner_on_no_subject_page_stays_a_worker(self):
+        """Negative control: no role and no goal/topic page is still a worker-spawner."""
+        ledger = {
+            GOAL_WORKER: {"session_id": GOAL_WORKER, "parent_session": PREDECESSOR},
+            PREDECESSOR: {"session_id": PREDECESSOR},  # no role, stamped on no page
+        }
+        self.live.add(PREDECESSOR)
+        self.assertEqual(
+            gf.verdict(GOAL_WORKER, PREDECESSOR, ledger, set(self.live), TOPIC_MANAGER,
+                       None, self.scope_for(TOPIC_MANAGER), FLEET_MANAGER),
+            (gf.EMIT, "worker-spawner"),
+        )
+
     def test_an_orphaned_goal_workers_gate_reaches_the_topic_manager(self):
         """SC5: the goal manager is gone (`not-owner`), the topic reads `owner`.
 
