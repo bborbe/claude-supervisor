@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.417.0
 
 - feat: **`asked-ledger` is a Go subcommand of `claude-wrapper`, and `scripts/asked-ledger.py` is deleted.** `claude-wrapper asked-ledger claim|resolve|list|prune` keeps the script's arguments, stdout and exit codes — including exit **3** for "another asker holds an open claim" — so every caller and `skills/asked-ledger/SKILL.md` move to it; the one behaviour difference is that a failed ledger write now exits non-zero, as the Python's raise did. The store is unchanged (`~/.claude/state/asked-ledger.json`, `SUPERVISOR_ASKED_LEDGER` override, sidecar flock, atomic tmp+rename, prune by age and liveness), now written 0600 in a 0700 directory. The Go port lives in `pkg/askedledger` with a spec suite covering claim / reclaim / held / reopen / resolve / list ordering / prune / row keys / corrupt-ledger reads / the write-failure path; the script and its `scripts/tests/test_asked_ledger.py` are removed. This is the first member of the script-loadable helper group whose last Python caller was itself, so its deletion does not wait on another port group. Change set: `pkg/askedledger/askedledger.go`, `pkg/askedledger/askedledger_test.go`, `main.go`, `skills/asked-ledger/SKILL.md`, `CLAUDE.md`, `scripts/asked-ledger.py` (deleted), `scripts/tests/test_asked_ledger.py` (deleted), `CHANGELOG.md`. Task: a2fafac0-a5ef-404d-8f64-d1ebb008871e
 
