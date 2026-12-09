@@ -37,8 +37,9 @@ type OpenPark struct {
 	// Kind is "stopped", "sleeping" or "defer"; empty means not parked.
 	Kind string
 	// Marker is the marker FILE name that holds the subject
-	// (`topic--echo-sky-run.sleeping`), the page field `stopped` for a page-only
-	// stand-down, or the page field for a defer (`defer_date`).
+	// (`topic--echo-sky-run.sleeping`), the page field `running` for a stand-down
+	// read from the page, the legacy page field `stopped` for a pre-cutover page
+	// stop, or the page field for a defer (`defer_date`).
 	Marker string
 	// Instant is the marker's own instant, verbatim: the stand-down time, the
 	// sleep-until, or the page's `defer_date`. Never re-derived from a timestamp
@@ -165,27 +166,30 @@ func (r *sweepGateParkReader) stopPark(
 	marker, markerRaw string, markerAt *time.Time,
 	page OpenPage, branch string,
 ) OpenPark {
-	// The page's `running` field is the preferred source. An ABSENT `running` is NOT
-	// a stand-down: the cutover writes the field, so a page that predates it must keep
-	// running exactly as it does today — reading absence as "stopped" would retire the
-	// whole fleet on deploy.
-	pageStopped := pageSaysNotRunning(page.Fields)
-	if marker != "" && markerAt == nil {
-		// A present marker whose content does not parse is fail-closed.
-		return OpenPark{Kind: OpenParkStopped, Marker: stopMarkerName(marker), Instant: markerRaw}
-	}
-	if pageStopped {
-		// `running: false` carries no instant, so the flag-recency rule cannot order it
-		// against a marker. It wins outright: the operator's explicit stand-down is the
-		// state, and the tick reopens the row when a flag sets `running` again.
+	// Preferred source: the page's `running`. An explicit false is the stand-down and
+	// carries no instant, so it wins outright — there is nothing for the flag-recency
+	// rule to order it by.
+	if pageSaysNotRunning(page.Fields) {
 		return OpenPark{Kind: OpenParkStopped, Marker: "running", Instant: ""}
 	}
-	// ⚠️ CUTOVER-DELETABLE: the `.stopped` marker is the fallback until
-	// [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]]
-	// stops the writers and deletes the files. Remove this branch with them — the
-	// markers are the live stop state today, so dropping the read before then restarts
-	// every stopped subject.
-	//
+	// ⚠️ CUTOVER-DELETABLE: the legacy page fields and the `.stopped` marker are the
+	// fallback until the cutover stops the writers and deletes the files. A WORKER's
+	// bare stop writes `stopped: true` + `stop_date` on the task page and NO state
+	// file, so dropping this read before the cutover lets the by-name open resume a
+	// task the tick still holds.
+	pageStopped := truthy(page.Fields["stopped"])
+	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
+	var pageAt *time.Time
+	if pageStopped {
+		pageAt = parseStopInstant(pageStopRaw)
+	}
+	if (pageStopped && pageAt == nil) || (marker != "" && markerAt == nil) {
+		return OpenPark{
+			Kind:    OpenParkStopped,
+			Marker:  stopMarkerName(marker),
+			Instant: stopInstantRaw(marker, markerRaw, pageStopped, pageStopRaw),
+		}
+	}
 	// Only a TASK page is read for `flag_set_at`: the tick's row source reads it
 	// through taskFields, and a goal/topic row carries none. Using the page's value
 	// for a goal or topic would reopen a row the tick still holds — the same
@@ -194,8 +198,11 @@ func (r *sweepGateParkReader) stopPark(
 	if branch == OpenKindTask {
 		flagSetAt = pageFlagSetAt(page)
 	}
-	if !stopOutranksFlag(markerAt, flagSetAt) {
+	if !stopOutranksFlag(latestStop(pageAt, markerAt), flagSetAt) {
 		return OpenPark{}
+	}
+	if pageAt != nil && (markerAt == nil || !markerAt.After(*pageAt)) {
+		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}
 	}
 	return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}
 }
@@ -344,6 +351,19 @@ func stopMarkerName(marker string) string {
 		return marker
 	}
 	return "stopped"
+}
+
+// stopInstantRaw returns the instant to carry in a fail-closed refusal: the
+// marker's verbatim content when a marker exists, otherwise the page's
+// `stop_date` (which may be empty, and is what the refusal should name).
+func stopInstantRaw(marker, markerRaw string, pageStopped bool, pageStopRaw string) string {
+	if marker != "" {
+		return markerRaw
+	}
+	if pageStopped {
+		return pageStopRaw
+	}
+	return ""
 }
 
 // pageFlagSetAt parses the page's `flag_set_at`, or nil when absent/unparseable.

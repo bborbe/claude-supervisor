@@ -198,6 +198,86 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		gomega.Expect(park.Kind).To(gomega.BeEmpty())
 	})
 
+	// ⚠️ CUTOVER-DELETABLE: a WORKER's bare stop writes `stopped: true` + `stop_date`
+	// on the task page and NO state file, so the legacy page read must stay until the
+	// cutover. Dropping it lets the by-name open resume a task the tick still holds.
+	ginkgo.It("parks a page stopped field that carries no marker file", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":   "true",
+				"stop_date": "2026-11-30T11:00:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
+	ginkgo.It("does not park a task page stopped field the flag outranks", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTask, Name: "Some Task"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":     "true",
+				"stop_date":   "2026-11-30T11:00:00+01:00",
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("parks a page stopped field with no readable stop_date (fail-closed)", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindGoal, Name: "Some Goal"},
+			OpenPage{Found: true, Fields: map[string]string{"stopped": "true"}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
+	ginkgo.It("merges a stale marker with a newer page stop_date", func() {
+		dir := parkStateDir(map[string]string{
+			"topic--echo-sky-run.stopped": "2026-11-30T12:08:21+0100",
+		})
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTopic, Name: "Echo Sky Run"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"stopped":     "true",
+				"stop_date":   "2026-11-30T12:45:00+01:00",
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("stopped"))
+	})
+
+	ginkgo.It("prefers running over the legacy page stopped field", func() {
+		dir := parkStateDir(nil)
+		reader := NewSweepGateParkReader(dir, fixedNow(now))
+		park, err := reader.Park(ctx,
+			OpenRow{Kind: OpenKindTask, Name: "Some Task"},
+			OpenPage{Found: true, Fields: map[string]string{
+				"running":     "false",
+				"stopped":     "true",
+				"stop_date":   "2026-11-30T11:00:00+01:00",
+				"flag_set_at": "2026-11-30T12:30:00+01:00",
+			}},
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(park.Kind).To(gomega.Equal(OpenParkStopped))
+		gomega.Expect(park.Marker).To(gomega.Equal("running"))
+	})
+
 	ginkgo.It("parks an unparseable .stopped marker (fail-closed)", func() {
 		dir := parkStateDir(map[string]string{
 			"topic--echo-sky-run.stopped": "not-an-instant",
