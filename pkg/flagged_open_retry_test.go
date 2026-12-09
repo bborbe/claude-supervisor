@@ -5,6 +5,9 @@
 package pkg
 
 import (
+	"context"
+	"time"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -24,7 +27,7 @@ var _ = ginkgo.Describe("transient open retry", func() {
 
 	ginkgo.DescribeTable("parsing the disabled-row env value",
 		func(raw string, want []string) {
-			disabled := ParseOpenRetryDisabled(raw)
+			disabled := ParseRowKeySet(raw)
 			gomega.Expect(disabled).To(gomega.HaveLen(len(want)))
 			for _, key := range want {
 				gomega.Expect(disabled).To(gomega.HaveKey(key))
@@ -123,5 +126,84 @@ var _ = ginkgo.Describe("transient open retry", func() {
 			gomega.Expect(result.Refused).To(gomega.BeEmpty())
 			gomega.Expect(result.Skipped).To(gomega.HaveLen(1))
 		})
+	})
+})
+
+// resumeOpenExecutor records every batch it is handed and answers each row with
+// a successful resume, so a spec can tell whether the row reached the executor
+// at all — the difference between "not opened" and "opened".
+type resumeOpenExecutor struct{ batches [][]OpenRow }
+
+func (r *resumeOpenExecutor) OpenRequest(context.Context, []OpenRow, string) []OpenVerdict {
+	return nil
+}
+
+func (r *resumeOpenExecutor) OpenTick(_ context.Context, rows []OpenRow) []OpenVerdict {
+	r.batches = append(r.batches, rows)
+	out := make([]OpenVerdict, len(rows))
+	for i := range rows {
+		out[i] = OpenVerdict{Branch: OpenBranchResume}
+	}
+	return out
+}
+
+var _ = ginkgo.Describe("injected open failure", func() {
+	var (
+		ctx  context.Context
+		row  FlaggedRow
+		now  time.Time
+		exec *resumeOpenExecutor
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		now = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+		row = FlaggedRow{Kind: "task", Vault: "v", Name: "A", SessionID: "s1"}
+		exec = &resumeOpenExecutor{}
+	})
+
+	open := func(tick *FlaggedTick) *FlaggedTickResult {
+		result := &FlaggedTickResult{}
+		tick.openPending(ctx, []FlaggedRow{row}, []bool{false}, map[string]time.Time{}, now, result)
+		return result
+	}
+
+	ginkgo.It("fails the open once and never reaches the executor on that attempt", func() {
+		tick := &FlaggedTick{Open: exec, OpenFailOnce: map[string]bool{row.Key(): true}}
+
+		result := open(tick)
+
+		gomega.Expect(exec.batches).To(gomega.HaveLen(0), "the injected failure must replace the open")
+		gomega.Expect(result.Opened).To(gomega.BeEmpty())
+		gomega.Expect(result.Skipped).To(gomega.HaveLen(1))
+		gomega.Expect(result.Skipped[0]).To(gomega.ContainSubstring(reasonTransientRetry))
+		gomega.Expect(result.Skipped[0]).To(gomega.ContainSubstring("could not open a tab"))
+	})
+
+	ginkgo.It("recovers on the next tick, which is the retry working", func() {
+		tick := &FlaggedTick{Open: exec, OpenFailOnce: map[string]bool{row.Key(): true}}
+		open(tick)
+
+		result := open(tick)
+
+		gomega.Expect(exec.batches).To(gomega.HaveLen(1), "the second attempt must reach the executor")
+		gomega.Expect(exec.batches[0]).To(gomega.HaveLen(1))
+		gomega.Expect(result.Opened).To(gomega.HaveLen(1))
+		gomega.Expect(result.Refused).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("stays in the broken count when the retry is disabled for the same row", func() {
+		tick := &FlaggedTick{
+			Open:              exec,
+			OpenFailOnce:      map[string]bool{row.Key(): true},
+			OpenRetryDisabled: map[string]bool{row.Key(): true},
+		}
+
+		result := open(tick)
+
+		gomega.Expect(exec.batches).To(gomega.HaveLen(0))
+		gomega.Expect(result.Skipped).To(gomega.BeEmpty())
+		gomega.Expect(result.Refused).To(gomega.HaveLen(1))
+		gomega.Expect(result.Refused[0]).To(gomega.ContainSubstring("could not open a tab"))
 	})
 })
