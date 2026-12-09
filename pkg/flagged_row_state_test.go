@@ -124,6 +124,8 @@ var _ = ginkgo.Describe("row state", func() {
 		ginkgo.Entry("recently-spawned with no live session is broken",
 			RowStateInput{Reason: reasonRecentlySpawned},
 			RowStateBroken, reasonRecentlySpawned),
+		ginkgo.Entry("stopped is broken",
+			RowStateInput{Reason: reasonStopped}, RowStateBroken, reasonStopped),
 		ginkgo.Entry("an agent-set flag is broken",
 			RowStateInput{Reason: "agent-set-flag"}, RowStateBroken, "agent-set-flag"),
 		ginkgo.Entry("an unrecorded provenance is broken",

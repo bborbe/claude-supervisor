@@ -14,16 +14,16 @@ import (
 )
 
 // ⚠️ The defect this file guards: the page refs carry a vault NAME (the open
-// surface validates a row against the configured names), while
-// `topic-keepalive.py` and `worker-keepalive.py` open the vault DIRECTORY —
-// each does `os.path.abspath(os.path.expanduser(--vault))`. A name there
-// resolves against the daemon's cwd, the directory does not exist, and the
-// script answers `cannot-tell` with exit 1. Measured 2026-11-24 in the live
-// daemon log: 364 `lapsed-topic-manager` and 363 `dead-worker` lines, EVERY one
-// `cannot-tell`, so the tick had never acted on a manager or a worker.
+// surface validates a row against the configured names), while the keep-alive
+// decision opens the vault DIRECTORY. A name there resolves against the daemon's
+// cwd, the directory does not exist, and the decision is `cannot-tell` for every
+// page. Measured 2026-11-24 in the live daemon log: 364
+// `lapsed-topic-manager` and 363 `dead-worker` lines, EVERY one `cannot-tell`, so
+// the tick had never acted on a manager or a worker.
 //
-// The fixture asserts the EXACT argument, because the broken form also exits 0
-// and prints a plausible verdict word — only the argument distinguishes them.
+// The fixture asserts the EXACT path the decision receives, because a name that
+// does not exist also produces a plausible verdict word — only the argument
+// distinguishes the two.
 
 var _ = ginkgo.Describe("keepaliveVaultPath", func() {
 	vaults := []pkg.Vault{
@@ -36,7 +36,7 @@ var _ = ginkgo.Describe("keepaliveVaultPath", func() {
 	})
 
 	// An unconfigured name is passed through unchanged rather than blanked: the
-	// script then reports its own `cannot-tell`, which is visible, where an empty
+	// decision then reports its own `cannot-tell`, which is visible, where an empty
 	// argument would be a different failure the caller could not read.
 	ginkgo.It("passes an unconfigured name through unchanged", func() {
 		gomega.Expect(keepaliveVaultPath(vaults, "elsewhere")).To(gomega.Equal("elsewhere"))
@@ -51,14 +51,40 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 	}
 
 	var (
-		scriptName string
-		gotArgs    []string
+		scriptName        string
+		gotArgs           []string
+		capturedVaultPath string
+		capturedSubject   string
+		capturedBranch    string
 	)
 
 	ginkgo.BeforeEach(func() {
 		scriptName = ""
 		gotArgs = nil
-		original := keepaliveScript
+		capturedVaultPath = ""
+		capturedSubject = ""
+		capturedBranch = ""
+		originalDecide := newTopicKeepaliveDecide
+		newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.TopicKeepaliveDecider {
+			capturedVaultPath = vaultPath
+			capturedSubject = subject
+			capturedBranch = branch
+			return &pkg.TopicKeepaliveDecider{
+				VaultPath: vaultPath,
+				Subject:   subject,
+				Branch:    branch,
+				Session: func(context.Context, string) (string, error) {
+					return pkg.SessionVerdictLive, nil
+				},
+				Loop: func(context.Context, string, string, string) (string, string, error) {
+					return pkg.LoopStateStopped, "", nil
+				},
+				Store: pkg.NewTopicKeepaliveStore(vaultPath, subject, branch),
+			}
+		}
+		ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = originalDecide })
+
+		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
 				scriptName = name
@@ -66,10 +92,10 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
-		ginkgo.DeferCleanup(func() { keepaliveScript = original })
+		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
 	})
 
-	ginkgo.It("hands topic-keepalive.py the vault PATH, never its name", func() {
+	ginkgo.It("hands the topic decision the vault PATH, never its name", func() {
 		lister := &pkg.KeepaliveLister{
 			Source: func(context.Context) ([]pkg.KeepalivePage, error) {
 				return []pkg.KeepalivePage{{
@@ -89,10 +115,10 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		// The claim and the record take the PATH, so the decision must carry it.
 		gomega.Expect(decision.VaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(scriptName).To(gomega.Equal("topic-keepalive.py"))
-		gomega.Expect(argValue(gotArgs, "--vault")).
-			To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(argValue(gotArgs, "--vault")).NotTo(gomega.Equal("private-personal"))
+		gomega.Expect(capturedVaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
+		gomega.Expect(capturedVaultPath).NotTo(gomega.Equal("private-personal"))
+		gomega.Expect(capturedSubject).To(gomega.Equal("Collaborative AI Workspace"))
+		gomega.Expect(capturedBranch).To(gomega.Equal("topic"))
 	})
 
 	ginkgo.It("hands worker-keepalive.py the vault PATH, never its name", func() {

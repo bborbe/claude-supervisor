@@ -82,14 +82,10 @@ type VaultAPIRow struct {
 	// pick which absent goal managers a tick may resume.
 	Priority int `json:"priority"`
 	// Running is the page's `running:` frontmatter — "a session should be alive on
-	// this page". It replaced the stop mark: a row carrying it is reopened when no
-	// session is live, flagged or not.
-	//
-	// ⚠️ It is served from vault-api v0.53.1 on every projection (`model.go`), and
-	// there is no `running=` list filter — the index rejects one as `unknown_filter`.
-	// The source therefore reads it off the UNFILTERED list (`ListAll`) and unions
-	// those rows into the eligibility set; an older vault-api decodes it as false
-	// and the tick behaves exactly as it did before the field existed.
+	// this page". A row carrying it is reopened when no session is live, flagged or
+	// not. vault-api serves it from v0.53.1 and has NO `running=` list filter (it
+	// answers `unknown_filter`), so the source reads it off the unfiltered list and
+	// unions those rows into the eligible set.
 	Running bool `json:"running"`
 }
 

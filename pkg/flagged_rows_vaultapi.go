@@ -134,14 +134,11 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 		if listErr != nil {
 			return nil, listErr
 		}
-		// The eligibility query is flag-based (`flag=true&status=in_progress&due=now`
-		// for a task, `status=in_progress` for a goal or topic), and vault-api has no
-		// `running` filter — it rejects one as `unknown_filter`. A row that carries
-		// `running` but no flag is therefore absent from `eligible`, so the unfiltered
-		// list is the only place it can be found. Union those rows in.
-		//
-		// The union is additive only: the flagged set stays exactly what the index
-		// computed, so no eligibility rule is re-derived here.
+		// The eligibility query is flag-based, and vault-api has no `running` filter
+		// (it answers `unknown_filter`). A row that carries `running` but no flag is
+		// therefore absent from `eligible`, so the unfiltered list is the only place
+		// it can be found. The union is additive only: the flagged set stays exactly
+		// what the index computed.
 		all, allErr := s.Client.ListAll(ctx, kind.Kind)
 		if allErr != nil {
 			return nil, allErr
@@ -419,12 +416,14 @@ func blockersUnresolvable(
 // taskFields is the page-only enrichment rowForItem applies to a task row.
 //
 // Only a task carries enrichment frontmatter — role, mode, blocked_by,
-// flag_set_by, defer_date and the stall fields — and only
+// flag_set_by, defer_date, the stand-down marker and the two instants — and only
 // the task endpoint serves it. A goal or topic is its list projection, which is
 // everything the tick reads for those kinds.
 type taskFields struct {
 	role, mode, flagSetBy, cwd, deferDate string
 	blockedBy                             []string
+	stopped                               bool
+	stopDate, flagSetAt                   *time.Time
 	progressHash, progressTail            string
 	met, phase, block                     string
 }
@@ -440,12 +439,18 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
 	return taskFields{
-		role:         frontmatterString(page.Frontmatter, "role"),
-		mode:         frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:          frontmatterString(page.Frontmatter, "cwd"),
-		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
+		role:      frontmatterString(page.Frontmatter, "role"),
+		mode:      frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy: frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:       frontmatterString(page.Frontmatter, "cwd"),
+		deferDate: frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy: frontmatterStrings(page.Frontmatter, "blocked_by"),
+		stopped:   truthy(frontmatterString(page.Frontmatter, "stopped")),
+		// parseStopInstant, not frontmatterTime: the by-name open reads these same
+		// fields with the same parser, and a page value in the marker's `+0100`
+		// layout must not be "no instant" to the tick and a real one to the open.
+		stopDate:     parseStopInstant(frontmatterString(page.Frontmatter, "stop_date")),
+		flagSetAt:    parseStopInstant(frontmatterString(page.Frontmatter, "flag_set_at")),
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
@@ -488,6 +493,8 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	role, mode, flagSetBy, deferDate, blockedBy :=
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
+	var stopped bool
+	var stopDate, flagSetAt *time.Time
 	var progressHash, progressTail, met, phase string
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
@@ -496,9 +503,15 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		}
 		role, mode, flagSetBy = enriched.role, enriched.mode, enriched.flagSetBy
 		cwd, deferDate, blockedBy = enriched.cwd, enriched.deferDate, enriched.blockedBy
+		stopped, stopDate, flagSetAt = enriched.stopped, enriched.stopDate, enriched.flagSetAt
 		progressHash, progressTail = enriched.progressHash, enriched.progressTail
 		met, phase, block = enriched.met, enriched.phase, enriched.block
 	} else {
+		// A goal or topic carries its stand-down on the list projection — vault-api
+		// serves Stopped/StopDate on GoalItem — while a task's stop lives on its
+		// record endpoint and is read through taskFields above. Without this the tick
+		// had no input for a goal and resumed a stood-down goal manager on ABSENT.
+		stopped, stopDate = item.Stopped, item.StopDate
 		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
@@ -530,13 +543,11 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		kind, item, task, block, role, normalisedRole, live,
 		index, liveByID, liveByName, verdictErr,
 	)
-	// The provenance rule refuses a row whose FLAG nobody attributed. A row that is
-	// not flagged carries no flag to attribute, and its eligibility comes from
-	// `running` instead — so the provenance refusal is not applied to it. This is
-	// deliberately narrow: the refusal still applies to every flagged row (an
-	// agent-set flag is not approval), and to every unflagged row that is NOT
-	// running (which the eligibility query does not return anyway, but the
-	// admission pass's volume guard depends on the refusal existing).
+	// The provenance rule refuses a row whose FLAG nobody attributed. An unflagged
+	// running row carries no flag to attribute, and its eligibility comes from
+	// `running` instead — so the provenance refusal is not applied to it. Every
+	// flagged row still gets it (an agent-set flag is not approval), and so does
+	// every unflagged row that is not running.
 	var refused []string
 	if item.Flag || !item.Running {
 		refused = append(refused, refusalsFor(flagSetBy, item.Title)...)
@@ -557,7 +568,9 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		BlockedBy:    blockedBy,
 		Refused:      refused,
 		Provenance:   ProvenanceClass(flagSetBy),
-		Running:      item.Running,
+		Stopped:      stopped,
+		StopDate:     stopDate,
+		FlagSetAt:    flagSetAt,
 		ProgressHash: progressHash,
 		ProgressTail: progressTail,
 		Met:          met,
@@ -567,6 +580,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		DeadPark:     task.DeferDate != "" && !deferred,
 		Flag:         item.Flag,
 		Priority:     item.Priority,
+		Running:      item.Running,
 	}, true, nil
 }
 
@@ -660,13 +674,12 @@ func reportable(task sweepgate.Task) bool {
 //
 // The flagged set is kept in request order first, so a row the index already
 // selected is never duplicated and the union only appends. Dedupe is by `id`
-// (served for every kind), falling back to vault+title for a row the index
-// served without one.
+// (served for every kind), falling back to vault+title.
 //
 // A terminal status is excluded even when `running` is still set: vault-cli
 // clears `running` on a terminal status, so a leftover is a stale write, and
-// reopening a completed row is exactly the duplicate-session hazard the liveness
-// guards exist to prevent.
+// reopening a completed row is the duplicate-session hazard the liveness guards
+// exist to prevent.
 func unionRunning(eligible, all []VaultAPIRow) []VaultAPIRow {
 	out := make([]VaultAPIRow, 0, len(eligible)+8)
 	seen := make(map[string]struct{}, len(eligible)+8)
@@ -848,8 +861,7 @@ const RefusalAdmissionCapped = "admission-capped"
 //     a session that came back between ticks reads LIVE and is left alone.
 //   - topic-declared — a topicless goal belongs to `topicless-goal-keepalive.py`;
 //     admitting it here would double-spawn it.
-//   - not running, not deferred — a `running` row is already eligible on the main
-//     path, and a future-dated goal is parked
+//   - not stopped, not deferred — a deliberate stand-down or a future-dated goal
 //     is a close, not a crash. This is the crash-vs-close distinction.
 //
 // Qualifying rows are ordered by priority (highest first), then by name for a
@@ -905,9 +917,7 @@ func isUnflaggedAbsentGoal(row FlaggedRow, index subjectIndex) bool {
 	if row.SessionID == "" || row.Liveness != "ABSENT" {
 		return false
 	}
-	// A `running` row is already eligible on the main path; admitting it here too
-	// would hand the same row to two passes in one tick.
-	if row.Running || row.Deferred {
+	if row.Stopped || row.Deferred {
 		return false
 	}
 	return index.TopicOf[vaultSubjectKey(row.Vault, "goal", row.Name)] != ""
