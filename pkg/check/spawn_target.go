@@ -37,7 +37,11 @@ var spawnTargetCitingSites = []string{
 // reference the rule's home and carry the disqualifier + advisory binding, and the home must
 // still carry its item-7 section.
 func runSpawnTarget(root string, _ []string, stdout, stderr io.Writer) int {
-	discovered := spawnTargetDiscovered(root)
+	discovered, err := spawnTargetDiscovered(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "  spawn-target FAIL: %s\n", err)
+		return 1
+	}
 	var failures []string
 
 	for _, rel := range discovered {
@@ -98,30 +102,49 @@ func runSpawnTarget(root string, _ []string, stdout, stderr io.Writer) int {
 }
 
 // spawnTargetDiscovered returns the sorted rel paths under commands/ and agents/ whose text
-// carries the citation anchor.
-func spawnTargetDiscovered(root string) []string {
+// carries the citation anchor. A filesystem error is returned, never swallowed: the Python
+// original read each file with `path.read_text()`, which raised on failure, so a silent skip
+// here would turn a loud failure into a clean pass.
+func spawnTargetDiscovered(root string) ([]string, error) {
 	var out []string
 	for _, sub := range []string{"commands", "agents"} {
 		dir := filepath.Join(root, sub)
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return nil, fmt.Errorf("scan %s: %w", sub, statErr)
+		}
+		if !info.IsDir() {
 			continue
 		}
-		_ = filepath.Walk(dir, func(path string, fi os.FileInfo, walkErr error) error {
-			if walkErr != nil || fi.IsDir() || !strings.HasSuffix(path, ".md") {
+		walkErr := filepath.Walk(dir, func(path string, fi os.FileInfo, err error) error {
+			if err != nil {
+				return fmt.Errorf("walk %s: %w", path, err)
+			}
+			if fi.IsDir() || !strings.HasSuffix(path, ".md") {
 				return nil
 			}
 			data, readErr := os.ReadFile(path)
-			if readErr != nil || !strings.Contains(string(data), spawnTargetAnchor) {
-				return nil
+			if readErr != nil {
+				return fmt.Errorf("read %s: %w", path, readErr)
 			}
-			rel, _ := filepath.Rel(root, path)
-			out = append(out, rel)
+			if strings.Contains(string(data), spawnTargetAnchor) {
+				rel, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					return fmt.Errorf("rel %s: %w", path, relErr)
+				}
+				out = append(out, rel)
+			}
 			return nil
 		})
+		if walkErr != nil {
+			return nil, walkErr
+		}
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
 // containsString reports whether list contains want.

@@ -168,6 +168,16 @@ var _ = ginkgo.Describe("spawn-target", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("carries no item 7"))
 	})
+
+	ginkgo.It("fails loudly on an unreadable file, never a silent pass", func() {
+		unreadable := filepath.Join(root, "commands", "unreadable.md")
+		gomega.Expect(os.WriteFile(unreadable, []byte("x"), 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(unreadable, 0o644) }()
+		_, stderr, code := runCheck(runSpawnTarget, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("spawn-target FAIL"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("unreadable.md"))
+	})
 })
 
 var _ = ginkgo.Describe("batch-4 checks on the shipped tree", func() {
