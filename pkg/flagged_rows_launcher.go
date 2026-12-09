@@ -33,7 +33,7 @@ func FlaggedBesideLauncher(value, base string) string {
 // end of the basename; add is appended unless the stripped base already ends in it.
 func FlaggedSiblingLauncher(path, stripPattern, add string) string {
 	head, base := filepath.Split(path)
-	base = regexp.MustCompile(stripPattern + "$").ReplaceAllString(base, "")
+	base = regexp.MustCompile(stripPattern+"$").ReplaceAllString(base, "")
 	if strings.HasSuffix(base, add) {
 		return path
 	}
