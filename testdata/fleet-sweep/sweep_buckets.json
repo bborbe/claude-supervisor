@@ -1,0 +1,159 @@
+{
+  "count_buckets": [
+    {
+      "counts": {},
+      "in": [],
+      "line": "pages="
+    },
+    {
+      "counts": {
+        "waiting": 2
+      },
+      "in": [
+        {
+          "bucket": "waiting",
+          "name": "a"
+        },
+        {
+          "bucket": "waiting",
+          "name": "b"
+        }
+      ],
+      "line": "pages=waiting=2"
+    },
+    {
+      "counts": {
+        "done": 2,
+        "hold": 1,
+        "probe-a": 1,
+        "waiting": 1
+      },
+      "in": [
+        {
+          "bucket": "waiting",
+          "name": "a"
+        },
+        {
+          "bucket": "hold",
+          "name": "b"
+        },
+        {
+          "bucket": "probe-a",
+          "name": "c"
+        },
+        {
+          "bucket": "done",
+          "name": "d"
+        },
+        {
+          "bucket": "done",
+          "name": "e"
+        }
+      ],
+      "line": "pages=done=2 hold=1 probe-a=1 waiting=1"
+    },
+    {
+      "counts": {
+        "waiting": 3
+      },
+      "in": [
+        {
+          "bucket": "waiting"
+        },
+        {
+          "bucket": "waiting"
+        },
+        {
+          "bucket": "waiting"
+        }
+      ],
+      "line": "pages=waiting=3"
+    }
+  ],
+  "refuse_unsafe_subject": [
+    {
+      "in": "Deploy",
+      "problem": null
+    },
+    {
+      "in": "",
+      "problem": "empty subject"
+    },
+    {
+      "in": "a..b",
+      "problem": "subject carries '..'"
+    },
+    {
+      "in": "a/b",
+      "problem": "subject carries a path separator"
+    },
+    {
+      "in": "a\\b",
+      "problem": "subject carries a path separator"
+    },
+    {
+      "in": "a b",
+      "problem": null
+    },
+    {
+      "in": "Fleet",
+      "problem": null
+    },
+    {
+      "in": "Ünïcode",
+      "problem": null
+    }
+  ],
+  "resolve_base_url": [
+    {
+      "in": null,
+      "origin": "http://localhost:18090",
+      "problem": null
+    },
+    {
+      "in": "",
+      "origin": "http://localhost:18090",
+      "problem": null
+    },
+    {
+      "in": "http://localhost:18090",
+      "origin": "http://localhost:18090",
+      "problem": null
+    },
+    {
+      "in": "http://localhost:18090/",
+      "origin": "http://localhost:18090",
+      "problem": null
+    },
+    {
+      "in": "http://localhost:18090/sweep",
+      "origin": null,
+      "problem": "base URL 'http://localhost:18090/sweep' carries a path — the route is appended to an origin"
+    },
+    {
+      "in": "localhost:18090",
+      "origin": null,
+      "problem": "base URL 'localhost:18090' is not an origin"
+    },
+    {
+      "in": "http://x?q=1",
+      "origin": null,
+      "problem": "base URL 'http://x?q=1' carries a path — the route is appended to an origin"
+    },
+    {
+      "in": "http://x#frag",
+      "origin": null,
+      "problem": "base URL 'http://x#frag' carries a path — the route is appended to an origin"
+    },
+    {
+      "in": "  http://localhost:18090  ",
+      "origin": "http://localhost:18090",
+      "problem": null
+    },
+    {
+      "in": "http://127.0.0.1:18091",
+      "origin": "http://127.0.0.1:18091",
+      "problem": null
+    }
+  ]
+}
