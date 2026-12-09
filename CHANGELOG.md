@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **batch 3 of the make-lint-checks port runs as Go.** `check-necessity-templates` is ported to the `check` subcommand (`claude-wrapper check necessity-templates`) with identical stdout and exit codes, and the `.py` script plus `test_check_necessity_templates.py` are deleted. Parity is pinned by `pkg/check/checks_batch3_test.go` — seven fixture specs over the row shapes, the retired goal-sentence source, the `product:` row and the consumer's serving-row rule, plus a shipped-tree spec asserting the exact success line. Change set: `pkg/check/necessity_templates.go`, `pkg/check/checks_batch3_test.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-necessity-templates.py`, `scripts/tests/test_check_necessity_templates.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
 ## v0.422.1
 
 - fix: **the gate-owner filter recognises a goal manager by its subject page, so a pre-field `spawn_agent(role="manager")` spawner no longer re-escalates its workers' gates to the declaring topic.** A spawn-ledger record with no `role: manager` read as a worker, so `spawner_verdict()` emitted `worker-spawner` to every watcher — including the topic that declares the worker's goal — while the spawner's own watcher emitted `own-worker`, typing one park into two manager panes and burning one manager turn off the park's 15-minute deny window. `_subject_is_manager()` now reads the goal pages' `claude_session_id` stamps (`Scope.managers`) and drops `peer-manager` when the spawner is a goal manager by subject; the goal manager's `own-worker` stays the single wake, and a worker-spawned worker (stamped on no goal page) still emits `worker-spawner`. Change set: `scripts/gate-owner-filter.py`, `scripts/session-scope.py`, `scripts/tests/test_gate_owner_filter.py`, `CHANGELOG.md`.
