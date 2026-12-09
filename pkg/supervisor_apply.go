@@ -27,8 +27,68 @@ func (c *child) applyInit(event map[string]any) {
 	c.session.Stall = nil
 }
 
-// applyControlResponse stores the mode a set_permission_mode answer reports.
+// resumeNotificationReason is the CLI's reason on the synthetic task notification
+// it replays on resume for a background task the previous session left unfinished.
+const resumeNotificationReason = "unfinished_at_resume"
+
+// applyResumeNotification records that the CLI is about to run a turn of its own
+// for a notification replayed from the previous session.
 //
+// ⚠️ Only the resume-replay reason qualifies. A background task that genuinely
+// finished also arrives as a task_notification, and that one IS a turn of work;
+// treating it as CLI bookkeeping would leave the daemon's turn open forever.
+func (c *child) applyResumeNotification(event map[string]any) {
+	if reason, _ := event["reason"].(string); reason != resumeNotificationReason {
+		return
+	}
+	c.resumeNotificationPending = true
+	c.resumeNotificationSeen = true
+}
+
+// applyResult folds a `result` event into the child's turn bookkeeping.
+//
+// ⚠️ Two classes of result are NOT this daemon's turn closing, and treating
+// either as one is the defect this guards:
+//
+//   - a REPLAYED result. On a resume the child appends to the previous session's
+//     events.jsonl, and the tailer replays that whole history. Those results
+//     closed turns written by a daemon that is gone; decrementing the fresh
+//     prompt turn's counter (or popping it) for one of them closed a turn that
+//     had not been acted on.
+//   - a LIVE result that closes the CLI's own resume-notification turn. The CLI
+//     replays an undelivered background task as a turn of its own
+//     (`task_notification reason=unfinished_at_resume` → `init` → `result
+//     num_turns=0`) and then runs the next queued turn. Closing the daemon's
+//     prompt turn here stopped the child before the prompt was read — measured
+//     2026-12-08, `01c7124a` events 29811–29813.
+//
+// Only a live result with no resume notification outstanding closes the turn the
+// daemon wrote.
+func (c *child) applyResult(event map[string]any, replayed bool) {
+	c.session.State = StateIdle
+	if replayed {
+		return
+	}
+	if c.resumeNotificationPending {
+		// The CLI's own turn, not ours. The caller's prompt is still queued and the
+		// CLI runs it next; leave the daemon's turn open so nothing stops the child
+		// at this boundary.
+		c.resumeNotificationPending = false
+		return
+	}
+	if c.pendingTurns > 0 {
+		c.pendingTurns--
+	}
+	// Pop the turn this result closes, so the retry decision below and the exit
+	// record are both about THAT turn rather than the newest one written.
+	c.zeroTurns.close()
+	c.recordTurnVerdict(event, c.closedTurnLocked())
+	// Before checkTerminalTask: its goroutine must already see the reservation.
+	c.inboxTurnClosedLocked(c.closedTurnLocked())
+	c.checkTerminalTask()
+}
+
+// applyControlResponse stores the mode a set_permission_mode answer reports.
 // Without this the change would be visible only in the HTTP response that asked
 // for it: GET would keep reporting whatever the last init event said, which is
 // the mode the child started with. Measured 2026-10-29 — a change answered
