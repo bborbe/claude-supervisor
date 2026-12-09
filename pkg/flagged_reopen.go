@@ -146,6 +146,13 @@ func (r *flaggedReopener) reopenThroughDecision(ctx context.Context, row Flagged
 		return errors.Errorf(ctx, "open executor returned no verdict for %s", row.Key())
 	}
 	verdict := verdicts[0]
+	// A tab that opened but whose start command never landed is NOT opened: its
+	// first turn did not run, so the row must be reported as a failure the tick
+	// records (broken), never silently as "opened". The tab is still open, so a
+	// later tick sees a live session and does not spawn a second one.
+	if verdict.StartFailed {
+		return errors.Errorf(ctx, "%s: %s", verdict.Reason, verdict.Message)
+	}
 	switch verdict.Branch {
 	case OpenBranchResume, OpenBranchCreate, OpenBranchJump, OpenBranchLive, OpenBranchYours:
 		return nil

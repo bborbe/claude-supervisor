@@ -438,6 +438,8 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(result.Note).To(gomega.ContainSubstring("not sent"))
+		gomega.Expect(result.StartFailed).To(gomega.BeTrue(),
+			"an unsent start command must be reported as failed-to-start, not opened")
 		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
 		gomega.Expect(tabs.spawned).To(gomega.HaveLen(1))
 		gomega.Expect(ledger.posts).To(gomega.HaveLen(1))

@@ -100,6 +100,26 @@ var _ = ginkgo.Describe("flagged reopen routes by role through the open decision
 		gomega.Expect(f.tabOpener.requests[0].WindowID).To(gomega.Equal(12))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("reports a tab whose start command never landed as a failure, not opened", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTaskTestFolder, "T", "role: human")
+		f.tabOpener.result = OpenTabResult{
+			StartFailed: true,
+			Note:        "start command \"cmd\" not sent: pane 9 never showed the message as submitted",
+		}
+		reopener := &flaggedReopener{Executor: f.executor}
+
+		err := reopener.Reopen(context.Background(), FlaggedRow{
+			Kind: "task", Vault: "v1", Name: "T", Role: RoleHuman, Mode: SpawnModeInteractive,
+		})
+
+		// The tab opened, but its first turn never ran: the row is a failure the
+		// tick records (broken), never silently "opened".
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring(OpenReasonStartFailed))
+		gomega.Expect(f.tabOpener.requests).To(gomega.HaveLen(1))
+	})
 })
 
 var _ = ginkgo.Describe("resume-no-transcript", func() {

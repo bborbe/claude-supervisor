@@ -1920,6 +1920,30 @@ var _ = ginkgo.Describe("flagged tick opens through the open decision", func() {
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("records a tab whose start command never landed as refused, not opened", func() {
+		// The live tick path is recordOpenVerdict, not reopenThroughDecision: a
+		// create verdict with StartFailed must be a failure, never Opened.
+		writeOpenPage(f.dir, openTaskTestFolder, "Human Start Fail", "role: human")
+		f.tabOpener.result = OpenTabResult{
+			StartFailed: true,
+			Note:        "start command \"cmd\" not sent: pane 9 never showed the message as submitted",
+		}
+		row := FlaggedRow{
+			Kind: "task", Vault: "v1", Name: "Human Start Fail",
+			Role: RoleHuman, Mode: SpawnModeInteractive,
+			Liveness: "none", Branch: "direct",
+		}
+
+		result, err := newOpenTick([]FlaggedRow{row}).Tick(ctx)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.Opened).To(gomega.BeEmpty(),
+			"a tab whose start command never landed must not be counted as opened")
+		gomega.Expect(result.Refused).To(gomega.HaveLen(1))
+		gomega.Expect(result.Refused[0]).To(gomega.ContainSubstring(OpenReasonStartFailed))
+		gomega.Expect(f.tabOpener.requests).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("opens a goal as a manager tab in Managers and spawns no worker", func() {
 		tabs := &fakeTabClient{}
 		opener := newOpenTabTestOpener(
