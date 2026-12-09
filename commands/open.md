@@ -3,6 +3,7 @@ description: Open the right thing for a name — resolves it to a task, goal or 
 argument-hint: "<name> [--task|--goal|--topic] [--vault <v>] [--color <c>] [--flagged] [--first-step <text>]"
 allowed-tools:
   - Bash(vault-cli:*)
+  - Bash(claude-wrapper:*)
   - Bash(python3:*)
   - Bash(grep:*)
   - Bash(find:*)
@@ -539,7 +540,7 @@ are not namespaced across vaults, so a table without a vault column opens the wr
   manager`. `owner_live: false` → send. `owner_live: null` (the probe could not answer) → send,
   noting `❔ owner liveness unverified`. The `fleet` sentinel owner → send. No row in the payload
   → send. An owner **opened earlier in this run** → treat as live: ask the ledger,
-  `opened-recently.py --subject "<owner> Manager" --minutes <window>` (exit 0 → held).
+  `claude-wrapper opened-recently --subject "<owner> Manager" --minutes <window>` (exit 0 → held).
 
   ⚠️ **The verdict is the owner's, not the row's.** `🔒 LIVE` reads the task's own session;
   `held-owner-live` reads the owning subject's. Never reuse one label for the other.
@@ -547,7 +548,7 @@ are not namespaced across vaults, so a table without a vault column opens the wr
 - **`opened-recently`** — skip a row this batch opened inside the hour, read from the record:
 
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/opened-recently.py" --subject "<task>" --minutes 60
+  claude-wrapper opened-recently --subject "<task>" --minutes 60
   # exit 0 → opened inside the window (stdout: <spawned_at>\t<session_id>\t<label>)
   # exit 1 → not opened inside the window; send it
   # exit 2 → the ledger could not be read
