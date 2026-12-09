@@ -1079,7 +1079,7 @@ were one ended session's finished tasks in turn (permitted history); 3 were a cr
 stamp on an open task, one of them later worked by a different session whose id the task never
 took. Counting "2+ files" called all 33 defects. The rule calls none of the 30 a defect.
 
-`scripts/stamp-check.py <tasks_dir>` applies the rule. It exits 1 on a **violation** (one stamp on 2+
+`claude-wrapper stamp-check <tasks_dir>` applies the rule. It exits 1 on a **violation** (one stamp on 2+
 open tasks) and lists a **suspect** without failing: a stamp on one open task whose
 `metrics_sessions` names other workers but not the stamp. `/supervisor:fleet-verify` check 3 reads
 it. The field is read from the frontmatter block only, and an empty `claude_session_id:` is no
@@ -1277,7 +1277,7 @@ It then opens through the ordinary `To open` path — this table's rows are unch
 that path reads `phase`, never `approved_by`, and the row carries no flag. A one-way row stays
 at `todo` and rides the round's approve card; a wide-reach one gets a `### Decision:` block and
 a talk-through, never a card asking for the decision. The decision has one home,
-`scripts/undriven-plan.py`, and `scripts/tests/test_undriven_plan.py` § ApprovalBoundary pins
+`claude-wrapper undriven-plan`, and `scripts/tests/test_undriven_plan.py` § ApprovalBoundary pins
 that an operator-filed or one-way row is never approved by a manager.
 
 ⚠️ **The `check-resume-flag-clause.py` linter that pinned this was retired on 2026-11-20 with the thin-caller rewrite; the predicate it parsed now has **no linter successor**, so this bullet is prose-only until one is written.**, which parses the gate's `not parked`

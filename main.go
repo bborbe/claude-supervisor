@@ -25,6 +25,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/check"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -366,6 +367,11 @@ func main() {
 		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	// `claude-wrapper send-delivery-drill <args>` runs the swallowed-submit drill.
+	if len(os.Args) > 1 && os.Args[1] == "send-delivery-drill" {
+		os.Exit(senddeliverydrill.New().Run(os.Args[2:]))
+	}
+
 	f := registerMainFlags()
 	flag.Parse()
 
@@ -400,6 +406,10 @@ func main() {
 	// The crashed-managers scan is a second one-shot: it never builds the
 	// supervisor. It exits the process when its mode flag is set.
 	maybeRunCrashedManagers(ctx)
+	// The expired-defer count is another one-shot: it reads, prints and exits.
+	maybeRunExpiredDefer(ctx)
+	// The a2a-liveness resolution is another one-shot: it reads, prints and exits.
+	maybeRunA2ALiveness(ctx)
 	// The sweep-buckets read is another one-shot: it reads, prints and exits.
 	maybeRunSweepBuckets(ctx)
 

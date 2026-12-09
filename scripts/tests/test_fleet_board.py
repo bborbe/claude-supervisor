@@ -678,6 +678,45 @@ class TestVaultParsing(unittest.TestCase):
         text = "## Goals\n- [[Goal One]]\n\n## Boundaries\n- [[Goal Two]]\n"
         self.assertEqual(fb._goals_section_links(text), ["Goal One"])
 
+    def test_goals_of_reads_a_frontmatter_past_the_head_cap(self):
+        """A task whose frontmatter outgrows `TASK_HEAD` still resolves its `goals:`.
+
+        Measured 2026-12-09: 134 of the private-personal vault's 15,122 task files
+        have their closing `---` past `TASK_HEAD` (2048 bytes) because every resume
+        appends a `metrics_sessions` entry. `frontmatter()` found no closing
+        delimiter in the truncated head and returned `''`, so `goals_of` answered
+        `[]` and the tier resolver fell through to the fleet manager — which cannot
+        release a headless park. The control half is the short frontmatter: it must
+        keep resolving, so the widening reads further only when the block does not
+        close inside the head.
+        """
+        goal = "Every Flagged Row Is Running, Waiting or Named Broken"
+        task = "A Task Whose Frontmatter Grew Past The Cap"
+        sessions = "".join(
+            "    - session_id: %08d-0000-0000-0000-000000000000\n"
+            "      started_at: \"2026-12-09T00:%02d:00+01:00\"\n" % (i, i)
+            for i in range(40)
+        )
+        fm = (
+            "---\n"
+            "page_type: task\n"
+            "goals:\n"
+            "    - '[[%s]]'\n"
+            "metrics_sessions:\n" % goal
+            + sessions
+            + "status: in_progress\n"
+            "---\n\nbody\n"
+        )
+        self.assertGreater(len(fm), fb.TASK_HEAD, "fixture must exceed the head cap")
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "24 Goals"))
+            os.makedirs(os.path.join(root, "25 Tasks"))
+            Path(root, "24 Goals", goal + ".md").write_text(
+                "---\npage_type: goal\n---\n", encoding="utf-8")
+            Path(root, "25 Tasks", task + ".md").write_text(fm, encoding="utf-8")
+            index = fb.vault_index([root])
+            self.assertEqual(index.goals_of(task), [goal])
+
 
 class TestGateAttribution(unittest.TestCase):
     """Each `needs-input` row must name ITS OWN pane or its own reason.

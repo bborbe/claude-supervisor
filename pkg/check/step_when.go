@@ -45,27 +45,14 @@ func runStepWhen(root string, _ []string, stdout, stderr io.Writer) int {
 		for _, row := range routerTables(router, stepsDir) {
 			for _, base := range row.files {
 				rel := "commands/steps/" + base
-				stepPath := filepath.Join(stepsDir, base)
-				if _, statErr := os.Stat(stepPath); statErr != nil {
-					failures = append(failures,
-						fmt.Sprintf("%s: named by %s row %s but does not exist", rel, routerName, row.number))
-					continue
+				failure, counted := stepWhenFailure(
+					filepath.Join(stepsDir, base), rel, routerName, row.number, row.when)
+				if failure != "" {
+					failures = append(failures, failure)
 				}
-				got, ok := whenLine(stepPath)
-				if !ok {
-					failures = append(failures,
-						fmt.Sprintf("%s: carries no `When:` line (row %s of %s)", rel, row.number, routerName))
-					continue
+				if counted {
+					checked++
 				}
-				if got != row.when {
-					failures = append(failures, fmt.Sprintf(
-						"%s: `When:` disagrees with %s row %s.\n"+
-							"      router says: %s\n"+
-							"      step file says: %s\n"+
-							"      The router row is normative — the step file restates it and must match.",
-						rel, routerName, row.number, row.when, got))
-				}
-				checked++
 			}
 		}
 	}
@@ -79,6 +66,28 @@ func runStepWhen(root string, _ []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "step-when ok: %d step file(s) restate their router row's When exactly\n", checked)
 	return 0
+}
+
+// stepWhenFailure returns the failure message for one step file ("" when it matches) and
+// whether it counted as checked. A missing file or missing `When:` line is a failure that
+// does not count; a mismatch is a failure that still counts; a match counts with no failure.
+func stepWhenFailure(stepPath, rel, routerName, rowNumber, wantWhen string) (string, bool) {
+	if _, err := os.Stat(stepPath); err != nil {
+		return fmt.Sprintf("%s: named by %s row %s but does not exist", rel, routerName, rowNumber), false
+	}
+	got, ok := whenLine(stepPath)
+	if !ok {
+		return fmt.Sprintf("%s: carries no `When:` line (row %s of %s)", rel, rowNumber, routerName), false
+	}
+	if got != wantWhen {
+		return fmt.Sprintf(
+			"%s: `When:` disagrees with %s row %s.\n"+
+				"      router says: %s\n"+
+				"      step file says: %s\n"+
+				"      The router row is normative — the step file restates it and must match.",
+			rel, routerName, rowNumber, wantWhen, got), true
+	}
+	return "", true
 }
 
 // routerTables parses every router table in one command file into rows.
