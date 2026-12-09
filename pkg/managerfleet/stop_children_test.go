@@ -74,16 +74,16 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 		children = &fakeChildren{sessions: map[string]*pkg.Session{}}
 		lines = nil
 		stopper = &managerfleet.Stopper{
-			Driver:     &managerfleet.Driver{},
-			Scripts:    &stopScripts{results: map[string]pkg.ScriptResult{}},
-			Python:     "python3",
-			ScriptsDir: "/sup/scripts",
-			VaultCLI:   vault,
-			Closer:     closer,
-			Children:   children,
+			Driver:           &managerfleet.Driver{},
+			Scripts:          &stopScripts{results: map[string]pkg.ScriptResult{}},
+			Python:           "python3",
+			ScriptsDir:       "/sup/scripts",
+			VaultCLI:         vault,
+			Closer:           closer,
+			Children:         children,
 			LivenessStateDir: GinkgoT().TempDir(),
 			CallerSessionID:  emptyCaller(),
-			Logf:       func(line string) { lines = append(lines, line) },
+			Logf:             func(line string) { lines = append(lines, line) },
 		}
 	})
 
@@ -342,8 +342,8 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 					<-release
 				}},
 				LivenessStateDir: GinkgoT().TempDir(),
-			CallerSessionID:  emptyCaller(),
-			Logf: func(string) {},
+				CallerSessionID:  emptyCaller(),
+				Logf:             func(string) {},
 			}
 			done := make(chan struct{})
 			go func() {

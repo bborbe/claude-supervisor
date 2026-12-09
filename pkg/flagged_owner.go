@@ -153,7 +153,7 @@ func keepsAsOwner(live *bool) bool {
 // alternative — capture to the end and cut afterwards — would need the same walk.
 //
 // Targets are YAML-unescaped through sweepgate.UnescapeApostrophes, the same
-// read point FMWikilinks uses: a page carrying `- '[[The Fleet''s …]]'` must name
+// read point FMWikilinks uses: a page carrying `- '[[The Fleet”s …]]'` must name
 // the goal page, or the owner ladder falls through to the fleet for a reason
 // nobody can see.
 func goalsOf(block string) []string {

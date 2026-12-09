@@ -151,7 +151,7 @@ var _ = ginkgo.Describe("spawnMode", func() {
 })
 
 // A name carrying an apostrophe is written by the vault as a YAML single-quoted
-// scalar with the apostrophe doubled (`''`). Read verbatim, the target matches no
+// scalar with the apostrophe doubled (`”`). Read verbatim, the target matches no
 // page and the row is silently dropped — so every shape must be unescaped.
 var _ = ginkgo.Describe("unescapes YAML's doubled apostrophe in every shape", func() {
 	ginkgo.It("reads a block-list item", func() {

@@ -16,11 +16,11 @@ import (
 
 // classifyFixture is one state directory plus the clock the classifier reads.
 type classifyFixture struct {
-	stateDir   string
-	gateDir    string
+	stateDir    string
+	gateDir     string
 	projectsDir string
-	now        time.Time
-	cfg        ClassifyConfig
+	now         time.Time
+	cfg         ClassifyConfig
 }
 
 // newClassifyFixture builds the three directories and a fixed clock.

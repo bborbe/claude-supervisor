@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- test: pin the tick-log render and the in-process decision for both wired jobs
 - feat: swap the sweep gate's wake to the in-process decision — `manager-wake.py` is no longer exec'd and the `--sweep-gate-wake-cmd` flag is gone
 - feat: port the wake's pane write — the composer confirmation, the swallowed-Enter re-press and the WOKEN/FAILED/UNVERIFIED split
 - feat: port the wake's pane lookup — the pid-to-tty-to-pane join, its five miss reasons and the transient retry

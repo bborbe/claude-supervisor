@@ -23,8 +23,8 @@ var _ = ginkgo.Describe("wake pane lookup", func() {
 				return []PaneInfo{{PaneID: "pane-1", TTYName: "/dev/ttys004"}}
 			},
 			RegistryRecords: func(context.Context, string) []int { return []int{4242} },
-			PIDTTY: func(context.Context, int) (string, bool) { return "ttys004", true },
-			Sleep:  func(context.Context, time.Duration) { sleeps++ },
+			PIDTTY:          func(context.Context, int) (string, bool) { return "ttys004", true },
+			Sleep:           func(context.Context, time.Duration) { sleeps++ },
 		}, &sleeps
 	}
 

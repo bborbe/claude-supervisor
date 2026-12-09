@@ -64,7 +64,7 @@ var _ = ginkgo.Describe("wake pane write", func() {
 	ginkgo.It("RE-PRESSES a swallowed Enter and still reports WOKEN", func() {
 		// ⚠️ Our text still sitting in the composer is a swallowed Enter, not a success.
 		fx, sent := newWrite(
-			"❯ "+prompt+"\n", // attempt 0: still there
+			"❯ "+prompt+"\n",   // attempt 0: still there
 			"❯ \n"+prompt+"\n", // attempt 1: cleared and visible
 		)
 		out := TypeWake(ctx, "pane-1", prompt, false, fx)

@@ -87,7 +87,6 @@ func NewLapsePublisher(script string, endpoint string) LapsePublisher {
 	}
 }
 
-
 // runScript runs one command and returns its STDOUT, STDERR and exit code.
 //
 // ⚠️ stderr is returned SEPARATELY, never merged into stdout. Both checkers print

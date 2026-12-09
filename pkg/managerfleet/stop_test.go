@@ -8,8 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
-	"os/exec"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -105,12 +105,12 @@ var _ = Describe("Stopper", func() {
 		closer = &fakeCloser{}
 		stopper = &managerfleet.Stopper{
 			LivenessStateDir: GinkgoT().TempDir(),
-			Driver:     &managerfleet.Driver{},
-			Scripts:    scripts,
-			Python:     "python3",
-			ScriptsDir: "/sup/scripts",
-			VaultCLI:   vault,
-			Closer:     closer,
+			Driver:           &managerfleet.Driver{},
+			Scripts:          scripts,
+			Python:           "python3",
+			ScriptsDir:       "/sup/scripts",
+			VaultCLI:         vault,
+			Closer:           closer,
 		}
 	})
 
@@ -318,7 +318,7 @@ var _ = Describe("Stopper", func() {
 		otherScripts := &stopScripts{results: map[string]pkg.ScriptResult{}}
 		queued := &managerfleet.Stopper{
 			LivenessStateDir: GinkgoT().TempDir(),
-			Driver: stopper.Driver, Scripts: otherScripts, Python: "python3",
+			Driver:           stopper.Driver, Scripts: otherScripts, Python: "python3",
 			ScriptsDir: "/sup/scripts", VaultCLI: otherVault, Closer: &fakeCloser{},
 		}
 		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
