@@ -461,6 +461,7 @@ func main() {
 		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*f.attentionURL, nil),
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
+		libtime.NewCurrentDateTime(),
 	)
 
 	startFleetFaces(
@@ -888,6 +889,7 @@ func newMux(
 	sweepCfg sweepgate.Config,
 	listen string,
 	mcpTurnTimeout time.Duration,
+	now libtime.CurrentDateTimeGetter,
 ) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.Healthz())
@@ -898,7 +900,18 @@ func newMux(
 	// gate. A daemon that failed to wire it would refuse permission answers rather
 	// than let an unclassified gate through.
 	tierGuard := permissionTierGuard()
-	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, tierGuard))
+	// The per-session read routes the board uses instead of its own filesystem
+	// reads: activity (transcript mtime + registry location), pane (pid → WezTerm
+	// pane) and jump (focus that pane). Wired here so every session route is
+	// served by this daemon.
+	sessionExtras := handler.SessionExtras{
+		Registry:    registry,
+		Supervisor:  supervisor,
+		Transcripts: pkg.NewTranscriptReader(now),
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
+		Tabs:        pkg.NewTabClient(""),
+	}
+	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.
