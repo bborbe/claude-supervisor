@@ -635,6 +635,7 @@ func newFlaggedTick(
 		// tick's hold rules and the open endpoint's park rule are one decision
 		// rather than two that can disagree.
 		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
+		Running:     pkg.VaultCLIRunningSetter{},
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.
