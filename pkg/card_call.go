@@ -6,8 +6,8 @@ package pkg
 
 import "regexp"
 
-// A permission card's payload is the hook's `redact("<Tool>: <detail>")`
-// (`~/.claude/hooks/attention-log.py`, `open_item`); attention-controller's
+// A permission card's payload is the PreToolUse hook's
+// `redact("<Tool>: <detail>")` (its `open_item`); attention-controller's
 // `pkg/attnlog/redact.go` mirrors the same two patterns. The store stamps a
 // card with its gate only when the answer route carries one, so a card can
 // reach delivery with no `request_id` at all. Its displayed call is then the
