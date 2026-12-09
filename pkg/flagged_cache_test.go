@@ -128,8 +128,6 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		ginkgo.It("carries every state field through save and load", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
-			stopDate := time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
-			flagSetAt := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 			rows := []FlaggedRow{{
 				Kind:         "topic",
 				Vault:        "private-personal",
@@ -144,9 +142,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 				BlockedBy:    []string{"[[Blocker]]"},
 				Refused:      []string{"manager-row"},
 				Provenance:   ProvenanceOperator,
-				Stopped:      true,
-				StopDate:     &stopDate,
-				FlagSetAt:    &flagSetAt,
+				Running:      true,
 				ProgressHash: "deadbeefdeadbeef",
 				ProgressTail: "waiting on the operator",
 				Met:          "2/5",
@@ -175,7 +171,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		// disk-seeded set and opened two topic managers whose pages carried a future
 		// defer_date. This drives a tick over a persisted-then-loaded set and asserts
 		// the detail line names the held rows by key.
-		ginkgo.It("names a deferred topic and a stopped task in the detail line", func() {
+		ginkgo.It("names a deferred topic and a held task in the detail line", func() {
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
 			dir := ginkgo.GinkgoT().TempDir()
 			topicKey := "private-personal/topic/zz-flagged-cache-fixture"
@@ -189,7 +185,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 				{
 					Kind: "task", Vault: "private-personal", Name: "zz-flagged-cache-fixture",
 					Role: "agent", Mode: "headless", SessionID: taskKey, Liveness: "ABSENT",
-					Stopped: true, Phase: "execution",
+					FlagSetBy: "agent", Phase: "todo",
 				},
 			}
 			gomega.Expect(saveFlaggedCache(context.Background(), dir, rows, readAt)).
@@ -217,7 +213,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			defer mutex.Unlock()
 			log := strings.Join(lines, "\n")
 			gomega.Expect(log).To(gomega.ContainSubstring(topicKey + ": deferred"))
-			gomega.Expect(log).To(gomega.ContainSubstring(taskKey + ": stopped"))
+			gomega.Expect(log).To(gomega.ContainSubstring(taskKey + ": awaiting-approval"))
 			gomega.Expect(log).To(gomega.ContainSubstring("opened=0"))
 		})
 	})

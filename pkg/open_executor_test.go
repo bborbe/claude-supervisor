@@ -832,8 +832,8 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
 		f.park.park = OpenPark{
-			Kind:    OpenParkStopped,
-			Marker:  "topic--Tp.stopped",
+			Kind:    OpenParkSleeping,
+			Marker:  "topic--Tp.sleeping",
 			Instant: "2026-11-30T12:08:21+0100",
 		}
 		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
@@ -843,7 +843,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(verdicts).To(gomega.HaveLen(1))
 		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
-		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("topic--Tp.stopped"))
+		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("topic--Tp.sleeping"))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})
@@ -876,7 +876,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
 		stateDir := parkStateDir(map[string]string{
-			"topic--tp.stopped": "2026-11-30T12:08:21+0100",
+			"topic--tp.sleeping": "2026-12-01T00:00:00+01:00",
 		})
 		deps := f.deps()
 		deps.Park = NewSweepGateParkReader(
@@ -895,7 +895,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(resp.Verdicts).To(gomega.HaveLen(1))
 		gomega.Expect(resp.Verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(resp.Verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
-		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("topic--tp.stopped"))
+		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("topic--tp.sleeping"))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})

@@ -78,37 +78,34 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `stopped` | The operator's stand-down, on the page frontmatter | Read as true when the frontmatter value coerces to a truthy token (`true`, `yes`, `1`, any case). A stopped row is then gated by the `stop_date`/`flag_set_at` comparison below |
-| `stop_date` | The instant the stand-down was written | One of the two stop sources; the other is the sweep-gate `.stopped` marker. The **later** of the two decides |
-| `flag_set_at` | The raw flag instant, never an `approved_at` fallback | The ordering rule: a stop instant newer than `flag_set_at` is skipped with reason `stopped`; only a `flag_set_at` strictly newer than the stop reopens it. A missing or unreadable stamp is fail-closed — absent evidence never reopens a retired row |
+| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**The stop sources are one rule** (`standDownHolds` / `stopOutranksFlag` /
-`latestStop` in `pkg/flagged_states.go`, shared with the by-name open's
-`stopPark` in `pkg/open_park.go`): the page's `stopped`/`stop_date` and the
-sweep-gate marker file `<kind>--<slug>.stopped` are both read, the later instant
-wins, and a stand-down with no readable instant from either source holds. This is
-what stops the tick and the open endpoint disagreeing about a row — a leftover
-marker the page does not carry holds in both, and a re-flag newer than the stop
-reopens in both.
+**`running` is the only reopen signal.** There is no stand-down rung: the old
+`standDownHolds` / `stopOutranksFlag` / `latestStop` comparison over
+`stopped`/`stop_date`/`flag_set_at` and the `<kind>--<slug>.stopped` marker is
+gone, from the tick and from the by-name open alike. A stopped row is one whose
+`running` was cleared — Stop on the board clears it, a `defer_date` parks it, and
+`status: hold` keeps it down. A leftover `stopped: true` / `stop_date` on a page,
+or a leftover `.stopped` file, is read by nothing and changes nothing.
 
-The page fields are read for a **task** from its record endpoint
-(`taskFields` in `pkg/flagged_rows_vaultapi.go`); a **goal or topic** carries
-`stopped`/`stop_date` on the list projection instead, and carries no
-`flag_set_at` (vault-api serves none), so a goal or topic row fails closed on
-recency in both readers. The marker is read for every kind. The stand-down check
-runs after the provenance and blocker refusals but **before the liveness
-guards**, so a stopped row reports `stopped` rather than `not-absent`,
-`already-live` or `recently-spawned`.
+A row that is **not flagged** is eligible only through `running`. The provenance
+refusal is therefore skipped for an unflagged running row: there is no flag to
+attribute, and the row's eligibility comes from the field, not from the flag. A
+flagged row is still refused on an agent-set or unrecorded flag — `running` does
+not launder provenance.
+
+A **flagged row without `running`** has it set by the tick before the row opens
+(`RunningSetter` in `pkg/running_writer.go`, one `vault-cli … set <name> running
+true` argv). The write is best-effort: a failure is logged and the open proceeds,
+because the row is already admitted.
 
 The **`.sleeping` marker** is the next rung, in the same order the by-name open
-applies it: `stopped` → `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
+applies it: `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
 instant still in the future holds the row with reason `sleeping`, which classifies
 `waiting` — a date that passes on its own. A past instant falls through and the
 row is opened. An unreadable `.sleeping` file holds the row but reports
 `sleeping-unreadable`, which classifies **`broken`**: the row is held, yet nothing
-clears an unreadable marker, so it is not a wait. The sleep marker is not read at
-all when the stand-down already holds the row, so a stopped row reports `stopped`
-rather than `sleeping-unreadable`.
+clears an unreadable marker, so it is not a wait.
 
 ## The provenance rule — three states, not two
 

@@ -50,11 +50,11 @@ type flaggedCacheFile struct {
 //
 // FlaggedRow tags its state fields `json:"-"` because the exec source decodes the
 // Python predicate's payload straight into it (see flagged_rows_source.go), and a
-// JSON-supplied `deferred`/`stopped` there would let the predicate's output set
+// JSON-supplied `deferred`/`running` there would let the predicate's output set
 // Go-derived state. This DTO keeps that contract intact while letting the cache
 // round-trip losslessly: without it, saveFlaggedCache drops every state field on
 // the json.Marshal round-trip, a cache-served tick restores them all zeroed, and
-// it cannot classify a row `deferred`, `stopped`, `awaiting-approval` or
+// it cannot classify a row `deferred`, `awaiting-approval` or
 // `progress-stalled` — so it opens every held row on the first tick after a
 // restart.
 type flaggedCacheRow struct {
@@ -75,9 +75,7 @@ type flaggedCacheRow struct {
 	BlockedBy    []string   `json:"blocked_by"`
 	Refused      []string   `json:"refused"`
 	Provenance   Provenance `json:"provenance"`
-	Stopped      bool       `json:"stopped"`
-	StopDate     *time.Time `json:"stop_date"`
-	FlagSetAt    *time.Time `json:"flag_set_at"`
+	Running      bool       `json:"running"`
 	ProgressHash string     `json:"progress_hash"`
 	// BlockedUnresolvable mirrors FlaggedRow's field of the same name, in the same
 	// position: the conversion above is a plain struct cast, so the two must stay

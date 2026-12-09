@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -69,19 +68,12 @@ type FlaggedRow struct {
 	// the refused rows, and an operator-set row is opened with no marker of its
 	// own. Empty when the source did not compute it (the exec source, a fixture).
 	Provenance Provenance `json:"-"`
-	// Stopped is the operator's stand-down marker (`stopped`), written by
-	// /supervisor:stop. Populated by VaultAPIFlaggedRowsSource from the task
-	// record's frontmatter; the exec source never sets it.
-	Stopped bool `json:"-"`
-	// StopDate is the instant the stand-down was written (`stop_date`), parsed
-	// from the page's frontmatter. nil when the key is absent or unparseable —
-	// both mean "no readable stop instant", which the decision treats as
-	// fail-closed.
-	StopDate *time.Time `json:"-"`
-	// FlagSetAt is the raw `flag_set_at` instant, parsed from the page's
-	// frontmatter. nil when absent or unparseable. It is the raw flag instant,
-	// never an `approved_at` fallback.
-	FlagSetAt *time.Time `json:"-"`
+	// Running is the page's `running:` frontmatter — "a session should be alive on
+	// this page". A row carrying it is reopened when no session is live, flagged or
+	// not. Populated by VaultAPIFlaggedRowsSource from the list projection (there
+	// is no `running` filter, so it is read off the unfiltered list); the exec
+	// source never sets it.
+	Running bool `json:"-"`
 	// ProgressHash is the sha256 of the page's `# Progress` body, first 16 chars.
 	// It is the stall signal: a revival appends `metrics_sessions` to the
 	// frontmatter and leaves `# Progress` alone, so the file's mtime moves every

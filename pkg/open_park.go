@@ -18,8 +18,11 @@ import (
 )
 
 // Park kinds a by-name open must respect.
+//
+// There is no `stopped` kind: `running` replaced the stop mark, so a stopped row
+// is one whose `running` was cleared (or that carries a `defer_date`, or
+// `status: hold`), not one carrying a stand-down artifact.
 const (
-	OpenParkStopped  = "stopped"
 	OpenParkSleeping = "sleeping"
 	OpenParkDefer    = "defer"
 )
@@ -34,14 +37,14 @@ const (
 // `defer_date` and its own park gate holds the rest; the by-name path had no
 // gate at all.
 type OpenPark struct {
-	// Kind is "stopped", "sleeping" or "defer"; empty means not parked.
+	// Kind is "sleeping" or "defer"; empty means not parked.
 	Kind string
 	// Marker is the marker FILE name that holds the subject
-	// (`topic--echo-sky-run.sleeping`), the page field `stopped` for a page-only
-	// stand-down, or the page field for a defer (`defer_date`).
+	// (`topic--echo-sky-run.sleeping`), or the page field for a defer
+	// (`defer_date`).
 	Marker string
-	// Instant is the marker's own instant, verbatim: the stand-down time, the
-	// sleep-until, or the page's `defer_date`. Never re-derived from a timestamp
+	// Instant is the marker's own instant, verbatim: the sleep-until, or the
+	// page's `defer_date`. Never re-derived from a timestamp
 	// — the state is read from the artifact, never inferred from its age.
 	Instant string
 }
@@ -58,28 +61,28 @@ type ParkReader interface {
 	Park(ctx context.Context, row OpenRow, page OpenPage) (OpenPark, error)
 }
 
-// StopMarkerReader reads the sweep-gate `.stopped` marker's instant for a
+// SleepMarkerReader reads the sweep-gate `.sleeping` marker's instant for a
 // subject, or nil when no marker holds it.
 //
 // It is the narrow half of ParkReader the flagged tick needs: the tick has its
-// own defer handling, but it must see the SAME stand-down and sleep markers the
-// by-name open sees, or the two disagree about a row — which is how five flagged
-// goals were refused `parked` on every open while `/openable` reported them
-// `open`, and then how a slept goal did the same.
-type StopMarkerReader interface {
-	StopInstant(ctx context.Context, kind, name string) (*time.Time, error)
+// own defer handling, but it must see the SAME sleep marker the by-name open
+// sees, or the two disagree about a row — which is how a slept goal was refused
+// `parked` on every open while `/openable` reported it `open`.
+//
+// There is no stop half any more: `running` replaced the stop mark.
+type SleepMarkerReader interface {
 	// SleepUntil returns the instant a `.sleeping` marker names, or nil when the
 	// subject carries none. A future instant holds the row exactly as the by-name
 	// open's `OpenParkSleeping` does.
 	SleepUntil(ctx context.Context, kind, name string) (*time.Time, error)
 }
 
-// NewSweepGateStopMarkerReader builds the tick's marker reader over the same
+// NewSweepGateSleepMarkerReader builds the tick's marker reader over the same
 // state directory `NewSweepGateParkReader` reads.
-func NewSweepGateStopMarkerReader(
+func NewSweepGateSleepMarkerReader(
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
-) StopMarkerReader {
+) SleepMarkerReader {
 	return &sweepGateParkReader{stateDir: stateDir, now: now}
 }
 
@@ -101,9 +104,12 @@ type sweepGateParkReader struct {
 	now      libtime.CurrentDateTimeGetter
 }
 
-// Park reads the stand-down marker, then the sleep marker, then the page's
-// `defer_date` — in that order, matching the precedence the wake guard already
-// applies (`pkg/subject_state.go` reads `.stopped` before `.sleeping`).
+// Park reads the sleep marker, then the page's `defer_date` — in that order,
+// matching the precedence the wake guard already applies.
+//
+// There is no stand-down rung: `running` replaced the stop mark, so a stopped
+// subject is one whose `running` was cleared (or that carries a `defer_date`, or
+// `status: hold`), and none of those is a marker file.
 func (r *sweepGateParkReader) Park(
 	ctx context.Context,
 	row OpenRow,
@@ -123,22 +129,6 @@ func (r *sweepGateParkReader) Park(
 	if branch == "" {
 		branch = OpenKindTask
 	}
-	marker, err := readStoppedMarker(ctx, dir, branch, slug)
-	if err != nil {
-		return OpenPark{}, err
-	}
-	var markerRaw string
-	var markerAt *time.Time
-	if marker != "" {
-		markerRaw, err = markerInstant(ctx, dir, marker)
-		if err != nil {
-			return OpenPark{}, err
-		}
-		markerAt = parseStopInstant(markerRaw)
-	}
-	if stop := r.stopPark(marker, markerRaw, markerAt, page, branch); stop.Kind != "" {
-		return stop, nil
-	}
 	sleepSlug := branch + "--" + slug
 	until, ok, err := readSleepMarker(ctx, dir, sleepSlug)
 	if err != nil {
@@ -152,47 +142,6 @@ func (r *sweepGateParkReader) Park(
 		}, nil
 	}
 	return r.deferPark(page), nil
-}
-
-// stopPark resolves the stand-down from BOTH sources with the ONE rule the tick
-// runs, or returns the zero OpenPark when neither holds the row.
-//
-// marker/markerRaw/markerAt are the `.stopped` marker when one exists; page is
-// the row's page. An unreadable stop is fail-closed from either source: a
-// `stopped: true` page with no parseable `stop_date`, and a marker whose content
-// does not parse, both hold.
-func (r *sweepGateParkReader) stopPark(
-	marker, markerRaw string, markerAt *time.Time,
-	page OpenPage, branch string,
-) OpenPark {
-	pageStopped := truthy(page.Fields["stopped"])
-	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
-	var pageAt *time.Time
-	if pageStopped {
-		pageAt = parseStopInstant(pageStopRaw)
-	}
-	if (pageStopped && pageAt == nil) || (marker != "" && markerAt == nil) {
-		return OpenPark{
-			Kind:    OpenParkStopped,
-			Marker:  stopMarkerName(marker),
-			Instant: stopInstantRaw(marker, markerRaw, pageStopped, pageStopRaw),
-		}
-	}
-	// Only a TASK page is read for `flag_set_at`: the tick's row source reads it
-	// through taskFields, and a goal/topic row carries none. Using the page's value
-	// for a goal or topic would reopen a row the tick still holds — the same
-	// disagreement this rule removes, in the other direction.
-	var flagSetAt *time.Time
-	if branch == OpenKindTask {
-		flagSetAt = pageFlagSetAt(page)
-	}
-	if !stopOutranksFlag(latestStop(pageAt, markerAt), flagSetAt) {
-		return OpenPark{}
-	}
-	if pageAt != nil && (markerAt == nil || !markerAt.After(*pageAt)) {
-		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}
-	}
-	return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}
 }
 
 // deferPark reports a page `defer_date` that has not yet passed.
@@ -226,68 +175,7 @@ func (r *sweepGateParkReader) stateDirectory(ctx context.Context) (string, error
 	return filepath.Join(home, ".claude", "state", "sweep-gate"), nil
 }
 
-// markerInstant returns a marker file's content, trimmed.
-//
-// The `.stopped` writer stores a full instant (`2026-11-30T12:08:21+0100`) and
-// the `.sleeping` writer an RFC3339 one; both are carried verbatim so the
-// refusal names what the file actually says.
-func markerInstant(ctx context.Context, dir, marker string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, marker)) // #nosec G304 -- dir is the configured state dir and marker comes from readStoppedMarker
-	if err != nil {
-		if os.IsNotExist(err) {
-			// The marker was removed between the stat and the read; report no
-			// instant rather than failing a row the subject no longer parks.
-			return "", nil
-		}
-		return "", errors.Wrapf(ctx, err, "read marker %s", marker)
-	}
-	return strings.TrimSpace(string(raw)), nil
-}
-
-// StopInstant implements StopMarkerReader: the `.stopped` marker's instant, or
-// nil when no marker holds the subject.
-//
-// It reads exactly the marker the Park path reads, so the tick's stand-down and
-// the by-name open's park are the same evidence.
-func (r *sweepGateParkReader) StopInstant(
-	ctx context.Context,
-	kind, name string,
-) (*time.Time, error) {
-	dir, err := r.stateDirectory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	slug := baseSlug(name)
-	if slug == "" {
-		return nil, nil
-	}
-	branch := kind
-	if branch == "" {
-		branch = OpenKindTask
-	}
-	marker, err := readStoppedMarker(ctx, dir, branch, slug)
-	if err != nil {
-		return nil, err
-	}
-	if marker == "" {
-		return nil, nil
-	}
-	raw, err := markerInstant(ctx, dir, marker)
-	if err != nil {
-		return nil, err
-	}
-	at := parseStopInstant(raw)
-	if at == nil {
-		// A present marker whose content does not parse is fail-closed, exactly as
-		// Park reads it. Returning nil,nil here would let the tick reopen a row the
-		// open endpoint refuses.
-		return nil, errors.Wrapf(ctx, os.ErrInvalid,
-			"stop marker %s carries no parseable instant (%q)", marker, raw)
-	}
-	return at, nil
-}
-
-// SleepUntil implements StopMarkerReader: the `.sleeping` marker's instant, or
+// SleepUntil implements SleepMarkerReader: the `.sleeping` marker's instant, or
 // nil when the subject carries none.
 //
 // It reads the same `<branch>--<slug>.sleeping` file `Park` reads, so the tick's
@@ -313,63 +201,4 @@ func (r *sweepGateParkReader) SleepUntil(
 		return nil, err
 	}
 	return &until, nil
-}
-
-// stopMarkerName names the source of a fail-closed stop for the refusal text:
-// the marker file when one exists, otherwise the page field.
-func stopMarkerName(marker string) string {
-	if marker != "" {
-		return marker
-	}
-	return "stopped"
-}
-
-// stopInstantRaw returns the instant to carry in a fail-closed refusal: the
-// marker's verbatim content when a marker exists, otherwise the page's
-// `stop_date` (which may be empty, and is what the refusal should name).
-func stopInstantRaw(marker, markerRaw string, pageStopped bool, pageStopRaw string) string {
-	if marker != "" {
-		return markerRaw
-	}
-	if pageStopped {
-		return pageStopRaw
-	}
-	return ""
-}
-
-// pageFlagSetAt parses the page's `flag_set_at`, or nil when absent/unparseable.
-func pageFlagSetAt(page OpenPage) *time.Time {
-	return parseStopInstant(page.Fields["flag_set_at"])
-}
-
-// truthy reads a frontmatter boolean the way the vault writers emit it.
-func truthy(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "yes", "1":
-		return true
-	}
-	return false
-}
-
-// parseStopInstant parses a stop or flag instant from either artifact.
-//
-// The page writes RFC3339 (`2026-12-04T23:14:45+01:00`); the `.stopped` writer
-// stores `2026-12-04T23:14:45+0100`, which RFC3339 rejects (no colon in the
-// offset). An unparseable value is nil — read as fail-closed for a stop and as
-// "no flag instant" for a flag.
-func parseStopInstant(raw string) *time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02T15:04:05-0700",
-	} {
-		if at, err := time.Parse(layout, raw); err == nil {
-			return &at
-		}
-	}
-	return nil
 }
