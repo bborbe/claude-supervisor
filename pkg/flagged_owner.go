@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/bborbe/collection"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // Owner is the subject that owns a row: a goal, a topic, or the fleet sentinel.
@@ -149,6 +151,11 @@ func keepsAsOwner(live *bool) bool {
 // character. Blank and indented lines belong to the value, which is why this walks
 // lines rather than matching one regex: Go's RE2 has no lookahead, and the
 // alternative — capture to the end and cut afterwards — would need the same walk.
+//
+// Targets are YAML-unescaped through sweepgate.UnescapeApostrophes, the same
+// read point FMWikilinks uses: a page carrying `- '[[The Fleet''s …]]'` must name
+// the goal page, or the owner ladder falls through to the fleet for a reason
+// nobody can see.
 func goalsOf(block string) []string {
 	lines := strings.Split(block, "\n")
 	for i, line := range lines {
@@ -158,7 +165,7 @@ func goalsOf(block string) []string {
 		var names []string
 		collect := func(text string) {
 			for _, m := range wikilinkNameRe.FindAllStringSubmatch(text, -1) {
-				names = append(names, strings.TrimSpace(m[1]))
+				names = append(names, sweepgate.UnescapeApostrophes(strings.TrimSpace(m[1])))
 			}
 		}
 		collect(line)
@@ -199,7 +206,7 @@ func managedByOf(block string) []string {
 	if links := wikilinkNameRe.FindAllStringSubmatch(value, -1); len(links) > 0 {
 		names := make([]string, 0, len(links))
 		for _, m := range links {
-			names = append(names, strings.TrimSpace(m[1]))
+			names = append(names, sweepgate.UnescapeApostrophes(strings.TrimSpace(m[1])))
 		}
 		return names
 	}

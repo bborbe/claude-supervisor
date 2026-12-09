@@ -74,6 +74,11 @@ type BoardItem struct {
 	// only provenance the store exposes, so it is what lets `via` name the arm
 	// instead of the shared `wrapper` constant.
 	AnsweredBy string `json:"answered_by"`
+	// AnsweredAt is set on a card the store holds an answer for, INCLUDING one it
+	// has not delivered yet. The store keeps a permission answer `open` with this
+	// field set until an arm observes delivery — that is what a HELD card is — so
+	// this field, not `state`, is what says the card carries an answer.
+	AnsweredAt string `json:"answered_at"`
 	CreatedAt  string `json:"created_at"`
 	// RequestID is the permission gate this card's answer settled — the wrapper's
 	// own request id, not the store's item id. The store stamps it on the
@@ -353,7 +358,7 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 			log.Printf("board delivery: item %s could not be read (%v) — dropped", itemID, readErr)
 			continue
 		}
-		if item.State != "answered" {
+		if !answeredCard(item) {
 			if item.State != "open" {
 				delete(watching, itemID)
 			}
@@ -369,6 +374,27 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		}
 		delete(watching, itemID)
 	}
+}
+
+// answeredCard reports whether the store holds an answer for this card, in
+// either of its two shapes.
+//
+// ⚠️ The second shape is the one that used to be missed. A card the store has
+// answered and NOT yet delivered stays `open` with `answered_at` set — a HELD
+// card — because the store keeps a permission answer open until an arm observes
+// delivery. Reading `state == "answered"` alone therefore skipped every held
+// card forever: the arm watched it, re-read it every tick, and never settled the
+// park it belonged to. Measured 2026-12-08 on card `3e325802…`: answered 16:15:16,
+// never delivered, its worker's Bash tool call held until the wrapper's 15-minute
+// escalation refused it. The controller's own delivery arm cannot fill this gap —
+// the answer route it posts to is tier-guarded, and an operator-tier park is
+// refused there by design — so this arm is the only channel an operator-tier
+// headless park has.
+func answeredCard(item BoardItem) bool {
+	if item.State == "answered" {
+		return true
+	}
+	return item.State == "open" && item.AnsweredAt != ""
 }
 
 // deliver settles the park an answered item belongs to.
