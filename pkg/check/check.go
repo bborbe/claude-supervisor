@@ -34,6 +34,7 @@ var registry = map[string]Func{
 	"handback-size":        runHandbackSize,
 	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
+	"necessity-templates":  runNecessityTemplates,
 	"open-hand-run":        runOpenHandRun,
 	"provenance-sentence":  runProvenanceSentence,
 	"recording-step":       runRecordingStep,
