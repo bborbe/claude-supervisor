@@ -106,6 +106,11 @@ type RowStateInput struct {
 	// BlockedNonTerminal and empty only for a cache written by an older build,
 	// which then falls back to the bare class.
 	BlockedNeverClears string
+	// BlockedPageDefect is set with BlockedNeverClears when the blocker resolves to
+	// no page at all — a broken reference in the row's own `blocked_by`, not a
+	// blocker that ran and ended. It is classified `page-defect` so the reader can
+	// tell the two dead ends apart.
+	BlockedPageDefect bool
 	// Deferred is a future `defer_date` — a row the eligibility query hides.
 	Deferred bool
 	// ForeignVault is a row another vault family's loop owns.
@@ -183,6 +188,13 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 	case reasonBlocked:
 		if in.BlockedNonTerminal {
 			return RowStateWaiting, reasonBlocked
+		}
+		// A blocker whose title resolves to no page is a broken reference in the
+		// row's own `blocked_by` — a page defect, not a blocker that ran and ended.
+		// Named distinctly so the reader can tell "the blocker is dead" from "the
+		// blocker does not exist".
+		if in.BlockedPageDefect {
+			return RowStateBroken, "page-defect: " + in.BlockedNeverClears
 		}
 		// An aborted blocker or a blocker title that does not exist: nothing will
 		// ever complete it, so the row waits on an operator, not on time. The
@@ -702,6 +714,7 @@ func (t *FlaggedTick) classifyRowStates(
 		if in.Reason == reasonBlocked {
 			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
 			in.BlockedNeverClears = row.BlockedNeverClears
+			in.BlockedPageDefect = row.BlockedPageDefect
 		}
 		// A row with no live session and a hold reason is the only case the closer
 		// can settle, so it is the only case read: a live row is judged by its
