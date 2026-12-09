@@ -650,7 +650,11 @@ func newFlaggedTick(
 		// A probe can switch the transient retry off for one row, so the
 		// broken-count path fires on its first failure instead of passing on
 		// absence. Empty in normal operation.
-		OpenRetryDisabled: pkg.ParseOpenRetryDisabled(os.Getenv(pkg.OpenRetryDisabledEnv)),
+		OpenRetryDisabled: pkg.ParseRowKeySet(os.Getenv(pkg.OpenRetryDisabledEnv)),
+		// The other half of that probe: a row whose open is failed once, with a
+		// transient message, so the retry has a failure to recover from. Empty in
+		// normal operation.
+		OpenFailOnce: pkg.ParseRowKeySet(os.Getenv(pkg.OpenFailOnceEnv)),
 	}
 	if nudger, ok := reopener.(pkg.FlaggedIdleNudger); ok {
 		tick.Idle = nudger
