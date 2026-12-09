@@ -33,6 +33,9 @@ deliberately — never to make a failing Go test pass.
 
 ## What each file pins
 
+- `stamp_check.json` — the task tree plus four runs: the text report (violation,
+  suspect, permitted), the `--json` document, a missing directory, and an empty
+  directory. Both error cases exit 2.
 - `wake_misses.json` — the ledger tree, the fixed `--now` epoch, and the one run:
   `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
 - `undriven_plan.json` — one payload per branch (no change, open below cap, held at

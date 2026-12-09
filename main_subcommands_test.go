@@ -101,6 +101,36 @@ var _ = ginkgo.Describe("command helper parity", func() {
 		gomega.Expect(state.Count).To(gomega.Equal(fixture.FinalState.Count))
 	})
 
+	ginkgo.It("stamp-check matches the captured report, document and error exits", func() {
+		var fixture struct {
+			Tree     map[string]string `json:"tree"`
+			TreeRoot string            `json:"tree_root"`
+			Text     recordedRun       `json:"text"`
+			JSON     recordedRun       `json:"json"`
+			Missing  recordedRun       `json:"missing"`
+			Empty    recordedRun       `json:"empty"`
+		}
+		loadFixture("stamp_check.json", &fixture)
+		root := ginkgo.GinkgoT().TempDir()
+		materialise(filepath.Join(root, fixture.TreeRoot), fixture.Tree)
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "empty-tasks"), 0o750)).To(gomega.Succeed())
+
+		for _, test := range []struct {
+			label string
+			want  recordedRun
+		}{
+			{"text", fixture.Text},
+			{"json", fixture.JSON},
+			{"missing", fixture.Missing},
+			{"empty", fixture.Empty},
+		} {
+			var stdout, stderr bytes.Buffer
+			exit := runStampCheck(substitute(test.want.Args, root), &stdout, &stderr)
+			assertRun("stamp-check "+test.label, test.want, stdout.String(),
+				strings.ReplaceAll(stderr.String(), root, "<DIR>"), exit)
+		}
+	})
+
 	ginkgo.It("wake-misses matches the captured scan", func() {
 		var fixture struct {
 			recordedRun
@@ -153,7 +183,7 @@ func substitute(args []string, root string) []string {
 var _ = ginkgo.Describe("subcommand dispatch", func() {
 	ginkgo.It("registers this batch's helpers", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElements(
-			"closure-name-safe", "pane-less-report", "wake-misses", "undriven-plan",
+			"closure-name-safe", "pane-less-report", "stamp-check", "undriven-plan", "wake-misses",
 		))
 	})
 
