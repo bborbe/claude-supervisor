@@ -3,7 +3,7 @@ name: goal-drive
 description: Perform the worker sweep's act leg for ONE subject — reap the finished, nudge stuck or error-marked workers, run the auto-resume gate on confirmed orphans. Reap runs BEFORE drive, always. Dispatched by `/supervisor:goal-drive` (operator, by hand) and by `/supervisor:goal-loop` (every tick, after its sweep). It consumes the classification the sweep already produced and never builds a second one.
 model: sonnet
 tools: Read, Bash, SendMessage, Task
-allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(pgrep:*), Bash(ps:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(date:*), Bash(gh:*), Bash(git tag:*), Bash(wezterm cli list:*), Bash(kubectl*:*)
+allowed-tools: Bash(grep:*), Bash(vault-cli:*), Bash(pgrep:*), Bash(ps:*), Bash(find:*), Bash(stat:*), Bash(python3:*), Bash(attention-controller-board-count:*), Bash(date:*), Bash(gh:*), Bash(git tag:*), Bash(wezterm cli list:*), Bash(kubectl*:*)
 color: red
 ---
 
@@ -106,10 +106,10 @@ The script owns the read: assistant messages only, since user turns carry inject
 Probe the full id you already took from `scripts/session-ids.py` — never the roster's 8-char reference — then route the verdict through the producer. It prints the hand-over line **only** on `live`; every other verdict prints `reap moot — no live recipient` and delivers nothing:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/reap-line.py" --task "<task>" --session "<full session id>" --liveness <verdict>
+claude-wrapper reap-line --task "<task>" --session "<full session id>" --liveness <verdict>
 ```
 
-Map the probe's verdict onto `--liveness` exactly as `scripts/reap-line.py`'s docstring tabulates: `LIVE`→`live`, `ABSENT`→`absent`, `UNKNOWN`→`unknown`, `AMBIGUOUS`→`unknown`, `MALFORMED`→`unknown`. ⚠️ **`AMBIGUOUS` and `MALFORMED` are verdicts about the argument, not the session — neither may ever become `live`, and neither may become `absent` either.** `parked` is supplied only when the sweep classified the session parked; the probe never emits it. ⚠️ **Never hand-assemble the line** — the script is its one producer, for the same reason `scripts/close-line.py` is the close line's.
+Map the probe's verdict onto `--liveness` exactly as `pkg/reapline`'s package doc tabulates: `LIVE`→`live`, `ABSENT`→`absent`, `UNKNOWN`→`unknown`, `AMBIGUOUS`→`unknown`, `MALFORMED`→`unknown`. ⚠️ **`AMBIGUOUS` and `MALFORMED` are verdicts about the argument, not the session — neither may ever become `live`, and neither may become `absent` either.** `parked` is supplied only when the sweep classified the session parked; the probe never emits it. ⚠️ **Never hand-assemble the line** — the script is its one producer, for the same reason `scripts/close-line.py` is the close line's.
 
 - **`reap moot — no live recipient`** → the reap has no recipient. Report the row under **`Reap moot`**, count it as **not reaped**, and send nothing. ⚠️ **The row still renders** — the task is terminal and the session is gone, and that is the fact the frame must carry.
 - **`✅ REAP: …`** → send it, then count the row under **`Reaped`**.

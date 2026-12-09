@@ -2,15 +2,15 @@
   "_budget_bytes": 30720,
   "_note": "Bodies over the 30 KB budget, held at the size they carry in the tree this PR leaves. Seeded from that tree, not from the pre-PR tree: the three files this PR edits are recorded post-change, so no entry is compared against a size the change removed. scripts/check-budget.py fails BOTH ways \u2014 above an entry (a regression) and below it (a stale baseline) \u2014 so run --tighten after any shrink and commit the result.",
   "files": {
-    "agents/fleet-drive.md": 52174,
-    "agents/fleet-sweep-reader.md": 48409,
-    "agents/goal-drive.md": 152163,
-    "agents/goal-sweep-reader.md": 170102,
+    "agents/fleet-drive.md": 52213,
+    "agents/fleet-sweep-reader.md": 48586,
+    "agents/goal-drive.md": 152117,
+    "agents/goal-sweep-reader.md": 170175,
     "commands/fleet-loop.md": 6295,
-    "commands/goal-drive.md": 10237,
-    "commands/goal-loop.md": 32179,
-    "commands/goal-status.md": 49020,
-    "commands/open.md": 35437,
+    "commands/goal-drive.md": 10278,
+    "commands/goal-loop.md": 32212,
+    "commands/goal-status.md": 48971,
+    "commands/open.md": 35394,
     "commands/steps/round-tail.md": 12589,
     "commands/worker-drive.md": 50231
   }

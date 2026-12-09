@@ -235,6 +235,14 @@ func NewSupervisorWithPolicy(
 		policy:    policy,
 		ledger:    policy.Ledger,
 	}
+	// Built from the constructor's clock, and only when there is one: a supervisor
+	// assembled without a clock — every test that sets `now` after construction —
+	// gets no reader, and parkSettledWhileUnwatched then keeps the park. Wiring
+	// such a supervisor to a reader over a nil clock would panic inside the adopt
+	// path instead of degrading to the old behaviour.
+	if now != nil {
+		s.transcripts = NewTranscriptReader(now)
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -283,6 +291,12 @@ type supervisor struct {
 	// correct degradation for a supervisor built without a probe.
 	liveness Liveness
 	pending  Pending
+	// transcripts reads a child's conversation from disk. It is what reconciles a
+	// park restored from a session record against the prompt that record described:
+	// the record says a question was open when the previous daemon died, the
+	// transcript says whether anything closed it since. Nil keeps every restored
+	// park, which is the behaviour before this field existed.
+	transcripts TranscriptReader
 	// policy is the in-process approval policy; the zero value leaves every park
 	// for the manager.
 	policy SupervisorPolicy

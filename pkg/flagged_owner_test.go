@@ -180,3 +180,27 @@ var _ = ginkgo.Describe("OwnerLiveness", func() {
 		gomega.Expect(chainLive).To(gomega.BeNil())
 	})
 })
+
+// The owner ladder reads `goals:` out of the raw frontmatter, so a target stored
+// as a YAML single-quoted scalar must be unescaped before it can match a page.
+var _ = ginkgo.Describe("goalsOf unescapes YAML's doubled apostrophe", func() {
+	ginkgo.It("reads a block-list item", func() {
+		gomega.Expect(goalsOf("goals:\n  - '[[The Fleet''s Jobs]]'\n")).
+			To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("reads a quoted-wikilink scalar", func() {
+		gomega.Expect(goalsOf("goals: '[[The Fleet''s Jobs]]'\n")).
+			To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("reads a flow list", func() {
+		gomega.Expect(goalsOf("goals: ['[[The Fleet''s Jobs]]']\n")).
+			To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+
+	ginkgo.It("unescapes managed_by through the same read point", func() {
+		gomega.Expect(managedByOf("managed_by: '[[The Fleet''s Jobs]]'\n")).
+			To(gomega.Equal([]string{"The Fleet's Jobs"}))
+	})
+})

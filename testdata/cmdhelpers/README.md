@@ -1,0 +1,76 @@
+# Command-helper parity fixtures
+
+Golden fixtures for the Go ports of claude-supervisor's command-invoked helpers —
+the `claude-wrapper <name>` subcommands, captured batch by batch.
+
+**The oracle is the Python, captured before any deletion.** The Go tests are
+asserted against these files; they are never regenerated from the Go's own output,
+which would make the comparison self-referential.
+
+## Provenance
+
+| | |
+|---|---|
+| Source repo | `bborbe/claude-supervisor` |
+| Source revision | `origin/master` at each batch's branch cut |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batch 3) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py` in this directory |
+
+## Regenerating
+
+Against a checkout of claude-supervisor at a revision that still carries the Python:
+
+```bash
+python3 -I testdata/cmdhelpers/capture.py <checkout>/scripts testdata/cmdhelpers
+```
+
+`capture.py` generates fixtures for the whole group; a later batch commits only the
+files it ports and re-runs the generator. It is the fixture generator, not a build
+or test dependency: `make test` never runs it, and it is not shipped. Keep it so a
+later reader can see exactly which inputs produced each expectation, and re-capture
+deliberately — never to make a failing Go test pass.
+
+## What each file pins
+
+- `spawn_ledger.json`, `own_park_check.json` (`capture_batch2.py`) — the HTTP-backed
+  pair. Each case serves a fixed ledger body at a fixed status from a local server;
+  the Go test sets `ATTENTION_STORE_URL` to its own `httptest` server. Pinned:
+  sorted-key JSON with Python's `", "` / `": "` separators, the `{}` / nil / 404
+  distinction, the `OWN` / `REFUSE` verdict lines (both spawn-edge spellings), and
+  the unparseable-body refusal. The read's elapsed milliseconds are normalised to
+  `<MS>` on both sides — the shape is pinned, the timing is not.
+- `stamp_check.json` — the task tree plus four runs: the text report (violation,
+  suspect, permitted), the `--json` document, a missing directory, and an empty
+  directory. Both error cases exit 2.
+- `wake_misses.json` — the ledger tree, the fixed `--now` epoch, and the one run:
+  `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
+- `undriven_plan.json` — one payload per branch (no change, open below cap, held at
+  cap, talk-through, re-scope, dedup, card, card already open, one file per round,
+  pending approval, and malformed payloads).
+- `closure_name_safe.json` — one `recordedRun` per name: `SAFE:` / `UNSAFE:` on
+  stdout, the exit code (0 safe, 1 unsafe), and Python's `repr` of the name.
+- `pane_less_report.json` — the round plan, each round's stdout and exit, and the
+  final on-disk counter. Rounds 1–4 are pane-less (the line fires at round 3), round
+  5 carries a pane (resets), round 6 counts again, round 7 is the empty-session usage
+  error.
+- `opened_recently.json` (`capture_batch3.py`) — the HTTP-backed read of the spawn
+  ledger. Each case serves a fixed ledger body at a fixed status from a local server
+  (or, for `unreadable_dead`, a port nothing listens on) and pins the tab-separated
+  `<spawned_at>\t<session_id>\t<label>` row, the `--json` document, the exit codes
+  (0 opened, 1 not opened, 2 unreadable), the `⚙` glyph / ` (2)` suffix fold, the
+  resume row, and the newest-row rule. The read's elapsed milliseconds are normalised
+  to `<MS>`; `--now` is pinned so the window never depends on the wall clock.
+
+## Known, intentional deviations
+
+- **The usage line names the subcommand, not the script.** The Python printed
+  `usage: closure-name-safe.py <name>` (its own `argv[0]` basename); the Go prints
+  `usage: closure-name-safe <name>`. Only the exit code (2) is asserted for that case.
+- **`opened-recently`'s unreachable-endpoint case pins the refusal line, not the
+  cause.** The Python's reader prints `ECONNREFUSED ([Errno 61] Connection refused)`;
+  the Go client prints its own `*url.Error: … connect: connection refused`. Both are
+  exit 2 with the same final `the session ledger could not be read` line, and the Go
+  test asserts that line plus the exit code, not the client's wording.
+- **`opened-recently` emits non-ASCII as UTF-8, not `\uXXXX`.** As with
+  `spawn-ledger`, the `--json` document writes a `⚙` label as the raw character where
+  Python's `json.dump` escapes it. The text row is raw in both.

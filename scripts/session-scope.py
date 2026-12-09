@@ -363,6 +363,10 @@ class Scope:
     self_goals: list
     reason: str
     manager_scope: bool = False
+    #: `{session_id: [goal title, ...]}` — the goal pages' `claude_session_id` stamps, i.e.
+    #: sessions that are managers by SUBJECT. Read by `gate-owner-filter.py`'s
+    #: `_subject_is_manager()` to recognise a manager whose ledger record carries no `role`.
+    managers: dict = field(default_factory=dict)
     #: The vault roots this walk covered, so a keeper lookup can re-read one page by name.
     roots: list = field(default_factory=list)
     #: `{vault root: [goal folder names that held a page]}` — what `owner.locate()` is handed
@@ -785,6 +789,7 @@ def load(self_id, vault_paths=None, ownership=None):
 
     return Scope(
         sessions, goals, own_titles, self_goals, why, manager, roots=roots,
+        managers=managers,
         goal_folders={root: sorted(names) for root, names in goal_folders.items()},
         goal_homes=goal_homes,
         self_ownership=resolved_ownership,

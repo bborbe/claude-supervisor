@@ -12,6 +12,7 @@ allowed-tools:
   - mcp__supervisor__answer_permission
   - mcp__tts__say
   - Bash(python3:*)
+  - Bash(attention-controller-board-count:*)
   - Bash(date:*)
   - Bash(vault-cli:*)
   - Bash(ls:*)

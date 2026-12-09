@@ -25,6 +25,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/check"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -346,6 +347,11 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 }
 
 func main() {
+	// A registered subcommand name is a one-shot helper, never the daemon. It runs
+	// before flag.Parse so the helper's own flags never reach the global flag set.
+	if code, handled := dispatchSubcommand(os.Args); handled {
+		os.Exit(code)
+	}
 	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
 	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
 	// asked-ledger claim --session …` is the Go replacement for
@@ -359,6 +365,11 @@ func main() {
 	// the same dispatch the Makefile calls is reachable from the installed binary.
 	if len(os.Args) > 1 && os.Args[1] == "check" {
 		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
+	// `claude-wrapper send-delivery-drill <args>` runs the swallowed-submit drill.
+	if len(os.Args) > 1 && os.Args[1] == "send-delivery-drill" {
+		os.Exit(senddeliverydrill.New().Run(os.Args[2:]))
 	}
 
 	f := registerMainFlags()
@@ -392,6 +403,14 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The unclaimable-tasks render is another one-shot: it reads, prints and exits.
+	maybeRunUnclaimableTasks(ctx)
+	// The expired-defer count is another one-shot: it reads, prints and exits.
+	maybeRunExpiredDefer(ctx)
+	// The a2a-liveness resolution is another one-shot: it reads, prints and exits.
+	maybeRunA2ALiveness(ctx)
+	// The sweep-buckets read is another one-shot: it reads, prints and exits.
+	maybeRunSweepBuckets(ctx)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their

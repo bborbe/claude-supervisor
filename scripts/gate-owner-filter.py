@@ -1050,7 +1050,28 @@ def save_feed_state(path, self_id, gates):
         return exc
 
 
-def spawner_verdict(spawner, ledger, live):
+def _subject_is_manager(scope, session_id):
+    """Whether the vault stamps `session_id` as a goal page's manager — a manager by SUBJECT.
+
+    `is_manager()` reads the ledger's optional `role` field, and a pre-field
+    `spawn_agent(role="manager")` record carries none, so such a manager reads as a worker:
+    `spawner_verdict()` then emits `worker-spawner` to every watcher, including the declaring
+    topic, while the spawner's own watcher emits `own-worker` — two panes for one park, and
+    the topic manager can never release a headless park.
+
+    The vault is the durable answer: a session whose `claude_session_id` sits on a
+    `24 Goals/` page (`Scope.managers`) is a manager regardless of the ledger. Fail open — no
+    scope, or an unattributed session, answers `False`, keeping the existing `worker-spawner`
+    emit. A worker-spawned worker is stamped on no goal page, so it stays a worker.
+    """
+    if scope is None or not session_id:
+        return False
+    # `Scope.managers` is the goal pages' `claude_session_id` stamp: a session listed there
+    # serves a goal page and is a manager by subject, whatever its ledger `role` says.
+    return bool(getattr(scope, "managers", {}).get(session_id))
+
+
+def spawner_verdict(spawner, ledger, live, is_manager_by_subject=False):
     """(emit|drop, reason) from the spawn edge alone.
 
     Split out so the claim input can be consulted ONLY where this path emits.
@@ -1067,7 +1088,7 @@ def spawner_verdict(spawner, ledger, live):
         # via `route_unowned()`. Returning a verdict here would either duplicate that rule
         # or let the two drift.
         return EMIT, UNOWNED
-    if not is_manager(spawner, ledger):
+    if not is_manager(spawner, ledger) and not is_manager_by_subject:
         return EMIT, "worker-spawner"
     if live is None:
         return EMIT, "liveness-unknown"
@@ -1149,7 +1170,8 @@ def verdict(session_id, spawner, ledger, live, self_id, claims=None, scope=None,
         if excluded:
             return EXCLUDE, why
 
-    call, reason = spawner_verdict(spawner, ledger, live)
+    call, reason = spawner_verdict(
+        spawner, ledger, live, is_manager_by_subject=_subject_is_manager(scope, spawner))
     if call == DROP:
         # ⚠️ **"LIVE" is not "running its round".** `spawner_verdict` drops `peer-manager` on
         # the spawn edge alone, so a goal manager that stood down but kept its session reads
