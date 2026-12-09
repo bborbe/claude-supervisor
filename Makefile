@@ -166,8 +166,8 @@ check-freeable-tabs-acted:
 # proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
 # through close-worker.py. Measured 2026-11-10: a finished worker sat idle 45 minutes with
 # its PR merged, and the reap leg only drafted a message it could never act on.
-check-headless-reap-close:
-	@python3 scripts/check-headless-reap-close.py
+check-headless-reap-close: $(CHECK_BIN)
+	@$(CHECK_BIN) headless-reap-close
 
 # The round's delegate rule sends everything that is not the sweep to a sub-agent, and rows 5b
 # and 5c are exactly that — yet they are the only two rows that ACT. Without the carve-out the

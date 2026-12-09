@@ -29,6 +29,7 @@ var registry = map[string]Func{
 	"acting-legs":          runActingLegs,
 	"bucket-clause":        runBucketClause,
 	"goal-row-clause":      runGoalRowClause,
+	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
 	"provenance-sentence":  runProvenanceSentence,
 	"round-gate-exit-code": runRoundGateExitCode,
