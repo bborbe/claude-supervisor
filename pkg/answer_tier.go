@@ -36,7 +36,7 @@ type AnswerTier struct {
 	// Expected is the session id of the manager that must answer, or "" when the
 	// tier could not be resolved.
 	Expected string `json:"expected"`
-	// Tier is `goal`, `topic`, `fleet`, or `cannot-tell`.
+	// Tier is `goal`, `topic`, `spawner`, `fleet`, or `cannot-tell`.
 	Tier string `json:"tier"`
 	// Answerer is the session id that called answer_permission.
 	Answerer string `json:"answerer"`
@@ -55,11 +55,19 @@ func (t AnswerTier) Mismatch() bool {
 // the chain. It is never a refusal.
 const AnswerTierCannotTell = "cannot-tell"
 
+// AnswerTierSpawner is the tier value the resolver uses for a worker with no task
+// file whose spawn ledger row names a live spawner. The vault cannot name an owner
+// for such a worker, but the spawn edge can, and it is the one input constant across
+// every park the worker raises.
+const AnswerTierSpawner = "spawner"
+
 // AnswerTierFleet is the tier value the resolver uses when no goal or topic manager
 // keeps the worker. It is a FALLBACK, not a measurement of ownership: `resolve()`
-// answers it for a worker with no task row, for a row no goal or topic manager keeps,
-// and when the goal/topic rung is not live. It therefore never proves the fleet tier
-// is the right answer — only that the chain above it produced none.
+// answers it for a row no goal or topic manager keeps, when the goal/topic rung is
+// not live, and for a worker with no task row whose spawn ledger row is missing,
+// carries no spawner, names a dead spawner, or could not be read. It therefore never
+// proves the fleet tier is the right answer — only that the chain above it produced
+// none.
 const AnswerTierFleet = "fleet"
 
 // AnswerTierResolver resolves the manager tier a worker's park must be answered by.
