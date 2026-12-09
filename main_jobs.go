@@ -320,6 +320,26 @@ func splitSessions(value string) []string {
 // per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
 // tick|invariant`) admit exactly the managers the daemon admits. A manual check
 // that answered differently from the running gate would be worse than no check.
+// newWakeFunc builds the sweep gate's wake from the ported decision. The guard stays
+// an exec: `pane-wake-guard.py` is its own port, the same class as the three probes the
+// keeper still runs.
+func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) string {
+	_ = flags
+	home, _ := os.UserHomeDir()
+	return pkg.NewWakeFunc(pkg.WakeWiring{
+		ManagerStateDir: pkg.ResolveFleetDir(os.Getenv, pkg.ManagerStateDirEnv,
+			pkg.DefaultManagerStateDir, home),
+		SessionMarkerDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionMarkerDirEnv,
+			pkg.DefaultSessionMarkerDir, home),
+		SessionsDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionsRegistryDirEnv,
+			pkg.DefaultSessionsRegistryDir, home),
+		Liveness:    pkg.NewLivenessCheckConfig(),
+		Now:         libtime.NewCurrentDateTime(),
+		WeztermBin:  pkg.DefaultWeztermBin,
+		GuardScript: pkg.SupervisorScriptsDir + "/pane-wake-guard.py",
+	})
+}
+
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
@@ -328,7 +348,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Subjects: splitSessions(*flags.topics),
 		Armed:    *flags.armed,
 		Interval: interval,
-		WakeCmd:  strings.Fields(*flags.wakeCmd),
+		Wake:     newWakeFunc(flags),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {

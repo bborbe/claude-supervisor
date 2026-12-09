@@ -150,47 +150,38 @@ var _ = ginkgo.Describe("cancels a hanging read", func() {
 })
 
 var _ = ginkgo.Describe("wake on a verdict change", func() {
-	ginkgo.It("is a no-op when no WakeCmd is configured", func() {
+	ginkgo.It("is a no-op when no Wake is configured", func() {
 		collector := &lineCollector{}
 		runner := &TickRunner{}
 		runner.wake(context.Background(), Config{Vault: "/v", Subject: "s"}, collector.logf)
 		gomega.Expect(collector.count("WAKE")).To(gomega.Equal(0))
 	})
 
-	ginkgo.It("invokes the command with --vault and --subject, and logs success", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		argsFile := filepath.Join(dir, "args")
-		script := filepath.Join(dir, "wake.sh")
-		body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + argsFile + "\n"
-		gomega.Expect(os.WriteFile(script, []byte(body), 0o755)).To(gomega.Succeed())
-
+	ginkgo.It("calls the wake with the subject and vault, and logs its line", func() {
 		collector := &lineCollector{}
 		runner := &TickRunner{}
+		var gotSubject, gotVault string
 		runner.wake(context.Background(), Config{
 			Vault:   "/the/vault",
 			Subject: "Deploy",
-			WakeCmd: []string{script},
+			Wake: func(_ context.Context, subject, vault string) string {
+				gotSubject, gotVault = subject, vault
+				return "WOKEN pane=1 session=abcdef12 live=yes"
+			},
 		}, collector.logf)
 
-		got, err := os.ReadFile(argsFile)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(string(got)).To(gomega.Equal("--vault\n/the/vault\n--subject\nDeploy\n"))
-		gomega.Expect(collector.count("WAKE ok")).To(gomega.Equal(1))
+		gomega.Expect(gotSubject).To(gomega.Equal("Deploy"))
+		gomega.Expect(gotVault).To(gomega.Equal("/the/vault"))
+		gomega.Expect(collector.count("WAKE ok (WOKEN")).To(gomega.Equal(1))
 	})
 
-	ginkgo.It("logs a failure when the command exits non-zero", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		script := filepath.Join(dir, "wake.sh")
-		gomega.Expect(os.WriteFile(script, []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o755)).
-			To(gomega.Succeed())
-
+	ginkgo.It("logs a line when the wake returns nothing", func() {
 		collector := &lineCollector{}
 		runner := &TickRunner{}
 		runner.wake(context.Background(), Config{
-			Vault:   "/v",
-			Subject: "s",
-			WakeCmd: []string{script},
+			Vault: "/v", Subject: "s",
+			Wake: func(context.Context, string, string) string { return "" },
 		}, collector.logf)
-		gomega.Expect(collector.count("WAKE failed")).To(gomega.Equal(1))
+		gomega.Expect(collector.count("WAKE returned nothing")).To(gomega.Equal(1))
 	})
 })

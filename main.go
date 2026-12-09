@@ -218,7 +218,6 @@ type sweepGateFlags struct {
 	vault    *string
 	topics   *string
 	interval *time.Duration
-	wakeCmd  *string
 	armed    *bool
 }
 
@@ -234,8 +233,6 @@ func registerSweepGateFlags() sweepGateFlags {
 			"comma-separated subjects the daemon tick covers"),
 		interval: flag.Duration("sweep-gate-interval", sweepgate.DefaultInterval,
 			"how often the daemon tick runs; 0 disables it"),
-		wakeCmd: flag.String("sweep-gate-wake-cmd", "",
-			"command run on a verdict change (ExitChange), e.g. 'python3 /path/manager-wake.py'; empty disables the wake"),
 		armed: flag.Bool("sweep-gate-armed-subjects", true,
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
 	}

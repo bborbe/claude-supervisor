@@ -614,7 +614,7 @@ var _ = ginkgo.Describe("the runner ticks an armed goal no list configures", fun
 		cfg.StoreURL = "http://127.0.0.1:1"
 		cfg.Now = fixedClock()
 		cfg.ReadTimeout = 2 * time.Second
-		cfg.WakeCmd = []string{"true"}
+		cfg.Wake = func(context.Context, string, string) string { return "WOKEN" }
 		cfg.Logf = collector.logf
 		runner := &TickRunner{Logf: collector.logf}
 
