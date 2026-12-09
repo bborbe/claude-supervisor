@@ -378,8 +378,55 @@ def stopped_marker(subject: str, branch: str):
     return marker if os.path.exists(marker) else None
 
 
+def page_running(subject: str, branch: str):
+    """`(running, present)` from the subject's page, or `(False, False)` when absent.
+
+    `running` is the cutover field: an explicit false is the operator's retirement and
+    an explicit true is a re-arm. An ABSENT value — no page, no field, an unreadable
+    vault, a `vault-cli` failure — reports `present=False` so the caller falls back to
+    the marker. The marker is still the live stop source, and flipping the answer on a
+    read failure would either stop every row or reopen every retired one.
+    """
+    if branch not in ("task", "goal", "topic"):
+        return False, False
+    try:
+        proc = subprocess.run(
+            ["vault-cli", branch, "show", subject, "--output", "json"],
+            check=False, capture_output=True, timeout=30, text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, False
+    if proc.returncode != 0:
+        return False, False
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except ValueError:
+        return False, False
+    fields = payload.get("fields") if isinstance(payload, dict) else None
+    if not isinstance(fields, dict):
+        return False, False
+    raw = fields.get("running")
+    if isinstance(raw, bool):
+        return raw, True
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("true", "yes", "1"):
+            return True, True
+        if low in ("false", "no", "0"):
+            return False, True
+    return False, False
+
+
 def is_subject_stopped(subject: str, branch: str) -> bool:
-    """Is `stopped_marker()` non-None? The boolean form every consumer reads."""
+    """Is this subject stood down? The page's `running` first, the marker as fallback.
+
+    ⚠️ CUTOVER-DELETABLE: the `.stopped` marker is still the live stop state while the
+    writers write it, so a page without `running` falls back to it. The cutover deletes
+    the files and this fallback with them.
+    """
+    running, present = page_running(subject, branch)
+    if present:
+        return not running
     return stopped_marker(subject, branch) is not None
 
 

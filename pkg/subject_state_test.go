@@ -29,6 +29,24 @@ func writeMarker(dir, name string) error {
 	return os.WriteFile(filepath.Join(dir, name), []byte("2026-11-23T20:51:26+01:00"), 0o600)
 }
 
+// writePage writes a subject page into a vault folder.
+func writePage(vaultDir, folder, name, body string) error {
+	dir := filepath.Join(vaultDir, folder)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, name+".md"), []byte(body), 0o600)
+}
+
+// fixedVaultLister supplies one vault without shelling `vault-cli config list`.
+type fixedVaultLister struct {
+	vaults []Vault
+}
+
+func (l fixedVaultLister) List(context.Context) ([]Vault, error) {
+	return l.vaults, nil
+}
+
 var _ = ginkgo.Describe("SubjectStateReader", func() {
 	var records, state string
 
@@ -49,6 +67,78 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(resolved).To(gomega.BeTrue())
 		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
+	// The page's `running` is the preferred stand-down: an explicit false retires
+	// the subject even with no marker, which is what the cutover will leave behind.
+	ginkgo.It("reports a page with running false as STOPPED", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nrunning: false\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, resolved, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resolved).To(gomega.BeTrue())
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
+	// `running` outranks the marker: the operator's re-arm sets it, and a stale
+	// marker must not keep a re-armed subject asleep.
+	ginkgo.It("prefers running true over a stand-down marker", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nrunning: true\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+		gomega.Expect(writeMarker(state, "goal--trading-strategy-factory.stopped")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	// ⚠️ CUTOVER-DELETABLE: a page with no `running` field must fall back to the
+	// marker, or every pre-cutover stand-down is lost on deploy.
+	ginkgo.It("falls back to the marker when the page carries no running field", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nstatus: next\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+		gomega.Expect(writeMarker(state, "goal--trading-strategy-factory.stopped")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
+	// A page with no `running` and no marker is simply running.
+	ginkgo.It("leaves a page with no running field and no marker running", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nstatus: next\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
 	// Pre-split records live under the bare base name; the reference `resolve()`

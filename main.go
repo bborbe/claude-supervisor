@@ -1412,7 +1412,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReader("", "", now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
 		},

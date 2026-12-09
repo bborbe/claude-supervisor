@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -48,6 +49,26 @@ func NewSubjectStateReader(
 	return &subjectStateReader{workerManagerDir: workerManagerDir, stateDir: stateDir, now: now}
 }
 
+// NewSubjectStateReaderWithVaults adds the page source to the reader.
+//
+// The page's `running` field is the preferred stand-down: an explicit false is the
+// operator's retirement and outranks both markers. Without a lister the reader sees
+// only the markers — the pre-cutover behaviour — so a caller that cannot resolve the
+// vault keeps working exactly as before rather than failing.
+func NewSubjectStateReaderWithVaults(
+	workerManagerDir string,
+	stateDir string,
+	vaults VaultLister,
+	now libtime.CurrentDateTimeGetter,
+) SubjectStateReader {
+	return &subjectStateReader{
+		workerManagerDir: workerManagerDir,
+		stateDir:         stateDir,
+		vaults:           vaults,
+		now:              now,
+	}
+}
+
 // NewSubjectSleepStateReader creates a reader that ignores the stand-down and
 // answers the date-gated sleep alone: `SLEEPING` or the empty string, never
 // `STOPPED`.
@@ -72,10 +93,19 @@ func NewSubjectSleepStateReader(
 type subjectStateReader struct {
 	workerManagerDir string
 	stateDir         string
-	now              libtime.CurrentDateTimeGetter
+	// vaults is the page source for `running`; nil means the markers alone decide,
+	// which is the pre-cutover behaviour.
+	vaults VaultLister
+	now    libtime.CurrentDateTimeGetter
 	// ignoreStandDown skips the stand-down marker, so the sleep marker is read for
 	// a stood-down subject too.
 	ignoreStandDown bool
+	// vaultCache holds the resolved vault list; it is read once per reader rather
+	// than once per State call, because the pusher asks per session.
+	vaultMu    sync.Mutex
+	vaultCache []Vault
+	vaultErr   error
+	vaultRead  bool
 }
 
 // workerManagerRecord is the part of a worker-manager record this reader needs.
@@ -120,15 +150,30 @@ func (r *subjectStateReader) State(
 		return "", true, err
 	}
 	// A stand-down outranks a sleep. It is a deliberate retirement the keeper
-	// already refuses to restart, so the pusher must not wake it — reading the
-	// marker here keeps both mechanisms on one source instead of two.
+	// already refuses to restart, so the pusher must not wake it. The page's
+	// `running` is the preferred source; the marker is the fallback while the
+	// writers still write it.
 	if !r.ignoreStandDown {
-		marker, err := readStoppedMarker(ctx, stateDir, record.Branch, baseSlug(record.Subject))
+		running, present, err := r.pageRunning(ctx, record.Branch, record.Subject)
 		if err != nil {
 			return "", true, err
 		}
-		if marker != "" {
+		switch {
+		case present && !running:
+			// An explicit `running: false` retires the subject outright.
 			return SubjectStateStopped, true, nil
+		case present && running:
+			// An explicit `running: true` outranks a stale marker: the operator
+			// re-armed, and the file the old writer left behind must not keep the
+			// subject asleep. The cutover deletes those files.
+		default:
+			marker, err := readStoppedMarker(ctx, stateDir, record.Branch, baseSlug(record.Subject))
+			if err != nil {
+				return "", true, err
+			}
+			if marker != "" {
+				return SubjectStateStopped, true, nil
+			}
 		}
 	}
 	until, ok, err := readSleepMarker(ctx, stateDir, slug)
@@ -163,6 +208,71 @@ func (r *subjectStateReader) stateDirectory(ctx context.Context) (string, error)
 		return "", errors.Wrapf(ctx, err, "resolve home dir failed")
 	}
 	return filepath.Join(home, ".claude", "state", "sweep-gate"), nil
+}
+
+// pageRunning reads the subject's page and returns its explicit `running` value.
+//
+// The second result is "the page set the field at all". An ABSENT `running` is not
+// a stand-down and not a wake: the cutover writes the field, so a pre-cutover page
+// must fall back to the markers exactly as it does today. A read error is returned
+// so the guard fails closed, the same contract the marker read keeps.
+func (r *subjectStateReader) pageRunning(
+	ctx context.Context,
+	kind, name string,
+) (bool, bool, error) {
+	if r.vaults == nil {
+		return false, false, nil
+	}
+	vaults, err := r.vaultList(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	for _, vault := range vaults {
+		page := ReadOpenPage(ctx, vault, kind, name)
+		if page.ReadErr != nil {
+			return false, false, errors.Wrapf(ctx, page.ReadErr, "read %s page %q", kind, name)
+		}
+		if !page.Found {
+			continue
+		}
+		running, present := explicitRunning(page.Fields)
+		return running, present, nil
+	}
+	return false, false, nil
+}
+
+// explicitRunning reads a page's `running` boolean, reporting whether it was set.
+//
+// An unparseable value is reported as absent rather than as a guess: the markers
+// then decide, which is the pre-cutover behaviour for that page.
+func explicitRunning(fields map[string]string) (bool, bool) {
+	raw, ok := fields["running"]
+	if !ok {
+		return false, false
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "yes", "1":
+		return true, true
+	case "false", "no", "0":
+		return false, true
+	}
+	return false, false
+}
+
+// vaultList resolves the configured vaults once per reader.
+//
+// The pusher asks per session, so an uncached `vault-cli config list` would be one
+// exec per session per tick. An error is cached too: retrying it per session would
+// multiply the same failure without changing the answer.
+func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
+	r.vaultMu.Lock()
+	defer r.vaultMu.Unlock()
+	if r.vaultRead {
+		return r.vaultCache, r.vaultErr
+	}
+	r.vaultCache, r.vaultErr = r.vaults.List(ctx)
+	r.vaultRead = true
+	return r.vaultCache, r.vaultErr
 }
 
 // readStoppedMarker returns the stand-down marker that retires this subject, or ""
