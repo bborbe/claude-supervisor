@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port `manager-liveness.py --stood-down-past` to Go, with all four fixture cases proven byte-identical against the Python goldens
+- docs: add `docs/liveness-verdicts.md`, the contract for the three ported verdicts
 - test: add the liveness parity fixture harness — the frozen reference closure, the age-based recipe materialiser and the golden generator for porting the daemon's three exec'd liveness verdicts to Go
 - docs: add the liveness verdicts in Go spec
 
