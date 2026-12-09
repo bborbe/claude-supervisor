@@ -795,10 +795,14 @@ class TestFrozenSettle(Base):
         self.assertIn("digest differs", out)
 
     def test_persist_does_nothing_when_the_verdict_is_not_frozen(self):
-        # A fresh tree is not frozen, so the flag must not touch the record: the legs run
-        # and the sweep's own `--save` writes it.
+        # A classification change is not frozen, so the flag must not touch the record:
+        # the legs run and the sweep's own `--save` writes it.
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.stale_digest()
+        text = TASK.format(sid="", progress="").replace(
+            "status: in_progress", "status: completed"
+        )
+        self.write("25 Tasks/ATask.md", text)
         rc, out = self.predicate("--persist")
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
@@ -824,35 +828,31 @@ class TestFrozenSettle(Base):
         self.assertEqual(self.read_state("ATopic"), before)
         self.assertNotIn("table", json.loads(self.read_state("ATopic")))
 
-    def test_a_change_landing_after_the_render_is_not_frozen(self):
-        """The render-currency conjunct: `quiet` does not prove the table is current.
+    def test_a_classification_change_landing_after_the_render_is_not_frozen(self):
+        """A classification change that landed while the manager was down must not be
+        settled away.
 
-        A write that landed while the manager was down is older than the window but newer
-        than the render. Settling it away keeps the pre-change table, and the next
-        `--print` compares equal and replays it forever — the change is never swept.
+        `classification_digest` is compared against the stored value, so a status flip
+        after the last `--save` answers NOT-FROZEN — and `--check` agrees (CHANGE), so the
+        change is never silently replayed.
         """
         self.m.OPEN_ITEMS_DIR = os.path.join(self.tmp, "open-items")
         self.age_the_tree()
-        self.save("ATopic")  # rendered now
-        # Backdate the record: as if the render predated the newest write.
-        path = self.m.state_path("ATopic")
-        rec = json.loads(self.read_state("ATopic"))
-        rec["recorded_at"] = (
-            datetime.now().astimezone() - timedelta(hours=2)
-        ).isoformat(timespec="seconds")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(rec, fh)
-        # The change landed after that render, and the tree has been quiet since.
-        self.task("AGoalTask", sid="", progress="landed after the render", goals="AGoal")
+        self.save("ATopic")  # recorded with ATask at its original status
+        # A status flip landed after that render; backdate so only the digest can see it.
+        text = TASK.format(sid="", progress="").replace(
+            "status: in_progress", "status: completed"
+        )
+        self.write("25 Tasks/ATask.md", text)
         old = time.time() - 3600
-        os.utime(os.path.join(self.vault, "25 Tasks", "AGoalTask.md"), (old, old))
+        os.utime(os.path.join(self.vault, "25 Tasks", "ATask.md"), (old, old))
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
         rc, out = self.predicate("--persist")
         self.assertEqual(rc, 1, out)
         self.assertIn("NOT-FROZEN", out)
-        self.assertIn("render predates", out)
+        self.assertIn("live inputs moved", out)
         rc, out = self.check("ATopic")
         self.assertEqual(rc, self.m.EXIT_CHANGE, out)
         self.assertIn("digest differs", out)
@@ -4143,14 +4143,54 @@ class TestFrozenTree(Base):
         self.settled()
         v = self.m.frozen_tree(self.vault, "ATopic")
         self.assertTrue(v["frozen"], v)
-        self.assertTrue(v["live_stable"], v)
+        self.assertTrue(v["class_stable"], v)
 
-    def test_a_recently_moved_tracked_file_is_not_frozen(self):
+    def test_an_unrelated_text_edit_keeps_the_tree_frozen(self):
+        """The defect this task removes: a Progress append moves the mtime, not the
+        classification. The old mtime conjunct un-froze on it and paid a full sweep to
+        learn nothing actionable had moved."""
         self.settled()
-        self.write("25 Tasks/ATask.md", TASK.format(sid="", progress=""))
+        self.task("ATask", sid="", progress="an unrelated note landed", goals="AGoal")
+        v = self.m.frozen_tree(self.vault, "ATopic")
+        self.assertTrue(v["frozen"], v)
+
+    def test_a_status_flip_un_freezes(self):
+        self.settled()
+        text = TASK.format(sid="", progress="").replace(
+            "status: in_progress", "status: completed"
+        )
+        self.write("25 Tasks/ATask.md", text)
         v = self.m.frozen_tree(self.vault, "ATopic")
         self.assertFalse(v["frozen"], v)
-        self.assertLess(v["quiet_seconds"], v["window_seconds"])
+        self.assertFalse(v["class_stable"], v)
+
+    def test_a_phase_flip_un_freezes(self):
+        self.settled()
+        text = TASK.format(sid="", progress="").replace(
+            "phase: execution", "phase: planning"
+        )
+        self.write("25 Tasks/ATask.md", text)
+        self.assertFalse(self.m.frozen_tree(self.vault, "ATopic")["frozen"])
+
+    def test_a_blocked_by_change_un_freezes(self):
+        self.settled()
+        text = TASK.format(sid="", progress="").replace(
+            "claude_session_id: \n",
+            "claude_session_id: \nblocked_by:\n    - '[[Other]]'\n",
+            1,
+        )
+        self.write("25 Tasks/ATask.md", text)
+        self.assertFalse(self.m.frozen_tree(self.vault, "ATopic")["frozen"])
+
+    def test_a_defer_date_value_change_un_freezes(self):
+        self.settled()
+        self.task("ATask", sid="", defer="2027-01-01")
+        self.assertFalse(self.m.frozen_tree(self.vault, "ATopic")["frozen"])
+
+    def test_a_membership_change_un_freezes(self):
+        self.settled()
+        os.unlink(os.path.join(self.vault, "25 Tasks", "AGoalTask.md"))
+        self.assertFalse(self.m.frozen_tree(self.vault, "ATopic")["frozen"])
 
     def test_an_open_asked_of_you_blocks_the_gate_even_on_a_quiet_tree(self):
         # The conjunct that mtime alone cannot see: the tree is frozen, but a question
@@ -4182,8 +4222,8 @@ class TestFrozenTree(Base):
         self.settled()
         self.assertTrue(self.m.frozen_tree(self.vault, "ATopic")["frozen"])
 
-    def test_a_record_without_a_stored_live_digest_is_not_frozen(self):
-        """A record from before the field cannot say the live inputs held — fail-open.
+    def test_a_record_without_a_stored_classification_digest_is_not_frozen(self):
+        """A record from before the field cannot say the classification held — fail-open.
 
         One sweep, and its own `--save` writes the field; answering FROZEN here would
         settle a digest over a baseline that was never recorded.
@@ -4192,12 +4232,12 @@ class TestFrozenTree(Base):
         self.save("ATopic")
         path = self.m.state_path("ATopic")
         rec = json.loads(self.read_state("ATopic"))
-        del rec["live_digest"]
+        del rec["classification_digest"]
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(rec, fh)
         v = self.m.frozen_tree(self.vault, "ATopic")
         self.assertFalse(v["frozen"], v)
-        self.assertFalse(v["live_stable"], v)
+        self.assertFalse(v["class_stable"], v)
 
 
 class TestPayloadSubjectGuard(Base):
