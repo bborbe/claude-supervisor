@@ -79,8 +79,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/pending-wake-drain.py"],
+            "command": "claude-wrapper",
+            "args": ["pending-wake-drain"],
             "timeout": 5
           }
         ]
