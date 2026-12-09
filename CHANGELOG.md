@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap`, `check-acting-legs`, `check-wrote-nothing`, `check-headless-reap-close` and `check-open-hand-run` are ported to the `check` subcommand with identical stdout and exit codes, and the `.py` files plus their tests are deleted. Change set: `pkg/check/{worker_target,round_overlap,acting_legs,wrote_nothing,headless_reap_close,open_hand_run}.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-{worker-target,round-overlap,acting-legs,wrote-nothing,headless-reap-close,open-hand-run}.py`, `scripts/tests/test_check_{worker_target,round_overlap,acting_legs,wrote_nothing,headless_reap_close,open_hand_run}.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- feat: **batch 5 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap`, `check-acting-legs`, `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand with identical stdout and exit codes, and the `.py` files plus their tests are deleted. Change set: `pkg/check/{worker_target,round_overlap,acting_legs,wrote_nothing,headless_reap_close,open_hand_run,gate_class_order}.go`, `pkg/check/check.go`, `Makefile`, deleted `scripts/check-{worker-target,round-overlap,acting-legs,wrote-nothing,headless-reap-close,open-hand-run,gate-class-order}.py`, `scripts/tests/test_check_{worker_target,round_overlap,acting_legs,wrote_nothing,headless_reap_close,open_hand_run,gate_class_order}.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.417.0
 

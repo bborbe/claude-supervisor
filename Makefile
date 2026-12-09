@@ -99,8 +99,8 @@ check-topic-goal-row-legend:
 check-budget:
 	@python3 scripts/check-budget.py
 
-check-gate-class-order:
-	@python3 scripts/check-gate-class-order.py
+check-gate-class-order: $(CHECK_BIN)
+	@$(CHECK_BIN) gate-class-order
 
 check-step-when: $(CHECK_BIN)
 	@$(CHECK_BIN) step-when
