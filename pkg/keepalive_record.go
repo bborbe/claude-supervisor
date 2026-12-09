@@ -18,29 +18,28 @@ import (
 // source names that failure for the missing `--subject`: argparse exits 2 and the
 // cap silently never arms.
 //
-// ⚠️ **The two tiers record through DIFFERENT scripts and flags.** The manager
-// tier records on `topic-keepalive.py --record-resume <sid>`; the worker tier on
+// ⚠️ **The two tiers record through DIFFERENT stores.** The manager tier records
+// on the Go resume ledger; the worker tier still records through
 // `worker-keepalive.py --vault <vault> --task <task> --record-resume <id>`. One
 // adapter cannot serve both, which is why there are two constructors here.
 
-// NewKeepaliveRecordResume builds the MANAGER tier's record adapter.
+// NewTopicKeepaliveRecordResume builds the MANAGER tier's record adapter.
 //
-// ⚠️ **A non-zero exit is an error, not a quiet tick.** The script refuses to
-// record unless the id reads LIVE, so a refusal means the resume it is recording
-// did not take — reporting that as success would arm a cap for a resume that
-// never happened.
+// ⚠️ **A session that does not read LIVE is an error, not a quiet tick.** The
+// source refuses to record unless the id reads LIVE, because a refusal means the
+// resume it is recording did not take — reporting that as success would arm a cap
+// for a resume that never happened.
 //
 // ⚠️ **`--vault` and `--subject` are required, exactly as on the claim side.** A
-// record call carrying only `--record-resume` exits 2 (argparse), so the cap
-// never arms AND the claim it was supposed to release is never released — the
-// session is then re-resumed as soon as the claim's 30-minute TTL expires. The
+// record that cannot resolve the ledger path arms no cap AND releases no claim,
+// so the session is re-resumed as soon as the claim's 30-minute TTL expires. The
 // same omission as the claim defect, on the other half of the pair.
-func NewKeepaliveRecordResume(
-	run KeepaliveScriptRunner,
+func NewTopicKeepaliveRecordResume(
+	probe SessionLivenessProbe,
 ) func(ctx context.Context, vaultPath, subject, branch, sessionID string) error {
 	return func(ctx context.Context, vaultPath, subject, branch, sessionID string) error {
-		if run == nil {
-			return errors.New(ctx, "record-resume has no script runner")
+		if probe == nil {
+			return errors.New(ctx, "record-resume has no liveness probe")
 		}
 		if sessionID == "" {
 			return errors.New(ctx, "record-resume needs a session id")
@@ -54,19 +53,15 @@ func NewKeepaliveRecordResume(
 		if branch == "" {
 			branch = "topic"
 		}
-		_, code, err := run(ctx,
-			"--vault", vaultPath,
-			"--subject", subject,
-			"--branch", branch,
-			"--record-resume", sessionID,
-		)
+		verdict, err := probe(ctx, sessionID)
 		if err != nil {
-			return errors.Wrapf(ctx, err, "record-resume %s failed", sessionID)
+			return errors.Wrapf(ctx, err, "record-resume %s could not probe", sessionID)
 		}
-		if code != 0 {
-			return errors.Errorf(ctx, "record-resume %s exited %d — the resume did not take, so the cap must not arm", sessionID, code)
+		if verdict != SessionVerdictLive {
+			return errors.Errorf(ctx, "record-resume %s reads %s, not LIVE — the resume did not take, so the cap must not arm", sessionID, verdict)
 		}
-		return nil
+		store := NewTopicKeepaliveStore(vaultPath, subject, branch)
+		return store.RecordResume(ctx, sessionID)
 	}
 }
 

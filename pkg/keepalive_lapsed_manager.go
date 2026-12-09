@@ -27,8 +27,8 @@ type LapsedManagerDecision struct {
 	// a resume carries the vault the name lives in — a decision that drops it
 	// cannot resume.
 	Vault string
-	// VaultPath is the same vault's ROOT PATH. The claim, the record and the
-	// decision script all take the vault as a path, not a name.
+	// VaultPath is the same vault's ROOT PATH. The claim and the record take the
+	// vault as a path, not a name.
 	VaultPath string
 	// Name is the subject's page name (topic, goal or task title). The resume act
 	// opens this name through the open surface.
@@ -57,9 +57,9 @@ type LapsedManagerProcedure struct {
 	// still runs its own keep-alive leg until the round's rows are removed, and
 	// the claim is the only thing that stops two writers resuming one session.
 	//
-	// ⚠️ It carries the vault path and the subject because `topic-keepalive.py`
-	// requires both; a call with only the session id exits 2 and no claim is ever
-	// taken. The branch is the decision's own tier (`topic` / `goal`).
+	// ⚠️ It carries the vault path, the subject and the branch because the claim
+	// file's name is derived from all three; a claim taken without them cannot be
+	// found — or released — by the record that follows.
 	Claim KeepaliveClaim
 	// Hold is the hold check, run BEFORE the claim (hold → claim → act). A held
 	// session reports `skipped reason=hold`, one whose heldness is unknown reports
