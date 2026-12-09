@@ -144,6 +144,30 @@ func TestExpiredDeferScanTreatsACancellationAsAProblem(t *testing.T) {
 	}
 }
 
+// TestExpiredDeferScanFollowsASymlinkedRoot pins the second false-clean guard: a root
+// that IS a symlink to a directory passes the IsDir guard but WalkDir will not descend
+// into it, so an unresolved walk reports zero rows and zero problems.
+func TestExpiredDeferScanFollowsASymlinkedRoot(t *testing.T) {
+	real := writeExpiredDeferTree(t)
+	link := filepath.Join(t.TempDir(), "linked-root")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	rows, problems := ExpiredDeferScan(t.Context(), []string{link}, expiredDeferTestToday(t))
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v, want none", problems)
+	}
+	if len(rows) == 0 {
+		t.Fatal("a symlinked root produced zero rows — a silent expired-defer=0")
+	}
+	for _, row := range rows {
+		if !strings.HasPrefix(row.Path, link) {
+			t.Errorf("row path %q does not sit under the root the caller passed", row.Path)
+		}
+	}
+}
+
 func TestExpiredDeferFrontmatter(t *testing.T) {
 	root := writeExpiredDeferTree(t)
 	for _, row := range loadExpiredDeferFixture(t).Frontmatter {

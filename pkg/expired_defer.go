@@ -54,12 +54,12 @@ const (
 	// ExpiredDeferExitOK is a completed scan, including a non-zero count — a digest
 	// producer that exits non-zero reads as a failed round.
 	ExpiredDeferExitOK = 0
-	// ExpiredDeferExitUsage is an unreadable `--today`.
+	// ExpiredDeferExitUsage is an unreadable `-expired-defer-today`.
 	ExpiredDeferExitUsage = 2
 	// ExpiredDeferExitUnknown is a scan that could not be vouched for: a missing root,
 	// an unwalkable directory or an unreadable file. Never a zero.
 	ExpiredDeferExitUnknown = 3
-	// ExpiredDeferExitCheck is `--check` with a non-zero count.
+	// ExpiredDeferExitCheck is `-expired-defer-mode check` with a non-zero count.
 	ExpiredDeferExitCheck = 10
 
 	// ExpiredDeferRecurringCreator is the exemption set, kept identical to
@@ -90,10 +90,10 @@ type ExpiredDeferRow struct {
 
 // ExpiredDeferConfig is one scan's inputs.
 type ExpiredDeferConfig struct {
-	// Roots is the repeatable `--root`. The caller supplies the default; this package
+	// Roots is the repeatable `-expired-defer-root`. The caller supplies the default; this package
 	// deliberately carries no home-directory path.
 	Roots []string
-	// Today is `--today` (`YYYY-MM-DD`); empty uses Now.
+	// Today is `-expired-defer-today` (`YYYY-MM-DD`); empty uses Now.
 	Today string
 	// Now is the clock an empty Today reads. Nil uses the wall clock, which is the one
 	// place this package touches it — injected so a test never depends on the day it
@@ -197,7 +197,7 @@ func expiredDeferNonNilRows(rows []ExpiredDeferRow) []ExpiredDeferRow {
 	return rows
 }
 
-// expiredDeferToday resolves `--today`, or the date `now` falls on.
+// expiredDeferToday resolves `-expired-defer-today`, or the date `now` falls on.
 func expiredDeferToday(ctx context.Context, value string, now time.Time) (time.Time, error) {
 	if strings.TrimSpace(value) == "" {
 		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), nil
@@ -236,7 +236,20 @@ func ExpiredDeferScan(
 			problems = append(problems, "root does not exist: "+root)
 			continue
 		}
-		walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		// ⚠️ Resolve the root before walking. `os.Stat` follows a symlink, so a root
+		// that IS a symlink to a directory passes the guard above — but `filepath.WalkDir`
+		// does not descend into a symlinked root, so the walk yields nothing and the
+		// scan reports zero rows with zero problems: a silent `expired-defer=0`, exit 0.
+		// The Python's `os.walk` follows the root, so this is a regression unless it is
+		// resolved here. A resolution failure is a problem, never an empty root.
+		walkRoot := root
+		if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
+			walkRoot = resolved
+		} else {
+			problems = append(problems, fmt.Sprintf("cannot resolve %s: %v", root, resolveErr))
+			continue
+		}
+		walkErr := filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, err error) error {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return ctxErr
 			}
@@ -247,16 +260,19 @@ func ExpiredDeferScan(
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 				return nil
 			}
+			// Report the path under the ROOT THE CALLER PASSED, not the resolved one,
+			// so a symlinked root prints exactly what the Python's `os.walk` printed.
+			displayPath := root + strings.TrimPrefix(path, walkRoot)
 			block, readErr := expiredDeferFrontmatter(path)
 			if readErr != nil {
-				problems = append(problems, fmt.Sprintf("cannot read %s: %v", path, readErr))
+				problems = append(problems, fmt.Sprintf("cannot read %s: %v", displayPath, readErr))
 				return nil
 			}
 			if block == nil {
 				return nil
 			}
 			if deferDate := ExpiredDeferExpired(*block, today); deferDate != "" {
-				rows = append(rows, ExpiredDeferRow{Path: path, DeferDate: deferDate})
+				rows = append(rows, ExpiredDeferRow{Path: displayPath, DeferDate: deferDate})
 			}
 			return nil
 		})
