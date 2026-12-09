@@ -69,8 +69,8 @@ check-open-hand-run: $(CHECK_BIN)
 check-worker-target: $(CHECK_BIN)
 	@$(CHECK_BIN) worker-target
 
-check-recording-step:
-	@python3 scripts/check-recording-step.py
+check-recording-step: $(CHECK_BIN)
+	@$(CHECK_BIN) recording-step
 
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
