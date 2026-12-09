@@ -403,6 +403,8 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The a2a-liveness resolution is another one-shot: it reads, prints and exits.
+	maybeRunA2ALiveness(ctx)
 	// The sweep-buckets read is another one-shot: it reads, prints and exits.
 	maybeRunSweepBuckets(ctx)
 
