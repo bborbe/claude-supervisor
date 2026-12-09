@@ -8,11 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.426.0
+## Unreleased
 
 - feat: **the stop path's four leaf modules are ported to Go, asserted against fixtures captured from the Python.** `defer-date`, `flag-provenance`, `standdown-order` and `resolve-task-file` now have Go implementations, each tested against golden fixtures captured from this repo's `scripts/` at `77a383fe` rather than against the Go's own output. `FlagSet`/`FlagAdmits` already lived in `pkg/flagged_refused.go` and are reused, not restated. No caller is repointed and no Python is deleted: the graph is loaded by path, so no file can go until every consumer is Go — that switchover is its own change. Change set: `pkg/deferdate.go`, `pkg/flagprovenance.go`, `pkg/standdownorder.go`, `pkg/resolvetaskfile.go`, their tests, `testdata/leafport/`, `CHANGELOG.md`. Task: 04a5fbaf-4bd0-48ba-b6f2-26b316b0bdf4
 
-## v0.416.0
+## v0.426.0
+
 - feat: **batch 4 of the make-lint-checks port runs as Go.** `check-manager-proposal-row`, `check-own-parks-routing` and `check-spawn-target` are ported to the `check` subcommand (`claude-wrapper check manager-proposal-row|own-parks-routing|spawn-target`) with identical stdout and exit codes, and their three `.py` scripts plus the two tests are deleted. Parity is pinned by `pkg/check/checks_batch4_test.go` (fixture specs plus a shipped-tree spec asserting each check's exact success line). The two prose references that named the deleted scripts — `commands/steps/own-parks.md` and `docs/fleet-surface.md` — now name the Go check. Change set: `pkg/check/manager_proposal_row.go`, `pkg/check/own_parks_routing.go`, `pkg/check/spawn_target.go`, `pkg/check/checks_batch4_test.go`, `pkg/check/check.go`, `Makefile`, `commands/steps/own-parks.md`, `docs/fleet-surface.md`, deleted `scripts/check-manager-proposal-row.py`, `scripts/check-own-parks-routing.py`, `scripts/check-spawn-target.py`, `scripts/tests/test_check_manager_proposal_row.py`, `scripts/tests/test_check_spawn_target.py`, `CHANGELOG.md`. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.425.2
