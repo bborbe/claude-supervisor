@@ -27,7 +27,10 @@ const (
 	PythonBin = "/opt/homebrew/bin/python3"
 	// SupervisorScriptsDir is the marketplace clone holding the checkers.
 	SupervisorScriptsDir = "~/.claude/plugins/marketplaces/claude-supervisor/scripts"
-	// FleetKeeperCheckScript is the fleet-round predicate and card poster.
+	// FleetKeeperCheckScript is the fleet-round predicate and card poster. ⚠️ Still
+	// exec'd: the ported decision and its effects exist (fleetkeeper_wiring.go) but the
+	// answer gate is not wired, and swapping early would ship a keeper that offers
+	// `resume it` and cannot act on it.
 	FleetKeeperCheckScript = SupervisorScriptsDir + "/fleet-keeper.py"
 	// NotificationPublishScript is the vault's authenticated write path.
 	NotificationPublishScript = "~/Documents/Obsidian/private-personal/.claude/scripts/trading-api-write.sh"
@@ -89,13 +92,6 @@ func NewLapsePublisher(script string, endpoint string) LapsePublisher {
 	}
 }
 
-// NewFleetCheck runs the fleet keeper, which posts its own card.
-func NewFleetCheck(script string) FleetCheck {
-	return func(ctx context.Context) (string, int, error) {
-		out, _, code, err := runScript(ctx, PythonBin, expandedDir(script))
-		return out, code, err
-	}
-}
 
 // runScript runs one command and returns its STDOUT, STDERR and exit code.
 //
@@ -134,4 +130,12 @@ func runScript(ctx context.Context, name string, args ...string) (string, string
 	}
 	return out.String(), errOut.String(), -1, errors.Wrapf(ctx, err, "run %s failed: %s",
 		name, strings.TrimSpace(errOut.String()))
+}
+
+// NewFleetCheck runs the fleet keeper, which posts its own card.
+func NewFleetCheck(script string) FleetCheck {
+	return func(ctx context.Context) (string, int, error) {
+		out, _, code, err := runScript(ctx, PythonBin, expandedDir(script))
+		return out, code, err
+	}
 }
