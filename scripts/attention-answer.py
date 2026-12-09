@@ -579,6 +579,44 @@ STORE_CODE_ALREADY_ANSWERED = "ALREADY_ANSWERED"
 STORE_CODE_MANAGER_TIER_ANSWER_GRACE = "MANAGER_TIER_ANSWER_GRACE"
 
 
+CLAIM_MISMATCH_REASON = "answer resolver does not match the live claim"
+
+
+def _claim_mismatch(err):
+    """True when this 409 is the store's claim-mismatch refusal.
+
+    ⚠️ Keyed on the REASON, not the code. `VALIDATION_ERROR` is the code for every
+    validation failure, so a retry bound to it would re-post an answer that no
+    re-read can fix -- a closed card, a malformed decision. The reason is the only
+    field that names THIS failure.
+
+    The parsed body is cached on the error so `store_error_code` can still name the
+    refusal: `json.load` consumes the stream, and a second read would report the
+    generic line for a code the store did send.
+    """
+    try:
+        body = json.load(err)
+    except (ValueError, OSError, AttributeError, http.client.HTTPException):
+        return False
+    err._body_cache = body
+    # ⚠️ Every step is shape-guarded, not just the parse. A body of `["not","an",
+    # "object"]`, `"a string"`, `42` or `null` is valid JSON and then raises
+    # AttributeError on `.get` -- out of the permission answer path, where the
+    # caller expects a verdict. The sibling message-path test
+    # `test_non_object_body_falls_back_to_the_generic_line` pins exactly this
+    # invariant, and nothing guarantees the store's `{"error": ...}` shape: a
+    # proxy, a future store, or a mid-body reset can all produce otherwise.
+    if not isinstance(body, dict):
+        return False
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return False
+    details = error.get("details")
+    if not isinstance(details, dict):
+        return False
+    return details.get("reason") == CLAIM_MISMATCH_REASON
+
+
 def store_error_code(err):
     """The store's `error.code` from a failed response, or "" when unreadable.
 
@@ -594,6 +632,19 @@ def store_error_code(err):
     otherwise escape as a traceback where the caller expects a label. Before this
     read existed the arm never touched the 409 body and could not fail here.
     """
+    cached = getattr(err, "_body_cache", None)
+    if isinstance(cached, dict):
+        # ⚠️ The cached branch needs the SAME shape guard as the fresh one below,
+        # and it is the easier one to get wrong: `isinstance(cached, dict)` is
+        # true for `{"error": "boom"}`, and `.get("code")` on the string that
+        # `cached.get("error")` returns raises AttributeError -- outside the try
+        # below, so it escapes `cmd_answer_permission` where the caller expects a
+        # label. The fresh branch only survives that shape because AttributeError
+        # is in its except tuple.
+        error = cached.get("error")
+        if not isinstance(error, dict):
+            return ""
+        return error.get("code", "")
     try:
         return json.load(err).get("error", {}).get("code", "")
     except (ValueError, OSError, AttributeError, http.client.HTTPException):
@@ -1004,21 +1055,52 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
     # decides whether the worker unblocks. Without it a woken manager's answer is
     # refused 409 and the gate closes unanswered. A store that predates the
     # field reports neither, and the old resolver path is kept unchanged.
-    invocation_id = ""
-    if item.get("can_release"):
-        invocation_id = str(item.get("invocation_id") or "")
-    try:
-        # `answer` only when a text was given: a plain permission verdict keeps the exact
-        # call shape it had before (and the schema stores no empty answer field).
-        extra = {"answer": {"kind": "text", "value": answer_text}} if answer_text else {}
-        answered = post_answer(item_id, answered_by, resolved_by, decision,
-                               invocation_id=invocation_id, **extra)
-    except urllib.error.HTTPError as err:
+    # `answer` only when a text was given: a plain permission verdict keeps the exact
+    # call shape it had before (and the schema stores no empty answer field).
+    extra = {"answer": {"kind": "text", "value": answer_text}} if answer_text else {}
+
+    used = {"invocation_id": ""}
+
+    def _post(current_item):
+        used["invocation_id"] = ""
+        if current_item.get("can_release"):
+            used["invocation_id"] = str(current_item.get("invocation_id") or "")
+        return post_answer(item_id, answered_by, resolved_by, decision,
+                           invocation_id=used["invocation_id"], **extra)
+
+    def _failed(err):
         if err.code == 409:
             print(answer_conflict_line(item_id, err, "deliver", answered_by), file=out)
         else:
             print(f"FAILED: store returned {err.code} for {item_id}", file=out)
         return 1
+
+    try:
+        answered = _post(item)
+    except urllib.error.HTTPError as err:
+        # ⚠️ The claim can register BETWEEN the item read and this POST. The read
+        # said `can_release: false`, so no invocation_id was sent; the hook then
+        # claimed the card, and the store refuses the session resolver with
+        # `answer resolver does not match the live claim`. Measured 2026-12-08:
+        # 138 of 330 tier-manager items refused this way, on a build that already
+        # carried the invocation_id fix -- so the gap, not the caller, is the defect.
+        #
+        # Bounded to ONE re-read and ONE repost: a second refusal falls through to
+        # the failure report rather than looping, so a hook slower than two reads
+        # is reported instead of papered over. Scoped to the claim-mismatch REASON,
+        # never to `VALIDATION_ERROR` at large -- see `_claim_mismatch`.
+        if err.code != 409 or not _claim_mismatch(err):
+            return _failed(err)
+        try:
+            fresh = fetch_item(item_id)
+        except Exception:
+            fresh = None
+        if not fresh or not fresh.get("can_release"):
+            return _failed(err)
+        try:
+            answered = _post(fresh)
+        except urllib.error.HTTPError as retry_err:
+            return _failed(retry_err)
     status, carrier, reason = wait_for_delivery(item_id, since=answered.get("answered_at"))
     stamp = f"{item_id} at {answered.get('answered_at')} by {answered.get('answered_by')}"
     print(f"ANSWERED: {stamp}" if status == "delivered" else
@@ -1027,7 +1109,7 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
     # have sent: when the card carried a live claim the answer names that
     # invocation, and printing the session id would claim a value the record does
     # not hold.
-    recorded_resolver = ("invocation:" + invocation_id) if invocation_id else resolved_by
+    recorded_resolver = ("invocation:" + used["invocation_id"]) if used["invocation_id"] else resolved_by
     print(f"RESOLVED_BY: {recorded_resolver}" if recorded_resolver else
           "RESOLVED_BY: unknown -- CLAUDE_CODE_SESSION_ID unset, so this item will read as unresolved", file=out)
     print(f"DECISION: {decision}", file=out)

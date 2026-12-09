@@ -79,6 +79,11 @@ type OpenTabResult struct {
 	Launcher  string
 	// Note reports a start command that was not sent; empty when every one landed.
 	Note string
+	// StartFailed reports that a start command did not reach the pane after the
+	// bounded retries. It is the distinct failed-to-start outcome: the tab is open,
+	// but its first turn never ran, so the caller must not report the row as
+	// opened — it is reported to the flagged tick as a failure instead.
+	StartFailed bool
 	// Bind reports the page write the open performed itself, nil when it wrote
 	// nothing (a topic row, an empty session id, or a row naming no page). It is
 	// written BEFORE the start commands run, so a start command that never lands
@@ -191,7 +196,7 @@ func (o *openTabOpener) Open(
 	// read after that legitimately reports `appended` — indistinguishable from the
 	// model-turn dependency this write exists to remove.
 	result.Bind = o.bindPage(tailCtx, request, result.SessionID)
-	result.Note = o.sendStartCommands(tailCtx, request, paneID)
+	result.Note, result.StartFailed = o.sendStartCommands(tailCtx, request, paneID)
 	return result, nil
 }
 
@@ -576,20 +581,22 @@ func goalLoopCommand(subject string) string {
 
 // sendStartCommands sends the row's commands in order, ready-gated, and stops
 // at the first one that never reaches a ready composer. A failure is a Note,
-// never an error: the tab is open.
+// never an error: the tab is open. The returned bool is the distinct
+// failed-to-start outcome the flagged tick reads — the tab opened, but its first
+// turn never ran, so the row must not be reported as opened.
 func (o *openTabOpener) sendStartCommands(
 	ctx context.Context,
 	request OpenTabRequest,
 	paneID string,
-) string {
+) (string, bool) {
 	for _, command := range openStartCommands(request) {
 		if err := SendWhenReadyWithin(
 			ctx, o.tabs, paneID, command.text, o.now, command.wait,
 		); err != nil {
 			note := fmt.Sprintf("start command %q not sent: %v", command.text, err)
-			log.Printf("WARNING: open tab pane %s: %s", paneID, note)
-			return note
+			log.Printf("WARNING: open tab pane %s: start failed: %s", paneID, note)
+			return note, true
 		}
 	}
-	return ""
+	return "", false
 }

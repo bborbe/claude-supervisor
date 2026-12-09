@@ -227,8 +227,8 @@ raw hits: 41
 | ownerless row for the park cell | `sweep-gate.py:2307` | refuses the park cell to an ownerless row | no live owner is an orphan or stuck, not a park |
 | in-flight row for the park cell | `sweep-gate.py:2309` | refuses the park cell to an in-flight row | a mid-tool-call session is working, not parked |
 | registry waiting status as in-flight | `sweep-gate.py:2355` | trusts the registry's waiting status | a waiting registry record is decisive against in-flight |
-| close-line spawn failure | `sweep-gate.py:2933` | maps close-line.py exits to a line, a decline and an error | a failed close-line spawn is an error, never a silent close |
-| close-line non-zero exit | `sweep-gate.py:2938` | maps close-line.py exits to a line, a decline and an error | an unexpected exit is an error; only exit 1 declines |
+| close-line candidate verdict | `pkg/closeline.Render` | renders the close line in-process: a live verdict is runnable, absent declines | a non-runnable verdict renders the candidate, never a bare close |
+| close-line closed/parked closer | `pkg/closeline.Render` | renders the close line in-process: a live verdict is runnable, absent declines | a closed or parked newest closer suppresses the runnable line |
 | ambiguous subject | `sweep-gate.py:3162` | refuses an ambiguous subject naming both paths | a subject resolving both a goal and a topic is a caller error |
 | subject that resolves no page | `sweep-gate.py:3167` | refuses a subject that resolves no page | a missing subject page is a caller error |
 | unreadable subject | `sweep-gate.py:3213` | prints nothing for an unreadable subject | a fail-open line goes to stderr; stdout must stay silent |

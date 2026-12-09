@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -45,6 +46,15 @@ func assertRun(label string, want recordedRun, stdout, stderr string, exit int) 
 		return
 	}
 	gomega.Expect(stderr).To(gomega.Equal(want.Stderr), label+": stderr")
+}
+
+// materialise writes a captured file tree under root.
+func materialise(root string, tree map[string]string) {
+	for relative, body := range tree {
+		path := filepath.Join(root, relative)
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+	}
 }
 
 var _ = ginkgo.Describe("command helper parity", func() {
@@ -90,12 +100,90 @@ var _ = ginkgo.Describe("command helper parity", func() {
 		gomega.Expect(json.Unmarshal(body, &state)).To(gomega.Succeed())
 		gomega.Expect(state.Count).To(gomega.Equal(fixture.FinalState.Count))
 	})
+
+	ginkgo.It("stamp-check matches the captured report, document and error exits", func() {
+		var fixture struct {
+			Tree     map[string]string `json:"tree"`
+			TreeRoot string            `json:"tree_root"`
+			Text     recordedRun       `json:"text"`
+			JSON     recordedRun       `json:"json"`
+			Missing  recordedRun       `json:"missing"`
+			Empty    recordedRun       `json:"empty"`
+		}
+		loadFixture("stamp_check.json", &fixture)
+		root := ginkgo.GinkgoT().TempDir()
+		materialise(filepath.Join(root, fixture.TreeRoot), fixture.Tree)
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "empty-tasks"), 0o750)).To(gomega.Succeed())
+
+		for _, test := range []struct {
+			label string
+			want  recordedRun
+		}{
+			{"text", fixture.Text},
+			{"json", fixture.JSON},
+			{"missing", fixture.Missing},
+			{"empty", fixture.Empty},
+		} {
+			var stdout, stderr bytes.Buffer
+			exit := runStampCheck(substitute(test.want.Args, root), &stdout, &stderr)
+			assertRun("stamp-check "+test.label, test.want, stdout.String(),
+				strings.ReplaceAll(stderr.String(), root, "<DIR>"), exit)
+		}
+	})
+
+	ginkgo.It("wake-misses matches the captured scan", func() {
+		var fixture struct {
+			recordedRun
+			Tree        map[string]string `json:"tree"`
+			NowEpoch    float64           `json:"now_epoch"`
+			MaxAgeHours float64           `json:"max_age_hours"`
+			StateSubdir string            `json:"state_subdir"`
+		}
+		loadFixture("wake_misses.json", &fixture)
+		root := ginkgo.GinkgoT().TempDir()
+		materialise(filepath.Join(root, fixture.StateSubdir), fixture.Tree)
+
+		var stdout, stderr bytes.Buffer
+		exit := runWakeMisses(substitute(fixture.Args, root), &stdout, &stderr)
+		assertRun("wake-misses", fixture.recordedRun, stdout.String(), stderr.String(), exit)
+	})
+
+	ginkgo.It("undriven-plan matches the captured decision for every branch", func() {
+		var cases map[string]struct {
+			Payload json.RawMessage `json:"payload"`
+			Run     recordedRun     `json:"run"`
+		}
+		loadFixture("undriven_plan.json", &cases)
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+		for name, test := range cases {
+			var stdout, stderr bytes.Buffer
+			exit := runUndrivenPlan([]string{"decide"}, bytes.NewReader(test.Payload), &stdout, &stderr)
+			// A malformed-entry refusal names a Python exception class in the capture; the
+			// Go names the shape it refused. Both are exit 2 with no stdout, so the shared
+			// prefix is the parity that matters.
+			if strings.HasPrefix(test.Run.Stderr, "undriven-plan: malformed payload entry") {
+				gomega.Expect(stderr.String()).To(gomega.HavePrefix(
+					"undriven-plan: malformed payload entry"), name)
+				test.Run.Stderr = stderr.String()
+			}
+			assertRun("undriven-plan "+name, test.Run, stdout.String(), stderr.String(), exit)
+		}
+	})
 })
+
+// substitute replaces the fixture's `<DIR>` placeholder with the test's root.
+func substitute(args []string, root string) []string {
+	out := make([]string, len(args))
+	for index, arg := range args {
+		out[index] = strings.ReplaceAll(arg, "<DIR>", root)
+	}
+	return out
+}
 
 var _ = ginkgo.Describe("subcommand dispatch", func() {
 	ginkgo.It("registers this batch's helpers", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElements(
-			"closure-name-safe", "pane-less-report",
+			"closure-name-safe", "pane-less-report", "stamp-check", "undriven-plan", "wake-misses",
 		))
 	})
 

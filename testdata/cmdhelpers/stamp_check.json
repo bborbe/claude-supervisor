@@ -1,0 +1,46 @@
+{
+  "empty": {
+    "args": [
+      "<DIR>/empty-tasks"
+    ],
+    "exit": 2,
+    "stderr": "stamp-check: no task files under <DIR>/empty-tasks \u2014 refusing to report it clean\n",
+    "stdout": ""
+  },
+  "json": {
+    "args": [
+      "<DIR>/tasks",
+      "--json"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "{\n  \"files\": 8,\n  \"stamps\": 4,\n  \"unstamped\": 2,\n  \"violations\": [\n    {\n      \"stamp\": \"aaaa1111-2222-3333-4444-555566667777\",\n      \"files\": [\n        \"Also Open\",\n        \"Two Open\"\n      ],\n      \"open\": [\n        \"Also Open\",\n        \"Two Open\"\n      ]\n    }\n  ],\n  \"suspects\": [\n    {\n      \"stamp\": \"cccc1111-2222-3333-4444-555566667777\",\n      \"files\": [\n        \"Suspect Finished\",\n        \"Suspect Open\"\n      ],\n      \"open\": [\n        \"Suspect Open\"\n      ],\n      \"worked_by\": [\n        \"dddd1111-2222-3333-4444-555566667777\"\n      ]\n    }\n  ],\n  \"permitted\": []\n}\n"
+  },
+  "missing": {
+    "args": [
+      "<DIR>/absent"
+    ],
+    "exit": 2,
+    "stderr": "stamp-check: <DIR>/absent is not a directory \u2014 refusing to report it clean\n",
+    "stdout": ""
+  },
+  "text": {
+    "args": [
+      "<DIR>/tasks"
+    ],
+    "exit": 1,
+    "stderr": "",
+    "stdout": "stamp-check \u2014 8 files \u00b7 4 stamps \u00b7 2 unstamped \u00b7 1 violating \u00b7 1 suspect \u00b7 0 permitted multi-file\n  \u274c aaaa1111-2222-3333-4444-555566667777 \u2014 2 open tasks: Also Open; Two Open\n  \u26a0\ufe0f  cccc1111-2222-3333-4444-555566667777 \u2014 on open task 'Suspect Open', which was worked by dddd1111\n"
+  },
+  "tree": {
+    "Also Open.md": "---\nstatus: next\nclaude_session_id: aaaa1111-2222-3333-4444-555566667777\n---\n\nbody\n",
+    "Empty Stamp.md": "---\nstatus: next\nclaude_session_id:\n---\n\nbody\n",
+    "Finished.md": "---\nstatus: completed\nclaude_session_id: bbbb1111-2222-3333-4444-555566667777\n---\n\nbody\n",
+    "Quoted Stamp.md": "---\nstatus: aborted\nclaude_session_id: \"eeee1111-2222-3333-4444-555566667777\"\n---\n\nbody\n",
+    "Suspect Finished.md": "---\nstatus: completed\nclaude_session_id: cccc1111-2222-3333-4444-555566667777\n---\n\nbody\n",
+    "Suspect Open.md": "---\nstatus: in_progress\nclaude_session_id: cccc1111-2222-3333-4444-555566667777\nmetrics_sessions:\n    - session_id: dddd1111-2222-3333-4444-555566667777\n      started_at: \"2026-12-08T10:00:00+01:00\"\n---\n\nbody\n",
+    "Two Open.md": "---\nstatus: in_progress\nclaude_session_id: aaaa1111-2222-3333-4444-555566667777\n---\n\nbody\n",
+    "Unstamped.md": "---\nstatus: next\n---\n\nbody\n"
+  },
+  "tree_root": "tasks"
+}

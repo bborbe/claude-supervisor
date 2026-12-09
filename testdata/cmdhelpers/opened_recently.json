@@ -1,0 +1,378 @@
+[
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:50:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "opened_inside_window",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "2026-11-07T11:50:00+00:00\tcccccccc-3333-4333-8333-cccccccccccc\ta task\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T10:00:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "outside_window",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 1,
+      "stderr": "",
+      "stdout": ""
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "another task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:55:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "different_subject",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 1,
+      "stderr": "",
+      "stdout": ""
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "\u2699 a task (2)",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:55:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "glyph_and_suffix",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "2026-11-07T11:55:00+00:00\tcccccccc-3333-4333-8333-cccccccccccc\t\u2699 a task (2)\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "dddddddd-4444-4444-8444-dddddddddddd",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:55:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "resume_row",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "2026-11-07T11:55:00+00:00\tcccccccc-3333-4333-8333-cccccccccccc\ta task\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:10:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      },
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "eeeeeeee-5555-4555-8555-eeeeeeeeeeee",
+        "spawned_at": "2026-11-07T11:55:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "newest_wins",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "2026-11-07T11:55:00+00:00\teeeeeeee-5555-4555-8555-eeeeeeeeeeee\ta task\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "label": "a task",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc"
+      }
+    ],
+    "name": "no_stamp",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 1,
+      "stderr": "",
+      "stdout": ""
+    },
+    "status": 200
+  },
+  {
+    "ledger": [],
+    "name": "empty_ledger",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 1,
+      "stderr": "",
+      "stdout": ""
+    },
+    "status": 200
+  },
+  {
+    "ledger": [
+      {
+        "agent_id": "agent_1",
+        "cwd": "",
+        "label": "a task",
+        "launcher": "",
+        "location": "local",
+        "mode": "interactive",
+        "mode_source": "explicit",
+        "pane_id": "",
+        "policy": "",
+        "result": null,
+        "resumed_from": "",
+        "role": "agent",
+        "session_id": "cccccccc-3333-4333-8333-cccccccccccc",
+        "spawned_at": "2026-11-07T11:50:00+00:00",
+        "spawner_session_id": "",
+        "status": "running",
+        "target": "",
+        "task": "",
+        "unknown_reason": "",
+        "vault": "",
+        "worker_id": ""
+      }
+    ],
+    "name": "json",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z",
+        "--json"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\n  \"session_id\": \"cccccccc-3333-4333-8333-cccccccccccc\",\n  \"spawned_at\": \"2026-11-07T11:50:00+00:00\",\n  \"label\": \"a task\",\n  \"mode\": \"interactive\",\n  \"resumed_from\": \"\"\n}\n"
+    },
+    "status": 200
+  },
+  {
+    "ledger": {
+      "error": "not found"
+    },
+    "name": "unreadable_404",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 2,
+      "stderr": "session-ledger read failed after <MS> ms: HTTP 404 (attempt 1 of 2, retrying)\nsession-ledger read failed after <MS> ms: HTTP 404\nopened-recently: the session ledger could not be read \u2014 an unreadable ledger is not an empty one\n",
+      "stdout": ""
+    },
+    "status": 404
+  },
+  {
+    "dead": true,
+    "ledger": [],
+    "name": "unreadable_dead",
+    "run": {
+      "args": [
+        "--subject",
+        "a task",
+        "--now",
+        "2026-11-07T12:00:00Z"
+      ],
+      "exit": 2,
+      "stderr": "session-ledger read failed after <MS> ms: ECONNREFUSED ([Errno 61] Connection refused) (attempt 1 of 2, retrying)\nsession-ledger read failed after <MS> ms: ECONNREFUSED ([Errno 61] Connection refused)\nopened-recently: the session ledger could not be read \u2014 an unreadable ledger is not an empty one\n",
+      "stdout": ""
+    },
+    "status": 200
+  }
+]
