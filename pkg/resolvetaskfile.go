@@ -19,9 +19,8 @@ import (
 // fixtures captured from the Python at 77a383fe
 // (testdata/leafport/resolve_task_file.json).
 
-// truncationMinPrefix gates the prefix tier: a registry name is a TRUNCATED title, and
-// the truncation is long. The test is a prefix on the stem, not a substring glob.
-const truncationMinPrefix = 20
+// truncationMinPrefix is declared in topic_keepalive.go — the same floor, one
+// definition. The prefix tier here reads it rather than restating it.
 
 var (
 	// leadingDecoration strips the `⚙ ` marker a registry name carries and a title does
