@@ -22,10 +22,8 @@ type DeadWorkerDecision struct {
 	// Vault is the task page's vault NAME — what the open surface validates a row
 	// against.
 	Vault string
-	// VaultPath is the same vault's ROOT PATH. Both keep-alive scripts take the
-	// vault as a path (`os.path.abspath(os.path.expanduser(--vault))`), so a name
-	// where a path is wanted resolves against the daemon's cwd and every decision
-	// comes back `cannot-tell`. The claim also derives its file name from it.
+	// VaultPath is the same vault's ROOT PATH. The claim and the pending record
+	// take the vault as a path, not a name.
 	VaultPath string
 	// Task is the task page's name — the resume act opens the worker BY TASK.
 	Task string
@@ -55,14 +53,9 @@ type DeadWorkerProcedure struct {
 	// still runs its own keep-alive leg — every tick between this job going live
 	// and the round's rows being removed — both actors see the same population,
 	// and the claim is the only thing that stops a double resume. It reports
-	// `false` when another writer holds it.
-	//
-	// ⚠️ The worker tier's claim comes from `topic-keepalive.py --claim-resume`
-	// keyed on the WORKER session id (`worker-keepalive.py` has no claim of its
-	// own). The script needs the vault PATH and a subject, so the call passes the
-	// task page as the subject and the tier token `topic` as the branch — the
-	// branch only names the claim file. Before 2026-12-06 this call passed the
-	// session id alone, so argparse exited 2 and the claim was never taken.
+	// `false` when another writer holds it. The worker tier takes the same claim
+	// store the manager tier uses, keyed on the WORKER session id under the
+	// `topic` tier token; the tier token only names the claim file.
 	Claim KeepaliveClaim
 	// Hold is the hold check, run BEFORE the claim (hold → claim → act). A held
 	// candidate reports `skipped reason=hold`, an unknown one `skipped
@@ -192,8 +185,8 @@ func (p *DeadWorkerProcedure) tryResume(
 		return false, skip, nil
 	}
 	// The subject is the task page and the branch is the tier token `topic` — the
-	// branch only names the claim file, and `topic-keepalive.py` accepts no other
-	// value for a worker. Both the vault PATH and the subject are required.
+	// branch only names the claim file. Both the vault PATH and the subject are
+	// required.
 	claimed, claimErr := p.Claim(ctx, decision.VaultPath, decision.Task, "topic", decision.SessionID)
 	if claimErr != nil {
 		return false, nil, errors.Wrapf(ctx, claimErr, "claim %s failed", decision.SessionID)

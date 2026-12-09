@@ -271,7 +271,7 @@ func newKeepaliveJob(
 		func(sessionID string) string { return "/supervisor:restart " + sessionID },
 	)
 	hold := pkg.NewKeepaliveHold(keepaliveScript("session-holds.py"))
-	claim := pkg.NewKeepaliveClaim(keepaliveScript("topic-keepalive.py"))
+	claim := pkg.NewTopicKeepaliveClaim()
 
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now)
 
@@ -414,7 +414,7 @@ func newPendingDrain(
 			if pending.Vault == "" || pending.Task == "" {
 				return nil
 			}
-			return pkg.NewKeepaliveRecordResume(keepaliveScript("topic-keepalive.py"))(
+			return pkg.NewTopicKeepaliveRecordResume(newTopicKeepaliveSessionProbe())(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
 		case "worker":
@@ -473,13 +473,10 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 			return pkg.LapsedManagerDecision{Verdict: "leave"}, nil
 		}
 		ref := refs[0]
-		out, _, runErr := keepaliveScript("topic-keepalive.py")(ctx, "--vault", keepaliveVaultPath(vaults, ref.Vault), "--subject", ref.Name, "--branch", branch)
-		if runErr != nil {
-			return pkg.LapsedManagerDecision{}, runErr
-		}
-		verdict, parseErr := pkg.ParseTopicKeepaliveVerdict(ctx, out)
-		if parseErr != nil {
-			return pkg.LapsedManagerDecision{}, parseErr
+		vaultPath := keepaliveVaultPath(vaults, ref.Vault)
+		decision, decideErr := newTopicKeepaliveDecide(vaultPath, ref.Name, branch).Decide(ctx)
+		if decideErr != nil {
+			return pkg.LapsedManagerDecision{}, decideErr
 		}
 		// ⚠️ ADVANCE, or this leg examines the same page for the life of the
 		// daemon. `Select` rotates from a persisted cursor, but `Advance` was
@@ -495,14 +492,32 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 			return pkg.LapsedManagerDecision{}, advanceErr
 		}
 		return pkg.LapsedManagerDecision{
-			Verdict:   verdict,
-			SessionID: ref.SessionID,
+			Verdict:   decision.Verdict,
+			SessionID: decision.SessionID,
 			Vault:     ref.Vault,
-			VaultPath: keepaliveVaultPath(vaults, ref.Vault),
+			VaultPath: vaultPath,
 			Name:      ref.Name,
 			Branch:    branch,
 		}, nil
 	}
+}
+
+// newTopicKeepaliveSessionProbe builds the liveness instrument the topic tier's
+// decision and its later-tick record both read. A package var so a fixture can
+// substitute a verdict without a live fleet.
+var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
+	return pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+}
+
+// newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
+// a fixture can substitute the decision without a vault on disk.
+var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.TopicKeepaliveDecider {
+	return pkg.NewTopicKeepaliveDecider(
+		vaultPath, subject, branch,
+		newTopicKeepaliveSessionProbe(),
+		pkg.NewLoopStateProbe(pkg.LoopStateScript),
+		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
+	)
 }
 
 // newWorkerDecisions runs worker-keepalive.py per task page.

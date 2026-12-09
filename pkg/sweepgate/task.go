@@ -223,7 +223,7 @@ func FMList(fm, key string) []string {
 //
 // An empty section or no section hashes the empty string.
 func ProgressHash(text string) string {
-	body, _ := cutSection(text, progressHeaderRe, []string{"\n# "})
+	body, _ := cutProgressSection(text)
 	sum := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(sum[:])[:16]
 }
@@ -235,7 +235,7 @@ func ProgressHash(text string) string {
 // section has not moved, and this says what it last said — so an escalation can
 // quote the wait instead of only its hash.
 func ProgressTail(text string) string {
-	body, ok := cutSection(text, progressHeaderRe, []string{"\n# "})
+	body, ok := cutProgressSection(text)
 	if !ok {
 		return ""
 	}
@@ -560,6 +560,76 @@ func bareListItem(line string) string {
 		value = value[:idx]
 	}
 	return UnescapeApostrophes(strings.TrimSpace(value))
+}
+
+// cutProgressSection returns the body of the page's `# Progress` section: the
+// text after its heading, up to the next H1 heading.
+//
+// The boundary is markdown-aware in two ways the generic cutSection is not: a
+// `## ` (or deeper) sub-heading stays inside the section, and a `# ` line
+// inside a fenced code block is content, not a heading. A Progress section
+// built from sub-headings routinely carries fenced shell output whose comment
+// lines start with `# `; reading one of those as the section's end freezes the
+// hash at that line, so every later append — the documented recovery from a
+// stalled row — leaves the stall signal unmoved.
+func cutProgressSection(text string) (string, bool) {
+	loc := progressHeaderRe.FindStringIndex(text)
+	if loc == nil {
+		return "", false
+	}
+	return progressBodyEnd(text[loc[1]:]), true
+}
+
+// progressBodyEnd trims a section body at the first H1 heading outside a fenced
+// code block.
+func progressBodyEnd(body string) string {
+	var (
+		fenceChar byte
+		fenceLen  int
+		offset    int
+	)
+	for _, line := range strings.SplitAfter(body, "\n") {
+		if ch, n, ok := fenceRun(line); ok {
+			switch {
+			case fenceChar == 0:
+				fenceChar, fenceLen = ch, n
+			case ch == fenceChar && n >= fenceLen:
+				fenceChar, fenceLen = 0, 0
+			}
+		} else if fenceChar == 0 && strings.HasPrefix(line, "# ") {
+			// The heading's own line starts at offset; the newline before it
+			// belongs to the section body's end, matching the "\n# " terminator
+			// the rest of the package uses.
+			end := offset
+			if end > 0 && body[end-1] == '\n' {
+				end--
+			}
+			return body[:end]
+		}
+		offset += len(line)
+	}
+	return body
+}
+
+// fenceRun reports the fence marker a line opens or closes: at least three
+// consecutive backticks or tildes as the line's first non-space characters.
+func fenceRun(line string) (byte, int, bool) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	return ch, n, true
 }
 
 // cutSection returns the body after a header match, up to the earliest terminator.
