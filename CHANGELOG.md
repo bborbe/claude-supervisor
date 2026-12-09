@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.426.0
 
 - feat: **the stop path's four leaf modules are ported to Go, asserted against fixtures captured from the Python.** `defer-date`, `flag-provenance`, `standdown-order` and `resolve-task-file` now have Go implementations, each tested against golden fixtures captured from this repo's `scripts/` at `77a383fe` rather than against the Go's own output. `FlagSet`/`FlagAdmits` already lived in `pkg/flagged_refused.go` and are reused, not restated. No caller is repointed and no Python is deleted: the graph is loaded by path, so no file can go until every consumer is Go — that switchover is its own change. Change set: `pkg/deferdate.go`, `pkg/flagprovenance.go`, `pkg/standdownorder.go`, `pkg/resolvetaskfile.go`, their tests, `testdata/leafport/`, `CHANGELOG.md`. Task: 04a5fbaf-4bd0-48ba-b6f2-26b316b0bdf4
 
