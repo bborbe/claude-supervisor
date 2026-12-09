@@ -142,6 +142,25 @@ func SessionIDSet(fm string) []string {
 	return out
 }
 
+// UnescapeApostrophes undoes YAML's `''` escape for an apostrophe inside a
+// single-quoted scalar.
+//
+// The vault writes frontmatter lists as `- '[[Name]]'`, and a name carrying an
+// apostrophe is stored as `- '[[The Fleet''s Deterministic Python Jobs]]'`. Both
+// frontmatter readers — FMWikilinks here and goalsOf in package pkg — read the
+// wikilink TARGET out of that serialized text, so without this the target comes
+// back still doubled and matches no page; "no page" is the direction that
+// silently drops a row.
+//
+// ⚠️ Applied to the FRONTMATTER side of a name comparison, and only that side.
+// DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
+// escape and is deliberately not unescaped — the same asymmetry
+// scripts/manager-predispatch.py states. A no-op for every name carrying no
+// `''`, which is every other name in the vault.
+func UnescapeApostrophes(name string) string {
+	return strings.ReplaceAll(name, "''", "'")
+}
+
 // FMWikilinks returns every `[[...]]` under key, accepting all four shapes the
 // vault writes: block list, inline flow list, quoted-wikilink scalar, and the
 // bare-name scalar.
@@ -160,7 +179,7 @@ func FMWikilinks(fm, key string) []string {
 	out := make([]string, 0)
 	for _, line := range strings.Split(block, "\n") {
 		if hit := wikilinkRe.FindStringSubmatch(line); hit != nil {
-			out = append(out, hit[1])
+			out = append(out, UnescapeApostrophes(hit[1]))
 			continue
 		}
 		if item := bareListItem(line); item != "" {
@@ -194,7 +213,7 @@ func FMList(fm, key string) []string {
 			item = hit[1]
 		}
 		if item != "" {
-			out = append(out, item)
+			out = append(out, UnescapeApostrophes(item))
 		}
 	}
 	return out
@@ -505,16 +524,16 @@ func splitScalarList(rest string) []string {
 		if trimmed == "" {
 			continue
 		}
-		out = append(out, strings.Trim(trimmed, `'"`))
+		out = append(out, UnescapeApostrophes(strings.Trim(trimmed, `'"`)))
 	}
 	return out
 }
 
-// collectGroups returns group 1 of every match.
+// collectGroups returns group 1 of every match, YAML-unescaped.
 func collectGroups(matches [][]string) []string {
 	out := make([]string, 0, len(matches))
 	for _, match := range matches {
-		out = append(out, match[1])
+		out = append(out, UnescapeApostrophes(match[1]))
 	}
 	return out
 }
@@ -540,7 +559,7 @@ func bareListItem(line string) string {
 	if idx := strings.IndexByte(value, '#'); idx >= 0 {
 		value = value[:idx]
 	}
-	return strings.TrimSpace(value)
+	return UnescapeApostrophes(strings.TrimSpace(value))
 }
 
 // cutSection returns the body after a header match, up to the earliest terminator.
