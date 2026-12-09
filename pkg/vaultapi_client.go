@@ -81,6 +81,12 @@ type VaultAPIRow struct {
 	// order rows without reading the page. The bounded admission path uses it to
 	// pick which absent goal managers a tick may resume.
 	Priority int `json:"priority"`
+	// Running is the page's `running:` frontmatter — "a session should be alive on
+	// this page". A row carrying it is reopened when no session is live, flagged or
+	// not. vault-api serves it from v0.53.1 and has NO `running=` list filter (it
+	// answers `unknown_filter`), so the source reads it off the unfiltered list and
+	// unions those rows into the eligible set.
+	Running bool `json:"running"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
