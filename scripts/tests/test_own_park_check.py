@@ -124,7 +124,9 @@ class StepFile(unittest.TestCase):
 
     def test_fail_closed_preconditions(self):
         self.assertIn("`answer_permission` is unavailable", self.text)
-        self.assertIn("own-park-check.py", self.text)
+        # The step names the Go subcommand now; the script is still on disk for
+        # gate-answer-check.py, so the assertion pins the invocation the step runs.
+        self.assertIn("claude-wrapper own-park-check", self.text)
         self.assertIn("do nothing", self.text.lower())
 
     def test_router_row_present(self):
