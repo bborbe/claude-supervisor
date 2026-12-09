@@ -1,0 +1,152 @@
+{
+  "frontmatter": [
+    {
+      "fields": {
+        "created_date": "2026-12-01",
+        "target_vault": "private-agent",
+        "task_type": "build-fix"
+      },
+      "file": "Claimed Task.md"
+    },
+    {
+      "fields": {
+        "job_started_at": "2026-12-05",
+        "status": "backlog",
+        "task_identifier": "33333333",
+        "task_type": "github-release"
+      },
+      "file": "Job Started.md"
+    },
+    {
+      "fields": {},
+      "file": "No Frontmatter.md"
+    },
+    {
+      "fields": {
+        "created_date": "2026-12-01",
+        "status": "next"
+      },
+      "file": "No Task Type.md"
+    },
+    {
+      "fields": {
+        "created_date": "2026-10-01",
+        "status": "next",
+        "task_identifier": "22222222",
+        "task_type": "pr-review"
+      },
+      "file": "Old Task.md"
+    },
+    {
+      "fields": {
+        "created_date": "2026-12-02",
+        "status": "next",
+        "task_identifier": "55555555",
+        "task_type": "build-fix"
+      },
+      "file": "Quoted Values.md"
+    },
+    {
+      "fields": {
+        "created_date": "2026-12-01T10:00:00Z",
+        "status": "backlog",
+        "task_identifier": "11111111",
+        "task_type": "build-fix"
+      },
+      "file": "Recent Task.md"
+    },
+    {
+      "fields": {
+        "status": "todo",
+        "task_identifier": "44444444",
+        "task_type": "dark-factory-implement"
+      },
+      "file": "Undated Task.md"
+    }
+  ],
+  "rows": {
+    "found": [
+      {
+        "file": "Job Started.md",
+        "status": "backlog",
+        "task_identifier": "33333333",
+        "task_type": "github-release",
+        "touched": "2026-12-05"
+      },
+      {
+        "file": "Quoted Values.md",
+        "status": "next",
+        "task_identifier": "55555555",
+        "task_type": "build-fix",
+        "touched": "2026-12-02"
+      },
+      {
+        "file": "Recent Task.md",
+        "status": "backlog",
+        "task_identifier": "11111111",
+        "task_type": "build-fix",
+        "touched": "2026-12-01"
+      },
+      {
+        "file": "Old Task.md",
+        "status": "next",
+        "task_identifier": "22222222",
+        "task_type": "pr-review",
+        "touched": "2026-10-01"
+      },
+      {
+        "file": "Undated Task.md",
+        "status": "todo",
+        "task_identifier": "44444444",
+        "task_type": "dark-factory-implement",
+        "touched": ""
+      }
+    ],
+    "order": [
+      "Job Started.md",
+      "Quoted Values.md",
+      "Recent Task.md",
+      "Old Task.md",
+      "Undated Task.md"
+    ],
+    "recent": [
+      "Job Started.md",
+      "Quoted Values.md",
+      "Recent Task.md"
+    ],
+    "undated": [
+      "Undated Task.md"
+    ]
+  },
+  "window_date": [
+    {
+      "fields": {},
+      "window": ""
+    },
+    {
+      "fields": {
+        "created_date": "2026-12-01T10:00:00Z"
+      },
+      "window": "2026-12-01"
+    },
+    {
+      "fields": {
+        "job_started_at": "2026-12-05"
+      },
+      "window": "2026-12-05"
+    },
+    {
+      "fields": {
+        "created_date": "2026-12-01",
+        "job_started_at": "2026-12-05"
+      },
+      "window": "2026-12-01"
+    },
+    {
+      "fields": {
+        "created_date": ""
+      },
+      "window": ""
+    }
+  ]
+}

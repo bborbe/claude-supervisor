@@ -406,6 +406,8 @@ func main() {
 	// The crashed-managers scan is a second one-shot: it never builds the
 	// supervisor. It exits the process when its mode flag is set.
 	maybeRunCrashedManagers(ctx)
+	// The unclaimable-tasks render is another one-shot: it reads, prints and exits.
+	maybeRunUnclaimableTasks(ctx)
 	// The expired-defer count is another one-shot: it reads, prints and exits.
 	maybeRunExpiredDefer(ctx)
 	// The a2a-liveness resolution is another one-shot: it reads, prints and exits.
