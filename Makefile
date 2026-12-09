@@ -130,8 +130,8 @@ check-handback-size:
 check-round-gate-exit-code: $(CHECK_BIN)
 	@$(CHECK_BIN) round-gate-exit-code
 
-check-round-overlap:
-	@python3 scripts/check-round-overlap.py
+check-round-overlap: $(CHECK_BIN)
+	@$(CHECK_BIN) round-overlap
 
 check-drive-ledger-writes:
 	@python3 scripts/check-drive-ledger-writes.py

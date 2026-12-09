@@ -31,6 +31,7 @@ var registry = map[string]Func{
 	"inflight-limb":        runInflightLimb,
 	"provenance-sentence":  runProvenanceSentence,
 	"round-gate-exit-code": runRoundGateExitCode,
+	"round-overlap":        runRoundOverlap,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,
