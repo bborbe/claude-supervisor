@@ -646,6 +646,11 @@ def row_cards(plan):
             # The liveness ref names the blocked row's own session, so the board can tell the
             # operator which live worker this answer unblocks. Empty when nothing is live.
             "liveness_ref": f"owner:{b['freed_managers'][0]}" if b["freed_managers"] else "",
+            # ⚠️ The card is ABOUT the task row, which is not the session that raised it —
+            # the fleet manager owns no task, so the board's render-time join resolves the
+            # manager and never this row. The subject is the only thing that names it.
+            # kind:vault:name, and the store resolves the path and checks it exists.
+            "subject_page": f"task:{b['vault']}:{b['name']}" if b.get("vault") else "",
         })
     return out
 
