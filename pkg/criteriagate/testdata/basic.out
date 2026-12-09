@@ -1,0 +1,52 @@
+{
+ "criteria_met": false,
+ "next_criterion": "SC2",
+ "verdicts": [
+  {
+   "task": "Task Open",
+   "verdict": "open",
+   "criterion": "SC2",
+   "reason": "closes open criterion SC2"
+  },
+  {
+   "task": "Task Ticked",
+   "verdict": "ticked",
+   "criterion": "SC1",
+   "reason": "criterion SC1 already met"
+  },
+  {
+   "task": "Task Supports",
+   "verdict": "supports",
+   "criterion": "SC2",
+   "reason": "traced but closes nothing \u2014 not opened, not untraced"
+  },
+  {
+   "task": "Task NoCrit",
+   "verdict": "supports",
+   "criterion": null,
+   "reason": "traced but closes nothing \u2014 not opened, not untraced"
+  },
+  {
+   "task": "Task Untraced",
+   "verdict": "untraced",
+   "criterion": null,
+   "reason": "no \u2014 closes / \u2014 supports / \u2014 no criterion trace"
+  }
+ ],
+ "untraced": [
+  {
+   "task": "Task Untraced"
+  }
+ ],
+ "to_abort": [],
+ "card": {
+  "next_criterion": "SC2",
+  "producers": [
+   {
+    "task": "Task Open",
+    "criterion": "SC2"
+   }
+  ],
+  "dedupe_key": "748e3113bb88"
+ }
+}

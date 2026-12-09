@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -17,5 +18,10 @@ import (
 // buildArgs, childEnv and validateEnv are unexported.
 func TestPkg(t *testing.T) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
+	// A fake supervisor reports no acted turn, so the real resume bound would hold
+	// every resume-path spec for a full minute without testing anything the 60 s
+	// value protects. The wait's own behaviour is asserted with explicit bounds in
+	// resume_turn_test.go.
+	resumeOpeningTurnBound = 20 * time.Millisecond
 	ginkgo.RunSpecs(t, "Pkg Suite")
 }

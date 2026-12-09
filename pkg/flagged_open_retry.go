@@ -52,17 +52,66 @@ func transientOpenFailure(message string) bool {
 	return false
 }
 
-// ParseOpenRetryDisabled reads the comma-separated row keys from the env var's
-// value. A blank value disables nothing, which is the daemon's normal state.
-func ParseOpenRetryDisabled(raw string) map[string]bool {
-	disabled := map[string]bool{}
+// ParseRowKeySet reads a comma-separated row-key list from an env var's value.
+// A blank value names nothing, which is the daemon's normal state.
+//
+// Shared by both probe switches, so their parsing cannot drift apart.
+func ParseRowKeySet(raw string) map[string]bool {
+	keys := map[string]bool{}
 	for _, part := range strings.Split(raw, ",") {
 		key := strings.TrimSpace(part)
 		if key != "" {
-			disabled[key] = true
+			keys[key] = true
 		}
 	}
-	return disabled
+	return keys
+}
+
+// OpenFailOnceEnv names the comma-separated row keys whose open fails exactly
+// once, with a transient message, before the real open runs.
+//
+// It exists so the retry can be exercised end to end without waiting for a real
+// terminal or attention-store outage: disabling the retry only changes what
+// happens after a failure, it cannot cause one, so a probe that measures the
+// broken-count path needs a failure it can summon. The message deliberately
+// carries "could not open a tab", the same transient class a boot produces.
+//
+// Test-only in intent but harmless in production: an empty value names nothing,
+// and a named row simply fails its first open and is retried like any other
+// transient failure.
+const OpenFailOnceEnv = "CLAUDE_WRAPPER_OPEN_FAIL_ONCE_ROWS"
+
+// openFailOnceMessage is the injected failure. It carries a transient class
+// string so the retry path treats it exactly as it treats a real one.
+const openFailOnceMessage = "could not open a tab: injected once by " + OpenFailOnceEnv
+
+// openFailOnceDue reports whether this row's open should be failed once instead
+// of run, and has not been failed yet in this process.
+//
+// The memory is per process, so a restart re-arms it. That is deliberate for a
+// probe — each probe run wants a fresh failure — and it cannot affect a row the
+// switch does not name.
+func (t *FlaggedTick) openFailOnceDue(row FlaggedRow) bool {
+	if len(t.OpenFailOnce) == 0 {
+		return false
+	}
+	key := row.Key()
+	if !t.OpenFailOnce[key] {
+		return false
+	}
+	t.openedMutex.Lock()
+	defer t.openedMutex.Unlock()
+	return !t.openFailedOnce[key]
+}
+
+// rememberOpenFailedOnce records that the row's single injected failure is spent.
+func (t *FlaggedTick) rememberOpenFailedOnce(key string) {
+	t.openedMutex.Lock()
+	defer t.openedMutex.Unlock()
+	if t.openFailedOnce == nil {
+		t.openFailedOnce = map[string]bool{}
+	}
+	t.openFailedOnce[key] = true
 }
 
 // openRetryDisabled reports whether this row's transient retry is switched off.

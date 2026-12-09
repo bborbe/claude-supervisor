@@ -1381,5 +1381,122 @@ class PermissionAnswerMarkerTest(unittest.TestCase):
         self.assertIn("FINAL:", out)
 
 
+def _claim_conflict(reason="answer resolver does not match the live claim"):
+    """A 409 shaped like the store's claim-mismatch refusal, carrying the reason."""
+    body = {"error": {"code": "VALIDATION_ERROR", "details": {"reason": reason}}}
+    return urllib.error.HTTPError(
+        "u", 409, "conflict", {}, io.BytesIO(json.dumps(body).encode())
+    )
+
+
+class AnswerClaimRaceTest(unittest.TestCase):
+    """A claim registered between the item read and the POST must not refuse the answer.
+
+    The arm reads the item, and `can_release` is computed from the live claim. A hook
+    that claims in the gap between that read and the POST leaves the arm posting its own
+    session as `resolved_by` against a now-live claim, and the store refuses it 409
+    `answer resolver does not match the live claim`. Measured 2026-12-08: 138 of 330
+    tier-manager items refused, eight live sessions, every one on a build that already
+    carried the invocation_id fix -- so the read/post gap is the remaining defect.
+    """
+
+    ITEM = {
+        "item_id": "i1",
+        "answer_mechanism": "permission",
+        "producer_id": "p1",
+        "payload": "Bash: git status",
+        "can_release": False,
+        "invocation_id": "",
+    }
+
+    def _run(self, rereads, posts, delivery=None):
+        if delivery is None:
+            delivery = {
+                "item_id": "i1",
+                "status": "delivered",
+                "carrier": "supervisor:attention-poll",
+            }
+        out = io.StringIO()
+        with mock.patch.object(aa, "fetch_item", side_effect=rereads) as fetched, \
+                mock.patch.object(aa, "post_answer", side_effect=posts) as posted, \
+                mock.patch.object(aa, "fetch_delivery", return_value=delivery), \
+                mock.patch.object(aa, "_sleep", lambda _s: None):
+            rc = aa.cmd_answer_permission(
+                self.ITEM, "manager", "sess-1", "allow", out=out
+            )
+        return rc, out.getvalue(), posted, fetched
+
+    def test_a_claim_that_lands_after_the_read_is_retried_once(self):
+        reread = dict(self.ITEM, can_release=True, invocation_id="inv-9")
+        posts = [
+            _claim_conflict(),
+            {"answered_at": "t", "answered_by": "manager"},
+        ]
+        rc, out, posted, fetched = self._run([reread], posts)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(posted.call_count, 2)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "inv-9")
+        fetched.assert_called_once_with("i1")
+
+    def test_no_repost_when_the_reread_still_shows_no_claim(self):
+        # A repost with no new invocation_id is a guaranteed second 409, so the
+        # re-read gates the repost rather than preceding a doomed one.
+        posts = [_claim_conflict(), _claim_conflict()]
+        rc, out, posted, _ = self._run([dict(self.ITEM)], posts)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 1)
+        self.assertIn("LOST:", out)
+
+    def test_a_repost_that_conflicts_again_reports_the_second_refusal(self):
+        # The retry is bounded at one: a hook that claims after the re-read too is
+        # reported, never papered over with a third attempt.
+        reread = dict(self.ITEM, can_release=True, invocation_id="inv-9")
+        posts = [_claim_conflict(), _claim_conflict()]
+        rc, out, posted, _ = self._run([reread], posts)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 2)
+        self.assertIn("LOST:", out)
+
+    def test_a_409_for_another_reason_is_not_retried(self):
+        posts = [_claim_conflict("decision is required")]
+        rc, out, posted, _ = self._run([dict(self.ITEM)], posts)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 1)
+        self.assertIn("LOST:", out)
+
+    def test_a_non_object_409_body_is_not_a_claim_mismatch_and_does_not_raise(self):
+        # The same invariant the message path pins in
+        # `test_non_object_body_falls_back_to_the_generic_line`: a list, string,
+        # number or null body is valid JSON and must not raise out of the answer
+        # path. Reaching `body.get` on one would raise AttributeError instead of
+        # reporting the refusal.
+        for raw in (b'["not","an","object"]', b'"a string"', b'42', b'null'):
+            with self.subTest(body=raw):
+                err = urllib.error.HTTPError("u", 409, "conflict", {}, io.BytesIO(raw))
+                self.assertFalse(aa._claim_mismatch(err))
+
+    def test_a_non_object_error_field_is_not_a_claim_mismatch(self):
+        # `{"error": ...}` is the store's shape, but `error` itself may be a string
+        # and `details` a list; both parse fine and would raise on `.get`.
+        for raw in (b'{"error": "boom"}', b'{"error": {"details": []}}'):
+            with self.subTest(body=raw):
+                err = urllib.error.HTTPError("u", 409, "conflict", {}, io.BytesIO(raw))
+                self.assertFalse(aa._claim_mismatch(err))
+
+    def test_a_string_error_field_still_reports_the_refusal(self):
+        # `{"error": "boom"}` is a dict, so the cached branch in
+        # `store_error_code` takes it and then `.get("code")` on the STRING that
+        # `cached.get("error")` returns raises AttributeError -- outside that
+        # function's try, so it escaped the whole answer path. The pre-PR arm
+        # degraded gracefully here; the cache must not reintroduce the raise.
+        err = urllib.error.HTTPError(
+            "u", 409, "conflict", {}, io.BytesIO(b'{"error": "boom"}')
+        )
+        rc, out, posted, _ = self._run([dict(self.ITEM)], [err])
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(posted.call_count, 1)
+        self.assertIn("LOST:", out)
+
+
 if __name__ == "__main__":
     unittest.main()
