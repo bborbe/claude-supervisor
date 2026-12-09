@@ -10,10 +10,15 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: port `--delivered` and `--stop` to Go, with parity proven across eight golden cases
 - feat: port `manager-liveness.py --stood-down-past` to Go, with all four fixture cases proven byte-identical against the Python goldens
 - docs: add `docs/liveness-verdicts.md`, the contract for the three ported verdicts
 - test: add the liveness parity fixture harness — the frozen reference closure, the age-based recipe materialiser and the golden generator for porting the daemon's three exec'd liveness verdicts to Go
 - docs: add the liveness verdicts in Go spec
+
+## v0.423.0
+
+- feat: **`opened-recently` is a `claude-wrapper` subcommand, so the flagged-open batch's per-run memory stops paying a Python interpreter start.** `claude-wrapper opened-recently --subject "<name>" [--minutes 60] [--endpoint URL] [--now ISO] [--json]` prints the same tab-separated `<spawned_at>\t<session_id>\t<label>` row, the same `--json` document (Python's `json.dump(…, indent=2)` shape) and the same exit codes (`0` opened, `1` not opened, `2` the ledger could not be read or a usage error). The three load-bearing cases are ported: an unreadable ledger is exit 2 and never "not opened", the `⚙` status glyph and `uniqueTabName`'s ` (2)` suffix name the same subject, and a resume row counts as an open. It reads the ledger through the Go reader in `pkg/spawnledger.go` — the same three-state `{}` / nil / 404 contract — and reuses `pkg.StripStatusGlyph`. Parity is pinned by fixtures captured from the Python before its deletion (`testdata/cmdhelpers/opened_recently.json`, `capture_batch3.py`); one documented deviation: the unreachable-endpoint case pins the refusal line, not the Go client's cause wording. `scripts/opened-recently.py` and its test are deleted; `commands/open.md` names the Go command and gains `Bash(claude-wrapper:*)`. Change set: `pkg/openedrecently.go`, `pkg/openedrecently_test.go`, `main_subcmd_opened_recently.go`, `main_subcmd_opened_recently_test.go`, `testdata/cmdhelpers/`, `commands/open.md`, `scripts/opened-recently.py` (deleted), `scripts/tests/test_opened_recently.py` (deleted), `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
 
 ## v0.422.1
 
