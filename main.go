@@ -399,6 +399,8 @@ func main() {
 	}
 	// The expired-defer count is another one-shot: it reads, prints and exits.
 	maybeRunExpiredDefer(ctx)
+	// The a2a-liveness resolution is another one-shot: it reads, prints and exits.
+	maybeRunA2ALiveness(ctx)
 	// The sweep-buckets read is another one-shot: it reads, prints and exits.
 	maybeRunSweepBuckets(ctx)
 
