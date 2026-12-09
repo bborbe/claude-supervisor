@@ -1279,7 +1279,23 @@ type child struct {
 	session     Session
 	// events retains what the child has already emitted so a subscriber that
 	// arrives mid-turn still sees the turn it missed.
-	events []Event
+	//
+	// Each entry carries the size of the line it was decoded from, because the
+	// buffer is bounded by bytes as well as by count — see maxRetainedEventBytes.
+	events []retainedEvent
+	// eventBytes is the sum of the sizes of the retained events, maintained
+	// incrementally on publish so the byte bound costs one comparison per event
+	// instead of a walk of the buffer.
+	eventBytes int
+	// pendingEventBytes is the size of the line the tail goroutine is about to
+	// fold in.
+	//
+	// ⚠️ Only the tail goroutine writes it, immediately before applyLine, and
+	// applyLine reads it under c.mutex after that write in the same goroutine, so
+	// the value it sees is the one its own line produced. A caller that reaches
+	// apply any other way leaves it at zero, which the byte bound reads as a
+	// size-less event rather than as an enormous one.
+	pendingEventBytes int
 	// firstSeq is the sequence number of events[0]. Sequence numbers are line
 	// indexes in the event file, which is what makes them stable across a restart:
 	// a resume point handed to a client before the restart still names the same
@@ -1800,7 +1816,7 @@ func (c *child) tail() {
 		if err := json.Unmarshal(line, &event); err != nil {
 			return
 		}
-		c.apply(seq, event, replayed)
+		c.applyLine(seq, line, event, replayed)
 	}, func() bool { return c.procGone.Load() })
 }
 
@@ -1897,6 +1913,18 @@ func (c *child) reap(exitCode *int) {
 	// scanner-based reader would be a second, dead path with the pre-`seq` apply
 	// signature. Only the buffer release is kept.
 	c.events = nil
+	c.eventBytes = 0
+}
+
+// applyLine folds one event line into state, carrying the line's byte size so the
+// replay buffer can bound itself by memory rather than only by event count.
+//
+// The size is passed through the child rather than as an apply parameter because
+// apply has callers that hold no line (tests fold a map straight in); a size-less
+// fold simply retains nothing against the byte bound.
+func (c *child) applyLine(seq int, line []byte, event map[string]any, replayed bool) {
+	c.pendingEventBytes = len(line)
+	c.apply(seq, event, replayed)
 }
 
 // apply is the single place an event becomes state. Every branch is derived
@@ -1951,6 +1979,28 @@ func (c *child) apply(seq int, event map[string]any, replayed bool) {
 	c.publish(seq, Event(event))
 }
 
+// dropOverRetentionBounds reports how many of the oldest retained events must go
+// for the buffer to sit inside both bounds again.
+//
+// Two bounds, because either alone is the wrong cap: the count bound stops a
+// chatty child's slice from growing without limit, and the byte bound stops a
+// quiet child with a few huge lines from holding megabytes. Whichever is exceeded
+// first wins.
+//
+// The newest event is never dropped, even when it alone exceeds the byte bound. A
+// buffer trimmed to empty would report a gap for the very event that just
+// arrived, and one oversized line is a fact about the child, not a reason to stop
+// serving it.
+func (c *child) dropOverRetentionBounds() int {
+	drop := 0
+	for drop < len(c.events)-1 &&
+		(len(c.events)-drop > maxRetainedEvents || c.eventBytes > maxRetainedEventBytes) {
+		c.eventBytes -= c.events[drop].size
+		drop++
+	}
+	return drop
+}
+
 // publish retains one event for replay and hands it to every live subscriber.
 //
 // The caller must hold c.mutex — apply is the only caller, and it already does.
@@ -1971,9 +2021,10 @@ func (c *child) publish(seq int, event Event) {
 	if len(c.events) == 0 {
 		c.firstSeq = seq
 	}
-	c.events = append(c.events, event)
-	if len(c.events) > maxRetainedEvents {
-		drop := len(c.events) - maxRetainedEvents
+	size := c.pendingEventBytes
+	c.events = append(c.events, retainedEvent{event: event, size: size})
+	c.eventBytes += size
+	if drop := c.dropOverRetentionBounds(); drop > 0 {
 		// Compact in place. This previously read
 		//   c.events = append([]Event{}, c.events[len(c.events)-maxRetainedEvents:]...)
 		// which allocated a fresh maxRetainedEvents slice on EVERY event once the

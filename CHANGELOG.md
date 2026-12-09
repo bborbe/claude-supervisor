@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the per-child replay buffer is bounded by bytes, not only by event count.** `maxRetainedEvents` capped it at 4096 decoded `map[string]any` events per child, which is unbounded in memory: with `--include-partial-messages` a single turn emits thousands of `stream_event` lines and one line can carry a whole tool result. Measured 2026-12-09 on v0.422.0 with 29 live children, the retained maps were **94.68 MB of a 122.70 MB in-use heap** (pprof `inuse_space`, 77 %) and the process held **496-623 MB** against a 150 MB bar — the count cap was never the binding one. `publish` now carries each line's byte size and trims from the front until both `maxRetainedEvents` and the new `maxRetainedEventBytes` (256 KiB per child) hold, advancing `firstSeq` by exactly the number dropped; the newest event is never dropped, so one oversized line cannot empty the buffer. Change set: `pkg/events.go`, `pkg/supervisor.go`, `pkg/supervisor_subscribe.go`, `pkg/events_retention_test.go`, `CHANGELOG.md`. Task: 28809763-1222-4871-b564-7b90310317f9
+
 ## v0.425.0
 
 - feat: **stop readers prefer `running`**: the by-name open's page stand-down now reads the page's `running` field — an explicit false is the stand-down, and an absent `running` is not, so a pre-cutover page is unchanged. The legacy `stopped`/`stop_date` page pair and the `.stopped` marker stay as fallbacks until the cutover deletes them: a worker's bare stop writes `stopped: true` with no state file, so dropping the page read would let the by-name open resume a task the tick still holds.
