@@ -30,6 +30,7 @@ var registry = map[string]Func{
 	"goal-row-clause":      runGoalRowClause,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
+	"necessity-templates":  runNecessityTemplates,
 	"own-parks-routing":    runOwnParksRouting,
 	"provenance-sentence":  runProvenanceSentence,
 	"spawn-target":         runSpawnTarget,
