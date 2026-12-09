@@ -116,8 +116,8 @@ check-manager-proposal-row:
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
 
-check-handback-keys:
-	@python3 scripts/check-handback-keys.py
+check-handback-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-keys
 
 # The hand-back contract's ≤ 1 KB cap was prose only until 2026-11-17 — every leg could exceed
 # it on every round and nothing failed. This measures each registered leg's own `<output_format>`

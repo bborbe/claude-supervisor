@@ -30,6 +30,7 @@ var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
 	"gate-class-order":     runGateClassOrder,
 	"goal-row-clause":      runGoalRowClause,
+	"handback-keys":        runHandbackKeys,
 	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
 	"open-hand-run":        runOpenHandRun,
