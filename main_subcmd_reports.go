@@ -27,12 +27,35 @@ func init() {
 	registerSubcommand("pane-less-report", func(argv []string) int {
 		return runPaneLessReport(argv, os.Stdout, os.Stderr)
 	})
+	registerSubcommand("stamp-check", func(argv []string) int {
+		return runStampCheck(argv, os.Stdout, os.Stderr)
+	})
 	registerSubcommand("wake-misses", func(argv []string) int {
 		return runWakeMisses(argv, os.Stdout, os.Stderr)
 	})
 	registerSubcommand("undriven-plan", func(argv []string) int {
 		return runUndrivenPlan(argv, os.Stdin, os.Stdout, os.Stderr)
 	})
+}
+
+// runStampCheck is `stamp-check <tasks_dir> [--json]`. The flag may follow the
+// positional (the callers write it that way and argparse accepts it), so it is
+// lifted out before the FlagSet would stop at the positional.
+func runStampCheck(argv []string, out, errOut io.Writer) int {
+	var asJSON bool
+	var positional []string
+	for _, arg := range argv {
+		if arg == "--json" || arg == "-json" {
+			asJSON = true
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(errOut, "usage: stamp-check <tasks_dir> [--json]")
+		return 2
+	}
+	return pkg.RunStampCheck(positional[0], asJSON, out, errOut)
 }
 
 // runClosureNameSafe is `closure-name-safe <name>`: exit 0 safe, 1 unsafe, 2 usage.
