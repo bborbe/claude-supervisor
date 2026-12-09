@@ -304,6 +304,43 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"eligible"}))
 	})
 
+	ginkgo.It("continues past a refused resume (parked task) and resumes the eligible task", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) {
+				return []string{"parked", "eligible"}, nil
+			},
+			TaskStatus: func(context.Context, string) (string, error) { return "in_progress", nil },
+			Release:    func(context.Context, string) error { return nil },
+			Resume: func(_ context.Context, task string) error {
+				if task == "parked" {
+					return errors.New(ctx, `open refused: parked — "parked" is parked: defer_date 2026-12-10T17:55:00+01:00`)
+				}
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultResumed))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"eligible"}))
+	})
+
+	ginkgo.It("surfaces a refused resume when no task resumes", func() {
+		procedure := &DueParkWatchProcedure{
+			DueTasks:   func(context.Context) ([]string, error) { return []string{"parked"}, nil },
+			TaskStatus: func(context.Context, string) (string, error) { return "in_progress", nil },
+			Release:    func(context.Context, string) error { return nil },
+			Resume:     func(context.Context, string) error { return errors.New(ctx, "open refused: parked") },
+		}
+
+		_, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
 	ginkgo.It("surfaces a release failure when no task resumes", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"terminal"}, nil },
