@@ -1,5 +1,5 @@
 ---
-description: ONE round of the manager loop for ONE subject — reap the finished, nudge the stuck, spawn on the handover, classify, render and re-arm. The same round the manager loop's wakeup runs, and runnable by hand. Name via $1, else detected from the session; the branch (topic vs goal) is auto-detected, never guessed. Per the vault's Manager Session runbook.
+description: ONE round of the manager loop for ONE subject — reap the finished, nudge the stuck, spawn on the handover, classify, render and re-arm. The same round the wakeup runs, and runnable by hand. Name via $1, else detected from the session; the branch (topic vs goal) is auto-detected, never guessed. Manager Session runbook.
 allowed-tools:
   - Task
   - Skill
@@ -19,7 +19,7 @@ allowed-tools:
   - Bash(find:*)
   - Bash(date:*)
   - Bash(python3:*)
-  - Bash(attention-controller-board-count:*)
+  - Bash(claude-wrapper:*)
   - Bash(echo:*)
   - Bash(gh:*)
   - Bash(git tag:*)
