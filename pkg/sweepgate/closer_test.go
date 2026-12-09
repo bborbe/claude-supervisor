@@ -56,37 +56,19 @@ var _ = ginkgo.Describe("maps the closer exit codes", func() {
 		}
 	})
 
-	ginkgo.It("maps close-line.py exits to a line, a decline and an error", func() {
-		cases := []struct {
-			name    string
-			stdout  string
-			exit    int
-			err     error
-			want    string
-			wantErr bool
-		}{
-			{name: "line", stdout: "DONE — CLOSE session-1\n", exit: 0, want: "DONE — CLOSE session-1"},
-			{name: "declined", stdout: "candidate\n", exit: 1, want: ""},
-			{name: "unexpected", stdout: "", exit: 2, wantErr: true},
-			{name: "spawn-failure", stdout: "", exit: -1, err: stderrors.New("spawn failed"), wantErr: true},
-		}
-		for _, tc := range cases {
-			runner := &fakeExitRunner{stdout: []byte(tc.stdout), exitCode: tc.exit, err: tc.err}
-			result, err := CloseLine(ctx, runner, cfg, "Task", "session-1", "live", "open")
-			if tc.wantErr {
-				gomega.Expect(err).To(gomega.HaveOccurred())
-			} else {
-				gomega.Expect(err).NotTo(gomega.HaveOccurred())
-				gomega.Expect(result).To(gomega.Equal(tc.want))
-			}
-			ginkgo.GinkgoWriter.Printf("case=%s exit=%d result=%q", tc.name, tc.exit, result)
-		}
+	ginkgo.It("renders the close line in-process: a live verdict is runnable, absent declines", func() {
+		line, err := CloseLine(ctx, nil, cfg, "Task", "session-1", "live", "open")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(line).To(gomega.ContainSubstring("✅ DONE — CLOSE:"))
+
+		line, err = CloseLine(ctx, nil, cfg, "Task", "session-1", "absent", "open")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(line).To(gomega.Equal(""))
 	})
 
-	ginkgo.It("passes the task name as an argv element, never a shell string", func() {
-		runner := &fakeExitRunner{exitCode: 0, stdout: []byte("ok\n")}
-		_, err := CloseLine(ctx, runner, cfg, `evil $(rm -rf /) %s`, "session-1", "live", "open")
+	ginkgo.It("renders a task name verbatim (in-process, no shell)", func() {
+		line, err := CloseLine(ctx, nil, cfg, `evil $(rm -rf /) %s`, "session-1", "live", "open")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(runner.lastArgs).To(gomega.ContainElement(`evil $(rm -rf /) %s`))
+		gomega.Expect(line).To(gomega.ContainSubstring(`evil $(rm -rf /) %s`))
 	})
 })

@@ -12,11 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/bborbe/errors"
+	"github.com/bborbe/claude-supervisor/pkg/closeline"
 )
 
 // supervisorScriptsRel is the plugin clone's scripts directory, relative to the
@@ -118,34 +117,24 @@ func CloserOf(ctx context.Context, runner ExitRunner, cfg Config, sessionID stri
 
 // CloseLine renders the stamped close line through its one producer.
 //
-// Exit 0 returns the trimmed stdout; exit 1 returns "" with a nil error (the
-// producer declining is a normal outcome); any other exit or a spawn failure is
-// an error. The line is never hand-assembled here.
+// The render is in-process now — `pkg/closeline`, the port of `close-line.py`. A
+// runnable verdict returns the line; a candidate returns "" with a nil error (the
+// producer declining is a normal outcome). The line is never hand-assembled here.
 func CloseLine(
-	ctx context.Context,
-	runner ExitRunner,
+	_ context.Context,
+	_ ExitRunner,
 	cfg Config,
 	task, session, liveness, closer string,
 ) (string, error) {
-	stdout, exitCode, err := runner.Run(ctx,
-		pythonBin(), filepath.Join(scriptsDir(), "close-line.py"),
-		"--task", task,
-		"--session", session,
-		"--liveness", liveness,
-		"--closer", closer,
-	)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "close-line render failed")
+	now := time.Now().UTC()
+	if cfg.Now != nil {
+		now = cfg.Now.Now().Time()
 	}
-	switch exitCode {
-	case 0:
-		return strings.TrimRight(string(stdout), "\n"), nil
-	case 1:
-		return "", nil
-	default:
-		return "", errors.Errorf(ctx, "close-line render failed: exit %d: %s",
-			exitCode, strings.TrimSpace(string(stdout)))
+	line, runnable := closeline.Render(task, session, liveness, closer, now, closeline.PluginRoot(""))
+	if runnable {
+		return line, nil
 	}
+	return "", nil
 }
 
 // actionOrder is the concatenation order of the emitted lines.
