@@ -31,6 +31,7 @@ var registry = map[string]Func{
 	"goal-row-clause":      runGoalRowClause,
 	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
+	"open-hand-run":        runOpenHandRun,
 	"provenance-sentence":  runProvenanceSentence,
 	"round-gate-exit-code": runRoundGateExitCode,
 	"round-overlap":        runRoundOverlap,

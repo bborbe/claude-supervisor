@@ -63,8 +63,8 @@ check-spawn-target:
 
 # `/supervisor:open` is a thin caller of the wrapper's open endpoint. Fails if it regains a
 # spawn path of its own (the 2026-11-18 defect class) and fails if it loses the endpoint call.
-check-open-hand-run:
-	@python3 scripts/check-open-hand-run.py
+check-open-hand-run: $(CHECK_BIN)
+	@$(CHECK_BIN) open-hand-run
 
 check-worker-target: $(CHECK_BIN)
 	@$(CHECK_BIN) worker-target
