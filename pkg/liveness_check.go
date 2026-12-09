@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -75,20 +74,16 @@ func NewLivenessCheckConfig() CheckConfig {
 }
 
 // Check sweeps every armed subject and reports the lapses owed.
+//
+//nolint:funlen,gocognit,gocyclo,nestif // mirrors check()'s ledger loop branch for branch; the specs pin each
 func Check(cfg CheckConfig) (CheckResult, error) {
 	nowEpoch := float64(cfg.Now.UnixNano()) / 1e9
 	names, err := armedSubjects(cfg.StateDir)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	notified, err := readNotifiedLedger(cfg.StateDir)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	pending, err := readPendingLedger(cfg.StateDir)
-	if err != nil {
-		return CheckResult{}, err
-	}
+	notified := readNotifiedLedger(cfg.StateDir)
+	pending := readPendingLedger(cfg.StateDir)
 	notifiedBefore := copyFloatLedger(notified)
 	pendingBefore := copyAnyLedger(pending)
 
@@ -412,6 +407,3 @@ func anyEqual(a, b any) bool {
 	}
 	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
 }
-
-// parseIntText is the decimal parse the ledger uses.
-func parseIntText(text string) (int, error) { return strconv.Atoi(text) }

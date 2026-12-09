@@ -68,6 +68,8 @@ func NewWeztermPaneList(bin string) func(context.Context) []PaneInfo {
 //
 // ⚠️ **Every** record carrying the id is returned: a resumed session can leave a stale
 // twin, and the pane may be held by either.
+//
+//nolint:gocognit // a flat read over one directory; the nesting is the JSON guards
 func NewRegistryRecords(registryDir string) func(context.Context, string) []int {
 	return func(ctx context.Context, sessionID string) []int {
 		entries, err := os.ReadDir(registryDir)

@@ -247,6 +247,8 @@ func writeHighWater(stateDir, slug string, seconds float64) {
 // and stays out of the population entirely. A ring with too few heads returns false
 // rather than falling back to the mixed population — "no observed cadence" makes every
 // caller use the declared interval plus slack, which is the safe direction.
+//
+//nolint:gocognit // mirrors observed_period's four corrections; each has its own spec
 func ObservedPeriod(stateDir, slug string) (float64, bool) {
 	pairs := ReadArmPairs(stateDir, slug)
 	if len(pairs) > ArmsKeep {

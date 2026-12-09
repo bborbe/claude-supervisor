@@ -104,6 +104,8 @@ type FleetKeeperRun struct {
 // before the session verdict, so a deliberately stopped loop is never reported as a
 // dead manager; and the lapse timer is checked before the card, so a slow round is
 // never reported as a lapse.
+//
+//nolint:funlen,gocognit,gocyclo // mirrors main()'s branch table branch for branch; the specs pin each
 func RunFleetKeeper(
 	ctx context.Context,
 	now time.Time,
@@ -126,16 +128,14 @@ func RunFleetKeeper(
 			sentence += fmt.Sprintf("; the lapse since %s recovered",
 				isoClock(recovered.Since))
 		}
-		return reportKeeper(ctx, FleetKeeperVerdictOK, sentence, now, fx)
+		return reportKeeper(ctx, FleetKeeperVerdictOK, sentence, fx)
 
 	case "unknown":
 		item := fx.RaiseOnce(ctx, "unknown",
 			"The fleet keeper cannot read the digest ledger, so it cannot tell whether the "+
 				"fleet round is running. It is NOT treating that as healthy.",
 			detail, []string{FleetKeeperAcknowledgeOption})
-		return reportKeeper(ctx, FleetKeeperVerdictCannotTell,
-			fmt.Sprintf("%s — reported, never treated as fine%s", detail, cardSuffix(item)),
-			now, fx)
+		return reportKeeper(ctx, FleetKeeperVerdictCannotTell, fmt.Sprintf("%s — reported, never treated as fine%s", detail, cardSuffix(item)), fx)
 	}
 
 	// ---- stale ----
@@ -146,7 +146,7 @@ func RunFleetKeeper(
 		}
 		return reportKeeper(ctx, FleetKeeperVerdictStopped,
 			"the fleet loop was stood down with /supervisor:stop — a deliberate stop, "+
-				"not a lapse; left alone until it is re-armed", now, fx)
+				"not a lapse; left alone until it is re-armed", fx)
 	}
 
 	sessionID, hasSession := fx.FleetSession(ctx)
@@ -171,7 +171,7 @@ func RunFleetKeeper(
 			return reportKeeper(ctx, FleetKeeperVerdictPending, fmt.Sprintf(
 				"fleet manager was restarted fresh %ds ago on the operator's answer; session %s "+
 					"is the one the keeper stopped, so its ABSENT reading is not carded",
-				int(nowEpoch-freshFirstTry(ctx, fx)), cutRunes(sessionID, 8)), now, fx)
+				int(nowEpoch-freshFirstTry(ctx, fx)), cutRunes(sessionID, 8)), fx)
 		}
 		condition := "absent-" + cutRunes(sessionID, 8)
 		// This card carries an ACTION, so an unreadable stop state is said ON it: a
@@ -193,7 +193,7 @@ func RunFleetKeeper(
 		}
 		return reportKeeper(ctx, FleetKeeperVerdictDead, fmt.Sprintf(
 			"fleet manager %s is ABSENT — reported%s",
-			cutRunes(sessionID, 8), cardSuffix(item)), now, fx)
+			cutRunes(sessionID, 8), cardSuffix(item)), fx)
 	}
 
 	lapse, hasLapse := fx.LoadLapse(ctx)
@@ -208,7 +208,7 @@ func RunFleetKeeper(
 					"reported. The fleet round is stale right now.",
 				detail, []string{FleetKeeperAcknowledgeOption})
 			return reportKeeper(ctx, FleetKeeperVerdictCannotTell,
-				fmt.Sprintf("cannot persist lapse state — reported%s", cardSuffix(item)), now, fx)
+				fmt.Sprintf("cannot persist lapse state — reported%s", cardSuffix(item)), fx)
 		}
 	}
 
@@ -216,7 +216,7 @@ func RunFleetKeeper(
 	if held < FleetKeeperReportAfter.Seconds() {
 		return reportKeeper(ctx, FleetKeeperVerdictPending, fmt.Sprintf(
 			"stale for %ds of the %ds that make a lapse — possibly a slow but healthy round; "+
-				"not reported yet", int(held), int(FleetKeeperReportAfter.Seconds())), now, fx)
+				"not reported yet", int(held), int(FleetKeeperReportAfter.Seconds())), fx)
 	}
 
 	lapseDay := int(held / 86400)
@@ -226,7 +226,7 @@ func RunFleetKeeper(
 		}
 		return reportKeeper(ctx, FleetKeeperVerdictReported, fmt.Sprintf(
 			"lapse since %s already reported%s; nothing more until it recovers",
-			isoClock(lapse.Since), cardSuffix(lapse.Reported)), now, fx)
+			isoClock(lapse.Since), cardSuffix(lapse.Reported)), fx)
 	}
 
 	who := "no registered fleet manager"
@@ -269,7 +269,7 @@ func RunFleetKeeper(
 		// loudly and leave the lapse unmarked so the next tick retries.
 		return reportKeeper(ctx, FleetKeeperVerdictCannotTell, fmt.Sprintf(
 			"stale for %ds — lapse NOT reported: notify failed, will retry next tick%s",
-			int(held), note), now, fx)
+			int(held), note), fx)
 	}
 	lapse.Reported = item
 	lapse.ReportedDay = lapseDay
@@ -279,8 +279,7 @@ func RunFleetKeeper(
 		note += " (reported-marker not persisted; next tick re-posts under the same key)"
 	}
 	return reportKeeper(ctx, FleetKeeperVerdictReported, fmt.Sprintf(
-		"stale for %ds — lapse reported for %s%s%s", int(held), who, cardSuffix(item), note),
-		now, fx)
+		"stale for %ds — lapse reported for %s%s%s", int(held), who, cardSuffix(item), note), fx)
 }
 
 // suppressAbsent reports whether the ABSENT card is suppressed because the keeper
@@ -332,7 +331,7 @@ func unclearableKeeper(
 			"would make the NEXT fleet lapse or condition look already handled, so it would "+
 			"never be reported.", detail, []string{FleetKeeperAcknowledgeOption})
 	return reportKeeper(ctx, FleetKeeperVerdictCannotTell,
-		fmt.Sprintf("cannot clear lapse state — reported%s", cardSuffix(item)), now, fx)
+		fmt.Sprintf("cannot clear lapse state — reported%s", cardSuffix(item)), fx)
 }
 
 // reportKeeper is the shape every branch ends with: the verdict pair, logged.
@@ -340,7 +339,6 @@ func reportKeeper(
 	ctx context.Context,
 	word FleetKeeperVerdict,
 	sentence string,
-	now time.Time,
 	fx FleetKeeperEffects,
 ) FleetKeeperRun {
 	fx.Logf(ctx, fmt.Sprintf("%s — %s", word, sentence))

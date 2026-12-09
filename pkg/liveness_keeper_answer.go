@@ -52,6 +52,8 @@ type FleetKeeperAnswerEffects struct {
 // It returns whether the resume RAN. `false` covers every no-op: an already-consumed
 // answer, an answer that is not ours, a held answer inside the defer window, and an
 // answer consumed unrun.
+//
+//nolint:funlen // mirrors act_on_answer's ordered steps; the ORDER is the guard and is asserted
 func ActOnAnswer(
 	ctx context.Context,
 	now time.Time,

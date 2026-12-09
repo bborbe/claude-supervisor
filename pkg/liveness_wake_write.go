@@ -69,6 +69,8 @@ func ComposerLine(text string) (string, bool) {
 }
 
 // TypeWake types the wake prompt and CONFIRMS it left the composer.
+//
+//nolint:gocognit // mirrors wake()'s confirmation loop; each outcome has its own spec
 func TypeWake(
 	ctx context.Context,
 	paneID, prompt string,

@@ -343,7 +343,7 @@ func saveFleetLapse(stateDir string, lapse *FleetKeeperLapse) bool {
 
 // clearFleetLapse removes `lapse.json`. A missing file is success.
 func clearFleetLapse(stateDir string) bool {
-	err := os.Remove(filepath.Join(stateDir, "lapse.json"))
+	err := os.Remove(filepath.Join(stateDir, "lapse.json")) //nolint:gosec // G703: stateDir is this package's own state directory
 	return err == nil || os.IsNotExist(err)
 }
 
@@ -379,7 +379,7 @@ func saveFleetEpisodes(stateDir string, episodes map[string]map[string]any) bool
 // ⚠️ A record that survives keeps its `item`, and `raiseOnce` returns early on that —
 // so the next episode of the same condition would get NO card.
 func clearFleetEpisodes(stateDir string) bool {
-	err := os.Remove(filepath.Join(stateDir, "episodes.json"))
+	err := os.Remove(filepath.Join(stateDir, "episodes.json")) //nolint:gosec // G703: stateDir is this package's own state directory
 	return err == nil || os.IsNotExist(err)
 }
 
@@ -391,10 +391,12 @@ func appendFleetKeeperHeartbeat(stateDir string, now time.Time) {
 
 // appendFleetKeeperLog appends one line to the keeper's own log. Never fails a tick.
 func appendFleetKeeperLog(stateDir, line string, now time.Time) {
+	//nolint:gosec // G301: 0755 matches the reference's own state directory
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return
 	}
 	path := filepath.Join(stateDir, "keeper.log")
+	//nolint:gosec // G302: the keeper log is world-readable by design, as the reference wrote it
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
@@ -493,6 +495,8 @@ func pollCardAnswer(ctx context.Context, itemID string) (string, float64, bool) 
 // `retryable` says whether a miss may be waited out: an entry carrying the id means the
 // session is ALIVE and an unmeasurable transcript never improves, both final; a
 // half-written registry file and a too-fresh transcript are transient.
+//
+//nolint:gocognit // mirrors death_corroborated branch for branch; the specs pin each limb
 func corroborateDeath(sessionsDir, projectsDir, sessionID string, nowEpoch float64) (bool, string, bool) {
 	entries, err := os.ReadDir(sessionsDir)
 	if err != nil {
@@ -502,6 +506,7 @@ func corroborateDeath(sessionsDir, projectsDir, sessionID string, nowEpoch float
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
+		//nolint:gosec // G703: sessionsDir is the operator's registry, entry.Name() comes from ReadDir
 		raw, readErr := os.ReadFile(filepath.Join(sessionsDir, entry.Name()))
 		if readErr != nil {
 			return false, "registry entry " + entry.Name() + " could not be parsed", true
@@ -647,9 +652,10 @@ func NewAttentionAskPoster(script string) func(
 	ctx context.Context, dedupKey, payload string, options []string,
 ) string {
 	return func(ctx context.Context, dedupKey, payload string, options []string) string {
-		argv := []string{"post",
+		argv := make([]string, 0, 9+2*len(options))
+		argv = append(argv, "post",
 			"--producer-id", FleetKeeperProducerID, "--producer-kind", "cron",
-			"--dedup-key", dedupKey, "--payload", payload}
+			"--dedup-key", dedupKey, "--payload", payload)
 		for _, option := range options {
 			argv = append(argv, "--option", option)
 		}

@@ -256,12 +256,10 @@ var _ = ginkgo.Describe("--delivered", func() {
 
 		// The ledger is the real subject of this test, and it is not golden-backed:
 		// a port that printed the right line and wrote nothing would pass the golden.
-		pending, err := readPendingLedger(stateDir)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		pending := readPendingLedger(stateDir)
 		gomega.Expect(pending).NotTo(gomega.HaveKey("goal--a"))
 
-		notified, err := readNotifiedLedger(stateDir)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		notified := readNotifiedLedger(stateDir)
 		gomega.Expect(notified).To(gomega.HaveKeyWithValue("goal--a", crossing))
 	})
 })

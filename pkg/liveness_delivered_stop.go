@@ -92,20 +92,14 @@ type DeliveredResult struct {
 // A slug with no pending entry is not an error — the sender acks every slug it was
 // told about, and one can be superseded between the check and the ack.
 func Delivered(ctx context.Context, stateDir, slug string) (DeliveredResult, error) {
-	pending, err := readPendingLedger(stateDir)
-	if err != nil {
-		return DeliveredResult{}, errors.Wrap(ctx, err, "read pending ledger failed")
-	}
+	pending := readPendingLedger(stateDir)
 	entry, found := pending[slug]
 	if !found {
 		return DeliveredResult{Message: "not-pending " + slug}, nil
 	}
 	delete(pending, slug)
 
-	notified, err := readNotifiedLedger(stateDir)
-	if err != nil {
-		return DeliveredResult{}, errors.Wrap(ctx, err, "read notified ledger failed")
-	}
+	notified := readNotifiedLedger(stateDir)
 	// A missing or non-numeric crossing cannot start a new lapse, so 0 is the
 	// reference's own fallback and keeps the ack from wedging.
 	notified[slug] = crossingOf(entry)
@@ -194,7 +188,7 @@ func Stop(
 		}
 	}
 
-	migrated, err := writeStandDownMarker(ctx, stateDir, subject, branch, slug, now)
+	migrated, err := writeStandDownMarker(stateDir, subject, slug, now)
 	if err != nil {
 		return result, errors.Wrap(ctx, err, "write stand-down marker failed")
 	}
@@ -207,8 +201,7 @@ func Stop(
 // writeStandDownMarker performs the reference's three writes and returns the
 // stderr lines the legacy migration emitted.
 func writeStandDownMarker(
-	ctx context.Context,
-	stateDir, subject, branch, slug string,
+	stateDir, subject, slug string,
 	now time.Time,
 ) ([]string, error) {
 	// The marker's format is the one `--stood-down-past` parses. Writing a
@@ -270,29 +263,29 @@ func migrateLegacy(stateDir, subject, slug string) []string {
 // readPendingLedger reads the owed set. An unreadable or malformed file reads as
 // empty, which is the reference's own behaviour — the alternative is a tick that
 // cannot ack anything at all.
-func readPendingLedger(stateDir string) (map[string]map[string]any, error) {
+func readPendingLedger(stateDir string) map[string]map[string]any {
 	raw, err := os.ReadFile(filepath.Join(stateDir, PendingFile))
 	if err != nil {
-		return map[string]map[string]any{}, nil
+		return map[string]map[string]any{}
 	}
 	out := map[string]map[string]any{}
 	if unmarshalErr := json.Unmarshal(raw, &out); unmarshalErr != nil {
-		return map[string]map[string]any{}, nil
+		return map[string]map[string]any{}
 	}
-	return out, nil
+	return out
 }
 
 // readNotifiedLedger reads the reported set.
-func readNotifiedLedger(stateDir string) (map[string]float64, error) {
+func readNotifiedLedger(stateDir string) map[string]float64 {
 	raw, err := os.ReadFile(filepath.Join(stateDir, NotifiedFile))
 	if err != nil {
-		return map[string]float64{}, nil
+		return map[string]float64{}
 	}
 	out := map[string]float64{}
 	if unmarshalErr := json.Unmarshal(raw, &out); unmarshalErr != nil {
-		return map[string]float64{}, nil
+		return map[string]float64{}
 	}
-	return out, nil
+	return out
 }
 
 // writePendingLedger writes the owed set with sorted keys, as the reference does.
@@ -323,11 +316,13 @@ func sortedFloatMap(in map[string]float64) map[string]float64 { return in }
 
 // writeAtomic writes a file by rename, so a reader never sees a half-written one.
 func writeAtomic(stateDir, name, text string) error {
+	//nolint:gosec // G301: 0755 matches the reference's own state directory
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return err
 	}
 	path := filepath.Join(stateDir, name)
 	tmp := path + ".tmp"
+	//nolint:gosec // G306: 0644 matches the reference's own state files
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		return err
 	}
@@ -337,6 +332,8 @@ func writeAtomic(stateDir, name, text string) error {
 // cutRunes shortens a string to at most n runes with NO ellipsis, because the
 // reference's refusal prints `c[:8]` verbatim. The package's `truncateRunes`
 // appends "…" and is the wrong tool here.
+//
+//nolint:unparam // every caller passes 8: the reference prints c[:8] verbatim
 func cutRunes(value string, n int) string {
 	runes := []rune(value)
 	if len(runes) <= n {

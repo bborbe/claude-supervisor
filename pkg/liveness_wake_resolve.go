@@ -55,6 +55,8 @@ type ManagerCandidate struct {
 
 // RegisteredCandidates lists every registration naming the subject, from BOTH
 // registries, newest first.
+//
+//nolint:gocognit,nestif // mirrors registered_candidates over BOTH registries; the union spec pins it
 func RegisteredCandidates(
 	managerStateDir, sessionMarkerDir, subject, tier string,
 ) []ManagerCandidate {

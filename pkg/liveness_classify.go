@@ -103,6 +103,8 @@ type ClassifyConfig struct {
 // neither is a lapse and nothing restarts either. Past the hard cap a moving
 // transcript reads LAPSED — the manager is alive but will not be woken again, which
 // is a lapse to report and still not a restart. Only STALE and INVALID are acted on.
+//
+//nolint:funlen,gocognit,gocyclo,maintidx,nestif // mirrors classify() branch for branch; each branch has its own spec
 func Classify(cfg ClassifyConfig, slug string) (ManagerLivenessState, string) {
 	stoppedPath, stoppedLegacy := ResolveRecord(cfg.StateDir, slug, "stopped")
 	stopped := fileExists(stoppedPath)
@@ -343,6 +345,7 @@ func workAge(stateDir, projectsDir, slug string, nowEpoch float64) (int, bool) {
 	if !ok {
 		return 0, false
 	}
+	//nolint:gosec // G703: sid is validated by sessionIDShape above, so no separator or traversal
 	matches, globErr := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl"))
 	if globErr != nil || len(matches) == 0 {
 		return 0, false
@@ -376,6 +379,8 @@ func workAge(stateDir, projectsDir, slug string, nowEpoch float64) (int, bool) {
 // The namespace is deliberately flat and the classifier has no vault to scope by, so
 // a same-named goal in another vault can keep this heartbeat fresh for up to
 // GateSubjectFreshSeconds. Bounded, not new.
+//
+//nolint:gocognit // mirrors gate_watched's two-signal read; the spec pins both
 func gateWatched(gateLoopStateDir, slug string, nowEpoch float64) (int, bool, bool) {
 	base := slug
 	if idx := strings.Index(slug, "--"); idx >= 0 {
@@ -427,7 +432,7 @@ func isoUTC(epoch float64) string {
 
 // fileExists reports whether a path is present.
 func fileExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) //nolint:gosec // G703: stateDir is this package's own state directory
 	return err == nil
 }
 

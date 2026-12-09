@@ -123,8 +123,7 @@ var _ = ginkgo.Describe("check", func() {
 			gomega.Expect(result.Lines).To(gomega.HaveLen(1))
 			gomega.Expect(result.Lines[0]).To(gomega.HavePrefix("RECOVERED goal--a OK age=60s"))
 
-			notified, err := readNotifiedLedger(f.stateDir)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			notified := readNotifiedLedger(f.stateDir)
 			gomega.Expect(notified).NotTo(gomega.HaveKey("goal--a"))
 		})
 
@@ -183,8 +182,7 @@ var _ = ginkgo.Describe("check", func() {
 			gomega.Expect(result.Lines).To(gomega.BeEmpty(),
 				"a deliberate stop that ends is not a lapse anyone recovered from")
 
-			pending, err := readPendingLedger(f.stateDir)
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			pending := readPendingLedger(f.stateDir)
 			gomega.Expect(pending).NotTo(gomega.HaveKey("goal--a"))
 		})
 	})
