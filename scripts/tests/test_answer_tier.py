@@ -52,14 +52,16 @@ class FleetManagerSessionTest(unittest.TestCase):
 
 class ResolveTest(unittest.TestCase):
     def test_a_worker_with_no_task_file_is_owned_by_the_fleet(self):
+        # `ledger={}` is "the ledger was read and carries no row for w1".
         registry = {"fleet": {"name": at.fb.ROOT_NAME}}
-        tier, expected, _reason = at.resolve("w1", registry, titles={}, meta={}, roots=[])
+        tier, expected, _reason = at.resolve(
+            "w1", registry, titles={}, meta={}, roots=[], ledger={})
         self.assertEqual(tier, "fleet")
         self.assertEqual(expected, "fleet")
 
     def test_no_task_file_and_no_fleet_manager_is_cannot_tell(self):
         tier, expected, _reason = at.resolve(
-            "w1", {"s2": {"name": "Other"}}, titles={}, meta={}, roots=[])
+            "w1", {"s2": {"name": "Other"}}, titles={}, meta={}, roots=[], ledger={})
         self.assertEqual(tier, at.CANNOT_TELL)
         self.assertEqual(expected, "")
 
@@ -70,6 +72,73 @@ class ResolveTest(unittest.TestCase):
             titles={}, meta=meta, roots=["/v"])
         self.assertEqual(tier, at.CANNOT_TELL)
         self.assertEqual(expected, "")
+
+
+class SpawnLedgerTest(unittest.TestCase):
+    """`worker not in meta` — the spawn ledger read (SC2, SC3).
+
+    The red case: a worker absent from the task index whose ledger row names a live
+    spawner must resolve to that spawner, not to fleet. The cannot-tell cases: no
+    row, a row with no spawner, an unreadable ledger and a dead spawner all stay
+    fleet, so the read can never turn an unknown into a false owner.
+    """
+
+    REGISTRY = {
+        "fleet": {"name": at.fb.ROOT_NAME},
+        "spawner": {"name": "⚙ some worker"},
+    }
+
+    def _resolve(self, ledger):
+        return at.resolve(
+            "w1", self.REGISTRY, titles={}, meta={}, roots=[], ledger=ledger)
+
+    def test_a_live_spawner_wins_over_the_fleet_fallback(self):
+        ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
+        tier, expected, reason = self._resolve(ledger)
+        self.assertEqual(tier, at.SPAWNER)
+        self.assertEqual(expected, "spawner")
+        self.assertIn("spawn ledger", reason)
+
+    def test_the_old_parent_session_spelling_is_honoured(self):
+        ledger = {"w1": {"session_id": "w1", "parent_session": "spawner"}}
+        tier, expected, _reason = self._resolve(ledger)
+        self.assertEqual(tier, at.SPAWNER)
+        self.assertEqual(expected, "spawner")
+
+    def test_no_ledger_row_still_falls_to_fleet(self):
+        tier, expected, _reason = self._resolve({})
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
+    def test_a_row_naming_no_spawner_still_falls_to_fleet(self):
+        tier, expected, _reason = self._resolve({"w1": {"session_id": "w1"}})
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
+    def test_an_unreadable_ledger_still_falls_to_fleet(self):
+        tier, expected, _reason = self._resolve(None)
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
+    def test_a_dead_spawner_still_falls_to_fleet(self):
+        ledger = {"w1": {"session_id": "w1", "spawner_session_id": "gone"}}
+        tier, expected, _reason = self._resolve(ledger)
+        self.assertEqual(tier, "fleet")
+        self.assertEqual(expected, "fleet")
+
+    def test_the_ledger_never_overrides_an_indexed_worker(self):
+        # Control (SC2): a worker the vault CAN answer resolves through managed_by,
+        # even when a ledger row names a spawner — the read is scoped to the branch
+        # where the vault answers nothing.
+        meta = {"w1": {"title": "T", "path": "/v/tasks/T.md"}}
+        ledger = {"w1": {"session_id": "w1", "spawner_session_id": "spawner"}}
+        index = _Index("goal", "Ship It")
+        with mock.patch.object(at.owner, "of_subject", return_value=_Own("owner", "goal-mgr")):
+            tier, expected, _reason = at.resolve(
+                "w1", self.REGISTRY, titles={}, meta=meta, roots=["/v"],
+                index_for=lambda _vault: index, ledger=ledger)
+        self.assertEqual(tier, "goal")
+        self.assertEqual(expected, "goal-mgr")
 
 
 class _Own:
@@ -149,13 +218,15 @@ class ManagedByTest(unittest.TestCase):
 class VerdictTest(unittest.TestCase):
     def test_allows_the_expected_tier(self):
         registry = {"fleet": {"name": at.fb.ROOT_NAME}}
-        out, code = at.verdict("w1", "fleet", registry, titles={}, meta={}, roots=[])
+        out, code = at.verdict(
+            "w1", "fleet", registry, titles={}, meta={}, roots=[], ledger={})
         self.assertTrue(out["allowed"])
         self.assertEqual(code, 0)
 
     def test_refuses_a_different_answerer(self):
         registry = {"fleet": {"name": at.fb.ROOT_NAME}}
-        out, code = at.verdict("w1", "spawner", registry, titles={}, meta={}, roots=[])
+        out, code = at.verdict(
+            "w1", "spawner", registry, titles={}, meta={}, roots=[], ledger={})
         self.assertFalse(out["allowed"])
         self.assertEqual(code, 1)
         self.assertEqual(out["expected"], "fleet")

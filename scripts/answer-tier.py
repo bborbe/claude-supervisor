@@ -3,7 +3,8 @@
 
     goal        — the worker's goal manager
     topic       — the topic that declares the worker's goal
-    fleet       — the Fleet Manager, when neither tier above is live
+    spawner     — the manager whose spawn ledger row opened a worker with no task file
+    fleet       — the Fleet Manager, when no tier above is live
     cannot-tell — the tier could not be resolved
 
 One JSON object on stdout:
@@ -30,6 +31,16 @@ manager over a goal manager that may be live, which is the second-keeper defect
 calls this to learn the expected tier. Refusing the spawner without a delivery
 path would strand the worker on the 15-minute deny, so the caller surfaces a
 mismatch rather than blocking on one until the routing exists.
+
+⚠️ **The spawn ledger is read only where the vault cannot answer.** A worker with
+no task file has no goal and no topic by construction, so today's ladder falls
+straight to fleet — and a freshly spawned worker is exactly that worker, because
+its task page still names its predecessor. The spawn edge is on the ledger and is
+the one input constant across every park such a worker raises (measured
+2026-12-09: 31 delivered manager turns to one spawner for a worker the store typed
+to fleet). The read sits INSIDE `worker not in meta` on purpose: above it, a fleet
+manager that happened to spawn a worker would outrank that worker's own goal
+manager, reversing the documented model for the population that works today.
 """
 
 import argparse
@@ -52,8 +63,18 @@ def _load(name, filename):
 fb = _load("fleet_board", "fleet-board.py")
 owner = _load("owner", "owner.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
+# The ONE ledger reader and the ONE `spawner_of` reader — never a second client and
+# never a second spelling of the spawn edge (`own-park-check.py` already reads both).
+sl = _load("spawn_ledger", "spawn-ledger.py")
+opc = _load("own_park_check", "own-park-check.py")
 
 CANNOT_TELL = "cannot-tell"
+SPAWNER = "spawner"
+
+#: Sentinel for "read the ledger live". A plain `None` default cannot carry it: an
+#: injected `None` means "the ledger was unreadable", which must fall to fleet, while
+#: an injected `{}` means "read it, no row" — three distinct answers, not two.
+_LIVE = object()
 
 
 def vault_root_for(path, roots):
@@ -79,6 +100,31 @@ def fleet_manager_session(registry):
     return ""
 
 
+def spawner_session(worker, registry, ledger):
+    """The live manager that spawned `worker`, from the ledger — or `''`.
+
+    ⚠️ **Liveness comes from the registry, never from the row.** The ledger's own
+    `status` is not a liveness source (measured 2026-10-01: 824 of 1075 entries read
+    `running` against 26 live registry sessions), so a row naming a spawner that has
+    since exited must not out-rank a live Fleet Manager. The registry is the store
+    `fleet_manager_session` already reads, and it is the only one that answers "is
+    this session running now".
+
+    ⚠️ **Every unknown is `''`, so the caller falls to fleet exactly as it did before
+    this read existed.** An unreadable ledger (`None`), a missing row, a row with no
+    spawner under either spelling, and a dead spawner are all `''` — the change can
+    turn a known spawner into an expected tier, never an unknown into a false owner.
+    """
+    if not ledger:
+        return ""
+    spawner = opc.spawner_of(ledger.get(worker))
+    if not spawner:
+        return ""
+    if spawner not in registry:
+        return ""
+    return spawner
+
+
 def _managed_by_owner(vault, index, managed_by):
     """`(kind, Ownership|None)` for a task's `managed_by` subject, or `(None, None)`.
 
@@ -96,19 +142,31 @@ def _managed_by_owner(vault, index, managed_by):
     return kind, owner.of_subject(vault, title, kind)
 
 
-def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None):
+def resolve(worker, registry, titles=None, meta=None, roots=None, index_for=None, ledger=_LIVE):
     """`(tier, expected_session_id, reason)` for one worker.
 
-    `registry` is the session registry; the task index, vault roots and vault
-    index are injectable so a test can drive this without a live fleet. When they
-    are omitted the live readers are used.
+    `registry` is the session registry; the task index, vault roots, vault index and
+    spawn ledger are injectable so a test can drive this without a live fleet. When
+    they are omitted the live readers are used; an injected `ledger=None` means the
+    ledger could not be read, and falls to fleet rather than to a live read.
     """
     if titles is None or meta is None:
         titles, meta = fs.build_task_index()
     if roots is None:
         roots = fb._vault_roots()
     if worker not in meta:
-        # No task file: no goal and no topic name it, so the fleet owns it.
+        # No task file: no goal and no topic name it. The spawn ledger is the one
+        # edge that still answers who opened it — a freshly spawned worker hits this
+        # branch while its task page still names its predecessor.
+        rows = sl.read_ledger() if ledger is _LIVE else ledger
+        spawner = spawner_session(worker, registry, rows)
+        if spawner:
+            return SPAWNER, spawner, (
+                "the worker has no task file, but the spawn ledger names %s as the "
+                "manager that opened it" % spawner
+            )
+        # No ledger row, no spawner on the row, an unreadable ledger, or a dead
+        # spawner: the fleet owns it, exactly as before the ledger was read.
         sid = fleet_manager_session(registry)
         if not sid:
             return CANNOT_TELL, "", "the worker has no task file and no Fleet Manager is registered"
