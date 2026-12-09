@@ -590,7 +590,8 @@ class RowCards(unittest.TestCase):
             self.assertNotIn("Delta" if card["name"] == "Alpha" else "Alpha", card["payload"])
 
     def test_options_are_the_design_pair_per_kind(self):
-        by = {c["name"]: c for c in fb.row_cards(self.PLAN)}
+        plan = dict(self.PLAN, slot={"count": 1, "target": 10})
+        by = {c["name"]: c for c in fb.row_cards(plan)}
         self.assertEqual(by["Alpha"]["options"], ["approve and open", "not now"])
         self.assertEqual(by["Alpha"]["recommend"], "approve and open")
         self.assertEqual(by["Delta"]["options"], ["start now", "leave as hold"])
@@ -626,6 +627,108 @@ class RowCards(unittest.TestCase):
         self.assertEqual(fb.row_cards(plan)[0]["liveness_ref"], "owner:s-owner")
         plan["blockers"][0]["freed_managers"] = []
         self.assertEqual(fb.row_cards(plan)[0]["liveness_ref"], "")
+
+
+class Recommendation(unittest.TestCase):
+    """A card recommends opening a session only when a slot is free, and says why to start.
+
+    Every case goes through `row_cards(plan)` — the function whose output the round posts — so a
+    predicate tested on its own cannot pass while the card still recommends unconditionally.
+    """
+
+    def plan(self, slot, frees=("Run", "Wait"), frees_live=("Run",), action="decide"):
+        p = plan_of(("Blocker", action))
+        p["blockers"][0]["frees"] = list(frees)
+        p["blockers"][0]["frees_live"] = list(frees_live)
+        if slot is not None:
+            p["slot"] = slot
+        return p
+
+    def card(self, slot, **kw):
+        return fb.row_cards(self.plan(slot, **kw))[0]
+
+    def test_a_free_slot_recommends_start_now(self):
+        c = self.card({"count": 18, "target": 90})
+        self.assertEqual(c["recommend"], "start now")
+        self.assertIn("A session slot is free (18 of 90 workers)", c["payload"])
+
+    def test_a_full_fleet_recommends_nothing(self):
+        for count in (90, 95):
+            c = self.card({"count": count, "target": 90})
+            self.assertEqual(c["recommend"], "", count)
+            self.assertIn(f"No session slot is free ({count} of 90 workers)", c["payload"])
+
+    def test_an_unknown_read_recommends_nothing(self):
+        for slot in (None, {"count": None, "target": 90}, {"count": 3, "target": None}, {}):
+            c = self.card(slot)
+            self.assertEqual(c["recommend"], "", slot)
+            self.assertIn("could not be read", c["payload"])
+
+    def test_an_unlimited_target_has_room(self):
+        self.assertEqual(self.card({"count": 500, "target": "unlimited"})["recommend"], "start now")
+
+    def test_the_approve_option_follows_the_same_gate(self):
+        self.assertEqual(self.card({"count": 1, "target": 2}, action="approve")["recommend"],
+                         "approve and open")
+        self.assertEqual(self.card({"count": 2, "target": 2}, action="approve")["recommend"], "")
+
+    def test_the_options_never_change_with_the_slot(self):
+        full = self.card({"count": 9, "target": 9})
+        free = self.card({"count": 1, "target": 9})
+        self.assertEqual(full["options"], free["options"])
+
+    def test_payload_names_each_freed_rows_state_running_first(self):
+        payload = self.card({"count": 1, "target": 9}, frees=("Alpha", "Zulu"),
+                            frees_live=("Zulu",))["payload"]
+        self.assertIn(
+            "which unblocks 2 rows: Zulu (running, cannot continue without it), "
+            "Alpha (flagged, waiting).", payload)
+
+    def test_classify_marks_a_freed_row_live_from_its_own_session(self):
+        api = FakeAPI([
+            task("Blocker", status="next", phase="todo"),
+            task("Run", flag=True, blocked_by=["Blocker"], session="s-run"),
+            task("Wait", flag=True, blocked_by=["Blocker"]),
+        ])
+        index = fb.Index(fetch=api, base="http://localhost:9091")
+        plan = fb.classify(census(blocked("Run", "Blocker"), blocked("Wait", "Blocker")), index,
+                           {"s-run"}, manager_of=lambda vault, subject: "m",
+                           slot={"count": 1, "target": 5})
+        b = plan["blockers"][0]
+        self.assertEqual(b["frees_live"], ["Run"])
+        self.assertEqual(plan["slot"], {"count": 1, "target": 5})
+        self.assertEqual(fb.row_cards(plan)[0]["recommend"], "start now")
+
+
+class ReadSlot(unittest.TestCase):
+    """The slot read reports what the two owning scripts print, and `None` on any failure."""
+
+    class R:
+        def __init__(self, out, rc=0):
+            self.stdout, self.returncode = out, rc
+
+    def runner(self, count, target):
+        def run(cmd):
+            return count if "worker-sessions.py" in cmd[1] else target
+        return run
+
+    def test_both_reads_parse(self):
+        self.assertEqual(fb.read_slot(self.runner(self.R("18\n"), self.R("90\n"))),
+                         {"count": 18, "target": 90})
+
+    def test_unlimited_target_is_kept(self):
+        self.assertEqual(fb.read_slot(self.runner(self.R("3"), self.R("unlimited")))["target"],
+                         "unlimited")
+
+    def test_a_failed_or_garbled_read_is_none(self):
+        slot = fb.read_slot(self.runner(self.R("", 2), self.R("UNKNOWN: config unreadable", 0)))
+        self.assertEqual(slot, {"count": None, "target": None})
+        self.assertFalse(fb.slot_free(slot))
+
+    def test_a_raising_runner_is_none(self):
+        def boom(cmd):
+            raise OSError("timeout")
+        self.assertEqual(fb.read_slot(boom), {"count": None, "target": None})
 
 
 class BlastRadius(unittest.TestCase):

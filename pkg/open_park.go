@@ -37,8 +37,9 @@ type OpenPark struct {
 	// Kind is "stopped", "sleeping" or "defer"; empty means not parked.
 	Kind string
 	// Marker is the marker FILE name that holds the subject
-	// (`topic--echo-sky-run.sleeping`), the page field `stopped` for a page-only
-	// stand-down, or the page field for a defer (`defer_date`).
+	// (`topic--echo-sky-run.sleeping`), the page field `running` for a stand-down
+	// read from the page, the legacy page field `stopped` for a pre-cutover page
+	// stop, or the page field for a defer (`defer_date`).
 	Marker string
 	// Instant is the marker's own instant, verbatim: the stand-down time, the
 	// sleep-until, or the page's `defer_date`. Never re-derived from a timestamp
@@ -165,6 +166,17 @@ func (r *sweepGateParkReader) stopPark(
 	marker, markerRaw string, markerAt *time.Time,
 	page OpenPage, branch string,
 ) OpenPark {
+	// Preferred source: the page's `running`. An explicit false is the stand-down and
+	// carries no instant, so it wins outright — there is nothing for the flag-recency
+	// rule to order it by.
+	if pageSaysNotRunning(page.Fields) {
+		return OpenPark{Kind: OpenParkStopped, Marker: "running", Instant: ""}
+	}
+	// ⚠️ CUTOVER-DELETABLE: the legacy page fields and the `.stopped` marker are the
+	// fallback until the cutover stops the writers and deletes the files. A WORKER's
+	// bare stop writes `stopped: true` + `stop_date` on the task page and NO state
+	// file, so dropping this read before the cutover lets the by-name open resume a
+	// task the tick still holds.
 	pageStopped := truthy(page.Fields["stopped"])
 	pageStopRaw := strings.TrimSpace(page.Fields["stop_date"])
 	var pageAt *time.Time
@@ -193,6 +205,23 @@ func (r *sweepGateParkReader) stopPark(
 		return OpenPark{Kind: OpenParkStopped, Marker: "stopped", Instant: pageStopRaw}
 	}
 	return OpenPark{Kind: OpenParkStopped, Marker: marker, Instant: markerRaw}
+}
+
+// pageSaysNotRunning reports whether the page explicitly carries `running: false`.
+//
+// Absent, empty, or unparseable `running` is NOT a stand-down: the field is written
+// by the cutover, so reading absence as "stopped" would retire every pre-cutover
+// subject on deploy.
+func pageSaysNotRunning(fields map[string]string) bool {
+	raw, ok := fields["running"]
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "false", "no", "0":
+		return true
+	}
+	return false
 }
 
 // deferPark reports a page `defer_date` that has not yet passed.

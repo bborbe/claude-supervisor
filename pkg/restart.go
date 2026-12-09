@@ -56,6 +56,16 @@ const (
 	// RestartRefusalNotAbsent refuses an absent resume of a session the registry
 	// still names — it has a process, so the live path applies.
 	RestartRefusalNotAbsent = "not-absent"
+	// RestartRefusalNoTaskAnchor refuses a resume whose opening turn had to be
+	// composed from the session's own task, and no task claims it. An unanchored
+	// resume spends a spawn slot to produce a session that drives nothing, so
+	// refusing is the safe direction — and the token names WHY, which the generic
+	// promptless refusal cannot.
+	RestartRefusalNoTaskAnchor = "no-task-anchor"
+	// RestartRefusalTaskHandedOff refuses a resume whose session's task has moved
+	// to a successor: restarting would put a second worker on a row this session
+	// no longer owns.
+	RestartRefusalTaskHandedOff = "task-handed-off"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -148,6 +158,11 @@ type restartPlan struct {
 	mode       string
 	modeSource string
 	prompt     string
+	// promptRefusal is the token explaining WHY the opening turn could not be
+	// composed, empty when it could. It is consulted only where the prompt is
+	// REQUIRED: an interactive resume may legitimately carry no opening turn, so
+	// an unanchored one is refused only when its mode demands the turn.
+	promptRefusal string
 }
 
 // planRestart runs every refusal before the first side effect and returns the
@@ -235,8 +250,13 @@ func (s *RosterToolServer) planRestart(
 		entry: entry, row: row, role: role, label: label, cwd: cwd,
 		mode: mode, modeSource: modeSource,
 	}
-	plan.prompt = s.restartPrompt(ctx, body, plan)
+	plan.prompt, plan.promptRefusal = s.restartPrompt(ctx, body, plan)
 	if mode == SpawnModeHeadless && plan.prompt == "" {
+		if plan.promptRefusal != "" {
+			return restartPlan{}, restartRefusal(
+				ctx, plan.promptRefusal, sessionID, restartPromptRefusalDetail(plan.promptRefusal),
+			)
+		}
 		return restartPlan{}, errors.Errorf(
 			ctx,
 			"restart_session of a headless session requires `prompt` — a headless resume carries no "+
@@ -340,8 +360,13 @@ func (s *RosterToolServer) planAbsentRestart(
 		row: row, role: role, label: strings.TrimSpace(row.Label), cwd: cwd,
 		mode: mode, modeSource: modeSource,
 	}
-	plan.prompt = s.restartPrompt(ctx, body, plan)
+	plan.prompt, plan.promptRefusal = s.restartPrompt(ctx, body, plan)
 	if plan.prompt == "" {
+		if plan.promptRefusal != "" {
+			return restartPlan{}, restartRefusal(
+				ctx, plan.promptRefusal, sessionID, restartPromptRefusalDetail(plan.promptRefusal),
+			)
+		}
 		return restartPlan{}, errors.Errorf(
 			ctx,
 			"absent resume of %s requires `prompt` — a resumed child carries no opening turn, so it "+
@@ -352,33 +377,65 @@ func (s *RosterToolServer) planAbsentRestart(
 	return plan, nil
 }
 
-// restartPrompt returns the opening turn a resumed session works.
+// restartPrompt returns the opening turn a resumed session works, plus the token
+// explaining why it could not be composed when it could not.
 //
 // The caller's prompt wins. Otherwise an agent session's own task supplies the
 // work-on command — the wrapper can resolve it by session id, which is the join
 // the caller would otherwise have to perform. A manager's prompt names its
 // subject, which only the caller can resolve, so an empty caller prompt on a
-// manager is refused by the headless check rather than guessed.
+// manager returns no token and is refused by the headless check rather than
+// guessed.
+//
+// ⚠️ A refusal here is not a guess suppressed — it is the composition failing
+// closed. `no-task-anchor` and `task-handed-off` are the two ways an agent's task
+// join comes back empty for a reason that matters: nothing claims the session, or
+// a successor does. Both were caller-side refusals while the prompt was a caller
+// input; the composition moved into this verb, so the refusals moved with it.
 func (s *RosterToolServer) restartPrompt(
 	ctx context.Context,
 	body restartSessionArgs,
 	plan restartPlan,
-) string {
+) (string, string) {
 	if strings.TrimSpace(body.Prompt) != "" {
-		return body.Prompt
+		return body.Prompt, ""
 	}
 	if plan.role != RoleAgent || s.Vaults == nil {
-		return ""
+		return "", ""
 	}
 	vaults, err := s.Vaults.List(ctx)
 	if err != nil {
-		return ""
+		// An unreadable vault list is "could not be resolved", never "resolves to
+		// nothing": the safe direction is to withhold the resume, not to invent an
+		// unanchored one.
+		return "", RestartRefusalNoTaskAnchor
 	}
-	ref := TaskBySessionID(ctx, vaults, body.SessionID)
-	if ref == nil || strings.TrimSpace(ref.Title) == "" {
-		return ""
+	if ref := TaskBySessionID(ctx, vaults, body.SessionID); ref != nil &&
+		strings.TrimSpace(ref.Title) != "" {
+		return `/vault-cli:work-on-task "` + ref.Title + `"`, ""
 	}
-	return `/vault-cli:work-on-task "` + ref.Title + `"`
+	if TaskHandedOffBySessionID(ctx, vaults, body.SessionID) {
+		return "", RestartRefusalTaskHandedOff
+	}
+	return "", RestartRefusalNoTaskAnchor
+}
+
+// restartPromptRefusalDetail is the prose a prompt-composition refusal carries.
+//
+// It names the consequence rather than restating the token: both refusals exist
+// because the alternative is a live session driving nothing, or two sessions
+// driving one row.
+func restartPromptRefusalDetail(token string) string {
+	switch token {
+	case RestartRefusalTaskHandedOff:
+		return "the session's task has been handed to a successor, so a resumed session would be a " +
+			"second worker on a row it no longer owns; the opening turn cannot be composed from it"
+	case RestartRefusalNoTaskAnchor:
+		return "no task claims this session (absent or unreadable), so a resumed session could not be " +
+			"bound to its own work; refusing rather than starting an unanchored worker"
+	default:
+		return "the opening turn could not be composed from the session's own task"
+	}
 }
 
 // restartPreflight runs every resume precondition BEFORE the kill, so a refused

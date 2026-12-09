@@ -102,6 +102,11 @@ type FlaggedRow struct {
 	// It is the card's reason text: the class alone says the row cannot move but
 	// not what to fix. Empty when no blocker is unresolvable.
 	BlockedNeverClears string `json:"-"`
+	// BlockedPageDefect is set with BlockedNeverClears when the blocker's title
+	// resolves to no page at all — a broken reference in the row's own `blocked_by`,
+	// not a blocker that ran and ended. The classifier names it `page-defect` so the
+	// reader can tell "the blocker is dead" from "the blocker does not exist".
+	BlockedPageDefect bool `json:"-"`
 	// ProgressTail is the last non-empty line of the page's `# Progress` section —
 	// what the row last said it was doing. The stall escalation quotes it so the
 	// card names the wait rather than only its hash. Populated by
@@ -143,6 +148,12 @@ type FlaggedRow struct {
 	// goal manager is resumed first, so the per-tick cap spends on the work that
 	// matters rather than on map iteration order.
 	Priority int `json:"-"`
+	// Running is the page's `running:` frontmatter — "a session should be alive on
+	// this page". A row carrying it is reopened when no session is live, flagged or
+	// not. Populated by VaultAPIFlaggedRowsSource from the list projection (there is
+	// no `running` filter, so it is read off the unfiltered list); the exec source
+	// never sets it.
+	Running bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.

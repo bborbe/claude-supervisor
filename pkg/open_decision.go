@@ -308,8 +308,9 @@ func decideOpenPage(decision *OpenDecision, facts OpenRowFacts) bool {
 // decideOpenPark refuses a parked subject before any role, mode or branch
 // decision — so no spawn or resume can happen behind a park.
 //
-// A subject carrying a `.stopped` stand-down, an unexpired `.sleeping`, or a
-// future `defer_date` is parked. `force: true` on the row overrides it and
+// A subject carrying an unexpired `.sleeping` or a future `defer_date` is parked.
+// There is no `.stopped` stand-down any more: `running` replaced it, so a stopped
+// subject is one whose `running` was cleared. `force: true` on the row overrides it and
 // records the override; that is the one way past a park, and it is per-row and
 // explicit. An unreadable marker refuses too: the guard fails closed.
 func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
