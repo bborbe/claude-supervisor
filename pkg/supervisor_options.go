@@ -24,6 +24,18 @@ func WithLiveness(liveness Liveness) SupervisorOption {
 	}
 }
 
+// WithTranscripts gives the supervisor the reader a restored park is reconciled
+// against, so an adopt drops a park whose call already carries a result instead
+// of listing it until its original deadline.
+//
+// Omitted, the supervisor builds the on-disk reader itself; a test supplies one
+// so the reconciliation is exercised without a transcript tree.
+func WithTranscripts(transcripts TranscriptReader) SupervisorOption {
+	return func(s *supervisor) {
+		s.transcripts = transcripts
+	}
+}
+
 // WithAttentionURL gives the supervisor the attention controller's base URL, so
 // a spawned child can be issued a token and the binding registered.
 //

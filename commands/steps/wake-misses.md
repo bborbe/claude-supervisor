@@ -18,7 +18,7 @@ The gate records each wake's outcome in the subject's ledger as one column,
 once per run:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/wake-misses.py"
+claude-wrapper wake-misses
 ```
 
 Output: one line per finding, then a summary line.

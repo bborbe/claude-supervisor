@@ -217,6 +217,19 @@ SKIP = "skip"
 #: command the answerer cannot see in full is escalated rather than judged on a prefix.
 COMMAND_CAP = 2000
 
+#: The permission hook's cap on a card payload (`<Tool>: <detail>`), in runes —
+#: `maxExpectRunes` in attention-controller's `cmd/permission-answer-hook`. A payload at
+#: this length shows a TRUNCATED detail, so it cannot be compared exactly with the park's
+#: input; the comparison refuses it rather than prefix-matching (see `command_mismatch`).
+CARD_PAYLOAD_CAP = 200
+
+#: The input field the permission hook renders into a card's `<Tool>: <detail>` for each
+#: tool (`toolDetail` in the same hook: `command`, then `description`, then `file_path`).
+#: Only the tools whose detail is a single comparable string appear here; a tool absent
+#: from the map is not compared on this axis.
+CARD_DETAIL_FIELD = {"Bash": "command", "Write": "file_path", "Edit": "file_path",
+                     "MultiEdit": "file_path", "Read": "file_path"}
+
 #: The manager's own voice. A manager answering as the operator is a forged provenance claim
 #: (`docs/fleet-surface.md` § The two prefixes are not interchangeable).
 MANAGER_PREFIX = "Manager answer, via supervisor:"
@@ -468,6 +481,38 @@ def command_text(question):
     return json.dumps(inp, sort_keys=True) if inp is not None else ""
 
 
+def command_mismatch(tool, card_inp, park_inp, payload=""):
+    """Why the card's displayed command is not the park's, or "" when it is.
+
+    The card payload is `<Tool>: <detail>`, built by the permission hook from the SAME
+    input the park carries, so an exact compare is the join a card without a `request_id`
+    otherwise lacks. One producer runs many parks over its life, so without this an answer
+    for an EARLIER park's command releases THIS one.
+
+    ⚠️ Exact, never prefix. Two parks of one session can share a leading stanza, and a
+    prefix match would accept the earlier card for the later park — the defect this
+    closes. A payload at the hook's cap (`CARD_PAYLOAD_CAP`) shows a truncated detail that
+    cannot be compared exactly, so it is refused rather than guessed at. A tool with no
+    mapped detail field, or a side missing the field, is not comparable here and returns
+    "" (the caller keeps its other gates).
+    """
+    field = CARD_DETAIL_FIELD.get(tool)
+    if not field:
+        return ""
+    if not isinstance(card_inp, dict) or not isinstance(park_inp, dict):
+        return ""
+    displayed, parked = card_inp.get(field), park_inp.get(field)
+    if displayed is None or parked is None:
+        return ""
+    if str(displayed) == str(parked):
+        return ""
+    if len(payload) >= CARD_PAYLOAD_CAP:
+        return ("card payload truncated at %d runes — cannot verify it names this park's %s"
+                % (CARD_PAYLOAD_CAP, field))
+    return ("card shows %r but the park asks %r — refusing an answer for a different call"
+            % (displayed, parked))
+
+
 def _role_human(session_id, ledger):
     """`gate-owner-filter.py`'s `is_human` rule: only an explicit `role: human` counts."""
     return bool(session_id) and ((ledger or {}).get(session_id) or {}).get("role") == "human"
@@ -604,7 +649,7 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     out["tool"] = question.get("tool_name")
     if out["tool"] not in UNATTENDED_TOOLS:
         return done(ESCALATE, "tool not unattended-answerable: %s" % (out["tool"] or "unnamed"))
-    card_tool, _ = tier_mod.parse_payload(item.get("payload"))
+    card_tool, card_inp = tier_mod.parse_payload(item.get("payload"))
     if card_tool != out["tool"]:
         return done(ESCALATE, "card names tool %s but the park is %s" % (card_tool, out["tool"]))
     stale = freshness_refusal(item, question)
@@ -650,6 +695,21 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
     out["expect"] = question_hash(question)
     if answering and expect != out["expect"]:
         return done(SKIP, "expect mismatch: the parked call changed since it was judged")
+    # ⚠️ LAST gate, deliberately. Everything above joins on the producer and the tool NAME;
+    # one producer runs many parks over its life, and a card carrying no `request_id` —
+    # every permission card the child's hook produces — has nothing else to join on. Without
+    # the two checks below an answer for an EARLIER park releases THIS one: measured
+    # 2026-12-08, card d123d850… showed a `git … ls-remote` probe while its release resolved
+    # to `go … test`, and neither card carried a request_id. Placed after the reason-bearing
+    # gates so a card that is also operator-tier / truncated / a script still reports THAT
+    # reason; either way it is refused.
+    bound = item.get("request_id") or ""
+    if bound and bound != question.get("request_id"):
+        return done(ESCALATE, "card names gate %s but the park is %s — refusing an answer for a different call"
+                    % (bound, question.get("request_id")))
+    mismatch = command_mismatch(card_tool, card_inp, question.get("input"), item.get("payload") or "")
+    if mismatch:
+        return done(ESCALATE, mismatch)
     return done(ANSWERABLE, "%s; %s" % (why, reading.get("reason")))
 
 

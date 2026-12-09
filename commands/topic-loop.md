@@ -22,6 +22,7 @@ allowed-tools:
   - Bash(find:*)
   - Bash(date:*)
   - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - Bash(echo:*)
   - Bash(gh:*)
   - Bash(git tag:*)

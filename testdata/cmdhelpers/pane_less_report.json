@@ -1,0 +1,140 @@
+{
+  "final_state": {
+    "count": 1
+  },
+  "plan": [
+    {
+      "pane": "",
+      "session": "sess-1",
+      "threshold": 3
+    },
+    {
+      "pane": "",
+      "session": "sess-1",
+      "threshold": 3
+    },
+    {
+      "pane": "",
+      "session": "sess-1",
+      "threshold": 3
+    },
+    {
+      "pane": "",
+      "session": "sess-1",
+      "threshold": 3
+    },
+    {
+      "pane": "12",
+      "session": "sess-1",
+      "threshold": 3
+    },
+    {
+      "pane": "",
+      "session": "sess-1",
+      "threshold": 3
+    }
+  ],
+  "rounds": [
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "pane-less manager sess-1 \u2014 remedy: /supervisor:restart sess-1\n"
+    },
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "pane-less manager sess-1 \u2014 remedy: /supervisor:restart sess-1\n"
+    },
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "12",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "--session",
+        "sess-1",
+        "--pane",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state",
+        "--threshold",
+        "3"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "args": [
+        "--session",
+        "",
+        "--state-dir",
+        "<DIR>/pane-less-state"
+      ],
+      "exit": 2,
+      "stderr": "\u274c pane-less-report: --session must name a session id\n",
+      "stdout": ""
+    }
+  ]
+}

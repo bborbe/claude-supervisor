@@ -586,6 +586,48 @@ class CardAndPark(unittest.TestCase):
         self.assertEqual(out["verdict"], gac.ESCALATE)
         self.assertIn("truncated", out["why"])
 
+    # The two joins below are the task's SC1/SC2: the resolution joined on the producer
+    # alone and the tool check on the tool NAME alone, so a card carrying no `request_id`
+    # had nothing to tie it to the park it releases. Measured 2026-12-08: card d123d850…
+    # showed a `git … ls-remote` probe while its release resolved to `go … test`.
+
+    def test_unbound_card_with_a_different_command_is_refused(self):
+        # SC2 falsifier: no `request_id`, one park, a different command — not accepted.
+        out = run(item=card(payload="Bash: ls -la /tmp"),
+                  sessions=[session(command="go test ./pkg/...")])
+        self.assertEqual(out["verdict"], gac.ESCALATE, out)
+        self.assertIn("refusing an answer for a different call", out["why"])
+
+    def test_shared_leading_stanza_is_not_a_match(self):
+        # SC1 falsifier: two parks of one session share a leading stanza; the card shows
+        # the earlier command. Exact, never prefix — a prefix match would accept it.
+        out = run(item=card(payload="Bash: git -C /work/repo ls-remote origin"),
+                  sessions=[session(command="git -C /work/repo test ./pkg/...")])
+        self.assertEqual(out["verdict"], gac.ESCALATE, out)
+        self.assertIn("refusing an answer for a different call", out["why"])
+
+    def test_exact_command_is_answerable(self):
+        out = run(item=card(payload="Bash: go test ./pkg/..."),
+                  sessions=[session(command="go test ./pkg/...")])
+        self.assertEqual(out["verdict"], gac.ANSWERABLE, out)
+
+    def test_bound_card_naming_another_gate_is_refused(self):
+        out = run(item=card(payload="Bash: ls -la /tmp", request_id="req-OTHER"))
+        self.assertEqual(out["verdict"], gac.ESCALATE, out)
+        self.assertIn("names gate req-OTHER", out["why"])
+
+    def test_bound_card_naming_this_gate_is_answerable(self):
+        out = run(item=card(payload="Bash: ls -la /tmp", request_id="req-1"))
+        self.assertEqual(out["verdict"], gac.ANSWERABLE, out)
+
+    def test_truncated_card_payload_is_refused(self):
+        # A payload at the hook's 200-rune cap shows a truncated detail; it cannot be
+        # compared exactly, so it is refused rather than prefix-matched.
+        out = run(item=card(payload="Bash: " + "a" * gac.CARD_PAYLOAD_CAP),
+                  sessions=[session(command="a" * gac.CARD_PAYLOAD_CAP + "b")])
+        self.assertEqual(out["verdict"], gac.ESCALATE, out)
+        self.assertIn("truncated", out["why"])
+
 
 class Dedup(unittest.TestCase):
     def test_item_already_checked_is_skipped(self):

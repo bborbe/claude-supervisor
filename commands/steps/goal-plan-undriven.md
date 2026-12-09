@@ -12,10 +12,10 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 
 This step **files** the task each undriven SC/DoD box from row 4b needs and **routes** it by its door. ⚠️ **Row 4b stays read-only** — this step consumes its rows; it never re-runs or widens the coverage dispatch.
 
-**The decision has ONE home — `scripts/undriven-plan.py decide`.** This file gathers its input and executes its output; it never re-derives a route, a cap or a ranking. Run it once per tick:
+**The decision has ONE home — `claude-wrapper undriven-plan decide`.** This file gathers its input and executes its output; it never re-derives a route, a cap or a ranking. Run it once per tick:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/undriven-plan.py decide <<'PAYLOAD'
+claude-wrapper undriven-plan decide <<'PAYLOAD'
 <payload JSON>
 PAYLOAD
 ```
