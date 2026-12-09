@@ -190,8 +190,8 @@ check-own-parks-routing:
 check-takeover-tier:
 	@python3 scripts/check-takeover-tier.py
 
-check-wrote-nothing:
-	@python3 scripts/check-wrote-nothing.py
+check-wrote-nothing: $(CHECK_BIN)
+	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
 	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"

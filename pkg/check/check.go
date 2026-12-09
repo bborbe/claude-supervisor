@@ -36,6 +36,7 @@ var registry = map[string]Func{
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,
+	"wrote-nothing":        runWroteNothing,
 }
 
 // Run dispatches one check by name and returns its exit code. An unknown or
