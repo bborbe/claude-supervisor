@@ -1498,6 +1498,26 @@ def build_batch_payload(tasks, intro=None):
     )
 
 
+def subject_of(value):
+    """Parse `--subject-page kind:vault:name` into the store's `subject` object.
+
+    ⚠️ Split from the RIGHT: a vault name carries no colon, but a page title
+    routinely does ("Re: the 2026-12-09 probe"), so a left-split would truncate
+    the name the store then fails to find. An empty value means the card is about
+    itself, which is the ordinary case and sends no field at all.
+    """
+    raw = value.strip() if isinstance(value, str) else ""
+    if not raw:
+        return None
+    parts = raw.split(":", 2)
+    if len(parts) != 3 or not all(p.strip() for p in parts):
+        raise SystemExit(
+            f'REFUSED: --subject-page "{raw}" is not kind:vault:name'
+        )
+    kind, vault, name = (p.strip() for p in parts)
+    return {"kind": kind, "vault": vault, "name": name}
+
+
 def post_question(
     producer_id,
     producer_kind,
@@ -1511,6 +1531,7 @@ def post_question(
     expires_at,
     mechanism=MECHANISM,
     operator_only=False,
+    subject=None,
 ):
     body = {
         "producer_id": producer_id,
@@ -1533,6 +1554,12 @@ def post_question(
     # store's own resolution.
     if operator_only:
         body["operator_only"] = True
+    # ⚠️ `subject` names what the card is ABOUT when that is not the asking
+    # session — a manager's card about a task row it does not own. Omitted rather
+    # than sent empty: an absent subject is the ordinary card, which is about
+    # itself. The store validates the kind and rejects a name carrying a path.
+    if subject:
+        body["subject"] = subject
     # Omitted rather than sent empty. The schema treats an absent `context` and
     # an absent `expires_at` as pre-change/optional values, while "" would be a
     # *present* field holding nothing — the same distinction attention-answer.py
@@ -2034,6 +2061,7 @@ def _post_and_report(args, producer_id, liveness_ref, payload, options, out,
             # after `manager_decline_verdict` accepted the cited card, so a
             # worker cannot steer its own card at the operator by posting a flag.
             operator_only=manager_declined,
+            subject=subject_of(getattr(args, "subject_page", "")),
         )
     except urllib.error.HTTPError as err:
         detail = err.read().decode(errors="replace")
@@ -2456,6 +2484,13 @@ def main(argv=None):
         "--liveness-ref",
         default="",
         help="<model>:<value> deciding whether the store prunes this item; default owner:<producer-id>",
+    )
+    post.add_argument(
+        "--subject-page",
+        default="",
+        help="kind:vault:name — what the card is ABOUT when that is not the asking "
+             "session (e.g. task:private-personal:Some Task Title). Omitted on the "
+             "ordinary card, which is about itself.",
     )
     post.add_argument("--interrupt-class", default="pick")
     # The producer's declaration of how much care this deserves. Optional:

@@ -28,7 +28,7 @@ definition.
   - **Lever** — the ONE act that clears it. Not a list, not a plan, not a sequence.
   - **Owner** — `manager`, `operator`, or `machine: <watcher>`. Nothing else.
 
-- **Render through `scripts/parked-lever.py`; never hand-assemble a row.** It emits the
+- **Render through `claude-wrapper parked-lever`; never hand-assemble a row.** It emits the
   four fields and **refuses a lever that names no lever**: `the fleet`, `CI`, `the team`,
   `wait`, `someone` are rejected outright, because they read exactly like an answer and
   leave the operator opening the pane anyway. ⚠️ **A refusal (exit 2) is a reportable
