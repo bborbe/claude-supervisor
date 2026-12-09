@@ -3,7 +3,7 @@ name: fleet-sweep-reader
 description: Compute the fleet sweep's read half (Steps 0b–3 of /supervisor:fleet-loop) — read the four channels and the open-items ledger, diff against the previous snapshot, run the orphan reverse index, find collision and unmanaged-topic candidates, classify every session, stamp the round's digest marker, write the digest render to its payload path, and return the ≤ 1 KB bucket-count hand-back. Never acts, never messages, never writes anything but the snapshot and the payload.
 model: sonnet
 tools: Read, Bash, Skill
-allowed-tools: Bash(python3:*), Bash(grep:*), Bash(date:*), Bash(cat:*), Bash(ls:*), Bash(head:*), Bash(wc:*), Bash(vault-cli:*)
+allowed-tools: Bash(python3:*), Bash(grep:*), Bash(date:*), Bash(cat:*), Bash(ls:*), Bash(head:*), Bash(wc:*), Bash(vault-cli:*), Bash(claude-wrapper:*)
 color: yellow
 ---
 
@@ -97,7 +97,7 @@ Optional: `persist: false` — a **read-only** round. Skip step 9 entirely: stam
 
    ⚠️ **No new tool grant is needed** — the sweep already holds `Bash(python3:*)` and already runs `who-needs-me.py` (step 1). Never query the pane list directly; that lookup belongs to `who-needs-me.py`'s `pane_for()`, which owns the session-registry + pane-list join.
 
-7c. **Unclaimable tasks (Step 2e).** `python3 $P/unclaimable-tasks.py --since 2026-11-01 --limit 5`. A task with an empty `target_vault` is claimed by no controller, so no pod is scheduled and nothing reports it; since v0.26.12 the create path refuses it, so **a recent hit means a producer still omits the field** and the historical count is legacy. ⚠️ Session-independent on purpose — the defect case has no session to key a row on. ⚠️ Never window on mtime (the clone date; measured 9,624 false "recent" against a true 0). Non-zero exit → `UNKNOWN (pass not run)`.
+7c. **Unclaimable tasks (Step 2e).** `claude-wrapper -unclaimable-tasks-mode text -unclaimable-tasks-since 2026-11-01 -unclaimable-tasks-limit 5`. A task with an empty `target_vault` is claimed by no controller, so no pod is scheduled and nothing reports it; since v0.26.12 the create path refuses it, so **a recent hit means a producer still omits the field** and the historical count is legacy. ⚠️ Session-independent on purpose — the defect case has no session to key a row on. ⚠️ Never window on mtime (the clone date; measured 9,624 false "recent" against a true 0). Non-zero exit → `UNKNOWN (pass not run)`.
 
 8. **Classify (Step 3).**
 
