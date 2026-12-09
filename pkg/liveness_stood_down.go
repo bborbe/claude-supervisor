@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	libtime "github.com/bborbe/time"
 )
 
 // This file ports `manager-liveness.py --stood-down-past`.
@@ -29,6 +31,19 @@ const (
 	DefaultLivenessStateDir = "~/.claude/state/sweep-gate"
 	// LivenessStateDirEnv overrides it, exactly as the script's own lookup does.
 	LivenessStateDirEnv = "MANAGER_LIVENESS_STATE_DIR"
+	// DefaultLivenessGateLoopStateDir is the detached sweep gate's heartbeat root.
+	DefaultLivenessGateLoopStateDir = "~/.claude/state/sweep-gate-loop"
+	// LivenessGateLoopStateDirEnv overrides it.
+	LivenessGateLoopStateDirEnv = "MANAGER_GATE_LOOP_STATE_DIR"
+	// DefaultLivenessProjectsDir holds the Claude Code transcripts.
+	DefaultLivenessProjectsDir = "~/.claude/projects"
+	// LivenessProjectsDirEnv overrides it, so a test can isolate the read from the
+	// host's real project tree.
+	LivenessProjectsDirEnv = "MANAGER_TRANSCRIPT_PROJECTS_DIR"
+	// DefaultStoodDownWindow is the bound both close legs pass: a stand-down older
+	// than an hour is a close candidate. It was the literal `"60"` at both exec
+	// sites, so it lives in one place now that the text is no longer a subprocess.
+	DefaultStoodDownWindow = 60 * time.Minute
 	// stoodDownMarkerSuffix selects the stand-down markers and nothing else.
 	//
 	// ⚠️ A sleep writes `.sleeping`, never `.stopped`, so a date-gated subject is
@@ -153,8 +168,42 @@ func (r StoodDownPastResult) Stderr() string {
 // LivenessStateDir resolves the state directory the way the reference does: the
 // environment override first, then the default with `~` expanded.
 func LivenessStateDir(getenv func(string) string, home string) string {
-	if dir := getenv(LivenessStateDirEnv); dir != "" {
+	return resolveLivenessDir(getenv, LivenessStateDirEnv, DefaultLivenessStateDir, home)
+}
+
+// LivenessGateLoopStateDir is the detached sweep gate's heartbeat root.
+func LivenessGateLoopStateDir(getenv func(string) string, home string) string {
+	return resolveLivenessDir(getenv, LivenessGateLoopStateDirEnv,
+		DefaultLivenessGateLoopStateDir, home)
+}
+
+// LivenessProjectsDir holds the Claude Code transcripts the work signal reads.
+func LivenessProjectsDir(getenv func(string) string, home string) string {
+	return resolveLivenessDir(getenv, LivenessProjectsDirEnv, DefaultLivenessProjectsDir, home)
+}
+
+// StoodDownCandidateReader lists the stand-down markers older than `within` and
+// parses them into candidates. It replaces the `--stood-down-past 60` exec both
+// close legs used to run.
+//
+// ⚠️ The rows are `<age-seconds>\t<slug>`; `ParseStoodDownCandidates` is the one
+// reader of that shape, so the port produces the text it already understands
+// rather than a second parser that could drift from it.
+func StoodDownCandidateReader(
+	stateDir string,
+	now libtime.CurrentDateTimeGetter,
+	within time.Duration,
+) func(context.Context) ([]StoodDownCandidate, error) {
+	return func(ctx context.Context) ([]StoodDownCandidate, error) {
+		result := StoodDownPast(ctx, stateDir, within, time.Time(now.Now()))
+		return ParseStoodDownCandidates(ctx, result.Stdout())
+	}
+}
+
+// resolveLivenessDir applies an env override, then expands a `~/` default.
+func resolveLivenessDir(getenv func(string) string, env, fallback, home string) string {
+	if dir := getenv(env); dir != "" {
 		return dir
 	}
-	return filepath.Join(home, strings.TrimPrefix(DefaultLivenessStateDir, "~/"))
+	return filepath.Join(home, strings.TrimPrefix(fallback, "~/"))
 }

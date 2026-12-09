@@ -62,6 +62,18 @@ func (r CheckResult) Stdout() string {
 	return strings.Join(r.Lines, "\n") + "\n"
 }
 
+// NewLivenessCheckConfig resolves the three directories the sweep reads, from the
+// environment overrides the Python honoured. The clock is filled per call by
+// `NewLapseCheck`.
+func NewLivenessCheckConfig() CheckConfig {
+	home, _ := os.UserHomeDir()
+	return CheckConfig{
+		StateDir:         LivenessStateDir(os.Getenv, home),
+		GateLoopStateDir: LivenessGateLoopStateDir(os.Getenv, home),
+		ProjectsDir:      LivenessProjectsDir(os.Getenv, home),
+	}
+}
+
 // Check sweeps every armed subject and reports the lapses owed.
 func Check(cfg CheckConfig) (CheckResult, error) {
 	nowEpoch := float64(cfg.Now.UnixNano()) / 1e9

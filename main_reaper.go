@@ -56,7 +56,7 @@ func newReaperJob(
 			Supervisor: supervisor,
 			Resolver:   pkg.NewDirAnchoredTaskResolver(taskDirs),
 		},
-		newStoodDownReaper(supervisor, configured, verdicts),
+		newStoodDownReaper(supervisor, configured, verdicts, now),
 		pkg.NewManagerReapReaper(verdicts, roleFor, supervisor),
 		pkg.NewDriveReapReaper(verdicts, roleFor, supervisor),
 	}
@@ -71,14 +71,10 @@ func newStoodDownReaper(
 	supervisor pkg.Supervisor,
 	vaults []pkg.Vault,
 	verdicts func(context.Context) ([]pkg.LivenessVerdict, error),
+	now libtime.CurrentDateTimeGetter,
 ) pkg.Reaper {
-	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
-		if runErr != nil {
-			return nil, runErr
-		}
-		return pkg.ParseStoodDownCandidates(ctx, out)
-	}
+	candidates := pkg.StoodDownCandidateReader(
+		pkg.NewLivenessCheckConfig().StateDir, now, pkg.DefaultStoodDownWindow)
 	sessionFor := func(ctx context.Context, base string) (string, error) {
 		for _, vault := range vaults {
 			for _, kind := range []string{pkg.OpenKindGoal, pkg.OpenKindTopic} {

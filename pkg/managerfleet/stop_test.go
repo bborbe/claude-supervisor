@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"os/exec"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -103,6 +104,7 @@ var _ = Describe("Stopper", func() {
 		vault = &stopVaultCLI{}
 		closer = &fakeCloser{}
 		stopper = &managerfleet.Stopper{
+			LivenessStateDir: GinkgoT().TempDir(),
 			Driver:     &managerfleet.Driver{},
 			Scripts:    scripts,
 			Python:     "python3",
@@ -145,9 +147,9 @@ var _ = Describe("Stopper", func() {
 		for _, step := range result.Steps {
 			Expect(step.OK).To(BeTrue(), step.Step)
 		}
+		// The stand-down marker is decided in-process now, so only the stand-down
+		// script is still spawned.
 		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=My Task", "--branch=task"},
 			{"python3", "/sup/scripts/task-standdown.py", "--subject=My Task", "--vault=v"},
 		}))
 		Expect(vault.calls).To(Equal([][]string{
@@ -182,8 +184,6 @@ var _ = Describe("Stopper", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
 		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=G", "--branch=goal"},
 			{"python3", "/sup/scripts/goal-standdown.py", "--subject=G", "--vault=v"},
 		}))
 		Expect(vault.calls[1]).To(ContainElements("goal", "--by", "operator"))
@@ -194,10 +194,9 @@ var _ = Describe("Stopper", func() {
 		result, err := serve(`{"vault":"v","kind":"topic","name":"Tp"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Result).To(Equal(managerfleet.StopClosed))
-		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=Tp", "--branch=topic"},
-		}))
+		// A topic gets the marker and nothing else, and the marker no longer
+		// spawns a script at all.
+		Expect(scripts.calls).To(BeEmpty())
 		Expect(vault.calls[1]).To(Equal([]string{
 			"vault-cli", "--vault", "v", "topic", "set", "--", "Tp", "flag", "false",
 		}))
@@ -275,16 +274,18 @@ var _ = Describe("Stopper", func() {
 		Expect(result.Detail).To(ContainSubstring("not configured"))
 	})
 
-	It("reports unconfigured scripts as failed steps and still closes", func() {
+	It("reports an unconfigured stand-down script as a failed step and still closes", func() {
 		vault.sessionID = "sid-9"
 		stopper.ScriptsDir = " "
 		result, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(scripts.calls).To(BeEmpty())
+		// The marker step is in-process, so an unconfigured ScriptsDir no longer
+		// reaches it: it succeeds, and only the stand-down script fails.
 		Expect(result.Steps[1].Step).To(Equal(managerfleet.StopStepMarker))
-		Expect(result.Steps[1].OK).To(BeFalse())
-		Expect(result.Steps[1].Output).To(ContainSubstring("not configured"))
+		Expect(result.Steps[1].OK).To(BeTrue())
 		Expect(result.Steps[2].OK).To(BeFalse())
+		Expect(result.Steps[2].Output).To(ContainSubstring("not configured"))
 		Expect(result.Result).To(Equal(managerfleet.StopClosed))
 	})
 
@@ -316,6 +317,7 @@ var _ = Describe("Stopper", func() {
 		otherVault := &stopVaultCLI{sessionID: "sid-11"}
 		otherScripts := &stopScripts{results: map[string]pkg.ScriptResult{}}
 		queued := &managerfleet.Stopper{
+			LivenessStateDir: GinkgoT().TempDir(),
 			Driver: stopper.Driver, Scripts: otherScripts, Python: "python3",
 			ScriptsDir: "/sup/scripts", VaultCLI: otherVault, Closer: &fakeCloser{},
 		}
@@ -363,7 +365,8 @@ var _ = Describe("Stopper", func() {
 		second, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second.Result).To(Equal(managerfleet.StopClosed))
-		Expect(scripts.calls).To(HaveLen(4))
+		// Two calls, one stand-down spawn each: the marker is in-process now.
+		Expect(scripts.calls).To(HaveLen(2))
 	})
 
 	DescribeTable("refuses a malformed request before writing anything",
@@ -394,9 +397,13 @@ var _ = Describe("Stopper", func() {
 	})
 
 	It("keeps a dash-leading name a value", func() {
+		// The name is a Go string now, never an argv, so a leading dash cannot be
+		// re-parsed as a flag. The marker still lands under the slug it derives.
 		result, err := serve(`{"vault":"v","kind":"topic","name":"-weird"}`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(strings.Join(scripts.calls[0], " ")).To(ContainSubstring("--subject=-weird"))
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
+		Expect(scripts.calls).To(BeEmpty())
+		_, statErr := os.Stat(filepath.Join(stopper.LivenessStateDir, "topic--weird.stopped"))
+		Expect(statErr).NotTo(HaveOccurred())
 	})
 })

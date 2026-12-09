@@ -348,7 +348,7 @@ func newKeepaliveProcedures(
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
-			Marker: newStoodDownMarker(registry, filtered),
+			Marker: newStoodDownMarker(registry, filtered, now),
 		},
 		&pkg.StalledTabsProcedure{
 			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), filtered),
@@ -615,14 +615,13 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its
 // page's claude_session_id and confirmed live.
-func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
-	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
-		if runErr != nil {
-			return nil, runErr
-		}
-		return pkg.ParseStoodDownCandidates(ctx, out)
-	}
+func newStoodDownMarker(
+	registry pkg.SessionRegistry,
+	filtered []pkg.Vault,
+	now libtime.CurrentDateTimeGetter,
+) func(context.Context) (string, bool, error) {
+	candidates := pkg.StoodDownCandidateReader(
+		pkg.NewLivenessCheckConfig().StateDir, now, pkg.DefaultStoodDownWindow)
 	sessionFor := func(ctx context.Context, base string) (string, error) {
 		for _, vault := range filtered {
 			for _, kind := range []string{pkg.OpenKindGoal, pkg.OpenKindTopic} {

@@ -81,6 +81,8 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 			VaultCLI:   vault,
 			Closer:     closer,
 			Children:   children,
+			LivenessStateDir: GinkgoT().TempDir(),
+			CallerSessionID:  emptyCaller(),
 			Logf:       func(line string) { lines = append(lines, line) },
 		}
 	})
@@ -339,7 +341,9 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 					close(entered)
 					<-release
 				}},
-				Logf: func(string) {},
+				LivenessStateDir: GinkgoT().TempDir(),
+			CallerSessionID:  emptyCaller(),
+			Logf: func(string) {},
 			}
 			done := make(chan struct{})
 			go func() {
@@ -363,3 +367,10 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 		})
 	})
 })
+
+// emptyCaller pins the stand-down guard's caller to "none", so a test never
+// inherits the runner's own CLAUDE_CODE_SESSION_ID and asks the wrong probe.
+func emptyCaller() *string {
+	empty := ""
+	return &empty
+}

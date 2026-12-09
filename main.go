@@ -791,12 +791,16 @@ func lifecycleJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) []interface{ Run(context.Context) error } {
+	// The liveness sweep decides in-process now; only fleet-keeper.py is still
+	// exec'd. Resolved once so the check and the ack read the same directory.
+	livenessCfg := pkg.NewLivenessCheckConfig()
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.ManagerLivenessCheckScript),
-			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.ManagerLivenessCheckScript),
+			Check: pkg.NewLapseCheck(livenessCfg, now),
+			Publish: pkg.NewLapsePublisher(
+				pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
+			MarkDelivered: pkg.NewLapseDelivered(livenessCfg.StateDir),
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{

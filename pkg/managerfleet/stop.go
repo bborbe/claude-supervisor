@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -81,7 +82,6 @@ const (
 
 // The claude-supervisor scripts a stop runs, by file name inside ScriptsDir.
 const (
-	stopMarkerScript    = "manager-liveness.py"
 	taskStanddownScript = "task-standdown.py"
 	goalStanddownScript = "goal-standdown.py"
 	// standdownStopped is the stand-down scripts' one success verdict.
@@ -155,6 +155,15 @@ type Stopper struct {
 	// manager is stopped, as close-worker.py's `live-workers` guard does. Nil skips
 	// the check.
 	LiveWorkers func(ctx context.Context, managerID string) ([]string, error)
+	// CallerSessionID is the session the stand-down guard protects. Nil reads
+	// CLAUDE_CODE_SESSION_ID / CLAUDE_SESSION_ID from the environment, exactly as the
+	// reference does; a non-nil value (including an empty string) is used as-is, so a
+	// test never inherits the runner's own session id.
+	CallerSessionID *string
+	// LivenessStateDir is where the stand-down markers are written. Empty means the
+	// environment override or `~/.claude/state/sweep-gate`. A test MUST set it: the
+	// ported stop writes real files, and the default is the operator's live state.
+	LivenessStateDir string
 	// Logf writes the stop's one log line. Nil means log.Printf.
 	Logf func(line string)
 }
@@ -311,6 +320,15 @@ func (s *Stopper) logf(line string) {
 	log.Printf("%s", line)
 }
 
+// livenessStateDir is the directory `pkg.Stop` writes the stand-down markers into.
+// It honours the same environment override the Python did.
+func (s *Stopper) livenessStateDir() string {
+	if s.LivenessStateDir != "" {
+		return s.LivenessStateDir
+	}
+	return pkg.NewLivenessCheckConfig().StateDir
+}
+
 // stop is Stop with the slot held and the bound applied.
 func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult {
 	result := StopResult{Vault: vault, Kind: kind, Name: name, Steps: []StopStep{}}
@@ -327,10 +345,42 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 	}
 	result.SessionID = read.Output
 
-	// 2. The stand-down markers. A `--key=value` argv keeps a name that begins
-	// with a dash a value.
-	result.Steps = append(result.Steps, s.runScript(ctx, StopStepMarker, stopMarkerScript,
-		"--stop", "--subject="+name, "--branch="+kind))
+	// 2. The stand-down markers, decided in-process. `pkg.Stop` writes the same
+	// three files the script did — the `.stopped` marker, the `.reset` epoch and the
+	// legacy migration — and applies the same caller-liveness guard.
+	//
+	// ⚠️ The caller is read from the environment exactly as the reference does. The
+	// daemon runs under launchd with neither variable set, so the guard is skipped
+	// there; an operator running this from a session gets the guard, not a silent
+	// difference from the Python.
+	caller := ""
+	if s.CallerSessionID != nil {
+		caller = *s.CallerSessionID
+	} else {
+		caller = os.Getenv("CLAUDE_CODE_SESSION_ID")
+		if caller == "" {
+			caller = os.Getenv("CLAUDE_SESSION_ID")
+		}
+	}
+	var probe pkg.LiveWorkerProbe
+	if s.LiveWorkers != nil {
+		liveWorkers := s.LiveWorkers
+		probe = func(ctx context.Context, sessionID string) ([]string, error) {
+			return liveWorkers(ctx, sessionID)
+		}
+	}
+	stopped, stopErr := pkg.Stop(ctx, s.livenessStateDir(), name, kind, caller, time.Now(), probe)
+	markerStep := StopStep{Step: StopStepMarker, OK: stopErr == nil}
+	switch {
+	case stopErr != nil:
+		markerStep.Output = stopErr.Error()
+	case stopped.ExitCode != 0:
+		markerStep.OK = false
+		markerStep.Output = strings.Join(stopped.Warnings, "; ")
+	default:
+		markerStep.Output = stopped.Message
+	}
+	result.Steps = append(result.Steps, markerStep)
 	switch kind {
 	case "task":
 		result.Steps = append(result.Steps, s.runStanddown(ctx, StopStepTaskStanddown,

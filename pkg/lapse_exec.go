@@ -10,25 +10,23 @@ import (
 	"encoding/json"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 )
 
-// This file binds the two jobs whose predicate stays in Python to the scripts
-// that already implement it.
+// This file binds the two jobs to their predicates.
 //
-// ⚠️ **Exec'd, not re-derived.** `manager-liveness.py` carries the liveness
-// rule and `fleet-keeper.py` carries the 18/38/51-minute settle measurement the
-// operator's 2026-11-01 ruling was made against. Porting either to Go now would
-// put two definitions of one judgement in the fleet, and they would disagree —
-// the same reason the flagged tick execs `flagged-rows.py`.
+// The liveness predicate is now Go (`liveness_check.go`), so `NewLapseCheck` and
+// `NewLapseDelivered` run in-process and spawn nothing. `fleet-keeper.py` is still
+// exec'd: its 18/38/51-minute settle measurement and its card handling are the next
+// port, and the comment on `NewFleetCheck` says why it is not re-derived early.
 const (
 	// PythonBin is the interpreter the shell ticks already used.
 	PythonBin = "/opt/homebrew/bin/python3"
-	// SupervisorScriptsDir is the marketplace clone holding the two checkers.
+	// SupervisorScriptsDir is the marketplace clone holding the checkers.
 	SupervisorScriptsDir = "~/.claude/plugins/marketplaces/claude-supervisor/scripts"
-	// ManagerLivenessCheckScript is the liveness predicate.
-	ManagerLivenessCheckScript = SupervisorScriptsDir + "/manager-liveness.py"
 	// FleetKeeperCheckScript is the fleet-round predicate and card poster.
 	FleetKeeperCheckScript = SupervisorScriptsDir + "/fleet-keeper.py"
 	// NotificationPublishScript is the vault's authenticated write path.
@@ -37,26 +35,27 @@ const (
 	NotificationPublishEndpoint = "/api/1.0/command/core-notification-v1/notification-publish?sync=true"
 )
 
-// NewLapseCheck runs the liveness checker.
-func NewLapseCheck(script string) LapseCheck {
+// NewLapseCheck runs the liveness sweep in-process.
+//
+// ⚠️ `cfg.Now` is set per call from `now`, not captured at construction: the job
+// ticks every 60 s, and a clock frozen at startup would freeze every age with it.
+func NewLapseCheck(cfg CheckConfig, now libtime.CurrentDateTimeGetter) LapseCheck {
 	return func(ctx context.Context) (string, int, error) {
-		out, _, code, err := runScript(ctx, PythonBin, expandedDir(script), "--check")
-		return out, code, err
+		cfg.Now = time.Time(now.Now())
+		result, err := Check(cfg)
+		if err != nil {
+			return "", -1, err
+		}
+		return result.Stdout(), result.ExitCode, nil
 	}
 }
 
-// NewLapseDelivered marks one slug delivered, which is the only thing that
-// stops the checker re-emitting it.
-func NewLapseDelivered(script string) LapseDelivered {
+// NewLapseDelivered acks one slug in-process, which is the only thing that stops
+// the sweep re-emitting it.
+func NewLapseDelivered(stateDir string) LapseDelivered {
 	return func(ctx context.Context, slug string) error {
-		_, _, code, err := runScript(ctx, PythonBin, expandedDir(script), "--delivered", slug)
-		if err != nil {
-			return err
-		}
-		if code != 0 {
-			return errors.Errorf(ctx, "delivered %s exited %d", slug, code)
-		}
-		return nil
+		_, err := Delivered(ctx, stateDir, slug)
+		return err
 	}
 }
 
