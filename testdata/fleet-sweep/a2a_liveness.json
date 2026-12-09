@@ -1,0 +1,421 @@
+{
+  "parse_ledger_rows": [
+    {
+      "body": "[]",
+      "case": "array-empty",
+      "rows": []
+    },
+    {
+      "body": "[{\"session_id\": \"a\", \"target\": \"docker\"}, {\"session_id\": \"b\", \"target\": \"k8s\"}]",
+      "case": "array-two",
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        },
+        {
+          "session_id": "b",
+          "target": "k8s"
+        }
+      ]
+    },
+    {
+      "body": "[{\"session_id\": \"a\"}, 3, null, {\"session_id\": \"b\"}]",
+      "case": "array-mixed",
+      "rows": [
+        {
+          "session_id": "a"
+        },
+        {
+          "session_id": "b"
+        }
+      ]
+    },
+    {
+      "body": "{\"rows\": []}",
+      "case": "object",
+      "rows": null
+    },
+    {
+      "body": "null",
+      "case": "null",
+      "rows": null
+    },
+    {
+      "body": "\"nope\"",
+      "case": "string",
+      "rows": null
+    },
+    {
+      "body": "not json",
+      "case": "garbage",
+      "rows": null
+    }
+  ],
+  "remote_rows": [
+    {
+      "case": "matching-docker",
+      "ids": [
+        "a"
+      ],
+      "out": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        }
+      ],
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        }
+      ]
+    },
+    {
+      "case": "matching-k8s",
+      "ids": [
+        "a"
+      ],
+      "out": [
+        {
+          "session_id": "a",
+          "target": "k8s"
+        }
+      ],
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "k8s"
+        }
+      ]
+    },
+    {
+      "case": "local-target",
+      "ids": [
+        "a"
+      ],
+      "out": [],
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "tab"
+        }
+      ]
+    },
+    {
+      "case": "no-target",
+      "ids": [
+        "a"
+      ],
+      "out": [],
+      "rows": [
+        {
+          "session_id": "a"
+        }
+      ]
+    },
+    {
+      "case": "other-id",
+      "ids": [
+        "a"
+      ],
+      "out": [],
+      "rows": [
+        {
+          "session_id": "z",
+          "target": "docker"
+        }
+      ]
+    },
+    {
+      "case": "both-ids",
+      "ids": [
+        "a",
+        "b"
+      ],
+      "out": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        },
+        {
+          "session_id": "b",
+          "target": "k8s"
+        }
+      ],
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        },
+        {
+          "session_id": "b",
+          "target": "k8s"
+        }
+      ]
+    }
+  ],
+  "stopped_state": [
+    {
+      "case": "absent",
+      "row": {},
+      "state": "none"
+    },
+    {
+      "case": "null",
+      "row": {
+        "stopped_at": null
+      },
+      "state": "none"
+    },
+    {
+      "case": "empty",
+      "row": {
+        "stopped_at": ""
+      },
+      "state": "none"
+    },
+    {
+      "case": "iso-date",
+      "row": {
+        "stopped_at": "2026-12-01"
+      },
+      "state": "stopped"
+    },
+    {
+      "case": "iso-datetime",
+      "row": {
+        "stopped_at": "2026-12-01T10:00:00+01:00"
+      },
+      "state": "stopped"
+    },
+    {
+      "case": "iso-zulu",
+      "row": {
+        "stopped_at": "2026-12-01T10:00:00Z"
+      },
+      "state": "stopped"
+    },
+    {
+      "case": "iso-space",
+      "row": {
+        "stopped_at": "2026-12-01 10:00"
+      },
+      "state": "stopped"
+    },
+    {
+      "case": "bool",
+      "row": {
+        "stopped_at": true
+      },
+      "state": "malformed"
+    },
+    {
+      "case": "number",
+      "row": {
+        "stopped_at": 0
+      },
+      "state": "malformed"
+    },
+    {
+      "case": "dict",
+      "row": {
+        "stopped_at": {}
+      },
+      "state": "malformed"
+    },
+    {
+      "case": "garbage",
+      "row": {
+        "stopped_at": "yesterday"
+      },
+      "state": "malformed"
+    },
+    {
+      "case": "trailing",
+      "row": {
+        "stopped_at": "2026-12-01\n"
+      },
+      "state": "stopped"
+    }
+  ],
+  "verdict": [
+    {
+      "case": "unreadable-ledger",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 0
+      },
+      "rows": null,
+      "verdict": "UNVERIFIED"
+    },
+    {
+      "case": "no-ids",
+      "ids": [],
+      "liveness": {},
+      "rows": [],
+      "verdict": "UNVERIFIED"
+    },
+    {
+      "case": "not-remote",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 0
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "tab"
+        }
+      ],
+      "verdict": "NOT-REMOTE"
+    },
+    {
+      "case": "probe-failed",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": null
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        }
+      ],
+      "verdict": "UNVERIFIED"
+    },
+    {
+      "case": "live-wins-over-stop",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 0
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "stopped_at": "2026-12-01",
+          "target": "docker"
+        }
+      ],
+      "verdict": "LIVE"
+    },
+    {
+      "case": "stopped-is-finished",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 1
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "stopped_at": "2026-12-01",
+          "target": "docker"
+        }
+      ],
+      "verdict": "FINISHED"
+    },
+    {
+      "case": "malformed-stop-is-unverified",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 1
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "stopped_at": true,
+          "target": "docker"
+        }
+      ],
+      "verdict": "UNVERIFIED"
+    },
+    {
+      "case": "orphan",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 1
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        }
+      ],
+      "verdict": "ORPHAN"
+    },
+    {
+      "case": "unknown-code-is-unverified",
+      "ids": [
+        "a"
+      ],
+      "liveness": {
+        "a": 2
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        }
+      ],
+      "verdict": "UNVERIFIED"
+    },
+    {
+      "case": "one-live-of-two",
+      "ids": [
+        "a",
+        "b"
+      ],
+      "liveness": {
+        "a": 1,
+        "b": 0
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        },
+        {
+          "session_id": "b",
+          "target": "docker"
+        }
+      ],
+      "verdict": "LIVE"
+    },
+    {
+      "case": "one-absent-one-unknown",
+      "ids": [
+        "a",
+        "b"
+      ],
+      "liveness": {
+        "a": 1,
+        "b": 2
+      },
+      "rows": [
+        {
+          "session_id": "a",
+          "target": "docker"
+        },
+        {
+          "session_id": "b",
+          "target": "docker"
+        }
+      ],
+      "verdict": "UNVERIFIED"
+    }
+  ]
+}
