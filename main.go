@@ -794,6 +794,12 @@ func lifecycleJobs(
 	// The liveness sweep decides in-process now; only fleet-keeper.py is still
 	// exec'd. Resolved once so the check and the ack read the same directory.
 	livenessCfg := pkg.NewLivenessCheckConfig()
+	fleetKeeperStateDir, fleetKeeperRegisterDir := pkg.NewFleetKeeperCheckConfig()
+	homeDir, _ := os.UserHomeDir()
+	fleetSessionsDir := pkg.ResolveFleetDir(
+		os.Getenv, pkg.FleetSessionsDirEnv, pkg.DefaultFleetSessionsDir, homeDir)
+	fleetProjectsDir := pkg.ResolveFleetDir(
+		os.Getenv, pkg.FleetProjectsDirEnv, pkg.DefaultFleetProjectsDir, homeDir)
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
@@ -804,7 +810,18 @@ func lifecycleJobs(
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{
-			Check: pkg.NewFleetCheck(pkg.FleetKeeperCheckScript),
+			Check: pkg.NewInProcessFleetCheck(pkg.FleetKeeperWiring{
+				StateDir:    fleetKeeperStateDir,
+				RegisterDir: fleetKeeperRegisterDir,
+				Liveness:    livenessCfg,
+				Now:         now,
+				SessionsDir: fleetSessionsDir,
+				ProjectsDir: fleetProjectsDir,
+				WrapperBin:  pkg.DefaultClaudeWrapperBin,
+				Keepalive:   pkg.NewFleetKeepaliveProbe(now),
+				Verdicts:    pkg.NewSessionLivenessProbe(),
+				Notify:      pkg.NewAttentionAskPoster(expandHome(*attentionAskScriptFlag)),
+			}),
 		},
 		// The daily metric over the store the exit recorder writes. It is the
 		// last launchd tick of this row: its reading ran from outside the fleet,
