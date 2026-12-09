@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.425.2
 
 - feat: **the wake guard and the stop predicate prefer the page's `running`.** `pkg/subject_state.go`'s `SubjectStateReader` reads the subject page's `running` before the `.stopped` marker: an explicit false retires it, an explicit true outranks a stale marker, and an absent value falls back to the marker so a pre-cutover page is unchanged. `scripts/manager-liveness.py`'s `is_subject_stopped` does the same for `open-queue.py`, `adopt-orphans.py` and `close-worker.py`. The marker fallback is marked CUTOVER-DELETABLE.
 
