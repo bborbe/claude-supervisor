@@ -108,6 +108,18 @@ var _ = ginkgo.Describe("opened-recently", func() {
 			gomega.Expect(hit.SessionID).To(gomega.Equal("new"))
 		})
 
+		ginkgo.It("breaks a same-instant tie by session id, not map order", func() {
+			ledger := SpawnLedger{
+				"bbb": SpawnLedgerRow{"label": "a task", "spawned_at": openedStamp(5)},
+				"aaa": SpawnLedgerRow{"label": "a task", "spawned_at": openedStamp(5)},
+			}
+			for run := 0; run < 20; run++ {
+				hit, found := OpenedWithin(ledger, "a task", time.Hour, now)
+				gomega.Expect(found).To(gomega.BeTrue())
+				gomega.Expect(hit.SessionID).To(gomega.Equal("aaa"))
+			}
+		})
+
 		ginkgo.It("refuses an empty subject", func() {
 			ledger := SpawnLedger{"s1": SpawnLedgerRow{
 				"label": "", "spawned_at": openedStamp(5)}}

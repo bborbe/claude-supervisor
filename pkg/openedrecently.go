@@ -74,6 +74,11 @@ func ParseSpawnStamp(value interface{}) (time.Time, bool) {
 
 // OpenedWithin returns the newest row whose label names subject and whose spawn
 // falls inside window, measured from now.
+//
+// ⚠️ **A tie is broken by session id, not by map order.** The Python walked a dict,
+// so two rows stamped at the same instant resolved by the order the endpoint listed
+// them; a Go map has no order, and leaving the winner to it would name a different
+// session on different runs. The smallest id wins, which is at least stable.
 func OpenedWithin(
 	ledger SpawnLedger,
 	subject string,
@@ -98,7 +103,8 @@ func OpenedWithin(
 		if !ok || now.Sub(when) > window {
 			continue
 		}
-		if !found || when.After(best.SpawnedAt) {
+		if !found || when.After(best.SpawnedAt) ||
+			(when.Equal(best.SpawnedAt) && sessionID < best.SessionID) {
 			best = OpenedRecentlyHit{SessionID: sessionID, SpawnedAt: when, Row: row}
 			found = true
 		}
