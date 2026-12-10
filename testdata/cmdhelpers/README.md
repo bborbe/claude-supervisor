@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3, 5, 6) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch5.py`, `capture_batch6.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6), 2026-12-10 (batches 7–8) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory |
 
 ## Regenerating
 
@@ -60,6 +60,14 @@ deliberately — never to make a failing Go test pass.
   (0 opened, 1 not opened, 2 unreadable), the `⚙` glyph / ` (2)` suffix fold, the
   resume row, and the newest-row rule. The read's elapsed milliseconds are normalised
   to `<MS>`; `--now` is pinned so the window never depends on the wall clock.
+- `manager_coverage_gate.json` (`capture_batch4.py`) — the coverage gate's dispatch
+  list. Each case materialises its own `--tracked` file (raw content recorded line by
+  line) and pins the stdout owner lines, the exit code (0 no-change, 10 change, 2
+  usage) and a stable stderr substring. Covered: the no-change token and the sweep
+  reader's rendered line, the change token with names, the prose-change and
+  `uncomputable` fail-open branches, a change whose prose mentions "no change", the
+  long multi-word and comma-bearing names, the whitespace-separated refusal, the
+  full-path match, the subject-page rule, the absent delta, and both usage errors.
 - `parked_lever.json` (`capture_batch5.py`) — the lever row's CLI surface. Each case
   pins stdout, stderr and the exit code for one invocation: the headless and
   unresolved-tab pane states, the three owner kinds (including the case-normalising
@@ -75,6 +83,26 @@ deliberately — never to make a failing Go test pass.
   undated row, a non-object row, an unreadable store, both `role: agent` cases with
   their `role: human` / headless controls, an absent and a blank `role`, a resumed
   agent row, a row failing both classes, and two offenders in sorted order.
+- `worker_sessions.json` (`capture_batch8.py`) — the live-worker count over HTTP, and
+  the only fixture that serves **two** routes: `session-ledger` (identity) and
+  `session-heartbeat` (liveness), each with its own status so a case failing one is
+  distinguishable from a case failing the other. 15 cases pin `--count`, `--list` and
+  `--populations`: a single worker, a ledger-only row, a ghost row (`live: true` with
+  no `state`), an explicit `manager`, an absent `role`, a resumed worker, two workers,
+  label sorting, an empty fleet, a `cluster` source, the four-mode split with its
+  manager, an unknown mode reading as interactive, both unreadable endpoints, and the
+  three accepted-and-ignored flags warning on stderr. Two capture settings are
+  load-bearing: `XDG_STATE_HOME` is a **fresh directory per case** (the `--count`
+  fallback to the last successful count would otherwise turn both `unreadable_*` cases
+  into a stale success), and `SUPERVISOR_SESSIONS_DIR` is empty so the capturing host's
+  own sessions never enter a fixture.
+
+- `phase_precondition.json` (`capture_batch7.py`) — the phase precondition's verdict.
+  Each case materialises its own page (raw content recorded line by line) and pins the
+  one-line verdict, the exit code and stderr: `execution` arming (plain, quoted and with
+  an inline comment), an operator-flagged `todo`/`planning` page running the gate, an
+  agent-flagged and an unflagged page refusing, an absent `phase:`, a terminal phase, no
+  frontmatter at all, the topic gate, and an unreadable page.
 
 ## Known, intentional deviations
 
@@ -89,6 +117,12 @@ deliberately — never to make a failing Go test pass.
 - **`opened-recently` emits non-ASCII as UTF-8, not `\uXXXX`.** As with
   `spawn-ledger`, the `--json` document writes a `⚙` label as the raw character where
   Python's `json.dump` escapes it. The text row is raw in both.
+- **`manager-coverage-gate`'s absent-delta diagnostic names `''`, not `None`.** The
+  Python printed `unrecognised delta None — …` because `argparse` leaves the default as
+  `None`; the Go flag default is the empty string, so the line reads
+  `unrecognised delta '' — …`. Both are exit 10 with every owner on stdout, and the
+  fixture pins that exit code plus the `unrecognised delta` substring, not the
+  diagnostic's rendering of the absent value.
 - **`parked-lever`'s missing-flag case is a refusal, not an argparse usage line.** The
   Python required `--pane`/`--waits`/`--lever`/`--owner` at parse time, so a missing
   flag exited 2 with `usage: parked-lever.py …`; the Go flag default is the empty

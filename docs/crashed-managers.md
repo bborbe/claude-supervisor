@@ -1,7 +1,7 @@
 # Crashed managers — the lapse card contract
 
-The card raiser is `scripts/crashed-managers.py`, run as `--post` by the fleet round
-(`commands/steps/voice-notify.md`). It raises at most **one open attention card per uncovered
+The card raiser is `claude-wrapper -crashed-managers-mode post` (Go: `pkg/crashed_managers.go`),
+run by the fleet round (`commands/steps/voice-notify.md`). It raises at most **one open attention card per uncovered
 subject** whose manager is alive but whose loop has lapsed, so a manager that stopped arming is
 named to a person instead of going silent.
 
@@ -44,8 +44,9 @@ so live-but-lapsed cannot be established.
 - **Payload** names the subject, its tier (`[goal]` / `[topic]`), the live session id's first 8
   characters, and the age/limit detail.
 - **Options** `restart it` (recommended) / `not now`.
-- **Output.** `--json` prints every row with `card: true|false` and the reason (the diagnosis
-  form, posts nothing). `--post` prints only the carded rows plus a summary count line.
+- **Output.** `-crashed-managers-mode json` prints every row with `card: true|false` and the
+  reason (the diagnosis form, posts nothing). `-crashed-managers-mode post` prints only the
+  carded rows plus a summary count line.
   Exit `2` is REFUSED (an unreadable state dir, vault folder, page or board) and must never be
   read as "no crashed managers".
 

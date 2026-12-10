@@ -8,6 +8,18 @@ user-invocable: false
 
 When: every tick — take all seven readings (commands in the step)
 
+⚠️ **The gate is ADVISORY and it runs LAST — its command is at the END of this step, not here.** Take every reading in this file first, then run it. It never suppresses a reading: it prints the verdict and records the baseline for the next round. Order matters and is the whole point — written after the readings, a round whose readings failed is never recorded as seen.
+
+
+⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
+
+⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0`.
+
+**Print the gate's own line beside the readings**, so a quiet round is still measurable: `readings: digest <CHANGE <reason>|NOCHANGE> (advisory)`.
+
+⚠️ **Why advisory and not a skip, stated here so it is not "fixed" back.** The digest covers task fields and the attention store. The readings below also render inputs it does **not** hash — plugin versions, registry status (saturation), `approved_at` (approved-not-started), goal pages (unarmed goals), the weekly plan (next-focus), service state (the **acting** service-guard `--apply`) and the keeper census. Skipping the block on `NOCHANGE` would silently suppress a change in any of those, and one of them acts. Widening the digest to cover them means hashing registry status, which churns every tick — so the gate would fire every round and save nothing. Until the input set is provably complete, nothing is skipped.
+
+
 ## The plugin staleness reading — who is executing an old body
 
 Every tick prints the fleet's spread across plugin versions:
@@ -77,7 +89,7 @@ Every tick takes this reading; the block below is rendered as **Output shape ite
       2. ORB DE40 W43 Sunday Review … — <vault>/60 Periodic Notes/Weekly/2026-W43.md:79 — …
       left for the next round (cap 5)
 
-Read it from `python3 $P/next-focus.py --vault "<vault>" --tasks-dir "25 Tasks"`; `--tasks-dir` is **vault-relative** (default `25 Tasks`) — the script joins it to `--vault`, so pass the bare directory name; an absolute path is used as-is rather than joined. ⚠️ **Capacity: the script reads it itself** (`worker-sessions.py --count`, `worker-target.py`), so a round reaching this reading first — it is router row 15, ahead of both the voice step at 17 and the render at 19 — passes nothing, and that is correct. `--live`/`--target` override it for a round that already holds the numbers (a later re-read of the table), and passing them is what keeps this block's head and Output shape item 1's `workers:` line from disagreeing. `--now <ISO>` pins the period. ⚠️ **It executes the vault's own `.claude/scripts/prometheus-alerts.sh`** — the operator's declared alert source, and the vault is worker-writable, so that is a deliberate trust boundary; a round that keeps its alert script outside the vault passes `--alerts-script <path>` and no vault content is executed. ⚠️ **Run it ONCE with `--json`**: that form carries both the rendered block (`render`) and the proposals' dedup keys and payloads (`proposed[].card_key`, `proposed[].payload`), so a card-posting round never needs a second invocation. **The script owns the parse, the tier order, the cap and the dedup key** — read the cap off the block it prints, never from this page, and never re-derive any of them at this call site. ⚠️ **One slot is reserved for the objective furthest below its stated share, and non-urgent proposals are capped per objective** — `RESERVED_SLOTS` and `CAP_PER_OBJECTIVE`, both config constants beside `CAP`. Read them off the block the script prints (`deficit <name>: +N.N%`, a `[reserved: furthest below]` marker, `withheld at the per-objective cap (n)`), never from this page, and never re-derive them here. A reserved slot the script could not fill (the furthest-below objective has no plan-tier candidate) prints a `note:` line — render it, never drop it. Read its header for the order and why it is what it is.
+Read it from `python3 $P/next-focus.py --vault "<vault>" --tasks-dir "25 Tasks"`; `--tasks-dir` is **vault-relative** (default `25 Tasks`) — the script joins it to `--vault`, so pass the bare directory name; an absolute path is used as-is rather than joined. ⚠️ **Capacity: the script reads it itself** (`claude-wrapper worker-sessions --count`, `worker-target.py`), so a round reaching this reading first — it is router row 15, ahead of both the voice step at 17 and the render at 19 — passes nothing, and that is correct. `--live`/`--target` override it for a round that already holds the numbers (a later re-read of the table), and passing them is what keeps this block's head and Output shape item 1's `workers:` line from disagreeing. `--now <ISO>` pins the period. ⚠️ **It executes the vault's own `.claude/scripts/prometheus-alerts.sh`** — the operator's declared alert source, and the vault is worker-writable, so that is a deliberate trust boundary; a round that keeps its alert script outside the vault passes `--alerts-script <path>` and no vault content is executed. ⚠️ **Run it ONCE with `--json`**: that form carries both the rendered block (`render`) and the proposals' dedup keys and payloads (`proposed[].card_key`, `proposed[].payload`), so a card-posting round never needs a second invocation. **The script owns the parse, the tier order, the cap and the dedup key** — read the cap off the block it prints, never from this page, and never re-derive any of them at this call site. ⚠️ **One slot is reserved for the objective furthest below its stated share, and non-urgent proposals are capped per objective** — `RESERVED_SLOTS` and `CAP_PER_OBJECTIVE`, both config constants beside `CAP`. Read them off the block the script prints (`deficit <name>: +N.N%`, a `[reserved: furthest below]` marker, `withheld at the per-objective cap (n)`), never from this page, and never re-derive them here. A reserved slot the script could not fill (the furthest-below objective has no plan-tier candidate) prints a `note:` line — render it, never drop it. Read its header for the order and why it is what it is.
 
 **It is the round's answer to "what should the free slot do?".** The sweep classifies live sessions and never reads the pages the operator writes to rank work, so without this reading a free slot goes to whatever was filed last. Measured 2026-10-21: `grep -rln 'Next focus'` over the repo returned nothing — the capability did not exist, so every round chose blind.
 
@@ -184,3 +196,17 @@ one `DEFECT` line — the reading's own result, so the round carries on and prin
 `2` the liveness probe, the registry or the vault could not be read, and the census says so on
 stderr rather than reporting a fleet with no headless managers. Render `2` as
 `manager-mode census: refused — <reason>`; a refusal and a clean fleet must never print the same.
+
+## The gate — run LAST, after every reading above
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
+gate_rc=$?
+```
+
+⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+
+⚠️ **`--save` writes the baseline only here, after the readings.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead.
+
+**Every exit code leaves the readings taken.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`), `2` (refused) and any **unexpected** code — which prints `readings: gate failed (<rc>)` — all arrive after the readings have already run.

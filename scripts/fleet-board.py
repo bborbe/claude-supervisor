@@ -517,16 +517,16 @@ _CRASHED = None
 
 
 def _crashed():
-    """`scripts/crashed-managers.py` loaded lazily — the one home of the `## Goals` region walk.
+    """`scripts/owner.py` loaded lazily — the one home of the `## Goals` region walk.
 
-    Lazy because it loads `topic-keepalive.py`, which loads `owner.py`; a module-level load
-    would put that chain in this module's import path. `fleet-board` keeps its own link
-    extraction, but the section boundary must be the same one the card and the ownership
-    verdict use, or a link in a later heading counts as membership for one and not the others.
+    Lazy because `owner.py` is the module the whole membership question lives in; a
+    module-level load is unnecessary here and `fleet-board` keeps its own link
+    extraction. The section boundary must be the same one the ownership verdict uses,
+    or a link in a later heading counts as membership for one and not the others.
     """
     global _CRASHED
     if _CRASHED is None:
-        _CRASHED = _load("crashed_managers_for_board", "crashed-managers.py")
+        _CRASHED = _load("owner_for_board", "owner.py")
     return _CRASHED
 
 
@@ -537,7 +537,7 @@ def _goals_section_links(text):
 
     * **Stops at the next heading, any level** — the section is the declaration, so a
       link in a later section (including a `# Progress` entry) cannot claim membership.
-      ⚠️ **The region walk is `crashed-managers.goals_section`** — one home, so the
+      ⚠️ **The region walk is `owner.goals_section`** — one home, so the
       board, the crash card and the ownership verdict cannot disagree on the boundary.
     * **List items only** — the section carries prose notes too, and a paragraph
       recording that a goal was *removed* from the list names it. Read whole,

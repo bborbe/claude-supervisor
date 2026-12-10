@@ -10,6 +10,10 @@ command in the named sessions or in every live one. Its allowlist is fixed in th
 (`pkg/run_slash_command.go`). This command adds no entry of its own and never rewrites what
 it was given.
 
+For a dead MCP binding specifically — whether the fix is a reconnect, a restart, or neither —
+`skills/mcp-reconnect/SKILL.md` owns that decision. Read it before delivering
+`/mcp reconnect <server>`.
+
 ## 1. Split the arguments
 
 The command is the first token starting with `/`, together with the argument that belongs to
@@ -67,16 +71,9 @@ One line per session, then stop:
 <session id, first 8>  <outcome>  <detail>
 ```
 
-| Outcome | Meaning |
-|---|---|
-| `delivered` | the command reached the session |
-| `queued` | the session is a busy headless worker; the command runs at its next turn boundary (print the `item_id`) |
-| `busy` | a tab session mid-turn; skipped, never typed into |
-| `refused` | the pane's composer holds a draft or a modal; nothing was typed |
-| `no-pane` | no pane and no child this daemon holds |
-| `failed` | delivery returned an error; print it |
-
-`delivered` means the command arrived, not that it took effect. For `/model`, which model
+What each outcome means and what it obliges lives in `skills/mcp-reconnect/SKILL.md` — the
+single home of that decision, not repeated here. `delivered` means the command arrived, not
+that it took effect. For `/model`, which model
 then served a turn is read back by the daemon's `set_model` tool on its `/mcp` face, not here.
 
 A tool refusal (`not allowlisted`, `needs named sessions`) is printed verbatim. Do not retry

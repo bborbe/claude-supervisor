@@ -39,7 +39,10 @@ func (c *child) subscribeFrom(from int) ([]Event, int, <-chan Event, func(), err
 	if start > len(c.events) {
 		start = len(c.events)
 	}
-	replay := append([]Event{}, c.events[start:]...)
+	replay := make([]Event, 0, len(c.events)-start)
+	for _, retained := range c.events[start:] {
+		replay = append(replay, retained.event)
+	}
 	firstSeq := c.firstSeq + start
 	live := make(chan Event, subscriberBuffer)
 	if c.session.State == StateExited {
