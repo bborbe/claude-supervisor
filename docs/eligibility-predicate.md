@@ -78,37 +78,75 @@ reads; everything else is ignored.
 | `blocked_by` | Unresolved blockers, as a list | A non-empty list skips the row |
 | `refused` | The provenance verdicts this source computed | A non-empty list refuses the row |
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
-| `stopped` | The operator's stand-down, on the page frontmatter | Read as true when the frontmatter value coerces to a truthy token (`true`, `yes`, `1`, any case). A stopped row is then gated by the `stop_date`/`flag_set_at` comparison below |
-| `stop_date` | The instant the stand-down was written | One of the two stop sources; the other is the sweep-gate `.stopped` marker. The **later** of the two decides |
-| `flag_set_at` | The raw flag instant, never an `approved_at` fallback | The ordering rule: a stop instant newer than `flag_set_at` is skipped with reason `stopped`; only a `flag_set_at` strictly newer than the stop reopens it. A missing or unreadable stamp is fail-closed — absent evidence never reopens a retired row |
+| `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**The stop sources are one rule** (`standDownHolds` / `stopOutranksFlag` /
-`latestStop` in `pkg/flagged_states.go`, shared with the by-name open's
-`stopPark` in `pkg/open_park.go`): the page's `stopped`/`stop_date` and the
-sweep-gate marker file `<kind>--<slug>.stopped` are both read, the later instant
-wins, and a stand-down with no readable instant from either source holds. This is
-what stops the tick and the open endpoint disagreeing about a row — a leftover
-marker the page does not carry holds in both, and a re-flag newer than the stop
-reopens in both.
+**`running` is the preferred reopen signal; the stop mark is still read as its
+fallback.** The read is dual, and both halves are live on this branch:
 
-The page fields are read for a **task** from its record endpoint
-(`taskFields` in `pkg/flagged_rows_vaultapi.go`); a **goal or topic** carries
-`stopped`/`stop_date` on the list projection instead, and carries no
-`flag_set_at` (vault-api serves none), so a goal or topic row fails closed on
-recency in both readers. The marker is read for every kind. The stand-down check
-runs after the provenance and blocker refusals but **before the liveness
-guards**, so a stopped row reports `stopped` rather than `not-absent`,
-`already-live` or `recently-spawned`.
+- `pkg/flagged_tick.go` still runs `standDownHolds` / `stopOutranksFlag` /
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and still wires
+  `StopMarkers` (`main_jobs.go`).
+- `pkg/open_park.go`'s `stopPark` prefers the page's `running: false` and falls
+  back to the legacy `stopped`/`stop_date` fields and the
+  `<kind>--<slug>.stopped` marker.
+
+So a leftover `stopped: true` / `stop_date` on a page, or a leftover `.stopped`
+file, **still holds a row**. Removing the fallback belongs to
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]],
+not here.
+
+**The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
+`running` field and closes its session (the flag is untouched), so a row the tick
+opened is not reopened after a Stop until the flag sets `running` again. The
+stop-marker, stand-down and clear-flag steps are gone; the legacy
+`stopped`/`stop_date`/`.stopped` READERS stay until
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]].
+The two mechanisms to keep a row down are a future `defer_date` and
+`status: hold`.
+
+A row that is **not flagged** is eligible only through `running`. The provenance
+refusal is therefore skipped for an unflagged running row: there is no flag to
+attribute, and the row's eligibility comes from the field, not from the flag. A
+flagged row is still refused on an agent-set or unrecorded flag — `running` does
+not launder provenance.
+
+A **flagged row without `running`** has it set by the tick before the row opens
+(`RunningSetter` in `pkg/running_writer.go`, one `vault-cli … set <name> running
+true` argv). The write is best-effort: a failure is logged and the open proceeds,
+because the row is already admitted.
+
+## The decision order
+
+`decision` (`pkg/flagged_tick.go`) applies its rungs in this order, first match
+wins:
+
+```
+refused → blocked → stopped → sleeping → held → liveness
+```
+
+- **refused** — a non-empty `refused` list (provenance, or `manager-row`).
+- **blocked** — a non-empty `blocked_by` list.
+- **stopped** — `standDownHolds` over the legacy `stopped`/`stop_date` and the
+  `.stopped` marker (the fallback described above).
+- **sleeping** — a future `.sleeping` instant.
+- **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
+  then `deferred` for a future `defer_date`.
+- **liveness** — `ABSENT` is resumed; `none` with an empty `session_id` on a
+  `task` is opened fresh; anything the predicate could not prove absent is left
+  alone.
+
+**The reopen condition:** a row is opened when it survives every rung above and
+either carries `running: true` with no live session, or is an operator-flagged
+row the tick has just marked running. `status: hold` never reaches this function
+— the row filter (`reportable`) admits `in_progress` only.
 
 The **`.sleeping` marker** is the next rung, in the same order the by-name open
-applies it: `stopped` → `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
+applies it: `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
 instant still in the future holds the row with reason `sleeping`, which classifies
 `waiting` — a date that passes on its own. A past instant falls through and the
 row is opened. An unreadable `.sleeping` file holds the row but reports
 `sleeping-unreadable`, which classifies **`broken`**: the row is held, yet nothing
-clears an unreadable marker, so it is not a wait. The sleep marker is not read at
-all when the stand-down already holds the row, so a stopped row reports `stopped`
-rather than `sleeping-unreadable`.
+clears an unreadable marker, so it is not a wait.
 
 ## The provenance rule — three states, not two
 
@@ -248,6 +286,36 @@ The recently-spawned guard covers a fresh open by **label** (the task name the l
 ## Foreign-vault rows
 
 The predicate answers "which rows are eligible" across **every** configured vault, so its row set includes rows only another daemon can serve. The tick drops those before any of the guards above: a row whose vault family differs from the daemon's own is `skipped` with reason `foreign-vault` and never reaches the open batch. That reason is a selection-level skip, never one of the predicate's `refused` tokens — `refused` is a provenance verdict on the row, while a foreign row is perfectly eligible and merely belongs to a different daemon. See [`open-endpoint.md`](open-endpoint.md) § Vault-family guard for why the check cannot live only at open time.
+
+## Auto-close of a held or deferred row
+
+The reopen decision above holds a held or deferred row **down**. It does not
+close a session that is already **up** on that row: a held row is not
+`in_progress`, so it never enters the eligible set at all, and a deferred row is
+held rather than opened. The tick therefore runs a second, separate pass,
+`closeHeldAndDeferred`, before the open decision.
+
+Its candidate set is `ClosableRowSource.ClosableRows` — every task, goal or
+topic whose page is at `status: hold`, or `in_progress` with a `defer_date` more
+than `DeferredAutoCloseFloor` (15 minutes) out, and whose recorded session is
+LIVE. A row with no recorded session, or one whose session already ended, is not
+offered a close. A task's own `defer_date` is read from its record endpoint and
+inherits its parent goal's date when it has none, exactly as the reopen decision
+reads it.
+
+Each candidate is closed through `Stopper.CloseGuarded` — the Stop endpoint's
+close step alone, with the same guards and refusal tokens, and **without** the
+stand-down markers or the flag clear. The page is left otherwise untouched, so
+`running` stays set: the row reopens when the defer passes or the hold is lifted,
+because the reopen decision then finds `running` and no live session. A refused
+close is retried on the next tick. One line per attempt:
+
+```
+flagged-tick auto-close vault=<v> kind=<k> name="<page>" session=<sid> reason=<hold|deferred> result=<closed|refused:<token>> detail="…"
+```
+
+See [`stop-endpoint.md`](stop-endpoint.md) § Auto-close on a held or deferred
+row for the guard table and the refusal tokens.
 
 ## See also
 

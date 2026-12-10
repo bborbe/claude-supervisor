@@ -477,6 +477,14 @@ type FlaggedTick struct {
 	// same predicates the by-name open runs. Nil falls back to the page field
 	// alone, which is what a test that predates this field gets.
 	StopMarkers StopMarkerReader
+	// Running sets `running: true` on an operator-flagged row that lacks it, before
+	// the row opens. The flag still starts work; it does so by setting the field the
+	// tick reads. Nil disables the write.
+	Running RunningSetter
+	// AutoClose closes the live session of a held or beyond-floor deferred row,
+	// through the Stop endpoint's own guards. Nil disables the pass, which is what
+	// a test that predates it gets and what a daemon with no Stop surface gets.
+	AutoClose AutoCloser
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -543,9 +551,15 @@ type FlaggedTick struct {
 	rowStateChangeOnce sync.Once
 	rowStateChange     *rowStateChangeTracker
 	// statesMu guards lastStates, the last classification the read endpoint serves
-	// from another goroutine. nil until the first tick classifies.
+	// from another goroutine. nil until the first tick classifies. It guards the
+	// abstention too: both are read from the handler goroutine while a tick writes.
 	statesMu   sync.Mutex
 	lastStates *FlaggedStatesSnapshot
+	// abstained names why this process published no classification, and when that
+	// tick ran. It is empty on a healthy tick, so a later tick clears a restart's
+	// abstention rather than leaving it to be read forever.
+	abstained   string
+	abstainedAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
@@ -999,7 +1013,8 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 		t.logf("flagged-tick skipped: predicate has not returned yet")
 		return
 	}
-	if at, fromDisk := cache.persistedAge(); fromDisk {
+	at, fromDisk := cache.persistedAge()
+	if fromDisk {
 		// The first tick after a start. Naming the set and its age is what makes
 		// the restart cheap AND visible: the tick opens on the last good rows
 		// instead of dying, and a set old enough to be wrong is a number the
@@ -1016,8 +1031,26 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 		t.logf("flagged-tick read failed: %v (%s, serving %d rows from the last good read)",
 			stale, readFor, len(rows))
 	}
-	result := t.tickFromRows(ctx, rows)
-	if stale != nil {
+	// A set served from disk was read by a previous process, so this process has
+	// measured nothing: the decision pass still runs, but the classification is
+	// withheld from the read endpoint. `stale == nil` and `fromDisk` cannot both be
+	// false here, so the two reasons are mutually exclusive on the line.
+	result := t.tickFromRowsWith(ctx, rows, !fromDisk)
+	if fromDisk {
+		t.recordAbstention(abstentionNoReadSinceStart, t.now())
+	} else {
+		t.recordAbstention("", time.Time{})
+	}
+	switch {
+	case fromDisk && stale != nil:
+		// The read failure is the more actionable reason on the summary line, but
+		// the abstention must still be visible: two different things went wrong.
+		result.RowsStale = staleReason(stale)
+		t.logf("flagged-tick abstained: %s — the served %d rows were read %s ago, so no count is published",
+			abstentionNoReadSinceStart, len(rows), t.now().Sub(at).Truncate(time.Second))
+	case fromDisk:
+		result.RowsStale = abstentionNoReadSinceStart
+	case stale != nil:
 		result.RowsStale = staleReason(stale) // say the cached set on the summary line too
 	}
 	// read_duration= is the read-cost measurement: the cost of the most recent read
@@ -1052,6 +1085,16 @@ func (t *FlaggedTick) logf(format string, args ...any) {
 		return
 	}
 	log.Printf(format, args...)
+}
+
+// recordAbstention sets or clears the reason this process published no
+// classification. It is called on every tick, so a healthy tick clears the
+// abstention a restart left behind.
+func (t *FlaggedTick) recordAbstention(reason string, at time.Time) {
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	t.abstained = reason
+	t.abstainedAt = at
 }
 
 // Tick runs one reopen pass and reports what it did.
@@ -1364,6 +1407,22 @@ func (t *FlaggedTick) gateRow(
 func (t *FlaggedTick) tickFromRows(
 	ctx context.Context, rows []FlaggedRow,
 ) FlaggedTickResult {
+	return t.tickFromRowsWith(ctx, rows, true)
+}
+
+// tickFromRowsWith is tickFromRows with the publish decision made explicit. The
+// caller that serves a set read by a PREVIOUS process passes publishStates=false:
+// the decision pass still runs, but the classification is not stored for the read
+// endpoint, because no read in this process produced it. A bool threaded through
+// the call, rather than a field, keeps the abstention local to the one tick that
+// abstains — a shared flag would leak into every concurrent caller.
+func (t *FlaggedTick) tickFromRowsWith(
+	ctx context.Context, rows []FlaggedRow, publishStates bool,
+) FlaggedTickResult {
+	// The auto-close runs FIRST: a held or beyond-floor deferred row is not in the
+	// reopen decision's set, so nothing below would ever close its live session.
+	// It reads its own candidate set and writes its own lines.
+	t.closeHeldAndDeferred(ctx)
 	var result FlaggedTickResult
 	ordered := orderFlaggedRows(rows)
 	result.Considered = len(ordered)
@@ -1446,7 +1505,7 @@ func (t *FlaggedTick) tickFromRows(
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
-	t.attachRowStates(ctx, ordered, &result, now)
+	t.attachRowStatesWith(ctx, ordered, &result, now, publishStates)
 	return result
 }
 
@@ -1462,6 +1521,12 @@ func (t *FlaggedTick) openPending(
 ) {
 	if len(pending) == 0 {
 		return
+	}
+	// A flagged row that does not carry `running` has it set before it opens, so the
+	// flag still starts work and the page says what is true afterwards. The write is
+	// best-effort: a failure is logged and the open proceeds.
+	for _, row := range pending {
+		t.ensureRunning(ctx, row)
 	}
 	if t.Open == nil {
 		t.reopenPending(ctx, pending, retry, ended, now, result)
@@ -1495,6 +1560,21 @@ func (t *FlaggedTick) openPending(
 			continue
 		}
 		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
+	}
+}
+
+// ensureRunning sets `running: true` on an operator-flagged row that lacks it.
+//
+// Only an operator-named row is written: an agent-set or unrecorded flag is
+// refused before the open batch, and an unflagged row is never here unless it
+// already carries `running`. Best-effort — a failure is logged and the open
+// proceeds.
+func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
+	if row.Running || t.Running == nil || !row.OperatorNamed() {
+		return
+	}
+	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
+		t.logf("flagged-tick: set running failed row=%s: %v", row.Key(), err)
 	}
 }
 

@@ -33,7 +33,7 @@ type FlaggedCacheEntry struct {
 
 // FlaggedCacheFile is the cache's on-disk shape.
 type FlaggedCacheFile struct {
-	Version int                           `json:"version"`
+	Version int                          `json:"version"`
 	Entries map[string]FlaggedCacheEntry `json:"entries"`
 }
 

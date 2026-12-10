@@ -27,8 +27,6 @@ const (
 	topicProbeTimeout = 30 * time.Second
 	// SessionLivenessScript is the liveness instrument.
 	SessionLivenessScript = SupervisorScriptsDir + "/session-liveness.py"
-	// LoopStateScript is the loop-state instrument.
-	LoopStateScript = SupervisorScriptsDir + "/manager-liveness.py"
 )
 
 // sessionVerdictByExit is `session-liveness.py`'s documented contract: the EXIT
@@ -87,7 +85,7 @@ func NewSessionLivenessProbe(script string) SessionLivenessProbe {
 // An unrecognised word is the INSTRUMENT's answer, not the subject's, so it reads
 // as UNREADABLE — never INVALID, which the action ladder restarts a LIVE manager
 // on.
-func NewLoopStateProbe(script string) LoopStateProbe {
+func NewLoopStateProbe(invoke ManagerLivenessInvoker) LoopStateProbe {
 	return func(ctx context.Context, subject, branch, vault string) (string, string, error) {
 		args := []string{"--state", "--subject", subject, "--branch", branch}
 		if vault != "" {
@@ -95,8 +93,7 @@ func NewLoopStateProbe(script string) LoopStateProbe {
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
 		defer cancel()
-		allArgs := append([]string{expandedDir(script)}, args...)
-		out, _, code, err := runScript(probeCtx, PythonBin, allArgs...)
+		out, _, code, err := invoke(probeCtx, args...)
 		if err != nil {
 			return LoopStateUnreadable, "", nil
 		}

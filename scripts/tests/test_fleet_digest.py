@@ -19,6 +19,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 import importlib.util
 import io
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -41,19 +42,39 @@ def load(digest_dir, state_dir, limit=1080, tick=60):
     return mod
 
 
-def load_keepalive():
-    """The keepalive module, loaded the same way `load()` loads the digest.
+REPO = os.path.dirname(os.path.dirname(_HERE))  # repo root; `_HERE` is scripts/tests
+_BINARY = []
 
-    SC4 has to cross the seam the keeper actually reads — the digest's verdict reaches
-    the keeper through `fleet-keepalive.py`, never directly — so the test runs the real
-    keepalive over a real ledger line rather than asserting the detail string alone.
+
+def keepalive_binary():
+    """The wrapper binary, built once per test module.
+
+    `go run` collapses any non-zero program exit to 1, and the verdict IS the exit code
+    (0 ok / 10 stale / 2 unknown), so the probe is a built binary rather than `go run`.
     """
-    spec = importlib.util.spec_from_file_location(
-        "fleet_keepalive", os.path.join(os.path.dirname(_HERE), "fleet-keepalive.py")
+    if not _BINARY:
+        out = tempfile.mkdtemp(prefix="keepalive-bin-")
+        path = os.path.join(out, "claude-wrapper")
+        subprocess.run(["go", "build", "-o", path, "."], cwd=REPO, check=True, timeout=300)
+        _BINARY.append(path)
+    return _BINARY[0]
+
+
+def run_keepalive(ledger):
+    """`(exit code, first verdict line)` from the keepalive the keeper actually probes.
+
+    SC4 has to cross the seam the keeper reads — the digest's verdict reaches the keeper
+    through the keep-alive probe, never directly — so the test runs the real probe over a
+    real ledger line rather than asserting the detail string alone. Since 2026-12-10 that
+    probe is the wrapper's own `fleet-keepalive` subcommand (ported to Go), which is what
+    the keeper execs.
+    """
+    probe = subprocess.run(
+        [keepalive_binary(), "fleet-keepalive", "--ledger", ledger],
+        capture_output=True, text=True, timeout=120,
     )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    lines = (probe.stdout or "").splitlines()
+    return probe.returncode, (lines[0] if lines else "")
 
 
 class Base(unittest.TestCase):
@@ -451,7 +472,7 @@ class JoinDegraded(Base):
 
     The criterion this pins is the one a one-run test cannot reach: three rounds whose
     mtimes span MORE than LIMIT, each classified `join-degraded` and each feeding
-    `fleet-keepalive.py` an `ok`. A carried-forward baseline fails from the first run —
+    the `fleet-keepalive` probe an `ok`. A carried-forward baseline fails from the first run —
     the baseline is older than LIMIT, so the keepalive answers `stale`. The inverse is
     pinned too (`test_an_old_degraded_round_still_reports`): the fix must not blanket-
     suppress, or a genuinely lapsed round would never report again.
@@ -462,7 +483,6 @@ class JoinDegraded(Base):
         self.now = 1800000000.0
         self._clock = mock.patch.object(self.m.time, "time", side_effect=lambda: self.now)
         self._clock.start()
-        self.ka = load_keepalive()
         self.ledger = os.path.join(self.tmp.name, "ledger.txt")
 
     def tearDown(self):
@@ -475,10 +495,7 @@ class JoinDegraded(Base):
         )
 
     def keepalive(self):
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            rc = self.ka.main(["--ledger", self.ledger])
-        return rc, buf.getvalue().splitlines()[0]
+        return run_keepalive(self.ledger)
 
     def write_ledger(self, line):
         # The tick script's own shape: `<ts>\t<rc>\t<out>\t<notified>`.

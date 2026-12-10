@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -26,7 +28,16 @@ var _ = ginkgo.Describe("stall-free resume for a session with no exit record", f
 		// CacheDir must be set: the spent-allowance store persists beside the row
 		// cache, so a zero value would read and write the host's real state dir and
 		// leak an allowance from one run into the next.
-		tick = &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+		//
+		// The session store is scoped for the same reason, and now also because the
+		// stall gate reads it: a nil store resolves the HOST's real sessions root,
+		// where this fixture's `s1` does not exist — the row would read `gone` and
+		// never reach the clock these specs are about. `s1`'s directory is created
+		// so the session is present and the clock is the only thing under test.
+		dir := ginkgo.GinkgoT().TempDir()
+		root := filepath.Join(dir, "sessions")
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "s1"), 0o700)).To(gomega.Succeed())
+		tick = &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
 		row = FlaggedRow{
 			Kind:         "task",
 			Vault:        "v",

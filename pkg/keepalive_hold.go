@@ -8,6 +8,8 @@ import (
 	"context"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // HoldState is the three-state answer to "is this session held".
@@ -31,40 +33,34 @@ const (
 // KeepaliveHold reports whether a session is held, and why it could not be told.
 type KeepaliveHold func(ctx context.Context, sessionID string) (HoldState, error)
 
-// NewKeepaliveHold builds the hold check over `scripts/session-holds.py is-held
-// <session>`.
+// NewKeepaliveHold builds the hold check over the Go hold store.
 //
-// ⚠️ **Three states, not two.** The script exits `0` when held, `1` when not held,
-// and `2` when heldness is UNKNOWN (the pane list was unreadable). Exit 2 is
-// HoldUnknown — the tick skips, but reports `reason=hold-unknown`, not `hold`, so
-// an unreadable store is distinguishable from a real hold. The source is
-// `~/.claude/state/session-holds.json` (override `SUPERVISOR_SESSION_HOLDS`), read
-// by that script.
+// ⚠️ **Three states, not two.** A store entry or a Hold-window pane is HoldHeld;
+// an UNREADABLE pane list is HoldUnknown — the tick skips, but reports
+// `reason=hold-unknown`, not `hold`, so an unreadable transport is distinguishable
+// from a real hold. A missing or malformed role map is the documented fallback to
+// explicit holds only and answers HoldNotHeld.
+//
+// The source is `~/.claude/state/session-holds.json` (override
+// `SUPERVISOR_SESSION_HOLDS`), read in-process — the script that used to answer
+// this is deleted.
 //
 // The fixed order at each call site is hold → claim → act: a held (or unknown)
 // session is skipped before the claim is taken, so the claim is not spent on a
 // session the tick must leave alone.
-func NewKeepaliveHold(run KeepaliveScriptRunner) KeepaliveHold {
+func NewKeepaliveHold(deps sessionholds.Deps) KeepaliveHold {
 	return func(ctx context.Context, sessionID string) (HoldState, error) {
-		if run == nil {
-			return HoldNotHeld, errors.New(ctx, "keepalive hold has no script runner")
-		}
 		if sessionID == "" {
 			return HoldNotHeld, errors.New(ctx, "keepalive hold needs a session id")
 		}
-		_, code, err := run(ctx, "is-held", sessionID)
-		if err != nil {
-			return HoldNotHeld, errors.Wrapf(ctx, err, "hold check %s failed", sessionID)
-		}
-		switch code {
-		case 0:
+		verdict, _ := sessionholds.State(ctx, deps, sessionID)
+		switch verdict {
+		case sessionholds.Held:
 			return HoldHeld, nil
-		case 1:
-			return HoldNotHeld, nil
-		case 2:
+		case sessionholds.Unknown:
 			return HoldUnknown, nil
 		default:
-			return HoldNotHeld, errors.Errorf(ctx, "hold check %s exited %d, want 0/1/2", sessionID, code)
+			return HoldNotHeld, nil
 		}
 	}
 }

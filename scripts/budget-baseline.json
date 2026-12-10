@@ -8,9 +8,9 @@
     "agents/goal-sweep-reader.md": 170175,
     "commands/fleet-loop.md": 6295,
     "commands/goal-drive.md": 10278,
-    "commands/goal-loop.md": 32212,
+    "commands/goal-loop.md": 32186,
     "commands/goal-status.md": 48971,
-    "commands/open.md": 35394,
+    "commands/open.md": 35312,
     "commands/steps/round-tail.md": 12589,
     "commands/worker-drive.md": 50231
   }

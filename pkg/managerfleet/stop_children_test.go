@@ -74,14 +74,11 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 		children = &fakeChildren{sessions: map[string]*pkg.Session{}}
 		lines = nil
 		stopper = &managerfleet.Stopper{
-			Driver:     &managerfleet.Driver{},
-			Scripts:    &stopScripts{results: map[string]pkg.ScriptResult{}},
-			Python:     "python3",
-			ScriptsDir: "/sup/scripts",
-			VaultCLI:   vault,
-			Closer:     closer,
-			Children:   children,
-			Logf:       func(line string) { lines = append(lines, line) },
+			Driver:   &managerfleet.Driver{},
+			VaultCLI: vault,
+			Closer:   closer,
+			Children: children,
+			Logf:     func(line string) { lines = append(lines, line) },
 		}
 	})
 
@@ -332,8 +329,7 @@ var _ = Describe("Stopper on the daemon's own children", func() {
 			release := make(chan struct{})
 			entered := make(chan struct{})
 			holder := &managerfleet.Stopper{
-				Driver: stopper.Driver, Scripts: &stopScripts{results: map[string]pkg.ScriptResult{}},
-				Python: "python3", ScriptsDir: "/sup/scripts",
+				Driver:   stopper.Driver,
 				VaultCLI: &stopVaultCLI{sessionID: "sid-holder"},
 				Closer: &ctxCloser{hook: func(context.Context) {
 					close(entered)
