@@ -1,0 +1,19 @@
+{
+  "args": [
+    "--dry-run",
+    "--self",
+    "22222222-0000-0000-0000-000000000007"
+  ],
+  "env": {
+    "sessions_dir": "one entry",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "CLAUDE_CODE_SESSION_ID": "22222222-0000-0000-0000-000000000007",
+    "task": "status completed"
+  },
+  "stdout_first_line": "🧹 close-worker · session 22222222-0000-0000-0000-000000000007 · pid <pid> · 'w1'",
+  "stdout_tokens": [
+    "self-close"
+  ],
+  "exit_code": 0
+}

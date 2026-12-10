@@ -1,0 +1,16 @@
+{
+  "args": [
+    "--dry-run",
+    "55555555-0000-0000-0000-00000000000a"
+  ],
+  "env": {
+    "sessions_dir": "empty registry",
+    "PROJECTS_DIR": "a <sid>.jsonl written 0s ago",
+    "note": "no registry entry, but the transcript is fresh"
+  },
+  "stdout_first_line": "unregistered-live",
+  "stdout_tokens": [
+    "unregistered-live"
+  ],
+  "exit_code": 1
+}

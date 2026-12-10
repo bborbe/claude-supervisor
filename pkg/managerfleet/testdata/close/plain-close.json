@@ -1,0 +1,14 @@
+{
+  "args": [
+    "33333333-0000-0000-0000-000000000008"
+  ],
+  "env": {
+    "sessions_dir": "one entry, entrypoint sdk-cli, pid live",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status completed"
+  },
+  "stdout_first_line": "🧹 close-worker · session 33333333-0000-0000-0000-000000000008 · pid <pid> · 'w1'",
+  "stdout_tokens": [],
+  "exit_code": 0
+}

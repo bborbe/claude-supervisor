@@ -1,0 +1,19 @@
+{
+  "args": [
+    "--dry-run",
+    "77777777-0000-0000-0000-00000000000c"
+  ],
+  "env": {
+    "sessions_dir": "one entry, entrypoint cli, pid live",
+    "PROJECTS_DIR": "a <sid>.jsonl whose last assistant block carries a `👤 You:` gate",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status completed",
+    "note": "`entrypoint: cli` is what makes the gate answerable (gate_is_answerable returns True for any non-headless entrypoint); a pane-less sdk-cli target classifies gate-unanswerable and CLOSES. classify runs before the pane join, so no real pane is needed."
+  },
+  "stdout_first_line": "gate-held",
+  "stdout_tokens": [
+    "gate-held"
+  ],
+  "exit_code": 1
+}

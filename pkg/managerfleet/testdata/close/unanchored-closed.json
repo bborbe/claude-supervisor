@@ -1,0 +1,17 @@
+{
+  "args": [
+    "--dry-run",
+    "eeeeeeee-0000-0000-0000-000000000004"
+  ],
+  "env": {
+    "sessions_dir": "one entry, entrypoint sdk-cli, pid live",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "note": "every configured vault searched, no page carries the session id"
+  },
+  "stdout_first_line": "unanchored-closed",
+  "stdout_tokens": [
+    "unanchored-closed"
+  ],
+  "exit_code": 0
+}

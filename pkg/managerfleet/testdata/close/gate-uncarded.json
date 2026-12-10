@@ -1,0 +1,17 @@
+{
+  "args": [
+    "--dry-run",
+    "44444444-0000-0000-0000-000000000009"
+  ],
+  "env": {
+    "sessions_dir": "one entry",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status in_progress with a `- [ ] production-touching` line and no card_id"
+  },
+  "stdout_first_line": "gate-uncarded",
+  "stdout_tokens": [
+    "gate-uncarded"
+  ],
+  "exit_code": 1
+}

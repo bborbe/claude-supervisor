@@ -1,0 +1,15 @@
+{
+  "args": [
+    "--sessions-dir",
+    "/tmp/cw-fixtures/empty",
+    "00000000-0000-0000-0000-000000000000"
+  ],
+  "env": {
+    "sessions_dir": "empty directory, no registry"
+  },
+  "stdout_first_line": "unknown-session-id",
+  "stdout_tokens": [
+    "unknown-session-id"
+  ],
+  "exit_code": 1
+}

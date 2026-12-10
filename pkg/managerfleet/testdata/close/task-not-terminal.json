@@ -1,0 +1,17 @@
+{
+  "args": [
+    "--dry-run",
+    "ffffffff-0000-0000-0000-000000000005"
+  ],
+  "env": {
+    "sessions_dir": "one entry",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status in_progress, carrying this claude_session_id"
+  },
+  "stdout_first_line": "task-not-terminal",
+  "stdout_tokens": [
+    "task-not-terminal"
+  ],
+  "exit_code": 1
+}

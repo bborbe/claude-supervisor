@@ -1,0 +1,18 @@
+{
+  "args": [
+    "--dry-run",
+    "88888888-0000-0000-0000-00000000000d"
+  ],
+  "env": {
+    "sessions_dir": "one entry",
+    "ATTENTION_STORE_URL": "http://127.0.0.1:1 (connection refused)",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status completed"
+  },
+  "stdout_first_line": "liveness-unknown",
+  "stdout_tokens": [
+    "liveness-unknown"
+  ],
+  "exit_code": 1
+}

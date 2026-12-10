@@ -1,0 +1,14 @@
+{
+  "args": [
+    "--dry-run",
+    "cccccccc-0000-0000-0000-000000000003"
+  ],
+  "env": {
+    "sessions_dir": "one entry, status working, entrypoint cli"
+  },
+  "stdout_first_line": "busy-target",
+  "stdout_tokens": [
+    "busy-target"
+  ],
+  "exit_code": 1
+}

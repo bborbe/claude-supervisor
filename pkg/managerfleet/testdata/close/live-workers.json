@@ -1,0 +1,18 @@
+{
+  "args": [
+    "--dry-run",
+    "99999999-0000-0000-0000-00000000000e"
+  ],
+  "env": {
+    "sessions_dir": "manager + child, both pids live",
+    "ATTENTION_STORE_URL": "stub serving [{\"session_id\":\"aaaa...00f\",\"spawner_session_id\":\"9999...00e\"}]",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status completed"
+  },
+  "stdout_first_line": "live-workers",
+  "stdout_tokens": [
+    "live-workers"
+  ],
+  "exit_code": 1
+}

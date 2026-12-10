@@ -1,0 +1,15 @@
+{
+  "args": [
+    "--sessions-dir",
+    "/tmp/cw-fixtures/ambig",
+    "aaaaaaaa-0000-0000-0000-000000000001"
+  ],
+  "env": {
+    "sessions_dir": "two *.json claiming one sessionId, both pids dead"
+  },
+  "stdout_first_line": "ambiguous-pid",
+  "stdout_tokens": [
+    "ambiguous-pid"
+  ],
+  "exit_code": 1
+}

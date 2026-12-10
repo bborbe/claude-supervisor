@@ -1,0 +1,18 @@
+{
+  "args": [
+    "--dry-run",
+    "66666666-0000-0000-0000-00000000000b"
+  ],
+  "env": {
+    "sessions_dir": "one entry whose `cwd` is a git repo with 1 tracked change",
+    "note": "the worktree probe reads cwd from the REGISTRY record, not the transcript",
+    "vault_config": "/tmp/cw-fixtures/vault-config.json",
+    "vaults_root": "/tmp/cw-fixtures/vaults",
+    "task": "status completed"
+  },
+  "stdout_first_line": "dirty-worktree",
+  "stdout_tokens": [
+    "dirty-worktree"
+  ],
+  "exit_code": 1
+}
