@@ -144,7 +144,6 @@ func registerFlaggedTickFlags() flaggedTickFlags {
 type openFlags struct {
 	answerPathCheckScript *string
 	managerLauncherScript *string
-	topicSpawnScript      *string
 }
 
 func registerOpenFlags() openFlags {
@@ -155,9 +154,6 @@ func registerOpenFlags() openFlags {
 		managerLauncherScript: flag.String("manager-launcher-script",
 			pkg.DefaultManagerLauncherScript,
 			"path to claude-supervisor's manager-launcher.py, which resolves a goal or topic manager's launcher"),
-		topicSpawnScript: flag.String("topic-spawn-script",
-			pkg.DefaultTopicSpawnScript,
-			"path to claude-supervisor's topic-spawn.py, the topic manager ceiling the open endpoint checks before a topic create"),
 	}
 }
 
@@ -165,7 +161,6 @@ func registerOpenFlags() openFlags {
 type openScriptPaths struct {
 	answerPath      string
 	managerLauncher string
-	topicSpawn      string
 }
 
 // openPathsFromFlags expands the flag values, since neither exec nor the shell
@@ -174,7 +169,6 @@ func openPathsFromFlags(flags openFlags) openScriptPaths {
 	return openScriptPaths{
 		answerPath:      expandHome(*flags.answerPathCheckScript),
 		managerLauncher: expandHome(*flags.managerLauncherScript),
-		topicSpawn:      expandHome(*flags.topicSpawnScript),
 	}
 }
 
@@ -1319,7 +1313,7 @@ func mountOpenSurface(
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
 		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
-		paths.managerLauncher, paths.topicSpawn,
+		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
 		"",
