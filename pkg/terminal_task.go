@@ -38,11 +38,23 @@ type AnchoredTaskResolver interface {
 // NewDirAnchoredTaskResolver scans each directory (non-recursive, `*.md`) for a
 // file whose frontmatter names the session in `claude_session_id`.
 func NewDirAnchoredTaskResolver(dirs []string) AnchoredTaskResolver {
-	return &dirAnchoredTaskResolver{dirs: dirs}
+	return newDirAnchoredTaskResolver(dirs, newFrontmatterCache(nil))
+}
+
+// newDirAnchoredTaskResolver is the constructor the tests use: it takes the
+// cache, so a spec can count the reads a scan actually performs. Production
+// goes through NewDirAnchoredTaskResolver, which builds the default cache.
+func newDirAnchoredTaskResolver(dirs []string, cache *frontmatterCache) AnchoredTaskResolver {
+	return &dirAnchoredTaskResolver{dirs: dirs, cache: cache}
 }
 
 type dirAnchoredTaskResolver struct {
 	dirs []string
+	// cache serves a page's frontmatter from memory while its (mtime, size) pair
+	// is unchanged. Resolve runs once per live session per reaper tick over every
+	// configured task directory, so without it the same pages are parsed N times
+	// per tick — the defect this field exists to remove.
+	cache *frontmatterCache
 }
 
 func (r *dirAnchoredTaskResolver) Resolve(
@@ -55,8 +67,12 @@ func (r *dirAnchoredTaskResolver) Resolve(
 		if err != nil {
 			return AnchoredTask{}, errors.Wrapf(ctx, err, "glob task dir %q failed", dir)
 		}
+		// Drop entries for pages this listing no longer carries, so a renamed or
+		// deleted page cannot leave a dead entry behind and the cache stays
+		// bounded by the pages actually on disk.
+		r.cache.retain(ctx, dir, paths)
 		for _, path := range paths {
-			fields, err := readFrontmatter(ctx, path)
+			fields, err := r.cache.fields(ctx, path)
 			if err != nil {
 				// A file renamed or deleted between the glob and the open (Obsidian
 				// renames) must not abort the scan for every other task.
@@ -91,7 +107,17 @@ func readFrontmatter(ctx context.Context, path string) (map[string]string, error
 	defer file.Close()
 	fields := map[string]string{}
 	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	// ⚠️ The STARTING size is 4 KiB, not 64 KiB, and that is a memory fix, not a
+	// style choice. bufio.Scanner allocates its initial buffer per call, so a
+	// 64 KiB start costs 64 KiB for EVERY page read: the resolver reads all
+	// 17 309 task pages across the three configured `25 Tasks` dirs, i.e. ~1.1 GB
+	// of buffers for one full scan. Measured 2026-12-10 on the deployed daemon,
+	// that burst is what pushed the heap arena to 2.4 GB while only ~143 MB was
+	// live (`pprof -sample_index=inuse_space`), against a 150 MB footprint bar.
+	// 4 KiB covers a normal frontmatter block outright; the 1 MiB ceiling is
+	// unchanged, so an unusually long line still scans — the buffer just grows
+	// for the pages that need it instead of for all of them.
+	scanner.Buffer(make([]byte, 0, 4*1024), 1024*1024)
 	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
 		return fields, nil
 	}

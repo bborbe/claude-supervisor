@@ -8,8 +8,9 @@ verdict.
 
 Each case guards one claim:
 
-  * **the stamp writes both keys** — `stopped` and `stop_date`. `stopped` is what the
-    wrapper's flagged tick reads; the criterion names the pair.
+  * **the stamp writes the stop keys** — `stopped`, `running: false` and `stop_date`.
+    `running` is the preferred stand-down the readers now honour; `stopped` is what the
+    wrapper's flagged tick falls back to.
   * **a goal row's `stopped` is what makes it un-resumable** — the whole reason the
     field exists (the tick already checks `row.Stopped`; it was starved of input for
     goals). A script that wrote only the state file would leave the defect.
@@ -89,13 +90,17 @@ class GoalStanddownTest(unittest.TestCase):
 
     # -- stamp ------------------------------------------------------------
 
-    def test_the_stamp_writes_both_keys(self):
+    def test_the_stamp_writes_the_stop_keys_and_running_false(self):
         code, out = self.run_main(["--subject", "A Goal", "--vault", "v"])
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\tA Goal", out[0])
-        self.assertEqual([w[1] for w in self.writes], [gs.STOPPED, gs.STOP_DATE])
-        self.assertEqual(self.writes[0][2], "true")
+        # `running: false` is written FIRST: it is the key every current reader prefers,
+        # so a `stopped: true` written before a FAILED `running` write would sit beside a
+        # stale `running: true` that wins and the stop would read as running.
+        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING, gs.STOPPED, gs.STOP_DATE])
+        self.assertEqual(self.writes[0][2], "false")
+        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be passed through")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):
@@ -182,7 +187,7 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("cleared\tA Goal", out[0])
-        self.assertEqual([r[1] for r in self.removals], [gs.STOPPED, gs.STOP_DATE])
+        self.assertEqual([r[1] for r in self.removals], [gs.STOPPED, gs.STOP_DATE, gs.RUNNING])
 
     def test_a_stamp_onto_an_already_stopped_goal_resolves(self):
         gs.goals = lambda vault: []
@@ -255,12 +260,14 @@ class GoalStanddownTest(unittest.TestCase):
 
     # -- clear ------------------------------------------------------------
 
-    def test_clear_removes_both_keys(self):
+    def test_clear_removes_the_stop_keys_and_running(self):
         code, out = self.run_main(["--clear", "--subject", "A Goal"])
 
         self.assertEqual(0, code)
         self.assertEqual("cleared\tA Goal", out[0])
-        self.assertEqual([r[1] for r in self.removals], [gs.STOPPED, gs.STOP_DATE])
+        # `running` is cleared too: leaving `running: false` behind would retire a
+        # subject the operator just released.
+        self.assertEqual([r[1] for r in self.removals], [gs.STOPPED, gs.STOP_DATE, gs.RUNNING])
 
     def test_clear_of_absent_fields_is_cleared(self):
         """A key already absent is the state we want — a refusal there is not a failure."""

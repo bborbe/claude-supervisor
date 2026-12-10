@@ -345,6 +345,254 @@ def verify_provenance(grant: dict) -> str | None:
     return None
 
 
+# --- The Bash scope rule ---------------------------------------------------
+#
+# `check` must accept the SAME live commands the wrapper releases, or the two
+# halves disagree and the CLI refuses a call the daemon would allow. The
+# functions below are a faithful port of `bashScopeMatches` and its helpers in
+# `pkg/standing_grant.go`; keep them in lockstep with the Go source.
+
+_READ_ONLY_FILTERS = frozenset({"grep", "head", "tail", "sed"})
+_SED_PRINT_SCRIPT = re.compile(r"[0-9,$;]*p")
+
+
+def _balanced_quotes(s: str) -> bool:
+    quote = ""
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            if quote == '"' and c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if c in ("'", '"'):
+            quote = c
+        i += 1
+    return quote == ""
+
+
+def _split_unquoted(s: str, sep: str) -> list[str]:
+    segments: list[str] = []
+    current: list[str] = []
+    quote = ""
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            current.append(c)
+            if quote == '"' and c == "\\" and i + 1 < n:
+                i += 1
+                current.append(s[i])
+                i += 1
+                continue
+            if c == quote:
+                quote = ""
+            i += 1
+            continue
+        if c in ("'", '"'):
+            quote = c
+            current.append(c)
+        elif c == "\\":
+            current.append(c)
+            if i + 1 < n:
+                i += 1
+                current.append(s[i])
+        elif c == sep:
+            segments.append("".join(current))
+            current = []
+        else:
+            current.append(c)
+        i += 1
+    segments.append("".join(current))
+    return segments
+
+
+def _shell_fields(s: str) -> list[str]:
+    fields = []
+    for field in _split_unquoted(s.strip(), " "):
+        trimmed = field.strip()
+        if trimmed:
+            fields.append(trimmed)
+    return fields
+
+
+def _shell_boundary(c: str) -> bool:
+    return c in (" ", "\t", ";", "&", "|", ">", "<", ")")
+
+
+def _digits_only(s: str) -> bool:
+    return bool(s) and all("0" <= c <= "9" for c in s)
+
+
+def _pattern_token(tok: str) -> bool:
+    if not tok:
+        return False
+    quote = ""
+    inner: list[str] = []
+    i = 0
+    n = len(tok)
+    while i < n:
+        c = tok[i]
+        if quote:
+            if quote == '"' and c == "\\" and i + 1 < n:
+                i += 1
+                inner.append(tok[i])
+                i += 1
+                continue
+            if quote == '"' and c == "$":
+                return False
+            if c == quote:
+                quote = ""
+                i += 1
+                continue
+            inner.append(c)
+            i += 1
+            continue
+        if c == "\\":
+            if i + 1 < n:
+                i += 1
+                inner.append(tok[i])
+            i += 1
+            continue
+        if c in ("'", '"'):
+            quote = c
+            i += 1
+            continue
+        if c in "*?[]{}~$`":
+            return False
+        inner.append(c)
+        i += 1
+    if quote:
+        return False
+    return not "".join(inner).startswith("-")
+
+
+def _filter_args_allowed(name: str, args: list[str]) -> bool:
+    if name in ("head", "tail"):
+        return len(args) == 0 or (len(args) == 2 and args[0] == "-n" and _digits_only(args[1]))
+    if name == "grep":
+        if len(args) == 2 and args[0] == "-E":
+            return _pattern_token(args[1])
+        return len(args) == 1 and _pattern_token(args[0])
+    if name == "sed":
+        if len(args) != 2 or args[0] != "-n":
+            return False
+        return _SED_PRINT_SCRIPT.fullmatch(args[1].strip("'\"")) is not None
+    return False
+
+
+def _read_only_filter(segment: str) -> bool:
+    if any(c in segment for c in "`;<>&") or "$(" in segment or "$'" in segment:
+        return False
+    if len(_split_unquoted(segment, "|")) != 1:
+        return False
+    fields = _shell_fields(segment)
+    if not fields:
+        return False
+    if "/" in fields[0] or fields[0] not in _READ_ONLY_FILTERS:
+        return False
+    return _filter_args_allowed(fields[0], fields[1:])
+
+
+def _scope_head_safe(head: str) -> bool:
+    if "&&" in head or "||" in head:
+        return False
+    if "$'" in head or '$"' in head:
+        return False
+    if len(_split_unquoted(head, "|")) != 1:
+        return False
+    i = 0
+    n = len(head)
+    while i < n:
+        c = head[i]
+        if c in (";", "&", "<"):
+            return False
+        if c == ">":
+            if head.startswith(">&1", i) or head.startswith(">&2", i) or head.startswith(">&-", i):
+                i += 2
+                if i + 1 < n and not _shell_boundary(head[i + 1]):
+                    return False
+            elif head.startswith(">/dev/null", i):
+                i += len(">/dev/null") - 1
+                if i + 1 < n and not _shell_boundary(head[i + 1]):
+                    return False
+            else:
+                return False
+        i += 1
+    return True
+
+
+def _scope_tail_allowed(rest: str) -> bool:
+    if "`" in rest or "$(" in rest:
+        return False
+    parts = _split_unquoted(rest, "|")
+    if not _scope_head_safe(parts[0]):
+        return False
+    for segment in parts[1:]:
+        if not _read_only_filter(segment):
+            return False
+    return True
+
+
+def bash_scope_matches(stored: str, live: str) -> bool:
+    """True when `live` is inside the command scope `stored` approved.
+
+    Port of `bashScopeMatches` in `pkg/standing_grant.go`: an exact match, or the
+    stored text as a word-boundary prefix whose remainder is the command's own
+    arguments plus a pipe into read-only filters.
+    """
+    stored = stored.strip()
+    live = live.strip()
+    if not stored or not live:
+        return False
+    # Validate the stored text BEFORE the exact-match shortcut: a grant whose own
+    # text ends in a separator, spans lines or ends inside a quote is not a safe
+    # scope, however exactly the live command copies it.
+    if stored.endswith(("&&", "||", "|", ";", "&")):
+        return False
+    if not _balanced_quotes(stored) or stored.endswith("\\"):
+        return False
+    if any(c in stored for c in "\n\r") or "$'" in stored:
+        return False
+    if stored.endswith((">", "<", "$(", "`", "$")):
+        return False
+    if stored == live:
+        return True
+    if not live.startswith(stored):
+        return False
+    rest = live[len(stored):]
+    if rest == "":
+        return True
+    # A newline ends the command, so `stored + "\n" + anything` is a second
+    # command wearing the grant.
+    if any(c in rest for c in "\n\r"):
+        return False
+    if not _shell_boundary(rest[0]):
+        return False
+    return _scope_tail_allowed(rest)
+
+
+def grant_input_matches(stored: str, tool: str, live: str) -> bool:
+    """Mirror `standingGrantInputMatches`: Bash by scope, every other tool exact.
+
+    The non-Bash JSON-canonicalisation path is deliberately left as exact
+    equality: it is out of scope for this change and the bug this fixes is the
+    Bash scope only.
+    """
+    if tool == "Bash":
+        return bash_scope_matches(stored, live)
+    return stored == live
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     key = args.key
     if not KEY_RE.match(key):
@@ -369,9 +617,14 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"REFUSED: operator-only form: {form} — the stored grant does not cover it")
         return EXIT_NOT_GRANTED
     # Call scoping: a grant is for ONE tool+input pair, not for the key's name
-    # alone. A mismatched call is ignored, and the entry is left in place — it
-    # may still be the right grant for the call it was made for.
-    if grant.get("tool") != args.tool or grant.get("input") != args.input:
+    # alone. Bash is compared by SCOPE — the same rule the wrapper's
+    # `bashScopeMatches` applies — so the two halves agree; every other tool is
+    # compared by exact input. A mismatched call is ignored, and the entry is
+    # left in place — it may still be the right grant for the call it was made for.
+    stored_input = grant.get("input") or ""
+    if grant.get("tool") != args.tool or not grant_input_matches(
+        stored_input, args.tool, args.input
+    ):
         print(
             f"NOT-GRANTED: the stored grant is for {grant.get('tool')!r} / "
             f"{grant.get('input')!r}, not this call"
