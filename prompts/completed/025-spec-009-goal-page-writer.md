@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [009-session-census-daily-tick]
+summary: 'Added pkg/sessioncensus DailyWriter that inserts day-end entries newest-first under the goal page''s # Results heading with per-date idempotence and an optimistic compare-and-swap, plus nine Ginkgo specs and a changelog bullet.'
+execution_id: claude-supervisor-census-daily-exec-025-spec-009-goal-page-writer
+dark-factory-version: v0.201.3
 created: "2026-12-10T20:40:00Z"
 queued: "2026-12-10T19:38:38Z"
+started: "2026-12-10T20:08:42Z"
+completed: "2026-12-10T20:14:15Z"
 ---
 
 # pkg/sessioncensus: the goal-page writer (placement, compare-and-swap, per-date idempotence)

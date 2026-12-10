@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 - feat: pkg/sessioncensus renders the day-end idle-census entry from an in-process snapshot, the activity buckets and the parked reasons, with a byte-for-byte parity test against the captured entry
+- feat: pkg/sessioncensus writes the day-end entry under the goal page's results heading newest-first, with per-date idempotence and an optimistic compare-and-swap against the page's second live writer
 
 ## v0.440.0
 - fix: **`standing-permission.py check` applies the same Bash scope rule as the wrapper, so the CLI releases a call the daemon would.** `check` compared the stored `input` to the live command by exact equality while `pkg/standing_grant.go` matches a command scope, so a manager running `check` before parking got "not this call" for a command the daemon would release. Ports `bashScopeMatches` and its helpers into `scripts/standing-permission.py` and routes the Bash comparison through it; every other tool stays exact. Covered in `scripts/tests/test_standing_permission.py`: the four released shapes pass and `npm run build` / a write tail are refused. Change set: `scripts/standing-permission.py`, `scripts/tests/test_standing_permission.py`, `CHANGELOG.md`. Task: a237eb7d-d8f1-4bd1-94d9-d75e1dd7d124
