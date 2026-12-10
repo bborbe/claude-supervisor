@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- docs: the day-end idle census contract — the entry's three deltas from the captured fixture, its two subprocess instruments and named bounds, the placement and compare-and-swap rule, the wall-clock schedule with its start-time catch-up, and the retirement of the launchd job
 - feat: pkg/sessioncensus reads the day-end census' three instruments — the in-process snapshot, session-activity.py and reap-closer.py — under named bounds, and classifies a parked session from the page's hold status, a future defer date or the closer's own verdict
 - feat: pkg/sessioncensus renders the day-end idle-census entry from an in-process snapshot, the activity buckets and the parked reasons, with a byte-for-byte parity test against the captured entry
 - feat: pkg/sessioncensus writes the day-end entry under the goal page's results heading newest-first, with per-date idempotence and an optimistic compare-and-swap against the page's second live writer
