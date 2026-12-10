@@ -547,9 +547,15 @@ type FlaggedTick struct {
 	rowStateChangeOnce sync.Once
 	rowStateChange     *rowStateChangeTracker
 	// statesMu guards lastStates, the last classification the read endpoint serves
-	// from another goroutine. nil until the first tick classifies.
+	// from another goroutine. nil until the first tick classifies. It guards the
+	// abstention too: both are read from the handler goroutine while a tick writes.
 	statesMu   sync.Mutex
 	lastStates *FlaggedStatesSnapshot
+	// abstained names why this process published no classification, and when that
+	// tick ran. It is empty on a healthy tick, so a later tick clears a restart's
+	// abstention rather than leaving it to be read forever.
+	abstained   string
+	abstainedAt time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
@@ -1003,7 +1009,8 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 		t.logf("flagged-tick skipped: predicate has not returned yet")
 		return
 	}
-	if at, fromDisk := cache.persistedAge(); fromDisk {
+	at, fromDisk := cache.persistedAge()
+	if fromDisk {
 		// The first tick after a start. Naming the set and its age is what makes
 		// the restart cheap AND visible: the tick opens on the last good rows
 		// instead of dying, and a set old enough to be wrong is a number the
@@ -1020,8 +1027,26 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 		t.logf("flagged-tick read failed: %v (%s, serving %d rows from the last good read)",
 			stale, readFor, len(rows))
 	}
-	result := t.tickFromRows(ctx, rows)
-	if stale != nil {
+	// A set served from disk was read by a previous process, so this process has
+	// measured nothing: the decision pass still runs, but the classification is
+	// withheld from the read endpoint. `stale == nil` and `fromDisk` cannot both be
+	// false here, so the two reasons are mutually exclusive on the line.
+	result := t.tickFromRowsWith(ctx, rows, !fromDisk)
+	if fromDisk {
+		t.recordAbstention(abstentionNoReadSinceStart, t.now())
+	} else {
+		t.recordAbstention("", time.Time{})
+	}
+	switch {
+	case fromDisk && stale != nil:
+		// The read failure is the more actionable reason on the summary line, but
+		// the abstention must still be visible: two different things went wrong.
+		result.RowsStale = staleReason(stale)
+		t.logf("flagged-tick abstained: %s — the served %d rows were read %s ago, so no count is published",
+			abstentionNoReadSinceStart, len(rows), t.now().Sub(at).Truncate(time.Second))
+	case fromDisk:
+		result.RowsStale = abstentionNoReadSinceStart
+	case stale != nil:
 		result.RowsStale = staleReason(stale) // say the cached set on the summary line too
 	}
 	// read_duration= is the read-cost measurement: the cost of the most recent read
@@ -1056,6 +1081,16 @@ func (t *FlaggedTick) logf(format string, args ...any) {
 		return
 	}
 	log.Printf(format, args...)
+}
+
+// recordAbstention sets or clears the reason this process published no
+// classification. It is called on every tick, so a healthy tick clears the
+// abstention a restart left behind.
+func (t *FlaggedTick) recordAbstention(reason string, at time.Time) {
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	t.abstained = reason
+	t.abstainedAt = at
 }
 
 // Tick runs one reopen pass and reports what it did.
@@ -1368,6 +1403,18 @@ func (t *FlaggedTick) gateRow(
 func (t *FlaggedTick) tickFromRows(
 	ctx context.Context, rows []FlaggedRow,
 ) FlaggedTickResult {
+	return t.tickFromRowsWith(ctx, rows, true)
+}
+
+// tickFromRowsWith is tickFromRows with the publish decision made explicit. The
+// caller that serves a set read by a PREVIOUS process passes publishStates=false:
+// the decision pass still runs, but the classification is not stored for the read
+// endpoint, because no read in this process produced it. A bool threaded through
+// the call, rather than a field, keeps the abstention local to the one tick that
+// abstains — a shared flag would leak into every concurrent caller.
+func (t *FlaggedTick) tickFromRowsWith(
+	ctx context.Context, rows []FlaggedRow, publishStates bool,
+) FlaggedTickResult {
 	var result FlaggedTickResult
 	ordered := orderFlaggedRows(rows)
 	result.Considered = len(ordered)
@@ -1450,7 +1497,7 @@ func (t *FlaggedTick) tickFromRows(
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
-	t.attachRowStates(ctx, ordered, &result, now)
+	t.attachRowStatesWith(ctx, ordered, &result, now, publishStates)
 	return result
 }
 
