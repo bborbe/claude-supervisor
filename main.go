@@ -1058,7 +1058,9 @@ func startFleetFaces(
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
 		ledger, pkg.NewKeepaliveVerdicts(registry, supervisor.List, heartbeats.Rows))
-	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers)
+	stopper := mountManagerDrive(
+		mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers,
+	)
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
@@ -1080,7 +1082,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name),
+			attentionURL, stalls.For(family.Vault.Name), stopper,
 		)
 	}, ledger, registry, now)
 

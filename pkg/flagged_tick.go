@@ -481,6 +481,10 @@ type FlaggedTick struct {
 	// the row opens. The flag still starts work; it does so by setting the field the
 	// tick reads. Nil disables the write.
 	Running RunningSetter
+	// AutoClose closes the live session of a held or beyond-floor deferred row,
+	// through the Stop endpoint's own guards. Nil disables the pass, which is what
+	// a test that predates it gets and what a daemon with no Stop surface gets.
+	AutoClose AutoCloser
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -1415,6 +1419,10 @@ func (t *FlaggedTick) tickFromRows(
 func (t *FlaggedTick) tickFromRowsWith(
 	ctx context.Context, rows []FlaggedRow, publishStates bool,
 ) FlaggedTickResult {
+	// The auto-close runs FIRST: a held or beyond-floor deferred row is not in the
+	// reopen decision's set, so nothing below would ever close its live session.
+	// It reads its own candidate set and writes its own lines.
+	t.closeHeldAndDeferred(ctx)
 	var result FlaggedTickResult
 	ordered := orderFlaggedRows(rows)
 	result.Considered = len(ordered)
