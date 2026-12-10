@@ -130,3 +130,34 @@ started from inside a session would hand that session's id to the script.
 
 Every step can run twice: a second call re-clears `running` and retries the
 close. That is how vault-ui's Close button retries a refused close.
+
+## Auto-close on a held or deferred row
+
+The close step alone is shared with the flagged tick. A task, goal or topic page
+that is at `status: hold`, or deferred more than 15 minutes out
+(`pkg.DeferredAutoCloseFloor`), is a page whose session should not be running.
+The tick runs `Stopper.CloseGuarded` on each such page's recorded session once
+per tick, so a live session that outlived the stop stops holding a fleet slot.
+
+`CloseGuarded` is `Stop` without the `running` clear. It takes the same
+one-at-a-time slot as `Stop` (so it never closes a session a drive is typing
+into or a park is closing), then runs the same close path — the daemon's own
+child table first, then `close-worker.py` — so the same guards and the same
+refusal tokens apply:
+
+- `refused:gate-held` — parked on an unanswered permission or question;
+- `refused:busy-target` — mid-turn, or idle with a pending turn;
+- `refused:live-workers` / `refused:liveness-unknown` — a manager whose workers
+  are live or cannot be counted.
+
+The page is left otherwise untouched, so `running` stays set and the row reopens
+when the defer passes or the hold is lifted. A refused close is retried on the
+next tick: the pass re-reads the candidate set and calls the same guards again.
+One log line is written per attempt:
+
+```
+flagged-tick auto-close vault=<v> kind=<k> name="<page>" session=<sid> reason=<hold|deferred> result=<closed|refused:<token>> detail="…"
+```
+
+A session that sets its own defer during its current turn needs no extra grace:
+the busy guard refuses a mid-turn session, and the next tick retries.
