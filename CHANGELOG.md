@@ -18,6 +18,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **the wake guard and the stop predicate prefer the page's `running`.** `pkg/subject_state.go`'s `SubjectStateReader` reads the subject page's `running` before the `.stopped` marker: an explicit false retires it, an explicit true outranks a stale marker, and an absent value falls back to the marker so a pre-cutover page is unchanged. `scripts/manager-liveness.py`'s `is_subject_stopped` does the same for `open-queue.py`, `adopt-orphans.py` and `close-worker.py`. The marker fallback is marked CUTOVER-DELETABLE.
 
+
+## v0.428.3
+
 - fix: **a ledger `mode: headless` session is never routed as a tab worker.** The 2026-12-10 post-fix reading found the router's only two coverage gaps were sessions the ledger records `role: agent mode: headless` but which report `CLAUDE_CODE_ENTRYPOINT=cli` at question time — both transcripts carry both entrypoints, a headless spawn resumed under another launcher. `classify()` gated on the live entrypoint only, routed them, no covering manager answered, and each timed out as `no_covering_manager` — 2 direct worker→operator gates against SC1's 0. `session-ownership.py` gains `is_headless(session_id, ledger)` (explicit `mode: headless` only, the same positive-assertion direction as `is_human`), and `classify()` consults it before the entrypoint with its own reason, `headless-session`. A record with no `mode` still falls through to the entrypoint, so the routable class is unchanged. Change set: `scripts/session-ownership.py`, `scripts/worker-question-router.py`, `scripts/tests/test_worker_question_router.py`, `hooks/hooks.json`, `docs/worker-question-routing.md`, `CHANGELOG.md`.
 
 ## v0.428.2
