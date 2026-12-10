@@ -6,7 +6,8 @@ dispatches `supervisor:gate-answerer` (Turn 2). For the mechanical `allowlist` t
 carries judgment, so this script settles those cards inside the `Monitor` that already holds the
 session's identity — no dispatch, no sub-agent.
 
-Reads gate lines on stdin (the `gate-owner-filter.py --feed --digest` output) and, for each
+Reads gate lines on stdin (historically `gate-owner-filter.py --feed --digest`, deleted
+when its readers ported to `claude-wrapper round-readings`; the input shape is unchanged) and, for each
 `hst:<item-id>` token:
 
   1. probes it with `gate-answer-check.py --dry` — classification WITHOUT a ledger booking;
@@ -36,7 +37,7 @@ and inherits it — and refuses when it is unset or malformed. Passing a session
 ownership an assertion; reading it makes it a fact.
 
 Usage:
-  gate-owner-filter.py --feed --digest --self <sid> --interval 60 | gate-preanswer.py
+  <any gate-feed producer> | gate-preanswer.py
   gate-preanswer.py --item <store-item-id> [--item …]        # one-shot, no feed
 
 Exit: 0 on a clean pass · 2 on a usage or identity refusal. Per-card failures never abort the

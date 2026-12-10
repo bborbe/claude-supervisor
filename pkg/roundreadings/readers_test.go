@@ -27,8 +27,7 @@ func TestRoundReadings(t *testing.T) {
 }
 
 // Parity for the three `gate-owner-filter.py` readers, asserted against the
-// fixture captured from the Python (`testdata/cmdhelpers/capture_batch9.py`)
-// before it was deleted.
+// fixture captured from the Python before it was deleted.
 //
 // ⚠️ The fixture is the oracle and is never regenerated from this code — that
 // would make the comparison self-referential.
