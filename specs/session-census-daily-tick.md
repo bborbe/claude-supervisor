@@ -9,7 +9,7 @@ task: 3a618c72-f3af-4a99-878e-8c2ecef16b8f
 - It keeps the same three instruments and writes the same entry, so the goal page's `# Results` contract is unchanged: one dated entry per local day, newest first, idempotent per date.
 - Two subprocess boundaries survive on purpose — `session-activity.py --json` (the idle buckets) and `reap-closer.py <sid>` (the parked classifier) — for the same reason spec 008 kept `scripts/flagged-rows.py`: a second derivation drifts from the one the fleet reaps on.
 - The Python script and its launchd job are retired once the Go tick has written one real entry.
-- Depends on spec 008 (`specs/completed/008-session-census-tick.md`), which is **not on `origin/master` yet**: it lives on branch `feat/session-census-clean` as PR `bborbe/claude-supervisor#1360`. This spec's branch is cut from master and cannot compile until that PR merges.
+- Depends on spec 008, merged as `bborbe/claude-supervisor#1360` (merge `236112ef`, released `v0.439.0`): `pkg/sessioncensus` is on master and this branch already carries it.
 
 ## Problem
 
@@ -35,17 +35,17 @@ The daemon writes the day-end entry. At the configured local wall-clock time it 
 
 ## Assumptions
 
-- Spec 008 has merged **before this branch is built**: `pkg/sessioncensus` provides the in-process snapshot, the session registry and the anchor reader. Until #1360 merges, this branch holds only the fixture and this spec.
+- Spec 008 is merged (`bborbe/claude-supervisor#1360`, merge `236112ef`, tag `v0.439.0`): `pkg/sessioncensus` provides the in-process snapshot, the session registry and the anchor reader, and this branch already carries it.
 - The daemon can both read and write the configured vault roots. Spec 008 assumed the read; this change exercises the write, and a write denied at runtime is a `FAIL` line, never a silent skip.
 - `~/.local/bin/session-activity.py` and the supervisor plugin's `scripts/reap-closer.py` remain installed; they are the only two subprocess dependencies and neither is retired here.
 - The goal page carries a `# Results` heading followed by at least one dated `## ` entry.
 
 ## Acceptance Criteria
 
-- [ ] **AC1** — the committed fixture is both the parity oracle and placeholder-only, and the parity test can fail. `pkg/sessioncensus/testdata/daily-entry.md` is a real capture of `claude-session-census-daily.py --dry-run` (2026-12-10 18:52, exit 0, 19 lines) with **exactly three** deliberate deltas — the heading carrier and the `Schedule:` line name the daemon tick instead of the plist, and the census-total bullet says `in-process snapshot` instead of `claude-session-census.py` — plus mechanical substitution of every 8-character session id and every session name with a `0000000N` / `Placeholder Task N` placeholder. Every other line, including both lists and the parked reasons, is byte-identical to the capture. A synthetic snapshot, activity and closer set renders the fixture exactly; a second, different synthetic set renders a different text. No live identifier or session name survives in the file.
+- [ ] **AC1** — the committed fixture is both the parity oracle and placeholder-only, and the parity test can fail. `pkg/sessioncensus/testdata/daily-entry.md` is a real capture of `claude-session-census-daily.py --dry-run` (2026-12-10 18:52, exit 0, 19 lines) with **exactly three** deliberate deltas — the heading carrier and the `Schedule:` line name the daemon tick instead of the plist, and the census bullet becomes `- in-process snapshot → \`claude_sessions_total <n>\``, dropping both the `claude-session-census.py` source and the trailing `— (dry run — no census run performed)` / `— <census line>` segment — plus mechanical substitution of the identifiers and names: each 8-character session id becomes `0000000N`, each session name `Placeholder Task One` … `Placeholder Task Six`, the one anchor-page name `Placeholder Goal Five`, and the two option texts inside the parked closer line `Placeholder option one` / `Placeholder option two`. Every other line, including both lists and the parked reasons, is byte-identical to the capture. A synthetic snapshot, activity and closer set renders the fixture exactly; a second, different synthetic set renders a different text. No live identifier or session name survives in the file.
   - evidence: `go test ./pkg/sessioncensus/... -count=1 -v -args -ginkgo.focus='daily-parity'` exits 0; with the second set the same command exits non-zero and prints `[FAILED]`; `shasum -a 256 pkg/sessioncensus/testdata/daily-entry.md` prints `d3ece0fbffb654e1c03b435c7370e1c38dc2a36d965fcde87f1ef8a86dbc4c77`; `grep -oE '\`[0-9a-f]{8}\`' pkg/sessioncensus/testdata/daily-entry.md | grep -vc '^`0000000[0-9]`$'` returns 0 and `grep -c 'Placeholder ' pkg/sessioncensus/testdata/daily-entry.md` is 6.
 - [ ] **AC2** — one entry per local date, placed exactly. The entry lands directly below `# Results` and above the newest existing `## ` entry, so entries stay newest-first; a page with no `# Results` heading fails and writes nothing; a second run on the same date reports `skip` and leaves the page byte-identical.
-  - evidence: a spec asserts the inserted block's line index equals the index of the first `## ` after `# Results`; a spec with no heading asserts an error and an unchanged file; a spec running twice asserts `skip` on the second run and an equal SHA-256 of the page before and after.
+  - evidence: a spec asserts the inserted block's line index equals the index of the first `## ` after `# Results`; a spec with no heading asserts an error and an unchanged file; a spec running twice asserts `skip` on the second run and an equal SHA-256 of the page before and after; `--session-census-daily-once` on a date that already carries an entry asserts `skip` too.
 - [ ] **AC3** — a concurrent writer is never overwritten: the page's signature (mtime, size, inode) is taken before the read and re-taken immediately before the replace; a change abandons the attempt and re-reads, and after 3 attempts the run fails with the page untouched.
   - evidence: a spec flips the signature between read and replace and asserts a re-read on attempt 1 and a written entry that still contains the concurrent line; a second spec keeps the signature moving and asserts an error with the file byte-identical.
 - [ ] **AC4** — the schedule is a local wall-clock time, not an interval, and a missed day is not silently skipped: with an injected clock the tick waits until the next local `--session-census-daily-at` (default `23:55`) and fires once; a daemon that starts **after** that time on a date with no entry runs once immediately (the catch-up launchd gave for free by running a missed `StartCalendarInterval` job); a daemon that starts before it does not fire early; no path writes a second entry for the same date.
@@ -55,7 +55,7 @@ The daemon writes the day-end entry. At the configured local wall-clock time it 
 - [ ] **AC6** — **Post-Deploy (Rung-2):** on the first 23:55 tick after the wrapper reload, exactly one `## <date> … — day-end idle census` heading exists under `# Results` for that date.
   - `deploy_check:` `brew list --cask --versions claude-wrapper | awk '{print $2}'`
   - `deploy_target:` the released version without its leading `v`
-  - evidence: `grep -c "^## $(date +%F) .* — day-end idle census" "<goal page>"` returns 1.
+  - evidence: `grep -m1 -E '^## .* — day-end idle census' "<goal page>"` names the tick's own date (the newest entry is the one the tick just wrote; pinning to `$(date +%F)` false-fails when the check runs after midnight, which is exactly when a 23:55 tick is read).
 - [ ] **AC7** — the daily job is retired: `launchctl print gui/$UID/de.bborbe.claude-session-census-daily` returns non-zero, and these four paths are absent: `~/Library/LaunchAgents/de.bborbe.claude-session-census-daily.plist`, `~/.claude/scripts/de.bborbe.claude-session-census-daily.plist`, `~/.local/bin/claude-session-census-daily.py`, `~/.claude/scripts/claude-session-census-daily.py`. The `install-session-census-daily` target and its plist install lines are removed from `~/.claude/Makefile`, and `~/.claude/scripts/test_claude_session_census_daily.py` is retired. No other script imports the module: the only importer is that test (`claude-token-share.py` loads `claude-session-census.py`, not this one).
   - evidence: exit code plus `ls` returning nothing for each path; `grep -c 'session-census-daily' ~/.claude/Makefile` returns 0; `grep -rln 'claude-session-census-daily' ~/.claude/scripts/*.py ~/Documents/Obsidian/private-personal/.claude/scripts/*.py` prints nothing.
 - [ ] **AC8** — `docs/session-census-daily.md` states the entry contract (the fixture's shape and its three deltas), the two subprocess dependencies and their bounds, the schedule semantics including the start-time catch-up, and the retirement.
@@ -92,12 +92,13 @@ AC6 and AC7 are verification/operator-only; their absence from the decomposition
 ## Constraints
 
 - The entry's shape is frozen to the committed fixture. Its heading is `## <YYYY-MM-DD HH:MM> — day-end idle census (<carrier>)`, so a date-scoped grep still finds exactly one entry per day.
+- `--session-census-daily-once` is the hand-run form: it renders and writes the entry for the current local date and exits, obeying the same date-keyed idempotence. It exists so a missed day can be recovered by hand and so a spec can drive one run without waiting for 23:55; it is the only caller of the writer besides the scheduled tick, and it shares the same skip path.
 - The two subprocesses and their bounds are named, not "reasonable": `session-activity.py` 120 s, `reap-closer.py` 30 s, goal-page read 45 s, write attempts 3.
 - The parked definition is `reap-closer.py`'s, plus the page facts the script already reads (`status: hold`, a future `defer_date`). No second `PARKED_RE` in Go.
 - Go conventions: `github.com/bborbe/errors` wrapping, no `fmt.Errorf`, injected clock (no bare `time.Now()`), Ginkgo/Gomega.
 - The tick must not block the daemon's other jobs, and an overrunning run must not stack a second one.
 - The goal page has a second live writer (its own manager session appends `# Results` entries), so the write must survive a concurrent append rather than assume it is alone.
-- Merge order: this branch merges after `bborbe/claude-supervisor#1360`, which carries `pkg/sessioncensus`.
+- Merge order: satisfied — `bborbe/claude-supervisor#1360` merged 2026-12-10 (`236112ef`, `v0.439.0`) and this branch carries `pkg/sessioncensus`; `go build ./...` exits 0 on it.
 
 ## Alternatives
 
