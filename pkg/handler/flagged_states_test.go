@@ -7,6 +7,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -215,6 +216,7 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 			Home:     dir,
 			Getenv:   func(string) string { return "" },
 			OwnVault: pkg.DaemonVault{Name: "private-personal"},
+			Source:   failingRowSource{},
 			Logf:     func(string, ...any) {},
 		}
 		done := make(chan struct{})
@@ -266,3 +268,12 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 		gomega.Expect(rec.Header().Get("Allow")).To(gomega.Equal("GET"))
 	})
 })
+
+// failingRowSource stands in for a vault-api that is down: the tick now reads at
+// start, so a nil Source would panic, and a failed read keeps the family
+// abstaining (no-read-since-start) as the spec expects.
+type failingRowSource struct{}
+
+func (failingRowSource) Rows(context.Context) ([]pkg.FlaggedRow, error) {
+	return nil, errors.New("vault-api unreachable")
+}
