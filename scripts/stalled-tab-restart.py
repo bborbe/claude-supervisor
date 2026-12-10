@@ -58,7 +58,10 @@ WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "~/.local/bin/claude-wrapper"
 )
 ASK = os.path.join(HERE, "attention-ask.py")
-HOLDS = os.path.join(HERE, "session-holds.py")
+# The hold probe is the Go subcommand on the wrapper binary — the Python script it
+# used to exec is deleted, and `WRAPPER` is already absolute for the same reason
+# above. A list rather than a path so the test can point it at a fake.
+HOLDS_CMD = [WRAPPER, "session-holds"]
 
 STATE_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_STALLED_TAB_STATE", "~/.claude/state/stalled-tab")
@@ -180,16 +183,16 @@ def task_progress_stamp(vault, dirname, task):
 def is_held(session_id):
     """`(held, reason)`. A probe that cannot decide reads as held — never as clear.
 
-    ⚠️ **A missing `session-holds.py` is unknown, not clear.** The backstop is real —
+    ⚠️ **A missing hold probe is unknown, not clear.** The backstop is real —
     `restart-worker.py` refuses a held target itself — but it only guards the KILL, not the
     card: posting a restart offer for a session the operator has held is the act the hold
     exists to prevent, and the card would sit there inviting it.
     """
-    if not os.path.exists(HOLDS):
+    if not os.path.exists(HOLDS_CMD[0]):
         return True, "hold probe absent"
     try:
         out = subprocess.run(
-            [sys.executable, HOLDS, "is-held", session_id],
+            HOLDS_CMD + ["is-held", session_id],
             capture_output=True, text=True, timeout=30,
         )
     except (OSError, subprocess.SubprocessError):

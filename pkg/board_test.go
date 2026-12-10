@@ -716,6 +716,56 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
 		})
 
+		// ⚠️ A CLOSED card that carries an answer is still undelivered to this
+		// process. The store closes a permission card once an arm observes the
+		// answer, and that arm is often the child-side PermissionRequest hook —
+		// which answers the CHILD, leaving the wrapper's own pending entry
+		// unresolved. Skipping the card on the state alone let the hold run to its
+		// deadline and record `decided_by=timeout decision=deny` on a park the
+		// operator had already answered. Measured 2026-12-08 on gate
+		// `dnfc19wabg5s`: answered 12:01:30.148878Z, no delivery attempt, timeout
+		// deny 13:16:06.672 (latency 1020017 ms); the sibling `dnfdgn7x2cps` took
+		// the delivered path and recorded `decided_by=store` with no timeout.
+		ginkgo.It("settles a closed card that carries an answer", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.State = "closed"
+			item.AnsweredAt = time.Now().UTC().Format(time.RFC3339)
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{"item-1": "permission"}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.answered[0].Behavior).To(gomega.Equal("allow"))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+			gomega.Expect(watching).To(gomega.BeEmpty())
+		})
+
+		// ⚠️ The other half of that widening: the child-side hook may already have
+		// settled the park, so `pending.Resolve` answers "already answered" (which
+		// wraps ErrAnswerUnsupported). That is terminal, not transient — `tick`
+		// keeps an errored item watched, so returning it as an error would re-read
+		// and re-answer the same card every tick forever. The card must be dropped.
+		ginkgo.It("drops a closed card whose park is already answered", func() {
+			supervisor := &boardSupervisor{
+				sessions:  []Session{*parkedSession("headless")},
+				answerErr: ErrAnswerUnsupported,
+			}
+			item := permissionItem("")
+			item.State = "closed"
+			item.AnsweredAt = time.Now().UTC().Format(time.RFC3339)
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+			watching := map[string]string{"item-1": "permission"}
+
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+		})
+
 		// The other half of the same predicate: an open card that carries NO answer
 		// is not ours. Settling it would answer a gate the operator never decided.
 		ginkgo.It("leaves an open card with no answered_at alone", func() {
