@@ -132,6 +132,18 @@ class DigestInputTests(unittest.TestCase):
             self.digest([row(blocked_by="[[Some Blocker]]")]),
         )
 
+    def test_name_moves(self):
+        """The row's identity is hashed in its own right, not only via membership.
+
+        One row renamed is the case `test_membership_moves` cannot isolate — that
+        test changes the member COUNT, so a digest that hashed only the member set
+        would still pass it.
+        """
+        self.assertNotEqual(
+            self.digest([row(name="A Row")]),
+            self.digest([row(name="B Row")]),
+        )
+
     def test_membership_moves(self):
         self.assertNotEqual(
             self.digest([row(name="A Row")]),
