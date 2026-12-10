@@ -93,8 +93,8 @@ check-inflight-limb: $(CHECK_BIN)
 check-goal-row-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) goal-row-clause
 
-check-topic-goal-row-legend:
-	@python3 scripts/check-topic-goal-row-legend.py
+check-topic-goal-row-legend: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-goal-row-legend
 
 check-budget:
 	@python3 scripts/check-budget.py
@@ -107,8 +107,8 @@ check-step-when: $(CHECK_BIN)
 
 # The round's row split is written in four places and they must agree — the first cut of the
 # 2026-11-19 row move edited three and left the fourth re-owning a moved row to the manager.
-check-round-split:
-	@python3 scripts/check-round-split.py
+check-round-split: $(CHECK_BIN)
+	@$(CHECK_BIN) round-split
 
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
@@ -142,8 +142,8 @@ check-drive-audit-budget: $(CHECK_BIN)
 check-topic-sweep-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-sweep-budget
 
-check-drive-unverifiable-paste:
-	@python3 scripts/check-drive-unverifiable-paste.py
+check-drive-unverifiable-paste: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-unverifiable-paste
 
 # A round drafts its nudges into the payload and sends them from its own session, and
 # nothing compared the two. Measured 2026-11-11 (`2026-11-11T08-51-29Z`): 5 drafted
@@ -187,8 +187,8 @@ check-own-parks-routing: $(CHECK_BIN)
 # The topic act leg resolves the keeper at `--tier topic`, then dispatches the goal-drive leg,
 # whose gate tier is an INPUT. Unnamed it asks as `goal`, one rung below the keeper, answers
 # `report topic` and holds every row — the measured zero-act round (2026-12-01).
-check-takeover-tier:
-	@python3 scripts/check-takeover-tier.py
+check-takeover-tier: $(CHECK_BIN)
+	@$(CHECK_BIN) takeover-tier
 
 check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing

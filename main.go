@@ -934,6 +934,19 @@ func newMux(
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.
 	mux.Handle("/api/1.0/liveness", handler.Liveness(registry, supervisor, heartbeats))
+	// The EXTENDED oracle, a sibling route rather than a change to the one above.
+	// The binary route's verdicts are live and consumed; adding unknown /
+	// ambiguous / malformed there would change what every existing consumer reads
+	// as "not live", which is the direction that authorises a resume. Consumers
+	// move here deliberately, one at a time.
+	mux.Handle("/api/1.0/liveness/oracle", handler.LivenessOracle(
+		registry,
+		supervisor,
+		heartbeats,
+		pkg.NewPsReader(pkg.OraclePsTimeout),
+		pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
+		pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
+	))
 	// The gate's classified rows as data, so a consumer reads buckets instead of
 	// parsing the rendered frame. Subject is a query parameter; see handler.Sweep.
 	mux.Handle("/api/1.0/sweep", handler.Sweep(sweepCfg))
@@ -1432,7 +1445,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReader("", "", now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
 		},

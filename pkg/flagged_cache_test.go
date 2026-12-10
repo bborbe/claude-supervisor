@@ -108,6 +108,20 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
+		ginkgo.It("refuses the previous schema version after RunningSet was added", func() {
+			// Version 3 added `RunningSet` (and dropped Stopped/StopDate/FlagSetAt).
+			// A v2 file loads with RunningSet=false, which is indistinguishable from
+			// an explicit `running: false` — serving it would reopen a stopped task on
+			// the first tick after deploy. The gate must refuse it.
+			dir := ginkgo.GinkgoT().TempDir()
+			old := `{"version":2,"read_at":"2026-11-30T13:12:14Z","rows":[]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
 		ginkgo.It("accepts a cache at the current version", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
@@ -128,8 +142,6 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		ginkgo.It("carries every state field through save and load", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
-			stopDate := time.Date(2026, 11, 30, 12, 5, 0, 0, time.UTC)
-			flagSetAt := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 			rows := []FlaggedRow{{
 				Kind:         "topic",
 				Vault:        "private-personal",
@@ -144,9 +156,6 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 				BlockedBy:    []string{"[[Blocker]]"},
 				Refused:      []string{"manager-row"},
 				Provenance:   ProvenanceOperator,
-				Stopped:      true,
-				StopDate:     &stopDate,
-				FlagSetAt:    &flagSetAt,
 				ProgressHash: "deadbeefdeadbeef",
 				ProgressTail: "waiting on the operator",
 				Met:          "2/5",
@@ -175,7 +184,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 		// disk-seeded set and opened two topic managers whose pages carried a future
 		// defer_date. This drives a tick over a persisted-then-loaded set and asserts
 		// the detail line names the held rows by key.
-		ginkgo.It("names a deferred topic and a stopped task in the detail line", func() {
+		ginkgo.It("names a deferred topic and an awaiting-approval task in the detail line", func() {
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
 			dir := ginkgo.GinkgoT().TempDir()
 			topicKey := "private-personal/topic/zz-flagged-cache-fixture"
@@ -189,7 +198,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 				{
 					Kind: "task", Vault: "private-personal", Name: "zz-flagged-cache-fixture",
 					Role: "agent", Mode: "headless", SessionID: taskKey, Liveness: "ABSENT",
-					Stopped: true, Phase: "execution",
+					Phase: "todo", FlagSetBy: "agent",
 				},
 			}
 			gomega.Expect(saveFlaggedCache(context.Background(), dir, rows, readAt)).
@@ -217,7 +226,7 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			defer mutex.Unlock()
 			log := strings.Join(lines, "\n")
 			gomega.Expect(log).To(gomega.ContainSubstring(topicKey + ": deferred"))
-			gomega.Expect(log).To(gomega.ContainSubstring(taskKey + ": stopped"))
+			gomega.Expect(log).To(gomega.ContainSubstring(taskKey + ": awaiting-approval"))
 			gomega.Expect(log).To(gomega.ContainSubstring("opened=0"))
 		})
 	})
