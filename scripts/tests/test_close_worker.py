@@ -1325,6 +1325,13 @@ class TestPageVerdict(unittest.TestCase):
     def setUp(self):
         import datetime
         self.today = datetime.date(2026, 10, 20)
+        # `page_verdict` reads the manager tier's `.stopped` marker through
+        # `subject_stopped`, and the fake subject here is `g`. Without an isolated marker
+        # set, a real `~/.claude/state/sweep-gate/goal--g.stopped` makes every case read as
+        # stopped and `page_verdict` returns `None` — a result that depends on the
+        # developer's disk rather than on the code under test. Tests that exercise the
+        # marker re-stub via `_with_marker`.
+        self._with_marker(set())
 
     def _verdict(self, handed_off=False, kind="goal", **fm):
         return cw.page_verdict((kind, "/v/24 Goals/g.md", fm, handed_off), self.today)

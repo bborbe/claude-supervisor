@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -194,6 +195,22 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(0))
+	})
+
+	// The scanner's STARTING buffer is 4 KiB (see readFrontmatter's comment: a
+	// 64 KiB start cost 64 KiB for every one of 17 309 pages, ~1.1 GB per full
+	// scan). This spec is what keeps the ceiling honest — a page whose
+	// frontmatter line is twice the starting size must still parse, because the
+	// buffer is supposed to GROW for the pages that need it rather than be sized
+	// for all of them. A future "optimisation" that lowers the 1 MiB ceiling to
+	// match the 4 KiB start fails here.
+	ginkgo.It("parses a frontmatter line longer than the scanner's starting buffer", func() {
+		long := strings.Repeat("x", 8*1024)
+		write("a.md", "---\nstatus: completed\nsummary: "+long+"\nclaude_session_id: "+sid+"\n---\n")
+		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(result.Matches).To(gomega.Equal(1))
+		gomega.Expect(result.Status).To(gomega.Equal("completed"))
 	})
 })
 
