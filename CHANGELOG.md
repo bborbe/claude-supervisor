@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.428.1
 - refactor: **`fleet-keepalive` is a `claude-wrapper` subcommand.** Ported from `scripts/fleet-keepalive.py` into `pkg/fleetkeepalive` with identical arguments, stdout and exit codes (0 ok · 10 stale · 2 unknown); `scripts/fleet-keeper.py` probes `claude-wrapper fleet-keepalive` instead of `sys.executable`, and `test_fleet_digest.py` crosses the same seam by building the binary and reading its real exit code. Deletes the script and its test.
 
 
