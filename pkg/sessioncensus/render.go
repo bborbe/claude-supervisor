@@ -8,15 +8,12 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
 )
-
-// The five coverage states, in the order the Python rendered them. A kind/role
-// pair present in the census emits all five, a missing state as 0.
-var fleetStates = []string{"live", "absent", "unknown", "parked", "held"}
 
 // Render produces the Prometheus exposition text for one census run.
 //
@@ -215,7 +212,7 @@ func renderFleetRows(out *strings.Builder, fleet *Fleet) {
 	}
 	for _, kind := range sortedKeys(fleet.Counts) {
 		for _, role := range sortedKeys(fleet.Counts[kind]) {
-			for _, state := range fleetStates {
+			for _, state := range FleetStates {
 				fmt.Fprintf(out, "claude_fleet_rows{kind=%q,role=%q,state=%q} %d\n",
 					kind, role, state, fleet.Counts[kind][role][state])
 			}
@@ -229,16 +226,13 @@ func renderAbsentAge(out *strings.Builder, ages map[string][]float64) {
 		"Time-to-open of `absent` rows, measured from the last session's exit. Present only while a role has absent rows.",
 		"claude_fleet_absent_age_seconds")
 	for _, role := range sortedKeys(ages) {
-		for _, quantile := range []struct {
-			label string
-			value float64
-		}{{"0.5", 0.5}, {"0.9", 0.9}} {
-			age, ok := Quantile(ages[role], quantile.value)
+		for _, quantile := range FleetQuantiles {
+			age, ok := Quantile(ages[role], quantile)
 			if !ok {
 				continue
 			}
 			fmt.Fprintf(out, "claude_fleet_absent_age_seconds{role=%q,quantile=%q} %d\n",
-				role, quantile.label, int64(age))
+				role, strconv.FormatFloat(quantile, 'f', -1, 64), int64(age))
 		}
 	}
 }

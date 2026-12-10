@@ -1,8 +1,13 @@
 ---
-status: approved
+status: failed
 spec: [008-session-census-tick]
+execution_id: claude-supervisor-census-exec-021-spec-008-fleet-tokens-logline
+dark-factory-version: v0.201.3
 created: "2026-12-09T18:45:10Z"
 queued: "2026-12-09T22:17:27Z"
+started: "2026-12-10T12:01:52Z"
+completed: "2026-12-10T12:10:38Z"
+lastFailReason: 'execute prompt: docker run failed: wait command: exit status 137'
 ---
 
 # Fleet family, token window, startup kills and the frozen log line
