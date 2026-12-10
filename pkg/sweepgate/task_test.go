@@ -7,11 +7,19 @@ package sweepgate
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
+
+func readFixture(name string) string {
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return string(raw)
+}
 
 func fmOf(text string) string {
 	fm, ok := SplitFrontmatter(text)
@@ -111,6 +119,79 @@ var _ = ginkgo.Describe("hashes progress and counts checkboxes", func() {
 		a := ProgressHash("# Progress\n\n- one\n\n# Other\nignored\n")
 		b := ProgressHash("# Progress\n\n- one\n")
 		gomega.Expect(a).To(gomega.Equal(b))
+	})
+
+	ginkgo.It("keeps a ## sub-heading inside the Progress section", func() {
+		before := ProgressHash("# Progress\n\n## one\n\n- a\n\n## two\n\n- b\n")
+		after := ProgressHash("# Progress\n\n## one\n\n- a\n\n## two\n\n- b\n- appended\n")
+		gomega.Expect(before).NotTo(gomega.Equal(after))
+	})
+
+	ginkgo.It("hashes an entry appended after two ## sub-headings on a fixture page", func() {
+		page := readFixture("progress_two_subheadings.md")
+		before := ProgressHash(page)
+		after := ProgressHash(page + "- 2026-12-09 — appended after the second sub-heading\n")
+		gomega.Expect(before).NotTo(gomega.Equal(after))
+	})
+
+	ginkgo.It("does not end the Progress section at a # line inside a fenced block", func() {
+		before := "# Progress\n\n```\n# shell comment\n```\n\n- tail one\n"
+		after := before + "- tail two\n"
+		gomega.Expect(ProgressHash(before)).NotTo(gomega.Equal(ProgressHash(after)))
+	})
+
+	ginkgo.It("reads ProgressTail past a fenced # line and a sub-heading", func() {
+		gomega.Expect(ProgressTail(readFixture("progress_two_subheadings.md"))).
+			To(gomega.Equal("- entry one"))
+	})
+
+	ginkgo.It("hashes every change inside the Progress section, and only there", func() {
+		cases := []struct {
+			name   string
+			before string
+			after  string
+			moved  bool
+		}{
+			{
+				name:   "flat bullets",
+				before: "# Progress\n\n- one\n",
+				after:  "# Progress\n\n- one\n- two\n",
+				moved:  true,
+			},
+			{
+				name:   "## sub-headings",
+				before: "# Progress\n\n## a\n\n- one\n",
+				after:  "# Progress\n\n## a\n\n- one\n- two\n",
+				moved:  true,
+			},
+			{
+				name:   "a # line inside a fenced block",
+				before: "# Progress\n\n```\n# shell\n```\n\n- one\n",
+				after:  "# Progress\n\n```\n# shell\n```\n\n- one\n- two\n",
+				moved:  true,
+			},
+			{
+				name:   "stops at the next # Results section",
+				before: "# Progress\n\n- one\n\n# Results\nbody\n",
+				after:  "# Progress\n\n- one\n\n# Results\nbody\nmore\n",
+				moved:  false,
+			},
+			{
+				name:   "absent Progress section",
+				before: "# Task\n\n- one\n",
+				after:  "# Task\n\n- one\n- two\n",
+				moved:  false,
+			},
+		}
+		for _, tc := range cases {
+			before := ProgressHash(tc.before)
+			after := ProgressHash(tc.after)
+			if tc.moved {
+				gomega.Expect(before).NotTo(gomega.Equal(after), tc.name)
+				continue
+			}
+			gomega.Expect(before).To(gomega.Equal(after), tc.name)
+		}
 	})
 
 	ginkgo.It("excludes a struck row with trailing prose", func() {

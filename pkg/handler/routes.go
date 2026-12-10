@@ -48,6 +48,24 @@ type Route struct {
 	MultiStep bool
 }
 
+// SessionExtras carries the collaborators the activity, pane and jump routes
+// need. A zero value leaves those three routes answering 503, so a caller that
+// serves only the child actions (a test, or an embedder) need not wire them.
+type SessionExtras struct {
+	// Registry reads Claude Code's session registry, the source of a session's
+	// pid, cwd, name and registry-file location.
+	Registry pkg.SessionRegistry
+	// Supervisor is the child table, used as the cwd fallback for a session the
+	// registry does not list (a headless child this daemon spawned).
+	Supervisor pkg.Supervisor
+	// Transcripts reads a session's transcript file, the source of its mtime.
+	Transcripts pkg.TranscriptReader
+	// Joiner resolves a pid to its WezTerm pane.
+	Joiner pkg.PaneJoiner
+	// Tabs focuses a pane on a jump.
+	Tabs pkg.TabClient
+}
+
 // firstGuard is the guard a caller wired, or the zero guard when it wired none.
 //
 // The zero guard refuses a permission answer rather than letting an unclassified
@@ -75,7 +93,21 @@ func Routes(
 	supervisor pkg.Supervisor,
 	sequencer pkg.Sequencer,
 	locks *pkg.SessionLocks,
+	extras SessionExtras,
 	guards ...pkg.PermissionTierGuard,
+) []Route {
+	return append(
+		childRoutes(supervisor, sequencer, locks, firstGuard(guards)),
+		sessionReadRoutes(extras)...,
+	)
+}
+
+// childRoutes is the table of actions served against one child.
+func childRoutes(
+	supervisor pkg.Supervisor,
+	sequencer pkg.Sequencer,
+	locks *pkg.SessionLocks,
+	guard pkg.PermissionTierGuard,
 ) []Route {
 	return []Route{
 		{
@@ -84,7 +116,7 @@ func Routes(
 				ctx context.Context, resp http.ResponseWriter, req *http.Request,
 				id string, _ string,
 			) {
-				handleAnswer(ctx, resp, req, supervisor, firstGuard(guards), id)
+				handleAnswer(ctx, resp, req, supervisor, guard, id)
 			},
 			// An answer resolves a request the child already registered. It writes
 			// to the child's pending gate, not to a turn, so it starts no macro.
@@ -161,6 +193,46 @@ func Routes(
 			SequencerFree: "control request, serialized by the session lock; runs no macro",
 		},
 		inboxRoute(supervisor),
+	}
+}
+
+// sessionReadRoutes is the per-session read surface the board uses instead of
+// its own filesystem reads: activity, pane resolve and jump.
+func sessionReadRoutes(extras SessionExtras) []Route {
+	return []Route{
+		{
+			Action: "activity",
+			Handle: func(
+				ctx context.Context, resp http.ResponseWriter, req *http.Request,
+				id string, _ string,
+			) {
+				handleActivity(ctx, resp, req, id, extras)
+			},
+			// Reads the registry and the transcript file; runs no turn on the child.
+			SequencerFree: "reads the registry and the transcript file; runs no turn",
+		},
+		{
+			Action: "pane",
+			Handle: func(
+				ctx context.Context, resp http.ResponseWriter, req *http.Request,
+				id string, _ string,
+			) {
+				handlePane(ctx, resp, req, id, extras)
+			},
+			// Reads the registry and wezterm's pane list; runs no turn.
+			SequencerFree: "reads the registry and wezterm's pane list; runs no turn",
+		},
+		{
+			Action: "jump",
+			Handle: func(
+				ctx context.Context, resp http.ResponseWriter, req *http.Request,
+				id string, _ string,
+			) {
+				handleJump(ctx, resp, req, id, extras)
+			},
+			// Focuses an existing pane; writes to wezterm, never to the child.
+			SequencerFree: "focuses an existing pane; writes to wezterm, never to the child",
+		},
 	}
 }
 

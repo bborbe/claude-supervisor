@@ -20,6 +20,7 @@ allowed-tools:
   - Bash(date:*)
   - Bash(python3:*)
   - Bash(claude-wrapper:*)
+  - Bash(attention-controller-board-count:*)
   - Bash(echo:*)
   - Bash(gh:*)
   - Bash(git tag:*)

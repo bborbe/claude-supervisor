@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The fleet tier's keeper: REPORT a lapsed fleet round to the operator; act only on their answer.
 
-`fleet-keepalive.py` answers *is the fleet round still running?* This turns a sustained "no" into
+The `fleet-keepalive` probe answers *is the fleet round still running?* This turns a sustained "no" into
 one attention card. A lapse used to be measured, announced once to a log, then suppressed
 for every minute after until a human looked at a screen.
 
@@ -51,7 +51,7 @@ offers `restart fresh`:
 The pin is narrowed, not deleted: outside `resume_absent_session` the source still matches no
 kill, resume or spawn shape, and that function may hold only the `--absent` resume.
 
-⚠️ **The trigger is `fleet-keepalive.py`'s verdict and nothing else.** The word and the exit
+⚠️ **The trigger is the `fleet-keepalive` probe's verdict and nothing else.** The word and the exit
 code must agree (`ok`/0, `stale`/10, `unknown`/2). There is no `age=`/`limit=` parse here, so no
 second staleness rule. What this file adds is a *duration over that verdict*: it reports only
 after `stale` has held continuously for `REPORT_AFTER` (40 min, about 58 min of digest age),
@@ -75,7 +75,7 @@ carded, because either failure would silently suppress a real lapse.
 
 ⚠️ **The keeper's own liveness is a separate instrument.** Each tick rewrites
 `~/.claude/state/fleet-keeper/heartbeat`. A keeper that has died leaves that file ageing while
-`fleet-keepalive.py` may still read `ok`.
+the `fleet-keepalive` probe may still read `ok`.
 
 Usage:
   fleet-keeper.py [--ledger PATH] [--now EPOCH]
@@ -97,7 +97,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUBJECT = "Fleet Manager"
 BRANCH = "fleet"
 
-KEEPALIVE = os.path.join(HERE, "fleet-keepalive.py")
+#: The keep-alive probe is the wrapper's own subcommand (ported 2026-12-10); it was
+#: `scripts/fleet-keepalive.py`, run through `sys.executable`, until the port. Absolute
+#: binary for the same reason as `CLAUDE_WRAPPER` below — launchd's PATH has no bare name.
+KEEPALIVE_CMD = ("fleet-keepalive",)
 LIVENESS = os.path.join(HERE, "session-liveness.py")
 MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
@@ -161,22 +164,22 @@ def heartbeat(now=None):
 
 
 def verdict(ledger=None):
-    """`(word, detail)` from `fleet-keepalive.py`, the ONLY staleness input.
+    """`(word, detail)` from the `fleet-keepalive` probe, the ONLY staleness input.
 
     ⚠️ The word and the exit code must AGREE. Any disagreement, an unrunnable keepalive or a
     hung one is `unknown`: a probe that could not answer must not read as a healthy fleet.
     """
-    argv = [sys.executable, KEEPALIVE]
+    argv = [CLAUDE_WRAPPER, *KEEPALIVE_CMD]
     if ledger:
         argv += ["--ledger", ledger]
     try:
         probe = subprocess.run(argv, capture_output=True, text=True, timeout=PROBE_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
-        return "unknown", "fleet-keepalive.py could not be run"
+        return "unknown", "the fleet-keepalive probe could not be run"
     lines = (probe.stdout or "").splitlines()
     word = lines[0].strip() if lines else ""
     if KEEPALIVE_EXIT.get(word) != probe.returncode:
-        return "unknown", f"fleet-keepalive.py answered {word!r} with exit {probe.returncode}"
+        return "unknown", f"the fleet-keepalive probe answered {word!r} with exit {probe.returncode}"
     return word, " · ".join(ln.strip() for ln in lines[1:2])
 
 
@@ -778,7 +781,7 @@ def card(item):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--ledger", help="the fleet digest ledger (passed through to fleet-keepalive.py)")
+    ap.add_argument("--ledger", help="the fleet digest ledger (passed through to the fleet-keepalive probe)")
     ap.add_argument("--now", type=float, help="epoch seconds (tests only)")
     a = ap.parse_args(argv)
 

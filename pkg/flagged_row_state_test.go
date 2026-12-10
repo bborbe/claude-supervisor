@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +77,18 @@ var _ = ginkgo.Describe("row state", func() {
 			},
 			RowStateBroken,
 			`blocked-never-clears: "Backstop Epoch Scan" is aborted`),
+		// The page-defect arm: a blocker title that resolves to no page is a broken
+		// reference in the row's own `blocked_by`, not a blocker that ran and ended.
+		// It must be named distinctly so the reader can tell the two dead ends apart.
+		ginkgo.Entry("a blocker that resolves to no page is a page defect, not a dead blocker",
+			RowStateInput{
+				Reason:             reasonBlocked,
+				BlockedNonTerminal: false,
+				BlockedNeverClears: `"No-Such-Task" resolves to no task or goal`,
+				BlockedPageDefect:  true,
+			},
+			RowStateBroken,
+			`page-defect: "No-Such-Task" resolves to no task or goal`),
 		ginkgo.Entry("parked-on-card is waiting on the operator",
 			RowStateInput{Reason: string(ParkedOnCard)},
 			RowStateWaitingOnOperator, string(ParkedOnCard)),
@@ -517,43 +531,64 @@ var _ = ginkgo.Describe("row state", func() {
 					vaultSubjectKey("personal", "goal", "done-goal"):    "completed",
 					vaultSubjectKey("personal", "goal", "aborted-goal"): "aborted",
 				},
+				topics: map[string]string{
+					vaultSubjectKey("personal", "topic", "open-topic"): "in_progress",
+				},
 			}
 		})
 
+		// SC2 names task, goal OR topic: a blocker that resolves to an existing topic
+		// is a real wait, not a page defect. Without the topic index it would read as
+		// a broken reference.
+		ginkgo.It("does not call a row a page defect when its blocker is an open topic", func() {
+			detail, dead, pageDefect := blockersUnresolvable(
+				[]string{"[[open-topic]]"}, "personal", "task", statuses)
+			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(pageDefect).To(gomega.BeFalse())
+			gomega.Expect(detail).To(gomega.BeEmpty())
+		})
+
 		ginkgo.It("does not call a row unresolvable when its blocker is in progress", func() {
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"live-blocker"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(pageDefect).To(gomega.BeFalse())
 			gomega.Expect(detail).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("names the blocker and the reason it cannot clear when aborted", func() {
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"aborted-blocker"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(pageDefect).To(gomega.BeFalse(),
+				"an aborted blocker exists — it is a dead wait, not a broken reference")
 			gomega.Expect(detail).To(gomega.Equal(`"aborted-blocker" is aborted`))
 		})
 
 		ginkgo.It("names the missing title when the blocker resolves to neither task nor goal", func() {
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"[[No-Such-Task]]"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(pageDefect).To(gomega.BeTrue(),
+				"a title resolving to no page is a page defect, distinct from a dead blocker")
 			gomega.Expect(detail).To(gomega.Equal(`"No-Such-Task" resolves to no task or goal`))
 		})
 
 		ginkgo.It("never calls a goal or topic unresolvable", func() {
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"no-such-task"}, "personal", "goal", statuses)
 			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(pageDefect).To(gomega.BeFalse())
 			gomega.Expect(detail).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("keeps a row blocked by an open goal, and does not call it unresolvable", func() {
 			open := openBlockersOf([]string{"[[open-goal]]"}, "personal", "task", statuses)
 			gomega.Expect(open).To(gomega.Equal([]string{"[[open-goal]]"}))
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"[[open-goal]]"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeFalse())
+			gomega.Expect(pageDefect).To(gomega.BeFalse())
 			gomega.Expect(detail).To(gomega.BeEmpty())
 		})
 
@@ -563,9 +598,10 @@ var _ = ginkgo.Describe("row state", func() {
 		})
 
 		ginkgo.It("names an aborted goal as the reason the row cannot clear", func() {
-			detail, dead := blockersUnresolvable(
+			detail, dead, pageDefect := blockersUnresolvable(
 				[]string{"[[aborted-goal]]"}, "personal", "task", statuses)
 			gomega.Expect(dead).To(gomega.BeTrue())
+			gomega.Expect(pageDefect).To(gomega.BeFalse())
 			gomega.Expect(detail).To(gomega.Equal(`"aborted-goal" is aborted`))
 		})
 	})
@@ -614,6 +650,54 @@ var _ = ginkgo.Describe("row state", func() {
 			gomega.Expect(entries[0].Reason).To(gomega.Equal(
 				`blocked-never-clears: "Backstop Epoch Scan" is aborted`))
 		})
+
+		ginkgo.It("carries a page-defect blocker into a distinct page-defect reason", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			rows := []FlaggedRow{{
+				Vault:               "personal",
+				Kind:                "task",
+				Name:                "dangling-row",
+				BlockedBy:           []string{"[[No-Such-Task]]"},
+				BlockedUnresolvable: true,
+				BlockedNeverClears:  `"No-Such-Task" resolves to no task or goal`,
+				BlockedPageDefect:   true,
+				Flag:                true,
+			}}
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/dangling-row: blocked"},
+			}
+
+			entries := tick.classifyRowStates(context.Background(), rows, result, time.Now())
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(
+				`page-defect: "No-Such-Task" resolves to no task or goal`))
+		})
+
+		// The seam the deferred-parent fix depends on: the source sets
+		// FlaggedRow.Deferred from a parent goal's date, and classifyRowStates must
+		// carry it into the classifier unchanged, so the row lands `waiting` rather
+		// than `broken / progress-stalled`.
+		ginkgo.It("counts a row deferred by its parent goal as waiting, not broken", func() {
+			tick := &FlaggedTick{CacheDir: ginkgo.GinkgoT().TempDir()}
+			rows := []FlaggedRow{{
+				Vault:    "personal",
+				Kind:     "task",
+				Name:     "child-of-deferred-goal",
+				Deferred: true,
+				Flag:     true,
+			}}
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/child-of-deferred-goal: deferred"},
+			}
+
+			entries := tick.classifyRowStates(context.Background(), rows, result, time.Now())
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateWaiting))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal("deferred"))
+		})
 	})
 
 	ginkgo.Describe("the snapshot", func() {
@@ -622,6 +706,92 @@ var _ = ginkgo.Describe("row state", func() {
 			snapshot, ok := tick.FlaggedStates()
 			gomega.Expect(ok).To(gomega.BeFalse())
 			gomega.Expect(snapshot.Family).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("publishes no classification when the tick served a set read by a previous process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tickAt := readAt.Add(2 * time.Minute)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(tickAt),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.Equal("no-read-since-start"))
+			// The time is the abstention's own tick, not the zero time: a zero time is
+			// not a reading.
+			gomega.Expect(snapshot.TickedAt).To(gomega.Equal(tickAt))
+		})
+
+		ginkgo.It("publishes a genuine zero when the read completed in this process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(readAt.Add(time.Second)),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.store([]FlaggedRow{}, nil, time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.BeEmpty())
+			gomega.Expect(snapshot.Total).To(gomega.Equal(0))
+		})
+
+		ginkgo.It("names the abstention on the tick line without a failed-read field", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=no-read-since-start")))
+			gomega.Expect(lines).NotTo(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained:")))
+		})
+
+		ginkgo.It("keeps the read-failure field and the abstention on separate lines", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+			// A failed read leaves the disk-served set in place, so the tick both
+			// abstains and reports the failure.
+			cache.store(nil, stderrors.New("boom"), time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=read-error")))
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained: no-read-since-start")))
 		})
 
 		ginkgo.It("serves the stored tick and is not changed by a later edit to the caller's slice", func() {

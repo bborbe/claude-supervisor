@@ -58,8 +58,8 @@ check-spawn-mode:
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
 
-check-spawn-target:
-	@python3 scripts/check-spawn-target.py
+check-spawn-target: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-target
 
 # `/supervisor:open` is a thin caller of the wrapper's open endpoint. Fails if it regains a
 # spawn path of its own (the 2026-11-18 defect class) and fails if it loses the endpoint call.
@@ -84,8 +84,8 @@ check-subject-write-scope:
 check-provenance-sentence: $(CHECK_BIN)
 	@$(CHECK_BIN) provenance-sentence
 
-check-necessity-templates:
-	@python3 scripts/check-necessity-templates.py
+check-necessity-templates: $(CHECK_BIN)
+	@$(CHECK_BIN) necessity-templates
 
 check-inflight-limb: $(CHECK_BIN)
 	@$(CHECK_BIN) inflight-limb
@@ -110,8 +110,8 @@ check-step-when: $(CHECK_BIN)
 check-round-split:
 	@python3 scripts/check-round-split.py
 
-check-manager-proposal-row:
-	@python3 scripts/check-manager-proposal-row.py
+check-manager-proposal-row: $(CHECK_BIN)
+	@$(CHECK_BIN) manager-proposal-row
 
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
@@ -181,8 +181,8 @@ check-acting-legs:
 # `SESSION UNREADABLE` — measured 2026-11-18, round 1795018507 selected 5 and refused exactly the
 # one row whose title contains an apostrophe.
 
-check-own-parks-routing:
-	@python3 scripts/check-own-parks-routing.py
+check-own-parks-routing: $(CHECK_BIN)
+	@$(CHECK_BIN) own-parks-routing
 
 # The topic act leg resolves the keeper at `--tier topic`, then dispatches the goal-drive leg,
 # whose gate tier is an INPUT. Unnamed it asks as `goal`, one rung below the keeper, answers

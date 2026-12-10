@@ -28,7 +28,9 @@ SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-budget.py"
 REPO = SCRIPT.parent.parent
 
 BODY_MAX = 30 * 1024
-TICK_MAX = 10 * 1024
+# Mirrors check-budget.py's TICK_MAX, raised 10240 -> 10278 on 2026-12-09 for the
+# commands/goal-drive.md grant. Keep in sync with that constant.
+TICK_MAX = 10278
 
 
 class CheckBudgetTest(unittest.TestCase):

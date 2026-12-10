@@ -106,6 +106,11 @@ type RowStateInput struct {
 	// BlockedNonTerminal and empty only for a cache written by an older build,
 	// which then falls back to the bare class.
 	BlockedNeverClears string
+	// BlockedPageDefect is set with BlockedNeverClears when the blocker resolves to
+	// no page at all — a broken reference in the row's own `blocked_by`, not a
+	// blocker that ran and ended. It is classified `page-defect` so the reader can
+	// tell the two dead ends apart.
+	BlockedPageDefect bool
 	// Deferred is a future `defer_date` — a row the eligibility query hides.
 	Deferred bool
 	// ForeignVault is a row another vault family's loop owns.
@@ -183,6 +188,13 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 	case reasonBlocked:
 		if in.BlockedNonTerminal {
 			return RowStateWaiting, reasonBlocked
+		}
+		// A blocker whose title resolves to no page is a broken reference in the
+		// row's own `blocked_by` — a page defect, not a blocker that ran and ended.
+		// Named distinctly so the reader can tell "the blocker is dead" from "the
+		// blocker does not exist".
+		if in.BlockedPageDefect {
+			return RowStateBroken, "page-defect: " + in.BlockedNeverClears
 		}
 		// An aborted blocker or a blocker title that does not exist: nothing will
 		// ever complete it, so the row waits on an operator, not on time. The
@@ -290,6 +302,11 @@ type RowStateEntry struct {
 	Reason string   `json:"reason"`
 }
 
+// abstentionNoReadSinceStart is the reason a tick names when it served a row set
+// a PREVIOUS process read: this process has measured nothing, so publishing a
+// count from that set would be a reading no read here produced.
+const abstentionNoReadSinceStart = "no-read-since-start"
+
 // FlaggedStatesSnapshot is one family tick's last classification, as the read
 // endpoint serves it.
 //
@@ -317,9 +334,22 @@ func (t *FlaggedTick) FlaggedStates() (FlaggedStatesSnapshot, bool) {
 	t.statesMu.Lock()
 	defer t.statesMu.Unlock()
 	if t.lastStates == nil {
-		return FlaggedStatesSnapshot{Family: t.OwnVault.Name}, false
+		// The tick time is the abstention's, when one was taken: a zero time is not
+		// a reading, and the endpoint uses this field to say WHEN the abstention
+		// happened. A family that has neither ticked nor abstained still carries the
+		// zero time, which its `abstained: no-tick-yet` names.
+		return FlaggedStatesSnapshot{Family: t.OwnVault.Name, TickedAt: t.abstainedAt}, false
 	}
 	return *t.lastStates, true
+}
+
+// FlaggedAbstention names why this process has published no classification, or
+// "" when the last tick stored one. The read endpoint calls it only for a family
+// whose FlaggedStates returned false.
+func (t *FlaggedTick) FlaggedAbstention() string {
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	return t.abstained
 }
 
 // storeStates keeps the tick's classification for the read endpoint. The rows are
@@ -541,6 +571,18 @@ func progressReading(row FlaggedRow) string {
 func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
+	t.attachRowStatesWith(ctx, rows, result, now, true)
+}
+
+// attachRowStatesWith is attachRowStates with the publish decision made explicit.
+// publishStates=false still classifies and still publishes the broken-rows card —
+// the card is a decision about the rows, not a measurement of this process — but
+// does not store the classification the read endpoint serves, because that tick
+// was handed a row set no read in this process produced.
+func (t *FlaggedTick) attachRowStatesWith(
+	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
+	publishStates bool,
+) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
 	// The deferred pass dedupes against EVERY considered key, excluded ones
 	// included, so it runs before the excluded rows are dropped.
@@ -551,7 +593,9 @@ func (t *FlaggedTick) attachRowStates(
 	entries = countedEntries(entries)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
-	t.storeStates(entries, result.RowStateCounts, now)
+	if publishStates {
+		t.storeStates(entries, result.RowStateCounts, now)
+	}
 	t.publishBrokenCard(ctx, entries)
 }
 
@@ -702,6 +746,7 @@ func (t *FlaggedTick) classifyRowStates(
 		if in.Reason == reasonBlocked {
 			in.BlockedNonTerminal = len(row.BlockedBy) > 0 && !row.BlockedUnresolvable
 			in.BlockedNeverClears = row.BlockedNeverClears
+			in.BlockedPageDefect = row.BlockedPageDefect
 		}
 		// A row with no live session and a hold reason is the only case the closer
 		// can settle, so it is the only case read: a live row is judged by its
