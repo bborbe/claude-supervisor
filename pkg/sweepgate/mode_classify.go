@@ -124,6 +124,7 @@ func RunClassify(ctx context.Context, cfg Config, stdout, stderr io.Writer) int 
 		events []string
 		tasks  map[string]classifyTask
 	)
+	var saveErr error
 	if reason := FailOpenReason(cfg.GateVerdict); reason != "" {
 		// (f): once per distinct reason; the task state is unreadable, keep the old one.
 		tasks = map[string]classifyTask{}
@@ -135,7 +136,7 @@ func RunClassify(ctx context.Context, cfg Config, stdout, stderr io.Writer) int 
 		} else {
 			events = []string{"fail-open: " + reason}
 		}
-		saveClassifySnapshot(ctx, path, writer, tasks, &reason, events)
+		saveErr = saveClassifySnapshot(ctx, path, writer, tasks, &reason, events)
 	} else if prepared, prepErr := Prepare(ctx, cfg); prepErr != nil {
 		reason := "subject unreadable/unparseable: " + prepErr.Error()
 		tasks = map[string]classifyTask{}
@@ -143,13 +144,19 @@ func RunClassify(ctx context.Context, cfg Config, stdout, stderr io.Writer) int 
 			tasks = prev.Tasks
 		}
 		events = []string{"fail-open: " + reason}
-		saveClassifySnapshot(ctx, path, writer, tasks, &reason, events)
+		saveErr = saveClassifySnapshot(ctx, path, writer, tasks, &reason, events)
 	} else {
 		tasks = classifyState(prepared.Tasks)
 		if prev != nil {
 			events = ClassifyEvents(prev.Tasks, tasks)
 		}
-		saveClassifySnapshot(ctx, path, writer, tasks, nil, events)
+		saveErr = saveClassifySnapshot(ctx, path, writer, tasks, nil, events)
+	}
+	if saveErr != nil {
+		// A snapshot that could not be written leaves the next tick diffing against a
+		// stale baseline, so this tick must not report a verdict it cannot replay.
+		fmt.Fprintf(stdout, "fail-open: snapshot write failed: %v\n", saveErr)
+		return ExitChange
 	}
 
 	// A clean run clears a recorded crash, so a recurrence notifies again.
@@ -213,6 +220,11 @@ func loadClassifySnapshot(ctx context.Context, path string) *classifySnapshot {
 
 // saveClassifySnapshot writes the snapshot atomically and appends the replay
 // history line.
+//
+// The error is returned rather than swallowed: the reference raised on a failed
+// write, which the job reads as a failed classifier and fails open on. Silently
+// returning would leave the next tick diffing against a stale snapshot while this
+// one still reported a verdict, so a full disk would look like a quiet pass.
 func saveClassifySnapshot(
 	ctx context.Context,
 	path string,
@@ -220,7 +232,7 @@ func saveClassifySnapshot(
 	tasks map[string]classifyTask,
 	failOpen *string,
 	events []string,
-) {
+) error {
 	payload := classifySnapshot{
 		RecordedAt: time.Now().Format(time.RFC3339),
 		Writer:     writer,
@@ -230,24 +242,28 @@ func saveClassifySnapshot(
 	}
 	raw, err := json.MarshalIndent(payload, "", " ")
 	if err != nil {
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
+		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return
+		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return
+		return err
 	}
 	historyPath := strings.TrimSuffix(path, ".json") + ".history.jsonl"
-	history, herr := os.OpenFile(historyPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if herr != nil {
-		return
+	history, err := os.OpenFile(historyPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = history.Close() }()
-	line, _ := json.Marshal(payload)
-	_, _ = history.Write(append(line, '\n'))
+	line, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = history.Write(append(line, '\n'))
+	return err
 }

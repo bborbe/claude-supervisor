@@ -95,6 +95,42 @@ var _ = ginkgo.Describe("classify parity with the Python reference", func() {
 	}
 })
 
+var _ = ginkgo.Describe("classify write failure", func() {
+	ginkgo.It("fails open instead of reporting a verdict it cannot replay", func() {
+		ctx := context.Background()
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "vault")
+		gomega.Expect(os.MkdirAll(vault, 0o755)).To(gomega.Succeed())
+		copyTree(vault, fixtureVault())
+
+		// A read-only state dir makes the snapshot write fail while leaving every
+		// read the classifier performs intact.
+		state := filepath.Join(root, "state")
+		gomega.Expect(os.MkdirAll(state, 0o500)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(state, 0o755) })
+
+		cfg := Config{
+			Vault:        vault,
+			Subject:      paritySubject,
+			StateDir:     state,
+			FeedDir:      filepath.Join(root, "feed"),
+			HeartbeatDir: filepath.Join(root, "heartbeat"),
+			StoreURL:     "http://127.0.0.1:1",
+			Version:      "dev",
+		}
+		resolved, err := cfg.WithDefaults(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		var stdout, stderr bytes.Buffer
+		code := RunClassify(ctx, resolved, &stdout, &stderr)
+
+		gomega.Expect(code).To(gomega.Equal(ExitChange))
+		gomega.Expect(stdout.String()).To(
+			gomega.ContainSubstring("fail-open: snapshot write failed"),
+		)
+	})
+})
+
 func runParityCase(c parityCase) {
 	ctx := context.Background()
 	root := ginkgo.GinkgoT().TempDir()
