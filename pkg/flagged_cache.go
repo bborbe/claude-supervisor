@@ -35,6 +35,14 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 // instead of opening deferred or stood-down rows.
 const flaggedCacheVersion = 3
 
+// FlaggedRowCacheVersion exposes flaggedCacheVersion to callers outside this
+// package. It is NOT FlaggedCacheVersion, which is the page cache's
+// (flagged-rows.py) version. A test that seeds this cache file on disk must write
+// the version loadFlaggedCache expects; hard-coding it in the test silently breaks
+// that test on every bump, which is how the v2→v3 bump turned a passing spec into
+// a 5 s timeout.
+const FlaggedRowCacheVersion = flaggedCacheVersion
+
 // flaggedCacheFile is the on-disk form of one successful predicate read.
 type flaggedCacheFile struct {
 	// ReadAt is when the read behind Rows started. It is what the staleness bound
