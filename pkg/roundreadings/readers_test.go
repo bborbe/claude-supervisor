@@ -7,6 +7,7 @@ package roundreadings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -226,7 +227,49 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect([]string{verdict, limb}).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("maps the probe's exit code to a verdict like the Python did", func() {
+		for _, test := range loadLivenessCases() {
+			probe := func(sessionID string) (int, error) {
+				recorded, ok := test.Codes[sessionID]
+				if !ok {
+					return 2, nil
+				}
+				if recorded == "raise" {
+					return 0, errProbeExploded
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return 2, nil
+				}
+				return int(value), nil
+			}
+			gomega.Expect(Liveness(test.SessionIDs, probe)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// errProbeExploded stands in for a probe that raised, which the Python caught and
+// read as exit 2.
+var errProbeExploded = errors.New("probe exploded")
+
+// livenessCase is one id set, the probe's per-id exit codes, and the verdict.
+type livenessCase struct {
+	Name       string                 `json:"name"`
+	SessionIDs []string               `json:"session_ids"`
+	Codes      map[string]interface{} `json:"codes"`
+	Expect     string                 `json:"expect"`
+}
+
+func loadLivenessCases() []livenessCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_liveness.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []livenessCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // flightNow is the `now` every captured in-flight case ran against.
 const flightNow = 1_000_000.0

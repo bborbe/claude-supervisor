@@ -372,6 +372,47 @@ def main():
                     {SID_F1: float("inf")}),
     ]
 
+    # -- liveness --------------------------------------------------------
+    # The probe is stubbed through the module cache, so the fixture pins the
+    # EXIT-CODE mapping and the aggregation rule, not the probe's own behaviour.
+    # ⚠️ That mapping is the thing that broke once already: a version compared the
+    # probe's return against "LIVE"/"ABSENT" instead of its exit code, and every
+    # row silently read UNKNOWN against a store answering ABSENT correctly.
+    class FakeProbe:
+        def __init__(self, codes):
+            self.codes = codes
+
+        def check(self, session_id, endpoint=None, registry_dir=None):
+            code = self.codes.get(session_id, 2)
+            if code == "raise":
+                raise RuntimeError("probe exploded")
+            return code, "", None
+
+    def liveness_case(name, session_ids, codes):
+        round_readings._MODS["session-liveness"] = FakeProbe(codes)
+        try:
+            verdict = round_readings.liveness(session_ids, None, None)
+        finally:
+            round_readings._MODS.pop("session-liveness", None)
+        return {"name": name, "session_ids": session_ids, "codes": codes,
+                "expect": verdict}
+
+    L1 = "11111111-1111-4111-8111-1111111111aa"
+    L2 = "22222222-2222-4222-8222-2222222222bb"
+    liveness_cases = [
+        liveness_case("live_no_ids", [], {}),
+        liveness_case("live_one_live", [L1], {L1: 0}),
+        liveness_case("live_one_absent", [L1], {L1: 1}),
+        liveness_case("live_all_absent", [L1, L2], {L1: 1, L2: 1}),
+        liveness_case("live_absent_and_unknown", [L1, L2], {L1: 1, L2: 2}),
+        liveness_case("live_live_and_absent", [L1, L2], {L1: 0, L2: 1}),
+        liveness_case("live_unknown_code_two", [L1], {L1: 2}),
+        liveness_case("live_ambiguous_code_three", [L1], {L1: 3}),
+        liveness_case("live_malformed_code_four", [L1], {L1: 4}),
+        liveness_case("live_unmapped_code", [L1], {L1: 99}),
+        liveness_case("live_probe_raises", [L1], {L1: "raise"}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -395,6 +436,12 @@ def main():
         json.dump(flight_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d in-flight cases to %s" % (len(flight_cases), flight_path))
+
+    liveness_path = os.path.join(out, "round_readings_liveness.json")
+    with open(liveness_path, "w", encoding="utf-8") as handle:
+        json.dump(liveness_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d liveness cases to %s" % (len(liveness_cases), liveness_path))
 
 
 if __name__ == "__main__":
