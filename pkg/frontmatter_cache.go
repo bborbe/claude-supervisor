@@ -16,10 +16,10 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// frontmatterReader parses one page's frontmatter. It is a field rather than a
+// frontmatterReadFunc parses one page's frontmatter. It is a field rather than a
 // direct call so a test can count the reads the cache actually performs;
 // production always uses readFrontmatter.
-type frontmatterReader func(ctx context.Context, path string) (map[string]string, error)
+type frontmatterReadFunc func(ctx context.Context, path string) (map[string]string, error)
 
 // frontmatterStamp is what the cache stores per page.
 //
@@ -64,12 +64,12 @@ type frontmatterStamp struct {
 type frontmatterCache struct {
 	mutex   sync.Mutex
 	entries map[string]frontmatterStamp
-	read    frontmatterReader
+	read    frontmatterReadFunc
 }
 
 // newFrontmatterCache builds a cache that parses a miss with read. A nil read
 // means readFrontmatter.
-func newFrontmatterCache(read frontmatterReader) *frontmatterCache {
+func newFrontmatterCache(read frontmatterReadFunc) *frontmatterCache {
 	if read == nil {
 		read = readFrontmatter
 	}
@@ -139,11 +139,20 @@ func (c *frontmatterCache) forget(path string) {
 // retain drops every entry under dir that paths — the directory's current
 // listing, sorted as `filepath.Glob` returns it — no longer carries. It is what
 // bounds the cache to the pages actually on disk.
-func (c *frontmatterCache) retain(dir string, paths []string) {
+//
+// A cancelled context stops the sweep early rather than finishing it: the sweep
+// only bounds MEMORY, so leaving entries behind on shutdown costs nothing a
+// restart does not fix, and the caller is going away anyway.
+func (c *frontmatterCache) retain(ctx context.Context, dir string, paths []string) {
 	prefix := dir + string(filepath.Separator)
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	for path := range c.entries {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
 		if !strings.HasPrefix(path, prefix) {
 			continue
 		}

@@ -70,7 +70,7 @@ func (r *dirAnchoredTaskResolver) Resolve(
 		// Drop entries for pages this listing no longer carries, so a renamed or
 		// deleted page cannot leave a dead entry behind and the cache stays
 		// bounded by the pages actually on disk.
-		r.cache.retain(dir, paths)
+		r.cache.retain(ctx, dir, paths)
 		for _, path := range paths {
 			fields, err := r.cache.fields(ctx, path)
 			if err != nil {
