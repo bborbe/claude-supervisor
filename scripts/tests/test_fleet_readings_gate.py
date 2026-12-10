@@ -286,6 +286,20 @@ class CliTests(unittest.TestCase):
         rc, out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_CHANGE)
 
+    def test_valid_json_that_is_not_an_object_reports_change(self):
+        """`[]` / `"text"` / `42` parse cleanly and then have no `.get`.
+
+        Without the isinstance guard this raises AttributeError out of the CLI
+        instead of the documented fail-open CHANGE.
+        """
+        for payload in ("[]", '"text"', "42", "null"):
+            with self.subTest(payload=payload):
+                with open(self.state, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                rc, out, _err = self.run_gate()
+                self.assertEqual(rc, self.mod.EXIT_CHANGE)
+                self.assertIn("no readable stored digest", out)
+
     def test_frozen_crossing_forces_change_on_an_unchanged_tree(self):
         self.run_gate("--save")
         rc, out, _err = self.run_gate("--frozen-crossing")

@@ -207,10 +207,21 @@ def _default_state_path(session: str) -> str:
 
 
 def _stored_digest(path: str) -> str | None:
+    """The stored digest, or `None` for anything unreadable — including valid JSON
+    that is not an object.
+
+    ⚠️ **`json.load` succeeding is not the same as a usable record.** A file holding
+    `[]`, `"text"` or `42` parses cleanly and then raises `AttributeError` on `.get`,
+    which escapes the caller as a traceback instead of the documented fail-open
+    `CHANGE`. The `isinstance` guard is what makes "unreadable state" mean what the
+    contract says it means.
+    """
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
         return None
     digest = data.get("digest")
     return digest if isinstance(digest, str) and digest else None
