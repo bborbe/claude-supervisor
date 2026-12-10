@@ -48,7 +48,7 @@ const (
 // "exit 1" to "card raised" logs two failures as successes. It exits `0` for
 // `ok`, `stopped` and `pending`, which are the only quiet outcomes.
 //
-// `KEEPALIVE_EXIT` inside the script is the INNER `fleet-keepalive.py` probe's
+// `KEEPALIVE_EXIT` inside the script is the INNER `fleet-keepalive` probe's
 // contract, not the keeper's own exit; conflating the two is the defect this
 // split removes.
 type FleetKeeperVerdict string
