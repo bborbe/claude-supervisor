@@ -505,7 +505,9 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	case "render":
 		return sweepgate.Render(ctx, cfg, os.Stdout, os.Stderr)
 	case "tick":
-		exit := sweepgate.Tick(ctx, cfg, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
+		// One-shot: there is no pass around this tick, so it has no shared reads
+		// to reuse and pays the per-subject scan exactly as it always has.
+		exit := sweepgate.Tick(ctx, cfg, nil, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
 		if exit == sweepgate.ExitChange {
 			sweepgate.Wake(ctx, cfg, log.Printf)
 		}

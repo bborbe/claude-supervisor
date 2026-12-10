@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a sweep-gate pass scans each vault's `25 Tasks/` once, not twice per subject.** `sweepgate.Tick` takes a `*SharedReads` and hands it to `PrepareShared` instead of `Prepare`, and `tickOnce` builds exactly one `NewSharedReads()` per pass and passes it to every `tickSubject` in that pass, so the snapshot read and the blocker-status read share one scan instead of each walking the directory per subject. The one-shot `--sweep-gate-mode tick` (`main_jobs.go`) passes nil and is unchanged; the snapshot's lifetime is one pass, so a page edited between passes is still read by the next. Correctness is pinned by `pkg/sweepgate/shared_pass_test.go`: one scan for a pass over three subjects, a fresh scan on the next pass, and a byte-identical table, stderr and digest with and without the shared reads on the fixture vault. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6
+
 ## v0.441.0
 
 - feat: **`spawn-route-guard` runs as Go.** The PreToolUse Bash guard that refuses a hand-run `wezterm cli spawn` of a `role: agent` row, or of anything into the role map's Hold window, is ported to `claude-wrapper spawn-route-guard` with identical arguments, stdout, exit codes and JSONL record; `scripts/spawn-route-guard.py` and `scripts/tests/test_spawn_route_guard.py` are deleted, and `hooks/hooks.json` registers the Go command. Parity is pinned by `testdata/spawn-route-guard/parity.json`, captured from the Python before deletion — all 10 cases agree on decision, reason and exit code. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
