@@ -39,6 +39,10 @@ type RegistryEntry struct {
 	// is a separate process and never reports its id to us, so the title we set is
 	// what identifies it.
 	Name string
+	// Entrypoint is the CLI entrypoint the session registered under — "cli" for
+	// an interactive tab, "sdk-cli" for a headless session, empty when the entry
+	// is older than the field.
+	Entrypoint string
 }
 
 // SessionRegistry reads Claude Code's own session registry.
@@ -120,11 +124,12 @@ type sessionRegistry struct {
 
 // registryFile is the on-disk shape, narrowed to the fields this package reads.
 type registryFile struct {
-	PID       int    `json:"pid"`
-	SessionID string `json:"sessionId"`
-	Status    string `json:"status"`
-	Cwd       string `json:"cwd"`
-	Name      string `json:"name"`
+	PID        int    `json:"pid"`
+	SessionID  string `json:"sessionId"`
+	Status     string `json:"status"`
+	Cwd        string `json:"cwd"`
+	Name       string `json:"name"`
+	Entrypoint string `json:"entrypoint"`
 	// path is the file the entry was read from, recorded so Location can report
 	// the real registry file rather than deriving a name the registry never used.
 	path string
@@ -241,11 +246,12 @@ func (r *sessionRegistry) Entries(ctx context.Context) ([]RegistryEntry, error) 
 // carries the file path, which is an internal detail the public type omits.
 func registryEntryOf(entry registryFile) RegistryEntry {
 	return RegistryEntry{
-		PID:       entry.PID,
-		SessionID: entry.SessionID,
-		Status:    entry.Status,
-		Cwd:       entry.Cwd,
-		Name:      entry.Name,
+		PID:        entry.PID,
+		SessionID:  entry.SessionID,
+		Status:     entry.Status,
+		Cwd:        entry.Cwd,
+		Name:       entry.Name,
+		Entrypoint: entry.Entrypoint,
 	}
 }
 

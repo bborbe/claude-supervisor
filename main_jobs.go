@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -649,9 +650,12 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
-		// The same `.stopped` and `.sleeping` markers the by-name open reads, so the
-		// tick's hold rules and the open endpoint's park rule are one decision
-		// rather than two that can disagree.
+		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
+		// hold and the open endpoint's park rule are one decision rather than two
+		// that can disagree.
+		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
+		// ⚠️ TRANSITIONAL FALLBACK — goals and topics only, until vault-api serves a
+		// `running` presence bit for them. Tasks are held by `running: false`.
 		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
 		Running:     pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
@@ -807,6 +811,7 @@ func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
 	sweepGate sweepGateFlags,
+	census sessionCensusFlags,
 	families []pkg.FamilyConfig,
 ) {
 	// One gate per family: the tick is a subject's only wake source, and a gate
@@ -824,6 +829,107 @@ func startDaemonJobs(
 	// The inbox's catch-all trigger: it delivers what a turn result did not, and
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
+	// The per-minute session census. One goroutine, every read bounded.
+	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+}
+
+// startSessionCensus runs the per-minute session census.
+//
+// It is one goroutine whose every read is bounded, so a slow vault or a slow
+// classifier delays the next census and nothing else. An interval of 0
+// disables it.
+func startSessionCensus(
+	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+) {
+	tick := newSessionCensusTick(flags, now)
+	if tick == nil {
+		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
+		return
+	}
+	if err := tick.Run(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("session census stopped: %v", err)
+	}
+}
+
+// sessionCensusDeps carries the optional overrides the wiring test injects.
+// Every field defaults to the production value.
+type sessionCensusDeps struct {
+	Source sessioncensus.SnapshotSource
+	Tokens sessioncensus.TokenReader
+	Fleet  sessioncensus.FleetSource
+	Kills  func() *int
+	Pusher sessioncensus.Pusher
+}
+
+// newSessionCensusTick builds the production tick from the flags, or nil when
+// the interval disables it. Split out so the wiring is testable.
+func newSessionCensusTick(
+	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+) *sessioncensus.Tick {
+	if *flags.interval <= 0 {
+		return nil
+	}
+	return newSessionCensusTickWith(flags, now, sessionCensusDeps{})
+}
+
+// newSessionCensusTickWith builds the production tick with optional overrides.
+//
+// Every interface field is set to its production implementation: a zero-value
+// field is a defect, not a default — a nil credential runner would panic on the
+// first tick, and a nil HTTP client would surface only on the first push, which
+// is exactly the minute the census must not lose.
+func newSessionCensusTickWith(
+	flags sessionCensusFlags,
+	now libtime.CurrentDateTimeGetter,
+	deps sessionCensusDeps,
+) *sessioncensus.Tick {
+	tick := &sessioncensus.Tick{
+		Source: sessioncensus.Source{
+			Registry: pkg.NewSessionRegistry(""),
+			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Now:      now,
+		},
+		Tokens: sessioncensus.TokenCounter{Now: now},
+		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Kills: func() *int {
+			return sessioncensus.StartupKills(
+				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
+			)
+		},
+		Pusher: sessioncensus.PushgatewayPusher{
+			URL: *flags.pushgateway,
+			Credentials: sessioncensus.TeamVaultCredentials{
+				Runner: sessioncensus.ExecCommandRunner{},
+			},
+			Client: &http.Client{},
+		},
+		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		Now:              now,
+		Interval:         *flags.interval,
+		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
+		PushTimeout:      sessioncensus.DefaultPushTimeout,
+	}
+	applySessionCensusDeps(tick, deps)
+	return tick
+}
+
+// applySessionCensusDeps replaces the production fields a test overrides.
+func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
+	if deps.Source != nil {
+		tick.Source = deps.Source
+	}
+	if deps.Tokens != nil {
+		tick.Tokens = deps.Tokens
+	}
+	if deps.Fleet != nil {
+		tick.Fleet = deps.Fleet
+	}
+	if deps.Kills != nil {
+		tick.Kills = deps.Kills
+	}
+	if deps.Pusher != nil {
+		tick.Pusher = deps.Pusher
+	}
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.

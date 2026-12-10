@@ -159,7 +159,7 @@ detection resolve **once** at manager start, never per wakeup.
    erased (measured 2026-11-07 — stood down 12:13, read 12:51, restarted at 13:14). This
    loop-start arm is the one place that passes it; a round's liveness step must never.
 
-   ⚠️ **The wakeup target carries a hard ceiling — ≤10 KB — and `scripts/check-budget.py`
+   ⚠️ **The wakeup target carries a hard ceiling — ≤10 KB — and `claude-wrapper check budget`
    enforces it.** `commands/topic-drive.md` is in that checker's explicit `WAKEUP_TARGETS`
    list. Keep the round under the ceiling by moving rationale to the runbook, never by
    deleting a rule.
