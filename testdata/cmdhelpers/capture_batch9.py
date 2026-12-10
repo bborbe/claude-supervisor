@@ -516,6 +516,73 @@ def main():
                        ("/a/b/", "/a/b"),
                    ])]
 
+    # -- feed_panes (the retry loop) --------------------------------------
+    # The read is stubbed, which is why the Python split it out: the retry policy
+    # is testable without an HTTP server, and a failed read can never be mistaken
+    # for an empty one.
+    GOOD = dict(store_source, items=[
+        {"kind": "permission", "state": "open", "pane": PANE_A, "session_id": SID_A}])
+    FALLBACK = dict(fallback_source, items=[
+        {"kind": "permission", "state": "open", "pane": PANE_B, "session_id": SID_B}])
+
+    def feedpanes_case(name, responses):
+        queue = list(responses)
+
+        def read(endpoint=None, timeout=60):
+            return queue.pop(0) if queue else (None, "exhausted")
+
+        # `feed_panes` takes the ENDPOINT, not a read function, so the stub is
+        # patched in where the retry loop actually calls it.
+        original = round_readings._feed_payload
+        round_readings._feed_payload = read
+        try:
+            result = round_readings.feed_panes()
+        finally:
+            round_readings._feed_payload = original
+        return {"name": name,
+                "responses": [{"payload": r[0], "error": r[1]} for r in responses],
+                "expect": {"panes": sorted(result["panes"]),
+                           "owners": result["owners"],
+                           "orphan_owners": result["orphan_owners"],
+                           "state": result["state"],
+                           "error": result["error"]}}
+
+    feedpanes_cases = [
+        feedpanes_case("panes_first_read_good", [(GOOD, None), (FALLBACK, None)]),
+        feedpanes_case("panes_first_errors_then_good", [(None, "boom"), (GOOD, None)]),
+        feedpanes_case("panes_fallback_then_good", [(FALLBACK, None), (GOOD, None)]),
+        feedpanes_case("panes_fallback_then_error", [(FALLBACK, None), (None, "boom")]),
+        feedpanes_case("panes_both_error", [(None, "boom"), (None, "boom2")]),
+        feedpanes_case("panes_fallback_twice", [(FALLBACK, None), (FALLBACK, None)]),
+    ]
+
+    # -- _feed_payload ---------------------------------------------------
+    def payload_case(name, body, status, endpoint=None):
+        server = None
+        if endpoint is None:
+            server, endpoint = serve(body, status)
+        try:
+            got, error = round_readings._feed_payload(endpoint=endpoint, timeout=5)
+        finally:
+            if server is not None:
+                server.shutdown()
+        if error is None:
+            expect = {"ok": True, "items": len(got.get("items") or [])}
+        else:
+            # The transport's own wording is platform-specific; what the fixture
+            # pins is that a failure was NAMED and no payload came back.
+            expect = {"ok": False, "error": bool(error)}
+        return {"name": name, "body": body, "status": status, "expect": expect}
+
+    payload_cases = [
+        payload_case("payload_good", dict(store_source, items=[{"a": 1}]), 200),
+        payload_case("payload_not_an_object", ["not", "a", "dict"], 200),
+        payload_case("payload_items_not_a_list", {"items": "nope"}, 200),
+        # A port nothing listens on — a genuinely unreachable endpoint, not a
+        # broken server, which is a different failure.
+        payload_case("payload_unreachable", None, None, endpoint="http://127.0.0.1:1"),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -557,6 +624,18 @@ def main():
                    "state": state_cases, "under": under_cases}, handle,
                   separators=(",", ":"), sort_keys=True)
         handle.write("\n")
+    panes_path = os.path.join(out, "round_readings_feedpanes.json")
+    with open(panes_path, "w", encoding="utf-8") as handle:
+        json.dump(feedpanes_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d feed-panes cases to %s" % (len(feedpanes_cases), panes_path))
+
+    payload_path = os.path.join(out, "round_readings_feedpayload.json")
+    with open(payload_path, "w", encoding="utf-8") as handle:
+        json.dump(payload_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d feed-payload cases to %s" % (len(payload_cases), payload_path))
+
     print("wrote %d slug + %d path + %d tracked + %d state + %d under cases to %s"
           % (len(slug_cases), len(path_cases), len(tracked_cases), len(state_cases),
              len(under_cases), tracked_path))

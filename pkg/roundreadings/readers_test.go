@@ -330,7 +330,104 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect(Under(test.Path, test.Root)).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("retries the feed once, and names the failure after that", func() {
+		for _, test := range loadFeedPanesCases() {
+			queue := make([]feedResponse, len(test.Responses))
+			copy(queue, test.Responses)
+			read := func() (map[string]interface{}, string) {
+				if len(queue) == 0 {
+					return nil, "exhausted"
+				}
+				next := queue[0]
+				queue = queue[1:]
+				return next.Payload, next.Error
+			}
+			feed := FeedPanes(read)
+			actual := map[string]interface{}{
+				"panes":         feed.Panes,
+				"owners":        feed.Owners,
+				"orphan_owners": feed.OrphanOwners,
+				"state":         feed.State,
+			}
+			if feed.Error == "" {
+				actual["error"] = nil
+			} else {
+				actual["error"] = feed.Error
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
+
+	ginkgo.It("reads one feed payload and names a body it cannot use", func() {
+		for _, test := range loadFeedPayloadCases() {
+			endpoint := "http://127.0.0.1:1"
+			var server *httptest.Server
+			if test.Body != nil {
+				body, err := json.Marshal(test.Body)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				server = httptest.NewServer(http.HandlerFunc(
+					func(writer http.ResponseWriter, _ *http.Request) {
+						writer.Header().Set("Content-Type", "application/json")
+						_, _ = writer.Write(body)
+					}))
+				defer server.Close()
+				endpoint = server.URL
+			}
+			payload, message := ReadFeedPayload(context.Background(), endpoint,
+				FeedPayloadTimeout, nil)
+			if test.Expect.OK {
+				gomega.Expect(message).To(gomega.BeEmpty(), test.Name)
+				gomega.Expect(len(asRows(payload["items"]))).To(
+					gomega.Equal(test.Expect.Items), test.Name)
+				continue
+			}
+			gomega.Expect(message).NotTo(gomega.BeEmpty(), test.Name)
+		}
+	})
 })
+
+// feedResponse is one scripted read: a payload and the message naming its failure.
+type feedResponse struct {
+	Payload map[string]interface{} `json:"payload"`
+	Error   string                 `json:"error"`
+}
+
+type feedPanesCase struct {
+	Name      string                 `json:"name"`
+	Responses []feedResponse         `json:"responses"`
+	Expect    map[string]interface{} `json:"expect"`
+}
+
+func loadFeedPanesCases() []feedPanesCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_feedpanes.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []feedPanesCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
+
+type feedPayloadCase struct {
+	Name   string      `json:"name"`
+	Body   interface{} `json:"body"`
+	Status interface{} `json:"status"`
+	Expect struct {
+		OK    bool `json:"ok"`
+		Items int  `json:"items"`
+	} `json:"expect"`
+}
+
+func loadFeedPayloadCases() []feedPayloadCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_feedpayload.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []feedPayloadCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // trackedFixture is the five helper families' captured cases.
 type trackedFixture struct {
