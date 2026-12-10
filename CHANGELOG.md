@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - docs: docs/session-census.md states the session census' classification matrix, series, bounds and log line, and distinguishes it from the manager census
 - feat: the claude-wrapper daemon runs the session census every 60 s with named read bounds, a partial-run marker, a TeamVault-authenticated pushgateway push and the frozen census log line
@@ -17,6 +18,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 - feat: pkg/sessioncensus reads each live session's entrypoint, anchor page and manager name in-process, and classifies a headless manager as invalid
 - feat: pkg/sessioncensus reads the fleet coverage family from flagged-rows.py, sums per-session output tokens over 15 minutes, and writes the census log line
+
 
 ## v0.437.0
 
