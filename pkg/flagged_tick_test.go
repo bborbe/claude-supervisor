@@ -216,6 +216,31 @@ func (blockingSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
 
 // countingSource returns rows and counts its calls, so a test can prove the
 // loop kept ticking after an abandoned read.
+// flakySource fails its first `failures` reads, then returns rows: a vault-api
+// that is restarting when the daemon starts and comes up a moment later.
+type flakySource struct {
+	mutex    sync.Mutex
+	calls    int
+	failures int
+	rows     []FlaggedRow
+}
+
+func (s *flakySource) Rows(context.Context) ([]FlaggedRow, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.calls++
+	if s.calls <= s.failures {
+		return nil, stderrors.New("vault-api unavailable")
+	}
+	return s.rows, nil
+}
+
+func (s *flakySource) count() int {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.calls
+}
+
 type countingSource struct {
 	mutex sync.Mutex
 	calls int
@@ -762,10 +787,51 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 			tick := newTick(source, &recordingReopener{}, &recordingCaps{})
 			tick.Interval = 10 * time.Millisecond
 			tick.ReadTimeout = 5 * time.Millisecond
+			tick.FirstReadRetry = 10 * time.Millisecond
 			ctx, cancel := context.WithCancel(context.Background())
 			go func() { _ = tick.Run(ctx) }()
 			gomega.Eventually(source.count, time.Second).Should(gomega.BeNumerically(">=", 2))
 			cancel()
+		})
+	})
+
+	ginkgo.Describe("retries the first live read after a start", func() {
+		// Restart → vault-api down → vault-api up, through the real Run loop. The
+		// interval is an hour, so any second read inside the deadline can only be
+		// the short first-read retry, and a published snapshot can only come from
+		// the tick the first live read triggers.
+		ginkgo.It("retries a failing read quickly and publishes once it lands", func() {
+			source := &flakySource{failures: 2, rows: []FlaggedRow{rowWith("agent", "headless", "Task A")}}
+			tick := newTick(source, &recordingReopener{}, &recordingCaps{})
+			tick.Interval = time.Hour
+			tick.FirstReadRetry = 10 * time.Millisecond
+			tick.CacheDir = ginkgo.GinkgoT().TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = tick.Run(ctx) }()
+			defer func() { cancel(); <-done }()
+
+			gomega.Eventually(source.count, time.Second).Should(gomega.BeNumerically(">=", 3))
+			gomega.Eventually(func() bool {
+				_, ok := tick.FlaggedStates()
+				return ok
+			}, time.Second).Should(gomega.BeTrue())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("stops retrying once a read has landed", func() {
+			source := &flakySource{failures: 0, rows: []FlaggedRow{}}
+			tick := newTick(source, &recordingReopener{}, &recordingCaps{})
+			tick.Interval = time.Hour
+			tick.FirstReadRetry = 10 * time.Millisecond
+			tick.CacheDir = ginkgo.GinkgoT().TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = tick.Run(ctx) }()
+			defer func() { cancel(); <-done }()
+
+			gomega.Eventually(source.count, time.Second).Should(gomega.Equal(1))
+			gomega.Consistently(source.count, 200*time.Millisecond).Should(gomega.Equal(1))
 		})
 	})
 
