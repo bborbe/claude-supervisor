@@ -219,7 +219,7 @@ var _ = ginkgo.Describe("writes the tick on a no-change tick", func() {
 			// Remove the file first so each tick proves its own write.
 			_ = os.Remove(tickPath)
 			var stdout, stderr bytes.Buffer
-			code := Tick(ctx, cfg, &stdout, &stderr, nil)
+			code := Tick(ctx, cfg, nil, &stdout, &stderr, nil)
 			gomega.Expect(code).To(gomega.Equal(ExitNoChange))
 
 			stdoutBytes += stdout.Len()

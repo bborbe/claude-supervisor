@@ -30,12 +30,27 @@ func Slug(topic string) string {
 // event-log directory.
 func ReceiptsDir() string {
 	if fromEnv := os.Getenv("MANAGER_RECEIPT_STATE_DIR"); fromEnv != "" {
-		return fromEnv
+		return expandHome(fromEnv)
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".claude", "state", "manager-receipts")
+	return expandHome(ReceiptStateDir)
+}
+
+// expandHome resolves a leading `~/` against the home directory, as the Python's
+// `os.path.expanduser` did. Without it an env override of `~/x` stays a literal
+// `~`-prefixed path — a silently wrong directory rather than an error, which is the
+// failure mode a parity port must not introduce.
+func expandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
 	}
-	return ReceiptStateDir
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, path[2:])
 }
 
 // ReadingsPath is the readings document's path for one subject.
