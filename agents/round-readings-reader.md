@@ -3,7 +3,7 @@ name: round-readings-reader
 description: Compute a manager round's readings — the four verdict families (liveness, in-flight, attention feed, external wait) for every tracked row — by running `claude-wrapper round-readings` over the caller's tracked set, recording the result on the round's receipt, and returning the ≤ 1 KB verdict hand-back plus the payload path. Dispatched by step 2 of /supervisor:goal-drive and /supervisor:topic-drive. Never probes ad hoc, never acts, never decides a bucket.
 model: sonnet
 tools: Read, Bash
-allowed-tools: Bash(python3:*), Bash(grep:*), Bash(head:*), Bash(wc:*), Bash(stat:*)
+allowed-tools: Bash(claude-wrapper:*), Bash(python3:*), Bash(grep:*), Bash(head:*), Bash(wc:*), Bash(stat:*)
 color: yellow
 ---
 
