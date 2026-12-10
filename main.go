@@ -985,6 +985,12 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
+// newCachedVaults wraps the vault-cli lister in a cache so a slow `vault-cli`
+// spawn never sits on the open request path (see VaultListCacheTTL).
+func newCachedVaults() pkg.VaultLister {
+	return pkg.NewCachingVaultLister(pkg.NewVaultCLILister(), pkg.VaultListCacheTTL)
+}
+
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
 // heartbeat poster.
 //
@@ -1029,7 +1035,7 @@ func startFleetFaces(
 	// tab under the vault's cc-* launcher; without it every `local` spawn is
 	// refused by name.
 	tabs := pkg.NewTabClient("")
-	vaults := pkg.NewVaultCLILister()
+	vaults := newCachedVaults()
 	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
