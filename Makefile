@@ -96,8 +96,8 @@ check-goal-row-clause: $(CHECK_BIN)
 check-topic-goal-row-legend: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-goal-row-legend
 
-check-budget:
-	@python3 scripts/check-budget.py
+check-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) budget
 
 check-gate-class-order: $(CHECK_BIN)
 	@$(CHECK_BIN) gate-class-order
@@ -139,8 +139,8 @@ check-drive-ledger-writes: $(CHECK_BIN)
 check-drive-audit-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-audit-budget
 
-check-topic-sweep-budget:
-	@python3 scripts/check-topic-sweep-budget.py
+check-topic-sweep-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-sweep-budget
 
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
