@@ -11,20 +11,90 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// LivenessState is a session's binary liveness verdict.
+// LivenessState is a session's liveness verdict.
 //
-// It is deliberately BINARY: `live` or `not-live`. There is no `unknown` value,
-// because an unknown is the defect this type exists to remove — every caller
-// that had to interpret one derived its own answer, and the answers disagreed. A
-// probe that cannot run is an error (HTTP 500), never a third verdict.
+// This type was binary while it served only the registry and child table: an
+// unknown was the defect it existed to remove, because every caller that had to
+// interpret one derived its own answer and the answers disagreed.
+//
+// It carries the Python oracle's five states because the port is a SUPERSET,
+// not a translation. `not-live` remains the resume-authorising answer and is
+// still the only state a caller may act on by starting a second writer; the
+// three added states are all refusals. Every existing consumer that asks
+// `== LivenessLive` keeps working unchanged, because everything else already
+// read as not-live to it.
+//
+// The distinction the extra states buy is the one the oracle exists for: a
+// session the probe could not measure (unknown), an argument that named more
+// than one session (ambiguous), and an argument that could never have named a
+// session (malformed) are three different facts, and only the third is the
+// caller's input error. Folding all three into not-live is what published
+// ABSENT for live sessions.
 type LivenessState string
 
 const (
 	// LivenessLive means a primary source proves the session is running.
 	LivenessLive LivenessState = "live"
-	// LivenessNotLive means no primary source proves the session is running.
+	// LivenessNotLive means the session is proven gone. It is the ONLY state
+	// that authorises a resume, so it may only be reached by an argument that
+	// could have named a session and a measurement that actually ran.
 	LivenessNotLive LivenessState = "not-live"
+	// LivenessUnknown means the probe could not measure the session — an
+	// unreadable endpoint, an unreadable registry, a cluster row whose
+	// reachability marker is stale, or a session spawned too recently to have a
+	// record. It never authorises a resume.
+	LivenessUnknown LivenessState = "unknown"
+	// LivenessAmbiguous means the argument is a prefix matching more than one
+	// session. It never authorises a resume; the caller passes a longer id.
+	LivenessAmbiguous LivenessState = "ambiguous"
+	// LivenessMalformed means the argument could not have named a session at
+	// all. It never authorises a resume.
+	LivenessMalformed LivenessState = "malformed"
 )
+
+// AllLivenessStates is every state this package can return.
+//
+// It exists so a test can ITERATE the states rather than list them, which is
+// what makes a state added without a case fail instead of passing vacuously.
+// Append here when adding a state; the oracle's table test reads this slice.
+var AllLivenessStates = []LivenessState{
+	LivenessLive,
+	LivenessNotLive,
+	LivenessUnknown,
+	LivenessAmbiguous,
+	LivenessMalformed,
+}
+
+// LivenessSource names WHICH input licensed a verdict.
+//
+// It is a different axis from LivenessVerdict.Source, which names a row's
+// origin (`registry`, `child-table`, `none`). This one answers "what did the
+// decision turn on", which is what a reader needs when a session reads unknown:
+// the repair differs per source.
+type LivenessSource string
+
+const (
+	// LivenessSourceEndpoint is the attention store's session-heartbeat endpoint.
+	LivenessSourceEndpoint LivenessSource = "heartbeat-endpoint"
+	// LivenessSourceRegistry is the identity registry (pid-keyed, three-state alive).
+	LivenessSourceRegistry LivenessSource = "registry"
+	// LivenessSourceStore is the local headless heartbeat store.
+	LivenessSourceStore LivenessSource = "heartbeat-store"
+	// LivenessSourceCluster is the cluster reachability marker.
+	LivenessSourceCluster LivenessSource = "cluster-reachability"
+	// LivenessSourceTranscript is the session's own transcript write time.
+	LivenessSourceTranscript LivenessSource = "transcript"
+)
+
+// AllLivenessSources is every source a verdict can turn on. Same iteration
+// contract as AllLivenessStates.
+var AllLivenessSources = []LivenessSource{
+	LivenessSourceEndpoint,
+	LivenessSourceRegistry,
+	LivenessSourceStore,
+	LivenessSourceCluster,
+	LivenessSourceTranscript,
+}
 
 // LivenessVerdict is one session's authoritative liveness answer.
 //
