@@ -84,6 +84,13 @@ deliberately — never to make a failing Go test pass.
   their `role: human` / headless controls, an absent and a blank `role`, a resumed
   agent row, a row failing both classes, and two offenders in sorted order.
 
+- `phase_precondition.json` (`capture_batch7.py`) — the phase precondition's verdict.
+  Each case materialises its own page (raw content recorded line by line) and pins the
+  one-line verdict, the exit code and stderr: `execution` arming (plain, quoted and with
+  an inline comment), an operator-flagged `todo`/`planning` page running the gate, an
+  agent-flagged and an unflagged page refusing, an absent `phase:`, a terminal phase, no
+  frontmatter at all, the topic gate, and an unreadable page.
+
 ## Known, intentional deviations
 
 - **The usage line names the subcommand, not the script.** The Python printed
