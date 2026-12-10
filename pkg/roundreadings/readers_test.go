@@ -610,7 +610,86 @@ var _ = ginkgo.Describe("round-readings transcript readers", func() {
 			gomega.Expect(found).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("composes the stuck carriers in the Python's order", func() {
+		for _, test := range loadStuckCases() {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, record := range test.Denials {
+				body, err := json.Marshal(record)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".denial.json"),
+					body, 0o600)).To(gomega.Succeed())
+			}
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			for sessionID, records := range test.Channel {
+				body := ""
+				for _, line := range records {
+					body += line + "\n"
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(project, sessionID+".jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			ages := test.Ages
+			transcriptAge := func(sessionID string) float64 {
+				recorded, ok := ages[sessionID]
+				if !ok || recorded == "<UNREADABLE>" {
+					return math.Inf(1)
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return math.Inf(1)
+				}
+				return value
+			}
+			row := map[string]interface{}{}
+			if test.MTime != nil {
+				row["mtime"] = test.MTime
+			}
+			verdict, reason := StuckVerdict(StuckInput{
+				Row:             row,
+				SessionIDs:      test.IDs,
+				Live:            test.Live,
+				Feed:            test.Feed,
+				Interval:        test.Interval,
+				Now:             test.Now,
+				AttentionDir:    directory,
+				ProjectsDir:     directory,
+				InFlightVerdict: test.InFlight,
+				TranscriptAge:   transcriptAge,
+			})
+			gomega.Expect([]string{verdict, reason}).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// stuckCase is one ladder input and the verdict the Python produced.
+type stuckCase struct {
+	Name     string                            `json:"name"`
+	Live     string                            `json:"live"`
+	Feed     string                            `json:"feed"`
+	InFlight string                            `json:"in_flight"`
+	MTime    interface{}                       `json:"mtime"`
+	Denials  map[string]map[string]interface{} `json:"denials"`
+	Channel  map[string][]string               `json:"channel"`
+	Ages     map[string]interface{}            `json:"ages"`
+	IDs      []string                          `json:"ids"`
+	Interval float64                           `json:"interval"`
+	Now      float64                           `json:"now"`
+	Expect   []string                          `json:"expect"`
+}
+
+func loadStuckCases() []stuckCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_stuck.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []stuckCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // channelFixture is the abort-count and channel-carrier cases.
 type channelFixture struct {

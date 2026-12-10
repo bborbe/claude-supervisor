@@ -815,6 +815,75 @@ def main():
                          channel.PERM_CHANNEL_STALE_S + 10),
     ]
 
+    # -- stuck_verdict ---------------------------------------------------
+    # The assembly: every carrier composed, so the fixture pins the ORDER as much
+    # as the verdicts. `permission-channel` is read BEFORE the `gated`
+    # short-circuit, and a stale denial falls through to `frozen` rather than
+    # short-circuiting to `none`.
+    S1 = "55555555-5555-4555-8555-555555555555"
+    NOW2 = 100_000.0
+    INTERVAL = 15 * 60
+
+    def stuck_case(name, live="LIVE", feed="read", in_flight=None, mtime=None,
+                   denials=None, channel=None, ages=None, ids=None):
+        with tempfile.TemporaryDirectory() as d:
+            for sid, rec in (denials or {}).items():
+                with open(os.path.join(d, "%s.denial.json" % sid), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+            project = os.path.join(d, "proj")
+            os.makedirs(project)
+            for sid, records in (channel or {}).items():
+                with open(os.path.join(project, "%s.jsonl" % sid), "w",
+                          encoding="utf-8") as fh:
+                    for record in records:
+                        fh.write(record + "\n")
+            age_map = ages or {}
+
+            def transcript_age(sid):
+                return age_map.get(sid, float("inf"))
+
+            row = {} if mtime is None else {"mtime": mtime}
+            verdict, reason = round_readings.stuck_verdict(
+                row, ids if ids is not None else [S1], live, feed, INTERVAL, NOW2,
+                attention_dir=d, projects_dir=d, in_flight_verdict=in_flight,
+                transcript_age=transcript_age)
+            return {"name": name, "live": live, "feed": feed, "in_flight": in_flight,
+                    "mtime": mtime, "denials": denials or {}, "channel": channel or {},
+                    "ages": {k: ("<UNREADABLE>" if v == float("inf") else v)
+                             for k, v in age_map.items()},
+                    "ids": ids if ids is not None else [S1],
+                    "interval": INTERVAL, "now": NOW2,
+                    "expect": [verdict, reason]}
+
+    FRESH_MTIME = NOW2 - 60
+    OLD_MTIME = NOW2 - INTERVAL - 60
+    stuck_cases = [
+        stuck_case("stuck_not_live", live="ABSENT", mtime=OLD_MTIME),
+        stuck_case("stuck_denied", mtime=FRESH_MTIME,
+                   denials={S1: {"ts": NOW2 - 10, "tool": "Bash", "reason": "gate"}}),
+        # A stale denial falls THROUGH to the frozen carrier: a live worker with a
+        # frozen task file is still frozen.
+        stuck_case("stuck_denial_aged_out_falls_to_frozen", mtime=OLD_MTIME,
+                   denials={S1: {"ts": NOW2 - round_readings.DENIAL_TTL - 1,
+                                 "tool": "Bash"}}),
+        stuck_case("stuck_channel_before_gated", feed="gated", mtime=FRESH_MTIME,
+                   channel={S1: [abort_line(T), abort_line(T), abort_line(T)]}),
+        stuck_case("stuck_gated", feed="gated", mtime=FRESH_MTIME),
+        stuck_case("stuck_parked_veto", in_flight="parked", mtime=OLD_MTIME),
+        stuck_case("stuck_no_mtime"),
+        stuck_case("stuck_task_file_frozen", mtime=OLD_MTIME),
+        # The transcript is the newer file: a session writing there is working,
+        # however still its task file is.
+        stuck_case("stuck_transcript_newer_not_frozen", mtime=OLD_MTIME, ages={S1: 30}),
+        stuck_case("stuck_transcript_older_still_frozen", mtime=OLD_MTIME,
+                   ages={S1: INTERVAL + 120}),
+        # The transcript IS the newer file but has still not moved for a whole
+        # interval — the only case that produces the two-file basis.
+        stuck_case("stuck_both_files_frozen", mtime=OLD_MTIME, ages={S1: INTERVAL}),
+        stuck_case("stuck_fresh_task_file", mtime=FRESH_MTIME),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -884,6 +953,12 @@ def main():
         json.dump({"aborts": abort_cases, "channel": channel_cases}, handle,
                   separators=(",", ":"), sort_keys=True)
         handle.write("\n")
+    stuck_path = os.path.join(out, "round_readings_stuck.json")
+    with open(stuck_path, "w", encoding="utf-8") as handle:
+        json.dump(stuck_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d stuck cases to %s" % (len(stuck_cases), stuck_path))
+
     print("wrote %d abort + %d channel cases to %s"
           % (len(abort_cases), len(channel_cases), channel_path))
 
