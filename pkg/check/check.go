@@ -26,6 +26,7 @@ type Func func(root string, args []string, stdout, stderr io.Writer) int
 // registry maps a check name to its Go implementation. The name is the Python
 // script's basename without the `check-` prefix and the `.py` suffix.
 var registry = map[string]Func{
+	"acting-legs":          runActingLegs,
 	"bucket-clause":        runBucketClause,
 	"gate-class-order":     runGateClassOrder,
 	"goal-row-clause":      runGoalRowClause,
@@ -38,8 +39,10 @@ var registry = map[string]Func{
 	"provenance-sentence":  runProvenanceSentence,
 	"spawn-target":         runSpawnTarget,
 	"round-gate-exit-code": runRoundGateExitCode,
+	"round-overlap":        runRoundOverlap,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
+	"worker-target":        runWorkerTarget,
 	"wrote-nothing":        runWroteNothing,
 }
 
