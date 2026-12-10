@@ -82,6 +82,16 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+#: The compiled wrapper that carries the ported helpers — `worker-sessions` replaced
+#: `scripts/worker-sessions.py` on 2026-12-10. An ABSOLUTE default, never a bare name:
+#: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
+#: `claude-wrapper` does not resolve and the reading would fail closed every tick.
+#: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
+#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
 
 def _load(name, filename):
     """Import a sibling script by path — the filenames carry hyphens."""
@@ -524,7 +534,7 @@ def read_capacity(live, target, plugin):
     try:
         if live is None:
             live = int(subprocess.run(
-                [sys.executable, str(script_dir / "worker-sessions.py"), "--count"],
+                [CLAUDE_WRAPPER, "worker-sessions", "--count"],
                 capture_output=True, text=True, timeout=30).stdout.strip())
         if target is None:
             target = int(subprocess.run(
