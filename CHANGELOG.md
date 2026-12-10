@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.432.0
 
 - test: **the standdown-order fixtures name the Python test each case comes from, and a spec fails when the name set drifts.** `test_standdown_order.py` holds 23 test methods but only the 14 in `ParseInstantTest` and `OrderingTest` exercise `pkg`'s own functions — the other 9 drive the open-queue and keepalive readers, which are out of scope. The fixture gains a `leaf_tests` section carrying, per case, the originating test name, the function, the page block and the Python's exact verdict; `standdownorder_test.go` asserts the recorded name set equals that leaf-level set. Verified by injecting a wrong name and watching the spec fail before reverting. Change set: `testdata/leafport/standdown_order.json`, `pkg/standdownorder_test.go`, `CHANGELOG.md`. Task: 04a5fbaf-4bd0-48ba-b6f2-26b316b0bdf4
 - feat: **swap the sweep gate's wake to the in-process decision.** `manager-wake.py` is no longer exec'd: `sweepgate.Config.WakeCmd` becomes `Wake func(ctx, subject, vault) string`, injected by the daemon, and the `--sweep-gate-wake-cmd` flag is gone. The `WAKE ok (<line>)` log shape is unchanged.
