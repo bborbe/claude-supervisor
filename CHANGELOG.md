@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **batch 6b of the make-lint-checks port runs as Go.** `check-drive-nudges-sent` is ported to the `check` subcommand (`claude-wrapper check drive-nudges-sent`) with identical arguments, stdout and exit codes — the static contract, the `--drive`/`--sent` artifact half, the three-state exit (0 clean, 1 deficit, 2 refused) and the NFKC/casefold recipient join all port unchanged. `scripts/check-drive-nudges-sent.py` and its test are deleted; the three `commands/steps/drive.md` mentions now name the Go command, and the check's own name constant moved with them so clause (c) tracks what the step actually invokes. Parity is pinned by `pkg/check/checks_batch6b_test.go` (fixture specs including the deficit, the closed-not-lost case, the dedupe, both refusals, and a shipped-tree spec). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.437.0
