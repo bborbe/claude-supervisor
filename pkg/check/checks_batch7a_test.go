@@ -95,6 +95,37 @@ var _ = ginkgo.Describe("budget", func() {
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.ContainSubstring("budget tightened: commands/a.md -> 2"))
 	})
+
+	ginkgo.It("leaves a non-ASCII _note byte-identical through --tighten", func() {
+		// Python writes the note with ensure_ascii=True, so the file carries \uXXXX escapes.
+		// A writer that re-encodes the string would rewrite this line while claiming to touch
+		// only the changed entries.
+		writeFixture(root, "commands/a.md", "12")
+		writeFixture(root, "scripts/budget-baseline.json",
+			"{\n  \"_budget_bytes\": 30720,\n  \"_note\": \"caf\\u00e9 \\u2014 tight\",\n"+
+				"  \"files\": {\n    \"commands/a.md\": 5\n  }\n}\n")
+
+		// Capture the note line as the file actually carries it, so the assertion never has to
+		// spell an escape sequence itself.
+		before, err := os.ReadFile(filepath.Join(root, "scripts", "budget-baseline.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var noteLine string
+		for _, line := range strings.Split(string(before), "\n") {
+			if strings.Contains(line, "_note") {
+				noteLine = line
+				break
+			}
+		}
+		gomega.Expect(noteLine).NotTo(gomega.BeEmpty())
+
+		_, stderr, code := runCheck6bArgs(runBudget, root, []string{"--tighten"})
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+
+		data, err := os.ReadFile(filepath.Join(root, "scripts", "budget-baseline.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(data)).To(gomega.ContainSubstring(noteLine))
+		gomega.Expect(string(data)).To(gomega.ContainSubstring(`"commands/a.md": 2`))
+	})
 })
 
 var _ = ginkgo.Describe("batch-7a checks on the shipped tree", func() {

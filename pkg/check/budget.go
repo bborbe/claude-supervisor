@@ -42,8 +42,13 @@ var budgetWakeupTargets = []string{
 type budgetBaselineDoc struct {
 	BudgetBytes int64
 	Note        string
-	Files       map[string]int64
-	Order       []string
+	// NoteRaw is the `_note` value exactly as the file carries it. A tighten re-emits these
+	// bytes rather than re-encoding the string: Python writes it with ensure_ascii=True, and
+	// Go's json.Marshal does not reproduce that escaping, so re-encoding would rewrite a
+	// line the tighten promises to leave untouched.
+	NoteRaw json.RawMessage
+	Files   map[string]int64
+	Order   []string
 }
 
 // budgetLoadBaseline reads the baseline. A missing file is a failure, not an empty ratchet.
@@ -54,21 +59,30 @@ func budgetLoadBaseline(root string) (*budgetBaselineDoc, error) {
 		return nil, fmt.Errorf("%s does not exist", budgetBaseline)
 	}
 
-	var raw struct {
-		BudgetBytes *int64           `json:"_budget_bytes"`
-		Note        *string          `json:"_note"`
-		Files       map[string]int64 `json:"files"`
-	}
+	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
 	}
 
-	doc := &budgetBaselineDoc{Files: raw.Files}
-	if raw.BudgetBytes != nil {
-		doc.BudgetBytes = *raw.BudgetBytes
+	doc := &budgetBaselineDoc{}
+	if v, ok := raw["_budget_bytes"]; ok {
+		var n int64
+		if err := json.Unmarshal(v, &n); err != nil {
+			return nil, err
+		}
+		doc.BudgetBytes = n
 	}
-	if raw.Note != nil {
-		doc.Note = *raw.Note
+	if v, ok := raw["_note"]; ok {
+		doc.NoteRaw = v
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			doc.Note = s
+		}
+	}
+	if v, ok := raw["files"]; ok {
+		if err := json.Unmarshal(v, &doc.Files); err != nil {
+			return nil, err
+		}
 	}
 	// Preserve the file's own key order so a tighten diff touches only changed entries.
 	doc.Order = budgetKeyOrder(data)
@@ -114,9 +128,13 @@ func budgetWriteBaseline(root string, doc *budgetBaselineDoc) error {
 	var buf strings.Builder
 	buf.WriteString("{\n")
 	fmt.Fprintf(&buf, "  \"_budget_bytes\": %d,\n", doc.BudgetBytes)
-	noteJSON, err := json.Marshal(doc.Note)
-	if err != nil {
-		return err
+	noteJSON := doc.NoteRaw
+	if len(noteJSON) == 0 {
+		encoded, err := json.Marshal(doc.Note)
+		if err != nil {
+			return err
+		}
+		noteJSON = encoded
 	}
 	fmt.Fprintf(&buf, "  \"_note\": %s,\n", noteJSON)
 	buf.WriteString("  \"files\": {\n")
@@ -208,7 +226,7 @@ func runBudget(root string, args []string, stdout, stderr io.Writer) int {
 			} else {
 				failures = append(failures, fmt.Sprintf(
 					"%s: %d is UNDER its recorded max %d — the baseline is stale and would "+
-						"let the file regrow to %d. Run `scripts/check-budget.py --tighten` "+
+						"let the file regrow to %d. Run `claude-wrapper check budget --tighten` "+
 						"and commit the result.", rel, current, recorded, recorded))
 			}
 		}
