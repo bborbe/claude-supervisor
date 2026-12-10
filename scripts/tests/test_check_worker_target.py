@@ -52,12 +52,12 @@ SITE_RESTATES = (
 #: only the count is an instrument, which is the shape measured on 2026-10-02.
 SITE_READS_COUNT_ONLY = (
     "Respect `spawn.maxWorkerSoft`; see `docs/fleet-surface.md` § Spawn a worker item 5.\n"
-    "Count with `python3 scripts/worker-sessions.py --count`.\n"
+    "Count with `claude-wrapper worker-sessions --count`.\n"
 )
 #: The pair. Reading both sides is what makes a tick a comparison rather than a memory.
 SITE_READS_BOTH = (
     "Respect `spawn.maxWorkerSoft`; see `docs/fleet-surface.md` § Spawn a worker item 5.\n"
-    "Count with `python3 scripts/worker-sessions.py --count` and read the target with\n"
+    "Count with `claude-wrapper worker-sessions --count` and read the target with\n"
     "`python3 scripts/worker-target.py`.\n"
 )
 
