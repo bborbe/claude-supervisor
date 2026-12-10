@@ -446,20 +446,16 @@ func mountManagerDrive(
 	rosterServer.Park = parker
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
 
-	// The operator's Stop click from vault-ui: the by-name stand-down markers, the
-	// page's flag cleared, and its recorded session closed through the same
-	// close-worker.py the park runs. The marker scripts sit beside close-worker.py,
-	// so the scripts dir follows that flag. The stop takes the drive's SLOT, as the
-	// park does: one drive, park or stop runs at a time. A session this daemon
-	// spawned is closed through its own child table (close-worker.py does not know
-	// it). Contract: docs/stop-endpoint.md.
+	// The operator's Stop click from vault-ui: the page's `running` field cleared
+	// and its recorded session closed through the same close-worker.py the park
+	// runs. The flag is untouched. The stop takes the drive's SLOT, as the park
+	// does: one drive, park or stop runs at a time. A session this daemon spawned
+	// is closed through its own child table (close-worker.py does not know it).
+	// Contract: docs/stop-endpoint.md.
 	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	mux.Handle("/api/1.0/stop", handler.Stop(&managerfleet.Stopper{
-		Driver:     driver,
-		Scripts:    pkg.ExecScriptRunner{},
-		Python:     pkg.ScriptPython,
-		ScriptsDir: filepath.Dir(closeWorkerScript),
-		VaultCLI:   pkg.ExecCommandRunner{},
+		Driver:   driver,
+		VaultCLI: pkg.ExecCommandRunner{},
 		Closer: managerfleet.NewScriptCloser(
 			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
 			pkg.ScriptPython, closeWorkerScript,
