@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6), 2026-12-10 (batch 7) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6), 2026-12-10 (batches 7–8) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory |
 
 ## Regenerating
 
@@ -83,7 +83,7 @@ deliberately — never to make a failing Go test pass.
   undated row, a non-object row, an unreadable store, both `role: agent` cases with
   their `role: human` / headless controls, an absent and a blank `role`, a resumed
   agent row, a row failing both classes, and two offenders in sorted order.
-- `worker_sessions.json` (`capture_batch7.py`) — the live-worker count over HTTP, and
+- `worker_sessions.json` (`capture_batch8.py`) — the live-worker count over HTTP, and
   the only fixture that serves **two** routes: `session-ledger` (identity) and
   `session-heartbeat` (liveness), each with its own status so a case failing one is
   distinguishable from a case failing the other. 15 cases pin `--count`, `--list` and
@@ -96,6 +96,13 @@ deliberately — never to make a failing Go test pass.
   fallback to the last successful count would otherwise turn both `unreadable_*` cases
   into a stale success), and `SUPERVISOR_SESSIONS_DIR` is empty so the capturing host's
   own sessions never enter a fixture.
+
+- `phase_precondition.json` (`capture_batch7.py`) — the phase precondition's verdict.
+  Each case materialises its own page (raw content recorded line by line) and pins the
+  one-line verdict, the exit code and stderr: `execution` arming (plain, quoted and with
+  an inline comment), an operator-flagged `todo`/`planning` page running the gate, an
+  agent-flagged and an unflagged page refusing, an absent `phase:`, a terminal phase, no
+  frontmatter at all, the topic gate, and an unreadable page.
 
 ## Known, intentional deviations
 

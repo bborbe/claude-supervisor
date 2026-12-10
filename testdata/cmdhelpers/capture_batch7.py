@@ -1,143 +1,66 @@
 #!/usr/bin/env python3
-"""Capture parity fixtures for `worker-sessions.py` (the seventh helper batch).
+"""Capture parity fixtures for `phase-precondition.py` (the seventh helper batch).
 
     python3 -I testdata/cmdhelpers/capture_batch7.py <repo-root> <out-dir>
 
-Both inputs are HTTP: the spawn ledger and the session-heartbeat endpoint. Each
-case serves a fixed payload from a local server and records the endpoint as
-`<ENDPOINT>`, which the Go test substitutes with its own test server.
+Every case writes its own page file (raw content recorded line by line) and pins the
+one-line verdict, its exit code and stderr. The Go test materialises the same file and
+substitutes `<PAGE>` in the args.
 
-Two environment redirects make the capture deterministic, and both are
-load-bearing rather than tidy:
-
-  * `SUPERVISOR_SESSIONS_DIR` points the identity registry at an empty temp
-    directory. The registry is a real liveness channel on a real host — left
-    alone it would contribute whatever sessions happen to be running on the
-    capturing machine, and the fixtures would differ per host.
-  * `XDG_STATE_HOME` isolates the count cache. `--count` falls back to the last
-    successful count when a store read fails, so an inherited cache would turn
-    the two `unreadable_*` cases from exit 2 into a stale success.
-
-The oracle is the Python, captured BEFORE any deletion; the Go tests are
-asserted against this file and never regenerate it.
+The oracle is the Python, captured BEFORE any deletion; the Go tests are asserted
+against this file and never regenerate it.
 """
-import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 
-#: Distinctive ids so a case can assert which row reached stdout.
-W1 = "11111111-1111-4111-8111-111111111111"
-W2 = "22222222-2222-4222-8222-222222222222"
-W3 = "33333333-3333-4333-8333-333333333333"
-W4 = "44444444-4444-4444-8444-444444444444"
-W5 = "55555555-5555-4555-8555-555555555555"
-MGR = "99999999-9999-4999-8999-999999999999"
+OPERATOR = "flag: true\nflag_set_by: operator\n"
+AGENT = "flag: true\nflag_set_by: agent\n"
 
 
-def load_endpoint_fixture(scripts):
-    path = os.path.join(scripts, "tests", "endpoint_fixture.py")
-    spec = importlib.util.spec_from_file_location("endpoint_fixture", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def page(frontmatter):
+    return "---\n" + frontmatter + "---\n\n# Subject\n\nbody\n"
 
 
-def normalise(text, endpoint):
-    """Strip the two non-deterministic values the readers put on stderr.
-
-    A read failure line carries its own elapsed time (`after 14 ms`), and the
-    UNKNOWN message repeats the endpoint URL. Both differ per run and per port,
-    so neither can be asserted byte-for-byte by a Go test.
-    """
-    text = re.sub(r"after \d+ ms", "after <MS> ms", text)
-    return text.replace(endpoint, "<ENDPOINT>")
-
-
-def run(script, args, endpoint, sessions_dir, state_dir):
-    env = {
-        **os.environ,
-        "ATTENTION_STORE_URL": endpoint,
-        "SUPERVISOR_SESSIONS_DIR": sessions_dir,
-        "XDG_STATE_HOME": state_dir,
-    }
+def run(script, path, args):
     proc = subprocess.run(
-        [sys.executable, "-I", script] + args,
+        [sys.executable, "-I", script] + [a.replace("<PAGE>", path) for a in args],
         capture_output=True,
         text=True,
-        env=env,
     )
-    return {
-        "args": [arg.replace(endpoint, "<ENDPOINT>") for arg in args],
-        "stdout": proc.stdout,
-        "stderr": normalise(proc.stderr, endpoint),
-        "exit": proc.returncode,
-    }
+    return {"args": args, "stdout": proc.stdout, "stderr": proc.stderr,
+            "exit": proc.returncode}
 
 
-def capture(fixture, script, sessions_dir):
-    lrow = fixture.ledger_row
-    hrow = fixture.row
-
-    # (name, ledger_rows, ledger_status, heartbeat_rows, list_status, args)
+def capture(script, tmpdir):
     scenarios = [
-        ("count_one_worker", [lrow(W1)], 200, [hrow(W1)], 200, ["--count"]),
-        ("count_excludes_ledger_only", [lrow(W1)], 200, [], 200, ["--count"]),
-        ("count_excludes_ghost_row", [lrow(W1)], 200, [hrow(W1, state="")], 200, ["--count"]),
-        ("count_excludes_manager", [lrow(MGR, role="manager")], 200, [hrow(MGR)], 200,
-         ["--count"]),
-        ("count_role_absent_is_worker", [lrow(W1, role=None)], 200, [hrow(W1)], 200,
-         ["--count"]),
-        ("count_resumed_worker", [lrow(W1, resumed_from="deadbeef")], 200, [hrow(W1)], 200,
-         ["--count"]),
-        ("count_two_workers", [lrow(W1), lrow(W2)], 200, [hrow(W1), hrow(W2)], 200,
-         ["--count"]),
-        ("list_sorted_by_label", [lrow(W1, label="zulu"), lrow(W2, label="alpha")], 200,
-         [hrow(W1), hrow(W2)], 200, ["--list"]),
-        ("list_empty_fleet", [], 200, [], 200, ["--list"]),
-        ("list_uses_heartbeat_source", [lrow(W1)], 200, [hrow(W1, source="cluster")], 200,
-         ["--list"]),
-        ("populations_split", [
-            lrow(W1, mode="interactive"),
-            lrow(W2, mode="headless"),
-            lrow(W3, mode="cluster"),
-            lrow(W4, mode="a2a"),
-            lrow(MGR, role="manager"),
-        ], 200, [hrow(W1), hrow(W2), hrow(W3), hrow(W4), hrow(MGR)], 200, ["--populations"]),
-        ("populations_unknown_mode_is_interactive", [lrow(W1, mode="")], 200, [hrow(W1)],
-         200, ["--populations"]),
-        ("unreadable_ledger", [], 500, [], 200, ["--count"]),
-        ("unreadable_heartbeat", [lrow(W1)], 200, [], 500, ["--count"]),
-        ("ignored_flags_warn", [lrow(W1)], 200, [hrow(W1)], 200,
-         ["--count", "--ledger-dir", "/tmp/ignored-ledger",
-          "--dir", "/tmp/ignored-registry", "--heartbeat-dir", "/tmp/ignored-heartbeat"]),
+        ("execution_arms", page("phase: execution\n"), ["--branch", "goal"]),
+        ("quoted_phase_arms", page('phase: "execution"\n'), ["--branch", "goal"]),
+        ("inline_comment_arms", page("phase: execution  # shipped\n"), ["--branch", "topic"]),
+        ("todo_operator_flag_runs_gate", page("phase: todo\n" + OPERATOR), ["--branch", "goal"]),
+        ("planning_operator_flag_runs_gate", page("phase: planning\n" + OPERATOR),
+         ["--branch", "topic"]),
+        ("todo_agent_flag_refuses", page("phase: todo\n" + AGENT), ["--branch", "goal"]),
+        ("todo_unflagged_refuses", page("phase: todo\n"), ["--branch", "goal"]),
+        ("planning_unflagged_refuses", page("phase: planning\n"), ["--branch", "topic"]),
+        ("absent_phase_refuses", page("status: in_progress\n" + OPERATOR), ["--branch", "goal"]),
+        ("terminal_phase_refuses", page("phase: done\n"), ["--branch", "topic"]),
+        ("no_frontmatter_refuses", "# Subject\n\nbody\n", ["--branch", "goal"]),
+        ("topic_gate_differs", page("phase: execution\n"), ["--branch", "topic"]),
     ]
-
     cases = []
-    for name, ledger_rows, ledger_status, heartbeat_rows, list_status, args in scenarios:
-        server = fixture.FixtureEndpoint(
-            rows=heartbeat_rows, list_status=list_status,
-            ledger_rows=ledger_rows, ledger_status=ledger_status,
-        )
-        try:
-            # A FRESH state dir per case: `--count` falls back to the last
-            # successful count when a read fails, so a dir shared across cases
-            # would let an earlier success turn the two `unreadable_*` cases
-            # from exit 2 into a stale success.
-            with tempfile.TemporaryDirectory() as state_dir:
-                cases.append({
-                    "name": name,
-                    "ledger": ledger_rows,
-                    "ledger_status": ledger_status,
-                    "heartbeat": heartbeat_rows,
-                    "list_status": list_status,
-                    "run": run(script, args, server.url, sessions_dir, state_dir),
-                })
-        finally:
-            server.server.shutdown()
+    for name, content, args in scenarios:
+        path = os.path.join(tmpdir, name + ".md")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        result = run(script, path, ["--page", "<PAGE>"] + args)
+        cases.append({"name": name, "page": content.splitlines(), "missing": False, **result})
+    # an unreadable page
+    missing = os.path.join(tmpdir, "does-not-exist.md")
+    cases.append({"name": "unreadable_page_refuses", "page": [], "missing": True,
+                  **run(script, missing, ["--page", "<PAGE>", "--branch", "goal"])})
     return cases
 
 
@@ -146,13 +69,9 @@ def main(argv):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     root, outdir = os.path.abspath(argv[1]), os.path.abspath(argv[2])
-    scripts = os.path.join(root, "scripts")
-    fixture = load_endpoint_fixture(scripts)
-    with tempfile.TemporaryDirectory() as sessions_dir:
-        cases = capture(fixture, os.path.join(scripts, "worker-sessions.py"),
-                        sessions_dir)
-    with open(os.path.join(outdir, "worker_sessions.json"), "w", encoding="utf-8") as handle:
-        # Compact on purpose: the fixture is data, and the repo's PR cut counts lines.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cases = capture(os.path.join(root, "scripts", "phase-precondition.py"), tmpdir)
+    with open(os.path.join(outdir, "phase_precondition.json"), "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     return 0
