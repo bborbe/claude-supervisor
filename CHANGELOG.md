@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **An abstaining fleet is served as `200` with its abstentions, not the whole-response `503 no-tick-yet`.** The endpoint answered 503 whenever no family had a stored snapshot — which, since the abstention change, is exactly the post-restart window where every family ticked and withheld a count. A tick that abstained HAS run: it classified rows and refused to publish a count the served set did not support. Collapsing that into `no-tick-yet` told a reader "nothing has run" about a fleet that was actively measuring, and it made the abstention unservable — the per-family `abstained` entry could never be seen. Measured 2026-12-10: the `08:57:15` tick classified `total=106` from a set it served from disk (`rows_stale=no-read-since-start`), while `GET /api/1.0/flagged-states` returned `503 {"code":"no-tick-yet"}`. The 503 now fires only when no family has run a tick at all. Change set: `pkg/handler/flagged_states.go`, `pkg/handler/flagged_states_test.go`, `CHANGELOG.md`. Task: 910c767c-1b2c-4d72-9c5b-fd74aacfbfaa
+
 ## v0.428.1
 - refactor: **`fleet-keepalive` is a `claude-wrapper` subcommand.** Ported from `scripts/fleet-keepalive.py` into `pkg/fleetkeepalive` with identical arguments, stdout and exit codes (0 ok · 10 stale · 2 unknown); `scripts/fleet-keeper.py` probes `claude-wrapper fleet-keepalive` instead of `sys.executable`, and `test_fleet_digest.py` crosses the same seam by building the binary and reading its real exit code. Deletes the script and its test.
 
