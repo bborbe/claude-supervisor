@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -296,7 +297,91 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect(got).To(gomega.Equal(test.ExpectTS), test.Name)
 		}
 	})
+	ginkgo.It("reduces a subject to a slug and a readings path like the Python did", func() {
+		fixture := loadTrackedCases()
+		for _, test := range fixture.Slug {
+			gomega.Expect(Slug(test.Input)).To(gomega.Equal(test.Expect), test.Name)
+		}
+		for _, test := range fixture.Path {
+			actual := strings.Replace(ReadingsPath(test.Subject), ReceiptsDir(), "<STATE>", 1)
+			gomega.Expect(actual).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("reads the tracked set, a missing file being empty", func() {
+		for _, test := range loadTrackedCases().Tracked {
+			directory := ginkgo.GinkgoT().TempDir()
+			target := filepath.Join(directory, "tracked.txt")
+			if test.Write {
+				gomega.Expect(os.WriteFile(target, []byte(test.Text), 0o600)).To(gomega.Succeed())
+			}
+			gomega.Expect(ReadTracked(target)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("takes the worse state and keeps the first on a tie", func() {
+		for _, test := range loadTrackedCases().State {
+			gomega.Expect(WorstState(test.States...)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("reads a prefix under a root only on a separator boundary", func() {
+		for _, test := range loadTrackedCases().Under {
+			gomega.Expect(Under(test.Path, test.Root)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// trackedFixture is the five helper families' captured cases.
+type trackedFixture struct {
+	Slug    []slugCase    `json:"slug"`
+	Path    []pathCase    `json:"path"`
+	Tracked []trackedCase `json:"tracked"`
+	State   []stateCase   `json:"state"`
+	Under   []underCase   `json:"under"`
+}
+
+type slugCase struct {
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+	Expect string `json:"expect"`
+}
+
+type pathCase struct {
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
+	Expect  string `json:"expect"`
+}
+
+type trackedCase struct {
+	Name   string   `json:"name"`
+	Text   string   `json:"text"`
+	Write  bool     `json:"write"`
+	Expect []string `json:"expect"`
+}
+
+type stateCase struct {
+	Name   string   `json:"name"`
+	States []string `json:"states"`
+	Expect string   `json:"expect"`
+}
+
+type underCase struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Root   string `json:"root"`
+	Expect bool   `json:"expect"`
+}
+
+func loadTrackedCases() trackedFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_tracked.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture trackedFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Slug).NotTo(gomega.BeEmpty())
+	return fixture
+}
 
 // errProbeExploded stands in for a probe that raised, which the Python caught and
 // read as exit 2.

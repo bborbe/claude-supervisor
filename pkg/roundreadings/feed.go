@@ -15,6 +15,9 @@ import (
 const (
 	FeedStateRead    = "read"
 	FeedStatePartial = "partial"
+	// FeedStateUnread is the worst of the three: the read itself failed, so
+	// nothing is known. It is also a row verdict, not only a feed one.
+	FeedStateUnread = "unread"
 )
 
 // needsYouKinds are the item kinds that constitute a gate. Everything else on the

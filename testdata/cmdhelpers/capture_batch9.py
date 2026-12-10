@@ -468,6 +468,54 @@ def main():
         marker_ts_case("marker_ts_absent_falls_back", _ABSENT),
     ]
 
+    # -- slug / readings_path / read_tracked / worst_state / _under --------
+    slug_cases = [{"name": "slug_" + str(i), "input": value,
+                   "expect": round_readings.slug(value)}
+                  for i, value in enumerate([
+                      "Goal A", "a  b", "a--b", "-lead-", "Plain",
+                      "Über Thing", "", "123", "MiXeD CaSe"])]
+
+    path_cases = [{"name": "path_" + str(i), "subject": value,
+                   "expect": round_readings.readings_path(value).replace(
+                       round_readings.STATE_DIR, "<STATE>")}
+                  for i, value in enumerate(["Goal A", "", "Über Thing"])]
+
+    def tracked_case(name, text, write=True):
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "tracked.txt")
+            if write:
+                with open(target, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            return {"name": name, "text": text, "write": write,
+                    "expect": round_readings.read_tracked(target)}
+
+    tracked_cases = [
+        tracked_case("tracked_missing_file_is_empty", "", write=False),
+        tracked_case("tracked_skips_blanks", "a\n\n  b  \n\t\n"),
+        tracked_case("tracked_preserves_order", "z\ny\nx\n"),
+        tracked_case("tracked_empty_file", ""),
+    ]
+
+    state_cases = [{"name": "worst_" + "-".join(states), "states": list(states),
+                    "expect": round_readings.worst_state(*states)}
+                   for states in [
+                       ("read",), ("read", "read"), ("read", "partial"),
+                       ("partial", "unread"), ("read", "unread"),
+                       ("unread", "read"), ("bogus", "read"), ("read", "bogus"),
+                   ]]
+
+    under_cases = [{"name": "under_" + str(i), "path": path, "root": root,
+                    "expect": round_readings._under(path, root)}
+                   for i, (path, root) in enumerate([
+                       ("/a/b", "/a/b"),
+                       ("/a/b/c", "/a/b"),
+                       ("/a/bc", "/a/b"),
+                       ("/a/b/c", "/a/b/"),
+                       ("/a/bc", "/a/b/"),
+                       ("/a", "/a/b"),
+                       ("/a/b/", "/a/b"),
+                   ])]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -503,6 +551,16 @@ def main():
         json.dump({"markers": denial_cases, "timestamps": marker_cases}, handle,
                   separators=(",", ":"), sort_keys=True)
         handle.write("\n")
+    tracked_path = os.path.join(out, "round_readings_tracked.json")
+    with open(tracked_path, "w", encoding="utf-8") as handle:
+        json.dump({"slug": slug_cases, "path": path_cases, "tracked": tracked_cases,
+                   "state": state_cases, "under": under_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d slug + %d path + %d tracked + %d state + %d under cases to %s"
+          % (len(slug_cases), len(path_cases), len(tracked_cases), len(state_cases),
+             len(under_cases), tracked_path))
+
     print("wrote %d denial + %d timestamp cases to %s"
           % (len(denial_cases), len(marker_cases), denial_path))
 
