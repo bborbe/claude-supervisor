@@ -17,8 +17,8 @@ import (
 // This file binds the two jobs whose predicate stays in Python to the scripts
 // that already implement it.
 //
-// ⚠️ **Exec'd, not re-derived.** `manager-liveness.py` carries the liveness
-// rule and `fleet-keeper.py` carries the 18/38/51-minute settle measurement the
+// ⚠️ **One definition.** The liveness rule now lives in pkg/managerliveness and
+// is called in-process; `fleet-keeper.py` still carries the 18/38/51-minute settle measurement the
 // operator's 2026-11-01 ruling was made against. Porting either to Go now would
 // put two definitions of one judgement in the fleet, and they would disagree —
 // the same reason the flagged tick execs `flagged-rows.py`.
@@ -37,19 +37,19 @@ const (
 	NotificationPublishEndpoint = "/api/1.0/command/core-notification-v1/notification-publish?sync=true"
 )
 
-// NewLapseCheck runs the liveness checker.
-func NewLapseCheck(script string) LapseCheck {
+// NewLapseCheck runs the liveness checker in-process (pkg/managerliveness).
+func NewLapseCheck(invoke ManagerLivenessInvoker) LapseCheck {
 	return func(ctx context.Context) (string, int, error) {
-		out, _, code, err := runScript(ctx, PythonBin, expandedDir(script), "--check")
+		out, _, code, err := invoke(ctx, "--check")
 		return out, code, err
 	}
 }
 
 // NewLapseDelivered marks one slug delivered, which is the only thing that
 // stops the checker re-emitting it.
-func NewLapseDelivered(script string) LapseDelivered {
+func NewLapseDelivered(invoke ManagerLivenessInvoker) LapseDelivered {
 	return func(ctx context.Context, slug string) error {
-		_, _, code, err := runScript(ctx, PythonBin, expandedDir(script), "--delivered", slug)
+		_, _, code, err := invoke(ctx, "--delivered", slug)
 		if err != nil {
 			return err
 		}

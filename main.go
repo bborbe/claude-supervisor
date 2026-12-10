@@ -795,9 +795,9 @@ func lifecycleJobs(
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.ManagerLivenessCheckScript),
+			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
 			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.ManagerLivenessCheckScript),
+			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{

@@ -457,6 +457,7 @@ func mountManagerDrive(
 	mux.Handle("/api/1.0/stop", handler.Stop(&managerfleet.Stopper{
 		Driver:     driver,
 		Scripts:    pkg.ExecScriptRunner{},
+		Liveness:   managerfleet.LivenessInvoker(pkg.NewInProcessManagerLiveness()),
 		Python:     pkg.ScriptPython,
 		ScriptsDir: filepath.Dir(closeWorkerScript),
 		VaultCLI:   pkg.ExecCommandRunner{},

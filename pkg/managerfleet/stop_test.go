@@ -399,4 +399,20 @@ var _ = Describe("Stopper", func() {
 		Expect(strings.Join(scripts.calls[0], " ")).To(ContainSubstring("--subject=-weird"))
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
 	})
+	It("runs the marker step through the in-process liveness port when wired", func() {
+		var got []string
+		stopper.Liveness = func(_ context.Context, args ...string) (string, string, int, error) {
+			got = args
+			return "stopped\n", "", 0, nil
+		}
+		vault.sessionID = "sid-1"
+		result, err := serve(`{"vault":"v","kind":"task","name":"My Task"}`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal([]string{"--stop", "--subject=My Task", "--branch=task"}))
+		for _, call := range scripts.calls {
+			Expect(call[1]).NotTo(ContainSubstring("manager-liveness"))
+		}
+		Expect(result.Steps[1].Step).To(Equal(managerfleet.StopStepMarker))
+		Expect(result.Steps[1].OK).To(BeTrue())
+	})
 })

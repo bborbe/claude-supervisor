@@ -128,6 +128,9 @@ type Stopper struct {
 	Scripts pkg.ScriptRunner
 	// Python is the interpreter the scripts run under.
 	Python string
+	// Liveness runs the `manager-liveness --stop` marker step in-process. Nil
+	// falls back to running manager-liveness.py through Scripts.
+	Liveness LivenessInvoker
 	// ScriptsDir is claude-supervisor's scripts directory: the one close-worker.py
 	// sits in.
 	ScriptsDir string
@@ -329,8 +332,7 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 
 	// 2. The stand-down markers. A `--key=value` argv keeps a name that begins
 	// with a dash a value.
-	result.Steps = append(result.Steps, s.runScript(ctx, StopStepMarker, stopMarkerScript,
-		"--stop", "--subject="+name, "--branch="+kind))
+	result.Steps = append(result.Steps, s.runMarker(ctx, "--stop", "--subject="+name, "--branch="+kind))
 	switch kind {
 	case "task":
 		result.Steps = append(result.Steps, s.runStanddown(ctx, StopStepTaskStanddown,
@@ -383,6 +385,26 @@ func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, st
 		return "refused:" + refusal, detail
 	}
 	return StopClosed, detail
+}
+
+// LivenessInvoker is one in-process `manager-liveness` run: stdout, stderr and
+// exit code.
+type LivenessInvoker func(ctx context.Context, args ...string) (string, string, int, error)
+
+// runMarker runs the stand-down marker step, in-process when Liveness is set.
+func (s *Stopper) runMarker(ctx context.Context, args ...string) StopStep {
+	if s.Liveness == nil {
+		return s.runScript(ctx, StopStepMarker, stopMarkerScript, args...)
+	}
+	stdout, stderr, code, err := s.Liveness(ctx, args...)
+	if err != nil {
+		return StopStep{Step: StopStepMarker, Output: joinOutput(err.Error(), stderr)}
+	}
+	output := strings.TrimSpace(stdout)
+	if code != 0 {
+		output = joinOutput(output, stderr)
+	}
+	return StopStep{Step: StopStepMarker, OK: code == 0, Output: output}
 }
 
 // runScript runs one claude-supervisor script. A non-zero exit is a failed step
