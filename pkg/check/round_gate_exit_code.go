@@ -16,9 +16,9 @@ import (
 // roundGateStep is the step file whose hand-back gate invocation is checked.
 const roundGateStep = "commands/steps/round-dispatch.md"
 
-// roundGateGate is the script the step must invoke unpiped, capturing its exit
+// roundGateGate is the command the step must invoke unpiped, capturing its exit
 // code on the next line.
-const roundGateGate = "check-handback-size.py"
+const roundGateGate = "check handback-size"
 
 // roundGateCapture matches the `gate_rc=$?` capture line.
 var roundGateCapture = regexp.MustCompile(`^\s*gate_rc=\$\?\s*$`)
