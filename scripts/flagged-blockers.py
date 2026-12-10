@@ -69,6 +69,16 @@ WRAPPER = "http://127.0.0.1:18090"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+#: The compiled wrapper that carries the ported helpers — `worker-sessions` replaced
+#: `scripts/worker-sessions.py` on 2026-12-10. An ABSOLUTE default, never a bare name:
+#: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
+#: `claude-wrapper` does not resolve and the count would fail closed every tick.
+#: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
+#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
 
 def _sibling(name, filename):
     """Load a sibling script by path — these filenames carry a hyphen, so no `import`."""
@@ -533,9 +543,9 @@ def read_slot(run=None):
     """
     run = run or _run_bounded
 
-    def one(script, *args):
+    def one_command(argv):
         try:
-            res = run([sys.executable, os.path.join(HERE, script), *args])
+            res = run(argv)
         except Exception:  # noqa: BLE001 — a hung or missing script is an unknown read
             return None
         out = (res.stdout or "").strip()
@@ -548,7 +558,10 @@ def read_slot(run=None):
         except ValueError:
             return None
 
-    count = one("worker-sessions.py", "--count")
+    def one(script, *args):
+        return one_command([sys.executable, os.path.join(HERE, script), *args])
+
+    count = one_command([CLAUDE_WRAPPER, "worker-sessions", "--count"])
     return {"count": count if isinstance(count, int) else None, "target": one("worker-target.py")}
 
 
