@@ -57,7 +57,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
 
    Then STOP without writing a marker. ⚠️ **`cannot-tell` is not `not-owner`** — the page was unreadable, recorded no session, or its folder could not be listed, so nothing was established about ownership. `owner.py` refuses to collapse them and this command must not either: a definite "not yours" printed over an unread page is a claim the probe never made. Both refuse; only one of them is a fact about ownership.
 
-4. **Write the marker** — `manager-liveness.py --stop --subject "<name>" --branch "<resolved branch>"`. It writes `<branch>--<base>.stopped` plus `<branch>--<base>.reset`. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record. Report it as `✓ stop marker — <path>`.
+4. **Write the marker** — `manager-liveness --stop --subject "<name>" --branch "<resolved branch>"`. It writes `<branch>--<base>.stopped` plus `<branch>--<base>.reset`. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record. Report it as `✓ stop marker — <path>`.
 
    ⚠️ **When the resolved branch is `task`, also stamp the page** — `task-standdown.py --subject "<name>"`. Both artifacts are consumers: `open-queue.py` and `worker-keepalive.py` gate on the page field, and the wrapper's flagged tick reads the `task--<base>.stopped` state file for every kind. A task stopped by name therefore needs both, and `task-standdown.py --clear` removes both. Report the second line as `✓ task marker — <path>`; when it returns **`no-task`, `ambiguous` or `cannot-tell`**, say so and keep the state marker — the stand-down still stands for the by-name path, it is only the task tier that could not be stamped. ⚠️ **`cannot-tell` is a failure verdict, not a success**: it covers an unreadable vault config, a `--vault` that disagrees with the page's own vault, and a failed write, so reporting it as a stamped marker would claim a page field that is not there.
 
@@ -128,7 +128,7 @@ Run this section for the **bare** form only.
    **Manager limb** — the subject marker, unchanged:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py --stop --subject "<subject>" --branch "<branch>"
+   claude-wrapper manager-liveness --stop --subject "<subject>" --branch "<branch>"
    ```
 
    It writes `<branch>--<base>.stopped` into the liveness state dir, so a deliberate stand-down is not reported as a lapse, plus `<branch>--<base>.reset` (the epoch the next arm consumes to start a fresh cadence sample). `/supervisor:goal-loop` — whose step 3 arms with `--resume` — clears the marker, and so do `goal-standdown.py --clear` / `task-standdown.py --clear` (through `--clear-standdown`); a plain `--arm` is a round's *reading* and leaves it standing. Report it as a `✓ stop marker — <path>` line under `Disarmed`. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record.

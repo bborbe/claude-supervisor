@@ -110,12 +110,15 @@ class OpenQueueTest(unittest.TestCase):
         # row for a reason the case never set up — and these rows are named for their role
         # (`low`, `high`), which a real goal could share.
         self._states = tempfile.TemporaryDirectory()
-        self._saved_states = oq.manager_liveness.STATE_DIR
-        oq.manager_liveness.STATE_DIR = self._states.name
+        self._saved_states = os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+        os.environ["MANAGER_LIVENESS_STATE_DIR"] = self._states.name
 
     def tearDown(self):
         oq.ATTENTION_DIR = self._saved_att
-        oq.manager_liveness.STATE_DIR = self._saved_states
+        if self._saved_states is None:
+            os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        else:
+            os.environ["MANAGER_LIVENESS_STATE_DIR"] = self._saved_states
         self._states.cleanup()
         self._att.cleanup()
         self._dir.cleanup()

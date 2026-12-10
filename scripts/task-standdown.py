@@ -173,8 +173,10 @@ def remove_field(task, key, vault):
 
 
 def manager_liveness_script():
-    """The sibling script that owns the stand-down marker's path."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+    """The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+    stand-down marker's path. `CLAUDE_WRAPPER_BIN` is the test/host override."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+        "~/.local/bin/claude-wrapper")
 
 
 def clear_state_marker(task):
@@ -190,7 +192,7 @@ def clear_state_marker(task):
     that may have been written for a goal or topic of that name. That is the accepted cost
     of a machine-local marker file, and the reason the page field stays the primary stop.
     """
-    cmd = [sys.executable, manager_liveness_script(),
+    cmd = [manager_liveness_script(), "manager-liveness",
            "--clear-standdown", "--subject", task, "--branch", "task"]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)

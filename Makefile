@@ -234,10 +234,21 @@ check-server-deps:
 	@test -d server/node_modules || { echo "server/node_modules is missing — the suites cannot load. Run: cd server && npm install --no-audit --no-fund"; exit 1; }
 	@echo "  server deps present"
 
-test: check check-server-deps
+# The Python suite shells out to `claude-wrapper` for the ported helpers
+# (`manager-liveness --state/--json`, `fleet-keeper --fleet-session`, …). CI has no
+# installed wrapper, so the suite runs against a binary built from this tree, and
+# `CLAUDE_WRAPPER_BIN` points every script at it. Without this a subprocess-based
+# reader resolves no binary and the tests read a broken install.
+TEST_WRAPPER_BIN ?= $(CURDIR)/.test-bin/claude-wrapper
+
+$(TEST_WRAPPER_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/dev/null)
+	@mkdir -p "$(dir $(TEST_WRAPPER_BIN))"
+	go build -o "$(TEST_WRAPPER_BIN)" .
+
+test: check check-server-deps $(TEST_WRAPPER_BIN)
 	@rc=0; \
-	node --test server/*.test.mjs || rc=1; \
-	python3 -m unittest discover -s scripts/tests || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" node --test server/*.test.mjs || rc=1; \
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so

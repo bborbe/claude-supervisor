@@ -24,7 +24,7 @@ import (
 //
 // The ACTION LADDER is what lives here; the two probes stay where they are. A
 // session's liveness is `session-liveness.py --check`'s answer and a loop's state
-// is `manager-liveness.py --state`'s, both still Python and both reached through
+// is the Go `manager-liveness --state`'s (in-process), both reached through
 // the seams below. Re-deriving either would put two implementations of one
 // judgement in the fleet, and they would disagree — the same reason the keep-alive
 // tick execs its predicates today. What moved is the part this task owns: the
@@ -49,7 +49,7 @@ var topicKeepaliveDirs = map[string]string{
 // not answer, which the decider reads as UNKNOWN — never death.
 type SessionLivenessProbe func(ctx context.Context, sessionID string) (string, error)
 
-// LoopStateProbe answers `manager-liveness.py --state --subject <s> --branch <b>`
+// LoopStateProbe answers `claude-wrapper manager-liveness --state --subject <s> --branch <b>`
 // with `(state, detail)`. An error means the probe could not answer, which the
 // decider reads as UNREADABLE — never INVALID.
 type LoopStateProbe func(
@@ -204,7 +204,7 @@ func (d *TopicKeepaliveDecider) standDownDecision(
 		return TopicKeepaliveDecision{}, false
 	case sessionID != "" && store.FlaggedMarkerExists():
 		return topicDecision("stand-down", fmt.Sprintf(
-			`python3 scripts/manager-liveness.py --stop --subject "%s" --branch %s  `+
+			`claude-wrapper manager-liveness --stop --subject "%s" --branch %s  `+
 				"(the flag was cleared — the manager is retired and never resumed; the page keeps its status)",
 			d.Subject, d.Branch,
 		), sessionID), true

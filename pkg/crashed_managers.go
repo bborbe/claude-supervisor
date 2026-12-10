@@ -54,7 +54,7 @@ const (
 	CrashedLapsed = "LAPSED"
 )
 
-// crashedCadenceStates is the vocabulary `manager-liveness.py --state` can answer,
+// crashedCadenceStates is the vocabulary `manager-liveness --state` can answer,
 // plus this port's own probe failure. `IDLE`, `WORKING`, `LAPSED` and `EXITED` are
 // here so a positive identification is not folded into PROBE_FAILED; none of them
 // is STALE, so none cards.
@@ -82,7 +82,7 @@ type CrashedManagersRow struct {
 // CrashedManagersProbes are the two instruments and the poster, injected so the
 // decision can be tested without the live fleet.
 type CrashedManagersProbes struct {
-	// CadenceState answers `manager-liveness.py --state` for one subject, and its
+	// CadenceState answers `manager-liveness --state` for one subject, and its
 	// detail (`age=…s limit=…s`), which reaches the card.
 	CadenceState func(ctx context.Context, name, branch string) (state, detail string)
 	// SessionState answers `session-liveness.py --check` for one session id.

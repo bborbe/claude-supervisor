@@ -93,7 +93,7 @@ EXIT_NOT_OWNS = 3
 
 def _load_sibling(name: str):
     """`scripts/<name>.py` as a module — the repo's way of reusing a sibling script
-    (`scripts/inbox.py` loads `manager-liveness.py` the same way), so an extractor keeps
+    (`scripts/inbox.py` loads `manager-liveness` the same way), so an extractor keeps
     one home instead of being copied."""
     spec = importlib.util.spec_from_file_location(
         name.replace("-", "_"), os.path.join(SCRIPTS, f"{name}.py")

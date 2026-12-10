@@ -56,7 +56,7 @@ SCOPE — WHO SEES WHICH ROWS. A session with a manager record at
 `~/.claude/state/worker-manager/<session-id>.json` sees only its subject's rows
 (a row's topic, or one of its `goals:`, equals the subject). Every other session
 sees the RESIDUAL: rows no LIVE manager handles. Live is decided by
-`manager-liveness.py`'s own `classify()` over `sweep-gate/<slug>.cadence` — never
+`manager-liveness`'s own `classify()` over `sweep-gate/<slug>.cadence` — never
 by the record files, which outlive their managers, and never through `--check`,
 which writes its notified-set file and would break this script's read-only rule.
 This mirrors the open-items rule: a subject's manager carries its asks, the fleet
@@ -115,6 +115,28 @@ TOPIC_LINE_RE = re.compile(r"^Topic:\s*\[\[([^\]|]+)", re.M)
 WHY_WIDTH = 96
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
 MANAGER_DIR = os.path.expanduser(os.environ.get(
     "SUPERVISOR_WORKER_MANAGER_DIR", "~/.claude/state/worker-manager"))
 VERDICTS_DIR = os.path.expanduser(os.environ.get(
@@ -295,7 +317,7 @@ def render(rows, skipped, out=sys.stdout):
 
 
 def slug(subject):
-    """Same slug as manager-liveness.py / sweep-gate.py."""
+    """Same slug as manager-liveness / sweep-gate.py."""
     return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
 
 
@@ -316,24 +338,27 @@ def session_subject(session_id):
 
 
 def live_slugs(now=None):
-    """Slugs whose manager loop is live, per manager-liveness.py's classify().
+    """Slugs whose manager loop is live, per `manager-liveness --json`'s state.
 
-    Imported, not shelled out: `--check` writes liveness-notified.json, and this
-    script writes nothing.
+    Shelled out, never imported: `--check` writes liveness-notified.json, and this
+    script writes nothing. `now` is accepted for the old callers and unused — the
+    Go binary reads its own clock.
     """
-    sp = importlib.util.spec_from_file_location(
-        "manager_liveness", os.path.join(SCRIPTS, "manager-liveness.py"))
-    ml = importlib.util.module_from_spec(sp)
-    sp.loader.exec_module(ml)
-    now = time.time() if now is None else now
+    state_dir = os.path.expanduser(
+        os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
     try:
-        cadences = [f[:-len(".cadence")] for f in os.listdir(ml.STATE_DIR)
+        cadences = [f[:-len(".cadence")] for f in os.listdir(state_dir)
                     if f.endswith(".cadence")]
     except FileNotFoundError:
         return set()
     # `WORKING` and `IDLE` are live owners (`owner.py` step 9): their subject's rows are
     # theirs, never the residual's.
-    return {s for s in cadences if ml.classify(s, now)[0] in ("OK", "WORKING", "IDLE")}
+    live = set()
+    for s in cadences:
+        view = _liveness_json("--slug", s)
+        if view and view.get("state") in ("OK", "WORKING", "IDLE"):
+            live.add(s)
+    return live
 
 
 def scope(rows, subject, live):

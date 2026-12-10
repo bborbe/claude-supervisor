@@ -52,7 +52,7 @@ the round's act:
     above, which describe the row's own state rather than a derivation.
   * **a stood-down SUBJECT** — the row's goal, or the topic that lists that goal or the
     row itself, carries `<branch>--<slug>.stopped` in the sweep-gate state dir
-    (`/supervisor:stop` → `manager-liveness.py --stop`). The same operator act one tier
+    (`/supervisor:stop` → `manager-liveness --stop`). The same operator act one tier
     up, so it carries the same ordering: ahead of every derived guard. Measured
     2026-11-12 — a stopped goal's flagged tasks were still selected and opened, because
     this script read only the task tier.
@@ -157,7 +157,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
 #: `claude-wrapper` does not resolve and the count would fail closed every tick.
 #: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
-#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+#: overrides — the same convention `fleet-keeper` and `stalled-tab-restart.py` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "~/.local/bin/claude-wrapper"
 )
@@ -185,11 +185,32 @@ _predispatch = _load("manager_predispatch", "manager-predispatch.py")
 #: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner.
 _declared_wait = _load("declared_wait", "declared-wait.py")
 
-#: The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the script that
-#: writes it (`/supervisor:stop` → `manager-liveness.py --stop`). Imported rather than
-#: re-derived: a copy would drift from the writer and silently keep reopening a subject
-#: the operator had deliberately ended.
-manager_liveness = _load("manager_liveness", "manager-liveness.py")
+#: The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the Go
+#: `manager-liveness` subcommand that writes it (`/supervisor:stop` → `--stop`).
+#: Delegated rather than re-derived: a copy would drift from the writer and silently
+#: keep reopening a subject the operator had deliberately ended.
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _stopped(subject, branch):
+    """Is this subject stood down? `--json`'s `stopped`, the one marker read."""
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return bool(view and view.get("stopped"))
 
 #: The vault's link graph — a task's `goals:` / `managed_by:` and a topic's body
 #: `## Goals` section. The SAME reader `fleet-board.py` and `flagged-rows.py` use, so the
@@ -454,16 +475,16 @@ def stopped_subject_of(task_title, index):
     managed = index.managed_by_of(task_title)
     if managed:
         for branch in ("goal", "topic"):
-            if manager_liveness.is_subject_stopped(managed, branch):
+            if _stopped(managed, branch):
                 return (branch, managed)
     for goal in index.goals_of(task_title):
-        if manager_liveness.is_subject_stopped(goal, "goal"):
+        if _stopped(goal, "goal"):
             return ("goal", goal)
         for topic in index.topics_of(goal):
-            if manager_liveness.is_subject_stopped(topic, "topic"):
+            if _stopped(topic, "topic"):
                 return ("topic", topic)
     for topic in index.topics_of_task(task_title):
-        if manager_liveness.is_subject_stopped(topic, "topic"):
+        if _stopped(topic, "topic"):
             return ("topic", topic)
     return None
 

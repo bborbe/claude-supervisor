@@ -34,7 +34,7 @@ Ownership is resolvable without guessing, through four hops:
      and every peer re-escalated its workers' gates. Measured 2026-09-25: 600
      records, 15 distinct parents, 11 with no own record (managers) against 4
      with one (worker-spawned workers). This is a property of the spawn edge,
-     not a session-name convention -- and it is NOT `manager-liveness.py`, which
+     not a session-name convention -- and it is NOT `manager-liveness`, which
      tracks a loop's cadence by topic slug and never answers whether a session
      is a manager.
 
@@ -815,7 +815,7 @@ def _resolve_peer_stood_down(session_id):
     exactly what `docs/session-tiers.md` § Keep-alive and `owner.py` exist to forbid.
 
     Files-only and bounded: `registration()` is one JSON read and `loop_state()` one
-    `manager-liveness.py --state` (no HTTP probe). A peer with no registration answers
+    `manager-liveness --state` (no HTTP probe). A peer with no registration answers
     `False` — no subject to read is `cannot-tell`, and `cannot-tell` never licenses a hand-off,
     so the spawn edge's drop stands. Any raise answers `False` for the same reason: this sits
     on the wake path, and a crash there would cost the arm every row.

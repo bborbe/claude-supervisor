@@ -11,7 +11,7 @@ that file for no kind, so a stood-down goal manager was **resumed** on ABSENT. T
 writes the page field, the same read path the task tier uses, so a deliberately stopped
 goal stays stopped.
 
-`manager-liveness.py --stop` still writes `<branch>--<base>.stopped` (a deliberate
+`manager-liveness --stop` still writes `<branch>--<base>.stopped` (a deliberate
 stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
 marker. Since claude-wrapper's flagged tick reads the marker for every kind, the marker
 is a consumer too — so `--clear` removes both. Clearing only the page field left the row
@@ -217,15 +217,17 @@ def clear_field(name, key, vault):
 
 
 def manager_liveness_script():
-    """The sibling script that owns the stand-down marker's path."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+    """The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+    stand-down marker's path. `CLAUDE_WRAPPER_BIN` is the test/host override."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+        "~/.local/bin/claude-wrapper")
 
 
 def clear_state_marker(name, branch):
     """Remove `<branch>--<slug>.stopped` via the script that owns its path.
 
     `None` on success, a reason string on failure. The path is never re-composed here:
-    `manager-liveness.py --clear-standdown` resolves the prefixed record AND its legacy
+    `manager-liveness --clear-standdown` resolves the prefixed record AND its legacy
     twin, which a local `<branch>--<slug>` guess would miss.
 
     ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
@@ -234,12 +236,12 @@ def clear_state_marker(name, branch):
     the accepted cost of a machine-local marker file, and the reason the page field stays
     the primary stop.
     """
-    proc = run([sys.executable, manager_liveness_script(),
+    proc = run([manager_liveness_script(), "manager-liveness",
                 "--clear-standdown", "--subject", name, "--branch", branch], timeout=30)
     if proc is None:
         # `run()` collapses OSError and TimeoutExpired into None, so the message must
         # not claim a timeout: a missing or unexecutable sibling lands here too.
-        return "could not run manager-liveness.py (missing, unexecutable or timed out)"
+        return "could not run manager-liveness (missing, unexecutable or timed out)"
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         return detail[-1] if detail else "exit %d" % proc.returncode
