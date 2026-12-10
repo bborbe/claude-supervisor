@@ -284,12 +284,16 @@ Ported from `commands/open.md` Steps 2B item 4 and 2C item 4. Window `Managers.w
 
 **Topic ceiling (topic `create` only).**
 
-```
-<python3> topic-spawn.py --vault "<vault root>" --topic "<topic>" --topic-open --hand-run
-```
+In-process since 2026-12-10 (`pkg/open_tab.go` `runTopicCeiling`); `scripts/topic-spawn.py`
+is deleted.
 
-- Exit 0 with `open-ok: <topic>` → spawn.
-- Anything else (`manager-cap`, `topic-unflagged`, …) → `spawn-refused` with its second line.
+- The topic page must exist under `<vault>/23 Topics/` (exact basename, case-insensitive)
+  and declare `page_type: topic` → else `spawn-refused` naming the page or the missing
+  declaration.
+- The manager ceiling is not re-checked here: `enforceCaps` runs immediately after and
+  applies `spawn.maxManagersSoft` from the spawn ledger. The deleted script read the same
+  ceiling from `fleet-board --manager-count`, so the two count sources can disagree — see
+  `TestTopicCeilingCountsCanDisagree`.
 
 **Spawn.** The tab starts `<launcher> -n "<subject> Manager" "/color orange"`, with the existing
 pane hygiene the tab client applies: exit recorder, `CLAUDE_CODE_ENTRYPOINT=cli`, and the
@@ -319,7 +323,6 @@ Each defaults to the deployed marketplace clone the running fleet uses, matching
 |---|---|---|
 | `--answer-path-check-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-path-check.py` | the answer-path probe |
 | `--manager-launcher-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py` | resolves a goal or topic manager's launcher |
-| `--topic-spawn-script` | `~/.claude/plugins/marketplaces/claude-supervisor/scripts/topic-spawn.py` | the topic manager ceiling checked before a topic create |
 
 ## Known limitations
 

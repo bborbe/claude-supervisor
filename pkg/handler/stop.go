@@ -8,8 +8,6 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/bborbe/errors"
-
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
@@ -35,28 +33,10 @@ type PageStopper interface {
 // The contract is docs/stop-endpoint.md.
 func Stop(stopper PageStopper) http.Handler {
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-		ctx := req.Context()
-		body, ok := prepareFleetRequest(ctx, resp, req)
-		if !ok {
-			return
+		var serve func(ctx context.Context, body []byte) ([]byte, error)
+		if stopper != nil {
+			serve = stopper.Serve
 		}
-		if stopper == nil {
-			writeError(resp, http.StatusInternalServerError,
-				errors.Errorf(ctx, "stop is not wired"))
-			return
-		}
-		out, err := stopper.Serve(ctx, body)
-		if err != nil {
-			if errors.Is(err, pkg.ErrInvalidStopRequest) {
-				writeError(resp, http.StatusBadRequest, err)
-				return
-			}
-			writeError(resp, http.StatusInternalServerError, err)
-			return
-		}
-		resp.Header().Set("Content-Type", "application/json")
-		resp.WriteHeader(http.StatusOK)
-		//nolint:gosec // G705: out is JSON from the stopper and this route declares application/json, never markup
-		_, _ = resp.Write(out)
+		serveFleetResult(req.Context(), resp, req, "stop", serve, pkg.ErrInvalidStopRequest)
 	})
 }
