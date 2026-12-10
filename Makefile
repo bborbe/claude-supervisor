@@ -52,8 +52,8 @@ check-changelog-unreleased-fold:
 changelog-archive:
 	@python3 scripts/changelog-archive.py
 
-check-spawn-mode:
-	@python3 scripts/check-spawn-mode.py
+check-spawn-mode: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-mode
 
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
@@ -69,8 +69,8 @@ check-open-hand-run: $(CHECK_BIN)
 check-worker-target: $(CHECK_BIN)
 	@$(CHECK_BIN) worker-target
 
-check-recording-step:
-	@python3 scripts/check-recording-step.py
+check-recording-step: $(CHECK_BIN)
+	@$(CHECK_BIN) recording-step
 
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
