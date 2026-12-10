@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 )
 
@@ -85,10 +87,55 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		})
 	}
 
+	// ⚠️ The three seams are wired here, at the composition root, because each joins a
+	// sibling that still has its own owner. Leaving them nil is not neutral: `Compute`
+	// fills a nil liveness with UNKNOWN and a nil transcript age with `+Inf` for every
+	// row, and the sweep reader is told this document WINS over its own inputs — so a
+	// nil seam turns every tracked row UNVERIFIED. That is a regression from the Python,
+	// which wired all three.
+	//
+	// Liveness execs `session-liveness.py --check`, the same instrument the Python
+	// loaded, for the same reason `pkg`'s own probe does: re-deriving it in Go would
+	// put two definitions of one judgement in the fleet.
+	projectsDir := os.Getenv("PROJECTS_DIR")
+	if projectsDir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			projectsDir = filepath.Join(home, ".claude", "projects")
+		}
+	}
+	livenessProbe := pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	livenessSeam := func(sessionIDs []string) string {
+		if len(sessionIDs) == 0 {
+			return roundreadings.LivenessUnknown
+		}
+		live, absent := false, true
+		for _, sessionID := range sessionIDs {
+			verdict, _ := livenessProbe(context.Background(), sessionID)
+			switch verdict {
+			case pkg.SessionVerdictLive:
+				live, absent = true, false
+			case pkg.SessionVerdictAbsent:
+				// ABSENT only holds if every id is ABSENT.
+			default:
+				absent = false
+			}
+		}
+		if live {
+			return roundreadings.LivenessLive
+		}
+		if absent {
+			return roundreadings.LivenessAbsent
+		}
+		return roundreadings.LivenessUnknown
+	}
+
 	// The dispatcher hands a subcommand argv, not a context, so this boundary is where
 	// the context is created — the library below threads it through rather than
 	// synthesising its own.
 	doc := roundreadings.Compute(context.Background(), roundreadings.ComputeInput{
+		ProjectsDir:    projectsDir,
+		Liveness:       livenessSeam,
+		TranscriptAge:  roundreadings.TranscriptAgeFunc(projectsDir, now),
 		Subject:        *subject,
 		Members:        members,
 		Tracked:        trackedRows,
