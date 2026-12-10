@@ -18,6 +18,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 - feat: pkg/sessioncensus reads each live session's entrypoint, anchor page and manager name in-process, and classifies a headless manager as invalid
 - feat: pkg/sessioncensus reads the fleet coverage family from flagged-rows.py, sums per-session output tokens over 15 minutes, and writes the census log line
+- fix: flagged tick reads at once after a start, retries a failed read every 30s until the first live read lands, and ticks as soon as it does — a family no longer abstains (no-read-since-start) for a whole interval when vault-api restarts alongside the wrapper
 
 ## v0.438.0
 
