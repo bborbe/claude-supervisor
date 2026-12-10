@@ -808,10 +808,19 @@ class TestFixtureRound(unittest.TestCase):
         self.assertGreater(digest_body.count("UNVERIFIABLE"), 0, "the .digest carries no block")
         self.assertGreater(drive_body.count("UNVERIFIABLE"), 0, "the .drive carries no block")
 
+        # The gate is Go now (`claude-wrapper check drive-unverifiable-paste`), so this
+        # exercises the built binary rather than a Python script that no longer exists.
+        # `make precommit` builds it before `test` runs; a bare `make test` in a fresh
+        # checkout does not, and a skip with that reason is honest — the pair assertion
+        # still has its own Go spec (`checks_batch6c_test.go`, "passes a pair whose blocks
+        # agree"), so nothing is left unverified, only un-exercised end to end here.
+        gate_bin = SCRIPTS.parent / ".bin" / "claude-check"
+        if not gate_bin.exists():
+            self.skipTest("the Go check binary is not built; run make precommit")
         gate = subprocess.run(
             [
-                sys.executable,
-                str(SCRIPTS / "check-drive-unverifiable-paste.py"),
+                str(gate_bin),
+                "drive-unverifiable-paste",
                 "--digest",
                 self.digest,
                 "--drive",

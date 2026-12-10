@@ -83,6 +83,10 @@ type Config struct {
 	// transcripts is the pass's one listing of TranscriptDir, set by PrepareShared.
 	// Nil means "glob per session", which is what every unshared caller gets.
 	transcripts transcriptIndex
+	// events is the subject's one read of the event logs, set by TickRunner from
+	// its incremental cache so ReadFeed and OpenCards share it. Nil means "fold
+	// the directory now", which is what every one-shot caller gets.
+	events *eventSnapshot
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

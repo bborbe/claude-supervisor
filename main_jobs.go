@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -486,6 +487,15 @@ func mountManagerDrive(
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
+	// The board's targeted session termination: a take-over stops the session it
+	// replaces here instead of scanning `ps` and signalling a pid itself. It is
+	// deliberately NOT the stop route above — a stop clears a page's `running` and
+	// its close refuses a mid-turn or gate-held child, while a take-over exists to
+	// reach exactly those. Contract: docs/terminate-endpoint.md.
+	mux.Handle("/api/1.0/terminate", handler.Terminate(
+		sessionterminate.New(sessionterminate.ProcessSignaler{}),
+	))
+
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
 	// a session header.
@@ -505,7 +515,9 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	case "render":
 		return sweepgate.Render(ctx, cfg, os.Stdout, os.Stderr)
 	case "tick":
-		exit := sweepgate.Tick(ctx, cfg, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
+		// One-shot: there is no pass around this tick, so it has no shared reads
+		// to reuse and pays the per-subject scan exactly as it always has.
+		exit := sweepgate.Tick(ctx, cfg, nil, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
 		if exit == sweepgate.ExitChange {
 			sweepgate.Wake(ctx, cfg, log.Printf)
 		}
@@ -650,9 +662,12 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
-		// The same `.stopped` and `.sleeping` markers the by-name open reads, so the
-		// tick's hold rules and the open endpoint's park rule are one decision
-		// rather than two that can disagree.
+		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
+		// hold and the open endpoint's park rule are one decision rather than two
+		// that can disagree.
+		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
+		// ⚠️ TRANSITIONAL FALLBACK — goals and topics only, until vault-api serves a
+		// `running` presence bit for them. Tasks are held by `running: false`.
 		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
 		Running:     pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
