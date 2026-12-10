@@ -1,8 +1,9 @@
 ---
-status: approved
+status: completed
 spec: [009-session-census-daily-tick]
 created: "2026-12-10T20:40:00Z"
 queued: "2026-12-10T19:38:38Z"
+completed: "2026-12-10T23:27:31Z"
 ---
 
 # docs/session-census-daily.md: the entry contract, the instruments, the schedule and the retirement
