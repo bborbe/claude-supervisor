@@ -2,7 +2,7 @@
 
 The single home for the manager drive leg's wall-clock bound: why it exists, why it is a
 clock rather than a row cap, and what its three branches mean. `agents/goal-drive.md`
-clause (1) states the rule and points here; the script is `scripts/drive-audit-budget.py`.
+clause (1) states the rule and points here; the script is `claude-wrapper check drive-audit-budget`.
 
 ## The defect
 
@@ -55,7 +55,7 @@ Read the leg's own start once (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, **before ever
 `task-auditor` dispatch**, run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/drive-audit-budget.py \
+claude-wrapper check drive-audit-budget --value \
   --started-at "<that stamp>" --audited <n> --total <m>
 ```
 
@@ -78,7 +78,7 @@ never acted on — the same rule the `Cap failure` block states for a row the di
 ## Single homes
 
 - **The bound's value** is the `DEFAULT_BUDGET_SECONDS` constant in
-  `scripts/drive-audit-budget.py`, and nowhere else. A second copy in prose is one a `grep`
+  `claude-wrapper check drive-audit-budget`, and nowhere else. A second copy in prose is one a `grep`
   cannot tell from a real one.
 - **The rule** is `agents/goal-drive.md` clause (1).
 - **This page** is the rationale. `claude-wrapper check drive-audit-budget` keeps the clause wired
