@@ -5,6 +5,7 @@
 package sweepgate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -144,7 +145,7 @@ type eventLine struct {
 // and only for sessions the primary did not cover. An unreachable store is not an
 // error: it falls through to the event log.
 func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRecord, error) {
-	events := logItems(cfg.FeedDir)
+	events := cfg.eventLogItems()
 	byItem := make(map[string]FeedRecord, len(events))
 	for _, rec := range events {
 		byItem[rec.ItemID] = rec
@@ -262,52 +263,14 @@ func foldEventLog(path string) []FeedRecord {
 	if err != nil {
 		return nil
 	}
-	cut := strings.LastIndexByte(string(raw), '\n')
+	cut := bytes.LastIndexByte(raw, '\n')
 	if cut < 0 {
 		return nil
 	}
 	opened := map[string]FeedRecord{}
 	closed := map[string]bool{}
-	for _, line := range strings.Split(string(raw[:cut+1]), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var event eventLine
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
-		}
-		if event.ItemID == "" {
-			continue
-		}
-		if event.Type == "open" {
-			opened[event.ItemID] = FeedRecord{
-				SessionID: event.SessionID,
-				ItemID:    event.ItemID,
-				Kind:      event.Kind,
-				Event:     event.Event,
-				Detail:    event.Detail,
-				TS:        event.TS,
-			}
-			continue
-		}
-		closed[event.ItemID] = true
-	}
-	ids := make([]string, 0, len(opened))
-	for id := range opened {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	out := make([]FeedRecord, 0, len(ids))
-	for _, id := range ids {
-		rec := opened[id]
-		rec.State = "open"
-		if closed[id] {
-			rec.State = "answered"
-		}
-		out = append(out, rec)
-	}
-	return out
+	foldLines(raw[:cut+1], opened, closed)
+	return foldRecords(opened, closed)
 }
 
 // mergeLegacyNeeds merges the legacy `<sid>.needs.json` snapshot for sessions the
