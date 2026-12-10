@@ -78,7 +78,7 @@ var _ = ginkgo.Describe("refuses a tick it cannot write the tick file for", func
 
 		var stdout, stderr bytes.Buffer
 		code := Tick(context.Background(), tickFailureConfig(blocked),
-			&stdout, &stderr, nil)
+			nil, &stdout, &stderr, nil)
 
 		gomega.Expect(code).To(gomega.Equal(ExitFailed))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
@@ -96,7 +96,7 @@ var _ = ginkgo.Describe("degrades a card write failure to a named stderr line", 
 		}
 
 		var stdout, stderr bytes.Buffer
-		code := Tick(context.Background(), cfg, &stdout, &stderr, card)
+		code := Tick(context.Background(), cfg, nil, &stdout, &stderr, card)
 
 		gomega.Expect(code).To(gomega.Equal(ExitChange))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(
@@ -116,7 +116,7 @@ var _ = ginkgo.Describe("refuses a tick it cannot record its state", func() {
 
 		var stdout, stderr bytes.Buffer
 		code := Tick(context.Background(), tickFailureConfig(stateDir),
-			&stdout, &stderr, nil)
+			nil, &stdout, &stderr, nil)
 
 		gomega.Expect(code).To(gomega.Equal(ExitFailed))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring(

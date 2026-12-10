@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -69,19 +68,6 @@ type FlaggedRow struct {
 	// the refused rows, and an operator-set row is opened with no marker of its
 	// own. Empty when the source did not compute it (the exec source, a fixture).
 	Provenance Provenance `json:"-"`
-	// Stopped is the operator's stand-down marker (`stopped`), written by
-	// /supervisor:stop. Populated by VaultAPIFlaggedRowsSource from the task
-	// record's frontmatter; the exec source never sets it.
-	Stopped bool `json:"-"`
-	// StopDate is the instant the stand-down was written (`stop_date`), parsed
-	// from the page's frontmatter. nil when the key is absent or unparseable —
-	// both mean "no readable stop instant", which the decision treats as
-	// fail-closed.
-	StopDate *time.Time `json:"-"`
-	// FlagSetAt is the raw `flag_set_at` instant, parsed from the page's
-	// frontmatter. nil when absent or unparseable. It is the raw flag instant,
-	// never an `approved_at` fallback.
-	FlagSetAt *time.Time `json:"-"`
 	// ProgressHash is the sha256 of the page's `# Progress` body, first 16 chars.
 	// It is the stall signal: a revival appends `metrics_sessions` to the
 	// frontmatter and leaves `# Progress` alone, so the file's mtime moves every
@@ -154,6 +140,19 @@ type FlaggedRow struct {
 	// no `running` filter, so it is read off the unfiltered list); the exec source
 	// never sets it.
 	Running bool `json:"-"`
+	// RunningSet reports whether the page carries a `running` key at all, so an
+	// explicit `running: false` (the operator's stand-down) is distinguishable from
+	// an absent field (never marked). Without it both read `Running == false`, and a
+	// hold keyed on `!Running` would stop every newly flagged row forever. Populated
+	// for tasks from the record endpoint's raw frontmatter; for goals and topics it
+	// is true only when the list projection says `running: true` (a false there is
+	// indistinguishable from absent, so those kinds report the field as unknown).
+	RunningSet bool `json:"-"`
+	// Stopped is a goal's or topic's legacy `stopped:` page field. It is NOT a
+	// hold — the goal/topic `.stopped` marker is (StopMarkerReader) — it exists only
+	// so the bounded absent-manager admission path keeps a stopped goal out of the
+	// cap, exactly as before this change.
+	Stopped bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.
