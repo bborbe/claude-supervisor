@@ -28,7 +28,6 @@ type Func func(root string, args []string, stdout, stderr io.Writer) int
 var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
 	"goal-row-clause":      runGoalRowClause,
-	"handback-keys":        runHandbackKeys,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
 	"necessity-templates":  runNecessityTemplates,

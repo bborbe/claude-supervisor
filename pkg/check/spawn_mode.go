@@ -82,7 +82,11 @@ func spawnModeCheck(root string) ([]string, map[string]struct{}) {
 		}
 		var paths []string
 		_ = filepath.Walk(dir, func(p string, fi os.FileInfo, walkErr error) error {
-			if walkErr == nil && !fi.IsDir() && strings.HasSuffix(p, ".md") {
+			if walkErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", p, walkErr))
+				return nil
+			}
+			if !fi.IsDir() && strings.HasSuffix(p, ".md") {
 				paths = append(paths, p)
 			}
 			return nil
@@ -92,6 +96,7 @@ func spawnModeCheck(root string) ([]string, map[string]struct{}) {
 			rel := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
 			data, readErr := os.ReadFile(path)
 			if readErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", rel, readErr))
 				continue
 			}
 			text := string(data)
