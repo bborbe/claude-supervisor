@@ -45,5 +45,5 @@ rule: a short call is killed by the harness before the script answers, and an in
 `timeout=` cannot rescue it.
 
 ⚠️ **`commands/open.md` no longer documents this invocation.** Commit `dcd2d991` made it a
-thin caller of the wrapper's open endpoint, and `scripts/check-open-hand-run.py` now forbids
+thin caller of the wrapper's open endpoint, and `claude-wrapper check open-hand-run` now forbids
 `topic-spawn.py` there — so this block is the invocation's only written home in the plugin.

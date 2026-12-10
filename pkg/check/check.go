@@ -28,10 +28,13 @@ type Func func(root string, args []string, stdout, stderr io.Writer) int
 var registry = map[string]Func{
 	"acting-legs":          runActingLegs,
 	"bucket-clause":        runBucketClause,
+	"gate-class-order":     runGateClassOrder,
 	"goal-row-clause":      runGoalRowClause,
+	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
 	"necessity-templates":  runNecessityTemplates,
+	"open-hand-run":        runOpenHandRun,
 	"own-parks-routing":    runOwnParksRouting,
 	"provenance-sentence":  runProvenanceSentence,
 	"recording-step":       runRecordingStep,
@@ -42,6 +45,7 @@ var registry = map[string]Func{
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,
+	"wrote-nothing":        runWroteNothing,
 }
 
 // Run dispatches one check by name and returns its exit code. An unknown or
