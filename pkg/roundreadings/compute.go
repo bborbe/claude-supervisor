@@ -119,7 +119,7 @@ type ComputeInput struct {
 // 2026-11-08: 38 vault-relative member paths resolved to nothing, synthesising 38 `clear`
 // rows while 543 real task rows — 387 carrying a session id — went unseen. An unresolved
 // member is routed to the unread vocabulary instead.
-func Compute(in ComputeInput) Document {
+func Compute(ctx context.Context, in ComputeInput) Document {
 	attentionDir := in.AttentionDir
 	if attentionDir == "" {
 		attentionDir = StateDir("")
@@ -142,7 +142,7 @@ func Compute(in ComputeInput) Document {
 	unresolved := unresolvedMembers(in.Members, matched)
 
 	gated, joinState, joinError := GatedSessionsFromPanes(
-		context.Background(), in.Feed, attentionDir, in.Endpoint)
+		ctx, in.Feed, attentionDir, in.Endpoint)
 	feedState := WorstState(orDefault(in.Feed.State, FeedStateUnread), joinState)
 
 	probes := make([]Probe, 0, 2)

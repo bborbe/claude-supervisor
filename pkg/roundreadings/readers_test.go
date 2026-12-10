@@ -903,6 +903,45 @@ var _ = ginkgo.Describe("round-readings", func() {
 			gomega.Expect(got).To(gomega.Equal(test.ExpectTS), test.Name)
 		}
 	})
+	ginkgo.It("refuses a session id that would escape the attention directory", func() {
+		// The id is task-file state, not a directory entry, so it is caller-supplied.
+		// A marker planted one level up is readable only by an id carrying `..`.
+		parent := ginkgo.GinkgoT().TempDir()
+		directory := filepath.Join(parent, "attention")
+		gomega.Expect(os.MkdirAll(directory, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(parent, "victim.denial.json"),
+			[]byte(`{"ts":1}`), 0o600)).To(gomega.Succeed())
+
+		gomega.Expect(DenialMarkers([]string{"../victim"}, directory)).To(gomega.BeEmpty())
+		_, ok := MarkerTS(map[string]interface{}{}, directory, "../victim")
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+	ginkgo.It("keeps a record that straddles a chunk boundary intact", func() {
+		// ReadRecentTail walks the file in 400 KB chunks and concatenates them. A
+		// separator at the join splits this record in two, both halves fail to
+		// parse, and the abort inside it is dropped — the undercount that reads a
+		// dead channel as healthy.
+		filler := `{"timestamp":"2026-12-10T10:00:00Z"}` + "\n"
+		abortLine := `{"timestamp":"2026-12-10T10:00:00Z","message":{"content":[` +
+			`{"type":"tool_result","is_error":true,` +
+			`"content":"permission request failed: Stream closed"}]}}` + "\n"
+
+		prefix := strings.Repeat(filler, 2000/len(filler))
+		suffixLen := 400000 - len(abortLine) + 100
+		suffix := strings.Repeat(filler, suffixLen/len(filler))
+		suffix += strings.Repeat(" ", suffixLen-len(suffix))
+
+		// The chunk boundary lands inside abortLine: it starts at len(prefix) and
+		// the boundary sits 100 bytes into it.
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "transcript.jsonl")
+		gomega.Expect(os.WriteFile(path,
+			[]byte(prefix+abortLine+suffix), 0o600)).To(gomega.Succeed())
+
+		tail, ok := ReadRecentTail(path, float64(PermChannelWindowS))
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(ChannelAborts(tail, float64(PermChannelWindowS))).To(gomega.Equal(1))
+	})
 	ginkgo.It("reduces a subject to a slug and a readings path like the Python did", func() {
 		fixture := loadTrackedCases()
 		for _, test := range fixture.Slug {
@@ -1129,7 +1168,7 @@ var _ = ginkgo.Describe("round-readings", func() {
 				State:        test.Feed.State,
 				Error:        test.Feed.Error,
 			}
-			doc := Compute(ComputeInput{
+			doc := Compute(context.Background(), ComputeInput{
 				Subject:        "subject",
 				Members:        test.Members,
 				Tracked:        tracked,
