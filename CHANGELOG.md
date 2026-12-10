@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.431.0
 
 - feat: **the crashed-managers card runs in Go; the Python script is deleted.** `scripts/crashed-managers.py` is ported to `pkg/crashed_managers.go` and exposed as `claude-wrapper -crashed-managers-mode {json,post}`; a parity fixture replays identical inputs through both the Python reference (while it exists) and the Go scan and compares the `--json` output, and one fixture fails when the Go path is deliberately broken. The two retained predicates the Python file also carried (`goals_section`, `declares`) moved verbatim into `scripts/owner.py`, and `fleet-board.py` now loads them from there, so no Python file imports the deleted script. `commands/steps/voice-notify.md` invokes the Go mode. Change set: `pkg/crashed_managers*.go`, `main_crashed_managers.go`, `main.go`, `scripts/owner.py`, `scripts/fleet-board.py`, `scripts/close-worker.py`, `scripts/manager-liveness.py`, `commands/steps/voice-notify.md`, `commands/steps/topic-resolve.md`, and the deleted `scripts/crashed-managers.py` + its test.
 
