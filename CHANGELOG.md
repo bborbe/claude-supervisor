@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **the three live lint checks the Python inventory dispositioned `delete` now run as Go.** `check-round-split`, `check-takeover-tier` and `check-topic-goal-row-legend` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus two tests are deleted. The inventory's `delete` disposition rested on a zero-hit caller search that missed the Makefile, where all three are live quality-gate prerequisites (`Makefile:196` `check: … check-topic-goal-row-legend` with `Makefile:237` `test: check …`; `Makefile:260` `precommit:` lists `check-round-split` and `check-takeover-tier`), so deleting them without a replacement would have dropped three gates. Parity is pinned by `pkg/check/round_split_test.go`, `takeover_tier_test.go` and `topic_goal_row_legend_test.go` (fixture specs plus a shipped-tree spec per check). Task: 53f81648-47dc-44a6-9e5c-de7c9b3e45d4
+- fix: **The reaper's anchored-task scan serves a task page's frontmatter from memory while its `(mtime, size)` pair is unchanged.** `dirAnchoredTaskResolver.Resolve` re-parsed every page in every configured `25 Tasks` directory for every live session, once per reaper tick — measured 2026-12-10 on the live daemon over 15 309 pages × N sessions, with `readFrontmatter` at 24.5 % of all CPU samples (90 % of it from `Resolve`) and the garbage it made driving GC to a further ~34 %. `pkg/frontmatter_cache.go` keys the cache on `(absolute path, mtime, size)` — the mtime compared with `time.Time.Equal`, i.e. at full filesystem precision, so a same-second in-place rewrite is still noticed — drops an entry when the stat fails, and `retain`s only the pages the directory's current listing carries, so the cache stays bounded by the pages actually on disk. Pinned by `pkg/frontmatter_cache_test.go`: an unchanged page is served without a second read, a same-size rewrite with a moved mtime re-reads, a deleted page is forgotten, and the real `TerminalTaskReaper` still reaps a task completed between ticks and resolves one created between them. Task: 8C4D1E62-7A93-4B18-9F52-3E6A0D7B1C48
 
 ## v0.439.0
 
@@ -22,6 +23,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 - feat: pkg/sessioncensus reads each live session's entrypoint, anchor page and manager name in-process, and classifies a headless manager as invalid
 - feat: pkg/sessioncensus reads the fleet coverage family from flagged-rows.py, sums per-session output tokens over 15 minutes, and writes the census log line
+- fix: flagged tick reads at once after a start, retries a failed read every 30s until the first live read lands, and ticks as soon as it does — a family no longer abstains (no-read-since-start) for a whole interval when vault-api restarts alongside the wrapper
 
 ## v0.438.0
 
