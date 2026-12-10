@@ -299,7 +299,7 @@ const ClusterReachabilityTTL = 60 * time.Second
 
 // ClusterHeartbeatDir resolves the heartbeat store's directory the way
 // `live-workers.py`'s `heartbeat_dir()` does: `SUPERVISOR_HEARTBEAT_DIR`, then
-// `XDG_STATE_HOME`, then `~/.local/state`, each under
+// `XDG_STATE_HOME`, then the per-user local state directory, each under
 // `claude-supervisor/live`.
 //
 // ⚠️ A reader that resolved a different path than the writer would report a
@@ -321,8 +321,8 @@ func ClusterHeartbeatDir() string {
 }
 
 // DefaultProjectsDir resolves where transcripts live: `<config>/projects`, with
-// config = `$CLAUDE_CONFIG_DIR` or `~/.claude`. It is the Python's
-// `_projects_dir`.
+// config = `$CLAUDE_CONFIG_DIR` or the per-user Claude config directory. It is
+// the Python's `_projects_dir`.
 func DefaultProjectsDir() string {
 	config := os.Getenv("CLAUDE_CONFIG_DIR")
 	if config == "" {
