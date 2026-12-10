@@ -34,7 +34,7 @@ against the 1 024 B cap. A rule the delegate can re-read and override is not a b
 check is what holds it:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/check-handback-size.py \
+claude-wrapper check handback-size \
   --transcript ~/.claude/projects/*/<this session id>/subagents/agent-<agentId>.jsonl
 gate_rc=$?
 ```

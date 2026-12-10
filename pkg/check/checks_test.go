@@ -137,12 +137,12 @@ var _ = ginkgo.Describe("inflight-limb", func() {
 
 var _ = ginkgo.Describe("round-gate-exit-code problems", func() {
 	const good = "Some prose.\n\n```bash\n" +
-		"python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/check-handback-size.py \\\n" +
+		"claude-wrapper check handback-size \\\n" +
 		"  --transcript ~/.claude/projects/*/<this session id>/subagents/agent-<agentId>.jsonl\n" +
 		"gate_rc=$?\n```\n"
 	const piped = "```bash\n" +
-		"python3 \"$P/check-handback-size.py\" --transcript \"$T\" 2>&1 | tail -5; echo \"size_exit=$?\"\n```\n"
-	const noCapture = "```bash\npython3 \"$P/check-handback-size.py\" --transcript \"$T\"\n```\n"
+		"claude-wrapper check handback-size --transcript \"$T\" 2>&1 | tail -5; echo \"size_exit=$?\"\n```\n"
+	const noCapture = "```bash\nclaude-wrapper check handback-size --transcript \"$T\"\n```\n"
 	const absent = "```bash\npython3 \"$P/some-other-check.py\"\n```\n"
 
 	ginkgo.It("passes a clean block", func() {
@@ -164,13 +164,13 @@ var _ = ginkgo.Describe("round-gate-exit-code problems", func() {
 	ginkgo.It("fails an absent gate", func() {
 		problems := roundGateProblems(absent)
 		gomega.Expect(problems).To(gomega.HaveLen(1))
-		gomega.Expect(problems[0]).To(gomega.ContainSubstring("no `check-handback-size.py` invocation"))
+		gomega.Expect(problems[0]).To(gomega.ContainSubstring("no `check handback-size` invocation"))
 	})
 
 	ginkgo.It("reads a backslash continuation as one logical line", func() {
 		gate := make([]string, 0, 1)
 		for _, line := range logicalLines(good) {
-			if strings.Contains(line, "check-handback-size.py") {
+			if strings.Contains(line, "check handback-size") {
 				gate = append(gate, line)
 			}
 		}
