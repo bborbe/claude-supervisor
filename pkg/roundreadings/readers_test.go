@@ -128,13 +128,6 @@ func headlessResult(test readerCase) []interface{} {
 	return []interface{}{masked, true}
 }
 
-// feedCase is one who-needs-me payload and the reduction the Python produced.
-type feedCase struct {
-	Name    string                 `json:"name"`
-	Payload map[string]interface{} `json:"payload"`
-	Expect  map[string]interface{} `json:"expect"`
-}
-
 func loadFeedCases() []feedCase {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
 		"round_readings_feed.json"))
@@ -145,7 +138,14 @@ func loadFeedCases() []feedCase {
 	return cases
 }
 
-var _ = ginkgo.Describe("round-readings readers parity", func() {
+// feedCase is one who-needs-me payload and the reduction the Python produced.
+type feedCase struct {
+	Name    string                 `json:"name"`
+	Payload map[string]interface{} `json:"payload"`
+	Expect  map[string]interface{} `json:"expect"`
+}
+
+var _ = ginkgo.Describe("round-readings", func() {
 	ginkgo.It("matches the captured Python output", func() {
 		for _, test := range loadReaderCases() {
 			switch test.Call {
