@@ -149,7 +149,11 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 		cfg:    cfg,
 		now:    stamp.Time(),
 		shared: sweepgate.NewSharedReads(),
-		states: pkg.NewSubjectStateReader(cfg.WorkerManagerDir, cfg.StateDir, cfg.Now),
+		// WithVaults, not the bare constructor: the page's `running` is the
+		// preferred stand-down signal and the bare reader sees only the markers.
+		// A census reading markers alone would disagree with the tick and the wake
+		// guard about whether a manager is stood down.
+		states: pkg.NewSubjectStateReaderWithVaults(cfg.WorkerManagerDir, cfg.StateDir, c.vaults, cfg.Now),
 	}
 	reader.vaultPaths, reader.vaultsErr = c.vaultPaths(ctx)
 	// Probe every vault root once, before the per-manager reads. A daemon that
