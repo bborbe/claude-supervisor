@@ -1,11 +1,12 @@
 # The stop endpoint
 
-`POST /api/1.0/stop` is the operator's Stop click from vault-ui. It stands one
-task, goal or topic page down, clears its flag and closes its recorded session.
-There is no owner check: the click is the operator's own act. Loopback-only,
-JSON, a bounded body and no write deadline — the fleet routes' gate, shared with
-`POST /api/1.0/managers/park`, because the close can outlast the server's 60 s
-WriteTimeout.
+`POST /api/1.0/stop` is the operator's Stop click from vault-ui. It clears one
+task, goal or topic page's `running` field and closes its recorded session. The
+flag is never touched: a stopped flagged row has `running` set again by the next
+tick and is reopened, an unflagged one stays closed. There is no owner check: the
+click is the operator's own act. Loopback-only, JSON, a bounded body and no write
+deadline — the fleet routes' gate, shared with `POST /api/1.0/managers/park`,
+because the close can outlast the server's 60 s WriteTimeout.
 
 ## Request
 
@@ -29,32 +30,22 @@ is queued is a `500` and nothing was written.
 
 Once the slot is held the whole stop runs under a 4-minute bound (`StopTimeout`)
 detached from the request: a client that disconnects does not stop close-worker.py
-halfway. Every vault-cli and script call runs under that bound (each script also
-under its own runner timeout; close-worker.py under `CloseWorkerTimeout`, 3 min).
+halfway. Every vault-cli and script call runs under that bound (close-worker.py
+also under its own runner timeout, `CloseWorkerTimeout`, 3 min).
 
 ## Steps, in order
 
 1. **Read the session** — `vault-cli --vault <vault> <kind> get -- <name> claude_session_id`.
    It runs first and is the page-existence check. A failed read →
    `refused:page-unreadable` with that step's output (vault-cli's stderr
-   included) as `detail`, and **nothing is written**: no marker, no flag change,
-   no close.
-2. **Stand-down markers** — what `/supervisor:stop <name>` does by name:
-   - every kind: `<python> <scripts>/manager-liveness.py --stop --subject=<name> --branch=<kind>`
-   - task: also `<python> <scripts>/task-standdown.py --subject=<name> --vault=<vault>`
-   - goal: also `<python> <scripts>/goal-standdown.py --subject=<name> --vault=<vault>`
-   - topic: the marker only; no page script exists.
-
-   `<scripts>` is the directory of `--close-worker-script`, so the marker scripts
-   come from the same claude-supervisor install as the close. A stand-down
-   step is OK only on exit 0 with the verdict `stopped`; `no-task`, `no-goal`,
-   `ambiguous` and `cannot-tell` are failed steps, and the stop goes on.
-3. **Clear the flag** — `vault-cli --vault <vault> <kind> set --by operator -- <name> flag false`
-   (`--by` is omitted for a topic, whose `set` does not take it). A failure is a
-   failed step; the stop goes on.
+   included) as `detail`, and **nothing is written**: no `running` write, no
+   close.
+2. **Clear `running`** — `vault-cli --vault <vault> <kind> set -- <name> running false`.
+   No flag change, no stand-down marker, no `stopped`/`stop_date` page field, no
+   `.stopped` state file. A failure is a failed step; the stop goes on.
 
    An empty session from step 1 → `stopped`, no close.
-4. **Close** — first the daemon's own child table (`Supervisor.Get`), because
+3. **Close** — first the daemon's own child table (`Supervisor.Get`), because
    close-worker.py reads only the supervisor registry and refuses a
    wrapper-spawned headless child `unknown-session-id`, even one that has
    already exited. A session the table holds is closed here, with
@@ -101,18 +92,17 @@ Every well-formed request is `200`:
   "session_id": "<sid or empty>",
   "result": "stopped | closed | refused:<token>",
   "detail": "…",
-  "steps": [{"step": "stop-marker", "ok": true, "output": "…"}]
+  "steps": [{"step": "clear-running", "ok": true, "output": "…"}]
 }
 ```
 
-Step names, in run order: `read-session`, `stop-marker`, `task-standdown`,
-`goal-standdown`, `clear-flag`, `close`. A failed step's `output` carries the
-command's stderr, so the real reason is visible.
+Step names, in run order: `read-session`, `clear-running`, `close`. A failed
+step's `output` carries the command's stderr, so the real reason is visible.
 
-**`result` does not summarise the steps.** A failed marker, stand-down or flag
-step does not stop the run: the stop still closes the session and answers `200`
-with `result: closed` (or `stopped`). A caller that needs every write to have
-landed reads `steps[].ok`, not `result` alone.
+**`result` does not summarise the steps.** A failed `running` step does not stop
+the run: the stop still closes the session and answers `200` with `result:
+closed` (or `stopped`). A caller that needs every write to have landed reads
+`steps[].ok`, not `result` alone.
 
 ## Log line
 
@@ -130,18 +120,16 @@ stays one line.
 
 ## Environment
 
-The marker, stand-down and close-worker.py scripts run with the daemon's own
-environment; `pkg.ScriptRunner` takes no per-call environment, so
-`CLAUDE_CODE_SESSION_ID` is not stripped from it. That is safe on the assumption
-that the daemon itself runs outside any Claude Code session (launchd), so the
-variable is unset in its environment; a daemon started from inside a session
-would hand that session's id to the scripts.
+close-worker.py runs with the daemon's own environment; `pkg.ScriptRunner` takes
+no per-call environment, so `CLAUDE_CODE_SESSION_ID` is not stripped from it.
+That is safe on the assumption that the daemon itself runs outside any Claude
+Code session (launchd), so the variable is unset in its environment; a daemon
+started from inside a session would hand that session's id to the script.
 
 ## Idempotent
 
-Every step can run twice: a second call re-writes the markers, re-clears the
-flag and retries the close. That is how vault-ui's Close button retries a
-refused close.
+Every step can run twice: a second call re-clears `running` and retries the
+close. That is how vault-ui's Close button retries a refused close.
 
 ## Auto-close on a held or deferred row
 
@@ -151,11 +139,11 @@ that is at `status: hold`, or deferred more than 15 minutes out
 The tick runs `Stopper.CloseGuarded` on each such page's recorded session once
 per tick, so a live session that outlived the stop stops holding a fleet slot.
 
-`CloseGuarded` is `Stop` without steps 2 and 3: no stand-down markers, no flag
-clear. It takes the same one-at-a-time slot as `Stop` (so it never closes a
-session a drive is typing into or a park is closing), then runs the same close
-path — the daemon's own child table first, then `close-worker.py` — so the same
-guards and the same refusal tokens apply:
+`CloseGuarded` is `Stop` without the `running` clear. It takes the same
+one-at-a-time slot as `Stop` (so it never closes a session a drive is typing
+into or a park is closing), then runs the same close path — the daemon's own
+child table first, then `close-worker.py` — so the same guards and the same
+refusal tokens apply:
 
 - `refused:gate-held` — parked on an unanswered permission or question;
 - `refused:busy-target` — mid-turn, or idle with a pending turn;

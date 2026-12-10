@@ -95,13 +95,14 @@ file, **still holds a row**. Removing the fallback belongs to
 [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]],
 not here.
 
-⚠️ **Nothing in the stop path clears `running` yet.** `managerfleet/stop.go` and
-the `task-/goal-standdown.py` scripts still clear only `flag` and write
-`stopped`/`stop_date`/`.stopped`, so a row the tick opened keeps `running` and is
-reopened on the next tick even after a Stop. That is the sibling task
-[[supervisor stop Clears running and Writes No .stopped Marker]]'s arm and is out
-of scope here; until it lands, the two mechanisms to keep a row down are a future
-`defer_date` and `status: hold`. A stopped page is not one of them.
+**The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
+`running` field and closes its session (the flag is untouched), so a row the tick
+opened is not reopened after a Stop until the flag sets `running` again. The
+stop-marker, stand-down and clear-flag steps are gone; the legacy
+`stopped`/`stop_date`/`.stopped` READERS stay until
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]].
+The two mechanisms to keep a row down are a future `defer_date` and
+`status: hold`.
 
 A row that is **not flagged** is eligible only through `running`. The provenance
 refusal is therefore skipped for an unflagged running row: there is no flag to
