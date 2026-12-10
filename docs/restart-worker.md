@@ -1,5 +1,12 @@
 # restart-worker.py
 
+⚠️ **The kill+resume this page was written about lives in `claude-wrapper`'s `restart_session`
+verb now** (`claude-wrapper --restart-session`, `pkg/restart.go`); `restart-worker.py` is the
+guard library its sibling scripts import. The refusal table below describes the tokens the
+restart serves, wherever the code that raises them lives — read it as the contract, not as a
+map of this one file. The `--fresh-prompt*` flags named in the Usage section went with the
+resume path; a worker's opening turn is now composed by the verb itself.
+
 Restart ONE stale idle session — worker **or manager** — under a narrow allow rule.
 
 A manager's standing mandate (`65 Runbooks/Manager Session.md` § Gate triage class A)
@@ -57,7 +64,7 @@ path is read from `SUPERVISOR_LOAD_PATH`, else
 
 A refusal is a printed reason, never a traceback.
 
-## The ten refusals
+## The restart refusals
 
 Each exits `1` with its token as the first line of stdout. Every one fires **before**
 anything is signalled, so no code path reaches `os.kill` on a target it has not cleared.
@@ -72,8 +79,8 @@ anything is signalled, so no code path reaches `os.kill` on a target it has not 
 | `role-undetermined` | No role signal could be read. | Fail closed. An unreadable index proves nothing about a role; never assume worker. |
 | `stale-load-path` | None of the three inputs — newest load-path copy, the worker's MCP config file(s), the launcher script — is newer than the session's own start, or the session carries no parseable start time. | Nothing would load differently — the restart buys nothing. |
 | `task-terminal` | The session's anchored task reads `completed`, `aborted` or `hold`, or carries a `defer_date` in the future. The message names the session id, the task and its status. | The work is finished, so a resume restarts a session for a closed task and undoes the close. Measured 2026-11-11: session `2e540d65` was reaped at 07:18:34Z with a `completed` task and was live again at 07:33:55Z. The status is read from disk at resume time, never from a census taken earlier in the round — a task that flips between enumeration and the spawn must be refused. |
-| `no-task-anchor` | `--fresh-prompt-task` was asked for, and `close-worker.py::find_task` resolves no task for this session. | A fresh session starts with no conversation, so its first turn is the only thing that can bind it to work. An unanchored restart spends a spawn slot to produce a session that drives nothing — the exact failure the flag exists to prevent. |
-| `task-handed-off` | `--fresh-prompt-task` was asked for, and the task has moved to a successor. | Restarting would put a second worker on a row this session no longer owns. |
+| `no-task-anchor` | A resume needed an opening turn composed from the session's own task, and no task claims it (absent or unreadable). The verb's `restartPrompt` returns it; a caller-supplied `prompt` never reaches this refusal. | A resumed session starts with no conversation, so its first turn is the only thing that can bind it to work. An unanchored resume spends a spawn slot to produce a session that drives nothing. |
+| `task-handed-off` | A resume needed an opening turn composed from the session's own task, and that task has moved to a successor — its `claude_session_id:` names another session while ours survives only in `metrics_sessions`. | Restarting would put a second worker on a row this session no longer owns. |
 
 ## Operational failures — not refusals
 
@@ -81,8 +88,8 @@ Exit `1` with an `❌ error:` prefix is an **operational failure**, not a refusa
 target. The one case today is `PermissionError` from `os.kill`: the pid resolved and the
 session id is known, but the caller may not signal it. It is deliberately *not* reported
 under a refusal token — reporting it as `unknown-session-id` would send the operator
-hunting for a typo in an id that was in fact found. The ten tokens above stay exactly
-ten; this is a different class of failure, and the prefix is what distinguishes them.
+hunting for a typo in an id that was in fact found. The tokens above stay exactly
+those; this is a different class of failure, and the prefix is what distinguishes them.
 
 ## How "stale" is decided
 
