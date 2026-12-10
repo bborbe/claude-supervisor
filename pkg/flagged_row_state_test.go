@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,7 +186,7 @@ var _ = ginkgo.Describe("row state", func() {
 
 		ginkgo.It("print every state on the line, including a zero", func() {
 			gomega.Expect(formatRowStateCounts(RowStateCounts{Running: 3, Broken: 0})).
-				To(gomega.Equal("running=3,waiting-on-operator=0,waiting=0,broken=0"))
+				To(gomega.Equal("running=3,waiting-on-operator=0,waiting=0,gone=0,broken=0"))
 		})
 	})
 
@@ -698,12 +700,231 @@ var _ = ginkgo.Describe("row state", func() {
 		})
 	})
 
+	// A row whose session directory is gone has no artifact left to judge: the
+	// closer read answers "" whether the session said nothing or is no longer on
+	// disk, so the store is what separates the two. These drive a real store on a
+	// temp directory — the absence under test is a filesystem fact, never a struct
+	// flag a caller could set by mistake.
+	ginkgo.Describe("a row whose session store is gone", func() {
+		goneRow := func() FlaggedRow {
+			return FlaggedRow{
+				Vault:        "personal",
+				Kind:         "task",
+				Name:         "gone-row",
+				SessionID:    "gone-session-1",
+				Phase:        "execution",
+				Met:          "1/2",
+				ProgressHash: "h1",
+				Flag:         true,
+			}
+		}
+		// newTick builds a tick whose store root EXISTS and holds no session
+		// directory at all — the pruned-store case.
+		newTick := func(root string) *FlaggedTick {
+			dir := ginkgo.GinkgoT().TempDir()
+			return &FlaggedTick{
+				CacheDir: dir,
+				Sessions: NewSessionStore(filepath.Join(dir, root)),
+				Logf:     func(string, ...any) {},
+			}
+		}
+		existingRootTick := func() *FlaggedTick {
+			dir := ginkgo.GinkgoT().TempDir()
+			root := filepath.Join(dir, "sessions")
+			gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+			return &FlaggedTick{
+				CacheDir: dir,
+				Sessions: NewSessionStore(root),
+				Logf:     func(string, ...any) {},
+			}
+		}
+
+		ginkgo.It("classifies a progress-stalled row as gone, not broken", func() {
+			tick := existingRootTick()
+			result := &FlaggedTickResult{
+				Skipped: []string{"gone-session-1: " + reasonProgressStalled},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{goneRow()}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			// The wire values, not the constants: this spec must compile and fail on
+			// the pre-change code, where `gone` / `session-store-gone` do not exist
+			// yet. A constant here would make the red a compile error instead.
+			gomega.Expect(string(entries[0].State)).To(gomega.Equal("gone"))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal("session-store-gone"))
+		})
+
+		// The regression half: a session directory that EXISTS with an empty events
+		// file is a session that said nothing, not one that is gone. Its reading must
+		// not change.
+		ginkgo.It("still reads a row whose events file is empty as before", func() {
+			tick := existingRootTick()
+			sessionDir := tick.Sessions.Dir("gone-session-1")
+			gomega.Expect(os.MkdirAll(sessionDir, 0o700)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(sessionDir, sessionEventsName), nil, 0o600,
+			)).To(gomega.Succeed())
+			result := &FlaggedTickResult{
+				Skipped: []string{"gone-session-1: " + reasonProgressStalled},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{goneRow()}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(reasonProgressStalled))
+		})
+
+		// A named observable is the more specific reading and must win over the
+		// missing store, so the gone arm cannot swallow a real wait.
+		ginkgo.It("keeps a live blocker as waiting even when the store is gone", func() {
+			tick := existingRootTick()
+			row := goneRow()
+			row.BlockedBy = []string{"[[Live Blocker]]"}
+			result := &FlaggedTickResult{
+				Skipped: []string{"gone-session-1: " + reasonBlocked},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{row}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateWaiting))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal(reasonBlocked))
+		})
+
+		ginkgo.It("never calls a row with no recorded session gone", func() {
+			tick := existingRootTick()
+			row := goneRow()
+			row.SessionID = ""
+			result := &FlaggedTickResult{
+				Skipped: []string{"personal/task/gone-row: " + reasonProgressStalled},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{row}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+		})
+
+		// The whole-board guard: a state directory that is missing altogether makes
+		// every session's directory absent at once. That is a misconfiguration, not
+		// evidence, and it must not turn a board of real failures into zero.
+		ginkgo.It("does not call a row gone when the store root itself is missing", func() {
+			tick := newTick("absent-sessions")
+			result := &FlaggedTickResult{
+				Skipped: []string{"gone-session-1: " + reasonProgressStalled},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{goneRow()}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateBroken))
+		})
+	})
+
 	ginkgo.Describe("the snapshot", func() {
 		ginkgo.It("reports no snapshot before the first tick, so a reader cannot see a false zero", func() {
 			tick := &FlaggedTick{OwnVault: DaemonVault{Name: "private-personal"}}
 			snapshot, ok := tick.FlaggedStates()
 			gomega.Expect(ok).To(gomega.BeFalse())
 			gomega.Expect(snapshot.Family).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("publishes no classification when the tick served a set read by a previous process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tickAt := readAt.Add(2 * time.Minute)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(tickAt),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.Equal("no-read-since-start"))
+			// The time is the abstention's own tick, not the zero time: a zero time is
+			// not a reading.
+			gomega.Expect(snapshot.TickedAt).To(gomega.Equal(tickAt))
+		})
+
+		ginkgo.It("publishes a genuine zero when the read completed in this process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(readAt.Add(time.Second)),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.store([]FlaggedRow{}, nil, time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.BeEmpty())
+			gomega.Expect(snapshot.Total).To(gomega.Equal(0))
+		})
+
+		ginkgo.It("names the abstention on the tick line without a failed-read field", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=no-read-since-start")))
+			gomega.Expect(lines).NotTo(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained:")))
+		})
+
+		ginkgo.It("keeps the read-failure field and the abstention on separate lines", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+			// A failed read leaves the disk-served set in place, so the tick both
+			// abstains and reports the failure.
+			cache.store(nil, stderrors.New("boom"), time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=read-error")))
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained: no-read-since-start")))
 		})
 
 		ginkgo.It("serves the stored tick and is not changed by a later edit to the caller's slice", func() {

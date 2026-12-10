@@ -2302,7 +2302,7 @@ class WorkSignal(unittest.TestCase):
         """EXITED must not steal the STALE population — that would drop dead managers.
 
         Every consumer acts on STALE / INVALID only (the `--check` sweep, `topic-keepalive.py`
-        and `crashed-managers.py`). If a dead manager with a stale cadence read EXITED instead,
+        and the crashed-managers card). If a dead manager with a stale cadence read EXITED instead,
         it would leave both the alert set and the restart set — the opposite of what this
         change is for. EXITED is the narrow answer for a record that still looks HEALTHY.
         """

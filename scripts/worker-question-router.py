@@ -161,14 +161,22 @@ def valid_session_id(session_id):
 
 
 def classify(session_id, environ=None):
-    """`(verdict, reason)` — `("worker", "")` only for a spawned, non-manager, non-human tab session.
+    """`(verdict, reason)` — `("worker", "")` only for a spawned, non-manager, non-human, non-headless tab session.
 
     The ledger is the authority (`session-ownership.py`): an unreadable ledger is
     UNKNOWN and allows the modal, a session with no record is a manager (the
     operator's own or one started by hand), `role: manager` and `role: human` are
-    excluded explicitly, and only `entrypoint: cli` is a tab. Every branch that
-    is not a worker returns the reason it is not, so a record can never leave the
-    routing question ambiguous.
+    excluded explicitly, a ledger `mode: headless` session is excluded (its
+    question already parks for its manager), and only `entrypoint: cli` is a tab.
+    Every branch that is not a worker returns the reason it is not, so a record
+    can never leave the routing question ambiguous.
+
+    ⚠️ **The ledger `mode` is consulted BEFORE the live entrypoint, and it wins.**
+    The live `CLAUDE_CODE_ENTRYPOINT` is not proof of a tab: a headless-spawned
+    session resumed under another launcher carries both entrypoints and reports
+    `cli` at question time. Measured 2026-12-07/08: two ledger `mode: headless`
+    sessions reported `cli`, were routed, had no covering manager, and timed out
+    as `no_covering_manager` — the two coverage gaps in the 2026-12-10 reading.
     """
     env = environ if environ is not None else os.environ
     try:
@@ -182,6 +190,8 @@ def classify(session_id, environ=None):
         return "allow", "not-a-worker"
     if ownership.is_human(session_id, ledger):
         return "allow", "operator-session"
+    if ownership.is_headless(session_id, ledger):
+        return "allow", "headless-session"
     if (env.get(ENTRYPOINT_ENV) or "").strip() != "cli":
         return "allow", "not-a-tab-session"
     return "worker", ""
