@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -183,30 +182,28 @@ func (r *TickRunner) baselineTick(cfg Config, statePath string) bool {
 	return time.Time(clock.Now()).Sub(info.ModTime()) > 2*interval
 }
 
-// Wake runs the configured wake command for a verdict change.
+// Wake runs the configured wake for a verdict change.
 //
 // It is the port of the vault script's stdout CHANGE line: the vault sweep-gate.py
 // woke a manager by printing a line a Monitor read; the Go tick has no Monitor, so
-// on ExitChange it invokes manager-wake.py directly, which resolves the subject's
-// manager pane and types the wake prompt. A no-op when no command is configured.
+// on ExitChange it types the wake prompt into the subject's manager pane. A no-op
+// when no wake is configured.
 // Exported as a function (not only a method) so the one-shot tick mode in main can
 // invoke it too — that mode calls Tick directly and bypasses TickRunner.
 func Wake(ctx context.Context, cfg Config, logf func(format string, args ...any)) {
-	if len(cfg.WakeCmd) == 0 {
+	if cfg.Wake == nil {
 		return
 	}
 	wakeCtx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
-	args := append(append([]string{}, cfg.WakeCmd[1:]...),
-		"--vault", cfg.Vault, "--subject", cfg.Subject)
-	cmd := exec.CommandContext(wakeCtx, cfg.WakeCmd[0], args...) //nolint:gosec // argv is the operator-set --sweep-gate-wake-cmd flag plus the config's Vault/Subject, never user input
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		logf("sweep-gate %s: WAKE failed: %v (output: %s)",
-			cfg.Subject, err, strings.TrimSpace(string(out)))
+	line := cfg.Wake(wakeCtx, cfg.Subject, cfg.Vault)
+	if line == "" {
+		logf("sweep-gate %s: WAKE returned nothing", cfg.Subject)
 		return
 	}
-	logf("sweep-gate %s: WAKE ok (%s)", cfg.Subject, strings.TrimSpace(string(out)))
+	// The `WAKE ok (<line>)` shape is kept: the operator greps it, and the wake's own
+	// line rides inside the parentheses rather than replacing the wording.
+	logf("sweep-gate %s: WAKE ok (%s)", cfg.Subject, strings.TrimSpace(line))
 }
 
 // wake is the TickRunner's call site; it delegates to the exported Wake.
