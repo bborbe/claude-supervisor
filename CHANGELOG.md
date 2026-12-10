@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.441.0
 
 - feat: **`spawn-route-guard` runs as Go.** The PreToolUse Bash guard that refuses a hand-run `wezterm cli spawn` of a `role: agent` row, or of anything into the role map's Hold window, is ported to `claude-wrapper spawn-route-guard` with identical arguments, stdout, exit codes and JSONL record; `scripts/spawn-route-guard.py` and `scripts/tests/test_spawn_route_guard.py` are deleted, and `hooks/hooks.json` registers the Go command. Parity is pinned by `testdata/spawn-route-guard/parity.json`, captured from the Python before deletion — all 10 cases agree on decision, reason and exit code. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
