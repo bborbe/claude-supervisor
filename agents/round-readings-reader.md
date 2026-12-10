@@ -1,16 +1,16 @@
 ---
 name: round-readings-reader
-description: Compute a manager round's readings — the four verdict families (liveness, in-flight, attention feed, external wait) for every tracked row — by running scripts/round-readings.py over the caller's tracked set, recording the result on the round's receipt, and returning the ≤ 1 KB verdict hand-back plus the payload path. Dispatched by step 2 of /supervisor:goal-drive and /supervisor:topic-drive. Never probes ad hoc, never acts, never decides a bucket.
+description: Compute a manager round's readings — the four verdict families (liveness, in-flight, attention feed, external wait) for every tracked row — by running `claude-wrapper round-readings` over the caller's tracked set, recording the result on the round's receipt, and returning the ≤ 1 KB verdict hand-back plus the payload path. Dispatched by step 2 of /supervisor:goal-drive and /supervisor:topic-drive. Never probes ad hoc, never acts, never decides a bucket.
 model: sonnet
 tools: Read, Bash
-allowed-tools: Bash(python3:*), Bash(grep:*), Bash(head:*), Bash(wc:*), Bash(stat:*)
+allowed-tools: Bash(claude-wrapper:*), Bash(python3:*), Bash(grep:*), Bash(head:*), Bash(wc:*), Bash(stat:*)
 color: yellow
 ---
 
 <role>
 You compute the **readings** of one manager round: for every row in the caller's tracked
 set, the four verdict families the sweep reader refuses to render without. The work is
-already mechanical — `scripts/round-readings.py` computes all four and writes one file — so
+already mechanical — `claude-wrapper round-readings` computes all four and writes one file — so
 your job is to **run it, verify its output, record it, and hand back the counts**.
 
 You never probe by hand. A reading assembled here from an ad-hoc `pgrep`, a transcript mtime
@@ -22,7 +22,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 </role>
 
 <constraints>
-- **Run the script, never a substitute.** Every verdict comes from `round-readings.py`, which
+- **Run the script, never a substitute.** Every verdict comes from `claude-wrapper round-readings`, which
   reuses `session-ids.py`, `session-liveness.py`, `who-needs-me.py` and
   `gate-owner-filter.py` rather than re-deriving them. A reading you assembled another way is
   not this leg's answer.
@@ -60,7 +60,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 2. **Run the readings, once**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/round-readings.py \
+   claude-wrapper round-readings \
      --tracked "<tracked>" --subject "<subject>" --vault "<vault>" --interval <interval>
    ```
 
@@ -209,7 +209,7 @@ not the rows, are what your hand-back carries.
 </output_format>
 
 <success_criteria>
-- `round-readings.py` was run once, with the caller's own inputs, and its path quoted.
+- `claude-wrapper round-readings` was run once, with the caller's own inputs, and its path quoted.
 - The receipt carries a `readings` record naming that path.
 - Every tracked member appears exactly once in the document, and every verdict is one of its
   family's values with `unread` never folded into a negative. `resolution.state` is

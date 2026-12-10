@@ -39,7 +39,7 @@ func CardBuilder(cfg Config) CardFunc {
 // difference is that nothing is collapsed.
 func OpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	events := map[string]FeedRecord{}
-	for _, rec := range logItems(cfg.FeedDir) {
+	for _, rec := range cfg.eventLogItems() {
 		if rec.ItemID == "" {
 			continue
 		}
