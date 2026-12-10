@@ -203,7 +203,7 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		readAt := time.Now().Add(-time.Minute)
 		body, err := json.Marshal(map[string]any{
-			"version": 2, "read_at": readAt, "rows": []any{},
+			"version": pkg.FlaggedRowCacheVersion, "read_at": readAt, "rows": []any{},
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(os.WriteFile(

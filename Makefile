@@ -96,8 +96,8 @@ check-goal-row-clause: $(CHECK_BIN)
 check-topic-goal-row-legend: $(CHECK_BIN)
 	@$(CHECK_BIN) topic-goal-row-legend
 
-check-budget:
-	@python3 scripts/check-budget.py
+check-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) budget
 
 check-gate-class-order: $(CHECK_BIN)
 	@$(CHECK_BIN) gate-class-order

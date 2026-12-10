@@ -47,6 +47,22 @@ type TickRunner struct {
 	// armedLast is the armed set the previous pass derived, keyed by slug. It is
 	// what makes "newly armed" a fact about the arm rather than about a file.
 	armedLast map[string]bool
+
+	// events folds the attention event logs incrementally across ticks, so a
+	// subject's read costs one directory listing plus the bytes appended since
+	// the previous read instead of re-parsing every log. See eventLogCache.
+	events *eventLogCache
+}
+
+// eventSnapshotFor is this subject's one read of the event logs, taken when its
+// tick starts. It is per subject, not per pass, so every subject reads the feed
+// as fresh as it did before the cache: a pass over a dozen subjects runs for
+// minutes, and a pass-wide snapshot would hand the last subject a feed that old.
+func (r *TickRunner) eventSnapshotFor(ctx context.Context, feedDir string) *eventSnapshot {
+	if r.events == nil {
+		r.events = newEventLogCache()
+	}
+	return &eventSnapshot{records: r.events.items(ctx, feedDir)}
 }
 
 // Run ticks immediately, then waits one interval between passes.
@@ -148,6 +164,7 @@ func (r *TickRunner) passConfigs(ctx context.Context) []Config {
 // log line plus the tick file's mtime. A subject that fails is named through the
 // stderr line's prefix and the next subject still runs.
 func (r *TickRunner) tickSubject(ctx context.Context, cfg Config, shared *SharedReads) {
+	cfg.events = r.eventSnapshotFor(ctx, cfg.FeedDir)
 	logf := r.logfFor(cfg)
 	stderr := newLogWriter(logf, "sweep-gate "+cfg.Subject+": ")
 	reason := "digest differs"
