@@ -40,6 +40,7 @@ const necessityRetired = "<goal sentence|SC<n>|DoD<n>>"
 
 // necessityProductRow and necessitySummaryLine are the byte-identical pinned lines.
 const necessityProductRow = "product: <task> — output of <goal> SC<n>"
+
 const necessitySummaryLine = "Necessity: <M> needed · <K> not needed · <P> product — inverted set <M+K+P> of <N> tracked — over <topic page> (<member goals>)"
 
 // necessityVerifyRule is the consumer's serving-row rule, matched by containment.

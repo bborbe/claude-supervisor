@@ -158,6 +158,58 @@ var _ = ginkgo.Describe("progress stall predicate", func() {
 			)
 			gomega.Expect(held).To(gomega.BeFalse())
 		})
+
+		// A row whose session directory is gone has no artifact to stall on. The
+		// clock reads a `# Progress` hash, and a session that no longer exists will
+		// never write one — so arming it would hold the row behind a timer that can
+		// never clear.
+		ginkgo.It("does not hold a row whose session store is gone", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			root := filepath.Join(dir, "sessions")
+			gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+
+			row := stalledRow
+			row.SessionID = "gone-session-1"
+			// Seed the clock for the row's exact signal, so a row that reached the
+			// tracker would hold. Without this the first sighting fails open and the
+			// spec would pass on the pre-change code. The ledger set names the session
+			// as ended, so the one stall-free resume does not short-circuit the clock
+			// before it is read — the same state a pruned store leaves behind.
+			seedProgressStamp(dir, row.Key(), "h1|1/3", base)
+
+			tick := &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
+			_, held := tick.progressStalledHold(
+				context.Background(), row, base.Add(31*time.Minute), false,
+				map[string]struct{}{"gone-session-1": {}},
+			)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("arms no stall clock for a row whose session store is gone", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			root := filepath.Join(dir, "sessions")
+			gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+
+			row := stalledRow
+			row.SessionID = "gone-session-1"
+
+			tick := &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
+			_, held := tick.progressStalledHold(
+				context.Background(), row, base, false,
+				map[string]struct{}{"gone-session-1": {}},
+			)
+			gomega.Expect(held).To(gomega.BeFalse())
+
+			// Pre-change the first sighting stamped the clock for this key. The file
+			// must now carry no entry at all: an armed timer is the hold, even while
+			// the row is not held this tick.
+			body, err := os.ReadFile(filepath.Join(dir, progressStallFileName))
+			if err == nil {
+				var stamps map[string]progressStamp
+				gomega.Expect(json.Unmarshal(body, &stamps)).To(gomega.Succeed())
+				gomega.Expect(stamps).NotTo(gomega.HaveKey(row.Key()))
+			}
+		})
 	})
 
 	ginkgo.Describe("pageStallFields", func() {

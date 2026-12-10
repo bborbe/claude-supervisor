@@ -429,7 +429,7 @@ if [ "<kind>" = "task" ]; then
     REFUSE=1   # refuse THIS ROW: never send one whose hold state is unknown
   }
   if [ -n "$SID" ]; then
-    python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/session-holds.py" is-held "$SID"
+    claude-wrapper session-holds is-held "$SID"
     # exit 0 → held, reason on stdout · exit 1 → not held · exit 2 → bad target
   fi
 fi

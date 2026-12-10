@@ -52,7 +52,7 @@ nothing new, while opening one decides who supervises. Four rules follow:
 
 1. **A crashed or lapsed manager or worker is restarted automatically** — it already owns its
    subject, so the restart decides nothing new. ⚠️ **The fleet tier is the one exception: its
-   lapse is REPORTED, never restarted** (operator decision 2026-11-01). `scripts/fleet-keepalive.py`
+   lapse is REPORTED, never restarted** (operator decision 2026-11-01). `claude-wrapper fleet-keepalive`
    detects a lapsed fleet round, and `scripts/fleet-keeper.py` posts one attention card once it
    has read `stale` continuously for 40 minutes. The keeper holds no kill path and starts nothing
    on its own judgement. **The one exception is answer-gated** (operator decision 2026-11-06): the
@@ -210,7 +210,7 @@ that touches it points here and carries only its own commands, flags and thresho
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `scripts/topic-spawn.py`, and the
-docstrings of `scripts/fleet-keepalive.py`, `scripts/topic-keepalive.py`,
+docstrings of `scripts/topic-keepalive.py`,
 `scripts/worker-keepalive.py` and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
@@ -221,7 +221,7 @@ subject — two sessions on one subject are a double writer.
 
 | Level | Opened by | Kept alive by | Mechanism | Guard |
 |---|---|---|---|---|
-| **Fleet manager** | the operator | **the operator** | `scripts/fleet-keepalive.py` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
+| **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
 | **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | `scripts/topic-keepalive.py --branch topic`, for every topic page `scripts/topic-candidates.py` selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
 | **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
 | **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row any live lower tier owns, so two tiers never resume one row |

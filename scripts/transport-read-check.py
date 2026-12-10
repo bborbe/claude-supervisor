@@ -44,14 +44,11 @@ SITE_LIST = {
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
     ("jump.py", "pane_sessions"), ("jump.py", "wezterm_panes"),
-    # ⚠️ As of 2026-10-12 `pane_title` is a CALLER here, not the transport call: the
-    # `wezterm cli list` read moved into `panes()`, which the walk derives as the seed.
-    # It keeps the three-state contract — `None` on a failed query, `[]` only for a
-    # reachable WezTerm holding nothing — because the Hold-window predicate joins
-    # through it, and a failed read collapsed into "no panes" would silently un-hold
-    # every pane in the Hold window. `pane_title` stays listed for the closure, the
-    # same way every other caller is.
-    ("session-holds.py", "panes"), ("session-holds.py", "pane_title"),
+    # ⚠️ `session-holds.py`'s `panes` / `pane_title` entries are RETIRED with the
+    # script (2026-12-10): the hold predicate is Go now
+    # (`claude-wrapper session-holds`, `pkg/sessionholds`), so there is no Python
+    # transport read left to drive. The four inlined copies below keep the entries
+    # they always had — they are separate readers and still Python.
     # added 2026-10-12 — the SAME Hold-window predicate inlined into the four
     # consumers that decide whether a session is held: `manager-predispatch.py`
     # (digest input), `notify-gate.py` (escalation suppression), `restart-worker.py`
@@ -169,15 +166,10 @@ SITE_LIST = {
     # session with nothing to say, which is the exact silence the rule exists to end.
     # Enumerated so the mechanism and this list agree.
     ("drive-unverifiable.py", "pane_text"),
-    # added 2026-10-22 — `spawn-goal.py`, the arm sequence the `goal_loop` spawn path
-    # runs. `pane_text` is the `wezterm cli get-text` read behind the bounded
-    # `Goal set:` wait, and it returns `None` for a failed read, never `''`: a dead mux
-    # socket and a pane that has not printed yet are different states, and the whole
-    # point of the wait is that absence of evidence is not evidence of arming. `send`
-    # is an ACTION — it types into the pane and reports its own failure rather than
-    # collapsing one into an empty result — so it is enumerated for the mechanism/list
-    # agreement and, like `close-worker.py`'s `main`, deliberately not driven.
-    ("spawn-goal.py", "pane_text"), ("spawn-goal.py", "send"),
+    # removed 2026-12-10 — `spawn-goal.py` was deleted as dead code: no live caller, and
+    # its only reader was this list, which enumerated it as a script rather than calling it.
+    # A script nothing invokes has no observable behaviour to enumerate, so the entries are
+    # retired with it. There is no Go replacement to point at — the deletion is the fix.
     # added 2026-11-08 — the fleet-triage pane wake's two viewport reads (#692). `None` on a
     # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
     # so a failed read can never read as an empty, wakeable composer.
@@ -211,9 +203,9 @@ SITE_LIST = {
     # readiness wait, `send-text` for the command and its separate submit). It keeps the
     # three states apart by returning `(rc, stdout)`: a failed or hung query is `rc != 0`,
     # a reachable pane with nothing on it is `(0, "")`, and `rearm()` acts only on `rc == 0`
-    # — so an unreadable pane can never satisfy the readiness wait and get typed into, which
-    # is the same reason `spawn-goal.py`'s wait refuses to read absence as arming. Enumerated
-    # so the mechanism and this list agree; like `spawn-goal.py`'s `send` it is also an
+    # — so an unreadable pane can never satisfy the readiness wait and get typed into: absence
+    # of a prompt is not evidence of readiness. Enumerated
+    # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
     ("fleet-keeper.py", "wezterm"),
     # added 2026-11-10 — `fleet-reset.py`'s three `ps` reads behind the stop leg. They are
@@ -300,14 +292,12 @@ POPULATED = {
     ("oi", "live_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("pvc", "wezterm_panes"): '[{"pane_id": "204", "tty_name": "/dev/ttys001"}]',
     ("pvc", "_pid_ttys"): "101 ttys001",
-    ("sh", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("mp", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("oc", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("mmf", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("mmf", "pane_lines"): "context\nEnter to select",
-    ("sg", "pane_text"): "  ⎿  Goal set: Task \"t\" is finished.",
     ("ser", "_process_table"): "101 1 claude",
     ("pwg", "read_pane"): "\u276f\u00a0",
     ("pw", "read_pane"): "\u276f\u00a0",
@@ -382,14 +372,12 @@ def main():
             ("sp", "stop-probe.py"),
             ("oi", "open-items.py"),
             ("pvc", "plugin-version-census.py"),
-            ("sh", "session-holds.py"),
             ("mp", "manager-predispatch.py"),
             ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("oc", "orphan-candidates.py"),
             ("wnmh", "who-needs-my-help.py"),
             ("mmf", "manager-menu-footer.py"),
-            ("sg", "spawn-goal.py"),
             ("ser", "session-exit-record.py"),
             ("rih", "reap-idle-headless.py"),
             ("pwg", "pane-wake-guard.py"),
@@ -419,7 +407,6 @@ def main():
         ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
         ("oi", "live_panes", ()),
         ("pvc", "wezterm_panes", ()), ("pvc", "_pid_ttys", ([1],)),
-        ("sh", "panes", ()),
         ("mp", "panes", ()), ("ng", "panes", ()),
         ("rw", "panes", ()), ("oc", "panes", ()),
         # The viewport read takes a pane id; any id reaches the subprocess, and the
@@ -431,10 +418,6 @@ def main():
         # the sites the change added: an enumeration entry nothing reaches is a false
         # green for exactly the read it claims to protect. Found by review.
         ("mmf", "wezterm_panes", ()), ("mmf", "pane_lines", (1,)),
-        # added 2026-10-22 — the `goal_loop` arm sequence's viewport read. Driven for the
-        # same reason as the pair above: an entry this loop never reaches is a false green
-        # for exactly the read it claims to protect.
-        ("sg", "pane_text", (1,)),
         # added 2026-11-06 — the observer's process-tree read, driven like `pvc._pid_ttys`.
         ("ser", "_process_table", ()),
         # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
