@@ -183,16 +183,8 @@ func NewestItemForPane(pane string, items []Item) (Item, bool) {
 
 // itemTS reads `ts` as a number, defaulting to 0 for an absent or non-numeric one.
 func itemTS(item Item) float64 {
-	switch value := item["ts"].(type) {
-	case float64:
-		return value
-	case int:
-		return float64(value)
-	case int64:
-		return float64(value)
-	default:
-		return 0
-	}
+	value, _ := asNumber(item["ts"])
+	return value
 }
 
 // SessionForPane returns the session that raised the gate on `pane`.

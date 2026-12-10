@@ -160,7 +160,50 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
 		}
 	})
+
+	ginkgo.It("answers external-wait like the Python did, newest Stop wins", func() {
+		for _, test := range loadWaitCases() {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, records := range test.Logs {
+				lines := make([]string, 0, len(records))
+				for _, record := range records {
+					encoded, err := json.Marshal(record)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
+					lines = append(lines, string(encoded))
+				}
+				body := ""
+				for _, line := range lines {
+					body += line + "\n"
+				}
+				// Written even when empty: an ABSENT log is `unread`, an empty one
+				// is a readable log that declares nothing.
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".events.jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			gomega.Expect(ExternalWait(test.SessionIDs, directory)).To(
+				gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// waitCase is one session-log set and the external-wait answer the Python gave.
+type waitCase struct {
+	Name       string                              `json:"name"`
+	SessionIDs []string                            `json:"session_ids"`
+	Logs       map[string][]map[string]interface{} `json:"logs"`
+	Expect     string                              `json:"expect"`
+}
+
+func loadWaitCases() []waitCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_wait.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []waitCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // feedCase is one who-needs-me payload and the reduction the Python produced.
 type feedCase struct {

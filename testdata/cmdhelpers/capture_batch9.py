@@ -288,6 +288,43 @@ def main():
         feed_case("feed_skips_non_object", dict(store_source, items=["nope", 42])),
     ]
 
+    # -- external_wait / _ends_slot --------------------------------------
+    # The log is append-only, so the tie-break is the rule under test: a session
+    # that waited on a machine once keeps that record forever, and a read that
+    # took ANY `⏰ Ends:` record rather than the NEWEST would file the row
+    # `external` permanently.
+    SID_W = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+
+    def stop(ts, detail, event="Stop"):
+        return {"event": event, "ts": ts, "detail": detail}
+
+    def wait_case(name, session_ids, logs):
+        with tempfile.TemporaryDirectory() as d:
+            for sid, records in logs.items():
+                write_log(d, "%s.events.jsonl" % sid, records)
+            return {"name": name, "session_ids": session_ids,
+                    "logs": {sid: [r for r in recs] for sid, recs in logs.items()},
+                    "expect": round_readings.external_wait(session_ids, d)}
+
+    wait_cases = [
+        wait_case("wait_no_ids", [], {}),
+        wait_case("wait_log_absent", [SID_W], {}),
+        wait_case("wait_declares_ends", [SID_W], {
+            SID_W: [stop(100, "🟡 WAITING\n⏰ Ends: the deploy finishes")]}),
+        wait_case("wait_newest_has_no_ends", [SID_W], {
+            SID_W: [stop(100, "⏰ Ends: old wait"),
+                    stop(200, "🔴 BLOCKED, no slot")]}),
+        wait_case("wait_newest_has_ends", [SID_W], {
+            SID_W: [stop(100, "no slot"), stop(200, "⏰ Ends: new wait")]}),
+        wait_case("wait_non_numeric_ts_ignored", [SID_W], {
+            SID_W: [{"event": "Stop", "ts": "later", "detail": "⏰ Ends: bogus"}]}),
+        wait_case("wait_detail_is_a_list", [SID_W], {
+            SID_W: [stop(100, ["🟡 WAITING", "⏰ Ends: list form"])]}),
+        wait_case("wait_no_stop_records", [SID_W], {
+            SID_W: [{"event": "PostToolUse", "ts": 100, "detail": "⏰ Ends: nope"}]}),
+        wait_case("wait_empty_log", [SID_W], {SID_W: []}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -299,6 +336,12 @@ def main():
         json.dump(feed_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d feed cases to %s" % (len(feed_cases), feed_path))
+
+    wait_path = os.path.join(out, "round_readings_wait.json")
+    with open(wait_path, "w", encoding="utf-8") as handle:
+        json.dump(wait_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d wait cases to %s" % (len(wait_cases), wait_path))
 
 
 if __name__ == "__main__":
