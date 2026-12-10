@@ -21,8 +21,8 @@ type PageStopper interface {
 	Serve(ctx context.Context, body []byte) ([]byte, error)
 }
 
-// Stop serves the operator's Stop click: it stands one task, goal or topic page
-// down, clears its flag and closes its recorded session.
+// Stop serves the operator's Stop click: it clears one task, goal or topic page's
+// `running` field and closes its recorded session. The flag is untouched.
 //
 // POST only, with `{"vault": "<vault>", "kind": "task|goal|topic", "name":
 // "<page title>"}`. It shares the fleet routes' gate — loopback-only, JSON, a
