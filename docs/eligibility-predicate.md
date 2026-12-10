@@ -80,22 +80,30 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**`running` is the only reopen signal; the tick and the by-name open read no stop
-mark.** The dual read is gone — this branch removed it:
+**A task is held by `running: false`; a goal or topic keeps the legacy marker as a
+transitional fallback.** The dual read is gone for tasks — this branch removed it
+there — but goals and topics have no `running` presence bit yet, so their
+`.stopped` marker remains their only hold:
 
 - `pkg/flagged_tick.go` no longer runs `standDownHolds` / `stopOutranksFlag` /
-  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires
-  `SleepMarkers` (the `.sleeping` read only) in `main_jobs.go`.
-- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then the
-  `.sleeping` marker, then `defer_date`. No `stopped`/`stop_date` field and no
-  `<kind>--<slug>.stopped` marker is read on either path.
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires `SleepMarkers`
+  (the `.sleeping` read) plus `StopMarkers` (the goal/topic fallback) in
+  `main_jobs.go`.
+- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then — for a
+  **goal or topic only** — the `<kind>--<slug>.stopped` marker, then the
+  `.sleeping` marker, then `defer_date`. A **task** never reads the marker.
 
-So a leftover `stopped: true` / `stop_date` on a page, or a leftover `.stopped`
-file, **holds nothing** — the mark is inert. Deleting the files and the page
-fields is [[Cutover Sets running on Every Open Session and Deletes the .stopped
-Files]]'s job; this branch removed the readers. (The keep-alive's own wake guard
-in `pkg/subject_state.go` still stats a `.stopped` marker; that reader is the
-Cutover row's, not this one's.)
+So on a **task** page a leftover `stopped: true` / `stop_date`, or a leftover
+`.stopped` file, **holds nothing** — the mark is inert. On a **goal or topic** the
+marker still holds the row, exactly as on master, so nothing held today becomes
+unheld. ⚠️ The goal/topic read is **transitional**: it exists only because
+vault-api's `GoalItem`/`TopicItem` serve `running` as a plain `bool` with no
+presence bit (`HTTPVaultAPIClient.Page` refuses every non-task kind with
+`no frontmatter endpoint for kind %q`). It is deleted when a `running_set` field
+lands on those projections. Deleting the marker files and page fields is
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]]'s
+job. (The keep-alive's own wake guard in `pkg/subject_state.go` also stats a
+`.stopped` marker; that reader is the Cutover row's, not this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
@@ -124,11 +132,14 @@ because the row is already admitted.
 wins:
 
 ```
-refused → blocked → sleeping → held → liveness
+refused → blocked → stopped → sleeping → held → liveness
 ```
 
 - **refused** — a non-empty `refused` list (provenance, or `manager-row`).
 - **blocked** — a non-empty `blocked_by` list.
+- **stopped** — two arms, kind-scoped: an explicit `running: false` on a **task**
+  (`RunningSet && !Running`), or — **goals and topics only** — a legacy
+  `<kind>--<slug>.stopped` marker. The second is the transitional fallback above.
 - **sleeping** — a future `.sleeping` instant.
 - **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
   then `deferred` for a future `defer_date`.

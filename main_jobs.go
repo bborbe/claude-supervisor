@@ -654,7 +654,10 @@ func newFlaggedTick(
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.
 		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
-		Running:      pkg.VaultCLIRunningSetter{},
+		// ⚠️ TRANSITIONAL FALLBACK — goals and topics only, until vault-api serves a
+		// `running` presence bit for them. Tasks are held by `running: false`.
+		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
+		Running:     pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.

@@ -149,14 +149,20 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
-**The park gate reads `running`, then sleep, then defer.** `Park` evaluates in this order,
-first match wins:
+**The park gate reads `running`, then (goals/topics only) the legacy marker, then sleep, then
+defer.** `Park` evaluates in this order, first match wins:
 
-1. **the stand-down** — an explicit `running: false`. A planted `.stopped` marker and a legacy
-   `stopped`/`stop_date` page field are read by no path here; they are inert, and
-   [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] deletes them.
-2. **the sleep** — a `.sleeping` marker naming a future instant.
-3. **the defer** — a `defer_date` that has not passed.
+1. **the stand-down** — an explicit `running: false`. On a **task** that is the only stand-down:
+   a planted `.stopped` marker and a legacy `stopped`/`stop_date` page field are read by no path
+   here; they are inert, and [[Cutover Sets running on Every Open Session and Deletes the
+   .stopped Files]] deletes them.
+2. **the legacy marker — goals and topics only** — a `<kind>--<slug>.stopped` file still parks a
+   goal or topic, so nothing held today becomes unheld. ⚠️ Transitional: vault-api's
+   `GoalItem`/`TopicItem` serve `running` as a plain `bool` with no presence bit, so a `running:
+   false` on those kinds cannot be told from an absent field. Deleted when a `running_set` field
+   lands on those projections.
+3. **the sleep** — a `.sleeping` marker naming a future instant.
+4. **the defer** — a `defer_date` that has not passed.
 
 `force: true` overrides any park, and an unreadable marker still fails closed.
 

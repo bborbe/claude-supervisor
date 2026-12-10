@@ -476,6 +476,11 @@ type FlaggedTick struct {
 	// holds a slept row exactly as the by-name open does. Nil disables the read,
 	// which is what a test that predates this field gets.
 	SleepMarkers SleepMarkerReader
+	// StopMarkers reads the legacy `.stopped` marker for GOALS AND TOPICS ONLY —
+	// the transitional fallback while vault-api serves no `running` presence bit
+	// for those kinds. A task never reads it; tasks are held by `running: false`.
+	// Delete with the vault-api presence field.
+	StopMarkers StopMarkerReader
 	// Running sets `running: true` on an operator-flagged row that lacks it, before
 	// the row opens. The flag still starts work; it does so by setting the field the
 	// tick reads. Nil disables the write.
@@ -1205,6 +1210,20 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
+	// ⚠️ TRANSITIONAL FALLBACK — goals and topics only. A task is held by an
+	// explicit `running: false` (the `decision` rung below); a goal or topic has no
+	// presence bit for that field yet, so the legacy `.stopped` marker remains their
+	// hold. Delete with the vault-api presence field.
+	var markerStop *time.Time
+	if row.Kind != "task" && t.StopMarkers != nil {
+		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
+		if err != nil {
+			// Fail closed: an unreadable marker must not reopen a held goal.
+			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
+			return reasonStopped, rowSkipped, false
+		}
+		markerStop = stop
+	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
 	// precedence matches `Park` exactly: sleeping, then defer.
@@ -1219,7 +1238,7 @@ func (t *FlaggedTick) classify(
 		}
 		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop, sleepUntil); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1726,6 +1745,7 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
+	markerStop *time.Time,
 	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
@@ -1739,6 +1759,12 @@ func decision(
 	// defer. Only an explicit false holds: an absent `running` reports
 	// `RunningSet == false`, which is what keeps a newly flagged row openable.
 	if row.RunningSet && !row.Running {
+		return reasonStopped, false, true
+	}
+	// ⚠️ TRANSITIONAL FALLBACK — goals and topics only. Their `running` has no
+	// presence bit, so a legacy `.stopped` marker is still their hold. A task never
+	// reaches this arm (the read is gated on kind in `classify`).
+	if row.Kind != "task" && markerStop != nil {
 		return reasonStopped, false, true
 	}
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
