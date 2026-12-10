@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +28,7 @@ const (
 	StopClosed = "closed"
 	// StopRefusedPageUnreadable is a page whose claude_session_id could not be
 	// read. That read runs first and is the page-existence check, so nothing is
-	// written: no marker, no flag change, no close.
+	// written: no `running` write, no close.
 	StopRefusedPageUnreadable = "refused:page-unreadable"
 	// StopRefusedCloseUnrunnable is a close-worker.py that could not be run or did
 	// not finish.
@@ -61,31 +60,19 @@ const maxStopLogDetail = 200
 
 // The step names a stop reports, in the order they run.
 const (
-	StopStepReadSession   = "read-session"
-	StopStepMarker        = "stop-marker"
-	StopStepTaskStanddown = "task-standdown"
-	StopStepGoalStanddown = "goal-standdown"
-	StopStepClearFlag     = "clear-flag"
-	StopStepClose         = "close"
+	StopStepReadSession  = "read-session"
+	StopStepClearRunning = "clear-running"
+	StopStepClose        = "close"
 )
 
 const (
 	// StopTimeout bounds one whole stop once the slot is held. close-worker.py
-	// alone is allowed CloseWorkerTimeout (3 min); around it sit three script
-	// runs and two vault-cli calls. The bound is detached from the request, so a
-	// client that disconnects cannot kill close-worker.py halfway.
+	// alone is allowed CloseWorkerTimeout (3 min); around it sit two vault-cli
+	// calls. The bound is detached from the request, so a client that disconnects
+	// cannot kill close-worker.py halfway.
 	StopTimeout = 4 * time.Minute
 	// MaxStopFieldBytes caps the vault and the name of one stop request.
 	MaxStopFieldBytes = 512
-)
-
-// The claude-supervisor scripts a stop runs, by file name inside ScriptsDir.
-const (
-	stopMarkerScript    = "manager-liveness.py"
-	taskStanddownScript = "task-standdown.py"
-	goalStanddownScript = "goal-standdown.py"
-	// standdownStopped is the stand-down scripts' one success verdict.
-	standdownStopped = "stopped"
 )
 
 // StopStep is one step a stop ran and what it said.
@@ -110,12 +97,13 @@ type StopResult struct {
 
 // Stopper serves the operator's Stop click on one task, goal or topic page.
 //
-// It does what `/supervisor:stop <name>` does by name — the stand-down marker,
-// plus the page stamp for a task or goal — then clears the page's own flag, reads
-// the page's recorded session and closes it behind close-worker.py's guards. There
-// is no owner check: the click is the operator's own act.
+// It reads the page's recorded session, clears the page's `running` field and
+// closes the session behind close-worker.py's guards. The flag is never touched:
+// a stopped flagged row has `running` set again and is reopened by the next tick,
+// an unflagged one stays closed. There is no owner check: the click is the
+// operator's own act.
 //
-// Every step is idempotent, so a second call re-writes the markers harmlessly and
+// Every step is idempotent, so a second call re-clears `running` harmlessly and
 // retries the close; that is how a Close button retries a refused close.
 //
 // One drive, one park or one stop runs at a time: the stop takes the Driver's
@@ -124,14 +112,7 @@ type StopResult struct {
 type Stopper struct {
 	// Driver is the daemon's drive; the stop takes its slot.
 	Driver *Driver
-	// Scripts runs the claude-supervisor marker and stand-down scripts.
-	Scripts pkg.ScriptRunner
-	// Python is the interpreter the scripts run under.
-	Python string
-	// ScriptsDir is claude-supervisor's scripts directory: the one close-worker.py
-	// sits in.
-	ScriptsDir string
-	// VaultCLI runs vault-cli for the flag write and the session read.
+	// VaultCLI runs vault-cli for the `running` write and the session read.
 	VaultCLI pkg.CommandRunner
 	// Closer closes the page's recorded session when it is not one of this
 	// daemon's own children.
@@ -327,26 +308,12 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 	}
 	result.SessionID = read.Output
 
-	// 2. The stand-down markers. A `--key=value` argv keeps a name that begins
-	// with a dash a value.
-	result.Steps = append(result.Steps, s.runScript(ctx, StopStepMarker, stopMarkerScript,
-		"--stop", "--subject="+name, "--branch="+kind))
-	switch kind {
-	case "task":
-		result.Steps = append(result.Steps, s.runStanddown(ctx, StopStepTaskStanddown,
-			taskStanddownScript, "--subject="+name, "--vault="+vault))
-	case "goal":
-		result.Steps = append(result.Steps, s.runStanddown(ctx, StopStepGoalStanddown,
-			goalStanddownScript, "--subject="+name, "--vault="+vault))
-	}
-
-	// 3. The page's own flag. `--by` is accepted for task and goal only.
-	flagArgs := []string{"--vault", vault, kind, "set"}
-	if kind != "topic" {
-		flagArgs = append(flagArgs, "--by", "operator")
-	}
-	flagArgs = append(flagArgs, "--", name, "flag", "false")
-	result.Steps = append(result.Steps, s.runVaultCLI(ctx, StopStepClearFlag, flagArgs...))
+	// 2. Clear the page's `running` field. The flag is deliberately untouched: a
+	// stopped flagged row has `running` set again by the next tick and is
+	// reopened, an unflagged one stays closed. No stand-down marker, no
+	// `stopped`/`stop_date` page field, no `.stopped` file is written.
+	result.Steps = append(result.Steps, s.runVaultCLI(ctx, StopStepClearRunning,
+		"--vault", vault, kind, "set", "--", name, "running", "false"))
 
 	if result.SessionID == "" {
 		result.Result = StopStopped
@@ -354,7 +321,7 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 		return result
 	}
 
-	// 4. The close: this daemon's own child here, anything else behind
+	// 3. The close: this daemon's own child here, anything else behind
 	// close-worker.py's own guards.
 	result.Result, result.Detail = s.close(ctx, kind, result.SessionID)
 	result.Steps = append(result.Steps, StopStep{
@@ -383,40 +350,6 @@ func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, st
 		return "refused:" + refusal, detail
 	}
 	return StopClosed, detail
-}
-
-// runScript runs one claude-supervisor script. A non-zero exit is a failed step
-// whose output is the script's own verdict line and sentence.
-func (s *Stopper) runScript(ctx context.Context, step, script string, args ...string) StopStep {
-	if s.Scripts == nil || strings.TrimSpace(s.ScriptsDir) == "" {
-		return StopStep{Step: step, Output: "claude-supervisor scripts are not configured"}
-	}
-	path := filepath.Join(s.ScriptsDir, script)
-	run, err := s.Scripts.RunScript(ctx, s.Python, append([]string{path}, args...)...)
-	if err != nil {
-		return StopStep{Step: step, Output: joinOutput(err.Error(), run.Stderr)}
-	}
-	output := strings.TrimSpace(run.Stdout)
-	if run.ExitCode != 0 {
-		output = joinOutput(output, run.Stderr)
-	}
-	return StopStep{Step: step, OK: run.ExitCode == 0, Output: output}
-}
-
-// runStanddown runs a page stand-down script. Its first stdout field is the
-// verdict; only `stopped` with exit 0 is a stamped page — `no-task`, `no-goal`,
-// `ambiguous` and `cannot-tell` are failed steps, never a stamp.
-func (s *Stopper) runStanddown(ctx context.Context, step, script string, args ...string) StopStep {
-	result := s.runScript(ctx, step, script, args...)
-	if !result.OK {
-		return result
-	}
-	first, _, _ := strings.Cut(result.Output, "\n")
-	verdict, _, _ := strings.Cut(strings.TrimSpace(first), "\t")
-	if verdict != standdownStopped {
-		result.OK = false
-	}
-	return result
 }
 
 // runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
