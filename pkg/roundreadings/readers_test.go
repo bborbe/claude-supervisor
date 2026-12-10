@@ -27,8 +27,7 @@ func TestRoundReadings(t *testing.T) {
 }
 
 // Parity for the three `gate-owner-filter.py` readers, asserted against the
-// fixture captured from the Python (`testdata/cmdhelpers/capture_batch9.py`)
-// before it was deleted.
+// fixture captured from the Python before it was deleted.
 //
 // ⚠️ The fixture is the oracle and is never regenerated from this code — that
 // would make the comparison self-referential.
@@ -314,6 +313,16 @@ func loadComputeCases() []computeCase {
 // computeNow is the clock every captured assembly case ran against.
 const computeNow = 100_000.0
 
+func loadVerifyCases() []verifyCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_verify.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []verifyCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
+
 func loadTaskCases() taskFixture {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
 		"round_readings_task.json"))
@@ -454,6 +463,22 @@ type computeCase struct {
 		Probes     []Probe                `json:"probes"`
 		MCPServer  map[string]interface{} `json:"mcp_server"`
 		Rows       map[string]Row         `json:"rows"`
+	} `json:"expect"`
+}
+
+// verifyCase is one readings file and the refusal the Python produced.
+type verifyCase struct {
+	Name     string      `json:"name"`
+	Doc      interface{} `json:"doc"`
+	Receipt  interface{} `json:"receipt"`
+	WriteDoc bool        `json:"write_doc"`
+	Raw      interface{} `json:"raw"`
+	Now      float64     `json:"now"`
+	Interval float64     `json:"interval"`
+	Expect   struct {
+		Code           int      `json:"code"`
+		Message        string   `json:"message"`
+		RoundStartedAt *float64 `json:"round_started_at"`
 	} `json:"expect"`
 }
 
@@ -952,6 +977,12 @@ var _ = ginkgo.Describe("round-readings", func() {
 			gomega.Expect(actual).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+	ginkgo.It("expands a tilde in the receipts override like expanduser", func() {
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", "~/custom-receipts")
+		gomega.Expect(ReceiptsDir()).To(gomega.Equal(filepath.Join(home, "custom-receipts")))
+	})
 	ginkgo.It("reads the tracked set, a missing file being empty", func() {
 		for _, test := range loadTrackedCases().Tracked {
 			directory := ginkgo.GinkgoT().TempDir()
@@ -1241,5 +1272,64 @@ var _ = ginkgo.Describe("round-readings", func() {
 			gomega.Expect(names).To(gomega.Equal(test.Expect.Tracked), test.Name)
 			gomega.Expect(matched).To(gomega.Equal(test.Expect.Matched), test.Name)
 		}
+	})
+	ginkgo.It("refuses a readings file this tick cannot be read from", func() {
+		for _, test := range loadVerifyCases() {
+			directory := ginkgo.GinkgoT().TempDir()
+			ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", directory)
+			target := filepath.Join(directory, "sub.readings")
+			if test.Raw != nil {
+				text, ok := test.Raw.(string)
+				gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
+				gomega.Expect(os.WriteFile(target, []byte(text), 0o600)).To(gomega.Succeed())
+			} else if test.WriteDoc {
+				body, err := json.Marshal(test.Doc)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(os.WriteFile(target, body, 0o600)).To(gomega.Succeed())
+			}
+			if test.Receipt != nil {
+				body, err := json.Marshal(test.Receipt)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(os.WriteFile(filepath.Join(directory, "sub.json"),
+					body, 0o600)).To(gomega.Succeed())
+			}
+
+			code, message := Verify("sub", target, test.Interval, test.Now)
+			gomega.Expect(code).To(gomega.Equal(test.Expect.Code), test.Name)
+			// The missing-file refusal names the path, which the fixture captured
+			// under its own temp directory.
+			if strings.Contains(test.Expect.Message, "<DETAIL>") {
+				gomega.Expect(message).To(gomega.HavePrefix(
+					"REFUSED: readings for sub are unreadable — "), test.Name)
+			} else if strings.Contains(test.Expect.Message, "does not exist") {
+				gomega.Expect(message).To(gomega.HavePrefix("REFUSED: no readings for sub"),
+					test.Name)
+				gomega.Expect(message).To(gomega.HaveSuffix("does not exist"), test.Name)
+			} else {
+				gomega.Expect(message).To(gomega.Equal(test.Expect.Message), test.Name)
+			}
+
+			started, found := RoundStartedAt("sub")
+			if test.Expect.RoundStartedAt == nil {
+				gomega.Expect(found).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(found).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(started).To(gomega.Equal(*test.Expect.RoundStartedAt), test.Name)
+		}
+	})
+	ginkgo.It("writes the document atomically", func() {
+		directory := ginkgo.GinkgoT().TempDir()
+		target := filepath.Join(directory, "nested", "sub.readings")
+		written, err := Write(target, Document{Subject: "sub", RecordedAt: 100})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(written).To(gomega.Equal(target))
+		body, err := os.ReadFile(target)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(json.Valid(body)).To(gomega.BeTrue(), "the receipt is valid JSON")
+		gomega.Expect(string(body)).To(gomega.ContainSubstring(`"subject": "sub"`))
+		// The temporary file must not survive the rename.
+		_, err = os.Stat(target + ".tmp")
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue(), "no .tmp left behind")
 	})
 })
