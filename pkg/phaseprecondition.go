@@ -48,9 +48,6 @@ var phasePreconditionGates = map[string]string{
 // phasePreconditionGateablePhases are the phases an operator flag lifts.
 var phasePreconditionGateablePhases = map[string]bool{"todo": true, "planning": true}
 
-// phasePreconditionScalarLine is `^phase:[ \t]*(.*)$`.
-var phasePreconditionScalarLine = regexp.MustCompile(`(?m)^phase:[ \t]*(.*)$`)
-
 // phasePreconditionInlineNote is a YAML inline comment.
 var phasePreconditionInlineNote = regexp.MustCompile(`\s+#.*$`)
 
