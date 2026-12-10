@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,33 +18,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 )
-
-// stopScripts records every script argv and answers by script file name.
-type stopScripts struct {
-	calls   [][]string
-	results map[string]pkg.ScriptResult
-}
-
-func (s *stopScripts) RunScript(
-	_ context.Context,
-	name string,
-	args ...string,
-) (pkg.ScriptResult, error) {
-	s.calls = append(s.calls, append([]string{name}, args...))
-	if result, ok := s.results[filepath.Base(args[0])]; ok {
-		return result, nil
-	}
-	return pkg.ScriptResult{Stdout: "stopped\t/x"}, nil
-}
-
-func (s *stopScripts) RunScriptWithStdin(
-	ctx context.Context,
-	_ string,
-	name string,
-	args ...string,
-) (pkg.ScriptResult, error) {
-	return s.RunScript(ctx, name, args...)
-}
 
 // stopVaultCLI records every vault-cli argv and answers the session read.
 type stopVaultCLI struct {
@@ -91,7 +63,6 @@ func containsArg(args []string, want string) bool {
 var _ = Describe("Stopper", func() {
 	var (
 		ctx     context.Context
-		scripts *stopScripts
 		vault   *stopVaultCLI
 		closer  *fakeCloser
 		stopper *managerfleet.Stopper
@@ -99,16 +70,12 @@ var _ = Describe("Stopper", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		scripts = &stopScripts{results: map[string]pkg.ScriptResult{}}
 		vault = &stopVaultCLI{}
 		closer = &fakeCloser{}
 		stopper = &managerfleet.Stopper{
-			Driver:     &managerfleet.Driver{},
-			Scripts:    scripts,
-			Python:     "python3",
-			ScriptsDir: "/sup/scripts",
-			VaultCLI:   vault,
-			Closer:     closer,
+			Driver:   &managerfleet.Driver{},
+			VaultCLI: vault,
+			Closer:   closer,
 		}
 	})
 
@@ -130,7 +97,7 @@ var _ = Describe("Stopper", func() {
 		return names
 	}
 
-	It("stops a task and closes its live session", func() {
+	It("clears running, closes the session, and touches no flag", func() {
 		vault.sessionID = "sid-1"
 		result, err := serve(`{"vault":"v","kind":"task","name":"My Task"}`)
 		Expect(err).NotTo(HaveOccurred())
@@ -138,23 +105,19 @@ var _ = Describe("Stopper", func() {
 		Expect(result.SessionID).To(Equal("sid-1"))
 		Expect(closer.closed).To(Equal([]string{"sid-1"}))
 		Expect(stepNames(result)).To(Equal([]string{
-			managerfleet.StopStepReadSession, managerfleet.StopStepMarker,
-			managerfleet.StopStepTaskStanddown, managerfleet.StopStepClearFlag,
+			managerfleet.StopStepReadSession, managerfleet.StopStepClearRunning,
 			managerfleet.StopStepClose,
 		}))
 		for _, step := range result.Steps {
 			Expect(step.OK).To(BeTrue(), step.Step)
 		}
-		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=My Task", "--branch=task"},
-			{"python3", "/sup/scripts/task-standdown.py", "--subject=My Task", "--vault=v"},
-		}))
 		Expect(vault.calls).To(Equal([][]string{
 			{"vault-cli", "--vault", "v", "task", "get", "--", "My Task", "claude_session_id"},
-			{"vault-cli", "--vault", "v", "task", "set", "--by", "operator", "--",
-				"My Task", "flag", "false"},
+			{"vault-cli", "--vault", "v", "task", "set", "--", "My Task", "running", "false"},
 		}))
+		for _, call := range vault.calls {
+			Expect(call).NotTo(ContainElement("flag"))
+		}
 	})
 
 	It("passes a refused close's token and sentence through", func() {
@@ -168,69 +131,44 @@ var _ = Describe("Stopper", func() {
 		Expect(result.Steps[len(result.Steps)-1].OK).To(BeFalse())
 	})
 
-	It("answers stopped when no session is recorded", func() {
+	It("answers stopped when no session is recorded, after clearing running", func() {
 		result, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
 		Expect(result.SessionID).To(BeEmpty())
 		Expect(closer.closed).To(BeEmpty())
+		Expect(stepNames(result)).To(Equal([]string{
+			managerfleet.StopStepReadSession, managerfleet.StopStepClearRunning,
+		}))
 		Expect(stepNames(result)).NotTo(ContainElement(managerfleet.StopStepClose))
 	})
 
-	It("runs goal-standdown for a goal", func() {
+	It("clears running on a goal with the goal kind", func() {
 		result, err := serve(`{"vault":"v","kind":"goal","name":"G"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
-		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=G", "--branch=goal"},
-			{"python3", "/sup/scripts/goal-standdown.py", "--subject=G", "--vault=v"},
+		Expect(vault.calls[1]).To(Equal([]string{
+			"vault-cli", "--vault", "v", "goal", "set", "--", "G", "running", "false",
 		}))
-		Expect(vault.calls[1]).To(ContainElements("goal", "--by", "operator"))
 	})
 
-	It("runs the marker only for a topic, and sets its flag without --by", func() {
+	It("clears running on a topic with the topic kind", func() {
 		vault.sessionID = "sid-3"
 		result, err := serve(`{"vault":"v","kind":"topic","name":"Tp"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Result).To(Equal(managerfleet.StopClosed))
-		Expect(scripts.calls).To(Equal([][]string{
-			{"python3", "/sup/scripts/manager-liveness.py", "--stop",
-				"--subject=Tp", "--branch=topic"},
-		}))
 		Expect(vault.calls[1]).To(Equal([]string{
-			"vault-cli", "--vault", "v", "topic", "set", "--", "Tp", "flag", "false",
+			"vault-cli", "--vault", "v", "topic", "set", "--", "Tp", "running", "false",
 		}))
 	})
 
-	It("reports a no-task stand-down verdict as a failed step and goes on", func() {
-		scripts.results["task-standdown.py"] = pkg.ScriptResult{
-			Stdout: "no-task\t", Stderr: "no such task", ExitCode: 1,
-		}
-		vault.sessionID = "sid-4"
-		result, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Steps[1].OK).To(BeTrue())
-		Expect(result.Steps[2].OK).To(BeFalse())
-		Expect(result.Steps[2].Output).To(ContainSubstring("no-task"))
-		Expect(result.Steps[2].Output).To(ContainSubstring("no such task"))
-		Expect(result.Result).To(Equal(managerfleet.StopClosed))
-	})
-
-	It("reports a cannot-tell verdict that exited 0 as a failed step", func() {
-		scripts.results["goal-standdown.py"] = pkg.ScriptResult{Stdout: "cannot-tell\tG"}
-		result, err := serve(`{"vault":"v","kind":"goal","name":"G"}`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Steps[2].OK).To(BeFalse())
-	})
-
-	It("reports a failed flag write and still closes", func() {
+	It("reports a failed running write and still closes", func() {
 		vault.setErr = stderrors.New("boom")
 		vault.sessionID = "sid-5"
 		result, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.Steps[3].Step).To(Equal(managerfleet.StopStepClearFlag))
-		Expect(result.Steps[3].OK).To(BeFalse())
+		Expect(result.Steps[1].Step).To(Equal(managerfleet.StopStepClearRunning))
+		Expect(result.Steps[1].OK).To(BeFalse())
 		Expect(result.Result).To(Equal(managerfleet.StopClosed))
 	})
 
@@ -241,7 +179,6 @@ var _ = Describe("Stopper", func() {
 		Expect(result.Result).To(Equal(managerfleet.StopRefusedPageUnreadable))
 		Expect(result.Detail).To(ContainSubstring("unreadable"))
 		Expect(stepNames(result)).To(Equal([]string{managerfleet.StopStepReadSession}))
-		Expect(scripts.calls).To(BeEmpty())
 		Expect(vault.calls).To(HaveLen(1))
 		Expect(vault.calls[0]).To(ContainElement("get"))
 		Expect(closer.closed).To(BeEmpty())
@@ -275,24 +212,10 @@ var _ = Describe("Stopper", func() {
 		Expect(result.Detail).To(ContainSubstring("not configured"))
 	})
 
-	It("reports unconfigured scripts as failed steps and still closes", func() {
-		vault.sessionID = "sid-9"
-		stopper.ScriptsDir = " "
-		result, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(scripts.calls).To(BeEmpty())
-		Expect(result.Steps[1].Step).To(Equal(managerfleet.StopStepMarker))
-		Expect(result.Steps[1].OK).To(BeFalse())
-		Expect(result.Steps[1].Output).To(ContainSubstring("not configured"))
-		Expect(result.Steps[2].OK).To(BeFalse())
-		Expect(result.Result).To(Equal(managerfleet.StopClosed))
-	})
-
 	It("errors without a driver and writes nothing", func() {
 		stopper.Driver = nil
 		_, err := stopper.Serve(ctx, []byte(`{"vault":"v","kind":"task","name":"T"}`))
 		Expect(err).To(HaveOccurred())
-		Expect(scripts.calls).To(BeEmpty())
 		Expect(vault.calls).To(BeEmpty())
 	})
 
@@ -314,17 +237,14 @@ var _ = Describe("Stopper", func() {
 		Eventually(entered).Should(BeClosed())
 
 		otherVault := &stopVaultCLI{sessionID: "sid-11"}
-		otherScripts := &stopScripts{results: map[string]pkg.ScriptResult{}}
 		queued := &managerfleet.Stopper{
-			Driver: stopper.Driver, Scripts: otherScripts, Python: "python3",
-			ScriptsDir: "/sup/scripts", VaultCLI: otherVault, Closer: &fakeCloser{},
+			Driver: stopper.Driver, VaultCLI: otherVault, Closer: &fakeCloser{},
 		}
 		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
 		_, err := queued.Serve(short, []byte(`{"vault":"v","kind":"task","name":"U"}`))
 		Expect(err).To(HaveOccurred())
 		Expect(otherVault.calls).To(BeEmpty())
-		Expect(otherScripts.calls).To(BeEmpty())
 
 		close(release)
 		Eventually(done).Should(BeClosed())
@@ -353,7 +273,7 @@ var _ = Describe("Stopper", func() {
 		Expect(deadline).To(BeTemporally("~", before.Add(managerfleet.StopTimeout), 5*time.Second))
 	})
 
-	It("is idempotent: a second call re-runs the markers and retries the close", func() {
+	It("is idempotent: a second call re-clears running and retries the close", func() {
 		vault.sessionID = "sid-6"
 		closer.refusal = "busy"
 		first, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
@@ -363,7 +283,7 @@ var _ = Describe("Stopper", func() {
 		second, err := serve(`{"vault":"v","kind":"task","name":"T"}`)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second.Result).To(Equal(managerfleet.StopClosed))
-		Expect(scripts.calls).To(HaveLen(4))
+		Expect(vault.calls).To(HaveLen(4))
 	})
 
 	DescribeTable("refuses a malformed request before writing anything",
@@ -371,7 +291,6 @@ var _ = Describe("Stopper", func() {
 			_, err := stopper.Serve(ctx, []byte(body))
 			Expect(err).To(HaveOccurred())
 			Expect(stderrors.Is(err, pkg.ErrInvalidStopRequest)).To(BeTrue())
-			Expect(scripts.calls).To(BeEmpty())
 			Expect(vault.calls).To(BeEmpty())
 		},
 		Entry("not JSON", `nope`),
@@ -396,23 +315,7 @@ var _ = Describe("Stopper", func() {
 	It("keeps a dash-leading name a value", func() {
 		result, err := serve(`{"vault":"v","kind":"topic","name":"-weird"}`)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(strings.Join(scripts.calls[0], " ")).To(ContainSubstring("--subject=-weird"))
+		Expect(vault.calls[1]).To(ContainElement("-weird"))
 		Expect(result.Result).To(Equal(managerfleet.StopStopped))
-	})
-	It("runs the marker step through the in-process liveness port when wired", func() {
-		var got []string
-		stopper.Liveness = func(_ context.Context, args ...string) (string, string, int, error) {
-			got = args
-			return "stopped\n", "", 0, nil
-		}
-		vault.sessionID = "sid-1"
-		result, err := serve(`{"vault":"v","kind":"task","name":"My Task"}`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal([]string{"--stop", "--subject=My Task", "--branch=task"}))
-		for _, call := range scripts.calls {
-			Expect(call[1]).NotTo(ContainSubstring("manager-liveness"))
-		}
-		Expect(result.Steps[1].Step).To(Equal(managerfleet.StopStepMarker))
-		Expect(result.Steps[1].OK).To(BeTrue())
 	})
 })
