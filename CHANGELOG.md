@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: the per-minute session census runs as a daemon tick in Go — the eleven `claude_sessions`/`claude_fleet`/`claude_session_census` series are rendered from in-process reads and pushed to the nuke-prod Pushgateway, the `tok 15m` log line keeps landing in `~/Library/Logs/claude-session-census.log`, and the launchd Python job is retired
+- feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 
 ## v0.432.0
 
