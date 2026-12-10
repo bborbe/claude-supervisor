@@ -1298,7 +1298,7 @@ def emit_wrapper_reach():
     ⚠️ **This certifies a WEAKER claim than the manual curl did, and that is a deliberate
     choice.** `scripts/answer-reach.py`'s docstring says the wrapper leg exists to prove the
     session's *answer* command reached the wrapper, and the permission classifier gates that
-    command. Folding the call in here makes the gated command `manager-liveness --arm` —
+    command. Folding the call in here makes the gated command `manager-liveness.py --arm` —
     which must be allowed every round for the loop to run at all. So a reach now says "this
     arm could POST to the answer route", not "this manager's own answer command is allowed".
     It still separates a session whose wrapper is unreachable from one whose is not, and it

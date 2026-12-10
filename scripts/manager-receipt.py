@@ -444,12 +444,20 @@ _LIVENESS_STATE_DIR = os.path.expanduser(
 _LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
 
 
-def _liveness_json(*args):
-    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+def _liveness_json(*args, state_dir=None):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure.
+
+    `state_dir` overrides `MANAGER_LIVENESS_STATE_DIR` for this call — the re-arm
+    check parses a ring at an artifact path that may sit outside the default store.
+    """
+    env = None
+    if state_dir is not None:
+        env = dict(os.environ)
+        env["MANAGER_LIVENESS_STATE_DIR"] = state_dir
     try:
         proc = subprocess.run(
             [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
-            capture_output=True, text=True, timeout=20)
+            capture_output=True, text=True, timeout=20, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0 or not (proc.stdout or "").strip():
@@ -1834,7 +1842,9 @@ def rearm_shape(artifact: str, started: float, now: float) -> bool:
     is why the tail marker has to be honoured here rather than only in `observed_period`.
     """
     slug_name = os.path.basename(artifact)[: -len(".arms")] if artifact.endswith(".arms") else ""
-    view = _liveness_json("--slug", slug_name) if slug_name else None
+    view = _liveness_json(
+        "--slug", slug_name, state_dir=os.path.dirname(artifact) or "."
+    ) if slug_name else None
     if not view:
         return False
     pairs = [(a[0], a[1], a[2]) for a in view.get("arms", [])]

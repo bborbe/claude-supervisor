@@ -78,7 +78,7 @@ carded, because either failure would silently suppress a real lapse.
 the `fleet-keepalive` probe may still read `ok`.
 
 Usage:
-  fleet-keeper [--ledger PATH] [--now EPOCH]
+  fleet-keeper.py [--ledger PATH] [--now EPOCH]
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ BRANCH = "fleet"
 #: binary for the same reason as `CLAUDE_WRAPPER` below — launchd's PATH has no bare name.
 KEEPALIVE_CMD = ("fleet-keepalive",)
 LIVENESS = os.path.join(HERE, "session-liveness.py")
-MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness")
+MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 # ⚠️ `WORKING`, `LAPSED` and `IDLE` are running loops; a word missing here reads as an unreadable probe.
 MANAGER_STATES = ("OK", "WORKING", "LAPSED", "IDLE", "STALE", "STOPPED", "SLEEPING", "UNARMED", "INVALID")
@@ -189,7 +189,7 @@ def stand_down():
 
     `/supervisor:stop` writes `<slug>.stopped` so a watcher reads the silence as a stop, not a
     lapse (`docs/fleet-surface.md` § Session end). Only the `STOPPED` token is acted on;
-    `manager-liveness`'s own heartbeat-based `OK`/`STALE` is ignored.
+    `manager-liveness.py`'s own heartbeat-based `OK`/`STALE` is ignored.
     """
     try:
         probe = subprocess.run(

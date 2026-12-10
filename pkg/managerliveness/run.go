@@ -15,7 +15,7 @@ const usageLine = "usage: manager-liveness (--arm | --stop | --clear-standdown |
 	"--stood-down-past MINUTES | --sleep | --state | --delivered SLUG | --failed SLUG | " +
 	"--json) [--error TEXT] [--pid PID] [--row-ts TS] [--subject T] [--topic T] " +
 	"[--branch {goal,topic,fleet,task}] [--vault PATH] [--resume] [--beat {head,tail}] " +
-	"[--interval S] [--until ISO] [--slug SLUG] [--sessions]"
+	"[--interval S] [--until ISO] [--slug SLUG] [--sessions] [--now EPOCH]"
 
 // modeFlags are the mutually exclusive verbs, in the reference's group order.
 var modeFlags = []string{
@@ -44,6 +44,8 @@ type options struct {
 	until            string
 	slug             string
 	sessions         bool
+	now              float64
+	hasNow           bool
 }
 
 // usageError is argparse's `parser.error`: usage plus the message on stderr,
@@ -76,7 +78,7 @@ func parseArgs(args []string) (*options, error) {
 			takesValue = false
 		case "--stood-down-past", "--delivered", "--failed", "--error", "--pid", "--row-ts",
 			"--subject", "--topic", "--branch", "--vault", "--beat", "--interval", "--until",
-			"--slug":
+			"--slug", "--now":
 		default:
 			unrecognized = append(unrecognized, args[index])
 			continue
@@ -134,6 +136,12 @@ func parseArgs(args []string) (*options, error) {
 			opts.rowTS = value
 		case "--slug":
 			opts.slug = value
+		case "--now":
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return nil, &usageError{fmt.Sprintf("argument --now: invalid float value: %s", pyRepr(value))}
+			}
+			opts.now, opts.hasNow = parsed, true
 		case "--subject":
 			opts.subject = value
 		case "--topic":
@@ -228,7 +236,11 @@ func (r *Runner) dispatch(ctx context.Context, opts *options) (int, error) {
 		return r.state(ctx, subject, opts.branch, opts.vault, r.epoch()), nil
 	}
 	if opts.has("--json") {
-		return r.jsonState(ctx, opts, r.epoch()), nil
+		now := r.epoch()
+		if opts.hasNow {
+			now = opts.now
+		}
+		return r.jsonState(ctx, opts, now), nil
 	}
 	if subject == "" {
 		return r.usageFail("--subject (or the deprecated --topic) is required with " +

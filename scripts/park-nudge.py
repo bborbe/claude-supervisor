@@ -143,6 +143,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -641,14 +642,14 @@ def main(argv=None) -> int:
     # cannot be told from a worker's. Skipping the leg is visible; nudging a
     # manager is not. Same rule as the threshold above.
     try:
-        sessions = _manager_sessions()
+        manager_sessions = _manager_sessions()
         try:
             known_slugs = {n[: -len(".cadence")]
                            for n in os.listdir(_LIVENESS_STATE_DIR)
                            if n.endswith(".cadence")}
         except OSError:
             known_slugs = set()
-        tier = (sessions, known_slugs, time.time())
+        tier = (manager_sessions, known_slugs, time.time())
     except Exception as e:
         print(f"park-nudge: unknown — manager-tier gate unreadable ({type(e).__name__}: {e})")
         return EXIT_UNKNOWN

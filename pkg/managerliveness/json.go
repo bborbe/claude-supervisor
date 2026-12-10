@@ -28,7 +28,7 @@ type jsonView struct {
 	Slug     string            `json:"slug"`
 	State    string            `json:"state"`
 	Detail   string            `json:"detail"`
-	Period   int               `json:"period"`
+	Period   float64           `json:"period"`
 	PeriodOK bool              `json:"period_ok"`
 	Stopped  bool              `json:"stopped"`
 	Marker   string            `json:"marker"`
@@ -87,7 +87,7 @@ func (r *Runner) jsonState(ctx context.Context, opts *options, now float64) int 
 		view.Marker = marker
 	}
 	if period, ok := r.observedPeriod(ctx, slugValue); ok {
-		view.Period = int(period)
+		view.Period = period
 		view.PeriodOK = true
 	}
 	for _, line := range r.readArmPairs(slugValue) {

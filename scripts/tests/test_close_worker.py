@@ -1360,13 +1360,9 @@ class TestPageVerdict(unittest.TestCase):
 
     def _with_marker(self, stopped_subjects):
         """Stub the manager tier's `.stopped` marker read for (name, branch) pairs."""
-        class FakeLiveness:
-            @staticmethod
-            def is_subject_stopped(name, branch):
-                return (name, branch) in stopped_subjects
-        original = cw._manager_liveness
-        cw._manager_liveness = lambda: FakeLiveness
-        self.addCleanup(setattr, cw, "_manager_liveness", original)
+        original = cw._stopped
+        cw._stopped = lambda name, branch: (name, branch) in stopped_subjects
+        self.addCleanup(setattr, cw, "_stopped", original)
 
     def test_stopped_goal_marker_passes(self):
         """A goal stood down by `/supervisor:stop` (the `.stopped` marker) is closable."""

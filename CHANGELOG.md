@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **every non-Go caller of `manager-liveness` and `fleet-keeper` is re-pointed to the Go subcommands.** `claude-wrapper manager-liveness --json` is new — one machine-readable object (state, detail, period, stopped, marker, arms, sessions, slug) that lets the Python importers delegate `is_subject_stopped`, `classify`, `observed_period`, `parse_arm_lines` and `manager_sessions` instead of re-implementing them; `claude-wrapper fleet-keeper --fleet-session` exposes the newest fleet-manager registration. The markdown, agents, server strings, launchd plists and the subprocess callers now name `claude-wrapper manager-liveness|fleet-keeper`, and `make test` builds a binary and exports `CLAUDE_WRAPPER_BIN` so the Python suite exercises the real port. `grep -rn 'manager-liveness\.py\|fleet-keeper\.py' scripts commands agents skills pkg main*.go server launchd` is empty. Task: 65f0a579-37b8-4c8e-a56a-b79c9d4af5f7
+
 ## v0.437.0
 
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2

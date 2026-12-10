@@ -353,9 +353,10 @@ def live_slugs(now=None):
         return set()
     # `WORKING` and `IDLE` are live owners (`owner.py` step 9): their subject's rows are
     # theirs, never the residual's.
+    extra = ["--now", str(now)] if now is not None else []
     live = set()
     for s in cadences:
-        view = _liveness_json("--slug", s)
+        view = _liveness_json("--slug", s, *extra)
         if view and view.get("state") in ("OK", "WORKING", "IDLE"):
             live.add(s)
     return live
