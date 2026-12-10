@@ -33,6 +33,9 @@ type DenialMarker struct {
 func DenialMarkers(sessionIDs []string, attentionDir string) []DenialMarker {
 	out := make([]DenialMarker, 0, len(sessionIDs))
 	for _, sessionID := range sessionIDs {
+		if !isSafeSessionID(sessionID) {
+			continue
+		}
 		body, err := os.ReadFile(filepath.Join(attentionDir, sessionID+".denial.json"))
 		if err != nil {
 			continue
@@ -65,9 +68,23 @@ func MarkerTS(record map[string]interface{}, attentionDir, sessionID string) (fl
 			return ts, true
 		}
 	}
+	if !isSafeSessionID(sessionID) {
+		return 0, false
+	}
 	info, err := os.Stat(filepath.Join(attentionDir, sessionID+".denial.json"))
 	if err != nil {
 		return 0, false
 	}
 	return float64(info.ModTime().UnixNano()) / 1e9, true
+}
+
+// isSafeSessionID reports whether a session id may be joined into a filesystem path.
+//
+// The id comes from the task file (`claude_session_id` plus each `metrics_sessions`
+// id), not from the directory it addresses, so it is caller-supplied. One carrying a
+// separator or `..` would escape the root the marker and the transcript live under —
+// every reader that joins an id into a path guards with this, so the check lives here
+// once rather than being re-derived per reader.
+func isSafeSessionID(sessionID string) bool {
+	return sessionID != "" && filepath.Base(sessionID) == sessionID
 }

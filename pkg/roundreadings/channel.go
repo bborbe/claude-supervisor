@@ -178,21 +178,23 @@ func ReadRecentTail(path string, windowS float64) (string, bool) {
 }
 
 // joinChunks renders the collected chunks oldest-first as text.
+//
+// ⚠️ The chunks are CONTIGUOUS byte ranges of one file, so they are concatenated
+// verbatim. A separator here would insert a byte the file does not contain: a JSON
+// record straddling a chunk boundary is then split into two lines that both fail to
+// parse, and an abort inside it is silently dropped — an undercount that reads a dead
+// channel as healthy. Only the window's first line may be partial, and a partial line
+// is correctly ignored because it does not parse.
 func joinChunks(chunks [][]byte) string {
-	ordered := make([][]byte, 0, len(chunks))
-	for index := len(chunks) - 1; index >= 0; index-- {
-		ordered = append(ordered, chunks[index])
-	}
-	return strings.ToValidUTF8(strings.Join(byteSlices(ordered), "\n"), "�")
-}
-
-// byteSlices renders each chunk as a string for the join.
-func byteSlices(chunks [][]byte) []string {
-	out := make([]string, 0, len(chunks))
+	total := 0
 	for _, chunk := range chunks {
-		out = append(out, string(chunk))
+		total += len(chunk)
 	}
-	return out
+	buffer := make([]byte, 0, total)
+	for index := len(chunks) - 1; index >= 0; index-- {
+		buffer = append(buffer, chunks[index]...)
+	}
+	return strings.ToValidUTF8(string(buffer), "�")
 }
 
 // spansWindow reports whether the text's timestamps span at least `windowS`.
@@ -237,7 +239,7 @@ func PermissionChannelSid(
 	now float64,
 ) (string, bool) {
 	for _, sessionID := range sessionIDs {
-		if sessionID == "" || filepath.Base(sessionID) != sessionID {
+		if !isSafeSessionID(sessionID) {
 			continue
 		}
 		path, ok := newestChannelTranscript(projectsDir, sessionID)
