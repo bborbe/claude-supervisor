@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a dead MCP binding now has an intent-named home.** `skills/mcp-reconnect/SKILL.md` carries the decision — reconnect, restart, or neither — the per-outcome obligations, the worker-may-not rule and a verification step that a reconnect is done when the tools answer. `commands/slash.md` points at it and no longer repeats the outcome table.
+
 ## v0.436.0
 
 - feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
