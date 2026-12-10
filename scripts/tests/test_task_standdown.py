@@ -7,8 +7,10 @@ against a fake CLI's argv would assert the shape of the call rather than the ver
 
 Each case guards one claim the task file makes:
 
-  * **the stamp writes both keys** — `stopped` and `stop_date`. The marker alone is what
-    the readers gate on, but the criterion names the pair.
+  * **the stamp writes the stop keys** — `stopped`, `running: false` and `stop_date`.
+    `running` is the preferred stand-down the readers now honour and `stopped` is the
+    legacy key they fall back to; writing only the legacy pair would leave the preferred
+    signal dead on write.
   * **a handed-off session refuses** — the id appears only in `metrics_sessions`, so the
     task belongs to a successor. ⚠️ This is the case a `find_task`-is-not-None check would
     get wrong, and it would stop a task another session now owns.
@@ -100,14 +102,21 @@ class TaskStanddownTest(unittest.TestCase):
 
     # -- stamp ------------------------------------------------------------
 
-    def test_the_stamp_writes_both_keys(self):
+    def test_the_stamp_writes_the_stop_keys_and_running_false(self):
         ts.anchored_task = lambda sid, cwd, root: ("/tmp/v/25 Tasks/A Task.md", False, "")
         code, out = self.run_main(["--session", "sid-1"])
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\t/tmp/v/25 Tasks/A Task.md", out[0])
-        self.assertEqual([w[1] for w in self.writes], [ts.STOPPED, ts.STOP_DATE])
-        self.assertEqual(self.writes[0][2], "true")
+        # `running: false` is written BESIDE `stopped`: it is the preferred stand-down
+        # the readers now honour, and a stop that left it alone would be visible only to
+        # the legacy marker readers.
+        # `running: false` is written FIRST: it is the key every current reader prefers,
+        # so a `stopped: true` written before a FAILED `running` write would sit beside a
+        # stale `running: true` that wins and the stop would read as running.
+        self.assertEqual([w[1] for w in self.writes], [ts.RUNNING, ts.STOPPED, ts.STOP_DATE])
+        self.assertEqual(self.writes[0][2], "false")
+        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be resolved from the path")
         # ⚠️ The writer takes the task's NAME, never its path. `vault-cli task set` joins
         # its argument under `<vault>/<tasks_dir>`, so a path resolves to
@@ -173,7 +182,7 @@ class TaskStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\t/tmp/v/25 Tasks/A Task.md", out[0])
-        self.assertEqual([w[1] for w in self.writes], [ts.STOPPED, ts.STOP_DATE])
+        self.assertEqual([w[1] for w in self.writes], [ts.RUNNING, ts.STOPPED, ts.STOP_DATE])
         self.assertEqual(self.writes[0][0], "A Task")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):
@@ -225,6 +234,25 @@ class TaskStanddownTest(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual("cannot-tell\t/tmp/v/25 Tasks/A Task.md", out[0])
 
+    def test_a_failed_running_write_is_cannot_tell(self):
+        """`running: false` is operative, so a failed write refuses rather than half-stopping.
+
+        The opposite of `stop_date`: leaving a page with `stopped: true` but no
+        `running: false` would let the preferred signal — still reading `true` — outrank
+        the very stop just written.
+        """
+        ts.anchored_task = lambda sid, cwd, root: ("/tmp/v/25 Tasks/A Task.md", False, "")
+
+        def write(task, key, value, vault):
+            self.writes.append((task, key, value, vault))
+            return "boom" if key == ts.RUNNING else None
+
+        ts.set_field = write
+        code, out = self.run_main(["--session", "sid-1"])
+
+        self.assertEqual(1, code)
+        self.assertEqual("cannot-tell\t/tmp/v/25 Tasks/A Task.md", out[0])
+
     def test_a_failed_date_write_keeps_the_stop(self):
         """`stopped` is the operative key; a missing `stop_date` must not undo it."""
         ts.anchored_task = lambda sid, cwd, root: ("/tmp/v/25 Tasks/A Task.md", False, "")
@@ -241,11 +269,11 @@ class TaskStanddownTest(unittest.TestCase):
 
     # -- clear ------------------------------------------------------------
 
-    def test_clear_removes_both_keys(self):
+    def test_clear_removes_the_stop_keys_and_running(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "A Task.md")
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write("---\nstopped: true\nstop_date: 2026-11-10\n---\n")
+                handle.write("---\nstopped: true\nstop_date: 2026-11-10\nrunning: false\n---\n")
             self.stub_resolve(path)
             # `--vault` named explicitly: the fixture page lives in a temp dir that is not
             # under the stubbed vault root, and an unattributable path is now refused.
@@ -253,7 +281,9 @@ class TaskStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("cleared\t%s" % path, out[0])
-        self.assertEqual([r[1] for r in self.removals], [ts.STOPPED, ts.STOP_DATE])
+        # `running` is cleared too: leaving `running: false` behind would retire a
+        # subject the operator just released.
+        self.assertEqual([r[1] for r in self.removals], [ts.STOPPED, ts.STOP_DATE, ts.RUNNING])
 
     def test_an_ambiguous_name_writes_nothing(self):
         self.stub_resolve("", ambiguous=["/a.md", "/b.md"])
