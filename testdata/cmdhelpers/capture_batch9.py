@@ -413,6 +413,61 @@ def main():
         liveness_case("live_probe_raises", [L1], {L1: "raise"}),
     ]
 
+    # -- denial_markers / marker_ts --------------------------------------
+    SID_D1 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    SID_D2 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+
+    def denial_case(name, session_ids, markers):
+        with tempfile.TemporaryDirectory() as d:
+            for sid, payload in markers.items():
+                with open(os.path.join(d, "%s.denial.json" % sid), "w",
+                          encoding="utf-8") as fh:
+                    fh.write(payload if isinstance(payload, str) else json.dumps(payload))
+            found = round_readings.denial_markers(session_ids, d)
+            return {"name": name, "session_ids": session_ids, "markers": markers,
+                    "expect": [[sid, rec] for sid, rec in found]}
+
+    denial_cases = [
+        denial_case("denial_no_ids", [], {}),
+        denial_case("denial_one_marker", [SID_D1],
+                    {SID_D1: {"ts": 100, "reason": "denied"}}),
+        denial_case("denial_two_ids_in_order", [SID_D1, SID_D2],
+                    {SID_D1: {"ts": 100}, SID_D2: {"ts": 200}}),
+        denial_case("denial_non_object_skipped", [SID_D1], {SID_D1: ["not", "a", "dict"]}),
+        denial_case("denial_unparseable_skipped", [SID_D1], {SID_D1: "{not json"}),
+        denial_case("denial_absent_file_skipped", [SID_D1], {}),
+    ]
+
+    # marker_ts falls back to the file's mtime, which is a wall-clock value no
+    # fixture can pin, so the fallback records `<MTIME>` and the Go test compares
+    # against the file it just wrote.
+    def marker_ts_case(name, ts_value):
+        with tempfile.TemporaryDirectory() as d:
+            payload = {} if ts_value is _ABSENT else {"ts": ts_value}
+            with open(os.path.join(d, "%s.denial.json" % SID_D1), "w",
+                      encoding="utf-8") as fh:
+                json.dump(payload, fh)
+            got = round_readings.marker_ts(payload, d, SID_D1)
+            # Detect the fallback by comparing against the file's own mtime rather
+            # than by the value's type: `True` IS an int in Python, so a type test
+            # reports "no fallback" for the bool case that fell back.
+            mtime = os.path.getmtime(os.path.join(d, "%s.denial.json" % SID_D1))
+            fallback = got == mtime
+            return {"name": name, "record": payload,
+                    "expect_ts": "<MTIME>" if fallback else got,
+                    "expect_ok": got is not None}
+
+    class _Absent:
+        pass
+
+    _ABSENT = _Absent()
+    marker_cases = [
+        marker_ts_case("marker_ts_numeric", 100),
+        marker_ts_case("marker_ts_string_falls_back", "100"),
+        marker_ts_case("marker_ts_bool_falls_back", True),
+        marker_ts_case("marker_ts_absent_falls_back", _ABSENT),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -442,6 +497,14 @@ def main():
         json.dump(liveness_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d liveness cases to %s" % (len(liveness_cases), liveness_path))
+
+    denial_path = os.path.join(out, "round_readings_denial.json")
+    with open(denial_path, "w", encoding="utf-8") as handle:
+        json.dump({"markers": denial_cases, "timestamps": marker_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d denial + %d timestamp cases to %s"
+          % (len(denial_cases), len(marker_cases), denial_path))
 
 
 if __name__ == "__main__":

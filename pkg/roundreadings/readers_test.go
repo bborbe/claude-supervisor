@@ -247,6 +247,55 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect(Liveness(test.SessionIDs, probe)).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("reads denial markers in id order and skips the unreadable", func() {
+		for _, test := range loadDenialCases().Markers {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, payload := range test.Markers {
+				// A string payload is the fixture's already-broken JSON; anything
+				// else is a record the test has to encode itself.
+				text, isString := payload.(string)
+				if !isString {
+					encoded, err := json.Marshal(payload)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
+					text = string(encoded)
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".denial.json"),
+					[]byte(text), 0o600)).To(gomega.Succeed())
+			}
+			found := DenialMarkers(test.SessionIDs, directory)
+			actual := make([][]interface{}, 0, len(found))
+			for _, marker := range found {
+				actual = append(actual, []interface{}{marker.SessionID, marker.Record})
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
+
+	ginkgo.It("falls back to the marker's mtime when ts is not a number", func() {
+		for _, test := range loadDenialCases().Timestamps {
+			directory := ginkgo.GinkgoT().TempDir()
+			path := filepath.Join(directory, "cccccccc-cccc-4ccc-8ccc-cccccccccccc.denial.json")
+			body, err := json.Marshal(test.Record)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(path, body, 0o600)).To(gomega.Succeed())
+
+			got, ok := MarkerTS(test.Record,
+				directory, "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+			gomega.Expect(ok).To(gomega.Equal(test.ExpectOK), test.Name)
+			if test.ExpectTS == "<MTIME>" {
+				// The mtime is a wall-clock value no fixture can pin, so the case
+				// pins WHICH source answered, and the value must be that file's own.
+				info, err := os.Stat(path)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(got).To(gomega.BeNumerically("~",
+					float64(info.ModTime().UnixNano())/1e9, 1e-6), test.Name)
+				continue
+			}
+			gomega.Expect(got).To(gomega.Equal(test.ExpectTS), test.Name)
+		}
+	})
 })
 
 // errProbeExploded stands in for a probe that raised, which the Python caught and
@@ -259,6 +308,37 @@ type livenessCase struct {
 	SessionIDs []string               `json:"session_ids"`
 	Codes      map[string]interface{} `json:"codes"`
 	Expect     string                 `json:"expect"`
+}
+
+// denialFixture is the marker and timestamp case pair, written to one file.
+type denialFixture struct {
+	Markers    []denialCase   `json:"markers"`
+	Timestamps []markerTSCase `json:"timestamps"`
+}
+
+type denialCase struct {
+	Name       string                 `json:"name"`
+	SessionIDs []string               `json:"session_ids"`
+	Markers    map[string]interface{} `json:"markers"`
+	Expect     [][]interface{}        `json:"expect"`
+}
+
+type markerTSCase struct {
+	Name     string                 `json:"name"`
+	Record   map[string]interface{} `json:"record"`
+	ExpectTS interface{}            `json:"expect_ts"`
+	ExpectOK bool                   `json:"expect_ok"`
+}
+
+func loadDenialCases() denialFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_denial.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture denialFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Markers).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Timestamps).NotTo(gomega.BeEmpty())
+	return fixture
 }
 
 func loadLivenessCases() []livenessCase {
