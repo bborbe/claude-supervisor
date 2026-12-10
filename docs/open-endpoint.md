@@ -149,11 +149,13 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
-**The park gate no longer reads a stop.** `Park` returns a `.sleeping` marker or a future
-`defer_date`, and nothing else; a `.stopped` file and a page's `stopped`/`stop_date` are read by
-no path here. A stopped subject is one whose `running` was cleared, which is not a park — the
-by-name open never refused it, and does not now. `force: true` still overrides the two parks that
-remain, and an unreadable marker still fails closed.
+**The park gate reads `running` first, then the legacy stop.** `Park` parks a subject when the
+page carries an explicit `running: false`, when a `.sleeping` marker names a future instant, or
+when its `defer_date` has not passed. If none of those holds it falls back to the legacy
+`stopped`/`stop_date` page fields and the `<kind>--<slug>.stopped` marker — those stay live until
+[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] removes them, so a
+planted marker still parks a subject whose page says `running: true`. `force: true` overrides any
+park, and an unreadable marker still fails closed.
 
 ## Vault-family guard
 
