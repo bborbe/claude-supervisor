@@ -801,7 +801,7 @@ func lifecycleJobs(
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{
-			Check: pkg.NewFleetCheck(pkg.FleetKeeperCheckScript),
+			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},
 		// The daily metric over the store the exit recorder writes. It is the
 		// last launchd tick of this row: its reading ran from outside the fleet,
