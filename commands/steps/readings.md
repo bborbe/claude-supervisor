@@ -6,18 +6,19 @@ user-invocable: false
 
 # Readings
 
-When: every tick — take all seven readings (commands in the step)
+When: every tick — the gate decides; on NOCHANGE skip every reading below
 
-⚠️ **The gate is ADVISORY and it runs LAST — its command is at the END of this step, not here.** Take every reading in this file first, then run it. It never suppresses a reading: it prints the verdict and records the baseline for the next round. Order matters and is the whole point — written after the readings, a round whose readings failed is never recorded as seen.
+⚠️ **The gate runs FIRST and it ENFORCES the skip.** Run its `--check` (no `--save`) at the top of this step. Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)` and **take none of the readings below**; that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
 
+⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `scripts/fleet-readings-gate.py`'s docstring.
 
 ⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
 ⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0`.
 
-**Print the gate's own line beside the readings**, so a quiet round is still measurable: `readings: digest <CHANGE <reason>|NOCHANGE> (advisory)`.
+⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
 
-⚠️ **Why advisory and not a skip, stated here so it is not "fixed" back.** The digest covers task fields and the attention store. The readings below also render inputs it does **not** hash — plugin versions, registry status (saturation), `approved_at` (approved-not-started), goal pages (unarmed goals), the weekly plan (next-focus), service state (the **acting** service-guard `--apply`) and the keeper census. Skipping the block on `NOCHANGE` would silently suppress a change in any of those, and one of them acts. Widening the digest to cover them means hashing registry status, which churns every tick — so the gate would fire every round and save nothing. Until the input set is provably complete, nothing is skipped.
+⚠️ **`--save` is only ever passed on the SECOND invocation, after the readings.** Before this fix the step passed it at gate time (before the readings rendered), so the baseline advanced before the readings it had not taken; and the parent's advisory form forbade it entirely, which made `NOCHANGE` unreachable.
 
 
 ## The plugin staleness reading — who is executing an old body
@@ -197,16 +198,28 @@ one `DEFECT` line — the reading's own result, so the round carries on and prin
 stderr rather than reporting a fleet with no headless managers. Render `2` as
 `manager-mode census: refused — <reason>`; a refusal and a clean fleet must never print the same.
 
-## The gate — run LAST, after every reading above
+## The gate — run FIRST (it decides), then `--save` LAST (it records)
+
+**1. Check — at the very top of this step, before any reading below:**
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
+  --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
+  --session "<this manager's session id>"
 gate_rc=$?
 ```
 
-⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+- `gate_rc=0` → print `readings: skipped (digest unchanged)` and **stop — take none of the readings above.** This is the skip; it is what the block's cost is measured against.
+- any other `gate_rc` (`10`, `2`, or unexpected) → take every reading above, then go to step 2. Every non-zero code fails **open**: a `CHANGE`, a refusal and a gate that crashed all leave the readings taken, and only a clean `NOCHANGE` skips.
 
-⚠️ **`--save` writes the baseline only here, after the readings.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead.
+**2. Save — after the readings have rendered:**
 
-**Every exit code leaves the readings taken.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`), `2` (refused) and any **unexpected** code — which prints `readings: gate failed (<rc>)` — all arrive after the readings have already run.
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+  --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
+  --session "<this manager's session id>" --save
+```
+
+⚠️ **Pass `--frozen-crossing` on BOTH invocations when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+
+⚠️ **`--save` writes the baseline only in step 2, after the readings.** Saving it in step 1 would record a round as seen before its readings ran, so a failed render would be followed by a skipped round.
