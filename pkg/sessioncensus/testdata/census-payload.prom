@@ -1,0 +1,91 @@
+# HELP claude_sessions Live Claude Code sessions by kind, mode, role and task_mode.
+# TYPE claude_sessions gauge
+claude_sessions{kind="manager",mode="interactive",role="manager",task_mode="unknown"} 16
+claude_sessions{kind="worker",mode="headless",role="agent",task_mode="headless"} 15
+claude_sessions{kind="worker",mode="headless",role="unknown",task_mode="unknown"} 3
+claude_sessions{kind="worker",mode="interactive",role="agent",task_mode="headless"} 1
+claude_sessions{kind="worker",mode="interactive",role="unknown",task_mode="unknown"} 1
+# HELP claude_sessions_total Live Claude Code sessions (registry entries with a live pid).
+# TYPE claude_sessions_total gauge
+claude_sessions_total 36
+# HELP claude_session_census_last_success_timestamp_seconds Unix time of the last census.
+# TYPE claude_session_census_last_success_timestamp_seconds gauge
+claude_session_census_last_success_timestamp_seconds 1796838630
+# HELP claude_session_census_defaulted_sessions Sessions whose kind or mode came from the documented default because the source field was absent.
+# TYPE claude_session_census_defaulted_sessions gauge
+claude_session_census_defaulted_sessions{axis="kind"} 3
+claude_session_census_defaulted_sessions{axis="mode"} 0
+# HELP claude_session_census_invalid_sessions Sessions that could not be classified (never exported as unknown).
+# TYPE claude_session_census_invalid_sessions gauge
+claude_session_census_invalid_sessions{reason="entrypoint"} 0
+claude_session_census_invalid_sessions{reason="manager_headless"} 0
+# HELP claude_session_census_manager_named_sessions Sessions whose registry name resolves to a manager (the root, or a subject page), counted whether or not an anchor page also classifies them.
+# TYPE claude_session_census_manager_named_sessions gauge
+claude_session_census_manager_named_sessions 16
+# HELP claude_session_output_tokens Output tokens per live session over the last 15 minutes.
+# TYPE claude_session_output_tokens gauge
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000001",role="worker",census_role="agent",kind="worker"} 38896
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000002",role="manager",census_role="manager",kind="manager"} 17699
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000003",role="manager",census_role="manager",kind="manager"} 19869
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000004",role="manager",census_role="manager",kind="manager"} 25416
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000005",role="manager",census_role="manager",kind="manager"} 25595
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000006",role="worker",census_role="agent",kind="worker"} 11212
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000007",role="manager",census_role="manager",kind="manager"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000008",role="worker",census_role="agent",kind="worker"} 34234
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000009",role="worker",census_role="agent",kind="worker"} 49360
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000010",role="manager",census_role="manager",kind="manager"} 3083
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000011",role="worker",census_role="agent",kind="worker"} 62486
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000012",role="manager",census_role="manager",kind="manager"} 28840
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000013",role="manager",census_role="manager",kind="manager"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000014",role="worker",census_role="agent",kind="worker"} 54809
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000015",role="manager",census_role="manager",kind="manager"} 8130
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000016",role="worker",census_role="unknown",kind="worker"} 16556
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000017",role="manager",census_role="manager",kind="manager"} 5349
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000018",role="worker",census_role="agent",kind="worker"} 25308
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000019",role="worker",census_role="agent",kind="worker"} 28289
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000020",role="worker",census_role="unknown",kind="worker"} 1663
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000021",role="worker",census_role="unknown",kind="worker"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000022",role="manager",census_role="manager",kind="manager"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000023",role="worker",census_role="agent",kind="worker"} 24924
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000024",role="worker",census_role="agent",kind="worker"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000025",role="worker",census_role="agent",kind="worker"} 28466
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000026",role="manager",census_role="manager",kind="manager"} 898
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000027",role="worker",census_role="unknown",kind="worker"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000028",role="worker",census_role="agent",kind="worker"} 11494
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000029",role="worker",census_role="agent",kind="worker"} 18257
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000030",role="manager",census_role="manager",kind="manager"} 7487
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000031",role="worker",census_role="agent",kind="worker"} 99100
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000032",role="manager",census_role="manager",kind="manager"} 4870
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000033",role="manager",census_role="manager",kind="manager"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000034",role="manager",census_role="manager",kind="manager"} 22258
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000035",role="worker",census_role="agent",kind="worker"} 0
+claude_session_output_tokens{session_id="00000000-0000-4000-8000-000000000036",role="worker",census_role="agent",kind="worker"} 30297
+# HELP claude_fleet_rows Flagged rows by kind, role and coverage state. Coverage is live/(live+absent+unknown); parked and held are excluded from the denominator.
+# TYPE claude_fleet_rows gauge
+claude_fleet_rows{kind="goal",role="manager",state="live"} 12
+claude_fleet_rows{kind="goal",role="manager",state="absent"} 5
+claude_fleet_rows{kind="goal",role="manager",state="unknown"} 3
+claude_fleet_rows{kind="goal",role="manager",state="parked"} 0
+claude_fleet_rows{kind="goal",role="manager",state="held"} 0
+claude_fleet_rows{kind="task",role="worker",state="live"} 5
+claude_fleet_rows{kind="task",role="worker",state="absent"} 16
+claude_fleet_rows{kind="task",role="worker",state="unknown"} 1
+claude_fleet_rows{kind="task",role="worker",state="parked"} 4
+claude_fleet_rows{kind="task",role="worker",state="held"} 0
+claude_fleet_rows{kind="topic",role="manager",state="live"} 3
+claude_fleet_rows{kind="topic",role="manager",state="absent"} 0
+claude_fleet_rows{kind="topic",role="manager",state="unknown"} 0
+claude_fleet_rows{kind="topic",role="manager",state="parked"} 0
+claude_fleet_rows{kind="topic",role="manager",state="held"} 0
+# HELP claude_fleet_absent_age_seconds Time-to-open of `absent` rows, measured from the last session's exit. Present only while a role has absent rows.
+# TYPE claude_fleet_absent_age_seconds gauge
+claude_fleet_absent_age_seconds{role="manager",quantile="0.5"} 109624
+claude_fleet_absent_age_seconds{role="manager",quantile="0.9"} 415055
+claude_fleet_absent_age_seconds{role="worker",quantile="0.5"} 59606
+claude_fleet_absent_age_seconds{role="worker",quantile="0.9"} 242819
+# HELP claude_fleet_startup_kills Spawns terminated at the startup deadline since local midnight.
+# TYPE claude_fleet_startup_kills gauge
+claude_fleet_startup_kills 0
+# HELP claude_fleet_rows_census_ok 1 when this run published claude_fleet_rows, 0 when the classifier was unavailable (the run's ok line names why).
+# TYPE claude_fleet_rows_census_ok gauge
+claude_fleet_rows_census_ok 1

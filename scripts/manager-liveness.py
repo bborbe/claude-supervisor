@@ -378,8 +378,67 @@ def stopped_marker(subject: str, branch: str):
     return marker if os.path.exists(marker) else None
 
 
+_PAGE_RUNNING_CACHE = {}
+
+
+def page_running(subject: str, branch: str):
+    """`(running, present)` from the subject's page, or `(False, False)` when absent.
+
+    `running` is the cutover field: an explicit false is the operator's retirement and
+    an explicit true is a re-arm. An ABSENT value — no page, no field, an unreadable
+    vault, a `vault-cli` failure — reports `present=False` so the caller falls back to
+    the marker. The marker is still the live stop source, and flipping the answer on a
+    read failure would either stop every row or reopen every retired one.
+
+    ⚠️ **Read with `get`, not `show`.** Measured against the real CLI 2026-12-10:
+    `task show --output json` returns a FLAT projection that does not expose `running`
+    at all (it appears only inside the raw `content` blob), while `goal show` and
+    `topic show` nest it under `fields`. A JSON reader written to either shape silently
+    misses one tier. `get <name> running` prints the bare value for all three kinds —
+    `false` / `true` / empty — so there is no shape to get wrong. One call covers every
+    configured vault: `show`/`get` resolve the name themselves and report
+    `not found in any vault (tried: …)` on stderr.
+    """
+    if branch not in ("task", "goal", "topic"):
+        return False, False
+    # One `vault-cli` per subject per process, not per call: `open-queue.py` asks once
+    # per row and `adopt-orphans.py` asks twice for the same row. The page cannot change
+    # inside a single round, so the memo is safe for the life of the process.
+    key = (subject, branch)
+    if key in _PAGE_RUNNING_CACHE:
+        return _PAGE_RUNNING_CACHE[key]
+    argv = ["vault-cli", branch, "get", subject, "running"]
+    try:
+        proc = subprocess.run(
+            argv, check=False, capture_output=True, timeout=30, text=True,
+        )
+    except FileNotFoundError:
+        # No `vault-cli` on this host: the page cannot be read, so the markers decide.
+        return False, False
+    except (OSError, subprocess.SubprocessError):
+        return False, False
+    if proc.returncode != 0:
+        return False, False
+    low = (proc.stdout or "").strip().lower()
+    result = (False, False)
+    if low in ("true", "yes", "1"):
+        result = (True, True)
+    elif low in ("false", "no", "0"):
+        result = (False, True)
+    _PAGE_RUNNING_CACHE[key] = result
+    return result
+
+
 def is_subject_stopped(subject: str, branch: str) -> bool:
-    """Is `stopped_marker()` non-None? The boolean form every consumer reads."""
+    """Is this subject stood down? The page's `running` first, the marker as fallback.
+
+    ⚠️ CUTOVER-DELETABLE: the `.stopped` marker is still the live stop state while the
+    writers write it, so a page without `running` falls back to it. The cutover deletes
+    the files and this fallback with them.
+    """
+    running, present = page_running(subject, branch)
+    if present:
+        return not running
     return stopped_marker(subject, branch) is not None
 
 
@@ -1366,6 +1425,10 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     """
     s = slug(subject, branch)
     write_atomic(path(s, "cadence"), f"{interval}\n")
+    # Set when a `--resume` could not clear the page: the liveness beat is still
+    # recorded, but the command reports failure rather than claiming a resume that
+    # left the subject reading stopped.
+    resume_failed = False
     # The tier marker, beside the cadence it belongs to: THIS process's session id,
     # which is the manager's because `--arm` runs inside the manager's own session.
     # `scripts/park-nudge.py` reads it to keep a worker-tier park mechanism off the
@@ -1454,11 +1517,23 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
         except OSError:
             pass
     if resume:
-        stop_path, _ = resolve(s, "stopped")
-        try:
-            os.remove(stop_path)
-        except FileNotFoundError:
-            pass
+        # ⚠️ The PAGE goes first. The marker is the legacy half and every current reader
+        # prefers `running`, so removing the marker before a failed page clear would
+        # leave the subject stopped with its marker already gone — an arm that reports
+        # failure and cannot be retried from the same state.
+        resume_reasons = page_resume(subject, branch)
+        if resume_reasons:
+            print(
+                f"refused: page not cleared ({'; '.join(resume_reasons)}) — the subject would still read stopped",
+                file=sys.stderr,
+            )
+            resume_failed = True
+        else:
+            stop_path, _ = resolve(s, "stopped")
+            try:
+                os.remove(stop_path)
+            except FileNotFoundError:
+                pass
     # An arm ENDS a sleep: the manager woke up (or a human woke it), so the marker that
     # suppressed the STALE report must not outlive the state it described.
     try:
@@ -1466,10 +1541,103 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     except FileNotFoundError:
         pass
     print(f"armed {s} interval={interval}s" + (" resumed" if resume else ""))
-    return 0
+    return 1 if resume_failed else 0
 
 
-def write_standdown_marker(subject: str, branch: str) -> str:
+def _page_run(subject: str, branch: str, verb: str, key: str, value: str = None):
+    """One `vault-cli <kind> <verb> <subject> <key> [value]`. Returns None or a reason."""
+    if branch not in ("task", "goal", "topic"):
+        # The fleet tier has a marker and no page; that is not a failed write.
+        return "no page for branch"
+    argv = ["vault-cli", branch, verb, subject, key]
+    if value is not None:
+        argv.append(value)
+    try:
+        proc = subprocess.run(
+            argv, check=False, capture_output=True, timeout=30, text=True,
+        )
+    except FileNotFoundError:
+        # No `vault-cli` on this host (CI, a bare container): there is no page to read
+        # or write, which is "absent", not a failed write.
+        return "no page for branch"
+    except (OSError, subprocess.SubprocessError) as err:
+        return str(err)
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
+def _page_set_ignoring(subject: str, branch: str, key: str, value: str):
+    """`_page_run(set)` whose failure is reported but never raised."""
+    reason = _page_run(subject, branch, "set", key, value)
+    if reason:
+        print(f"page {key} not written ({reason})", file=sys.stderr)
+
+
+def _page_absent(reason: str) -> bool:
+    """Is this failure "there is no such page", rather than "the write failed"?
+
+    ⚠️ The distinction is load-bearing. A subject with no page — a drill, a test, a
+    hand-run probe, a worker whose task was never filed — has nothing to stamp, and the
+    marker is then the only stop source. Treating that as a write failure would make
+    every such stop refuse. A page that EXISTS and refuses the write is the dangerous
+    case, and only that one aborts.
+    """
+    return (
+        "not found" in (reason or "").lower()
+        or "no page for branch" in (reason or "").lower()
+    )
+
+
+def page_stand_down(subject: str, branch: str):
+    """Stamp the page's stand-down fields. Returns a reason when `running` could not be written.
+
+    ⚠️ **The marker file is no longer the only stop source.** `subject_state.go`'s
+    `pageRunning` reads the page's `running` ahead of any marker, and a topic stop wrote
+    no page field at all — so a stopped topic read awake. Writing `running: false` (and
+    the legacy `stopped`/`stop_date` pair, which the pre-cutover readers still key on)
+    here makes the stop visible to all of them.
+
+    ⚠️ **`running` is written FIRST and its failure is returned.** Every current reader
+    prefers it, so a `stopped: true` written before a failed `running: false` would leave
+    a stale `running: true` that wins — the stop would read as running. The caller aborts.
+    The legacy pair is written after it and is best-effort: it is the fallback, not the
+    decision.
+    """
+    reason = _page_run(subject, branch, "set", "running", "false")
+    if reason and not _page_absent(reason):
+        return reason
+    if reason:
+        # No page to stamp: the marker is the only stop source, and it is written next.
+        return None
+    _page_set_ignoring(subject, branch, "stopped", "true")
+    _page_set_ignoring(subject, branch, "stop_date", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    return None
+
+
+def page_resume(subject: str, branch: str):
+    """Clear the page's stand-down fields. Returns the reasons a clear failed.
+
+    ⚠️ **Removing `<slug>.stopped` is not enough.** `task-standdown.py` and
+    `goal-standdown.py` stamp `running: false` on the page, and `pageRunning` treats
+    that as stopped ahead of any marker — so a resume that cleared only the file left
+    the subject stopped, reading its own page.
+
+    `running` is cleared FIRST: if it survives, the subject stays stopped whatever else
+    the page says, so that is the failure worth reporting.
+    """
+    reasons = []
+    for key in ("running", "stopped", "stop_date"):
+        reason = _page_run(subject, branch, "clear", key)
+        # A key already absent, and a page that does not exist, are both the state we
+        # want — only a page that exists and refuses the clear is a failure.
+        if reason and not _page_absent(reason):
+            reasons.append(f"{key}: {reason}")
+    return reasons
+
+
+def write_standdown_marker(subject: str, branch: str, stamp_page: bool = True) -> str:
     """Write the deliberate-end marker (`.stopped` + `.reset`) for a subject; return the slug.
 
     The WRITER half of `stop()`, without the caller-liveness guard. `stop()` runs that guard
@@ -1490,6 +1658,15 @@ def write_standdown_marker(subject: str, branch: str) -> str:
     # "when did this subject stop" and "has the history been reset" are two different
     # questions and the second must be answered once, not once per arm.
     write_atomic(path(s, "reset"), f"{time.time():.0f}\n")
+    # The page half of the stand-down. Without it a topic stop (which wrote no page
+    # field) and a resumed subject (whose page still said `running: false`) both read
+    # the wrong way to the Go guard. Reported, not raised: `close-worker.py` reaches
+    # this path for a cleanup whose own verdicts are the outcome. `stop()` passes
+    # `stamp_page=False` and does the checked write itself, so the page is written once.
+    if stamp_page:
+        page_reason = page_stand_down(subject, branch)
+        if page_reason:
+            print(f"page running not written ({page_reason})", file=sys.stderr)
     migrate_legacy(subject, s)
     return s
 
@@ -1521,7 +1698,18 @@ def stop(subject: str, branch: str) -> int:
                 "writing the stand-down marker unverified",
                 file=sys.stderr,
             )
-    s = write_standdown_marker(subject, branch)
+    # ⚠️ The page's `running: false` is the DECISION every current reader prefers, so a
+    # failure to write it aborts the stop: the marker alone would be outranked by a
+    # stale `running: true` and the subject would read as running. Stamped here, once —
+    # `write_standdown_marker` is told not to repeat it.
+    page_reason = page_stand_down(subject, branch)
+    if page_reason:
+        print(
+            f"refused: page running not written ({page_reason}) — the stop would read as running",
+            file=sys.stderr,
+        )
+        return 1
+    s = write_standdown_marker(subject, branch, stamp_page=False)
     print(f"stopped {s}")
     return 0
 
@@ -1547,6 +1735,17 @@ def clear_standdown(subject: str, branch: str) -> int:
     asked for "not stood down", which is the state it is already in.
     """
     s = slug(subject, branch)
+    # ⚠️ The PAGE goes first. The marker is the legacy half and every current reader
+    # prefers `running`, so removing the marker before a failed page clear would leave
+    # the subject stopped with its marker already gone — a reopen that reports failure
+    # and cannot be retried from the same state.
+    clear_reasons = page_resume(subject, branch)
+    if clear_reasons:
+        print(
+            f"page not cleared ({'; '.join(clear_reasons)}) — the subject still reads stopped",
+            file=sys.stderr,
+        )
+        return 1
     removed = []
     candidates = [path(s, "stopped")]
     base = legacy_base(s)
