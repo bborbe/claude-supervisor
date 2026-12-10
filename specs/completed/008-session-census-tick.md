@@ -1,9 +1,12 @@
 ---
-status: prompted
+status: completed
 approved: "2026-12-09T18:36:47Z"
 generating: "2026-12-09T20:15:46Z"
 prompted: "2026-12-09T20:15:46Z"
+verifying: "2026-12-10T14:47:45Z"
+completed: "2026-12-10T14:47:53Z"
 branch: dark-factory/session-census-tick
+task: b729c488-6999-5a57-bd6d-88760ba6b89e
 ---
 
 ## Summary
