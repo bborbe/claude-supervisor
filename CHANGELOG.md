@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.442.2
 
 - fix: **the session census streams the wrapper log instead of reading it whole.** `pkg/sessioncensus.StartupKills` ran `os.ReadFile`, converted the result to a string and `strings.Split` it — three copies of the log on every census tick, on a file that was already 1.0 GB and grows without a cap. Measured on pid 78615 at 60.5 min uptime: `StartupKills` was 56.81 GB flat / 121.99 GB cum of 423.75 GB total `alloc_space` (0.94 GB/min flat), with `os.ReadFile` 60.30 GB and `strings.Split` 4.88 GB of that, against a live heap of the same order and a 3136 MB footprint (peak 3347). It now streams through a `bufio.Reader`: `ReadSlice('\n')` per line with no allocation, and `readLongLine` reassembling any line that overflows the 64 KiB buffer, so no line is dropped or truncated and no fixed line cap is introduced. Counting semantics are unchanged, including `nil` on any read error so a truncated read can never publish a clean day. `pkg/sessioncensus/startup_kills_test.go` pins the count on a 100 MB fixture against the old implementation, asserts `TotalAlloc` grows by less than 8 MB across the call, and asserts the old reader exceeds that bound so the ceiling has a negative proof; seven edge cases cover a missing file, an unreadable path, a line without the marker, a pre-midnight stamp, a line shorter than the stamp, a final line with no trailing newline, and a marker line larger than the read buffer. Task: f83ca6bf-d31b-4858-a59f-9f20802bd3dd
 
