@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [008-session-census-tick]
+summary: Added the 60 s session census tick (bounded reads, partial marker, TeamVault-authenticated pushgateway push, frozen log line) and wired it into the daemon with fault-injection and wiring tests.
+execution_id: claude-supervisor-census-exec-022-spec-008-census-tick
+dark-factory-version: v0.201.3
 created: "2026-12-09T18:45:10Z"
 queued: "2026-12-09T22:17:27Z"
+started: "2026-12-10T12:11:10Z"
+completed: "2026-12-10T12:17:24Z"
 ---
 
 # The census tick: 60 s cadence, named bounds, partial marking, push and log
