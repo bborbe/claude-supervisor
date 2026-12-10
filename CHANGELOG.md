@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`readFrontmatter` starts its scanner at 4 KiB instead of 64 KiB, removing ~1.1 GB of per-scan buffers.** `bufio.Scanner` allocates its initial buffer on every call, and the resolver reads every task page in every configured `25 Tasks` dir — 17 309 of them across the three dirs the daemon is launched with — so a 64 KiB start cost 64 KiB for each page. Measured 2026-12-10 on the deployed daemon, that burst is what pushed the heap arena to 2.4 GB while only ~143 MB was live (`pprof -sample_index=inuse_space`), against a 150 MB footprint bar. The 1 MiB ceiling is unchanged, so an unusually long line still scans — the buffer grows for the pages that need it instead of being sized for all of them — pinned by a spec that parses an 8 KiB frontmatter line. Task: 8C4D1E62-7A93-4B18-9F52-3E6A0D7B1C48
+
 ## v0.441.0
 
 - feat: **the three live lint checks the Python inventory dispositioned `delete` now run as Go.** `check-round-split`, `check-takeover-tier` and `check-topic-goal-row-legend` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus two tests are deleted. The inventory's `delete` disposition rested on a zero-hit caller search that missed the Makefile, where all three are live quality-gate prerequisites (`Makefile:196` `check: … check-topic-goal-row-legend` with `Makefile:237` `test: check …`; `Makefile:260` `precommit:` lists `check-round-split` and `check-takeover-tier`), so deleting them without a replacement would have dropped three gates. Parity is pinned by `pkg/check/round_split_test.go`, `takeover_tier_test.go` and `topic_goal_row_legend_test.go` (fixture specs plus a shipped-tree spec per check). Task: 53f81648-47dc-44a6-9e5c-de7c9b3e45d4
