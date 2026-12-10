@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -486,6 +487,15 @@ func mountManagerDrive(
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
+	// The board's targeted session termination: a take-over stops the session it
+	// replaces here instead of scanning `ps` and signalling a pid itself. It is
+	// deliberately NOT the stop route above — a stop clears a page's `running` and
+	// its close refuses a mid-turn or gate-held child, while a take-over exists to
+	// reach exactly those. Contract: docs/terminate-endpoint.md.
+	mux.Handle("/api/1.0/terminate", handler.Terminate(
+		sessionterminate.New(sessionterminate.ProcessSignaler{}),
+	))
+
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `fleet-keeper` can reach the guards and the ledger write without
 	// a session header.
@@ -505,7 +515,9 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	case "render":
 		return sweepgate.Render(ctx, cfg, os.Stdout, os.Stderr)
 	case "tick":
-		exit := sweepgate.Tick(ctx, cfg, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
+		// One-shot: there is no pass around this tick, so it has no shared reads
+		// to reuse and pays the per-subject scan exactly as it always has.
+		exit := sweepgate.Tick(ctx, cfg, nil, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
 		if exit == sweepgate.ExitChange {
 			sweepgate.Wake(ctx, cfg, log.Printf)
 		}
