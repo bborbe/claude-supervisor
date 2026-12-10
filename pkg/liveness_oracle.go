@@ -598,6 +598,12 @@ func registryDead(registry OracleRegistry, key string) bool {
 }
 
 // unionOracleIDs returns the de-duplicated union of two id sets.
+//
+// ⚠️ The de-duplication is CASE-SENSITIVE, matching the Python's
+// `sorted(set(matched) | set(hits))`. Folding case here would let a registry key
+// `ABC…` and a store id `abc…` collapse to one match and skip the AMBIGUOUS
+// answer the oracle gives them — a divergence in the direction that resolves a
+// collision instead of refusing it.
 func unionOracleIDs(a, b []string) []string {
 	seen := make(map[string]struct{}, len(a)+len(b))
 	var out []string
@@ -606,11 +612,10 @@ func unionOracleIDs(a, b []string) []string {
 			if id == "" {
 				continue
 			}
-			key := strings.ToLower(id)
-			if _, ok := seen[key]; ok {
+			if _, ok := seen[id]; ok {
 				continue
 			}
-			seen[key] = struct{}{}
+			seen[id] = struct{}{}
 			out = append(out, id)
 		}
 	}

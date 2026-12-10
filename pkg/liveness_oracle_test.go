@@ -229,8 +229,26 @@ func oracleCasesLicence() []oracleCase {
 			wantSource: LivenessSourceStore,
 		},
 		{
-			name: "unknown: the endpoint is down and the headless store is unreadable",
+			// Python parity: the union of registry keys and headless-store ids is
+			// de-duplicated CASE-SENSITIVELY (`sorted(set(matched) | set(hits))`),
+			// so two ids differing only in case are two matches and the answer is
+			// AMBIGUOUS. Folding case would resolve the collision instead of
+			// refusing it — the unsafe direction.
+			name: "ambiguous: two ids differing only in case are two matches, not one",
 			input: OracleInput{
+				SessionID: "aaaa1111-2222-3333-4444-555555555555",
+				Readable:  false,
+				Registry: OracleRegistry{Readable: true, Entries: map[string]OracleEntry{
+					"AAAA1111-2222-3333-4444-555555555555": {},
+				}},
+				StoreReadable: true,
+				StoreLiveIDs:  []string{"aaaa1111-2222-3333-4444-555555555555"},
+			},
+			wantState:  LivenessAmbiguous,
+			wantSource: LivenessSourceRegistry,
+		},
+		{
+			name: "unknown: the endpoint is down and the headless store is unreadable", input: OracleInput{
 				SessionID: "aaaa1111-2222-3333-4444-555555555555",
 				Readable:  false,
 				Registry: OracleRegistry{Readable: true, Entries: map[string]OracleEntry{
