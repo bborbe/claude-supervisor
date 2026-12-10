@@ -411,5 +411,217 @@
       "in": "2026-12-08T10:00+01:00",
       "reason": null
     }
+  ],
+  "leaf_tests": [
+    {
+      "test": "test_empty_and_none_are_no_defer",
+      "fn": "parse_defer_date",
+      "in": null,
+      "out": {
+        "datetime": null,
+        "reason": null
+      }
+    },
+    {
+      "test": "test_empty_and_none_are_no_defer",
+      "fn": "parse_defer_date",
+      "in": "",
+      "out": {
+        "datetime": null,
+        "reason": null
+      }
+    },
+    {
+      "test": "test_empty_and_none_are_no_defer",
+      "fn": "parse_defer_date",
+      "in": "   ",
+      "out": {
+        "datetime": null,
+        "reason": null
+      }
+    },
+    {
+      "test": "test_date_only_is_the_start_of_that_local_day",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_quoted_date_only_is_the_same_day",
+      "fn": "parse_defer_date",
+      "in": "\"2026-11-02\"",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_vault_cli_midnight_utc_is_the_start_of_the_local_day",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02T00:00:00Z",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_full_timestamp_keeps_time_and_offset",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02T11:00:00+01:00",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T11:00:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_offset_is_kept_across_midnight_utc",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02T00:30:00+01:00",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:30:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_z_suffix_is_utc",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02T11:00:00Z",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T11:00:00+00:00",
+          "utcoffset": "0:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_naive_datetime_is_local",
+      "fn": "parse_defer_date",
+      "in": "2026-11-02T11:00:00",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T11:00:00+01:00",
+          "utcoffset": "1:00:00"
+        },
+        "reason": null
+      }
+    },
+    {
+      "test": "test_garbage_is_invalid_with_a_reason",
+      "fn": "parse_defer_date",
+      "in": "next tuesday",
+      "out": {
+        "datetime": null,
+        "reason": "defer_date 'next tuesday' is not an ISO date or datetime"
+      }
+    },
+    {
+      "test": "test_impossible_date_is_invalid",
+      "fn": "parse_defer_date",
+      "in": "2026-02-31",
+      "out": {
+        "datetime": null,
+        "reason": "defer_date '2026-02-31' is not a valid date: day 31 must be in range 1..28 for month 2 in year 2026"
+      }
+    },
+    {
+      "test": "test_one_hour_ahead_is_deferred",
+      "fn": "defer_state",
+      "in": "2026-11-02T11:00:00+01:00",
+      "now": "2026-12-15T12:00:00+01:00",
+      "out": {
+        "state": "due",
+        "detail": {
+          "iso": "2026-11-02T11:00:00+01:00",
+          "utcoffset": "1:00:00"
+        }
+      }
+    },
+    {
+      "test": "test_one_hour_behind_is_due",
+      "fn": "defer_state",
+      "in": "2026-11-02T09:00:00+01:00",
+      "now": "2026-12-15T12:00:00+01:00",
+      "out": {
+        "state": "due",
+        "detail": {
+          "iso": "2026-11-02T09:00:00+01:00",
+          "utcoffset": "1:00:00"
+        }
+      }
+    },
+    {
+      "test": "test_a_date_only_today_is_due",
+      "fn": "defer_state",
+      "in": "2026-11-02",
+      "now": "2026-12-15T12:00:00+01:00",
+      "out": {
+        "state": "due",
+        "detail": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        }
+      }
+    },
+    {
+      "test": "test_no_defer_is_none",
+      "fn": "defer_state",
+      "in": "",
+      "now": "2026-12-15T12:00:00+01:00",
+      "out": {
+        "state": "none",
+        "detail": null
+      }
+    },
+    {
+      "test": "test_garbage_is_invalid_not_due",
+      "fn": "defer_state",
+      "in": "soon",
+      "now": "2026-12-15T12:00:00+01:00",
+      "out": {
+        "state": "invalid",
+        "detail": "defer_date 'soon' is not an ISO date or datetime"
+      }
+    },
+    {
+      "test": "test_now_accepts_a_date_and_a_tuple",
+      "fn": "as_now",
+      "in": "datetime.date(2026, 11, 2)",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        }
+      }
+    },
+    {
+      "test": "test_now_accepts_a_date_and_a_tuple",
+      "fn": "as_now",
+      "in": "(2026, 11, 2)",
+      "out": {
+        "datetime": {
+          "iso": "2026-11-02T00:00:00+01:00",
+          "utcoffset": "1:00:00"
+        }
+      }
+    }
   ]
 }
