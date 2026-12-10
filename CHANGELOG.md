@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the crashed-managers card runs in Go; the Python script is deleted.** `scripts/crashed-managers.py` is ported to `pkg/crashed_managers.go` and exposed as `claude-wrapper -crashed-managers-mode {json,post}`; a parity fixture replays identical inputs through both the Python reference (while it exists) and the Go scan and compares the `--json` output, and one fixture fails when the Go path is deliberately broken. The two retained predicates the Python file also carried (`goals_section`, `declares`) moved verbatim into `scripts/owner.py`, and `fleet-board.py` now loads them from there, so no Python file imports the deleted script. `commands/steps/voice-notify.md` invokes the Go mode. Change set: `pkg/crashed_managers*.go`, `main_crashed_managers.go`, `main.go`, `scripts/owner.py`, `scripts/fleet-board.py`, `scripts/close-worker.py`, `scripts/manager-liveness.py`, `commands/steps/voice-notify.md`, `commands/steps/topic-resolve.md`, and the deleted `scripts/crashed-managers.py` + its test.
+
 ## v0.430.0
 
 - feat: **the stop path's four leaf modules are ported to Go, asserted against fixtures captured from the Python.** `defer-date`, `flag-provenance`, `standdown-order` and `resolve-task-file` now have Go implementations, each tested against golden fixtures captured from this repo's `scripts/` at `77a383fe` rather than against the Go's own output. `FlagSet`/`FlagAdmits` already lived in `pkg/flagged_refused.go` and are reused, not restated. No caller is repointed and no Python is deleted: the graph is loaded by path, so no file can go until every consumer is Go — that switchover is its own change. Change set: `pkg/deferdate.go`, `pkg/flagprovenance.go`, `pkg/standdownorder.go`, `pkg/resolvetaskfile.go`, their tests, `testdata/leafport/`, `CHANGELOG.md`. Task: 04a5fbaf-4bd0-48ba-b6f2-26b316b0bdf4

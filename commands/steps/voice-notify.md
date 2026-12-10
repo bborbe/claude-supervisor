@@ -22,12 +22,12 @@ When: every tick — run the `{"gates": []}` prune on every round, and publish o
     **A manager that is live but whose loop has lapsed is the only manager ask this round raises.** Since 2026-10-29 the round no longer proposes managers for goals that never had one (operator ruling: *"u should not recommend to open more goals, maybe only crashed managers"*); the recovery reading replaced it.
 
     ```bash
-    python3 $P/crashed-managers.py --post --vault "<this round's vault>"   # at most one card per uncovered subject; `--json` is a diagnosis-only run, never both
+    claude-wrapper -crashed-managers-mode post -crashed-managers-vault "<this round's vault>"   # at most one card per uncovered subject; `-crashed-managers-mode json` is a diagnosis-only run, never both
     ```
 
     ⚠️ **`--vault` is required, not optional.** The fleet round is per-vault, and the script's default is one hardcoded vault — omit the flag and a manager running elsewhere reads *that* vault's pages against a *different* vault's cadence records, classifying every subject as an abandoned record and carding nothing.
 
-    ⚠️ **Run the script — it owns the predicate, the coverage test and the card.** Not one of those rules is restated here, and none may be re-derived at this call site: a second copy of the `STALE`-vs-`STOPPED` test, the live-vs-abandoned discriminator or the keep-alive coverage boundary is the second answer this repo's `check-*` guards exist to refuse. Read the script's header for the population and why it is narrower than *"every lapsed manager"*.
+    ⚠️ **Run the scan — it owns the predicate, the coverage test and the card.** Not one of those rules is restated here, and none may be re-derived at this call site: a second copy of the `STALE`-vs-`STOPPED` test, the live-vs-abandoned discriminator or the keep-alive coverage boundary is the second answer this repo's `check-*` guards exist to refuse. Read the port's header (`pkg/crashed_managers.go`) for the population and why it is narrower than *"every lapsed manager"*.
 
     ⚠️ **A `2` is REFUSED, never "no crashed managers".** An unreadable sweep-gate state dir prints its own reason to stderr; an empty fleet and an unreadable one must not render the same. Surface the line and do not report the round as clean.
 
