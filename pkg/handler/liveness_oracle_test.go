@@ -19,20 +19,14 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 )
 
-// stubHolder answers from a fixed map, so a spec's verdict does not depend on
-// which sessions happen to be running on the host.
-type stubHolder struct {
-	states map[string]pkg.OracleHolderState
+// stubPs is a fixed process table, so a spec's verdict does not depend on which
+// sessions happen to be running on the host.
+type stubPs struct {
+	table pkg.PsTable
+	err   error
 }
 
-func (s *stubHolder) Refresh(context.Context) {}
-
-func (s *stubHolder) Holder(_ context.Context, sid string) (pkg.OracleHolderState, string) {
-	if state, ok := s.states[sid]; ok {
-		return state, "stub"
-	}
-	return pkg.OracleHolderNone, "no live process holds it"
-}
+func (s *stubPs) Table(context.Context) (pkg.PsTable, error) { return s.table, s.err }
 
 // stubCluster answers a fixed reachability.
 type stubCluster struct {
@@ -62,13 +56,13 @@ func serveOracle(
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
 	heartbeats pkg.HeartbeatReader,
-	holder pkg.OracleHolderSource,
+	psReader pkg.PsReader,
 	cluster pkg.OracleClusterSource,
 	transcript pkg.OracleTranscriptSource,
 ) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/api/1.0/liveness/oracle", nil)
 	rec := httptest.NewRecorder()
-	handler.LivenessOracle(registry, supervisor, heartbeats, holder, cluster, transcript).
+	handler.LivenessOracle(registry, supervisor, heartbeats, psReader, cluster, transcript).
 		ServeHTTP(rec, req)
 	return rec
 }
@@ -85,7 +79,7 @@ var _ = Describe("LivenessOracle", func() {
 		func(setup func() (*stubRegistry, *stubHeartbeats, *fakeSupervisor), want pkg.LivenessState) {
 			registry, heartbeats, supervisor := setup()
 			rec := serveOracle(http.MethodGet, registry, supervisor, heartbeats,
-				&stubHolder{}, &stubCluster{reachable: true}, &stubTranscript{})
+				&stubPs{}, &stubCluster{reachable: true}, &stubTranscript{})
 			Expect(rec.Code).To(Equal(http.StatusOK))
 			verdicts := decodeOracle(rec)
 			Expect(verdicts).To(HaveLen(1))
@@ -111,7 +105,7 @@ var _ = Describe("LivenessOracle", func() {
 	It("serves unknown for every session when the store could not be read", func() {
 		rec := serveOracle(http.MethodGet, &stubRegistry{}, &fakeSupervisor{}, &stubHeartbeats{
 			err: errors.Errorf(context.Background(), "store down"),
-		}, &stubHolder{}, &stubCluster{}, &stubTranscript{})
+		}, &stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		// The registry lists nothing and the store is unreadable, so there is no
 		// session to answer for — but the answer is a 200 with no confident
@@ -122,13 +116,13 @@ var _ = Describe("LivenessOracle", func() {
 	It("is a 500 when a primary source fails", func() {
 		rec := serveOracle(http.MethodGet, &stubRegistry{
 			liveErr: errors.Errorf(context.Background(), "registry down"),
-		}, &fakeSupervisor{}, &stubHeartbeats{}, &stubHolder{}, &stubCluster{}, &stubTranscript{})
+		}, &fakeSupervisor{}, &stubHeartbeats{}, &stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusInternalServerError))
 	})
 
 	It("rejects a non-GET method", func() {
 		rec := serveOracle(http.MethodPost, &stubRegistry{}, &fakeSupervisor{}, &stubHeartbeats{},
-			&stubHolder{}, &stubCluster{}, &stubTranscript{})
+			&stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
 	})
 })

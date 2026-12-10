@@ -70,46 +70,36 @@ var _ = ginkgo.Describe("the liveness oracle's gathering sources", func() {
 
 	ginkgo.Describe("Holder", func() {
 		ginkgo.It("reports held when one live process names the id", func() {
-			source := NewHolderSource(fakePsReader{table: PsTable{
-				{"1", "claude --resume aaaa1111"},
-			}})
-			state, detail := source.Holder(ctx, "aaaa1111")
+			table := PsTable{{"1", "claude --resume aaaa1111"}}
+			state, detail := HolderFromTable(table, "aaaa1111")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderHeld))
 			gomega.Expect(detail).To(gomega.ContainSubstring("1"))
 		})
 
 		ginkgo.It("matches a prefix, because the caller accepts one", func() {
-			source := NewHolderSource(fakePsReader{table: PsTable{
-				{"1", "claude --session-id aaaa1111-2222"},
-			}})
-			state, _ := source.Holder(ctx, "aaaa1111")
+			table := PsTable{{"1", "claude --session-id aaaa1111-2222"}}
+			state, _ := HolderFromTable(table, "aaaa1111")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderHeld))
 		})
 
 		ginkgo.It("reports ambiguous when a prefix names two holders", func() {
-			source := NewHolderSource(fakePsReader{table: PsTable{
-				{"1", "claude --resume aaaa1111-2222"},
-				{"2", "claude --resume aaaa1111-3333"},
-			}})
-			state, _ := source.Holder(ctx, "aaaa1111")
+			table := PsTable{{"1", "claude --resume aaaa1111-2222"}, {"2", "claude --resume aaaa1111-3333"}}
+			state, _ := HolderFromTable(table, "aaaa1111")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderAmbiguous))
 		})
 
 		ginkgo.It("reports none when the table was read and nothing holds it", func() {
-			source := NewHolderSource(fakePsReader{table: PsTable{{"1", "node x"}}})
-			state, _ := source.Holder(ctx, "aaaa1111")
+			state, _ := HolderFromTable(PsTable{{"1", "node x"}}, "aaaa1111")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderNone))
 		})
 
 		ginkgo.It("reports unreadable when the table could not be read", func() {
-			source := NewHolderSource(fakePsReader{table: nil})
-			state, _ := source.Holder(ctx, "aaaa1111")
+			state, _ := HolderFromTable(nil, "aaaa1111")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderUnreadable))
 		})
 
 		ginkgo.It("reports unreadable for an empty id, never none", func() {
-			source := NewHolderSource(fakePsReader{table: PsTable{{"1", "node x"}}})
-			state, _ := source.Holder(ctx, "  ")
+			state, _ := HolderFromTable(PsTable{{"1", "node x"}}, "  ")
 			gomega.Expect(state).To(gomega.Equal(OracleHolderUnreadable))
 		})
 	})

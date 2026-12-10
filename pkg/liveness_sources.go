@@ -83,40 +83,19 @@ func parsePsTable(out string) PsTable {
 	return table
 }
 
-// OracleHolderSource answers whether a live process holds a session id.
-type OracleHolderSource interface {
-	// Refresh reads the process table once, so a caller listing N sessions does
-	// not shell out N times. It is optional: Holder reads the table itself when
-	// Refresh was never called.
-	Refresh(ctx context.Context)
-	Holder(ctx context.Context, sid string) (OracleHolderState, string)
-}
-
-// NewHolderSource creates an OracleHolderSource over a process-table reader.
-func NewHolderSource(reader PsReader) OracleHolderSource {
-	return &holderSource{reader: reader}
-}
-
-type holderSource struct {
-	reader PsReader
-	// table is the per-call cache Refresh fills. Deliberately NOT per-process:
-	// the endpoint serves a request at a time, and a table cached across requests
-	// would hide a session that started since the last one.
-	table PsTable
-}
-
-// Refresh reads the table once for the caller's request.
-func (s *holderSource) Refresh(ctx context.Context) {
-	table, err := s.reader.Table(ctx)
-	if err != nil {
-		s.table = nil
-		return
-	}
-	s.table = table
-}
-
-// Holder scans the table for a process naming sid via `--resume <id>`,
-// `--resume=<id>`, `--session-id <id>` or `--session-id=<id>`.
+// HolderFromTable answers whether a live process holds sid, from a process
+// table the CALLER already read.
+//
+// ⚠️ The table is an argument, never a field on a shared struct. An earlier
+// revision cached it on the source and had the handler Refresh-then-Holder per
+// request; net/http serves requests concurrently, so that was an unsynchronised
+// data race on a slice header — two writers can tear it and panic — and a failed
+// read that left it nil made Holder re-run `ps` once per session, N × the ps
+// timeout for one request. Passing the table makes the sharing impossible to
+// express: the caller reads once and closes over an immutable value.
+//
+// It scans for a process naming sid via `--resume <id>`, `--resume=<id>`,
+// `--session-id <id>` or `--session-id=<id>`.
 //
 // ⚠️ Both spellings are read on purpose: this fleet's headless workers start
 // with `--session-id <uuid>` while resumed tab sessions use `--resume <uuid>`,
@@ -126,18 +105,13 @@ func (s *holderSource) Refresh(ctx context.Context) {
 //
 // ⚠️ sid is a PREFIX as well as a full id, because the caller accepts both. A
 // prefix matching two live holders is AMBIGUOUS rather than a guess.
-func (s *holderSource) Holder(ctx context.Context, sid string) (OracleHolderState, string) {
+func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
 	sid = strings.ToLower(strings.TrimSpace(sid))
 	if sid == "" {
 		return OracleHolderUnreadable, "no session id given"
 	}
-	table := s.table
 	if table == nil {
-		read, err := s.reader.Table(ctx)
-		if err != nil || read == nil {
-			return OracleHolderUnreadable, "the process table could not be read"
-		}
-		table = read
+		return OracleHolderUnreadable, "the process table could not be read"
 	}
 	hits := map[string]string{}
 	for _, row := range table {

@@ -943,7 +943,7 @@ func newMux(
 		registry,
 		supervisor,
 		heartbeats,
-		pkg.NewHolderSource(pkg.NewPsReader(pkg.OraclePsTimeout)),
+		pkg.NewPsReader(pkg.OraclePsTimeout),
 		pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
 		pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
 	))

@@ -33,7 +33,7 @@ func LivenessOracle(
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
 	heartbeats pkg.HeartbeatReader,
-	holder pkg.OracleHolderSource,
+	psReader pkg.PsReader,
 	cluster pkg.OracleClusterSource,
 	transcript pkg.OracleTranscriptSource,
 ) http.Handler {
@@ -94,8 +94,22 @@ func LivenessOracle(
 		if cluster != nil {
 			reachable = cluster.Reachable(ctx)
 		}
-		if holder != nil {
-			holder.Refresh(ctx)
+
+		// ⚠️ The process table is read ONCE per request and closed over as an
+		// immutable value. Caching it on a shared source instead would be a data
+		// race — net/http serves these handlers concurrently — and a failed read
+		// would re-run `ps` once per session. A failed read is nil, which
+		// HolderFromTable reports as unreadable, so the answer is `unknown`, never
+		// `not-live`.
+		var table pkg.PsTable
+		if psReader != nil {
+			read, err := psReader.Table(ctx)
+			if err != nil {
+				log.Printf("WARNING: liveness oracle — the process table could not be "+
+					"read, so no live holder can be proven: %v", err)
+			} else {
+				table = read
+			}
 		}
 
 		verdicts := pkg.OracleVerdicts(pkg.OracleRequest{
@@ -106,24 +120,20 @@ func LivenessOracle(
 			StoreLiveIDs:     storeLiveIDs,
 			StoreReadable:    rowsReadable,
 			ClusterReachable: reachable,
-			Holder:           holderFunc(ctx, holder),
+			Holder:           holderFunc(table),
 			Transcript:       transcriptFunc(ctx, transcript),
 		})
 		writeJSON(resp, http.StatusOK, verdicts)
 	})
 }
 
-// holderFunc adapts an optional source to the request's per-id lookup.
+// holderFunc closes over the request's process table.
 //
-// ⚠️ The request's context is threaded through, never context.Background(): a
-// per-session lookup inside a request belongs to that request, and a background
-// context would outlive a cancelled one.
-func holderFunc(ctx context.Context, holder pkg.OracleHolderSource) func(string) (pkg.OracleHolderState, string) {
-	if holder == nil {
-		return nil
-	}
+// The table is captured by value and never written, so concurrent requests each
+// hold their own and no synchronisation is needed.
+func holderFunc(table pkg.PsTable) func(string) (pkg.OracleHolderState, string) {
 	return func(sid string) (pkg.OracleHolderState, string) {
-		return holder.Holder(ctx, sid)
+		return pkg.HolderFromTable(table, sid)
 	}
 }
 
