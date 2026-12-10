@@ -152,6 +152,16 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+#: The compiled wrapper that carries the ported helpers — `worker-sessions` replaced
+#: `scripts/worker-sessions.py` on 2026-12-10. An ABSOLUTE default, never a bare name:
+#: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
+#: `claude-wrapper` does not resolve and the count would fail closed every tick.
+#: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
+#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
 
 def _load(name, filename):
     """Import a sibling script by path — the filenames carry hyphens."""
@@ -191,7 +201,7 @@ fleet_board = _load("fleet_board", "fleet-board.py")
 ATTENTION_DIR = _declared_wait.STATE
 
 APPROVED = os.path.join(HERE, "approved-not-started.py")
-WORKER_SESSIONS = ["claude-wrapper", "worker-sessions"]
+WORKER_SESSIONS = [CLAUDE_WRAPPER, "worker-sessions"]
 WORKER_TARGET = os.path.join(HERE, "worker-target.py")
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
