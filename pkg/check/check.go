@@ -30,6 +30,7 @@ var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
 	"drive-audit-budget":   runDriveAuditBudget,
 	"drive-ledger-writes":  runDriveLedgerWrites,
+	"drive-nudges-sent":    runDriveNudgesSent,
 	"gate-class-order":     runGateClassOrder,
 	"goal-row-clause":      runGoalRowClause,
 	"handback-keys":        runHandbackKeys,
