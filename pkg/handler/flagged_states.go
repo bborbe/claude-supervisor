@@ -52,9 +52,16 @@ func NewFlaggedStatesHandler(sources ...FlaggedStatesSource) http.Handler {
 		// regardless, and a `total: 0` a consumer cannot tell from a real zero is
 		// exactly the wrong answer this endpoint exists to prevent.
 		families := make([]map[string]any, 0, len(sources))
-		anyTicked := false
+		// ran is true once ANY family has ticked, whether it published a count or
+		// abstained. A family that abstained HAS ticked — it classified rows and
+		// withheld a count the set did not support — so the whole-response 503 must
+		// not swallow it. `no-tick-yet` answers "nothing has run", and an abstaining
+		// fleet is not that: collapsing the two leaves a reader unable to tell a
+		// refusal to publish from a tick that never happened.
+		ran := false
 		for _, source := range sources {
 			snapshot, ticked := source.FlaggedStates()
+			abstention := source.FlaggedAbstention()
 			entry := map[string]any{
 				"family":    snapshot.Family,
 				"ticked":    ticked,
@@ -73,16 +80,18 @@ func NewFlaggedStatesHandler(sources ...FlaggedStatesSource) http.Handler {
 				// No measurement: name why, and carry no aggregate at all. The
 				// tick's own reason when it abstained, otherwise the family simply
 				// has not run yet.
-				abstained := source.FlaggedAbstention()
+				abstained := abstention
 				if abstained == "" {
 					abstained = abstentionNoTickYet
 				}
 				entry["abstained"] = abstained
 			}
-			anyTicked = anyTicked || ticked
+			// An abstention names a tick that ran; an empty one means the family has
+			// never ticked, which is the only state `no-tick-yet` may report.
+			ran = ran || ticked || abstention != ""
 			families = append(families, entry)
 		}
-		if !anyTicked {
+		if !ran {
 			writeJSON(resp, http.StatusServiceUnavailable, map[string]any{
 				"error": map[string]string{
 					"code":    "no-tick-yet",
