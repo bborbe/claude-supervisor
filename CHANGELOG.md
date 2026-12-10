@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
 ## v0.432.0
 
 - test: **the standdown-order fixtures name the Python test each case comes from, and a spec fails when the name set drifts.** `test_standdown_order.py` holds 23 test methods but only the 14 in `ParseInstantTest` and `OrderingTest` exercise `pkg`'s own functions — the other 9 drive the open-queue and keepalive readers, which are out of scope. The fixture gains a `leaf_tests` section carrying, per case, the originating test name, the function, the page block and the Python's exact verdict; `standdownorder_test.go` asserts the recorded name set equals that leaf-level set. Verified by injecting a wrong name and watching the spec fail before reverting. Change set: `testdata/leafport/standdown_order.json`, `pkg/standdownorder_test.go`, `CHANGELOG.md`. Task: 04a5fbaf-4bd0-48ba-b6f2-26b316b0bdf4
