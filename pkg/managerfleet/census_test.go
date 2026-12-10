@@ -102,8 +102,14 @@ func (f *fleet) manager(sessionID, branch, subject, vault string) {
 }
 
 func (f *fleet) goal(name, status string) {
+	f.goalWith(name, "status: "+status+"\n")
+}
+
+// goalWith writes a goal page carrying the given frontmatter lines verbatim, so a
+// spec can put `running: false` on the page without a stand-down marker beside it.
+func (f *fleet) goalWith(name, frontmatter string) {
 	write(filepath.Join(f.vault, "24 Goals", name+".md"),
-		"---\nstatus: "+status+"\n---\nTags:\n")
+		"---\n"+frontmatter+"---\nTags:\n")
 }
 
 func (f *fleet) topic(name string, goals ...string) {
@@ -302,6 +308,24 @@ var _ = Describe("Census", func() {
 		Expect(report.Counts).To(Equal(managerfleet.BucketCounts{
 			Working: 2, WaitOperator: 2, WaitExternal: 1, ReadyClose: 1,
 		}))
+	})
+
+	It("reads the page's running: false as a stand-down with no marker", func() {
+		// The census must read the PREFERRED signal, not the markers alone: a page
+		// carrying `running: false` and no `.stopped` file is a deliberate stand-down,
+		// and a census that saw only the markers would call it working and drive it.
+		f := newFleet()
+		f.goalWith("Page Stopped Goal", "status: in_progress\nrunning: false\n")
+		f.task("Page Stopped Task", "Page Stopped Goal", "status: next\nphase: planning\n")
+		f.manager("s-page-stopped", "goal", "Page Stopped Goal", testVault)
+
+		report, err := f.census().Run(ctx)
+
+		Expect(err).To(BeNil())
+		row := rowFor(report, "s-page-stopped")
+		Expect(row.Stopped).To(BeTrue(), "running: false is a stand-down with no marker")
+		Expect(row.Bucket).To(Equal(managerfleet.BucketWaitOperator))
+		Expect(row.Reason).To(Equal("stood down with 1 runnable task — only you release it"))
 	})
 
 	It("counts a task whose blocker is completed as runnable", func() {

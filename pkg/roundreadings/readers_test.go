@@ -258,6 +258,73 @@ func loadChannelCases() channelFixture {
 	return fixture
 }
 
+// stubGoalNames is the test's stand-in for goals-declaration.py's reader.
+//
+// ⚠️ It reads ONLY the `goals:` key's list items — the real reader's contract. A scan
+// over every `[[...]]` line in the frontmatter would admit `blocked_by`'s entries as
+// goals, which is the silent over-admission this stub must not reproduce.
+func stubGoalNames(frontmatter string) []string {
+	lines := strings.Split(frontmatter, "\n")
+	names := make([]string, 0, 4)
+	inGoals := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(line, "goals:") {
+			inGoals = true
+			continue
+		}
+		if !inGoals {
+			continue
+		}
+		if trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		if !strings.Contains(line, "[[") {
+			continue
+		}
+		parts := strings.SplitN(line, "[[", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		names = append(names, strings.SplitN(parts[1], "]]", 2)[0])
+	}
+	return names
+}
+
+func loadStuckCases() []stuckCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_stuck.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []stuckCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
+
+func loadComputeCases() []computeCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_compute.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []computeCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
+
+// computeNow is the clock every captured assembly case ran against.
+const computeNow = 100_000.0
+
+func loadTaskCases() taskFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_task.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture taskFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Tasks).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Resolve).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
 // feedCase is one who-needs-me payload and the reduction the Python produced.
 type feedCase struct {
 	Name    string                 `json:"name"`
@@ -341,6 +408,59 @@ type transcriptFixture struct {
 type channelFixture struct {
 	Aborts  []abortCase   `json:"aborts"`
 	Channel []channelCase `json:"channel"`
+}
+
+// stuckCase is one ladder input and the verdict the Python produced.
+type stuckCase struct {
+	Name     string                            `json:"name"`
+	Live     string                            `json:"live"`
+	Feed     string                            `json:"feed"`
+	InFlight string                            `json:"in_flight"`
+	MTime    interface{}                       `json:"mtime"`
+	Denials  map[string]map[string]interface{} `json:"denials"`
+	Channel  map[string][]string               `json:"channel"`
+	Ages     map[string]interface{}            `json:"ages"`
+	IDs      []string                          `json:"ids"`
+	Interval float64                           `json:"interval"`
+	Now      float64                           `json:"now"`
+	Expect   []string                          `json:"expect"`
+}
+
+// computeCase is one assembly input and the document the Python produced.
+type computeCase struct {
+	Name        string   `json:"name"`
+	Members     []string `json:"members"`
+	Matched     []string `json:"matched"`
+	TrackedRows []struct {
+		Name     string      `json:"name"`
+		Sessions []string    `json:"sessions"`
+		MTime    interface{} `json:"mtime"`
+	} `json:"tracked_rows"`
+	Feed struct {
+		Panes        []string          `json:"panes"`
+		Owners       map[string]string `json:"owners"`
+		OrphanOwners []string          `json:"orphan_owners"`
+		State        string            `json:"state"`
+		Error        string            `json:"error"`
+	} `json:"feed"`
+	Registry map[string]map[string]interface{} `json:"registry"`
+	Ages     map[string]interface{}            `json:"ages"`
+	Vault    string                            `json:"vault"`
+	MCP      map[string]interface{}            `json:"mcp"`
+	Expect   struct {
+		FeedState  string                 `json:"feed_state"`
+		FeedCounts map[string]int         `json:"feed_counts"`
+		Resolution Resolution             `json:"resolution"`
+		Probes     []Probe                `json:"probes"`
+		MCPServer  map[string]interface{} `json:"mcp_server"`
+		Rows       map[string]Row         `json:"rows"`
+	} `json:"expect"`
+}
+
+// taskFixture is the read_task and resolve cases.
+type taskFixture struct {
+	Tasks   []taskCase    `json:"tasks"`
+	Resolve []resolveCase `json:"resolve"`
 }
 
 type verdictCase struct {
@@ -459,6 +579,23 @@ type channelCase struct {
 	Records   []string `json:"records"`
 	NowOffset float64  `json:"now_offset"`
 	Expect    bool     `json:"expect"`
+}
+
+type taskCase struct {
+	Name     string                 `json:"name"`
+	Text     string                 `json:"text"`
+	Filename string                 `json:"filename"`
+	Expect   map[string]interface{} `json:"expect"`
+}
+
+type resolveCase struct {
+	Name    string            `json:"name"`
+	Files   map[string]string `json:"files"`
+	Members []string          `json:"members"`
+	Expect  struct {
+		Tracked []string `json:"tracked"`
+		Matched []string `json:"matched"`
+	} `json:"expect"`
 }
 
 var _ = ginkgo.Describe("round-readings", func() {
@@ -942,6 +1079,167 @@ var _ = ginkgo.Describe("round-readings", func() {
 			now := float64(info.ModTime().Unix()) + test.NowOffset
 			_, found := PermissionChannelSid([]string{test.SID}, directory, now)
 			gomega.Expect(found).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("composes the stuck carriers in the Python's order", func() {
+		for _, test := range loadStuckCases() {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, record := range test.Denials {
+				body, err := json.Marshal(record)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".denial.json"),
+					body, 0o600)).To(gomega.Succeed())
+			}
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			for sessionID, records := range test.Channel {
+				body := ""
+				for _, line := range records {
+					body += line + "\n"
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(project, sessionID+".jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			ages := test.Ages
+			transcriptAge := func(sessionID string) float64 {
+				recorded, ok := ages[sessionID]
+				if !ok || recorded == "<UNREADABLE>" {
+					return math.Inf(1)
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return math.Inf(1)
+				}
+				return value
+			}
+			row := map[string]interface{}{}
+			if test.MTime != nil {
+				row["mtime"] = test.MTime
+			}
+			verdict, reason := StuckVerdict(StuckInput{
+				Row:             row,
+				SessionIDs:      test.IDs,
+				Live:            test.Live,
+				Feed:            test.Feed,
+				Interval:        test.Interval,
+				Now:             test.Now,
+				AttentionDir:    directory,
+				ProjectsDir:     directory,
+				InFlightVerdict: test.InFlight,
+				TranscriptAge:   transcriptAge,
+			})
+			gomega.Expect([]string{verdict, reason}).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("assembles the readings document like the Python did", func() {
+		for _, test := range loadComputeCases() {
+			registry := map[string]map[string]interface{}{}
+			for sessionID, record := range test.Registry {
+				registry[sessionID] = record
+			}
+			tracked := make([]TrackedRow, 0, len(test.TrackedRows))
+			for _, row := range test.TrackedRows {
+				var mtime *float64
+				if value, ok := row.MTime.(float64); ok {
+					mtime = &value
+				}
+				tracked = append(tracked, TrackedRow{
+					Name: row.Name, Sessions: row.Sessions, MTime: mtime,
+				})
+			}
+			ages := test.Ages
+			transcriptAge := func(sessionID string) float64 {
+				recorded, ok := ages[sessionID]
+				if !ok || recorded == "<UNREADABLE>" {
+					return math.Inf(1)
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return math.Inf(1)
+				}
+				return value
+			}
+			feed := Feed{
+				Panes:        test.Feed.Panes,
+				Owners:       test.Feed.Owners,
+				OrphanOwners: test.Feed.OrphanOwners,
+				State:        test.Feed.State,
+				Error:        test.Feed.Error,
+			}
+			doc := Compute(context.Background(), ComputeInput{
+				Subject:        "subject",
+				Members:        test.Members,
+				Tracked:        tracked,
+				MatchedMembers: test.Matched,
+				Registry:       registry,
+				Feed:           feed,
+				AttentionDir:   ginkgo.GinkgoT().TempDir(),
+				ProjectsDir:    ginkgo.GinkgoT().TempDir(),
+				VaultRoot:      test.Vault,
+				Interval:       900,
+				Now:            computeNow,
+				RoundStartedAt: 0,
+				MCPProbe:       test.MCP,
+				Liveness:       func([]string) string { return LivenessUnknown },
+				TranscriptAge:  transcriptAge,
+			})
+
+			gomega.Expect(doc.FeedState).To(gomega.Equal(test.Expect.FeedState), test.Name)
+			gomega.Expect(asJSON(doc.FeedCounts)).To(
+				gomega.Equal(asJSON(test.Expect.FeedCounts)), test.Name)
+			gomega.Expect(asJSON(doc.Resolution)).To(
+				gomega.Equal(asJSON(test.Expect.Resolution)), test.Name)
+			gomega.Expect(asJSON(doc.Probes)).To(
+				gomega.Equal(asJSON(test.Expect.Probes)), test.Name)
+			gomega.Expect(asJSON(doc.MCPServer)).To(
+				gomega.Equal(asJSON(test.Expect.MCPServer)), test.Name)
+			gomega.Expect(asJSON(doc.Rows)).To(
+				gomega.Equal(asJSON(test.Expect.Rows)), test.Name)
+		}
+	})
+	ginkgo.It("reads a task file like the Python did", func() {
+		for _, test := range loadTaskCases().Tasks {
+			directory := ginkgo.GinkgoT().TempDir()
+			path := filepath.Join(directory, test.Filename)
+			gomega.Expect(os.WriteFile(path, []byte(test.Text), 0o600)).To(gomega.Succeed())
+			task, ok := ReadTask(path, stubGoalNames)
+			if test.Expect == nil {
+				gomega.Expect(ok).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
+			actual := map[string]interface{}{
+				"name":          task.Name,
+				"status":        task.Status,
+				"phase":         task.Phase,
+				"session":       task.Session,
+				"sessions":      task.Sessions,
+				"goals":         task.Goals,
+				"progress_hash": task.ProgressHash,
+				"blocked_by":    task.BlockedBy,
+				"met":           task.Met,
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
+	ginkgo.It("resolves tracked members by goal name and by task name", func() {
+		for _, test := range loadTaskCases().Resolve {
+			directory := ginkgo.GinkgoT().TempDir()
+			tasksDir := filepath.Join(directory, TasksDirname)
+			gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+			for filename, text := range test.Files {
+				gomega.Expect(os.WriteFile(filepath.Join(tasksDir, filename),
+					[]byte(text), 0o600)).To(gomega.Succeed())
+			}
+			tracked, matched := ResolveTrackedByMember(directory, test.Members, stubGoalNames)
+			names := make([]string, 0, len(tracked))
+			for _, task := range tracked {
+				names = append(names, task.Name)
+			}
+			gomega.Expect(names).To(gomega.Equal(test.Expect.Tracked), test.Name)
+			gomega.Expect(matched).To(gomega.Equal(test.Expect.Matched), test.Name)
 		}
 	})
 })
