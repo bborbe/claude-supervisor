@@ -15,6 +15,7 @@ import (
 
 // provStart and provEnd bound the provenance paragraph this guard compares.
 const provStart = "**Both halves come from the store, which is their single producer**"
+
 const provEnd = "(single home: `docs/fleet-surface.md` § Session end)."
 
 // provOldProducer matches the two ways a carrier states the old producer.

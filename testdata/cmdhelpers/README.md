@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3, 5) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch5.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3, 5, 6) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch5.py`, `capture_batch6.py` in this directory |
 
 ## Regenerating
 
@@ -68,6 +68,13 @@ deliberately — never to make a failing Go test pass.
   watcher, a `machine:` naming a non-watcher, an unknown owner, and an empty pane. The
   pane-id path is deliberately absent: it shells out to `jump-link.py`, so the Go specs
   cover it with a fake resolver.
+- `check_spawn_ledger.json` (`capture_batch6.py`) — the spawn-ledger gate over HTTP.
+  Each case serves a fixed ledger body at a fixed status and pins the whole report
+  (stdout and stderr, timing normalised) plus the exit code: a decided new worker, a
+  `config`-sourced one, a resume, an out-of-window row, a missing `mode_source`, an
+  undated row, a non-object row, an unreadable store, both `role: agent` cases with
+  their `role: human` / headless controls, an absent and a blank `role`, a resumed
+  agent row, a row failing both classes, and two offenders in sorted order.
 
 ## Known, intentional deviations
 

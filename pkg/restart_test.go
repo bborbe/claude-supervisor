@@ -130,6 +130,69 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("requires `prompt`"))
 	})
 
+	// The composition itself fails closed: an agent whose task cannot be resolved
+	// is refused by NAME, not handed a guessed `/vault-cli:work-on-task "…"`.
+	ginkgo.It("refuses an unanchored agent resume as no-task-anchor", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		// A task exists in the vault but names a DIFFERENT session, so nothing
+		// claims s1 — the join comes back empty rather than finding a stranger.
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "25 Tasks", "Someone Else's Work.md"),
+			[]byte("---\nclaude_session_id: other-session\nstatus: in_progress\n---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalNoTaskAnchor))
+	})
+
+	// The handed-off case: the task's `claude_session_id:` names a successor while
+	// our id survives only in its `metrics_sessions`. A resume would put a second
+	// worker on a row this session no longer owns.
+	ginkgo.It("refuses a resume of a handed-off session as task-handed-off", func() {
+		const own = "aaaaaaaa-0000-4000-8000-000000000001"
+		const successor = "bbbbbbbb-0000-4000-8000-000000000002"
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "25 Tasks", "Handed Over.md"),
+			[]byte("---\nclaude_session_id: "+successor+"\nstatus: in_progress\n"+
+				"metrics_sessions:\n"+
+				"    - session_id: "+own+"\n"+
+				"    - session_id: "+successor+"\n"+
+				"---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: own, Status: "idle"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: own, Mode: SpawnModeHeadless, Role: RoleAgent},
+			}},
+			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			KillProcess: func(int) error { return nil },
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": own,
+		}), "caller")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalTaskHandedOff))
+	})
+
 	ginkgo.It("refuses a restart that would load nothing newer than the session", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		old := filepath.Join(dir, "old")
@@ -441,10 +504,12 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
 		}
 		// A manager's subject is only the caller's to resolve, so the auto-built
-		// prompt must not be invented for it.
-		prompt := server.restartPrompt(ctx, restartSessionArgs{SessionID: "s1"},
+		// prompt must not be invented for it — and no anchor token is raised, because
+		// the missing turn is the caller's to supply, not a failed composition.
+		prompt, refusal := server.restartPrompt(ctx, restartSessionArgs{SessionID: "s1"},
 			restartPlan{role: RoleManager})
 		gomega.Expect(prompt).To(gomega.BeEmpty())
+		gomega.Expect(refusal).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("resumes the session headless through the supervisor", func() {
