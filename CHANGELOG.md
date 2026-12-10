@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.439.0
+## Unreleased
 
 - fix: **`TestPageVerdict` is hermetic — no case reads the developer's disk.** `page_verdict` consults the manager tier's `.stopped` marker through `subject_stopped`, and the fixture's fake subject is `g`; a real `~/.claude/state/sweep-gate/goal--g.stopped` made all three refusal cases read as stopped, so `page_verdict` returned `None` and the tests' unpack (`refusal, detail = …` / `refusal, _ = …`) raised `TypeError: cannot unpack non-iterable NoneType`. `setUp` now isolates the marker set through the class's existing `_with_marker` seam, so the result depends on the code under test rather than on the host. Baseline `Ran 128 tests … errors=3` → `OK`. Change set: `scripts/tests/test_close_worker.py`, `CHANGELOG.md`. Task: 896c67c6-d0fe-4fea-8866-406e3fc40976
+
+## v0.439.0
+
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - docs: docs/session-census.md states the session census' classification matrix, series, bounds and log line, and distinguishes it from the manager census
