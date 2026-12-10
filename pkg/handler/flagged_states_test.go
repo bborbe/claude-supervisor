@@ -77,6 +77,42 @@ var _ = ginkgo.Describe("NewFlaggedStatesHandler", func() {
 		gomega.Expect(errBody["code"]).To(gomega.Equal("no-tick-yet"))
 	})
 
+	ginkgo.It("serves an abstaining fleet as 200 with its abstentions, never the no-tick-yet 503", func() {
+		// A tick that abstained HAS run: it classified rows and withheld a count the
+		// served set did not support. Collapsing it into `no-tick-yet` tells a reader
+		// "nothing has run" about a fleet that is actively measuring — the same false
+		// story the abstention exists to remove, one level up.
+		abstainedAt := time.Date(2026, 12, 10, 8, 55, 34, 0, time.UTC)
+		rec := serve(http.MethodGet, loopback,
+			fakeFlaggedStatesSource{
+				snapshot:  pkg.FlaggedStatesSnapshot{Family: "private-personal"},
+				abstained: "no-read-since-start", tickedAt: abstainedAt,
+			},
+			fakeFlaggedStatesSource{
+				snapshot:  pkg.FlaggedStatesSnapshot{Family: "seibert-brogrammers"},
+				abstained: "no-read-since-start", tickedAt: abstainedAt,
+			},
+		)
+		gomega.Expect(rec.Code).To(gomega.Equal(http.StatusOK))
+		body := decode(rec)
+		gomega.Expect(body).NotTo(gomega.HaveKey("error"))
+		families, ok := body["families"].([]any)
+		gomega.Expect(ok).To(gomega.BeTrue(), "families is a list")
+		gomega.Expect(families).To(gomega.HaveLen(2))
+		for _, raw := range families {
+			family, ok := raw.(map[string]any)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(family["ticked"]).To(gomega.BeFalse())
+			gomega.Expect(family["abstained"]).To(gomega.Equal("no-read-since-start"))
+			// The abstention's own time, never the zero time: a zero reads as a
+			// measurement taken in year 1.
+			gomega.Expect(family["ticked_at"]).NotTo(gomega.Equal("0001-01-01T00:00:00Z"))
+			for _, key := range []string{"counts", "total", "rows"} {
+				gomega.Expect(family).NotTo(gomega.HaveKey(key), "an abstained family carries no %s", key)
+			}
+		}
+	})
+
 	ginkgo.It("serves one entry per family with its own counts, never a merged total", func() {
 		rec := serve(http.MethodGet, loopback,
 			ticked("private-personal", pkg.RowStateCounts{Running: 3, Broken: 2},
