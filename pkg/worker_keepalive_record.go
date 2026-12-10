@@ -18,12 +18,11 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// This is the record-resume half of `scripts/worker-keepalive.py`
-// (`--record-resume <session>`), ported to Go.
+// This is the record-resume half of the worker keep-alive, ported to Go.
 //
 // ⚠️ **The on-disk shape is the Python's, byte for byte** — `{"resumes": [...],
 // "progress": {open_boxes, progress_hash, head_sha, recorded_at}}` — because the
-// verdict half still reads it (until that half is ported too). A state file this
+// verdict half reads it (`pkg/worker_keepalive_decider.go`). A state file this
 // writer produces must be one the Python `load_state` reads and `made_progress`
 // compares against.
 //
@@ -32,7 +31,7 @@ import (
 // commit on the task's `repo:` branch. A resume that made progress RESETS the
 // count; one that did not APPENDS.
 //
-// ⚠️ **The liveness gate is the caller's.** `worker-keepalive.py` refuses to
+// ⚠️ **The liveness gate is the caller's.** The Python script refused to
 // record a session the liveness instrument does not read LIVE; the drain
 // (`newPendingDrain`) already applies that gate before calling this, so this
 // writer trusts its input and does not re-probe.
@@ -157,7 +156,7 @@ func workerMadeProgress(prev map[string]interface{}, openBoxes int, progressHash
 	return false
 }
 
-// RecordWorkerResume is the native `worker-keepalive.py --record-resume`: it arms
+// RecordWorkerResume is the native record-resume: it arms
 // the worker cap for a resume that landed, resetting the count on progress and
 // appending when there was none.
 //

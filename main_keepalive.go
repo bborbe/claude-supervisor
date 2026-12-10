@@ -330,7 +330,7 @@ func newKeepaliveProcedures(
 		// happened and to which session. Re-adding it requires re-adding a
 		// script that can decide something, not just this block.
 		&pkg.DeadWorkerProcedure{
-			Decisions: newWorkerDecisions(taskLister, filtered),
+			Decisions: newWorkerDecisions(taskLister, filtered, registry),
 			Claim:     claim,
 			Hold:      hold,
 			Act:       act,
@@ -456,16 +456,17 @@ func newPendingDrain(
 // the open surface validates a row against the configured vault NAMES — to its
 // configured PATH.
 //
-// ⚠️ The keep-alive scripts (`topic-keepalive.py`, `worker-keepalive.py`) open the
-// vault DIRECTORY: each does `os.path.abspath(os.path.expanduser(--vault))`, so a
-// bare name resolves against the daemon's own cwd, the directory does not exist,
-// and every decision comes back `cannot-tell` — measured 2026-11-24: 364
-// `lapsed-topic-manager` and 363 `dead-worker` lines, every one `cannot-tell`, so
-// the tick had never acted on a manager or a worker. Passing the name where a
-// path is wanted fails silently, which is the whole defect class.
+// ⚠️ Every keep-alive reader takes the vault DIRECTORY: the still-Python
+// `topic-keepalive.py` does `os.path.abspath(os.path.expanduser(--vault))`, and
+// the native worker decider joins it with `25 Tasks`. So a bare name resolves
+// against the daemon's own cwd, the directory does not exist, and every decision
+// comes back `cannot-tell` — measured 2026-11-24: 364 `lapsed-topic-manager` and
+// 363 `dead-worker` lines, every one `cannot-tell`, so the tick had never acted
+// on a manager or a worker. Passing the name where a path is wanted fails
+// silently, which is the whole defect class.
 //
 // A name that is not configured is returned unchanged rather than dropped: the
-// script then reports its own `cannot-tell`, which is visible, where an empty
+// reader then reports its own `cannot-tell`, which is visible, where an empty
 // argument would be a different failure the caller could not read.
 func keepaliveVaultPath(vaults []pkg.Vault, name string) string {
 	for _, vault := range vaults {
@@ -534,30 +535,69 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.Topic
 	)
 }
 
-// newWorkerDecisions runs worker-keepalive.py per task page.
-func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
+// workerLiveManagerNames reads the live registry once and returns the tab titles
+// it carries. An error is returned rather than an empty slice: the owner context
+// folds it to "unanswerable", which keeps every subject as its owner and never
+// resumes a worker whose manager was merely unreadable.
+func workerLiveManagerNames(ctx context.Context, registry pkg.SessionRegistry) ([]string, error) {
+	if registry == nil {
+		return nil, errors.New(ctx, "session registry is required")
+	}
+	entries, err := registry.Live(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read live registry failed")
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name != "" {
+			names = append(names, entry.Name)
+		}
+	}
+	return names, nil
+}
+
+// newWorkerDecisions decides each task page with the native Go decider
+// (`pkg.WorkerKeepaliveDecider`), replacing the former script exec.
+func newWorkerDecisions(
+	lister *pkg.KeepaliveLister,
+	vaults []pkg.Vault,
+	registry pkg.SessionRegistry,
+) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
 			return nil, err
 		}
+		// One registry read and one topic scan per vault per tick — not per row.
+		names, namesErr := workerLiveManagerNames(ctx, registry)
+		topicOf := make(map[string]map[string]string, len(vaults))
+		topicErr := make(map[string]error, len(vaults))
+		probe := newTopicKeepaliveSessionProbe()
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
 		for _, ref := range refs {
-			out, _, runErr := keepaliveScript("worker-keepalive.py")(ctx, "--vault", keepaliveVaultPath(vaults, ref.Vault), "--task", ref.Name)
-			if runErr != nil {
-				return nil, runErr
+			vaultPath := keepaliveVaultPath(vaults, ref.Vault)
+			if _, ok := topicOf[ref.Vault]; !ok {
+				topicOf[ref.Vault], topicErr[ref.Vault] = pkg.WorkerTopicOf(ctx, vaultPath)
 			}
-			verdict, parseErr := pkg.ParseTopicKeepaliveVerdict(ctx, out)
-			if parseErr != nil {
-				return nil, parseErr
+			decider := pkg.NewWorkerKeepaliveDecider(
+				vaultPath, ref.Name, probe,
+				pkg.NewWorkerOwnerContext(topicOf[ref.Vault], names, namesErr, topicErr[ref.Vault]),
+			)
+			decision, decideErr := decider.Decide(ctx)
+			if decideErr != nil {
+				return nil, decideErr
+			}
+			sessionID := decision.SessionID
+			if sessionID == "" {
+				sessionID = ref.SessionID
 			}
 			decisions = append(decisions, pkg.DeadWorkerDecision{
 				Vault:     ref.Vault,
-				VaultPath: keepaliveVaultPath(vaults, ref.Vault),
+				VaultPath: vaultPath,
 				Task:      ref.Name,
-				SessionID: ref.SessionID,
-				Verdict:   verdict,
+				SessionID: sessionID,
+				Verdict:   decision.Verdict,
 			})
 			// The LAST page evaluated for this vault becomes its cursor, so the
 			// next tick starts after it. Without this the selection restarts at

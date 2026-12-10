@@ -30,19 +30,19 @@ const DefaultPendingRecordMaxAge = 45 * time.Minute
 // the entry. This type is the entry that spans those two ticks.
 type PendingRecord struct {
 	SessionID string `json:"session_id"`
-	// Vault and Task are the WORKER tier's subject — `worker-keepalive.py --vault
-	// <vault> --task <task> --record-resume <id>`. For the MANAGER tier they carry
-	// the subject the resume ledger is keyed on.
+	// Vault and Task are the WORKER tier's subject — `pkg.RecordWorkerResume`
+	// takes the vault path and the task page. For the MANAGER tier they carry the
+	// subject the resume ledger is keyed on.
 	Vault string `json:"vault,omitempty"`
 	Task  string `json:"task,omitempty"`
 	// Branch is the tier whose ledger the record arms (`goal` / `topic`). The
 	// manager tier's ledger path is `<branch>--<slug>.json`, so a record that
 	// dropped it would arm a cap against a file the claim never wrote.
 	Branch string `json:"branch,omitempty"`
-	// Kind selects the recording script: `manager` (topic-keepalive.py
-	// --record-resume), `worker` (worker-keepalive.py --vault --task
-	// --record-resume), or `decision-park` (decision-park-resume.py --record
-	// --sid). The drain's record action dispatches on it.
+	// Kind selects the recording path: `manager` (the Go resume ledger),
+	// `worker` (`pkg.RecordWorkerResume`), or `decision-park`
+	// (decision-park-resume.py --record --sid). The drain's record action
+	// dispatches on it.
 	Kind string `json:"kind"`
 	// CreatedAt is when the record was enqueued (the tick that acted). The drain
 	// DROPS an entry older than its max age whose id still does not read live —
