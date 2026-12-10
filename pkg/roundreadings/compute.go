@@ -6,6 +6,7 @@ package roundreadings
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"sort"
 	"time"
@@ -122,6 +123,16 @@ func Compute(in ComputeInput) Document {
 	attentionDir := in.AttentionDir
 	if attentionDir == "" {
 		attentionDir = StateDir("")
+	}
+	// ⚠️ A nil seam reads UNKNOWN, never a panic and never a fabricated verdict. The
+	// Python always had a real implementation, so this only bites a caller that has not
+	// wired the probe yet — and the honest answer there is "cannot tell", which is what
+	// the liveness family already carries for an unreadable store.
+	if in.Liveness == nil {
+		in.Liveness = func([]string) string { return LivenessUnknown }
+	}
+	if in.TranscriptAge == nil {
+		in.TranscriptAge = func(string) float64 { return math.Inf(1) }
 	}
 
 	matched := make(map[string]bool, len(in.MatchedMembers))
@@ -347,6 +358,12 @@ func resolve(in ComputeInput, unresolved, unrecorded []string) Resolution {
 		state = ResolutionUnresolved
 	case len(unresolved) > 0:
 		state = ResolutionPartial
+	}
+	if unresolved == nil {
+		unresolved = []string{}
+	}
+	if unrecorded == nil {
+		unrecorded = []string{}
 	}
 	return Resolution{
 		State:          state,
