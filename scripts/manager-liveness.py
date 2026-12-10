@@ -407,11 +407,17 @@ def page_running(subject: str, branch: str):
     key = (subject, branch)
     if key in _PAGE_RUNNING_CACHE:
         return _PAGE_RUNNING_CACHE[key]
+    argv = ["vault-cli", branch, "get", subject, "running"]
+    override = os.environ.get("SUPERVISOR_VAULT_CONFIG")
+    if override:
+        argv[1:1] = ["--config", override]
     try:
         proc = subprocess.run(
-            ["vault-cli", branch, "get", subject, "running"],
-            check=False, capture_output=True, timeout=30, text=True,
+            argv, check=False, capture_output=True, timeout=30, text=True,
         )
+    except FileNotFoundError:
+        # No `vault-cli` on this host: the page cannot be read, so the markers decide.
+        return False, False
     except (OSError, subprocess.SubprocessError):
         return False, False
     if proc.returncode != 0:
@@ -1547,10 +1553,20 @@ def _page_run(subject: str, branch: str, verb: str, key: str, value: str = None)
     argv = ["vault-cli", branch, verb, subject, key]
     if value is not None:
         argv.append(value)
+    # ⚠️ Honour the same config override the other vault readers use. Without it a test
+    # (or a drill) that drives `--stop` / `--clear-standdown` through the real subprocess
+    # would write to whatever vault the operator's own config names.
+    override = os.environ.get("SUPERVISOR_VAULT_CONFIG")
+    if override:
+        argv[1:1] = ["--config", override]
     try:
         proc = subprocess.run(
             argv, check=False, capture_output=True, timeout=30, text=True,
         )
+    except FileNotFoundError:
+        # No `vault-cli` on this host (CI, a bare container): there is no page to read
+        # or write, which is "absent", not a failed write.
+        return "no page for branch"
     except (OSError, subprocess.SubprocessError) as err:
         return str(err)
     if proc.returncode != 0:
