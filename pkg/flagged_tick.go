@@ -112,17 +112,42 @@ func servedSetMaxAge(interval time.Duration) time.Duration {
 	return interval + serveGrace
 }
 
-// nextRefreshStart is when the read after one that began at `prev` starts: exactly
-// one tick interval later.
+// firstReadRetry is how soon a failed read is retried while this process has no
+// live read yet. A full interval is the wrong wait there: the tick serves a set
+// a previous process read and publishes no count until a read lands, and the
+// common failure — vault-api restarting alongside this daemon — clears within a
+// minute or two. Measured 2026-12-10: the seibert-brogrammers family (5 m
+// interval) published nothing for 21 min across one wrapper start because every
+// read fell in a vault-api restart and the next was a full interval away.
+const firstReadRetry = 30 * time.Second
+
+// nextReadStart is when the read after one that began at `started` starts.
+//
+// Before the first live read (`live` false) it is started + retry.
+// After it, it is the first point of the tick grid — anchor + k·interval −
+// serveGrace — after `started`. A read that started on the grid therefore runs
+// again exactly one interval later.
 //
 // The read's own cost is deliberately NOT an input. A schedule derived from the
 // cost drifts: subtracting the duration from the wait makes start-to-start
 // `interval - lead`, so the read fires more often than the tick and slides out
-// of phase. Start-to-start is the tick interval, full stop; a read slower than
-// `serveGrace` lands after its tick, which then serves the previous set and
-// reports its age via `rows_age=` rather than being hidden.
-func nextRefreshStart(prev time.Time, interval time.Duration) time.Time {
-	return prev.Add(interval)
+// of phase. A read slower than `serveGrace` lands after its tick, which then
+// serves the previous set and reports its age via `rows_age=` rather than
+// being hidden.
+func nextReadStart(
+	anchor, started time.Time, interval, retry time.Duration, live bool,
+) time.Time {
+	if !live {
+		return started.Add(retry)
+	}
+	first := anchor.Add(interval - serveGrace)
+	if started.Before(first) {
+		return first
+	}
+	// Constant time: the number of whole grid steps already at or before started,
+	// plus one, lands on the first grid point strictly after it.
+	k := started.Sub(first)/interval + 1
+	return first.Add(k * interval)
 }
 
 // The refusal and skip reasons, named so the log line is greppable and so a
@@ -577,6 +602,10 @@ type FlaggedTick struct {
 	// It is a field rather than only a constant so a test can drive the
 	// abandonment path without waiting the production two minutes.
 	ReadTimeout time.Duration
+	// FirstReadRetry is how soon a failed read is retried before this process
+	// has landed a live read, defaulting to firstReadRetry. A field for the same
+	// reason as ReadTimeout: a test drives the retry path in milliseconds.
+	FirstReadRetry time.Duration
 	// Logf defaults to log.Printf.
 	Logf func(format string, args ...any)
 
@@ -885,9 +914,13 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	// late `saveFlaggedCache`. Observed as "unlinkat … directory not empty" in
 	// the send-timeout spec even after that spec joined Run itself.
 	refreshDone := make(chan struct{})
+	// firstLive carries one signal: the first read this process landed. The tick
+	// runs on it at once, so the count it withheld (`no-read-since-start`) is
+	// published when the read lands rather than up to one interval later.
+	firstLive := make(chan struct{}, 1)
 	go func() {
 		defer close(refreshDone)
-		t.refreshLoop(ctx, cache, interval, stateDir)
+		t.refreshLoop(ctx, cache, interval, stateDir, firstLive)
 	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -898,6 +931,7 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 			<-refreshDone
 			return ctx.Err()
 		case <-ticker.C:
+		case <-firstLive:
 		}
 	}
 }
@@ -964,16 +998,23 @@ func (t *FlaggedTick) seedCacheFromDisk(
 
 // refreshLoop keeps the row set warm, off the tick's critical path.
 //
-// The first read starts serveGrace before the SECOND tick, not at the first: a
-// read that starts on a tick finishes after it, so that tick would serve a set
-// read a moment earlier and the next tick would serve one read before it — the
-// two-interval wait this phase-lock exists to remove. Every later read starts
-// one interval after the previous one, so start-to-start is exactly the tick
-// interval and the read begins serveGrace before the tick it feeds.
+// The first read starts at once: until a read lands in THIS process the tick
+// either skips or serves a set a previous process read and withholds its count
+// (`no-read-since-start`), so there is nothing to protect by waiting. A failed
+// read before the first success retries after firstReadRetry rather than a full
+// interval — see nextReadStart. Once a read has landed, every read starts
+// serveGrace before a tick, so the set a tick serves was read shortly before it.
 func (t *FlaggedTick) refreshLoop(
 	ctx context.Context, cache *flaggedRowCache, interval time.Duration, stateDir string,
+	firstLive chan<- struct{},
 ) {
-	next := t.now().Add(interval - serveGrace)
+	anchor := t.now()
+	next := anchor
+	live := false
+	retry := t.FirstReadRetry
+	if retry <= 0 {
+		retry = firstReadRetry
+	}
 	for {
 		if wait := next.Sub(t.now()); wait > 0 {
 			select {
@@ -989,17 +1030,21 @@ func (t *FlaggedTick) refreshLoop(
 		// down exactly on the slow reads.
 		cache.store(rows, err, t.now().Sub(started), started)
 		if err == nil {
+			if !live {
+				// Buffered with room for exactly this one send, so it never blocks.
+				firstLive <- struct{}{}
+			}
+			live = true
 			// Persist only a successful read, and treat a failed write as a lost
 			// optimisation rather than a tick failure: the in-process cache still
 			// serves this process, and only the next start pays for it.
 			if saveErr := saveFlaggedCache(ctx, stateDir, rows, started); saveErr != nil {
 				t.logf("flagged-tick cache save failed: %v", saveErr)
 			}
+		} else if !live {
+			t.logf("flagged-tick read retry in %s: no live read since start", retry)
 		}
-		// One interval after this read started, never one interval after it
-		// finished: the latter adds the read's cost to the cadence every cycle and
-		// slides the read out of phase with the tick.
-		next = nextRefreshStart(started, interval)
+		next = nextReadStart(anchor, started, interval, retry, live)
 	}
 }
 
