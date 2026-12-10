@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Capture parity fixtures for the three `gate-owner-filter.py` readers (batch 9).
+
+    python3 -I testdata/cmdhelpers/capture_batch9.py <repo-root> <out-dir>
+
+These four functions are the only part of `scripts/gate-owner-filter.py` that
+`round-readings.py` loads as a module, and they move into the `round-readings`
+port with that file's deletion:
+
+  * `log_items(state_dir)`            — fold every `*.events.jsonl` into items
+  * `newest_item_for_pane(pane, ...)` — the newest record for one pane
+  * `session_for_pane(pane, ...)`     — the session that raised that pane's gate
+  * `headless_items_checked(keys, ...)` — store-backed records, error named
+
+Each is a library call with no CLI, so the fixture records inputs and outputs
+directly rather than an argv/stdout/exit triple.
+
+⚠️ The oracle is the Python, captured BEFORE any deletion. The Go tests are
+asserted against this file and never regenerate it — regenerating from the Go
+would make the comparison self-referential.
+
+The store cases run against a local HTTP server, so no case depends on a real
+attention store; `endpoint` is recorded as `<ENDPOINT>` for the Go test to
+substitute.
+"""
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+def load(scripts, filename, name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(scripts, filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: Distinctive pane ids so a case can assert which row resolved.
+PANE_A = "1908"
+PANE_B = "2044"
+PANE_NONE = "9999"
+SID_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+SID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+class StoreHandler(BaseHTTPRequestHandler):
+    """Serves one fixed attention-store body at one fixed status."""
+
+    body = b"[]"
+    status = 200
+
+    def do_GET(self):  # noqa: N802 — the stdlib's spelling
+        self.send_response(StoreHandler.status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(StoreHandler.body)
+
+    def log_message(self, *args):  # keep the capture output clean
+        pass
+
+
+def serve(body, status=200):
+    StoreHandler.body = json.dumps(body).encode("utf-8")
+    StoreHandler.status = status
+    server = HTTPServer(("127.0.0.1", 0), StoreHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, "http://127.0.0.1:%d" % server.server_port
+
+
+def write_log(directory, name, records):
+    """One `*.events.jsonl`, each element a JSON line (None writes a blank line)."""
+    path = os.path.join(directory, name)
+    with open(path, "w", encoding="utf-8") as handle:
+        for record in records:
+            if record is None:
+                handle.write("\n")
+                continue
+            handle.write(json.dumps(record) + "\n")
+
+
+def open_line(item_id, pane, session_id, ts, detail="gate text"):
+    return {
+        "type": "open",
+        "item_id": item_id,
+        "pane": pane,
+        "session_id": session_id,
+        "ts": ts,
+        "detail": detail,
+    }
+
+
+def main():
+    root, out = sys.argv[1], sys.argv[2]
+    scripts = os.path.join(root, "scripts")
+    filt = load(scripts, "gate-owner-filter.py", "gate_owner_filter")
+
+    cases = []
+
+    # -- log_items -------------------------------------------------------
+    with tempfile.TemporaryDirectory() as empty:
+        cases.append({"name": "log_items_empty_dir", "call": "log_items",
+                      "files": {}, "expect": filt.log_items(empty)})
+
+    with tempfile.TemporaryDirectory() as d:
+        files = {
+            "s1.events.jsonl": [
+                open_line("i1", PANE_A, SID_A, 100),
+                open_line("i2", PANE_B, SID_B, 200),
+            ]
+        }
+        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        cases.append({"name": "log_items_two_open", "call": "log_items",
+                      "files": files, "expect": filt.log_items(d)})
+
+    with tempfile.TemporaryDirectory() as d:
+        files = {
+            "s1.events.jsonl": [
+                open_line("i1", PANE_A, SID_A, 100),
+                {"type": "close", "item_id": "i1"},
+            ]
+        }
+        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        cases.append({"name": "log_items_open_then_close", "call": "log_items",
+                      "files": files, "expect": filt.log_items(d)})
+
+    # A closed item is still RETURNED — the pane hop is not an openness test.
+    # This is the branch that fails if a port filters on `state == "open"`.
+    with tempfile.TemporaryDirectory() as d:
+        files = {
+            "s1.events.jsonl": [
+                open_line("i1", PANE_A, SID_A, 100),
+                open_line("i2", PANE_B, SID_B, 200),
+                {"type": "close", "item_id": "i1"},
+            ]
+        }
+        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        cases.append({"name": "log_items_closed_item_still_returned", "call": "log_items",
+                      "files": files, "expect": filt.log_items(d)})
+
+    # Non-object JSON, blank lines and a missing item_id are all skipped rather
+    # than taking the hop down for every gate.
+    with tempfile.TemporaryDirectory() as d:
+        files = {
+            "s1.events.jsonl": [
+                None,
+                {"type": "open"},
+                open_line("i1", PANE_A, SID_A, 100),
+            ]
+        }
+        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        with open(os.path.join(d, "s1.events.jsonl"), "a", encoding="utf-8") as handle:
+            handle.write("null\n42\n[]\n")
+        cases.append({"name": "log_items_skips_malformed_lines", "call": "log_items",
+                      "files": files, "expect": filt.log_items(d)})
+
+    # -- newest_item_for_pane / session_for_pane --------------------------
+    items = [
+        {"item_id": "i1", "pane": PANE_A, "session_id": SID_A, "ts": 100},
+        {"item_id": "i2", "pane": PANE_A, "session_id": SID_B, "ts": 200},
+        {"item_id": "i3", "pane": PANE_B, "session_id": SID_A, "ts": 150},
+    ]
+    for name, pane in (("pane_two_items", PANE_A), ("pane_absent", PANE_NONE),
+                       ("pane_other", PANE_B)):
+        cases.append({"name": "newest_" + name, "call": "newest_item_for_pane",
+                      "pane": pane, "items": items,
+                      "expect": filt.newest_item_for_pane(pane, items)})
+        cases.append({"name": "session_" + name, "call": "session_for_pane",
+                      "pane": pane, "items": items,
+                      "expect": filt.session_for_pane(pane, items)})
+
+    # A record with no ts sorts as 0 — the newest rule must not crash on it.
+    untimed = [
+        {"item_id": "i1", "pane": PANE_A, "session_id": SID_A},
+        {"item_id": "i2", "pane": PANE_A, "session_id": SID_B, "ts": 5},
+    ]
+    cases.append({"name": "newest_missing_ts_sorts_first", "call": "newest_item_for_pane",
+                  "pane": PANE_A, "items": untimed,
+                  "expect": filt.newest_item_for_pane(PANE_A, untimed)})
+
+    # An empty session_id resolves to None, not "" — absent stays absent.
+    blank = [{"item_id": "i1", "pane": PANE_A, "session_id": "", "ts": 1}]
+    cases.append({"name": "session_blank_is_none", "call": "session_for_pane",
+                  "pane": PANE_A, "items": blank,
+                  "expect": filt.session_for_pane(PANE_A, blank)})
+
+    # -- headless_items_checked ------------------------------------------
+    cases.append({"name": "headless_no_keys", "call": "headless_items_checked",
+                  "keys": [], "store": None,
+                  "expect": [list(filt.headless_items_checked([])[0]),
+                             filt.headless_items_checked([])[1]]})
+
+    store_items = [
+        {"item_id": "abc", "producer_id": SID_A, "payload": "answer me"},
+        {"item_id": "zzz", "producer_id": SID_B, "payload": "not wanted"},
+        "not-an-object",
+    ]
+
+    def stamped(records):
+        """The records with `ts` masked.
+
+        `headless_items_checked` stamps each record with the wall clock, which is
+        not reproducible; the Go side must set its own `ts` too, and what the
+        fixture can pin is every OTHER field plus the record count.
+        """
+        return [dict(record, ts="<NOW>") if isinstance(record, dict) else record
+                for record in records]
+
+    for name, keys, body, status in (
+        ("headless_match", ["hst:abc"], store_items, 200),
+        ("headless_no_match", ["hst:nope"], store_items, 200),
+        ("headless_non_list_body", ["hst:abc"], {"not": "a list"}, 200),
+    ):
+        server, endpoint = serve(body, status)
+        try:
+            records, error = filt.headless_items_checked(keys, endpoint=endpoint)
+        finally:
+            server.shutdown()
+        cases.append({"name": name, "call": "headless_items_checked",
+                      "keys": keys, "store": body,
+                      "expect": [stamped(records), error]})
+
+    # An unreachable store must NAME the failure rather than return an empty read.
+    # The message carries the exception's own text, which is platform-specific, so
+    # the fixture records only that an error WAS reported — the Go side asserts the
+    # same boolean, and its own wording is covered by its own spec.
+    dead = "http://127.0.0.1:1"
+    records, error = filt.headless_items_checked(["hst:abc"], endpoint=dead)
+    cases.append({"name": "headless_unreachable", "call": "headless_items_checked",
+                  "keys": ["hst:abc"], "store": None, "endpoint": dead,
+                  "expect": [list(records), bool(error)]})
+
+    path = os.path.join(out, "round_readings_readers.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d cases to %s" % (len(cases), path))
+
+
+if __name__ == "__main__":
+    main()
