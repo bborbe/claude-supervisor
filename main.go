@@ -403,6 +403,9 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The crashed-managers scan is a second one-shot: it never builds the
+	// supervisor. It exits the process when its mode flag is set.
+	maybeRunCrashedManagers(ctx)
 	// The unclaimable-tasks render is another one-shot: it reads, prints and exits.
 	maybeRunUnclaimableTasks(ctx)
 	// The expired-defer count is another one-shot: it reads, prints and exits.
@@ -795,13 +798,13 @@ func lifecycleJobs(
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.ManagerLivenessCheckScript),
+			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
 			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.ManagerLivenessCheckScript),
+			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{
-			Check: pkg.NewFleetCheck(pkg.FleetKeeperCheckScript),
+			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},
 		// The daily metric over the store the exit recorder writes. It is the
 		// last launchd tick of this row: its reading ran from outside the fleet,
