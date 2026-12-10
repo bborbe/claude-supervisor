@@ -52,8 +52,8 @@ check-changelog-unreleased-fold:
 changelog-archive:
 	@python3 scripts/changelog-archive.py
 
-check-spawn-mode:
-	@python3 scripts/check-spawn-mode.py
+check-spawn-mode: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-mode
 
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
@@ -63,14 +63,14 @@ check-spawn-target: $(CHECK_BIN)
 
 # `/supervisor:open` is a thin caller of the wrapper's open endpoint. Fails if it regains a
 # spawn path of its own (the 2026-11-18 defect class) and fails if it loses the endpoint call.
-check-open-hand-run:
-	@python3 scripts/check-open-hand-run.py
+check-open-hand-run: $(CHECK_BIN)
+	@$(CHECK_BIN) open-hand-run
 
-check-worker-target:
-	@python3 scripts/check-worker-target.py
+check-worker-target: $(CHECK_BIN)
+	@$(CHECK_BIN) worker-target
 
-check-recording-step:
-	@python3 scripts/check-recording-step.py
+check-recording-step: $(CHECK_BIN)
+	@$(CHECK_BIN) recording-step
 
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
@@ -99,8 +99,8 @@ check-topic-goal-row-legend:
 check-budget:
 	@python3 scripts/check-budget.py
 
-check-gate-class-order:
-	@python3 scripts/check-gate-class-order.py
+check-gate-class-order: $(CHECK_BIN)
+	@$(CHECK_BIN) gate-class-order
 
 check-step-when: $(CHECK_BIN)
 	@$(CHECK_BIN) step-when
@@ -116,28 +116,28 @@ check-manager-proposal-row: $(CHECK_BIN)
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
 
-check-handback-keys:
-	@python3 scripts/check-handback-keys.py
+check-handback-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-keys
 
 # The hand-back contract's ≤ 1 KB cap was prose only until 2026-11-17 — every leg could exceed
 # it on every round and nothing failed. This measures each registered leg's own `<output_format>`
 # fence (minus the lines the contract declares variable) against the cap.
-check-handback-size:
-	@python3 scripts/check-handback-size.py
+check-handback-size: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-size
 
 # The round's hand-back must read the gate's exit code. Pins that the `check-handback-size.py`
 # invocation is not piped, captures `gate_rc=$?`, and is not deleted — an unread `$?` is silent.
 check-round-gate-exit-code: $(CHECK_BIN)
 	@$(CHECK_BIN) round-gate-exit-code
 
-check-round-overlap:
-	@python3 scripts/check-round-overlap.py
+check-round-overlap: $(CHECK_BIN)
+	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
@@ -150,8 +150,8 @@ check-drive-unverifiable-paste:
 # recipients, 0 sent, and the round still read as complete -- `Sent: 0` renders exactly
 # like `Sent: 5`. The ledger stamps at draft time, so the miss suppresses the next round
 # and step 5b then closes the row.
-check-drive-nudges-sent:
-	@python3 scripts/check-drive-nudges-sent.py
+check-drive-nudges-sent: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-nudges-sent
 
 # A freeable tab row that is reaped is not thereby closed -- the reap is a message and the
 # close is the FREEABLE TABS step. The 2026-11-12 round queued a reap for a row the same
@@ -166,15 +166,15 @@ check-freeable-tabs-acted:
 # proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
 # through close-worker.py. Measured 2026-11-10: a finished worker sat idle 45 minutes with
 # its PR merged, and the reap leg only drafted a message it could never act on.
-check-headless-reap-close:
-	@python3 scripts/check-headless-reap-close.py
+check-headless-reap-close: $(CHECK_BIN)
+	@$(CHECK_BIN) headless-reap-close
 
 # The round's delegate rule sends everything that is not the sweep to a sub-agent, and rows 5b
 # and 5c are exactly that — yet they are the only two rows that ACT. Without the carve-out the
 # round delegates them read-only and prints a count it was told to print — measured 2026-11-01, a
 # round instructed its sub-agent to print `opened=0` and resumed none of the 8 rows it read `resume`.
-check-acting-legs:
-	@python3 scripts/check-acting-legs.py
+check-acting-legs: $(CHECK_BIN)
+	@$(CHECK_BIN) acting-legs
 
 # The open leg hands `/supervisor:open` the row's raw `name`, never the `shlex.quote`d `action`:
 # `Skill` runs no shell, so the escape survives literally and an apostrophe title reads as
@@ -190,8 +190,8 @@ check-own-parks-routing: $(CHECK_BIN)
 check-takeover-tier:
 	@python3 scripts/check-takeover-tier.py
 
-check-wrote-nothing:
-	@python3 scripts/check-wrote-nothing.py
+check-wrote-nothing: $(CHECK_BIN)
+	@$(CHECK_BIN) wrote-nothing
 
 check: check-manager-allowlist check-topic-goal-row-legend
 	@for f in server/*.mjs scripts/*.mjs; do case "$$f" in *.test.mjs) continue ;; esac; node --check "$$f" || exit 1; done; echo "  server + scripts modules parse"
