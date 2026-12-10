@@ -8,19 +8,8 @@ user-invocable: false
 
 When: every tick — take all seven readings (commands in the step)
 
-⚠️ **The gate is ADVISORY: it never suppresses a reading.** Take every reading below first, **then** run the gate — it prints the verdict and records the baseline for the next round. Its position is deliberate: written after the readings, a round whose readings failed is never recorded as seen.
+⚠️ **The gate is ADVISORY and it runs LAST — its command is at the END of this step, not here.** Take every reading in this file first, then run it. It never suppresses a reading: it prints the verdict and records the baseline for the next round. Order matters and is the whole point — written after the readings, a round whose readings failed is never recorded as seen.
 
-```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
-gate_rc=$?
-```
-
-⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
-
-⚠️ **`--save` writes the baseline AFTER the readings have run.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead. The baseline is written only here, and only after the block — never before it.
-
-**Every exit code takes the readings.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`) and `2` (refused) all fall through to the block below; so does any **unexpected** code, which prints `readings: gate failed (<rc>)` rather than matching no branch and reading as a quiet round.
 
 ⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
@@ -207,3 +196,17 @@ one `DEFECT` line — the reading's own result, so the round carries on and prin
 `2` the liveness probe, the registry or the vault could not be read, and the census says so on
 stderr rather than reporting a fleet with no headless managers. Render `2` as
 `manager-mode census: refused — <reason>`; a refusal and a clean fleet must never print the same.
+
+## The gate — run LAST, after every reading above
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
+gate_rc=$?
+```
+
+⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+
+⚠️ **`--save` writes the baseline only here, after the readings.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead.
+
+**Every exit code leaves the readings taken.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`), `2` (refused) and any **unexpected** code — which prints `readings: gate failed (<rc>)` — all arrive after the readings have already run.
