@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- fix: **the four surviving references to the retired keep-alive agent are re-pointed.** `agents/fleet-keepalive-actor.md` was retired with the keep-alive legs, but four citations of it survived, each pointing a reader at a file that can no longer be opened: a GoDoc comment naming it as the source of the `NUDGE` line shape (`pkg/keepalive_parse.go`), a dated hand-back measurement (`docs/handback-contract.md`), a `goals_dir` guard example (`commands/steps/fleet-triage-state.md`) and a test docstring describing its `lines[:2]` slicing (`scripts/tests/test_worker_keepalive.py`). All four now name the replacement owner — `park-nudge.py`'s output and `the wrapper's keep-alive tick`. The two CHANGELOG files keep their historical entries unchanged: released history is not rewritten to satisfy a grep. Task: 30a27318-aa85-4e0e-9c10-de8a60f6cf86
 
 ## v0.437.0
 

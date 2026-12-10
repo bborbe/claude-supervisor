@@ -32,7 +32,8 @@ func ParseTopicKeepaliveVerdict(ctx context.Context, output string) (string, err
 
 // ParseParkNudges reads `park-nudge.py`'s `NUDGE` lines.
 //
-// Shape, from `agents/fleet-keepalive-actor.md` § 3:
+// Shape, from `park-nudge.py`'s `NUDGE` output — the claude-wrapper keepalive
+// tick's park-nudge leg:
 //
 //	NUDGE <session-id> quiet <N>m (<name>) :: <message>
 //
