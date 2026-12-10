@@ -17,7 +17,9 @@ const (
 	driveAuditBudgetDrive = "agents/goal-drive.md"
 
 	// driveAuditBudgetScript is the script's name, as the clause must call it.
-	driveAuditBudgetScript = "drive-audit-budget.py"
+	// driveAuditBudgetScript is the command the leg must name. It is the Go form now, so the
+	// clause tracks what the leg actually runs rather than a deleted script path.
+	driveAuditBudgetScript = "check drive-audit-budget"
 
 	// driveAuditBudgetMinMentions is the call plus the constant's single-home reference.
 	driveAuditBudgetMinMentions = 2
@@ -37,7 +39,14 @@ var driveAuditBudgetBranches = []string{"CONTINUE", "TERMINAL:", "REFUSED"}
 // runDriveAuditBudget keeps the drive leg's audit bound in one home. It reads what the
 // files say: a clause that names the script and dispatches anyway passes here and fails at
 // runtime, which is the behavioural half the script's own tests cover.
-func runDriveAuditBudget(root string, _ []string, stdout, stderr io.Writer) int {
+func runDriveAuditBudget(root string, args []string, stdout, stderr io.Writer) int {
+	// One key, two behaviours: `--value` computes the bound's verdict, a bare invocation
+	// asserts the leg's prose. The two Python scripts existed only because Python had no
+	// dispatch, so merging them here is what keeps one key per behaviour.
+	if rest, isValue := driveAuditBudgetSplitValue(args); isValue {
+		return driveAuditBudgetValue(rest, stdout, stderr)
+	}
+
 	var failures []string
 
 	data, err := os.ReadFile(filepath.Join(root, driveAuditBudgetDrive))
@@ -48,13 +57,14 @@ func runDriveAuditBudget(root string, _ []string, stdout, stderr io.Writer) int 
 	}
 	body := string(data)
 
-	// (a) the callee exists. Checked BEFORE the mention count, because a name is exactly
-	// what the mention count cannot tell from a working call.
-	if _, statErr := os.Stat(filepath.Join(root, "scripts", driveAuditBudgetScript)); statErr != nil {
+	// (a) the callee is the Go command, not a script path. The port merged the bound into the
+	// `check` key, so a leg still naming `drive-audit-budget.py` would run a file that no
+	// longer exists — and the mention count below would still be green.
+	if _, statErr := os.Stat(filepath.Join(root, "scripts", "drive-audit-budget.py")); statErr == nil {
 		failures = append(failures, fmt.Sprintf(
-			"%s names `%s` but scripts/%s does not exist -- the leg would run a command "+
-				"that is not there, and the mention count below would still be green",
-			driveAuditBudgetDrive, driveAuditBudgetScript, driveAuditBudgetScript))
+			"%s still runs the Python tool -- the bound moved into `%s`, and a leg naming the "+
+				"script would run a second implementation",
+			driveAuditBudgetDrive, driveAuditBudgetScript))
 	}
 
 	// (b) the script is actually wired in.
@@ -103,9 +113,9 @@ func runDriveAuditBudget(root string, _ []string, stdout, stderr io.Writer) int 
 	}
 
 	fmt.Fprintf(stdout,
-		"drive-audit-budget ok: scripts/%s exists, %s names it %d time(s), all %d branch "+
-			"tokens survive, the bound's value is stated nowhere in the prose, and clause "+
-			"(1)'s row-cap prohibition is intact\n",
+		"drive-audit-budget ok: `%s` is the bound's one home, %s names it %d time(s), all %d "+
+			"branch tokens survive, the bound's value is stated nowhere in the prose, and "+
+			"clause (1)'s row-cap prohibition is intact\n",
 		driveAuditBudgetScript, driveAuditBudgetDrive, mentions, len(driveAuditBudgetBranches))
 	return 0
 }

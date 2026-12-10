@@ -20,27 +20,26 @@ var _ = ginkgo.Describe("drive-audit-budget", func() {
 	ginkgo.BeforeEach(func() {
 		root = ginkgo.GinkgoT().TempDir()
 		writeFixture(root, "agents/goal-drive.md", drive(
-			"Clause (1) dispatches `scripts/drive-audit-budget.py` per row.\n\n"+
-				"The bound is the `DEFAULT_BUDGET_SECONDS` constant in `drive-audit-budget.py`.\n\n"+
+			"Clause (1) dispatches `claude-wrapper check drive-audit-budget --value` per row.\n\n"+
+				"The bound is the `DEFAULT_BUDGET_SECONDS` constant behind `check drive-audit-budget`.\n\n"+
 				"Every branch survives: CONTINUE, TERMINAL: and REFUSED.\n\n"+
 				"Note that there is no per-tick cap in this clause.\n"))
-		writeFixture(root, "scripts/drive-audit-budget.py", "# the bound\n")
 	})
 
-	ginkgo.It("passes when the clause names the script, keeps the branches and restates no value", func() {
+	ginkgo.It("passes when the clause names the command, keeps the branches and restates no value", func() {
 		stdout, stderr, code := runCheck(runDriveAuditBudget, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
-			"drive-audit-budget ok: scripts/drive-audit-budget.py exists, agents/goal-drive.md " +
+			"drive-audit-budget ok: `check drive-audit-budget` is the bound's one home, agents/goal-drive.md " +
 				"names it 2 time(s), all 3 branch tokens survive, the bound's value is stated " +
 				"nowhere in the prose, and clause (1)'s row-cap prohibition is intact\n"))
 	})
 
-	ginkgo.It("fails when the callee is missing even though the name is mentioned", func() {
-		gomega.Expect(os.Remove(filepath.Join(root, "scripts/drive-audit-budget.py"))).To(gomega.Succeed())
+	ginkgo.It("fails when the Python tool is still on disk beside the merged key", func() {
+		writeFixture(root, "scripts/drive-audit-budget.py", "# the old bound\n")
 		_, stderr, code := runCheck(runDriveAuditBudget, root)
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("does not exist -- the leg would run a command"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("still runs the Python tool"))
 	})
 
 	ginkgo.It("fails when the bound's value is restated in the prose", func() {
@@ -120,7 +119,7 @@ var _ = ginkgo.Describe("batch-6a checks on the shipped tree", func() {
 		stdout, stderr, code := runCheck(runDriveAuditBudget, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
-			"drive-audit-budget ok: scripts/drive-audit-budget.py exists, agents/goal-drive.md " +
+			"drive-audit-budget ok: `check drive-audit-budget` is the bound's one home, agents/goal-drive.md " +
 				"names it 3 time(s), all 3 branch tokens survive, the bound's value is stated " +
 				"nowhere in the prose, and clause (1)'s row-cap prohibition is intact\n"))
 	})
