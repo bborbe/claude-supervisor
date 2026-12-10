@@ -70,12 +70,9 @@ var _ = Describe("Stop", func() {
 	BeforeEach(func() {
 		effects = &stopEffects{}
 		stopper = &managerfleet.Stopper{
-			Driver:     &managerfleet.Driver{},
-			Scripts:    effects,
-			Python:     "python3",
-			ScriptsDir: "/sup/scripts",
-			VaultCLI:   effects,
-			Closer:     effects,
+			Driver:   &managerfleet.Driver{},
+			VaultCLI: effects,
+			Closer:   effects,
 		}
 	})
 
@@ -91,7 +88,7 @@ var _ = Describe("Stop", func() {
 		Expect(result).To(HaveKeyWithValue("kind", "task"))
 		Expect(result).To(HaveKeyWithValue("name", "T"))
 		Expect(result).To(HaveKey("detail"))
-		Expect(result["steps"]).To(HaveLen(5))
+		Expect(result["steps"]).To(HaveLen(3))
 		Expect(effects.closed).To(Equal([]string{"sid-live"}))
 	})
 

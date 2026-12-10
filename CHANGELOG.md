@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`POST /api/1.0/stop` clears the page's `running` field and closes its session; the flag is untouched.** The stop-marker, task/goal stand-down and clear-flag steps are gone, and no `stopped`/`stop_date` page field or `.stopped` state file is written. A stopped flagged row has `running` set again by the next tick and is reopened; an unflagged one stays closed. Change set: `pkg/managerfleet/stop.go`, `pkg/managerfleet/stop_test.go`, `pkg/managerfleet/stop_children_test.go`, `pkg/handler/stop.go`, `pkg/handler/stop_test.go`, `main_jobs.go`, `docs/stop-endpoint.md`, `CHANGELOG.md`. Task: eec846de-6c55-426e-8a89-603230833fdc
+
 ## v0.428.3
 - fix: **a ledger `mode: headless` session is never routed as a tab worker.** The 2026-12-10 post-fix reading found the router's only two coverage gaps were sessions the ledger records `role: agent mode: headless` but which report `CLAUDE_CODE_ENTRYPOINT=cli` at question time — both transcripts carry both entrypoints, a headless spawn resumed under another launcher. `classify()` gated on the live entrypoint only, routed them, no covering manager answered, and each timed out as `no_covering_manager` — 2 direct worker→operator gates against SC1's 0. `session-ownership.py` gains `is_headless(session_id, ledger)` (explicit `mode: headless` only, the same positive-assertion direction as `is_human`), and `classify()` consults it before the entrypoint with its own reason, `headless-session`. A record with no `mode` still falls through to the entrypoint, so the routable class is unchanged. Change set: `scripts/session-ownership.py`, `scripts/worker-question-router.py`, `scripts/tests/test_worker_question_router.py`, `hooks/hooks.json`, `docs/worker-question-routing.md`, `CHANGELOG.md`.
 
