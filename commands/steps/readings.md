@@ -8,15 +8,17 @@ user-invocable: false
 
 When: every tick — take all seven readings (commands in the step)
 
-⚠️ **The gate is ADVISORY: it never suppresses a reading.** Run it before the first reading and **take every reading below regardless of its verdict** — the line exists to measure how often the classification is quiet, not to skip work:
+⚠️ **The gate is ADVISORY: it never suppresses a reading.** Take every reading below first, **then** run the gate — it prints the verdict and records the baseline for the next round. Its position is deliberate: written after the readings, a round whose readings failed is never recorded as seen.
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>"
+  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
 gate_rc=$?
 ```
 
-⚠️ **No `--save` here.** The store is written only by a caller that wants a baseline; saving on every round would advance it before the readings render, so a round whose readings then failed would still be recorded as seen. The gate reads a stored digest when one exists and reports `CHANGE` (first run) when it does not — both are advisory.
+⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
+
+⚠️ **`--save` writes the baseline AFTER the readings have run.** Before this fix the step forbade `--save`, so `stored is None` always won, `NOCHANGE` was unreachable, and the comparison was dead overhead. The baseline is written only here, and only after the block — never before it.
 
 **Every exit code takes the readings.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`) and `2` (refused) all fall through to the block below; so does any **unexpected** code, which prints `readings: gate failed (<rc>)` rather than matching no branch and reading as a quiet round.
 

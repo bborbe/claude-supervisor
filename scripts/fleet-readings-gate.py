@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""The fleet readings gate — skip the readings block when nothing it renders moved.
+"""The fleet readings gate — measure whether the classification moved. It never skips.
+
+⚠️ **This gate does not suppress anything, and its docstring used to say it did.**
+`commands/steps/readings.md` runs every reading on every round regardless of this
+verdict; the line exists to measure how often the classification is quiet. The skip it
+was originally written for was withdrawn because the digest cannot cover every input
+the readings block renders (registry status, `approved_at`, goal pages, the weekly
+plan, the acting `service-guard --apply`, the keeper census).
+
+⚠️ **The baseline is written by the step, AFTER the readings** (`--save`). Writing it
+before would let a round whose readings then failed still be recorded as seen; writing
+it never would make `stored is None` always win, so `NOCHANGE` would be unreachable and
+the comparison dead overhead.
 
 `commands/steps/readings.md` runs its readings on **every** fleet round. They render
 state the round already holds in files and stores: the plugin census, the saturation
