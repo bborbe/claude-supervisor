@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -798,13 +799,13 @@ func lifecycleJobs(
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.ManagerLivenessCheckScript),
+			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
 			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.ManagerLivenessCheckScript),
+			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{
-			Check: pkg.NewFleetCheck(pkg.FleetKeeperCheckScript),
+			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},
 		// The daily metric over the store the exit recorder writes. It is the
 		// last launchd tick of this row: its reading ran from outside the fleet,
@@ -1264,7 +1265,7 @@ func newRosterServer(
 		Runner: pkg.ExecCommandRunner{},
 		// The hold store restart_session refuses on. Without it the held-session
 		// refusal could never fire and a held session would be killed.
-		Hold: pkg.NewKeepaliveHold(keepaliveScript("session-holds.py")),
+		Hold: pkg.NewKeepaliveHold(sessionholds.DefaultDeps()),
 	}
 }
 

@@ -105,7 +105,7 @@ class Base(unittest.TestCase):
         self.control = os.path.join(root, "control.json")
         for name, body in (("restart-worker.py", FAKE_RESTART),
                            ("attention-ask.py", FAKE_ASK),
-                           ("session-holds.py", FAKE_HOLDS)):
+                           ("fake-holds.py", FAKE_HOLDS)):
             path = os.path.join(root, name)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(body)
@@ -118,17 +118,17 @@ class Base(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAKE_LOG", None)
         self.addCleanup(os.environ.pop, "FAKE_CONTROL", None)
 
-        self._saved = (st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR, st.WRAPPER)
+        self._saved = (st.RESTART, st.ASK, st.HOLDS_CMD, st.STATE_DIR, st.WRAPPER)
         st.RESTART = os.path.join(root, "restart-worker.py")
         st.ASK = os.path.join(root, "attention-ask.py")
-        st.HOLDS = os.path.join(root, "session-holds.py")
+        st.HOLDS_CMD = [os.path.join(root, "fake-holds.py")]
         st.STATE_DIR = self.state
         # The real restart goes to the wrapper CLI now; the same fake serves both shapes,
         # branching on `--dry-run` exactly as the two real executables do.
         st.WRAPPER = st.RESTART
 
         def restore():
-            st.RESTART, st.ASK, st.HOLDS, st.STATE_DIR, st.WRAPPER = self._saved
+            st.RESTART, st.ASK, st.HOLDS_CMD, st.STATE_DIR, st.WRAPPER = self._saved
 
         self.addCleanup(restore)
 
@@ -426,8 +426,8 @@ class FailClosed(Base):
         self.assertEqual([], self.lifted_calls())
 
     def test_a_missing_hold_probe_reads_as_held(self):
-        """`session-holds.py` absent means heldness is unknown, and unknown is not clear."""
-        os.remove(st.HOLDS)
+        """A missing hold probe means heldness is unknown, and unknown is not clear."""
+        os.remove(st.HOLDS_CMD[0])
         rc, lines = self.run_leg_settled()
         self.assertEqual(lines[0], "held")
         self.assertEqual([], self.calls("restart"))

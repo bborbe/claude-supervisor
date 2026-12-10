@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -219,6 +220,10 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
 }
 
+// managerLivenessRunner is the in-process manager-liveness port. A package var
+// so a fixture can substitute it.
+var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
+
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
 	filtered []pkg.Vault,
@@ -270,7 +275,7 @@ func newKeepaliveJob(
 		nil, // the no-kill tripwire is never called in production
 		func(sessionID string) string { return "/supervisor:restart " + sessionID },
 	)
-	hold := pkg.NewKeepaliveHold(keepaliveScript("session-holds.py"))
+	hold := pkg.NewKeepaliveHold(sessionholds.DefaultDeps())
 	claim := pkg.NewTopicKeepaliveClaim()
 
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now)
@@ -297,6 +302,15 @@ func newKeepaliveProcedures(
 	now libtime.CurrentDateTimeGetter,
 ) []pkg.KeepaliveProcedure {
 	return []pkg.KeepaliveProcedure{
+		// The tick's own reading of the hold store: it acts on nothing, and exists so
+		// the port has a line that can prove it is wired. A hold gates the other
+		// procedures, so on a quiet tick the store was otherwise never read and
+		// `result=none` from this procedure is the healthy state.
+		&pkg.SessionHoldsProcedure{
+			Probe: func(ctx context.Context) error {
+				return sessionholds.Probe(ctx, sessionholds.DefaultDeps())
+			},
+		},
 		&pkg.LapsedManagerProcedure{
 			Action:  "lapsed-topic-manager",
 			Decide:  newManagerDecide(topicLister, filtered, "topic"),
@@ -515,7 +529,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.Topic
 	return pkg.NewTopicKeepaliveDecider(
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
-		pkg.NewLoopStateProbe(pkg.LoopStateScript),
+		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
 		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
 	)
 }
@@ -632,7 +646,7 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 // page's claude_session_id and confirmed live.
 func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
+		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
 			return nil, runErr
 		}
