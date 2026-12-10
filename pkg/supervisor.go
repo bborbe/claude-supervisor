@@ -1287,15 +1287,6 @@ type child struct {
 	// incrementally on publish so the byte bound costs one comparison per event
 	// instead of a walk of the buffer.
 	eventBytes int
-	// pendingEventBytes is the size of the line the tail goroutine is about to
-	// fold in.
-	//
-	// ⚠️ Only the tail goroutine writes it, immediately before applyLine, and
-	// applyLine reads it under c.mutex after that write in the same goroutine, so
-	// the value it sees is the one its own line produced. A caller that reaches
-	// apply any other way leaves it at zero, which the byte bound reads as a
-	// size-less event rather than as an enormous one.
-	pendingEventBytes int
 	// firstSeq is the sequence number of events[0]. Sequence numbers are line
 	// indexes in the event file, which is what makes them stable across a restart:
 	// a resume point handed to a client before the restart still names the same
@@ -1918,17 +1909,26 @@ func (c *child) reap(exitCode *int) {
 
 // applyLine folds one event line into state, carrying the line's byte size so the
 // replay buffer can bound itself by memory rather than only by event count.
-//
-// The size is passed through the child rather than as an apply parameter because
-// apply has callers that hold no line (tests fold a map straight in); a size-less
-// fold simply retains nothing against the byte bound.
 func (c *child) applyLine(seq int, line []byte, event map[string]any, replayed bool) {
-	c.pendingEventBytes = len(line)
-	c.apply(seq, event, replayed)
+	c.applySized(seq, event, len(line), replayed)
 }
 
-// apply is the single place an event becomes state. Every branch is derived
+// apply folds an event whose line size is unknown, which retains nothing against
+// the byte bound.
+//
+// It exists for callers that hold no line — tests fold a map straight in. The
+// tail path uses applyLine, which knows the size.
+func (c *child) apply(seq int, event map[string]any, replayed bool) {
+	c.applySized(seq, event, 0, replayed)
+}
+
+// applySized is the single place an event becomes state. Every branch is derived
 // from the event itself; none reads a clock.
+//
+// `size` is the length of the line the event was decoded from, and it is what the
+// replay buffer's byte bound is charged. It is a parameter rather than a field
+// read later so the value a publish sees is the one its own line produced, with no
+// shared state for two callers to race on.
 //
 // `replayed` marks a line that was already in the event file when this process
 // opened it — the history an adopted child re-reads, never a turn that just
@@ -1936,7 +1936,7 @@ func (c *child) applyLine(seq int, line []byte, event map[string]any, replayed b
 // verdict, because the row already carries whatever that turn settled and
 // re-writing it would stamp a fresh `ended_at` on an old turn (and, worse, flip a
 // live mid-turn `running` row to `done` on every restart).
-func (c *child) apply(seq int, event map[string]any, replayed bool) {
+func (c *child) applySized(seq int, event map[string]any, size int, replayed bool) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.session.State == StateExited {
@@ -1976,7 +1976,7 @@ func (c *child) apply(seq int, event map[string]any, replayed bool) {
 	if c.session.State != StateStarting {
 		c.session.Stall = nil
 	}
-	c.publish(seq, Event(event))
+	c.publishSized(seq, Event(event), size)
 }
 
 // dropOverRetentionBounds reports how many of the oldest retained events must go
@@ -2001,7 +2001,13 @@ func (c *child) dropOverRetentionBounds() int {
 	return drop
 }
 
-// publish retains one event for replay and hands it to every live subscriber.
+// publish retains one event whose line size is unknown, which retains nothing
+// against the byte bound. The tail path uses publishSized, which knows the size.
+func (c *child) publish(seq int, event Event) {
+	c.publishSized(seq, event, 0)
+}
+
+// publishSized retains one event for replay and hands it to every live subscriber.
 //
 // The caller must hold c.mutex — apply is the only caller, and it already does.
 // Taking the lock here instead would deadlock, so the precondition is stated
@@ -2011,7 +2017,7 @@ func (c *child) dropOverRetentionBounds() int {
 // A subscriber that has fallen subscriberBuffer events behind is closed rather
 // than skipped: a supervision stream with an invisible hole in it is worse than
 // one that ends and says so.
-func (c *child) publish(seq int, event Event) {
+func (c *child) publishSized(seq int, event Event, size int) {
 	// reap released the buffer when this child exited; a late event from the
 	// reader goroutine must not re-retain it. reap sets State under the same lock
 	// and closes every subscriber first, so nothing is delivered by returning here.
@@ -2021,7 +2027,6 @@ func (c *child) publish(seq int, event Event) {
 	if len(c.events) == 0 {
 		c.firstSeq = seq
 	}
-	size := c.pendingEventBytes
 	c.events = append(c.events, retainedEvent{event: event, size: size})
 	c.eventBytes += size
 	if drop := c.dropOverRetentionBounds(); drop > 0 {

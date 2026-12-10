@@ -62,8 +62,7 @@ var _ = ginkgo.Describe("child event retention", func() {
 		// it would report green on an unbounded budget, which is the defect.
 		const size = 64 << 10
 		for i := 0; i < 6; i++ {
-			c.pendingEventBytes = size
-			c.publish(i, Event{"seq": float64(i)})
+			c.publishSized(i, Event{"seq": float64(i)}, size)
 		}
 
 		gomega.Expect(c.eventBytes).To(gomega.BeNumerically("<=", 256<<10))
@@ -77,8 +76,7 @@ var _ = ginkgo.Describe("child event retention", func() {
 
 	ginkgo.It("retains the newest event even when it alone exceeds the byte budget", func() {
 		c := &child{}
-		c.pendingEventBytes = 512 << 10
-		c.publish(7, Event{"seq": float64(7)})
+		c.publishSized(7, Event{"seq": float64(7)}, 512<<10)
 
 		gomega.Expect(c.events).To(gomega.HaveLen(1),
 			"a single oversized line must not empty the replay buffer")
