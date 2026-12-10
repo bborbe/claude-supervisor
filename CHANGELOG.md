@@ -12,6 +12,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: pkg/sessioncensus reads the day-end census' three instruments — the in-process snapshot, session-activity.py and reap-closer.py — under named bounds, and classifies a parked session from the page's hold status, a future defer date or the closer's own verdict
 - feat: pkg/sessioncensus renders the day-end idle-census entry from an in-process snapshot, the activity buckets and the parked reasons, with a byte-for-byte parity test against the captured entry
 - feat: pkg/sessioncensus writes the day-end entry under the goal page's results heading newest-first, with per-date idempotence and an optimistic compare-and-swap against the page's second live writer
+- feat: the claude-wrapper daemon writes the day-end idle-census entry at a local wall-clock time, catches up once when it starts past that time, keeps one entry per date, and exposes --session-census-daily-once for a hand run
 
 ## v0.442.1
 

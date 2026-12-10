@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [009-session-census-daily-tick]
+summary: Added the wall-clock day-end DailyTick (catch-up, per-date idempotence, one-shot), wired it into the daemon, and covered it with schedule and wiring specs.
+execution_id: claude-supervisor-census-daily-exec-027-spec-009-daily-tick-wiring
+dark-factory-version: v0.201.3
 created: "2026-12-10T20:40:00Z"
 queued: "2026-12-10T19:38:38Z"
+started: "2026-12-10T21:09:43Z"
+completed: "2026-12-10T21:33:35Z"
 ---
 
 # The daily tick: wall-clock schedule, start-time catch-up, one-shot flag and daemon wiring

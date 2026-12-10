@@ -245,7 +245,7 @@ func (r CloserReader) resolveScript(ctx context.Context) (string, error) {
 // load-bearing for the reason text only: a page fact is cheaper to read than
 // a transcript scan, so it is reported first.
 func ParkedReason(
-	ctx context.Context, anchor *Anchor, closer CloserReader, sessionID, today string,
+	ctx context.Context, anchor *Anchor, closer DailyCloserSource, sessionID, today string,
 ) (string, error) {
 	if anchor != nil && anchor.Status == "hold" {
 		return "parked: `status: hold` on " + pageName(anchor), nil

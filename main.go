@@ -256,6 +256,26 @@ func registerSessionCensusFlags() sessionCensusFlags {
 	}
 }
 
+// sessionCensusDailyFlags are the day-end census' flags, registered
+// together so main stays inside its length budget.
+type sessionCensusDailyFlags struct {
+	at   *string
+	once *bool
+	goal *string
+}
+
+func registerSessionCensusDailyFlags() sessionCensusDailyFlags {
+	return sessionCensusDailyFlags{
+		at: flag.String("session-census-daily-at", sessioncensus.DefaultDailyAt,
+			"local wall-clock time the day-end entry is written, HH:MM"),
+		once: flag.Bool("session-census-daily-once", false,
+			"render and write one day-end entry for the current local date and exit"),
+		goal: flag.String("session-census-daily-goal",
+			expandHome("~/Documents/Obsidian/private-personal/24 Goals/No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected.md"),
+			"the goal page the day-end entry is inserted into"),
+	}
+}
+
 // reloadFleetFlags are the one-shot reload-fleet client's flags, registered
 // together so main stays inside its funlen budget.
 type reloadFleetFlags struct {
@@ -429,6 +449,8 @@ func main() {
 	maybeRunA2ALiveness(ctx)
 	// The sweep-buckets read is another one-shot: it reads, prints and exits.
 	maybeRunSweepBuckets(ctx)
+	// The day-end census one-shot renders and writes one entry, then exits.
+	maybeRunSessionCensusDailyOnce(ctx, f.sessionCensusDaily)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their
@@ -490,7 +512,7 @@ func main() {
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, families)
+	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
