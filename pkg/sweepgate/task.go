@@ -142,11 +142,11 @@ func SessionIDSet(fm string) []string {
 	return out
 }
 
-// UnescapeApostrophes undoes YAML's `”` escape for an apostrophe inside a
+// UnescapeApostrophes undoes YAML's `''` escape for an apostrophe inside a
 // single-quoted scalar.
 //
 // The vault writes frontmatter lists as `- '[[Name]]'`, and a name carrying an
-// apostrophe is stored as `- '[[The Fleet”s Deterministic Python Jobs]]'`. Both
+// apostrophe is stored as `- '[[The Fleet''s Deterministic Python Jobs]]'`. Both
 // frontmatter readers — FMWikilinks here and goalsOf in package pkg — read the
 // wikilink TARGET out of that serialized text, so without this the target comes
 // back still doubled and matches no page; "no page" is the direction that
@@ -156,7 +156,7 @@ func SessionIDSet(fm string) []string {
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
 // scripts/manager-predispatch.py states. A no-op for every name carrying no
-// `”`, which is every other name in the vault.
+// `''`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")
 }
