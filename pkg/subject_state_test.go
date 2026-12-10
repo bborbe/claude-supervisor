@@ -47,6 +47,21 @@ func (l fixedVaultLister) List(context.Context) ([]Vault, error) {
 	return l.vaults, nil
 }
 
+// flakyVaultLister fails its first List and succeeds afterwards, to pin that a
+// transient list failure is retried rather than cached.
+type flakyVaultLister struct {
+	calls  int
+	vaults []Vault
+}
+
+func (l *flakyVaultLister) List(context.Context) ([]Vault, error) {
+	l.calls++
+	if l.calls == 1 {
+		return nil, os.ErrClosed
+	}
+	return l.vaults, nil
+}
+
 var _ = ginkgo.Describe("SubjectStateReader", func() {
 	var records, state string
 
@@ -139,6 +154,29 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		got, _, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	// A transient `vault-cli config list` failure must NOT wedge the guard: caching the
+	// error would make every later State() read "no page" and fall back to the marker
+	// for the life of the process.
+	ginkgo.It("retries a failed vault list instead of caching the error", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "24 Goals", "Trading Strategy Factory", "---\nrunning: false\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+
+		lister := &flakyVaultLister{vaults: []Vault{{Name: "v", Path: vault}}}
+		reader := NewSubjectStateReaderWithVaults(records, state, lister, libtime.NewCurrentDateTime())
+
+		_, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(lister.calls).To(gomega.Equal(1))
+
+		got, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(lister.calls).To(gomega.Equal(2))
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
 	})
 
 	// Pre-split records live under the bare base name; the reference `resolve()`

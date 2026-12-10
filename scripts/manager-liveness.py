@@ -386,34 +386,32 @@ def page_running(subject: str, branch: str):
     vault, a `vault-cli` failure — reports `present=False` so the caller falls back to
     the marker. The marker is still the live stop source, and flipping the answer on a
     read failure would either stop every row or reopen every retired one.
+
+    ⚠️ **Read with `get`, not `show`.** Measured against the real CLI 2026-12-10:
+    `task show --output json` returns a FLAT projection that does not expose `running`
+    at all (it appears only inside the raw `content` blob), while `goal show` and
+    `topic show` nest it under `fields`. A JSON reader written to either shape silently
+    misses one tier. `get <name> running` prints the bare value for all three kinds —
+    `false` / `true` / empty — so there is no shape to get wrong. One call covers every
+    configured vault: `show`/`get` resolve the name themselves and report
+    `not found in any vault (tried: …)` on stderr.
     """
     if branch not in ("task", "goal", "topic"):
         return False, False
     try:
         proc = subprocess.run(
-            ["vault-cli", branch, "show", subject, "--output", "json"],
+            ["vault-cli", branch, "get", subject, "running"],
             check=False, capture_output=True, timeout=30, text=True,
         )
     except (OSError, subprocess.SubprocessError):
         return False, False
     if proc.returncode != 0:
         return False, False
-    try:
-        payload = json.loads(proc.stdout or "{}")
-    except ValueError:
-        return False, False
-    fields = payload.get("fields") if isinstance(payload, dict) else None
-    if not isinstance(fields, dict):
-        return False, False
-    raw = fields.get("running")
-    if isinstance(raw, bool):
-        return raw, True
-    if isinstance(raw, str):
-        low = raw.strip().lower()
-        if low in ("true", "yes", "1"):
-            return True, True
-        if low in ("false", "no", "0"):
-            return False, True
+    low = (proc.stdout or "").strip().lower()
+    if low in ("true", "yes", "1"):
+        return True, True
+    if low in ("false", "no", "0"):
+        return False, True
     return False, False
 
 

@@ -101,10 +101,10 @@ type subjectStateReader struct {
 	// a stood-down subject too.
 	ignoreStandDown bool
 	// vaultCache holds the resolved vault list; it is read once per reader rather
-	// than once per State call, because the pusher asks per session.
+	// than once per State call, because the pusher asks per session. Only a
+	// successful read is cached — see vaultList.
 	vaultMu    sync.Mutex
 	vaultCache []Vault
-	vaultErr   error
 	vaultRead  bool
 }
 
@@ -259,20 +259,26 @@ func explicitRunning(fields map[string]string) (bool, bool) {
 	return false, false
 }
 
-// vaultList resolves the configured vaults once per reader.
+// vaultList resolves the configured vaults, caching only a SUCCESS.
 //
 // The pusher asks per session, so an uncached `vault-cli config list` would be one
-// exec per session per tick. An error is cached too: retrying it per session would
-// multiply the same failure without changing the answer.
+// exec per session per tick. An ERROR is deliberately not cached: `vault-cli` can fail
+// transiently (a restart, a locked config), and caching that failure would wedge the
+// wake guard for the life of the process — every subject reading as "no page" and
+// falling back to the marker forever. A failed call is retried on the next State().
 func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
 	r.vaultMu.Lock()
 	defer r.vaultMu.Unlock()
 	if r.vaultRead {
-		return r.vaultCache, r.vaultErr
+		return r.vaultCache, nil
 	}
-	r.vaultCache, r.vaultErr = r.vaults.List(ctx)
+	vaults, err := r.vaults.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.vaultCache = vaults
 	r.vaultRead = true
-	return r.vaultCache, r.vaultErr
+	return vaults, nil
 }
 
 // readStoppedMarker returns the stand-down marker that retires this subject, or ""

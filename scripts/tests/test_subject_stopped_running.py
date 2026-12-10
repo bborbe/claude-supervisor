@@ -39,6 +39,11 @@ def _load(name):
 
 
 def _show_payload(fields):
+    """Unused: the read is `vault-cli <kind> get <name> running`, which prints a scalar.
+
+    Kept only as a note — the earlier `show --output json` reader was removed because
+    `task show` does not expose `running` at all (measured 2026-12-10).
+    """
     return json.dumps({"name": SUBJECT, "fields": fields})
 
 
@@ -77,19 +82,19 @@ class SubjectStoppedRunningTest(unittest.TestCase):
     def test_running_false_stops_with_no_marker(self):
         state = self._state_dir()
         self.ml.STATE_DIR = state
-        with self._patch_vault(_Completed(0, _show_payload({"running": "false"}))):
+        with self._patch_vault(_Completed(0, "false")):
             self.assertTrue(self.ml.is_subject_stopped(SUBJECT, "goal"))
 
     def test_running_true_outranks_a_stale_marker(self):
         state = self._write_marker("goal--some-goal.stopped")
         self.ml.STATE_DIR = state
-        with self._patch_vault(_Completed(0, _show_payload({"running": "true"}))):
+        with self._patch_vault(_Completed(0, "true")):
             self.assertFalse(self.ml.is_subject_stopped(SUBJECT, "goal"))
 
     def test_absent_running_falls_back_to_the_marker(self):
         state = self._write_marker("goal--some-goal.stopped")
         self.ml.STATE_DIR = state
-        with self._patch_vault(_Completed(0, _show_payload({"status": "next"}))):
+        with self._patch_vault(_Completed(0, "")):
             self.assertTrue(self.ml.is_subject_stopped(SUBJECT, "goal"))
 
     def test_unreadable_vault_falls_back_to_the_marker(self):
@@ -101,8 +106,24 @@ class SubjectStoppedRunningTest(unittest.TestCase):
     def test_absent_running_and_no_marker_is_running(self):
         state = self._state_dir()
         self.ml.STATE_DIR = state
-        with self._patch_vault(_Completed(0, _show_payload({"status": "next"}))):
+        with self._patch_vault(_Completed(0, "")):
             self.assertFalse(self.ml.is_subject_stopped(SUBJECT, "goal"))
+
+    def test_reads_the_field_with_get_not_show(self):
+        """The silent-no-op guard.
+
+        `task show --output json` does not expose `running` at all, so a reader written
+        to the `show` payload never sees it on the task tier and passes a mock built to
+        the goal shape. Pin the accessor: `vault-cli <kind> get <name> running`.
+        """
+        state = self._state_dir()
+        self.ml.STATE_DIR = state
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(0, "true")
+        ) as run:
+            self.ml.is_subject_stopped(SUBJECT, "task")
+        argv = run.call_args[0][0]
+        self.assertEqual(["vault-cli", "task", "get", SUBJECT, "running"], argv)
 
 
 if __name__ == "__main__":
