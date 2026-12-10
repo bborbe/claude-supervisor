@@ -1,13 +1,13 @@
 ---
-status: executing
+status: failed
 spec: [008-session-census-tick]
 execution_id: claude-supervisor-census-exec-020-spec-008-session-classification
 dark-factory-version: v0.201.3
 created: "2026-12-09T18:45:10Z"
 queued: "2026-12-09T22:17:27Z"
 started: "2026-12-10T11:52:33Z"
-completed: "2026-12-10T11:51:15Z"
-lastFailReason: 'setup workflow: git fetch origin: fetch from origin: fatal: unable to access ''/Users/bborbe/.gitconfig'': Operation not permitted: git fetch origin failed: exit status 128'
+completed: "2026-12-10T11:58:38Z"
+lastFailReason: 'validate completion report: completion report status: partial'
 ---
 
 # Session classification sources: registry entrypoint, anchor pages, derived kind
