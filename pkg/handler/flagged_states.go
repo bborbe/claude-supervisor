@@ -12,20 +12,16 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// FlaggedStatesSource answers one family tick's last row-state classification.
+// abstentionNoTickYet names a family that has neither ticked nor abstained yet.
+// It is distinct from the tick's own `no-read-since-start`: the first says nothing
+// has run, the second says a tick ran on a set this process did not read.
+const abstentionNoTickYet = "no-tick-yet"
+
+// FlaggedStatesSource answers one family tick's last row-state classification,
+// and why this process has published none when it has not.
 type FlaggedStatesSource interface {
 	FlaggedStates() (pkg.FlaggedStatesSnapshot, bool)
-}
-
-// flaggedStatesFamily is one family's entry in the payload.
-type flaggedStatesFamily struct {
-	pkg.FlaggedStatesSnapshot
-	// Ticked is false for a family whose tick has not classified yet. Its counts
-	// then carry no meaning — they are zero because nothing has been counted, not
-	// because nothing is broken — so a reader must gate on THIS field before
-	// reading a count. The whole-response 503 covers the case where no family has
-	// ticked; this one marks a family that is behind its siblings.
-	Ticked bool `json:"ticked"`
+	FlaggedAbstention() string
 }
 
 // NewFlaggedStatesHandler serves GET /api/1.0/flagged-states: for every vault
@@ -51,20 +47,40 @@ func NewFlaggedStatesHandler(sources ...FlaggedStatesSource) http.Handler {
 				errors.Errorf(ctx, "method %q not allowed", req.Method))
 			return
 		}
-		families := make([]flaggedStatesFamily, 0, len(sources))
+		// Each entry is a map, not a struct, so an aggregate key is genuinely ABSENT
+		// for a family with no measurement. A zero-valued struct field serialises
+		// regardless, and a `total: 0` a consumer cannot tell from a real zero is
+		// exactly the wrong answer this endpoint exists to prevent.
+		families := make([]map[string]any, 0, len(sources))
 		anyTicked := false
 		for _, source := range sources {
 			snapshot, ticked := source.FlaggedStates()
-			if !ticked {
-				// Name the family and carry no rows. The counts stay zero, which
-				// `Ticked: false` marks as unmeasured rather than as a reading.
-				snapshot = pkg.FlaggedStatesSnapshot{Family: snapshot.Family}
+			entry := map[string]any{
+				"family":    snapshot.Family,
+				"ticked":    ticked,
+				"ticked_at": snapshot.TickedAt,
+			}
+			if ticked {
+				rows := snapshot.Rows
+				if rows == nil {
+					// A genuine empty tick serialises `[]`, not `null`.
+					rows = []pkg.RowStateEntry{}
+				}
+				entry["counts"] = snapshot.Counts
+				entry["total"] = snapshot.Total
+				entry["rows"] = rows
+			} else {
+				// No measurement: name why, and carry no aggregate at all. The
+				// tick's own reason when it abstained, otherwise the family simply
+				// has not run yet.
+				abstained := source.FlaggedAbstention()
+				if abstained == "" {
+					abstained = abstentionNoTickYet
+				}
+				entry["abstained"] = abstained
 			}
 			anyTicked = anyTicked || ticked
-			families = append(families, flaggedStatesFamily{
-				FlaggedStatesSnapshot: snapshot,
-				Ticked:                ticked,
-			})
+			families = append(families, entry)
 		}
 		if !anyTicked {
 			writeJSON(resp, http.StatusServiceUnavailable, map[string]any{

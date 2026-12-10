@@ -302,6 +302,11 @@ type RowStateEntry struct {
 	Reason string   `json:"reason"`
 }
 
+// abstentionNoReadSinceStart is the reason a tick names when it served a row set
+// a PREVIOUS process read: this process has measured nothing, so publishing a
+// count from that set would be a reading no read here produced.
+const abstentionNoReadSinceStart = "no-read-since-start"
+
 // FlaggedStatesSnapshot is one family tick's last classification, as the read
 // endpoint serves it.
 //
@@ -329,9 +334,22 @@ func (t *FlaggedTick) FlaggedStates() (FlaggedStatesSnapshot, bool) {
 	t.statesMu.Lock()
 	defer t.statesMu.Unlock()
 	if t.lastStates == nil {
-		return FlaggedStatesSnapshot{Family: t.OwnVault.Name}, false
+		// The tick time is the abstention's, when one was taken: a zero time is not
+		// a reading, and the endpoint uses this field to say WHEN the abstention
+		// happened. A family that has neither ticked nor abstained still carries the
+		// zero time, which its `abstained: no-tick-yet` names.
+		return FlaggedStatesSnapshot{Family: t.OwnVault.Name, TickedAt: t.abstainedAt}, false
 	}
 	return *t.lastStates, true
+}
+
+// FlaggedAbstention names why this process has published no classification, or
+// "" when the last tick stored one. The read endpoint calls it only for a family
+// whose FlaggedStates returned false.
+func (t *FlaggedTick) FlaggedAbstention() string {
+	t.statesMu.Lock()
+	defer t.statesMu.Unlock()
+	return t.abstained
 }
 
 // storeStates keeps the tick's classification for the read endpoint. The rows are
@@ -553,6 +571,18 @@ func progressReading(row FlaggedRow) string {
 func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
+	t.attachRowStatesWith(ctx, rows, result, now, true)
+}
+
+// attachRowStatesWith is attachRowStates with the publish decision made explicit.
+// publishStates=false still classifies and still publishes the broken-rows card —
+// the card is a decision about the rows, not a measurement of this process — but
+// does not store the classification the read endpoint serves, because that tick
+// was handed a row set no read in this process produced.
+func (t *FlaggedTick) attachRowStatesWith(
+	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
+	publishStates bool,
+) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
 	// The deferred pass dedupes against EVERY considered key, excluded ones
 	// included, so it runs before the excluded rows are dropped.
@@ -563,7 +593,9 @@ func (t *FlaggedTick) attachRowStates(
 	entries = countedEntries(entries)
 	result.RowStates = entries
 	result.RowStateCounts = AggregateRowStates(entries)
-	t.storeStates(entries, result.RowStateCounts, now)
+	if publishStates {
+		t.storeStates(entries, result.RowStateCounts, now)
+	}
 	t.publishBrokenCard(ctx, entries)
 }
 

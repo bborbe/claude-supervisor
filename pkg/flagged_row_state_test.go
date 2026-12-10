@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -704,6 +706,92 @@ var _ = ginkgo.Describe("row state", func() {
 			snapshot, ok := tick.FlaggedStates()
 			gomega.Expect(ok).To(gomega.BeFalse())
 			gomega.Expect(snapshot.Family).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("publishes no classification when the tick served a set read by a previous process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tickAt := readAt.Add(2 * time.Minute)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(tickAt),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeFalse())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.Equal("no-read-since-start"))
+			// The time is the abstention's own tick, not the zero time: a zero time is
+			// not a reading.
+			gomega.Expect(snapshot.TickedAt).To(gomega.Equal(tickAt))
+		})
+
+		ginkgo.It("publishes a genuine zero when the read completed in this process", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				OwnVault: DaemonVault{Name: "private-personal"},
+				Now:      fixedNow(readAt.Add(time.Second)),
+				Logf:     func(string, ...any) {},
+			}
+			cache := &flaggedRowCache{}
+			cache.store([]FlaggedRow{}, nil, time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			snapshot, ok := tick.FlaggedStates()
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(tick.FlaggedAbstention()).To(gomega.BeEmpty())
+			gomega.Expect(snapshot.Total).To(gomega.Equal(0))
+		})
+
+		ginkgo.It("names the abstention on the tick line without a failed-read field", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=no-read-since-start")))
+			gomega.Expect(lines).NotTo(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained:")))
+		})
+
+		ginkgo.It("keeps the read-failure field and the abstention on separate lines", func() {
+			readAt := time.Date(2026, 12, 9, 21, 13, 46, 0, time.UTC)
+			var lines []string
+			tick := &FlaggedTick{
+				Reopener: &recordingReopener{},
+				Now:      fixedNow(readAt.Add(2 * time.Minute)),
+				Logf: func(format string, args ...any) {
+					lines = append(lines, fmt.Sprintf(format, args...))
+				},
+			}
+			cache := &flaggedRowCache{}
+			cache.seedFromDisk([]FlaggedRow{}, readAt)
+			// A failed read leaves the disk-served set in place, so the tick both
+			// abstains and reports the failure.
+			cache.store(nil, stderrors.New("boom"), time.Second, readAt)
+
+			tick.tickAndLog(context.Background(), cache)
+
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("rows_stale=read-error")))
+			gomega.Expect(lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("flagged-tick abstained: no-read-since-start")))
 		})
 
 		ginkgo.It("serves the stored tick and is not changed by a later edit to the caller's slice", func() {

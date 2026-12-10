@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -145,6 +146,7 @@ func parkedSession(mode string) *Session {
 			RequestID:   "req-1",
 			ToolName:    "Bash",
 			Kind:        AnswerKindPermission,
+			Input:       map[string]any{"command": "ls -la"},
 			RequestedAt: time.Now(),
 		},
 	}
@@ -158,6 +160,7 @@ func permissionItem(resolvedBy string) BoardItem {
 		ProducerID:      "session-1",
 		Decision:        "allow",
 		ResolvedBy:      resolvedBy,
+		Payload:         "Bash: ls -la",
 	}
 }
 
@@ -291,7 +294,57 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.BeEmpty())
 		})
 
-		ginkgo.It("settles a card that names no gate exactly as before", func() {
+		// ⚠️ A card with no request id is joined by the call it displays. The
+		// reported defect: the card for an EARLIER call of the same producer
+		// released whatever park happened to be current.
+		ginkgo.It("refuses a card that names no gate and shows an earlier call", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.Payload = "Bash: go test ./pkg/..."
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			err := delivery.deliver(context.Background(), item, "permission")
+
+			gomega.Expect(err).ToNot(gomega.HaveOccurred())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-mismatch"}))
+		})
+
+		// The arm that answered is provenance, never the join: an answer written
+		// by any path must be refused on the same command comparison.
+		ginkgo.DescribeTable("refuses an unbound card showing an earlier call whatever arm answered it",
+			func(answeredBy string) {
+				supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+				item := permissionItem("")
+				item.Payload = "Bash: go test ./pkg/..."
+				item.AnsweredBy = answeredBy
+				store := &fakeBoardStore{}
+				delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+				gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+				gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+				gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-mismatch"}))
+			},
+			ginkgo.Entry("operator board click", "attention-board"),
+			ginkgo.Entry("gate-answerer", GateAnswererAnsweredBy),
+			ginkgo.Entry("manager answer", "manager"),
+		)
+
+		ginkgo.It("refuses a card whose call shares a leading stanza with the park's", func() {
+			// Exact, never prefix: `ls -la` is a prefix of `ls -la /tmp`, and the
+			// two calls are different parks of the same producer.
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.Payload = "Bash: ls -la /tmp"
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+			gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("settles a card that names no gate but shows the park's own call", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
 			store := &fakeBoardStore{}
 			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
@@ -301,6 +354,66 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
 			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=delivered"}))
+		})
+
+		ginkgo.It("settles a card whose command the hook redacted", func() {
+			// The card carries the hook's `redact()` rendering, the park the raw
+			// command. Refusing this would strand every credential-bearing gate.
+			session := parkedSession("headless")
+			session.Question.Input = map[string]any{
+				"command": `curl -H "Authorization: Bearer abcdef123456" https://example.test`,
+			}
+			supervisor := &boardSupervisor{sessions: []Session{*session}}
+			item := permissionItem("")
+			item.Payload = `Bash: curl -H "Authorization: [REDACTED] https://example.test`
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+			gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("refuses a card whose call cannot be reproduced from the park", func() {
+			// A tool whose detail the hook renders as a truncated JSON blob cannot
+			// prove which call it shows; session match alone is not enough.
+			session := parkedSession("headless")
+			session.Question.ToolName = "Skill"
+			session.Question.Input = map[string]any{"skill": "deploy", "args": ""}
+			supervisor := &boardSupervisor{sessions: []Session{*session}}
+			item := permissionItem("")
+			item.Payload = `Skill: {"args": "", "skill": "deploy"}`
+			store := &fakeBoardStore{}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-mismatch"}))
+		})
+
+		ginkgo.It("refuses a truncated card payload", func() {
+			// The store cuts a payload at its own cap, so the tail is missing and
+			// the call cannot be compared exactly.
+			session := parkedSession("headless")
+			session.Question.Input = map[string]any{"command": strings.Repeat("a", 2100)}
+			supervisor := &boardSupervisor{sessions: []Session{*session}}
+			item := permissionItem("")
+			item.Payload = "Bash: " + strings.Repeat("a", 2000)
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+			gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("lets the request id decide alone when the card names its gate", func() {
+			// A bound card is trusted on the id: the binding route compared the
+			// command when it stamped the card.
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			item.Payload = "Bash: a different call the binding already joined"
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: &fakeBoardStore{}}
+
+			gomega.Expect(delivery.deliver(context.Background(), item, "permission")).To(gomega.Succeed())
+			gomega.Expect(supervisor.answered).To(gomega.HaveLen(1))
 		})
 
 		ginkgo.It("refuses a message card that names a gate other than the current park", func() {
@@ -1015,11 +1128,14 @@ var _ = ginkgo.Describe("a relayed store record", func() {
 		gomega.Expect(parseErr).NotTo(gomega.HaveOccurred())
 
 		// The stored record is a `message` card from a past park. Drive the
-		// permission arm so the spec reaches the routing decision, and date the
-		// park before the card so the freshness guard does not refuse it.
+		// permission arm so the spec reaches the routing decision, date the park
+		// before the card so the freshness guard does not refuse it, and name the
+		// park's gate: the record predates the request-id stamping, and an unbound
+		// permission card must prove its call — which a message payload cannot.
 		item.AnswerMechanism = "permission"
 		item.Decision = "allow"
 		item.ResolvedBy = "operator"
+		item.RequestID = "req-relay"
 
 		subject := &Session{
 			ID:   subjectID,
