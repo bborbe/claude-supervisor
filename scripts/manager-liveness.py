@@ -1717,7 +1717,7 @@ def work_age(s: str, now: float):
     instruction the fleet has to follow, and this repo has already measured that an
     instruction the fleet does not follow is not a signal (`emit_wrapper_reach`). The gate
     heartbeat is the OTHER false reading: it proves the timer works, never that the manager
-    did anything (`fleet-keepalive.py` says the same of the fleet round). The transcript is
+    did anything (the fleet-keepalive probe says the same of the fleet round). The transcript is
     the artifact the session writes by existing, so it needs no cooperation.
 
     `None` — never `inf` — means "cannot tell": no `<slug>.session`, an unreadable one, or
