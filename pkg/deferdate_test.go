@@ -45,6 +45,10 @@ type deferFixture struct {
 		} `json:"out"`
 		Error *string `json:"error"`
 	} `json:"as_now"`
+	LeafTests []struct {
+		Test string `json:"test"`
+		Fn   string `json:"fn"`
+	} `json:"leaf_tests"`
 }
 
 func loadDeferFixture() deferFixture {
@@ -175,5 +179,54 @@ var _ = ginkgo.Describe("defer date", func() {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(at.Equal(want)).To(gomega.BeTrue())
 		})
+	})
+})
+
+// The leaf-level coverage assertion. `test_defer_date.py` has 38 test methods, but only
+// the 16 in `TestParseDeferDate` and `TestDeferState` exercise this package's own
+// functions; the other 22 drive readers that are out of scope here. Each fixture case
+// records the Python test that motivates it, and this spec asserts the recorded name set
+// equals that leaf-level set — so a case the fixture misses fails here instead of
+// passing silently through the batch loop.
+var _ = ginkgo.Describe("defer date leaf-test coverage", func() {
+	// Read from scripts/tests/test_defer_date.py at the fixture's capture revision.
+	expected := []string{
+		"test_a_date_only_today_is_due",
+		"test_date_only_is_the_start_of_that_local_day",
+		"test_empty_and_none_are_no_defer",
+		"test_full_timestamp_keeps_time_and_offset",
+		"test_garbage_is_invalid_not_due",
+		"test_garbage_is_invalid_with_a_reason",
+		"test_impossible_date_is_invalid",
+		"test_naive_datetime_is_local",
+		"test_no_defer_is_none",
+		"test_now_accepts_a_date_and_a_tuple",
+		"test_offset_is_kept_across_midnight_utc",
+		"test_one_hour_ahead_is_deferred",
+		"test_one_hour_behind_is_due",
+		"test_quoted_date_only_is_the_same_day",
+		"test_vault_cli_midnight_utc_is_the_start_of_the_local_day",
+		"test_z_suffix_is_utc",
+	}
+
+	ginkgo.It("covers every leaf-level Python test exactly", func() {
+		fixture := loadDeferFixture()
+		seen := map[string]bool{}
+		for _, row := range fixture.LeafTests {
+			seen[row.Test] = true
+		}
+		got := make([]string, 0, len(seen))
+		for name := range seen {
+			got = append(got, name)
+		}
+		gomega.Expect(got).To(gomega.ConsistOf(expected))
+	})
+
+	ginkgo.It("names a function for every recorded case", func() {
+		fixture := loadDeferFixture()
+		for _, row := range fixture.LeafTests {
+			gomega.Expect(row.Fn).To(gomega.BeElementOf(
+				"parse_defer_date", "defer_state", "display", "as_now"))
+		}
 	})
 })
