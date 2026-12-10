@@ -131,12 +131,53 @@ def check(session_id):
     return code, row.get("message") or row.get("session_id") or sid
 
 
+def live_rows():
+    """Every session the oracle calls `live`, in a stable order — `--list`'s answer.
+
+    ⚠️ `--list` and `--check` answer from the SAME read. A `--list` built from a
+    second endpoint call could disagree with the `--check` beside it, and the
+    disagreement would be invisible: both are "the wrapper's answer".
+    """
+    rows = read_verdicts()
+    if rows is None:
+        return None
+    live = [row for row in rows.values() if row.get("state") == "live"]
+    return sorted(live, key=lambda row: row.get("session_id", ""))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Is this session id live? (wrapper oracle)")
     parser.add_argument("--check", metavar="SESSION_ID", help="full id or an 8-char prefix")
+    parser.add_argument("--list", action="store_true", help="print every live session")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="with --list, emit the records as JSON — the shape `/supervisor:open` reads",
+    )
     args = parser.parse_args(argv)
+    if args.list:
+        rows = live_rows()
+        if rows is None:
+            # ⚠️ `--list` refuses on an unreadable oracle rather than printing an
+            # empty list. An empty list is a positive claim that nothing is live
+            # anywhere, and a daemon outage is not that claim.
+            print("UNKNOWN — the liveness oracle at %s could not be read" % oracle_url(),
+                  file=sys.stderr)
+            return UNKNOWN
+        if args.json:
+            json.dump(rows, sys.stdout)
+            sys.stdout.write("\n")
+            return LIVE
+        for row in rows:
+            print("%s  %s  %s  [%s]" % (
+                row.get("session_id", ""),
+                row.get("source", ""),
+                row.get("message", ""),
+                row.get("state", ""),
+            ))
+        return LIVE
     if not args.check:
-        parser.error("--check is required")
+        parser.error("one of --check or --list is required")
     code, message = check(args.check)
     # ⚠️ LIVE to stdout and every other verdict to STDERR, byte-for-byte the shape the
     # consumers already parse. Changing which stream carries which word would break
