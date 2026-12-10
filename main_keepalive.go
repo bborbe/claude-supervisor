@@ -432,7 +432,7 @@ func newPendingDrain(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
 		case "worker":
-			return pkg.NewWorkerRecordResume(keepaliveScript("worker-keepalive.py"))(ctx, pending.Vault, pending.Task, pending.SessionID)
+			return pkg.RecordWorkerResume(ctx, pending.Vault, pending.Task, pending.SessionID, now.Now().Time())
 		case "decision-park":
 			_, code, err := keepaliveScript("decision-park-resume.py")(ctx, "--record", pending.Task, "--sid", pending.SessionID)
 			if err != nil {
