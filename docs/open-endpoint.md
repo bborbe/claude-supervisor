@@ -149,6 +149,18 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
+**The park gate reads the stop first, then sleep, then defer.** `Park` evaluates in this order,
+first match wins:
+
+1. **the stop** — an explicit `running: false`, else the legacy `stopped`/`stop_date` page fields
+   and the `<kind>--<slug>.stopped` marker. The legacy read stays live until
+   [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] removes it, so a
+   planted marker still parks a subject whose page says `running: true`.
+2. **the sleep** — a `.sleeping` marker naming a future instant.
+3. **the defer** — a `defer_date` that has not passed.
+
+`force: true` overrides any park, and an unreadable marker still fails closed.
+
 ## Vault-family guard
 
 A daemon serves exactly one vault **family** — the vault it was launched for and every vault

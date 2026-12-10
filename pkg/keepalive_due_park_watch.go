@@ -90,6 +90,7 @@ const (
 	taskReleased
 	taskSkipped
 	taskReleaseFailed
+	taskResumeFailed
 )
 
 // taskOutcome is the result of handling one due task: the action taken, the
@@ -107,16 +108,16 @@ type taskOutcome struct {
 // ⚠️ **No head-of-line blocking, and no silent stall.** A gated or terminal task
 // must not stop the scan: `DueTasks` is sorted, so the same task would otherwise
 // be first every tick and the leg would resume nothing at all while it stayed
-// open. Handle it, remember it for the log, continue — and a release that fails
-// is remembered, never allowed to abort the scan, or the failure recreates the
-// very stall this procedure removes.
+// open. Handle it, remember it for the log, continue — and a release or a
+// resume that fails is remembered, never allowed to abort the scan, or the
+// failure recreates the very stall this procedure removes.
 func (p *DueParkWatchProcedure) actOnFirstFree(
 	ctx context.Context,
 	tasks []string,
 ) (KeepaliveEffect, error) {
 	var firstSkip *KeepaliveEffect
 	var firstRelease *KeepaliveEffect
-	var firstReleaseErr error
+	var firstErr error
 	for _, task := range tasks {
 		if task == "" {
 			return KeepaliveEffect{}, errors.New(ctx, "due park watch names no task")
@@ -136,9 +137,12 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 			if firstSkip == nil {
 				firstSkip = &outcome.effect
 			}
-		case taskReleaseFailed:
-			if firstReleaseErr == nil {
-				firstReleaseErr = outcome.err
+		case taskReleaseFailed, taskResumeFailed:
+			// A refused resume (a parked/deferred task, or any other refusal) must
+			// not abort the scan either: remember it and continue, or the refusal
+			// recreates the very head-of-line stall this procedure removes.
+			if firstErr == nil {
+				firstErr = outcome.err
 			}
 		}
 	}
@@ -148,8 +152,8 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 	if firstSkip != nil {
 		return *firstSkip, nil
 	}
-	if firstReleaseErr != nil {
-		return KeepaliveEffect{}, firstReleaseErr
+	if firstErr != nil {
+		return KeepaliveEffect{}, firstErr
 	}
 	return KeepaliveEffect{Result: KeepaliveResultNone}, nil
 }
@@ -175,7 +179,7 @@ func (p *DueParkWatchProcedure) actOnTask(ctx context.Context, task string) (tas
 		return taskOutcome{action: taskSkipped, effect: *blockedSkip(task, blockers)}, nil
 	}
 	if resumeErr := p.Resume(ctx, task); resumeErr != nil {
-		return taskOutcome{}, errors.Wrapf(ctx, resumeErr, "resume %s failed", task)
+		return taskOutcome{action: taskResumeFailed, err: errors.Wrapf(ctx, resumeErr, "resume %s failed", task)}, nil
 	}
 	return taskOutcome{
 		action: taskResumed,

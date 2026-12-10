@@ -130,9 +130,10 @@ Exit codes (same three the loop gate uses)
       the actionable narrowing does not touch — the measured reason was `digest differs`,
       not `actionable`. A gated round never reaches `--save`, so a digest left stale by the
       last content change is never refreshed, and `--print` keeps answering CHANGE against
-      a gate answering FROZEN. `--predicate --persist` closes it by settling the stored
-      digest to the tree's current one on a FROZEN verdict — authorised by that verdict,
-      since a frozen tree renders the same table it last rendered.
+      a gate answering FROZEN. ⚠️ **That deadlock is now structurally gone:** `--print`
+      and `--predicate` share one action-relevant digest, so a stale digest is NOT-FROZEN
+      (one sweep, self-healed by `--save`). The old `--persist` settle is removed — it
+      could never change a FROZEN verdict once the verdict required `digest_stable`.
 
       ⚠️ And the settle reads the tree ONCE, through `gate_snapshot`: the digest it stores
       is the digest of the very snapshot the FROZEN verdict was decided on. A settle that
@@ -772,6 +773,12 @@ def read_task(path: str) -> dict | None:
         # silently leaves the tracked set. See `_goals_declaration` for the measurement.
         "goals": _goals_declaration().goal_names(fm),
         "progress_hash": progress_hash(text),
+        # The DECLARED blocker list, as a stable string. It is a classification input: a
+        # row's declared blockers changing moves what the sweep would classify it as. The
+        # raw body is hashed (not the resolved verdict) because `read_task` is a pure read
+        # with no `tasks_dir`/index to resolve against; a blocker COMPLETING still moves
+        # the digest through that blocker row's own `status` (it is tracked too).
+        "blocked_by": fm_list_body(fm, "blocked_by") or "",
         "met": checkbox_count(text),
         "mtime": mtime,
     }
@@ -869,8 +876,8 @@ def resolve_tracked(vault: str, members: list[str]) -> list[dict]:
 # is a question the operator has not answered — its content has NOT left the machine —
 # and gating over it would hide the one place they read it.
 #
-# ⚠️ A THIRD conjunct is required by `--persist`, and it is not in the runbook's
-# sentence because the runbook predates the settle: the stored sweep's non-file inputs
+# ⚠️ A THIRD conjunct (`live_stable`) is required and it is not in the runbook's
+# sentence: the stored sweep's non-file inputs
 # (`live_digest_of` — liveness death, stuck, hold, parked, membership) must be unchanged.
 # A quiet tree can hold a worker that died or a hold that landed; neither moves an mtime,
 # both move the digest, and settling past one would replay the stored table over a changed
@@ -954,7 +961,7 @@ def gate_snapshot(vault: str, subject: str, now: float | None = None) -> dict:
     # The SAME enrichment `evaluate` applies before `digest_of`; without it the liveness
     # term defaults to the death value for every row carrying a session id, and the
     # settled digest could never match the one the next `--print` computes. The returned
-    # busy map is deliberately discarded: `--save` owns that clock (see `settle_digest`).
+    # busy map is deliberately discarded: `--save` owns that clock.
     apply_stuck(tracked, registry, prev_busy, now)
     return {
         "branch": branch,
@@ -1029,11 +1036,22 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     mtimes = [t["mtime"] for t in tracked if t.get("mtime")]
     newest = max(mtimes) if mtimes else None
     window = intervals * interval_seconds
-    quiet = newest is None or (now - newest) >= window
     asks = open_asked_of_you()
     stored_live = snapshot["prev"].get("live_digest")
     live_stable = isinstance(stored_live, str) and stored_live == snapshot["live_digest"]
     render_current = render_postdates(snapshot["recorded_at"], newest)
+    # ⚠️ The action-relevant DIGEST decides frozenness, not mtime and not render currency.
+    # A live worker's Progress write moves a file's mtime and `progress_hash` but no
+    # classification input, so keying on mtime re-dispatched a full sweep every tick (the
+    # task's r17–r20 measurement: 972–1325 s rounds against a 675–749 s limit). `digest_of`
+    # now hashes only status / phase / defer_date / blocked_by / liveness / stuck / held +
+    # membership, so an unchanged digest means the sweep would render the same table and
+    # skipping it is correct. `quiet`/`render_current` stay in the returned dict for the
+    # NOT-FROZEN message and the tests, but no longer gate: a moved mtime with an unchanged
+    # digest is FROZEN by design.
+    digest_stable = (
+        isinstance(snapshot["stored"], str) and snapshot["stored"] == snapshot["digest"]
+    )
     # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
     # is named rather than folded into `live_stable` so the predicate can say WHICH row's
     # defer moved instead of only that something did.
@@ -1049,15 +1067,14 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
     defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
     return {
-        "frozen": bool(
-            quiet and not asks and live_stable and render_current and deferred_stable
-        ),
+        "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
         "newest_mtime": newest,
         "quiet_seconds": None if newest is None else int(now - newest),
         "window_seconds": window,
         "open_asks": [i.get("text", "") for i in asks],
         "live_stable": live_stable,
+        "digest_stable": digest_stable,
         "render_current": render_current,
         "deferred_moved": deferred_moved,
         "defer_map": defer_map,
@@ -1065,90 +1082,32 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     }
 
 
-def settle_digest(subject: str, snapshot: dict) -> None:
-    """Write the snapshot's digest to the stored record, keeping the stored render.
-
-    Authorised ONLY by a FROZEN verdict on that same snapshot: the predicate has already
-    decided that no tracked file's mtime moved and that the tick's content left the
-    machine, so the cached table is still what the sweep would render. Without this, a
-    stale digest makes `--print` answer CHANGE on every tick while the legs gate — and a
-    gated round never reaches `--save` (`commands/steps/goal-sweep.md`: exit 0 dispatches
-    no reader and runs `--render-cached`, not the persist block), so the two answers stay
-    opposed for as long as the tree stays quiet. That is the second deadlock path,
-    distinct from the actionable clause's: the cited measurement prints `CHANGE digest
-    differs`, which is `digest_moved`.
-
-    ⚠️ **`snapshot` is REQUIRED and carries the digest itself; nothing is re-read here.**
-    A re-read at a later instant is the fail-closed window the reviewer named: a content
-    change landing after the FROZEN verdict would be baked into the stored digest, and
-    the next `--print` would then compare equal and silently never dispatch it. See
-    `gate_snapshot`.
-
-    ⚠️ It writes the PREVIOUS busy-since map, not the snapshot's freshly computed one.
-    The clock belongs to `--save`: settling a frozen tick with a map whose `since` values
-    were just minted would restart a busy worker's stuck clock on every gated tick.
-
-    Best-effort and silent on failure: the verdict belongs to the predicate, and a write
-    error must not turn FROZEN into NOT-FROZEN. The next gated tick retries.
-    """
-    # Both halves come from `gate_snapshot`'s ONE read of the record. Re-reading here
-    # would let a concurrent `--save` land in between, so this write would mix the
-    # snapshot's digest with a newer table and the older record's bucket sets.
-    table = snapshot["table"]
-    if not table.strip():
-        # No stored render to keep: nothing to settle, and inventing one would record a
-        # table the sweep never produced.
-        return
-    prev = snapshot["prev"]
-    stored = snapshot["stored"]
-    digest = snapshot["digest"]
-    if stored == digest:
-        return
-    try:
-        save_stored(
-            subject,
-            snapshot["branch"],
-            digest,
-            table,
-            snapshot["tracked"],
-            snapshot["prev_busy"],
-            bucket_sets=prev.get("bucket_sets"),
-            recorded_at=prev.get("recorded_at"),
-        )
-    except OSError:
-        return
-
-
-def predicate(vault: str, subject: str, persist: bool = False) -> int:
+def predicate(vault: str, subject: str) -> int:
     """Print the verdict and its two reads; exit 0 only when frozen.
 
-    ⚠️ **`persist` acts ONLY on a FROZEN verdict.** A gated tick moves nothing, so the
-    digest it computes is the one the next tick will compute too — and the round it just
-    short-circuited never reaches `--save`. Settling the stored digest here is what stops
-    `--print` answering CHANGE against a gate that answered FROZEN. On NOT-FROZEN the legs
-    run and the sweep's own `--save` writes the record, so nothing is touched.
+    ⚠️ **There is no `--persist` settle any more, and that is a deliberate removal.** The
+    old `--persist` path wrote the stored digest on a FROZEN verdict to heal a stale one.
+    With `frozen_tree` now keyed on `digest_stable` (stored digest == live digest), a
+    FROZEN verdict already means the two are equal, so the settle could never change the
+    verdict — it was inert. A stale digest is instead NOT-FROZEN (one bounded sweep whose
+    own `--save` heals it), which is the fail-open direction and needs no settle.
 
-    ⚠️ **The verdict and a settled digest share ONE snapshot** (`gate_snapshot`), so a
-    change landing after the read is dispatched by the next `--print` instead of being
-    baked into the digest that would suppress it. ⚠️ **And FROZEN now requires the stored
-    sweep's live inputs to be unchanged** (`live_digest_of`): a death, stuck flip, hold or
-    membership change moves no mtime, and settling past one would suppress the very
-    dispatch the digest's liveness term exists to force.
+    ⚠️ **`--print` and `--predicate` now share ONE digest**, so they can no longer disagree
+    — the old deadlock (print CHANGE while predicate FROZEN) is structurally gone, and
+    with it the reason the settle existed.
     """
     snapshot = gate_snapshot(vault, subject)
     v = frozen_tree(vault, subject, now=snapshot["now"], snapshot=snapshot)
     if v["frozen"]:
-        if persist:
-            settle_digest(subject, snapshot)
         print(
-            f"FROZEN — newest tracked mtime {v['quiet_seconds']}s ago "
-            f"(window {v['window_seconds']}s), 0 open asked-of-you, {v['tracked']} tracked"
+            f"FROZEN — digest unchanged, 0 open asked-of-you, {v['tracked']} tracked"
         )
         return 0
     why = []
-    if v["quiet_seconds"] is not None and v["quiet_seconds"] < v["window_seconds"]:
+    if not v.get("digest_stable"):
         why.append(
-            f"a tracked file moved {v['quiet_seconds']}s ago (window {v['window_seconds']}s)"
+            "digest differs (a classification input moved: status, phase, defer_date, "
+            "blocked_by, liveness, stuck, hold or membership)"
         )
     if v["open_asks"]:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
@@ -1161,8 +1120,6 @@ def predicate(vault: str, subject: str, persist: bool = False) -> int:
         why.append(
             f"defer moved for {name!r} (defer_date {v['defer_map'].get(name)!r}, now {stamp})"
         )
-    if not v["render_current"]:
-        why.append("the stored render predates a tracked write (or cannot be dated)")
     print(f"NOT-FROZEN — {'; '.join(why) or 'no tracked files'}")
     return 1
 
@@ -1712,9 +1669,10 @@ HOLDS_PATH = os.path.expanduser(
 def read_holds() -> dict:
     """The operator's session holds, keyed on session id. `{}` on any read failure.
 
-    Inlined rather than shelling out to session-holds.py: the plugin's scripts do not
-    import each other, and a subprocess dependency on a plugin path is a fail-open.
-    Reads are lock-free because the writer lands every change through `os.replace`.
+    Inlined rather than shelling out to `claude-wrapper session-holds`: the plugin's
+    scripts do not import each other, and a subprocess dependency on a plugin path is a
+    fail-open. Reads are lock-free because the writer lands every change through an
+    atomic rename.
 
     A missing or corrupt store reads as *nothing held*. Here that direction is the safe
     one: inventing a hold would move the digest and wake the loop for a hold nobody set,
@@ -1741,8 +1699,9 @@ def read_holds() -> dict:
 # `read_holds` above: the plugin's scripts do not import each other.
 
 # The WezTerm role map. Same variable the server reads (`server/config.mjs`) and
-# `session-holds.py` reads, so a test can point at a tmp map exactly as it already
-# points `SUPERVISOR_SESSION_HOLDS` at a tmp store.
+# the hold store's CLI (`claude-wrapper session-holds`) reads, so a test can point
+# at a tmp map exactly as it already points `SUPERVISOR_SESSION_HOLDS` at a tmp
+# store.
 ROLE_MAP = os.environ.get("SUPERVISOR_ROLE_MAP") or os.path.expanduser(
     "~/.cache/wezterm-role-map.json"
 )
@@ -2023,7 +1982,15 @@ def defer_replay_reason(stored: object, now: list[str]) -> str | None:
 
 
 def digest_of(tracked: list[dict]) -> str:
-    """What the sweep would render, plus the Progress signal it reports.
+    """The action-relevant digest: what the sweep would render, keyed on classification inputs.
+
+    ⚠️ **Changed 2026-12-09 to key on classification, not file text.** The per-row tuple is
+    `name | status | phase | session | defer_date | blocked_by | met | liveness | stuck |
+    held`, plus the member set. It DROPS `progress_hash` (a `# Progress` write changes no
+    classification, and hashing it forced a full sweep on every live worker's Progress
+    edit) and KEEPS raw `session` (the owner id is classification-relevant). `met` (the
+    rendered checkbox count) is INCLUDED: the sweep renders a `Met` cell, and without it a
+    box tick would replay a stale cell. `blocked_by` and `defer_date` are new inputs.
 
     `liveness` and `stuck` are set by the caller before this runs; both default to a
     STABLE value for a caller that has not enriched them (a fixture). ⚠️ **But the
@@ -2109,7 +2076,8 @@ def digest_of(tracked: list[dict]) -> str:
         h.update(
             (
                 f"{t['name']}|{t['status']}|{t['phase']}|{t['session']}"
-                f"|{t.get('progress_hash', '')}|{liveness_change_term(t)}"
+                f"|{t.get('defer_date', '')}|{t.get('blocked_by', '')}|{t.get('met', '')}"
+                f"|{liveness_change_term(t)}"
                 f"|{int(bool(t.get('stuck')))}|{int(is_held(t['session']))}\n"
             ).encode()
         )
@@ -2125,9 +2093,9 @@ def live_digest_of(tracked: list[dict], now=None) -> str:
     ⚠️ **This exists because the frozen-tree predicate cannot see any of it.** Its two
     documented conjuncts read mtimes and open `asked-of-you`; a worker dying, a session
     being held, a stuck flip, or a row leaving the tracked set (a deletion moves no
-    surviving file's mtime) moves the digest and none of those. A `--persist` settle that
-    advanced the stored digest past such a change would replay the stored table over a row
-    whose state really changed and never dispatch it — the suppression the digest's
+    surviving file's mtime) moves the digest and none of those. A settle that advanced the
+    stored digest past such a change would replay the stored table over a row whose state
+    really changed and never dispatch it — the suppression the digest's
     liveness term exists to force a dispatch for. So the predicate requires this half to
     be unchanged since the stored sweep before it calls a tree frozen (see `frozen_tree`);
     when it moved, the legs run and the sweep re-renders the row.
@@ -3345,16 +3313,6 @@ def main(argv: list[str]) -> int:
             "not the digest `--check` computes"
         ),
     )
-    ap.add_argument(
-        "--persist",
-        action="store_true",
-        help=(
-            "with --predicate: on a FROZEN verdict, rewrite the stored digest to the "
-            "tree's current one (keeping the stored table). A gated round never reaches "
-            "`--save`, so without this a stale digest keeps `--print` answering CHANGE "
-            "against a gate answering FROZEN"
-        ),
-    )
     mode.add_argument(
         "--write-payload",
         action="store_true",
@@ -3417,14 +3375,8 @@ def main(argv: list[str]) -> int:
         print("--heal requires --compare-tracked", file=sys.stderr)
         return EXIT_USAGE
 
-    if args.persist and not args.predicate:
-        # `--persist` is not a mode: it modifies the predicate's FROZEN verdict. Pairing it
-        # with any other mode would read as a request to write from a read-only command.
-        print("--persist only applies with --predicate", file=sys.stderr)
-        return EXIT_USAGE
-
     if args.predicate:
-        return predicate(args.vault, args.subject, persist=args.persist)
+        return predicate(args.vault, args.subject)
 
     if args.content_keys:
         # The single home of the derivation clause (1) used to carry as prose. The leg is an

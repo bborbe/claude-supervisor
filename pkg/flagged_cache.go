@@ -84,14 +84,18 @@ type flaggedCacheRow struct {
 	// field-for-field identical.
 	BlockedUnresolvable bool   `json:"blocked_unresolvable"`
 	BlockedNeverClears  string `json:"blocked_never_clears"`
-	ProgressTail        string `json:"progress_tail"`
-	Met                 string `json:"met"`
-	Phase               string `json:"phase"`
-	DeferDate           string `json:"defer_date"`
-	Deferred            bool   `json:"deferred"`
-	DeadPark            bool   `json:"dead_park"`
-	Flag                bool   `json:"flag"`
-	Priority            int    `json:"priority"`
+	// BlockedPageDefect mirrors FlaggedRow's field of the same name, in the same
+	// position so the plain struct cast below still holds.
+	BlockedPageDefect bool   `json:"blocked_page_defect"`
+	ProgressTail      string `json:"progress_tail"`
+	Met               string `json:"met"`
+	Phase             string `json:"phase"`
+	DeferDate         string `json:"defer_date"`
+	Deferred          bool   `json:"deferred"`
+	DeadPark          bool   `json:"dead_park"`
+	Flag              bool   `json:"flag"`
+	Priority          int    `json:"priority"`
+	Running           bool   `json:"running"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an

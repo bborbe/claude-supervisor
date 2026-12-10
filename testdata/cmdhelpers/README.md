@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–4) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py` in this directory |
 
 ## Regenerating
 
@@ -68,6 +68,21 @@ deliberately — never to make a failing Go test pass.
   `uncomputable` fail-open branches, a change whose prose mentions "no change", the
   long multi-word and comma-bearing names, the whitespace-separated refusal, the
   full-path match, the subject-page rule, the absent delta, and both usage errors.
+- `parked_lever.json` (`capture_batch5.py`) — the lever row's CLI surface. Each case
+  pins stdout, stderr and the exit code for one invocation: the headless and
+  unresolved-tab pane states, the three owner kinds (including the case-normalising
+  `machine: <watcher>` form), whitespace collapse, and every refusal — a rejected
+  lever (`the fleet`, `CI`, `wait`), an empty waits/lever/owner, a `machine:` with no
+  watcher, a `machine:` naming a non-watcher, an unknown owner, and an empty pane. The
+  pane-id path is deliberately absent: it shells out to `jump-link.py`, so the Go specs
+  cover it with a fake resolver.
+- `check_spawn_ledger.json` (`capture_batch6.py`) — the spawn-ledger gate over HTTP.
+  Each case serves a fixed ledger body at a fixed status and pins the whole report
+  (stdout and stderr, timing normalised) plus the exit code: a decided new worker, a
+  `config`-sourced one, a resume, an out-of-window row, a missing `mode_source`, an
+  undated row, a non-object row, an unreadable store, both `role: agent` cases with
+  their `role: human` / headless controls, an absent and a blank `role`, a resumed
+  agent row, a row failing both classes, and two offenders in sorted order.
 
 ## Known, intentional deviations
 
@@ -88,3 +103,9 @@ deliberately — never to make a failing Go test pass.
   `unrecognised delta '' — …`. Both are exit 10 with every owner on stdout, and the
   fixture pins that exit code plus the `unrecognised delta` substring, not the
   diagnostic's rendering of the absent value.
+- **`parked-lever`'s missing-flag case is a refusal, not an argparse usage line.** The
+  Python required `--pane`/`--waits`/`--lever`/`--owner` at parse time, so a missing
+  flag exited 2 with `usage: parked-lever.py …`; the Go flag default is the empty
+  string and the same invocation exits 2 with the field's own `REFUSED: … is empty`
+  line. Exit code and the refusal direction are identical; the fixtures pin empty
+  values (which behave the same in both) rather than absent flags.

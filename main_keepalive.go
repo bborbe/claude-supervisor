@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -219,6 +220,10 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
 }
 
+// managerLivenessRunner is the in-process manager-liveness port. A package var
+// so a fixture can substitute it.
+var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
+
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
 	filtered []pkg.Vault,
@@ -270,8 +275,8 @@ func newKeepaliveJob(
 		nil, // the no-kill tripwire is never called in production
 		func(sessionID string) string { return "/supervisor:restart " + sessionID },
 	)
-	hold := pkg.NewKeepaliveHold(keepaliveScript("session-holds.py"))
-	claim := pkg.NewKeepaliveClaim(keepaliveScript("topic-keepalive.py"))
+	hold := pkg.NewKeepaliveHold(sessionholds.DefaultDeps())
+	claim := pkg.NewTopicKeepaliveClaim()
 
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now)
 
@@ -297,6 +302,15 @@ func newKeepaliveProcedures(
 	now libtime.CurrentDateTimeGetter,
 ) []pkg.KeepaliveProcedure {
 	return []pkg.KeepaliveProcedure{
+		// The tick's own reading of the hold store: it acts on nothing, and exists so
+		// the port has a line that can prove it is wired. A hold gates the other
+		// procedures, so on a quiet tick the store was otherwise never read and
+		// `result=none` from this procedure is the healthy state.
+		&pkg.SessionHoldsProcedure{
+			Probe: func(ctx context.Context) error {
+				return sessionholds.Probe(ctx, sessionholds.DefaultDeps())
+			},
+		},
 		&pkg.LapsedManagerProcedure{
 			Action:  "lapsed-topic-manager",
 			Decide:  newManagerDecide(topicLister, filtered, "topic"),
@@ -414,7 +428,7 @@ func newPendingDrain(
 			if pending.Vault == "" || pending.Task == "" {
 				return nil
 			}
-			return pkg.NewKeepaliveRecordResume(keepaliveScript("topic-keepalive.py"))(
+			return pkg.NewTopicKeepaliveRecordResume(newTopicKeepaliveSessionProbe())(
 				ctx, pending.Vault, pending.Task, pending.Branch, pending.SessionID,
 			)
 		case "worker":
@@ -473,13 +487,10 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 			return pkg.LapsedManagerDecision{Verdict: "leave"}, nil
 		}
 		ref := refs[0]
-		out, _, runErr := keepaliveScript("topic-keepalive.py")(ctx, "--vault", keepaliveVaultPath(vaults, ref.Vault), "--subject", ref.Name, "--branch", branch)
-		if runErr != nil {
-			return pkg.LapsedManagerDecision{}, runErr
-		}
-		verdict, parseErr := pkg.ParseTopicKeepaliveVerdict(ctx, out)
-		if parseErr != nil {
-			return pkg.LapsedManagerDecision{}, parseErr
+		vaultPath := keepaliveVaultPath(vaults, ref.Vault)
+		decision, decideErr := newTopicKeepaliveDecide(vaultPath, ref.Name, branch).Decide(ctx)
+		if decideErr != nil {
+			return pkg.LapsedManagerDecision{}, decideErr
 		}
 		// ⚠️ ADVANCE, or this leg examines the same page for the life of the
 		// daemon. `Select` rotates from a persisted cursor, but `Advance` was
@@ -495,14 +506,32 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 			return pkg.LapsedManagerDecision{}, advanceErr
 		}
 		return pkg.LapsedManagerDecision{
-			Verdict:   verdict,
-			SessionID: ref.SessionID,
+			Verdict:   decision.Verdict,
+			SessionID: decision.SessionID,
 			Vault:     ref.Vault,
-			VaultPath: keepaliveVaultPath(vaults, ref.Vault),
+			VaultPath: vaultPath,
 			Name:      ref.Name,
 			Branch:    branch,
 		}, nil
 	}
+}
+
+// newTopicKeepaliveSessionProbe builds the liveness instrument the topic tier's
+// decision and its later-tick record both read. A package var so a fixture can
+// substitute a verdict without a live fleet.
+var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
+	return pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+}
+
+// newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
+// a fixture can substitute the decision without a vault on disk.
+var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.TopicKeepaliveDecider {
+	return pkg.NewTopicKeepaliveDecider(
+		vaultPath, subject, branch,
+		newTopicKeepaliveSessionProbe(),
+		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
+		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
+	)
 }
 
 // newWorkerDecisions runs worker-keepalive.py per task page.
@@ -617,7 +646,7 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 // page's claude_session_id and confirmed live.
 func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
+		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
 			return nil, runErr
 		}

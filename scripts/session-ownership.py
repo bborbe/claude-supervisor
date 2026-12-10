@@ -156,6 +156,29 @@ def is_human(session_id, ledger):
     return record.get("role") == "human"
 
 
+def is_headless(session_id, ledger):
+    """The session was SPAWNED headless, whatever its live entrypoint reports.
+
+    `spawn_agent(mode="headless")` writes `mode: headless` on the ledger row, and a
+    headless session's question already parks for its manager through
+    `claude-wrapper` — so the tab-question router must never route it as a tab
+    worker. The live `CLAUDE_CODE_ENTRYPOINT` is not a substitute: a session
+    resumed under another launcher carries both entrypoints in its transcript and
+    reports `cli` at question time. Measured 2026-12-07/08: two ledger
+    `mode: headless` sessions reported `cli`, were routed, had no covering
+    manager, and timed out as `no_covering_manager` — the two coverage gaps in
+    the 2026-12-10 reading.
+
+    ⚠️ **ONLY an explicit `headless` counts**, the same positive-assertion
+    direction as `is_human`: a record with no `mode`, `mode: null`, or no record
+    at all is NOT headless, so an unrecorded session is never silently excluded.
+    """
+    if not session_id:
+        return False
+    record = ledger.get(session_id) or {}
+    return record.get("mode") == "headless"
+
+
 def feed_rows(stream):
     """(pane, replayed) pairs in a `who-needs-me.py` render, first-appearance order.
 

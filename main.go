@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -403,6 +404,9 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The crashed-managers scan is a second one-shot: it never builds the
+	// supervisor. It exits the process when its mode flag is set.
+	maybeRunCrashedManagers(ctx)
 	// The unclaimable-tasks render is another one-shot: it reads, prints and exits.
 	maybeRunUnclaimableTasks(ctx)
 	// The expired-defer count is another one-shot: it reads, prints and exits.
@@ -461,6 +465,7 @@ func main() {
 		pkg.NewSessionRegistry(""), pkg.NewHeartbeatClient(*f.attentionURL, nil),
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
+		libtime.NewCurrentDateTime(),
 	)
 
 	startFleetFaces(
@@ -794,13 +799,13 @@ func lifecycleJobs(
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
 		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.ManagerLivenessCheckScript),
+			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
 			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.ManagerLivenessCheckScript),
+			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
 			Now:           now,
 		},
 		&pkg.FleetKeeperJob{
-			Check: pkg.NewFleetCheck(pkg.FleetKeeperCheckScript),
+			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},
 		// The daily metric over the store the exit recorder writes. It is the
 		// last launchd tick of this row: its reading ran from outside the fleet,
@@ -888,6 +893,7 @@ func newMux(
 	sweepCfg sweepgate.Config,
 	listen string,
 	mcpTurnTimeout time.Duration,
+	now libtime.CurrentDateTimeGetter,
 ) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.Healthz())
@@ -898,7 +904,18 @@ func newMux(
 	// gate. A daemon that failed to wire it would refuse permission answers rather
 	// than let an unclassified gate through.
 	tierGuard := permissionTierGuard()
-	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, tierGuard))
+	// The per-session read routes the board uses instead of its own filesystem
+	// reads: activity (transcript mtime + registry location), pane (pid → WezTerm
+	// pane) and jump (focus that pane). Wired here so every session route is
+	// served by this daemon.
+	sessionExtras := handler.SessionExtras{
+		Registry:    registry,
+		Supervisor:  supervisor,
+		Transcripts: pkg.NewTranscriptReader(now),
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
+		Tabs:        pkg.NewTabClient(""),
+	}
+	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.
@@ -1045,7 +1062,9 @@ func startFleetFaces(
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
 		ledger, pkg.NewKeepaliveVerdicts(registry, supervisor.List, heartbeats.Rows))
-	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers)
+	stopper := mountManagerDrive(
+		mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers,
+	)
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
@@ -1067,7 +1086,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name),
+			attentionURL, stalls.For(family.Vault.Name), stopper,
 		)
 	}, ledger, registry, now)
 
@@ -1246,7 +1265,7 @@ func newRosterServer(
 		Runner: pkg.ExecCommandRunner{},
 		// The hold store restart_session refuses on. Without it the held-session
 		// refusal could never fire and a held session would be killed.
-		Hold: pkg.NewKeepaliveHold(keepaliveScript("session-holds.py")),
+		Hold: pkg.NewKeepaliveHold(sessionholds.DefaultDeps()),
 	}
 }
 

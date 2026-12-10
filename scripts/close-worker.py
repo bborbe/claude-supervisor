@@ -358,7 +358,7 @@ def write_deliberate_end_marker(sid):
     A closed manager and a crashed one both end as an `ABSENT` session with no marker, so every
     keeper and crash detector reads them the same: the fleet can reopen what the operator
     deliberately ended and burn a start slot against the cap. The readers are already in place —
-    `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, `crashed-managers.py` treats `STOPPED`
+    `owner.py` maps `STOPPED` to `not-owner/loop-stopped`, the crashed-managers card treats `STOPPED`
     as a stand-down and never a crash, and `open-queue.py` / `adopt-orphans.py` consult
     `is_subject_stopped()`. What was missing is the WRITER on the close path.
 
