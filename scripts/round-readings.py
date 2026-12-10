@@ -48,7 +48,7 @@ rendered `gated=0 · clear=0 · unread=11` for 11 rows while the feed itself was
 answering; a re-run 39 s later read `gated=1 · clear=10 · unread=0`.
 
 **Reuse, never re-derive.** Id sets come from `session-ids.py`, liveness from
-`session-liveness.py`, the registry and transcript age from `who-needs-me.py`, the
+`liveness-oracle.py`, the registry and transcript age from `who-needs-me.py`, the
 pane→session join from `gate-owner-filter.py`, and the tracked model from
 `manager-predispatch.py`. Each of those owns its question; a second definition here
 would drift from it, and the repo's own rule is that the two surfaces must agree.
@@ -273,11 +273,14 @@ def liveness(session_ids, endpoint, registry_dir):
     """`LIVE` | `ABSENT` | `UNKNOWN` — alive if ANY id in the set returns LIVE."""
     if not session_ids:
         return "UNKNOWN"
-    probe = _load("session-liveness")
+    # ⚠️ The oracle shim takes only the id — the endpoint and registry are the
+    # daemon's now, not the caller's. Its `check` returns `(code, message)`, not
+    # the old `(code, message, row)`, so the tuple is unpacked in two.
+    probe = _load("liveness-oracle")
     verdicts = []
     for sid in session_ids:
         try:
-            code, _msg, _row = probe.check(sid, endpoint=endpoint, registry_dir=registry_dir)
+            code, _msg = probe.check(sid)
         except Exception:
             code = 2  # an exception escaping the probe is UNKNOWN, never ABSENT
         verdicts.append(LIVENESS_BY_EXIT.get(code, "UNKNOWN"))

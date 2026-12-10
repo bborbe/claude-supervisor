@@ -4,7 +4,7 @@
 The attention event log is append-only (`<sid>.events.jsonl`, one `open` line per item, one
 `close` line per item) and nothing ever clears an item whose session died. Measured 2026-11-09:
 `who-needs-me.py` reported `Board card missing (31)`, and 30 of those rows belonged to sessions
-`session-liveness.py --check` reports ABSENT — `72b2851a` and `d72dda9f` at 260 hours, `19561716`
+`liveness-oracle.py --check` reports ABSENT — `72b2851a` and `d72dda9f` at 260 hours, `19561716`
 at 221 hours. The count is not a work list; it buries the one live uncarded gate under 30 dead
 ones. The cause has recurred 37 days with no owner (`~/.claude/state/who-needs-me/causes.json`).
 
@@ -26,7 +26,7 @@ The cause class is the one `who-needs-me.py` derives, reused here rather than re
 this script imports that file's own `cause_class`, `row`, `wezterm_panes` and `read_registry`, so
 the classification can never drift from the report it is cleaning.
 
-⚠️ **A failed liveness read is not ABSENT.** `session-liveness.py` exiting non-zero, or printing
+⚠️ **A failed liveness read is not ABSENT.** `liveness-oracle.py` exiting non-zero, or printing
 anything other than `ABSENT`, keeps the item. Reaping on an unreadable probe would close live
 gates during an outage.
 
@@ -47,7 +47,7 @@ DEFAULT_STATE = (os.environ.get("ATTENTION_STATE_DIR")
 DEFAULT_MAX_AGE_HOURS = 24
 HERE = os.path.dirname(os.path.abspath(__file__))
 WHO_NEEDS_ME = os.path.join(HERE, "who-needs-me.py")
-LIVENESS = os.path.join(HERE, "session-liveness.py")
+LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 REAPER = "ReapedStale"
 # The literal `attention-log.py` stores on a close with no answerer
 # (`hooks/attention-log.py` in `bborbe/claude`, `ANSWERER_NO_ANSWERER`). Duplicated here

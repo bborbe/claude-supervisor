@@ -75,7 +75,7 @@ read, which is `loop-unread`: `cannot-tell`, never `not-owner`.
 
 ## Cost
 
-One `session-liveness.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
+One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
 --state` (files only) per resolution. That is why `gate-owner-filter.py` asks once per arm about
 its own `--self` and never per poll — a caller on a hot path must cache, not re-resolve.
 
@@ -281,7 +281,7 @@ def verdict_of(session: str, loop: str) -> tuple:
 def session_verdict(sid: str) -> str:
     """`LIVE` / `ABSENT` / `UNKNOWN` / `AMBIGUOUS` / `MALFORMED`, from the instrument.
 
-    ⚠️ **Read the exit code, never the text.** `session-liveness.py` prints `LIVE` to stdout and
+    ⚠️ **Read the exit code, never the text.** `liveness-oracle.py` prints `LIVE` to stdout and
     every other verdict to stderr, so a stdout scan collapses them all to `UNKNOWN` — which is
     what made `ABSENT` unreachable in `topic-keepalive.py` until 2026-10-30, and `ABSENT` is the
     only verdict that licenses a resume.
@@ -291,7 +291,7 @@ def session_verdict(sid: str) -> str:
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "session-liveness.py"), "--check", sid],
+            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"), "--check", sid],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):
@@ -321,7 +321,7 @@ def live_session_names() -> "set[str] | None":
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "session-liveness.py"),
+            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"),
              "--list", "--json"],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
@@ -457,7 +457,7 @@ def page_session_id(fm: str) -> str:
 
     ⚠️ **Every spelling of "no id" is `""` here, and this is the only place that decides it.**
     `scalar()` returns the literal text after the colon, so `claude_session_id: null` arrives
-    as four non-empty characters — and `session-liveness.py`'s `is_session_id` admits any
+    as four non-empty characters — and `liveness-oracle.py`'s `is_session_id` admits any
     lowercase prefix *by design* (it must accept the 12-char recovery prefix its own
     `AMBIGUOUS` verdict hands back). The probe therefore answers `ABSENT`, and `ABSENT` is the
     one verdict that licenses a resume, so a page carrying `null` was resumed as if it named a

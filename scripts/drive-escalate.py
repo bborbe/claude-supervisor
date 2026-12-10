@@ -54,7 +54,7 @@ DEFAULT_THRESHOLD_SECONDS = 24 * 60 * 60
 HERE = os.path.dirname(os.path.abspath(__file__))
 DECLARED_WAIT = os.path.join(HERE, "declared-wait.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
-LIVENESS_SCRIPT = os.path.join(HERE, "session-liveness.py")
+LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: `~/.claude/state/fleet-drive/waits.json`, beside the drive ledger but never written
 #: by it. The env override is what lets the tests exercise a tmp store.
@@ -203,9 +203,9 @@ def live_sessions(script=None):
             timeout=PROBE_TIMEOUT * 4,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return None, "session-liveness.py --list failed: %s" % exc
+        return None, "liveness-oracle.py --list failed: %s" % exc
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "session-liveness.py --list refused"
+        return None, (out.stderr or "").strip() or "liveness-oracle.py --list refused"
     ids = set()
     for line in (out.stdout or "").splitlines():
         token = line.split()[0] if line.split() else ""
