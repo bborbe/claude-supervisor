@@ -66,8 +66,8 @@ check-spawn-target: $(CHECK_BIN)
 check-open-hand-run:
 	@python3 scripts/check-open-hand-run.py
 
-check-worker-target:
-	@python3 scripts/check-worker-target.py
+check-worker-target: $(CHECK_BIN)
+	@$(CHECK_BIN) worker-target
 
 check-recording-step:
 	@python3 scripts/check-recording-step.py
@@ -130,8 +130,8 @@ check-handback-size:
 check-round-gate-exit-code: $(CHECK_BIN)
 	@$(CHECK_BIN) round-gate-exit-code
 
-check-round-overlap:
-	@python3 scripts/check-round-overlap.py
+check-round-overlap: $(CHECK_BIN)
+	@$(CHECK_BIN) round-overlap
 
 check-drive-ledger-writes:
 	@python3 scripts/check-drive-ledger-writes.py
@@ -173,8 +173,8 @@ check-headless-reap-close:
 # and 5c are exactly that — yet they are the only two rows that ACT. Without the carve-out the
 # round delegates them read-only and prints a count it was told to print — measured 2026-11-01, a
 # round instructed its sub-agent to print `opened=0` and resumed none of the 8 rows it read `resume`.
-check-acting-legs:
-	@python3 scripts/check-acting-legs.py
+check-acting-legs: $(CHECK_BIN)
+	@$(CHECK_BIN) acting-legs
 
 # The open leg hands `/supervisor:open` the row's raw `name`, never the `shlex.quote`d `action`:
 # `Skill` runs no shell, so the escape survives literally and an apostrophe title reads as
