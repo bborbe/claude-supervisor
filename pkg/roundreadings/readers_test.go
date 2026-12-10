@@ -25,6 +25,34 @@ func TestRoundReadings(t *testing.T) {
 	ginkgo.RunSpecs(t, "roundreadings suite")
 }
 
+// Parity for the three `gate-owner-filter.py` readers, asserted against the
+// fixture captured from the Python (`testdata/cmdhelpers/capture_batch9.py`)
+// before it was deleted.
+//
+// ⚠️ The fixture is the oracle and is never regenerated from this code — that
+// would make the comparison self-referential.
+type readerCase struct {
+	Name     string                   `json:"name"`
+	Call     string                   `json:"call"`
+	Files    map[string]string        `json:"files"`
+	Pane     string                   `json:"pane"`
+	Items    []map[string]interface{} `json:"items"`
+	Keys     []string                 `json:"keys"`
+	Store    interface{}              `json:"store"`
+	Endpoint string                   `json:"endpoint"`
+	Expect   interface{}              `json:"expect"`
+}
+
+func loadReaderCases() []readerCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_readers.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []readerCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
+
 // asJSON re-encodes a value so it can be compared with the fixture's own
 // decoding — a []Item and a []interface{} holding the same content are different
 // Go values, and gomega.Equal would refuse them.
@@ -36,12 +64,81 @@ func asJSON(value interface{}) interface{} {
 	return decoded
 }
 
-// waitCase is one session-log set and the external-wait answer the Python gave.
-type waitCase struct {
-	Name       string                              `json:"name"`
-	SessionIDs []string                            `json:"session_ids"`
-	Logs       map[string][]map[string]interface{} `json:"logs"`
-	Expect     string                              `json:"expect"`
+// maskTS replaces each record's `ts` with the fixture's placeholder. The store
+// reader stamps the wall clock, which no fixture can pin; every other field and
+// the record count are still compared.
+func maskTS(value interface{}) interface{} {
+	records, ok := value.([]interface{})
+	if !ok {
+		return value
+	}
+	masked := make([]interface{}, 0, len(records))
+	for _, record := range records {
+		fields, ok := record.(map[string]interface{})
+		if !ok {
+			masked = append(masked, record)
+			continue
+		}
+		copied := make(map[string]interface{}, len(fields))
+		for key, field := range fields {
+			copied[key] = field
+		}
+		copied["ts"] = "<NOW>"
+		masked = append(masked, copied)
+	}
+	return masked
+}
+
+func toItems(rows []map[string]interface{}) []Item {
+	items := make([]Item, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, Item(row))
+	}
+	return items
+}
+
+// headlessResult runs one store case and returns `[records, errorOrNull]` in the
+// fixture's own shape. The Python's message text is platform-specific and is not
+// compared; what the fixture pins is that a failure was NAMED rather than read
+// as an empty result.
+func headlessResult(test readerCase) []interface{} {
+	endpoint := test.Endpoint
+	if test.Store != nil {
+		body, err := json.Marshal(test.Store)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		server := httptest.NewServer(http.HandlerFunc(
+			func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write(body)
+			}))
+		defer server.Close()
+		endpoint = server.URL
+	}
+	records, message := HeadlessItemsChecked(context.Background(), test.Keys, endpoint, nil)
+	masked := maskTS(asJSON(records))
+	if message == "" {
+		return []interface{}{masked, nil}
+	}
+	// Two shapes, because two kinds of failure: a wording BOTH sides share (the
+	// non-list body) is compared verbatim, while a transport failure carries the
+	// platform's own error text and the fixture pins only that one was named.
+	expected, _ := test.Expect.([]interface{})
+	if len(expected) == 2 {
+		if _, verbatim := expected[1].(string); verbatim {
+			return []interface{}{masked, message}
+		}
+	}
+	return []interface{}{masked, true}
+}
+
+func loadFeedCases() []feedCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_feed.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []feedCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
 }
 
 func loadWaitCases() []waitCase {
@@ -52,17 +149,6 @@ func loadWaitCases() []waitCase {
 	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
 	gomega.Expect(cases).NotTo(gomega.BeEmpty())
 	return cases
-}
-
-// flightCase is one registry/marker/transcript set and the verdict the Python gave.
-type flightCase struct {
-	Name       string                              `json:"name"`
-	SessionIDs []string                            `json:"session_ids"`
-	Registry   map[string]map[string]interface{}   `json:"registry"`
-	Markers    map[string]map[string]interface{}   `json:"markers"`
-	Ages       map[string]interface{}              `json:"ages"`
-	Ends       map[string][]map[string]interface{} `json:"ends"`
-	Expect     []string                            `json:"expect"`
 }
 
 func loadFlightCases() []flightCase {
@@ -77,14 +163,6 @@ func loadFlightCases() []flightCase {
 
 // flightNow is the `now` every captured in-flight case ran against.
 const flightNow = 1_000_000.0
-
-// livenessCase is one id set, the probe's per-id exit codes, and the verdict.
-type livenessCase struct {
-	Name       string                 `json:"name"`
-	SessionIDs []string               `json:"session_ids"`
-	Codes      map[string]interface{} `json:"codes"`
-	Expect     string                 `json:"expect"`
-}
 
 func loadLivenessCases() []livenessCase {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
@@ -106,12 +184,6 @@ type feedResponse struct {
 	Error   string                 `json:"error"`
 }
 
-type feedPanesCase struct {
-	Name      string                 `json:"name"`
-	Responses []feedResponse         `json:"responses"`
-	Expect    map[string]interface{} `json:"expect"`
-}
-
 func loadFeedPanesCases() []feedPanesCase {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
 		"round_readings_feedpanes.json"))
@@ -122,16 +194,6 @@ func loadFeedPanesCases() []feedPanesCase {
 	return cases
 }
 
-type feedPayloadCase struct {
-	Name   string      `json:"name"`
-	Body   interface{} `json:"body"`
-	Status interface{} `json:"status"`
-	Expect struct {
-		OK    bool `json:"ok"`
-		Items int  `json:"items"`
-	} `json:"expect"`
-}
-
 func loadFeedPayloadCases() []feedPayloadCase {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
 		"round_readings_feedpayload.json"))
@@ -140,6 +202,67 @@ func loadFeedPayloadCases() []feedPayloadCase {
 	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
 	gomega.Expect(cases).NotTo(gomega.BeEmpty())
 	return cases
+}
+
+func loadGatedCases() gatedFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_gated.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture gatedFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Verdict).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Gated).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
+// feedCase is one who-needs-me payload and the reduction the Python produced.
+type feedCase struct {
+	Name    string                 `json:"name"`
+	Payload map[string]interface{} `json:"payload"`
+	Expect  map[string]interface{} `json:"expect"`
+}
+
+// waitCase is one session-log set and the external-wait answer the Python gave.
+type waitCase struct {
+	Name       string                              `json:"name"`
+	SessionIDs []string                            `json:"session_ids"`
+	Logs       map[string][]map[string]interface{} `json:"logs"`
+	Expect     string                              `json:"expect"`
+}
+
+// flightCase is one registry/marker/transcript set and the verdict the Python gave.
+type flightCase struct {
+	Name       string                              `json:"name"`
+	SessionIDs []string                            `json:"session_ids"`
+	Registry   map[string]map[string]interface{}   `json:"registry"`
+	Markers    map[string]map[string]interface{}   `json:"markers"`
+	Ages       map[string]interface{}              `json:"ages"`
+	Ends       map[string][]map[string]interface{} `json:"ends"`
+	Expect     []string                            `json:"expect"`
+}
+
+// livenessCase is one id set, the probe's per-id exit codes, and the verdict.
+type livenessCase struct {
+	Name       string                 `json:"name"`
+	SessionIDs []string               `json:"session_ids"`
+	Codes      map[string]interface{} `json:"codes"`
+	Expect     string                 `json:"expect"`
+}
+
+type feedPanesCase struct {
+	Name      string                 `json:"name"`
+	Responses []feedResponse         `json:"responses"`
+	Expect    map[string]interface{} `json:"expect"`
+}
+
+type feedPayloadCase struct {
+	Name   string      `json:"name"`
+	Body   interface{} `json:"body"`
+	Status interface{} `json:"status"`
+	Expect struct {
+		OK    bool `json:"ok"`
+		Items int  `json:"items"`
+	} `json:"expect"`
 }
 
 // gatedFixture is the verdict and join cases, captured from the Python.
@@ -173,18 +296,70 @@ type gatedCase struct {
 	} `json:"expect"`
 }
 
-func loadGatedCases() gatedFixture {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_gated.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var fixture gatedFixture
-	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
-	gomega.Expect(fixture.Verdict).NotTo(gomega.BeEmpty())
-	gomega.Expect(fixture.Gated).NotTo(gomega.BeEmpty())
-	return fixture
-}
+var _ = ginkgo.Describe("round-readings", func() {
+	ginkgo.It("matches the captured Python output", func() {
+		for _, test := range loadReaderCases() {
+			switch test.Call {
+			case "log_items":
+				directory := ginkgo.GinkgoT().TempDir()
+				for name, text := range test.Files {
+					gomega.Expect(os.WriteFile(filepath.Join(directory, name),
+						[]byte(text), 0o600)).To(gomega.Succeed())
+				}
+				gomega.Expect(asJSON(LogItems(directory))).To(
+					gomega.Equal(asJSON(test.Expect)), test.Name)
 
-var _ = ginkgo.Describe("round-readings verdicts", func() {
+			case "newest_item_for_pane":
+				record, found := NewestItemForPane(test.Pane, toItems(test.Items))
+				if test.Expect == nil {
+					gomega.Expect(found).To(gomega.BeFalse(), test.Name)
+					continue
+				}
+				gomega.Expect(found).To(gomega.BeTrue(), test.Name)
+				gomega.Expect(asJSON(record)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+
+			case "session_for_pane":
+				sessionID, found := SessionForPane(test.Pane, toItems(test.Items))
+				if test.Expect == nil {
+					gomega.Expect(found).To(gomega.BeFalse(), test.Name)
+					continue
+				}
+				gomega.Expect(found).To(gomega.BeTrue(), test.Name)
+				gomega.Expect(sessionID).To(gomega.Equal(test.Expect), test.Name)
+
+			case "headless_items_checked":
+				gomega.Expect(asJSON(headlessResult(test))).To(
+					gomega.Equal(asJSON(test.Expect)), test.Name)
+
+			default:
+				ginkgo.Fail("unknown call in fixture: " + test.Call)
+			}
+		}
+	})
+	ginkgo.It("touches no store when no key is headless", func() {
+		// A round whose rows are all pane-keyed must not read the store at all.
+		records, message := HeadlessItemsChecked(
+			context.Background(), []string{"1908"}, "http://127.0.0.1:1", nil)
+		gomega.Expect(records).To(gomega.BeEmpty())
+		gomega.Expect(message).To(gomega.BeEmpty())
+	})
+	ginkgo.It("reduces the who-needs-me payload like the Python did", func() {
+		for _, test := range loadFeedCases() {
+			feed := FeedFromPayload(test.Payload)
+			actual := map[string]interface{}{
+				"panes":         feed.Panes,
+				"owners":        feed.Owners,
+				"orphan_owners": feed.OrphanOwners,
+				"state":         feed.State,
+			}
+			if feed.Error == "" {
+				actual["error"] = nil
+			} else {
+				actual["error"] = feed.Error
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
 	ginkgo.It("answers external-wait like the Python did, newest Stop wins", func() {
 		for _, test := range loadWaitCases() {
 			directory := ginkgo.GinkgoT().TempDir()
