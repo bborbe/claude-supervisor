@@ -120,7 +120,7 @@ var _ = ginkgo.Describe("batch-6a checks on the shipped tree", func() {
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
 			"drive-audit-budget ok: `check drive-audit-budget` is the bound's one home, agents/goal-drive.md " +
-				"names it 3 time(s), all 3 branch tokens survive, the bound's value is stated " +
+				"names it 2 time(s), all 3 branch tokens survive, the bound's value is stated " +
 				"nowhere in the prose, and clause (1)'s row-cap prohibition is intact\n"))
 	})
 

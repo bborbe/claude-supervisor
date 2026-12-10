@@ -64,4 +64,76 @@ var _ = ginkgo.Describe("drive-audit-budget --value", func() {
 		gomega.Expect(code).To(gomega.Equal(2))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("--audited is negative: -1"))
 	})
+
+	// The boundary is the whole contract: 899 is inside the bound, 900 and 901 are past it.
+	// A port that read `>` instead of `>=` would let one more dispatch run at exactly the
+	// bound, which is the off-by-one the deleted Python's suite pinned.
+	ginkgo.It("continues at 899s, one second inside the bound", func() {
+		stdout, stderr, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:14:59Z")
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).To(gomega.Equal("CONTINUE elapsed=899s remaining=1s audited=0/?\n"))
+	})
+
+	ginkgo.It("stops at exactly 900s, the bound itself", func() {
+		stdout, stderr, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:15:00Z")
+		gomega.Expect(code).To(gomega.Equal(3), stderr)
+		gomega.Expect(stdout).To(gomega.Equal(
+			"TERMINAL: drive audit budget exhausted -- elapsed 900s >= budget 900s; " +
+				"audited 0/? rows, 0 left unaudited -- reported as a failure, never a hold\n"))
+	})
+
+	ginkgo.It("stops at 901s, one second past the bound", func() {
+		stdout, stderr, code := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:15:01Z")
+		gomega.Expect(code).To(gomega.Equal(3), stderr)
+		gomega.Expect(stdout).To(gomega.ContainSubstring("elapsed 901s >= budget 900s"))
+	})
+
+	// The default is a value, not an absence: omitting --budget-seconds must behave exactly
+	// as passing 900 does, so a port that defaulted to "no bound" cannot pass this.
+	ginkgo.It("defaults the bound to 900s rather than to no bound", func() {
+		implicit, _, implicitCode := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:05:00Z")
+		explicit, _, explicitCode := value("--started-at", "2026-12-10T10:00:00Z",
+			"--now", "2026-12-10T10:05:00Z", "--budget-seconds", "900")
+		gomega.Expect(implicitCode).To(gomega.Equal(explicitCode))
+		gomega.Expect(implicit).To(gomega.Equal(explicit))
+	})
+
+	// A refused read is not a verdict, so it must print no verdict: a REFUSED that also
+	// wrote a CONTINUE line would be read as a bound by every caller that parses stdout.
+	ginkgo.It("writes no verdict to stdout when it refuses", func() {
+		for _, args := range [][]string{
+			{},
+			{"--started-at", "not-a-stamp"},
+			{"--started-at", "2026-12-10T10:00:00Z", "--audited", "-1"},
+			{"--started-at", "2026-12-10T10:00:00Z", "--budget-seconds", "0"},
+			{"--started-at", "2026-12-10T12:00:00Z", "--now", "2026-12-10T10:00:00Z"},
+			{"--started-at", "2026-12-10T10:00:00Z", "--nonsense", "1"},
+		} {
+			stdout, stderr, code := value(args...)
+			gomega.Expect(code).To(gomega.Equal(2), "args %v", args)
+			gomega.Expect(stdout).To(gomega.BeEmpty(), "args %v", args)
+			gomega.Expect(stderr).To(gomega.ContainSubstring("REFUSED"), "args %v", args)
+		}
+	})
+})
+
+// The tool mode runs from the leg's own working directory -- a vault, with no go.mod above
+// it. The dispatcher must not refuse it there, and must still refuse a tree-reading check.
+var _ = ginkgo.Describe("rootless tool mode", func() {
+	ginkgo.It("exempts only the drive-audit-budget tool mode from the repository root", func() {
+		gomega.Expect(rootlessInvocation([]string{"drive-audit-budget", "--value"})).To(gomega.BeTrue())
+		gomega.Expect(rootlessInvocation([]string{"drive-audit-budget",
+			"--value", "--started-at", "x"})).To(gomega.BeTrue())
+
+		// The bare assertion reads agents/goal-drive.md, so it still needs the root.
+		gomega.Expect(rootlessInvocation([]string{"drive-audit-budget"})).To(gomega.BeFalse())
+		gomega.Expect(rootlessInvocation([]string{"drive-audit-budget", "--started-at", "x"})).
+			To(gomega.BeFalse())
+		gomega.Expect(rootlessInvocation([]string{"budget", "--value"})).To(gomega.BeFalse())
+		gomega.Expect(rootlessInvocation(nil)).To(gomega.BeFalse())
+	})
 })

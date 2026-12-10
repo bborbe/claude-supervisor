@@ -16,10 +16,14 @@ const (
 	// driveAuditBudgetDrive is the one file allowed to name the script and carry the clause.
 	driveAuditBudgetDrive = "agents/goal-drive.md"
 
-	// driveAuditBudgetScript is the script's name, as the clause must call it.
 	// driveAuditBudgetScript is the command the leg must name. It is the Go form now, so the
 	// clause tracks what the leg actually runs rather than a deleted script path.
 	driveAuditBudgetScript = "check drive-audit-budget"
+
+	// driveAuditBudgetValueHome is where the bound's value now lives: a source location, not
+	// a command. The Python constant `DEFAULT_BUDGET_SECONDS` moved into this Go file, so the
+	// clause's single-home pointer has to name the Go constant.
+	driveAuditBudgetValueHome = "the driveAuditBudgetDefaultSeconds constant in pkg/check/drive_audit_budget_value.go"
 
 	// driveAuditBudgetMinMentions is the call plus the constant's single-home reference.
 	driveAuditBudgetMinMentions = 2
@@ -89,10 +93,9 @@ func runDriveAuditBudget(root string, args []string, stdout, stderr io.Writer) i
 	// (d) the value is not restated. The constant's NAME may appear; its number may not.
 	if strings.Contains(body, driveAuditBudgetBoundValue) {
 		failures = append(failures, fmt.Sprintf(
-			"the bound's value `%s` appears in %s -- it has one home, the "+
-				"`DEFAULT_BUDGET_SECONDS` constant in scripts/%s, and a second copy is one a "+
-				"`grep` cannot tell from a real one",
-			driveAuditBudgetBoundValue, driveAuditBudgetDrive, driveAuditBudgetScript))
+			"the bound's value `%s` appears in %s -- it has one home, %s, and a second copy "+
+				"is one a `grep` cannot tell from a real one",
+			driveAuditBudgetBoundValue, driveAuditBudgetDrive, driveAuditBudgetValueHome))
 	}
 
 	// (e) the prohibition that makes the bound legal is still stated.
