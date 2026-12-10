@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.427.1
+## Unreleased
 
 - fix: **The flagged tick and the read endpoint abstain instead of publishing a count no read in this process produced.** After a restart the tick serves the row set the previous process persisted; it now skips the state publish for that tick and names the reason (`rows_stale=no-read-since-start`, or a separate `flagged-tick abstained:` line when a read also failed). The read endpoint stops serialising `counts`, `total` and `rows` for any family with no measurement in this process, keeping the abstention's own `ticked_at` and naming it in `abstained`, so a `total=0` means exactly one thing: a read completed here and found no eligible row. Change set: `pkg/flagged_tick.go`, `pkg/flagged_row_state.go`, `pkg/handler/flagged_states.go`, `pkg/flagged_row_state_test.go`, `pkg/handler/flagged_states_test.go`, `CHANGELOG.md`. Task: 910c767c-1b2c-4d72-9c5b-fd74aacfbfaa
+
+## v0.427.1
+
 - chore: **`scripts/spawn-goal.py` is removed as dead code.** Nothing invokes it — its only reader was `scripts/transport-read-check.py`, whose two entries (and the `sg` fixture/drive pair) are retired with a note. Deleting a script nothing calls removes the interpreter start without adding a Go subcommand with no user.
 ## v0.427.0
 
