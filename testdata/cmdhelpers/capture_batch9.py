@@ -642,6 +642,108 @@ def main():
                     "orphan_owners": [], "state": "partial"}),
     ]
 
+    # -- later_success / _iso_epoch / denial_still_blocks / freshest age ----
+    T1 = "aaaa1111-1111-4111-8111-111111111111"
+
+    def transcript(blocks, timestamp="2026-12-10T10:00:00Z"):
+        return {"type": "assistant", "timestamp": timestamp,
+                "message": {"content": blocks}}
+
+    def tool_use(use_id, name):
+        return {"type": "tool_use", "id": use_id, "name": name}
+
+    def tool_result(use_id, is_error=False):
+        block = {"type": "tool_result", "tool_use_id": use_id}
+        if is_error:
+            block["is_error"] = True
+        return block
+
+    def success_case(name, sid, tool, since_ts, records, write=True):
+        with tempfile.TemporaryDirectory() as d:
+            if write:
+                project = os.path.join(d, "proj")
+                os.makedirs(project)
+                with open(os.path.join(project, "%s.jsonl" % sid), "w",
+                          encoding="utf-8") as fh:
+                    for record in records:
+                        fh.write(json.dumps(record) + "\n")
+            return {"name": name, "sid": sid, "tool": tool, "since_ts": since_ts,
+                    "records": records, "write": write,
+                    "expect": round_readings.later_success(sid, tool, since_ts, d)}
+
+    SINCE = 1000.0
+    success_cases = [
+        success_case("success_after_since", T1, "Bash", SINCE,
+                     [transcript([tool_use("u1", "Bash")]),
+                      transcript([tool_result("u1")])]),
+        success_case("success_before_since", T1, "Bash", SINCE,
+                     [transcript([tool_use("u1", "Bash")]),
+                      transcript([tool_result("u1")],
+                                 timestamp="1970-01-01T00:00:01Z")]),
+        success_case("success_is_error_skipped", T1, "Bash", SINCE,
+                     [transcript([tool_use("u1", "Bash")]),
+                      transcript([tool_result("u1", is_error=True)])]),
+        success_case("success_other_tool_skipped", T1, "Bash", SINCE,
+                     [transcript([tool_use("u1", "Read")]),
+                      transcript([tool_result("u1")])]),
+        success_case("success_unknown_tool_skipped", T1, "Bash", SINCE,
+                     [transcript([tool_result("u1")])]),
+        success_case("success_no_transcript", T1, "Bash", SINCE, [], write=False),
+        # No transcript is written: the separator is refused BEFORE any glob, which
+        # is the property under test.
+        success_case("success_sid_has_separator", "../etc/passwd", "Bash", SINCE, [],
+                     write=False),
+        success_case("success_empty_sid", "", "Bash", SINCE, []),
+    ]
+
+    epoch_cases = [{"name": "epoch_" + str(i), "value": value,
+                    "expect": round_readings._iso_epoch(value)}
+                   for i, value in enumerate([
+                       "2026-12-10T10:00:00Z", "2026-12-10T10:00:00+01:00",
+                       "", None, 42, "not-a-date"])]
+
+    def still_case(name, sid, rec, now, records):
+        with tempfile.TemporaryDirectory() as d:
+            project = os.path.join(d, "proj")
+            os.makedirs(project)
+            with open(os.path.join(project, "%s.jsonl" % sid), "w", encoding="utf-8") as fh:
+                for record in records:
+                    fh.write(json.dumps(record) + "\n")
+            # The marker file carries the ts so `marker_ts` reads it, not the mtime.
+            with open(os.path.join(d, "%s.denial.json" % sid), "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+            return {"name": name, "sid": sid, "rec": rec, "now": now,
+                    "records": records,
+                    "expect": round_readings.denial_still_blocks(sid, rec, d, now, d)}
+
+    NOW = 10_000.0
+    still_cases = [
+        still_case("still_no_tool_keeps", T1, {"ts": NOW - 10}, NOW, []),
+        still_case("still_past_ttl_clears", T1,
+                   {"ts": NOW - round_readings.DENIAL_TTL - 1, "tool": "Bash"}, NOW, []),
+        still_case("still_no_success_keeps", T1, {"ts": NOW - 10, "tool": "Bash"}, NOW, []),
+        still_case("still_success_clears", T1, {"ts": NOW - 10, "tool": "Bash"}, NOW,
+                   [transcript([tool_use("u1", "Bash")], timestamp="2026-12-10T12:00:00Z"),
+                    transcript([tool_result("u1")], timestamp="2026-12-10T12:00:00Z")]),
+    ]
+
+    def fresh_case(name, ids, ages):
+        got = round_readings._freshest_transcript_age(
+            ids, (None if ages is None else
+                  (lambda sid: ages.get(sid, float("inf")))))
+        recorded = {k: ("<UNREADABLE>" if v == float("inf") else v)
+                    for k, v in (ages or {}).items()}
+        return {"name": name, "ids": ids, "ages": recorded,
+                "no_callback": ages is None,
+                "expect": None if got is None else got}
+
+    fresh_cases = [
+        fresh_case("fresh_no_callback", [T1], None),
+        fresh_case("fresh_all_unreadable", [T1], {T1: float("inf")}),
+        fresh_case("fresh_one_value", [T1], {T1: 42}),
+        fresh_case("fresh_min_wins", [T1, "b"], {T1: 90, "b": 30}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -700,6 +802,16 @@ def main():
         json.dump({"verdict": verdict_cases, "gated": gated_cases}, handle,
                   separators=(",", ":"), sort_keys=True)
         handle.write("\n")
+    transcript_path = os.path.join(out, "round_readings_transcript.json")
+    with open(transcript_path, "w", encoding="utf-8") as handle:
+        json.dump({"success": success_cases, "epoch": epoch_cases,
+                   "still": still_cases, "fresh": fresh_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d success + %d epoch + %d still + %d fresh cases to %s"
+          % (len(success_cases), len(epoch_cases), len(still_cases),
+             len(fresh_cases), transcript_path))
+
     print("wrote %d verdict + %d gated cases to %s"
           % (len(verdict_cases), len(gated_cases), gated_path))
 

@@ -447,6 +447,7 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			}
 		}
 	})
+
 })
 
 // gatedFixture is the verdict and join cases, captured from the Python.
@@ -488,6 +489,150 @@ func loadGatedCases() gatedFixture {
 	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
 	gomega.Expect(fixture.Verdict).NotTo(gomega.BeEmpty())
 	gomega.Expect(fixture.Gated).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
+// The transcript readers are their own suite: they need real JSONL files on disk
+// rather than the scripted seams the first block uses, and a second Describe keeps
+// the declarations between the two blocks at top level where they belong.
+var _ = ginkgo.Describe("round-readings transcript readers", func() {
+	ginkgo.It("reads a later tool success from the transcript, three-valued", func() {
+		for _, test := range loadTranscriptCases().Success {
+			directory := ginkgo.GinkgoT().TempDir()
+			if test.Write {
+				project := filepath.Join(directory, "proj")
+				gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+				body := ""
+				for _, record := range test.Records {
+					encoded, err := json.Marshal(record)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
+					body += string(encoded) + "\n"
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(project, test.SID+".jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			value, known := LaterSuccess(test.SID, test.Tool, test.SinceTS, directory)
+			if test.Expect == nil {
+				gomega.Expect(known).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(known).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("parses only an ISO-8601 timestamp", func() {
+		for _, test := range loadTranscriptCases().Epoch {
+			value, ok := ISOTimestamp(test.Value)
+			if test.Expect == nil {
+				gomega.Expect(ok).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("keeps a denial in force unless the same tool succeeded or the TTL passed", func() {
+		for _, test := range loadTranscriptCases().Still {
+			directory := ginkgo.GinkgoT().TempDir()
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			body := ""
+			for _, record := range test.Records {
+				encoded, err := json.Marshal(record)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				body += string(encoded) + "\n"
+			}
+			gomega.Expect(os.WriteFile(filepath.Join(project, test.SID+".jsonl"),
+				[]byte(body), 0o600)).To(gomega.Succeed())
+			marker, err := json.Marshal(test.Record)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(filepath.Join(directory, test.SID+".denial.json"),
+				marker, 0o600)).To(gomega.Succeed())
+
+			gomega.Expect(DenialStillBlocks(test.SID, test.Record, directory,
+				test.Now, directory)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("takes the freshest readable transcript age", func() {
+		for _, test := range loadTranscriptCases().Fresh {
+			var callback func(string) float64
+			if !test.NoCallback {
+				ages := test.Ages
+				callback = func(sessionID string) float64 {
+					recorded, ok := ages[sessionID]
+					if !ok || recorded == "<UNREADABLE>" {
+						return math.Inf(1)
+					}
+					value, ok := recorded.(float64)
+					if !ok {
+						return math.Inf(1)
+					}
+					return value
+				}
+			}
+			value, found := FreshestTranscriptAge(test.IDs, callback)
+			if test.Expect == nil {
+				gomega.Expect(found).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(found).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+})
+
+// transcriptFixture is the four transcript-reader families' captured cases.
+type transcriptFixture struct {
+	Success []successCase `json:"success"`
+	Epoch   []epochCase   `json:"epoch"`
+	Still   []stillCase   `json:"still"`
+	Fresh   []freshCase   `json:"fresh"`
+}
+
+type successCase struct {
+	Name    string                   `json:"name"`
+	SID     string                   `json:"sid"`
+	Tool    string                   `json:"tool"`
+	SinceTS float64                  `json:"since_ts"`
+	Records []map[string]interface{} `json:"records"`
+	Write   bool                     `json:"write"`
+	Expect  interface{}              `json:"expect"`
+}
+
+type epochCase struct {
+	Name   string      `json:"name"`
+	Value  interface{} `json:"value"`
+	Expect interface{} `json:"expect"`
+}
+
+type stillCase struct {
+	Name    string                   `json:"name"`
+	SID     string                   `json:"sid"`
+	Record  map[string]interface{}   `json:"rec"`
+	Now     float64                  `json:"now"`
+	Records []map[string]interface{} `json:"records"`
+	Expect  bool                     `json:"expect"`
+}
+
+type freshCase struct {
+	Name       string                 `json:"name"`
+	IDs        []string               `json:"ids"`
+	Ages       map[string]interface{} `json:"ages"`
+	NoCallback bool                   `json:"no_callback"`
+	Expect     interface{}            `json:"expect"`
+}
+
+func loadTranscriptCases() transcriptFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_transcript.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture transcriptFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Success).NotTo(gomega.BeEmpty())
 	return fixture
 }
 
