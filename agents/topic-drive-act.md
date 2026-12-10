@@ -107,7 +107,7 @@ tier down. The sweep is the product; everything else is delegated.
      `Foo.md`, and never teach a reader a second shape: measured 2026-12-02, a `.md`-suffixed
      set made eight dispatched readers refuse, and the re-dispatch took the round to 1906.8 s
      wall time — past its tick, so the next tick was absorbed.
-   - **Readings** — `round-readings.py --subject "<goal>" --vault "<vault-root>" --tracked
+   - **Readings** — `claude-wrapper round-readings --subject "<goal>" --vault "<vault-root>" --tracked
      "<the tracked-set path>" --interval <seconds>`. The sweep reader **refuses** without a
      per-goal readings file (measured 2026-11-24: `REFUSED: no readings for <goal> — … does
      not exist`), so this call is not optional.
