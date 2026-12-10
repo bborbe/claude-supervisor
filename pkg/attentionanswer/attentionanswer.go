@@ -89,6 +89,13 @@ type Item struct {
 	AnswerMechanism string `json:"answer_mechanism"`
 	InterruptClass  string `json:"interrupt_class"`
 	ProducerID      string `json:"producer_id"`
+	// Options are the labels a pick offers, in the card's own order.
+	Options []Option `json:"options"`
+}
+
+// Option is one selectable label on a card.
+type Option struct {
+	Label string `json:"label"`
 }
 
 // RegistryEntry is one session-registry record, modelled to the fields the join reads.
@@ -339,6 +346,37 @@ func postJSON(ctx context.Context, cfg Config, url string, body []byte, target a
 		return nil
 	}
 	return errors.Wrap(ctx, json.Unmarshal(answer, target), "decode store response")
+}
+
+// newJSONRequest builds a POST request carrying body as JSON.
+func newJSONRequest(ctx context.Context, url string, body []byte) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(
+		ctx, http.MethodPost, url, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "build request")
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return request, nil
+}
+
+// doJSON sends request and decodes the response into target.
+func doJSON(cfg Config, request *http.Request, target any) error {
+	response, err := client(cfg).Do(request)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return &StatusError{Code: response.StatusCode, Body: body}
+	}
+	if target == nil {
+		return nil
+	}
+	return errors.Wrap(request.Context(), json.Unmarshal(body, target), "decode store response")
 }
 
 // client returns the configured client, or one bounded by the timeout.
