@@ -11,6 +11,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
+## v0.436.0
+
+- feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
 - feat: **batch 5a2 of the make-lint-checks port runs as Go.** `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their four `.py` scripts plus three tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5a2_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.435.0
