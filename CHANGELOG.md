@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the sweep gate folds the attention event logs incrementally instead of re-parsing all 10,285 of them twice per subject per tick.** `pkg/sweepgate/event_log_cache.go` keeps a per-file fold keyed on `(path, size, mtime)` plus a byte offset: an unchanged file is served without an open, a grown file folds only the appended bytes (guarded by the newline the previous fold ended on), a shrink or same-size mtime move re-folds from zero, a deleted file is dropped, and an incomplete trailing line is held back until its newline lands. `Config.events` carries one read per subject tick, shared by `ReadFeed` and `OpenCards`; per subject, not per pass, because a pass over 13 subjects runs ~4 minutes and a pass-wide snapshot would hand the last subject a feed that stale. `foldEventLog` now shares `foldLines`/`foldRecords` so both paths fold identically. Before: `logItems` was 43.3 % of `alloc_space` and GC 52.7 % of the daemon's CPU. Task: 3F466C22-A648-42AE-8EC3-6B0826DE7F76
+
 ## v0.439.0
 
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
