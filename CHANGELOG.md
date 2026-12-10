@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/spawn-goal.py` is removed as dead code.** Nothing invokes it — its only reader was `scripts/transport-read-check.py`, whose two entries (and the `sg` fixture/drive pair) are retired with a note. Deleting a script nothing calls removes the interpreter start without adding a Go subcommand with no user.
+
 ## v0.427.0
 
 - fix: **a board answer for an earlier call can no longer release the park that is current now.** `BoardDelivery.deliver` joins a store answer to a park by producer, and one producer runs many parks over its life. A card that named its gate was refused when the id differed, but a card carrying **no** `request_id` — every permission card the child's hook produces, and every card answered before the answer route carried one — settled whatever park happened to be current on decision + freshness + arm-guard alone. It is now joined by the call it displays: the card's `<Tool>: <detail>` payload must equal the park's own call rendered through the hook's redaction (`redactCardText`), compared exactly and never by prefix. A card whose call differs, whose payload the store truncated, or whose tool detail cannot be reproduced is refused and recorded `park-mismatch` instead of settled on the session match. A card that names its gate is unchanged — the id still decides alone. A message card carries no command, so the freshness guard remains its only join. Change set: `pkg/board.go`, `pkg/card_call.go`, `pkg/board_test.go`, `CHANGELOG.md`. Task: 651ca141-261f-40bf-bc19-088faf80cc44
