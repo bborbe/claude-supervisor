@@ -28,18 +28,26 @@ type Func func(root string, args []string, stdout, stderr io.Writer) int
 var registry = map[string]Func{
 	"acting-legs":          runActingLegs,
 	"bucket-clause":        runBucketClause,
+	"gate-class-order":     runGateClassOrder,
 	"goal-row-clause":      runGoalRowClause,
+	"handback-keys":        runHandbackKeys,
+	"handback-size":        runHandbackSize,
+	"headless-reap-close":  runHeadlessReapClose,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
 	"necessity-templates":  runNecessityTemplates,
+	"open-hand-run":        runOpenHandRun,
 	"own-parks-routing":    runOwnParksRouting,
 	"provenance-sentence":  runProvenanceSentence,
+	"recording-step":       runRecordingStep,
+	"spawn-mode":           runSpawnMode,
 	"spawn-target":         runSpawnTarget,
 	"round-gate-exit-code": runRoundGateExitCode,
 	"round-overlap":        runRoundOverlap,
 	"step-when":            runStepWhen,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,
+	"wrote-nothing":        runWroteNothing,
 }
 
 // Run dispatches one check by name and returns its exit code. An unknown or
