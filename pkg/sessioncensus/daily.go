@@ -52,8 +52,9 @@ type Activity struct {
 	IdleExcludingTestSessions int
 	RulePrefixes              []string
 	RulePattern               string
-	// Sessions is deliberately NOT here: RenderDaily never reads it. The
-	// probe's per-session rows belong to prompt 3's Activity type.
+	// Sessions is the probe's per-session rows in its own order. The daily
+	// tick filters this slice to the idle, non-test-harness population.
+	Sessions []ActivitySession
 }
 
 // IdleSession is one row of the entry's two lists. Parked is the reason the

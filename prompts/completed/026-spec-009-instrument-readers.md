@@ -1,8 +1,13 @@
 ---
-status: approved
+status: completed
 spec: [009-session-census-daily-tick]
+summary: Added the day-end census' three instruments (in-process status split and anchors, bounded session-activity.py and reap-closer.py readers) plus the three-arm parked classifier, with specs and a CHANGELOG bullet.
+execution_id: claude-supervisor-census-daily-exec-026-spec-009-instrument-readers
+dark-factory-version: v0.201.3
 created: "2026-12-10T20:40:00Z"
 queued: "2026-12-10T19:38:38Z"
+started: "2026-12-10T20:14:17Z"
+completed: "2026-12-10T20:19:40Z"
 ---
 
 # pkg/sessioncensus: the three instruments and the parked classifier
