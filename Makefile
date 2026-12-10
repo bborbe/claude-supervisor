@@ -122,8 +122,8 @@ check-handback-keys: $(CHECK_BIN)
 # The hand-back contract's ≤ 1 KB cap was prose only until 2026-11-17 — every leg could exceed
 # it on every round and nothing failed. This measures each registered leg's own `<output_format>`
 # fence (minus the lines the contract declares variable) against the cap.
-check-handback-size:
-	@python3 scripts/check-handback-size.py
+check-handback-size: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-size
 
 # The round's hand-back must read the gate's exit code. Pins that the `check-handback-size.py`
 # invocation is not piped, captures `gate_rc=$?`, and is not deleted — an unread `$?` is silent.

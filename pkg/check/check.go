@@ -29,6 +29,7 @@ var registry = map[string]Func{
 	"bucket-clause":        runBucketClause,
 	"goal-row-clause":      runGoalRowClause,
 	"handback-keys":        runHandbackKeys,
+	"handback-size":        runHandbackSize,
 	"inflight-limb":        runInflightLimb,
 	"manager-proposal-row": runManagerProposalRow,
 	"necessity-templates":  runNecessityTemplates,
