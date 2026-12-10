@@ -1056,8 +1056,8 @@ const RefusalAdmissionCapped = "admission-capped"
 //     a session that came back between ticks reads LIVE and is left alone.
 //   - topic-declared — a topicless goal belongs to `topicless-goal-keepalive.py`;
 //     admitting it here would double-spawn it.
-//   - not stopped, not deferred — a deliberate stand-down or a future-dated goal
-//     is a close, not a crash. This is the crash-vs-close distinction.
+//   - not deferred — a future-dated goal is a close, not a crash. This is the
+//     crash-vs-close distinction.
 //
 // Qualifying rows are ordered by priority (highest first), then by name for a
 // stable, deterministic tiebreak — no ended-at is available at this layer, so
