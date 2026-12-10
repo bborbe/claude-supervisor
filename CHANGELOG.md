@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the three live lint checks the Python inventory dispositioned `delete` now run as Go.** `check-round-split`, `check-takeover-tier` and `check-topic-goal-row-legend` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus two tests are deleted. The inventory's `delete` disposition rested on a zero-hit caller search that missed the Makefile, where all three are live quality-gate prerequisites (`Makefile:196` `check: … check-topic-goal-row-legend` with `Makefile:237` `test: check …`; `Makefile:260` `precommit:` lists `check-round-split` and `check-takeover-tier`), so deleting them without a replacement would have dropped three gates. Parity is pinned by `pkg/check/round_split_test.go`, `takeover_tier_test.go` and `topic_goal_row_legend_test.go` (fixture specs plus a shipped-tree spec per check). Task: 53f81648-47dc-44a6-9e5c-de7c9b3e45d4
+
 ## v0.437.0
 
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
