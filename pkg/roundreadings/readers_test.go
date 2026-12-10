@@ -791,7 +791,119 @@ var _ = ginkgo.Describe("round-readings transcript readers", func() {
 		_, err = os.Stat(target + ".tmp")
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue(), "no .tmp left behind")
 	})
+
+	ginkgo.It("reads a task file like the Python did", func() {
+		for _, test := range loadTaskCases().Tasks {
+			directory := ginkgo.GinkgoT().TempDir()
+			path := filepath.Join(directory, test.Filename)
+			gomega.Expect(os.WriteFile(path, []byte(test.Text), 0o600)).To(gomega.Succeed())
+			task, ok := ReadTask(path, stubGoalNames)
+			if test.Expect == nil {
+				gomega.Expect(ok).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
+			actual := map[string]interface{}{
+				"name":          task.Name,
+				"status":        task.Status,
+				"phase":         task.Phase,
+				"session":       task.Session,
+				"sessions":      task.Sessions,
+				"goals":         task.Goals,
+				"progress_hash": task.ProgressHash,
+				"blocked_by":    task.BlockedBy,
+				"met":           task.Met,
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
+
+	ginkgo.It("resolves tracked members by goal name and by task name", func() {
+		for _, test := range loadTaskCases().Resolve {
+			directory := ginkgo.GinkgoT().TempDir()
+			tasksDir := filepath.Join(directory, TasksDirname)
+			gomega.Expect(os.MkdirAll(tasksDir, 0o755)).To(gomega.Succeed())
+			for filename, text := range test.Files {
+				gomega.Expect(os.WriteFile(filepath.Join(tasksDir, filename),
+					[]byte(text), 0o600)).To(gomega.Succeed())
+			}
+			tracked, matched := ResolveTrackedByMember(directory, test.Members, stubGoalNames)
+			names := make([]string, 0, len(tracked))
+			for _, task := range tracked {
+				names = append(names, task.Name)
+			}
+			gomega.Expect(names).To(gomega.Equal(test.Expect.Tracked), test.Name)
+			gomega.Expect(matched).To(gomega.Equal(test.Expect.Matched), test.Name)
+		}
+	})
 })
+
+// stubGoalNames is the test's stand-in for goals-declaration.py's reader.
+//
+// ⚠️ It reads ONLY the `goals:` key's list items — the real reader's contract. A scan
+// over every `[[...]]` line in the frontmatter would admit `blocked_by`'s entries as
+// goals, which is the silent over-admission this stub must not reproduce.
+func stubGoalNames(frontmatter string) []string {
+	lines := strings.Split(frontmatter, "\n")
+	names := make([]string, 0, 4)
+	inGoals := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(line, "goals:") {
+			inGoals = true
+			continue
+		}
+		if !inGoals {
+			continue
+		}
+		if trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		if !strings.Contains(line, "[[") {
+			continue
+		}
+		parts := strings.SplitN(line, "[[", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		names = append(names, strings.SplitN(parts[1], "]]", 2)[0])
+	}
+	return names
+}
+
+// taskFixture is the read_task and resolve cases.
+type taskFixture struct {
+	Tasks   []taskCase    `json:"tasks"`
+	Resolve []resolveCase `json:"resolve"`
+}
+
+type taskCase struct {
+	Name     string                 `json:"name"`
+	Text     string                 `json:"text"`
+	Filename string                 `json:"filename"`
+	Expect   map[string]interface{} `json:"expect"`
+}
+
+type resolveCase struct {
+	Name    string            `json:"name"`
+	Files   map[string]string `json:"files"`
+	Members []string          `json:"members"`
+	Expect  struct {
+		Tracked []string `json:"tracked"`
+		Matched []string `json:"matched"`
+	} `json:"expect"`
+}
+
+func loadTaskCases() taskFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_task.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture taskFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Tasks).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Resolve).NotTo(gomega.BeEmpty())
+	return fixture
+}
 
 // verifyCase is one readings file and the refusal the Python produced.
 type verifyCase struct {

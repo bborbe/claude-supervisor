@@ -1012,6 +1012,113 @@ def main():
         verify_case("verify_ok_no_iso", {"recorded_at": VERIFY_NOW - 10}),
     ]
 
+    # -- read_task / resolve_tracked_by_member ----------------------------
+    # `goals-declaration.py` is stubbed through the module cache: it is a sibling
+    # script with its own port owner, and the Go side takes `goalNames` injected.
+    predispatch = load(scripts, "manager-predispatch.py", "manager_predispatch")
+    saved_goals = round_readings._MODS.get("goals-declaration")
+    round_readings._MODS["goals-declaration"] = _types.SimpleNamespace(
+        goal_names=lambda frontmatter: [
+            line.split("[[", 1)[1].split("]]", 1)[0]
+            for line in frontmatter.splitlines()
+            if "[[" in line and line.strip().startswith("-")],
+    )
+    try:
+        TASK_A = """---
+status: in_progress
+phase: execution
+claude_session_id: 11111111-1111-4111-8111-111111111111
+goals:
+    - '[[Goal A]]'
+metrics_sessions:
+    - session_id: 22222222-2222-4222-8222-222222222222
+      started_at: "2026-12-10T10:00:00+01:00"
+blocked_by:
+    - '[[Blocker One]]'
+---
+Tags: [[Task]]
+
+---
+# Success Criteria
+
+- [x] one
+- [ ] two
+- [ ] ~~[[Struck]]~~ — reason
+- [x] ~~[[Struck done]]~~ — reason
+
+# Progress
+
+- did a thing
+
+# Out of Scope
+
+- nothing
+"""
+        TASK_B = """---
+status: next
+goals:
+    - '[[Goal A]]'
+---
+# Progress
+
+- other
+"""
+        TASK_NO_FM = "no frontmatter here\n"
+        TASK_NO_PROGRESS = """---
+status: next
+---
+# Success Criteria
+
+- [ ] only
+"""
+
+        def task_case(name, text, filename="Task A.md", goal_names=None):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, filename)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                got = predispatch.read_task(path)
+            return {"name": name, "text": text, "filename": filename,
+                    "goal_names": goal_names,
+                    "expect": None if got is None else {
+                        "name": got["name"], "status": got["status"],
+                        "phase": got["phase"], "session": got["session"],
+                        "sessions": got["sessions"], "goals": got["goals"],
+                        "progress_hash": got["progress_hash"],
+                        "blocked_by": got["blocked_by"], "met": got["met"]}}
+
+        task_cases = [
+            task_case("task_full", TASK_A),
+            task_case("task_minimal", TASK_B, filename="Task B.md"),
+            task_case("task_no_frontmatter", TASK_NO_FM, filename="Bad.md"),
+            task_case("task_no_progress", TASK_NO_PROGRESS, filename="NoProg.md"),
+        ]
+
+        def resolve_case(name, files, members):
+            with tempfile.TemporaryDirectory() as d:
+                tasks_dir = os.path.join(d, "25 Tasks")
+                os.makedirs(tasks_dir)
+                for filename, text in files.items():
+                    with open(os.path.join(tasks_dir, filename), "w", encoding="utf-8") as fh:
+                        fh.write(text)
+                tracked, matched = predispatch.resolve_tracked_by_member(d, members)
+            return {"name": name, "files": files, "members": members,
+                    "expect": {"tracked": [t["name"] for t in tracked],
+                               "matched": matched}}
+
+        resolve_cases = [
+            resolve_case("resolve_by_goal",
+                         {"Task A.md": TASK_A, "Task B.md": TASK_B}, ["Goal A"]),
+            resolve_case("resolve_by_name", {"Task A.md": TASK_A}, ["Task A"]),
+            resolve_case("resolve_none", {"Task A.md": TASK_A}, ["Ghost"]),
+            resolve_case("resolve_no_tasks_dir", {}, ["Goal A"]),
+        ]
+    finally:
+        if saved_goals is None:
+            round_readings._MODS.pop("goals-declaration", None)
+        else:
+            round_readings._MODS["goals-declaration"] = saved_goals
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -1099,6 +1206,14 @@ def main():
         json.dump(verify_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d verify cases to %s" % (len(verify_cases), verify_path))
+
+    task_path = os.path.join(out, "round_readings_task.json")
+    with open(task_path, "w", encoding="utf-8") as handle:
+        json.dump({"tasks": task_cases, "resolve": resolve_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d task + %d resolve cases to %s"
+          % (len(task_cases), len(resolve_cases), task_path))
 
     print("wrote %d abort + %d channel cases to %s"
           % (len(abort_cases), len(channel_cases), channel_path))

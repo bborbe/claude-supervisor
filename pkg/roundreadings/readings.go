@@ -21,7 +21,7 @@ const ExitRefused = 3
 // writes, and a truncated JSON file would read as a refused round.
 func Write(path string, doc Document) (string, error) {
 	if directory := filepath.Dir(path); directory != "" && directory != "." {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
+		if err := os.MkdirAll(directory, 0o750); err != nil {
 			return "", err
 		}
 	}
@@ -30,7 +30,7 @@ func Write(path string, doc Document) (string, error) {
 		return "", err
 	}
 	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, append(body, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(temporary, append(body, '\n'), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.Rename(temporary, path); err != nil {
