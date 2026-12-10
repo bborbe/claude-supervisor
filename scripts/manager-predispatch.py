@@ -1669,9 +1669,10 @@ HOLDS_PATH = os.path.expanduser(
 def read_holds() -> dict:
     """The operator's session holds, keyed on session id. `{}` on any read failure.
 
-    Inlined rather than shelling out to session-holds.py: the plugin's scripts do not
-    import each other, and a subprocess dependency on a plugin path is a fail-open.
-    Reads are lock-free because the writer lands every change through `os.replace`.
+    Inlined rather than shelling out to `claude-wrapper session-holds`: the plugin's
+    scripts do not import each other, and a subprocess dependency on a plugin path is a
+    fail-open. Reads are lock-free because the writer lands every change through an
+    atomic rename.
 
     A missing or corrupt store reads as *nothing held*. Here that direction is the safe
     one: inventing a hold would move the digest and wake the loop for a hold nobody set,
@@ -1698,8 +1699,9 @@ def read_holds() -> dict:
 # `read_holds` above: the plugin's scripts do not import each other.
 
 # The WezTerm role map. Same variable the server reads (`server/config.mjs`) and
-# `session-holds.py` reads, so a test can point at a tmp map exactly as it already
-# points `SUPERVISOR_SESSION_HOLDS` at a tmp store.
+# the hold store's CLI (`claude-wrapper session-holds`) reads, so a test can point
+# at a tmp map exactly as it already points `SUPERVISOR_SESSION_HOLDS` at a tmp
+# store.
 ROLE_MAP = os.environ.get("SUPERVISOR_ROLE_MAP") or os.path.expanduser(
     "~/.cache/wezterm-role-map.json"
 )
