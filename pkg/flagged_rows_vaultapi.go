@@ -105,10 +105,19 @@ type subjectIndex struct {
 // are opposite answers — "nothing to do" versus "I do not know" — and a tick that
 // read an outage as an empty set would silently drop every row the operator
 // flagged. The caller decides: skip the tick, or serve the last good set.
-func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+// liveVerdictIndex reads the child table, heartbeats and registry once and
+// returns the two liveness indexes.
+//
+// The first error is a fatal child-table read. The second is the registry read
+// failure: it is NOT fatal to the reopen path (it makes every row UNKNOWN, which
+// the branch partition carries), but it IS fatal to the close path, which must
+// not close on no evidence. Returning them separately lets each caller decide.
+func (s VaultAPIFlaggedRowsSource) liveVerdictIndex(ctx context.Context) (
+	map[string]LivenessState, map[string]bool, error, error,
+) {
 	children, err := s.Supervisor.List(ctx)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "list children")
+		return nil, nil, nil, errors.Wrap(ctx, err, "list children")
 	}
 	var heartbeats []HeartbeatRow
 	if s.Heartbeats != nil {
@@ -116,12 +125,20 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			heartbeats = rows
 		}
 	}
+	verdicts, verdictErr := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
+	liveByID, liveByName := indexVerdicts(verdicts)
+	return liveByID, liveByName, verdictErr, nil
+}
+
+func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+	liveByID, liveByName, verdictErr, err := s.liveVerdictIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// A registry read failure is NOT fatal here: it makes every row's liveness
 	// UNKNOWN, which is an answer the branch partition already carries (`unknown`
 	// / `degraded`). Failing the whole scan would turn a probe outage into "no
 	// rows", the direction that silently drops work.
-	verdicts, verdictErr := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
-	liveByID, liveByName := indexVerdicts(verdicts)
 
 	// One unfiltered read per kind serves all three consumers — the subject index,
 	// the blocker statuses and the `running` union. Reading them per consumer cost
@@ -236,6 +253,96 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 		}
 	}
 	return rows, nil
+}
+
+// ClosableRows lists every task, goal or topic row whose page says its session
+// should not be running — `status: hold`, or an in-progress row deferred beyond
+// DeferredAutoCloseFloor — and whose recorded session is LIVE.
+//
+// It is the tick's auto-close candidate set, disjoint from Rows: a held row is
+// not `in_progress`, so Rows never returns it, and a deferred row Rows does
+// return is HELD there rather than opened. A row with no recorded session has
+// nothing to close and is dropped. Liveness is the same verdict Rows computes,
+// so a row whose session already ended is not offered a close.
+//
+// A task's own `defer_date` is read from its record endpoint (its list
+// projection does not serve it) and a task with none inherits its parent goal's,
+// exactly as rowForItem reads it. One unreadable task page is skipped, never
+// fatal: the close pass fails closed by not closing what it could not read.
+func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]ClosableRow, error) {
+	liveByID, _, verdictErr, err := s.liveVerdictIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if verdictErr != nil {
+		// An unreadable liveness source is not evidence of a live session. Closing
+		// on no evidence is the one thing the guards exist to prevent.
+		return nil, errors.Wrap(ctx, verdictErr, "liveness verdicts")
+	}
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	index := subjectIndexFrom(allByKind)
+	rows := make([]ClosableRow, 0)
+	for _, kind := range kindDirs {
+		for _, item := range allByKind[kind.Kind] {
+			row, ok := s.closableRow(ctx, kind.Kind, item, index, liveByID)
+			if ok {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
+}
+
+// closableRow projects one row into the close pass's vocabulary, or reports
+// that it is not closable.
+func (s VaultAPIFlaggedRowsSource) closableRow(
+	ctx context.Context,
+	kind string,
+	item VaultAPIRow,
+	index subjectIndex,
+	liveByID map[string]LivenessState,
+) (ClosableRow, bool) {
+	if strings.TrimSpace(item.SessionID) == "" {
+		return ClosableRow{}, false
+	}
+	if liveByID[item.SessionID] != LivenessLive {
+		return ClosableRow{}, false
+	}
+	base := ClosableRow{Kind: kind, Vault: item.Vault, Name: item.Title, SessionID: item.SessionID}
+	if item.Status == "hold" {
+		base.Reason = "hold"
+		base.Detail = "status: hold"
+		return base, true
+	}
+	if item.Status != "in_progress" {
+		return ClosableRow{}, false
+	}
+	deferDate := item.DeferDate
+	if kind == "task" {
+		// The task list projection serves no defer_date; the record endpoint does.
+		enriched, err := s.taskFields(ctx, item)
+		if err != nil {
+			return ClosableRow{}, false
+		}
+		deferDate = enriched.deferDate
+	}
+	if strings.TrimSpace(deferDate) == "" && kind == "task" {
+		deferDate = index.parentGoalDeferDate(item.Vault, item.Goals)
+	}
+	if strings.TrimSpace(deferDate) == "" {
+		return ClosableRow{}, false
+	}
+	if !sweepgate.DeferredBeyond(
+		s.now(), sweepgate.Task{DeferDate: deferDate}, DeferredAutoCloseFloor,
+	) {
+		return ClosableRow{}, false
+	}
+	base.Reason = "deferred"
+	base.Detail = deferDate
+	return base, true
 }
 
 // subjectIndex builds the goal → topic map and every subject's recorded manager

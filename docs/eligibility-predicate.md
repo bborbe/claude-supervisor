@@ -261,6 +261,36 @@ The recently-spawned guard covers a fresh open by **label** (the task name the l
 
 The predicate answers "which rows are eligible" across **every** configured vault, so its row set includes rows only another daemon can serve. The tick drops those before any of the guards above: a row whose vault family differs from the daemon's own is `skipped` with reason `foreign-vault` and never reaches the open batch. That reason is a selection-level skip, never one of the predicate's `refused` tokens — `refused` is a provenance verdict on the row, while a foreign row is perfectly eligible and merely belongs to a different daemon. See [`open-endpoint.md`](open-endpoint.md) § Vault-family guard for why the check cannot live only at open time.
 
+## Auto-close of a held or deferred row
+
+The reopen decision above holds a held or deferred row **down**. It does not
+close a session that is already **up** on that row: a held row is not
+`in_progress`, so it never enters the eligible set at all, and a deferred row is
+held rather than opened. The tick therefore runs a second, separate pass,
+`closeHeldAndDeferred`, before the open decision.
+
+Its candidate set is `ClosableRowSource.ClosableRows` — every task, goal or
+topic whose page is at `status: hold`, or `in_progress` with a `defer_date` more
+than `DeferredAutoCloseFloor` (15 minutes) out, and whose recorded session is
+LIVE. A row with no recorded session, or one whose session already ended, is not
+offered a close. A task's own `defer_date` is read from its record endpoint and
+inherits its parent goal's date when it has none, exactly as the reopen decision
+reads it.
+
+Each candidate is closed through `Stopper.CloseGuarded` — the Stop endpoint's
+close step alone, with the same guards and refusal tokens, and **without** the
+stand-down markers or the flag clear. The page is left otherwise untouched, so
+`running` stays set: the row reopens when the defer passes or the hold is lifted,
+because the reopen decision then finds `running` and no live session. A refused
+close is retried on the next tick. One line per attempt:
+
+```
+flagged-tick auto-close vault=<v> kind=<k> name="<page>" session=<sid> reason=<hold|deferred> result=<closed|refused:<token>> detail="…"
+```
+
+See [`stop-endpoint.md`](stop-endpoint.md) § Auto-close on a held or deferred
+row for the guard table and the refusal tokens.
+
 ## See also
 
 [`parked-waits.md`](parked-waits.md) is the page for the tick's other decision: whether an eligible row is held because its last session parked on something outside its control.

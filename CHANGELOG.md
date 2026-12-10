@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the flagged tick closes the live session of a held or beyond-floor deferred row.** A task, goal or topic at `status: hold`, or `in_progress` deferred more than `DeferredAutoCloseFloor` (15 minutes) out, no longer keeps its session holding a fleet slot until it exits or the operator presses Stop. A new pass, `closeHeldAndDeferred`, runs before the reopen decision — a held row never enters that decision's eligible set, and a deferred row is held there rather than opened — and closes each LIVE candidate through `Stopper.CloseGuarded`: the Stop endpoint's close step alone, with the same guards and refusal tokens (`gate-held`, `busy-target`, `live-workers`, `liveness-unknown`, `close-worker-unrunnable`), and **without** the stand-down markers or the flag clear. The page is otherwise untouched, so `running` stays set and the row reopens when the defer passes or the hold is lifted. A refused close is retried on the next tick, and every attempt writes one `flagged-tick auto-close …` line. `sweepgate.DeferredBeyond` answers "deferred with more than the floor left" for both timed and day-granular dates. Change set: `pkg/auto_close.go`, `pkg/flagged_tick.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/sweepgate/bucket.go`, `pkg/managerfleet/stop.go`, `main.go`, `main_jobs.go`, tests, `docs/stop-endpoint.md`, `docs/eligibility-predicate.md`, `CHANGELOG.md`. Task: 9fa5e980-6163-405d-99f8-a0c798e7a417
+
 ## v0.428.1
 - refactor: **`fleet-keepalive` is a `claude-wrapper` subcommand.** Ported from `scripts/fleet-keepalive.py` into `pkg/fleetkeepalive` with identical arguments, stdout and exit codes (0 ok · 10 stale · 2 unknown); `scripts/fleet-keeper.py` probes `claude-wrapper fleet-keepalive` instead of `sys.executable`, and `test_fleet_digest.py` crosses the same seam by building the binary and reading its real exit code. Deletes the script and its test.
 
