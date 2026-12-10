@@ -8,8 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.436.0
 
+- feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
+
+## v0.435.0
+
+- feat: **batch 5a2 of the make-lint-checks port runs as Go.** `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their four `.py` scripts plus three tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5a2_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - docs: docs/session-census.md states the session census' classification matrix, series, bounds and log line, and distinguishes it from the manager census
 - feat: the claude-wrapper daemon runs the session census every 60 s with named read bounds, a partial-run marker, a TeamVault-authenticated pushgateway push and the frozen census log line
@@ -27,6 +32,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.433.0
 
 - feat: **`phase-precondition` is a `claude-wrapper` subcommand, so the four places that apply the phase precondition stop paying a Python interpreter start per subject.** `claude-wrapper phase-precondition --page <path> --branch goal|topic` prints the same one-line verdict (`verdict=<arm|run-gate|refuse> phase=<value|none> gate=<command>`) and keeps the same exit codes (0 on every verdict, 2 on a usage error). The three branches are ported unchanged: `execution` arms, an operator- or legacy-flagged page at `todo`/`planning` runs the level's gate, and everything else refuses — an unflagged, agent-flagged or unattributed subject, an absent `phase:`, a terminal phase and an unreadable page. The frontmatter read keeps the Python's rules (CR stripping, a quoted scalar, an inline comment stripped). `pkg/FlagAdmits` is reused for the provenance half. Parity is pinned by 13 fixtures captured from the Python before its deletion (`testdata/cmdhelpers/phase_precondition.json`, `capture_batch7.py`). `scripts/phase-precondition.py` and its test are deleted; `commands/goal-loop.md`, `commands/topic-loop.md`, `commands/steps/goal-resolve.md`, `commands/steps/topic-resolve.md` and `docs/subject-resolution.md` name the Go command, and `CLAUDE.md`'s map row does too. Both including commands already carry `Bash(claude-wrapper:*)`. Change set: `pkg/phaseprecondition.go`, `pkg/phaseprecondition_test.go`, `main_subcmd_phase_precondition.go`, `main_subcmd_phase_precondition_test.go`, `testdata/cmdhelpers/`, `commands/goal-loop.md`, `commands/topic-loop.md`, `commands/steps/goal-resolve.md`, `commands/steps/topic-resolve.md`, `docs/subject-resolution.md`, `CLAUDE.md`, `scripts/phase-precondition.py` (deleted), `scripts/tests/test_phase_precondition.py` (deleted), `CHANGELOG.md`. Task: fda6f87f-1f06-42f0-b909-e0cfb31ad403
+
 
 ## v0.432.0
 
