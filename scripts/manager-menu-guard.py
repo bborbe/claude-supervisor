@@ -485,6 +485,8 @@ REASON_RELOAD_ROUTE = "reload-route-offered"    # deny: a menu offers the operat
 REASON_NO_ACTION = "no-manager-action"          # allow: no option names one
 REASON_NON_MANAGER = "non-manager"              # allow: one is named, the session is not a manager
 REASON_KILL_SWITCH = "kill-switch"              # allow: the guard is switched off
+REASON_ROUND_ASK = "round-ask"                  # deny: a manager asks inside an unattended round
+REASON_ROUND_STORE_DOWN = "round-ask-store-unreachable"  # allow: round ask, but the board is down
 # Fail-open reasons are `fail-open: <cause>`; the causes are the arms below.
 FAIL_OPEN_MALFORMED_STDIN = "fail-open: malformed-stdin"
 FAIL_OPEN_NON_OBJECT = "fail-open: non-object-payload"
@@ -494,7 +496,8 @@ FAIL_OPEN_NO_VAULT = "fail-open: unresolvable-vault"
 FAIL_OPEN_INTERNAL = "fail-open: internal-error"
 
 # The record's exact shape — pinned by a test, because a reader depends on it.
-RECORD_FIELDS = ("ts", "session_id", "decision", "reason", "manager", "manager_arm", "verbs")
+RECORD_FIELDS = ("ts", "session_id", "decision", "reason", "manager", "manager_arm", "verbs",
+                 "prompt")
 
 # Which arm of rule 1 answered, named in the record so a reader can tell a name-detected
 # manager from a colour-only one without re-deriving the classification.
@@ -773,6 +776,153 @@ def is_manager(entry, topics, goals):
     return manager_arm(entry, topics, goals) is not None
 
 
+# --- the round rule: no modal inside an unattended manager round -------------------
+#
+# `commands/steps/goal-gates.md` § One batch per round: a round's operator decisions ride
+# "the single card this step already sends for its rows (further down), never an
+# `AskUserQuestion` in a wakeup round". Measured 2026-12-10: manager ccde8bc5 raised a
+# modal at 08:54:46Z inside the `/supervisor:goal-drive` round started 08:49:15Z, both
+# AskUserQuestion hooks allowed it, and the operator saw only a content-free park card.
+#
+# ⚠️ **A round is recognised by the PROMPT TEXT that started the turn, and only by it.**
+# The transcript tags an operator-typed `/ask` and a wakeup `/supervisor:goal-drive`
+# alike as `origin.kind: "human"` (same transcript, 08:18:54Z vs 08:49:15Z), so no
+# metadata field separates them. Anything not recognised as a round is an operator
+# prompt and keeps its modal — `/ask` above all, whose whole contract is the modal
+# (operator decision 2026-12-10, attention card 7a2e56e7559b48d8fe29c77d3feb7f3a).
+ROUND_COMMAND_RE = re.compile(r"^/supervisor:(?:fleet|goal|topic)-(?:drive|loop)$")
+# Text a machine types into a manager pane to start an unattended turn. Each was counted
+# in a live manager transcript (ccde8bc5, 2026-12-10): `attention gate:` ×13,
+# `Parked gate wake:` ×118, `Fleet wake:` ×7.
+ROUND_TEXT_PREFIXES = ("attention gate:", "Parked gate wake:", "Fleet wake:")
+# User records that arrive INSIDE a turn without starting one — a background agent's
+# completion, a local command's echo, a compaction preamble, a peer's message. They are
+# skipped so the classification reaches the prompt that actually started the turn: a
+# round that dispatched a sub-agent sees its `<task-notification>` before it asks.
+TRANSPARENT_PREFIXES = (
+    "<task-notification>", "<local-command-stdout>", "<local-command-stderr>",
+    "<local-command-caveat>", "<command-name>/compact", "<system-reminder>",
+    "This session is being continued", "Another Claude session sent a message",
+    "[Request interrupted",
+)
+_COMMAND_NAME_RE = re.compile(r"<command-name>([^<]*)</command-name>")
+PROMPT_KIND_ROUND, PROMPT_KIND_OPERATOR = "round", "operator"
+PROMPT_LABEL_MAX = 60
+
+# The attention store the deny sends the manager to. ⚠️ The fallback is decided by a
+# reachability probe, never by `attention-ask.py`'s exit code, which cannot tell a dead
+# store from a 400. Same env var and default as `attention-ask.py`.
+STORE_URL_ENV = "ATTENTION_STORE_URL"
+STORE_URL_DEFAULT = "http://localhost:18080"
+STORE_PROBE_PATH = "/healthz"
+STORE_PROBE_TIMEOUT = 1.0
+
+
+def _prompt_text(record):
+    """The plain text of a turn-starting user record, or `None` when it is not one."""
+    if record.get("type") != "user" or record.get("isMeta"):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            return None
+        content = "\n".join(b.get("text", "") for b in content
+                            if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    if not text or text.startswith(TRANSPARENT_PREFIXES):
+        return None
+    return text
+
+
+def classify_prompt(text):
+    """`(kind, label)` for one turn-starting prompt — `round` or `operator`."""
+    match = _COMMAND_NAME_RE.search(text) if text.startswith("<command-") else None
+    if match:
+        command = match.group(1).strip()
+        kind = PROMPT_KIND_ROUND if ROUND_COMMAND_RE.match(command) else PROMPT_KIND_OPERATOR
+        return kind, command
+    first = text.split()[0] if text.split() else ""
+    if ROUND_COMMAND_RE.match(first):
+        return PROMPT_KIND_ROUND, first
+    for prefix in ROUND_TEXT_PREFIXES:
+        if text.startswith(prefix):
+            return PROMPT_KIND_ROUND, prefix
+    return PROMPT_KIND_OPERATOR, " ".join(text.split())[:PROMPT_LABEL_MAX]
+
+
+def turn_prompt(path, window=COLOUR_WINDOW, cap=COLOUR_CAP):
+    """`(kind, label)` of the prompt that started the current turn, or `None`.
+
+    Read backwards from the tail in bounded chunks, like `last_colour`: the last
+    turn-starting user record wins. `None` when nothing is found inside the cap — an
+    unclassified turn is not a round, so the modal is allowed (the fail-open direction).
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    end, read, carry = size, 0, b""
+    try:
+        with open(path, "rb") as fh:
+            while end > 0 and read < cap:
+                start = max(0, end - window)
+                fh.seek(start)
+                chunk = fh.read(end - start) + carry
+                read += end - start
+                lines = chunk.split(b"\n")
+                # The first piece may be a line cut by the window; carry it to the next read.
+                carry = lines[0] if start > 0 else b""
+                for line in reversed(lines[1:] if start > 0 else lines):
+                    if b'"user"' not in line:
+                        continue
+                    try:
+                        record = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict):
+                        continue
+                    text = _prompt_text(record)
+                    if text is not None:
+                        return classify_prompt(text)
+                end = start
+    except OSError:
+        return None
+    return None
+
+
+def store_reachable(environ=None):
+    """`True` when the attention store answers its health probe with a 2xx."""
+    import urllib.request
+    env = environ if environ is not None else os.environ
+    base = (env.get(STORE_URL_ENV) or STORE_URL_DEFAULT).rstrip("/")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(base + STORE_PROBE_PATH, timeout=STORE_PROBE_TIMEOUT) as resp:
+            return 200 <= resp.status < 300
+    except Exception:
+        return False
+
+
+def round_ask_reason(session_name, label):
+    """The stderr text for a modal raised inside an unattended round."""
+    return (
+        f"DENIED: '{session_name}' is a manager session inside an unattended round "
+        f"(started by `{label}`), and a round never asks the operator through a modal — "
+        f"nobody is at this pane, so the question would park here unseen.\n"
+        f"Post it as a board card instead: python3 \"${{CLAUDE_PLUGIN_ROOT}}/scripts/"
+        f"attention-ask.py\" post --dedup-key <stable-key> --payload '<question>' "
+        f"--context '<what is blocked>' --option '<a>' --option '<b>' --recommend '<a>', "
+        f"then end the round; the answer arrives as an `Operator answer, via attention "
+        f"board:` line.\n"
+        f"Rule: commands/steps/goal-gates.md § One batch per round; "
+        f"docs/attention-and-delegation.md § 5.\n"
+        f"An operator-typed prompt (`/ask`, a typed question) keeps its modal.\n"
+        f"Kill switch: {KILL_SWITCH_ENV}=off\n"
+    )
+
+
 RELOAD_ROUTE_RE = re.compile(r"/reload-plugins", re.IGNORECASE)
 RESTART_ROUTE_RE = re.compile(r"/supervisor:restart", re.IGNORECASE)
 
@@ -979,6 +1129,9 @@ def evaluate(payload, environ=None):
     env = environ if environ is not None else os.environ
     session_id = session_id_from(payload, environ)
 
+    prompt = None
+    known = {}
+
     def verdict(code, reason, manager=None, arm=None, verbs=(), text=""):
         return code, text, {
             "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -988,6 +1141,7 @@ def evaluate(payload, environ=None):
             "manager": manager,
             "manager_arm": arm,
             "verbs": list(verbs),
+            "prompt": prompt,
         }
 
     if (env.get(KILL_SWITCH_ENV) or "").strip().lower() == "off":
@@ -998,6 +1152,32 @@ def evaluate(payload, environ=None):
     # the reload with no restart beside it spends the operator's attention on a route
     # the manager could have taken. ⚠️ The check is "reload offered AND no restart
     # offered", never "reload offered": a menu that carries both is a real question.
+    # ⚠️ The round rule runs FIRST and on every call, so it pays the registry, vault and
+    # transcript reads (~26 ms measured) before the menu pre-filter below can short-cut.
+    # Every unreadable input falls through to the menu rule, never to a deny.
+    if session_id:
+        round_entry = registry_entry(session_id)
+        if round_entry:
+            round_topics, round_goals = vault_page_names()
+            if round_topics or round_goals:
+                round_arm = manager_arm(round_entry, round_topics, round_goals)
+                known.update(manager=round_arm is not None, arm=round_arm)
+                if round_arm:
+                    # The harness's own `transcript_path` first: it names the live file
+                    # exactly, where the registry-derived path can pick a symlink twin.
+                    hinted = (payload or {}).get("transcript_path")
+                    path = hinted if isinstance(hinted, str) and os.path.isfile(hinted) \
+                        else transcript_path(round_entry)
+                    found = turn_prompt(path or "")
+                    if found:
+                        prompt = {"kind": found[0], "label": found[1]}
+                    if found and found[0] == PROMPT_KIND_ROUND:
+                        if not store_reachable(env):
+                            return verdict(0, REASON_ROUND_STORE_DOWN, manager=True,
+                                           arm=round_arm)
+                        name = (round_entry.get("name") or session_id).strip()
+                        return verdict(2, REASON_ROUND_ASK, manager=True, arm=round_arm,
+                                       text=round_ask_reason(name, found[1]))
     labels = option_labels(tool_input)
     reload_offered = any(RELOAD_ROUTE_RE.search(label) for label in labels)
     restart_offered = any(RESTART_ROUTE_RE.search(label) for label in labels)
@@ -1005,7 +1185,8 @@ def evaluate(payload, environ=None):
     # with one of the five verbs costs no vault read and no transcript read. Only a
     # payload that clears it pays for the object test's page titles.
     if not reload_offered and not any(leading_manager_verb(label) for label in labels):
-        return verdict(0, REASON_NO_ACTION)
+        # The manager verdict is recorded when the round rule already paid for it.
+        return verdict(0, REASON_NO_ACTION, manager=known.get("manager"), arm=known.get("arm"))
     if not session_id:
         return verdict(0, FAIL_OPEN_NO_SESSION)
     entry = registry_entry(session_id)
@@ -1120,7 +1301,7 @@ def _bare_record(reason):
     """
     return {"ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "session_id": None, "decision": DECISION_ALLOW, "reason": reason,
-            "manager": None, "manager_arm": None, "verbs": []}
+            "manager": None, "manager_arm": None, "verbs": [], "prompt": None}
 
 
 if __name__ == "__main__":

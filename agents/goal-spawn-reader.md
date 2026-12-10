@@ -55,7 +55,7 @@ not carry.
    five cannot read five different counts:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/worker-sessions.py --count
+   claude-wrapper worker-sessions --count
    python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/worker-target.py
    ```
 
