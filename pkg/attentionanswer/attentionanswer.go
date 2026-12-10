@@ -17,7 +17,6 @@ package attentionanswer
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -51,6 +50,8 @@ type Config struct {
 	Timeout time.Duration
 	// SessionsDir holds one `<pid>.json` per live session.
 	SessionsDir string
+	// StateDir holds the attention event logs the mirror check reads.
+	StateDir string
 	// Client is the HTTP client; nil means a client with Timeout.
 	Client *http.Client
 }
@@ -69,6 +70,7 @@ func NewConfig() Config {
 		StoreURL:    store,
 		Timeout:     timeout,
 		SessionsDir: envOr("CLAUDE_SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
+		StateDir:    envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
 	}
 }
 
@@ -119,6 +121,13 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 			return 2
 		}
 		return CmdDismiss(ctx, cfg, itemID, by, out)
+	case "attempt":
+		// `--by` is the CARRIER on this verb: it names the arm that attempted the delivery.
+		itemID, carrier, ok := parseItemAndArm(argv[1:], errOut)
+		if !ok {
+			return 2
+		}
+		return CmdAttempt(ctx, cfg, cfg.StateDir, itemID, carrier, parseOutcome(argv[1:]), out)
 	default:
 		_, _ = fmt.Fprintf(errOut, "unknown verb %q\n", argv[0])
 		return 2
@@ -145,6 +154,19 @@ func parseItemAndArm(argv []string, errOut io.Writer) (string, string, bool) {
 		return "", "", false
 	}
 	return itemID, by, true
+}
+
+// parseOutcome reads `--outcome <delivered|failed>` from argv, or "" when absent.
+func parseOutcome(argv []string) string {
+	for i := 0; i < len(argv); i++ {
+		if argv[i] == "--outcome" && i+1 < len(argv) {
+			return argv[i+1]
+		}
+		if strings.HasPrefix(argv[i], "--outcome=") {
+			return strings.TrimPrefix(argv[i], "--outcome=")
+		}
+	}
+	return ""
 }
 
 // LoadRegistry returns every readable registry entry. An unreadable file is skipped, not fatal.
@@ -282,12 +304,21 @@ func CmdDismiss(ctx context.Context, cfg Config, itemID, answeredBy string, out 
 // storeFailure prints the Python's two failure lines and returns 1.
 func storeFailure(ctx context.Context, cfg Config, err error, out io.Writer) int {
 	var status *StatusError
-	if stderrors.As(err, &status) {
+	if asStatus(err, &status) {
 		_, _ = fmt.Fprintf(out, "FAILED: store returned %d\n", status.Code)
 		return 1
 	}
 	_, _ = fmt.Fprintf(out, "FAILED: attention store unreachable at %s (%v)\n", cfg.StoreURL, err)
 	return 1
+}
+
+// asStatus reports whether err is a non-2xx store response.
+func asStatus(err error, target **StatusError) bool {
+	status, ok := err.(*StatusError)
+	if ok {
+		*target = status
+	}
+	return ok
 }
 
 // StatusError is a non-2xx store response.
