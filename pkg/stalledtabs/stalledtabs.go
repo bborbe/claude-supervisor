@@ -130,6 +130,13 @@ type Deps struct {
 
 // DefaultDeps resolves every path from the environment and the home directory,
 // exactly as the Python does at import time.
+//
+// ⚠️ **`os.Getenv` here is the port's contract, not config drift.** These are the
+// Python's own environment overrides (`CLAUDE_WRAPPER_BIN`,
+// `SUPERVISOR_STALLED_TAB_STATE`, `FLEET_SNAPSHOT_PATH`), read at construction
+// time so a test can point the leg at a fake; the same shape ships as
+// `sessionholds.DefaultDeps`. This is not a k8s binary and binds no argument
+// struct.
 func DefaultDeps() Deps {
 	scripts := filepath.Join(homeDir(), ".claude", "plugins", "marketplaces",
 		"claude-supervisor", "scripts")
@@ -423,6 +430,13 @@ func slugFor(task string) string {
 }
 
 // sha1Hex is the Python's `hashlib.sha1(...).hexdigest()`.
+//
+// ⚠️ **SHA-1 here is a PATH KEY, not a cryptographic primitive** — it names the
+// per-vault state directory and the empty-slug fallback, and it must keep
+// producing the Python's exact bytes: the state path is derived from
+// `sha1(abspath(vault))[:10]`, so any other digest would orphan every existing
+// task's restart count and decline record on the first tick after this lands.
+// Nothing is authenticated or protected by it.
 func sha1Hex(value string) string {
 	sum := sha1.Sum([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -1023,6 +1037,12 @@ func act(ctx context.Context, deps Deps, options Options, out io.Writer) int {
 }
 
 // execRun is the real child-process runner.
+//
+// ⚠️ **It logs nothing, on purpose.** The Python's `subprocess.run` calls logged
+// nothing either, and this package's contract is identical stdout — a log line
+// per child would be a behaviour change. The outcome is not lost: every verdict
+// this leg prints is derived from these calls, and the tick writes it as
+// `action=stalled-tabs result=…`.
 func execRun(
 	ctx context.Context, name string, args ...string,
 ) (string, string, int, error) {
