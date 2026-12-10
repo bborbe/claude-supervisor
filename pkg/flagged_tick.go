@@ -477,6 +477,10 @@ type FlaggedTick struct {
 	// same predicates the by-name open runs. Nil falls back to the page field
 	// alone, which is what a test that predates this field gets.
 	StopMarkers StopMarkerReader
+	// Running sets `running: true` on an operator-flagged row that lacks it, before
+	// the row opens. The flag still starts work; it does so by setting the field the
+	// tick reads. Nil disables the write.
+	Running RunningSetter
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -1510,6 +1514,12 @@ func (t *FlaggedTick) openPending(
 	if len(pending) == 0 {
 		return
 	}
+	// A flagged row that does not carry `running` has it set before it opens, so the
+	// flag still starts work and the page says what is true afterwards. The write is
+	// best-effort: a failure is logged and the open proceeds.
+	for _, row := range pending {
+		t.ensureRunning(ctx, row)
+	}
 	if t.Open == nil {
 		t.reopenPending(ctx, pending, retry, ended, now, result)
 		return
@@ -1542,6 +1552,21 @@ func (t *FlaggedTick) openPending(
 			continue
 		}
 		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
+	}
+}
+
+// ensureRunning sets `running: true` on an operator-flagged row that lacks it.
+//
+// Only an operator-named row is written: an agent-set or unrecorded flag is
+// refused before the open batch, and an unflagged row is never here unless it
+// already carries `running`. Best-effort — a failure is logged and the open
+// proceeds.
+func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
+	if row.Running || t.Running == nil || !row.OperatorNamed() {
+		return
+	}
+	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
+		t.logf("flagged-tick: set running failed row=%s: %v", row.Key(), err)
 	}
 }
 

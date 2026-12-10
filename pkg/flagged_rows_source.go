@@ -148,6 +148,12 @@ type FlaggedRow struct {
 	// goal manager is resumed first, so the per-tick cap spends on the work that
 	// matters rather than on map iteration order.
 	Priority int `json:"-"`
+	// Running is the page's `running:` frontmatter — "a session should be alive on
+	// this page". A row carrying it is reopened when no session is live, flagged or
+	// not. Populated by VaultAPIFlaggedRowsSource from the list projection (there is
+	// no `running` filter, so it is read off the unfiltered list); the exec source
+	// never sets it.
+	Running bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.
