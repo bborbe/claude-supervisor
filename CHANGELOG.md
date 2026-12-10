@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.442.3
 
 - fix: **a permission answer now WAITS for the hook's claim instead of sampling it once, because one re-read was measured insufficient.** The claim is written by `permission-answer-hook` *after* another component has already pushed the card (`attention-controller` claims only once `resolveItem` has found an item someone else pushed, and `pkg/claim.go` says so: "the hook claims AFTER the card's push has already woken the stream"), so `can_release` is false for a short window a fast arm can answer inside. The single-re-read retry shipped in v0.422.0 only *sampled* that window: measured 2026-12-09, two sessions already on that release (`6647bade…` pid 75485, `2884b296…` pid 42474) were still refused **69 times** between them, every one `answer_mechanism: permission` and every one naming the caller's session rather than an invocation. `_await_claim` polls the item for a **bounded** 6 s (0.5 s interval) and reposts as soon as the claim appears; a hook that never claims still fails exactly as before once the budget expires, so the bound is preserved rather than traded away. Change set: `scripts/attention-answer.py`, `scripts/tests/test_attention_answer.py`, `CHANGELOG.md`. Task: a99ad53a-bdb4-493e-b285-e569ff3e3206
 
