@@ -663,7 +663,118 @@ var _ = ginkgo.Describe("round-readings transcript readers", func() {
 			gomega.Expect([]string{verdict, reason}).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("assembles the readings document like the Python did", func() {
+		for _, test := range loadComputeCases() {
+			registry := map[string]map[string]interface{}{}
+			for sessionID, record := range test.Registry {
+				registry[sessionID] = record
+			}
+			tracked := make([]TrackedRow, 0, len(test.TrackedRows))
+			for _, row := range test.TrackedRows {
+				var mtime *float64
+				if value, ok := row.MTime.(float64); ok {
+					mtime = &value
+				}
+				tracked = append(tracked, TrackedRow{
+					Name: row.Name, Sessions: row.Sessions, MTime: mtime,
+				})
+			}
+			ages := test.Ages
+			transcriptAge := func(sessionID string) float64 {
+				recorded, ok := ages[sessionID]
+				if !ok || recorded == "<UNREADABLE>" {
+					return math.Inf(1)
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return math.Inf(1)
+				}
+				return value
+			}
+			feed := Feed{
+				Panes:        test.Feed.Panes,
+				Owners:       test.Feed.Owners,
+				OrphanOwners: test.Feed.OrphanOwners,
+				State:        test.Feed.State,
+				Error:        test.Feed.Error,
+			}
+			doc := Compute(ComputeInput{
+				Subject:        "subject",
+				Members:        test.Members,
+				Tracked:        tracked,
+				MatchedMembers: test.Matched,
+				Registry:       registry,
+				Feed:           feed,
+				AttentionDir:   ginkgo.GinkgoT().TempDir(),
+				ProjectsDir:    ginkgo.GinkgoT().TempDir(),
+				VaultRoot:      test.Vault,
+				Interval:       900,
+				Now:            computeNow,
+				RoundStartedAt: 0,
+				MCPProbe:       test.MCP,
+				Liveness:       func([]string) string { return LivenessUnknown },
+				TranscriptAge:  transcriptAge,
+			})
+
+			gomega.Expect(doc.FeedState).To(gomega.Equal(test.Expect.FeedState), test.Name)
+			gomega.Expect(asJSON(doc.FeedCounts)).To(
+				gomega.Equal(asJSON(test.Expect.FeedCounts)), test.Name)
+			gomega.Expect(asJSON(doc.Resolution)).To(
+				gomega.Equal(asJSON(test.Expect.Resolution)), test.Name)
+			gomega.Expect(asJSON(doc.Probes)).To(
+				gomega.Equal(asJSON(test.Expect.Probes)), test.Name)
+			gomega.Expect(asJSON(doc.MCPServer)).To(
+				gomega.Equal(asJSON(test.Expect.MCPServer)), test.Name)
+			gomega.Expect(asJSON(doc.Rows)).To(
+				gomega.Equal(asJSON(test.Expect.Rows)), test.Name)
+		}
+	})
 })
+
+// computeNow is the clock every captured assembly case ran against.
+const computeNow = 100_000.0
+
+// computeCase is one assembly input and the document the Python produced.
+type computeCase struct {
+	Name        string   `json:"name"`
+	Members     []string `json:"members"`
+	Matched     []string `json:"matched"`
+	TrackedRows []struct {
+		Name     string      `json:"name"`
+		Sessions []string    `json:"sessions"`
+		MTime    interface{} `json:"mtime"`
+	} `json:"tracked_rows"`
+	Feed struct {
+		Panes        []string          `json:"panes"`
+		Owners       map[string]string `json:"owners"`
+		OrphanOwners []string          `json:"orphan_owners"`
+		State        string            `json:"state"`
+		Error        string            `json:"error"`
+	} `json:"feed"`
+	Registry map[string]map[string]interface{} `json:"registry"`
+	Ages     map[string]interface{}            `json:"ages"`
+	Vault    string                            `json:"vault"`
+	MCP      map[string]interface{}            `json:"mcp"`
+	Expect   struct {
+		FeedState  string                 `json:"feed_state"`
+		FeedCounts map[string]int         `json:"feed_counts"`
+		Resolution Resolution             `json:"resolution"`
+		Probes     []Probe                `json:"probes"`
+		MCPServer  map[string]interface{} `json:"mcp_server"`
+		Rows       map[string]Row         `json:"rows"`
+	} `json:"expect"`
+}
+
+func loadComputeCases() []computeCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_compute.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []computeCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // stuckCase is one ladder input and the verdict the Python produced.
 type stuckCase struct {

@@ -884,6 +884,86 @@ def main():
         stuck_case("stuck_fresh_task_file", mtime=FRESH_MTIME),
     ]
 
+    # -- compute ---------------------------------------------------------
+    # The three seams are stubbed through the module cache, so the fixture pins the
+    # ASSEMBLY rather than the vault/registry readers that belong to sibling scripts.
+    import types as _types
+
+    def stub_modules(registry, ages, tracked_rows, matched):
+        wnm = _types.SimpleNamespace(
+            PROJECTS_DIR="/nonexistent",
+            LIVE_WINDOW=300,
+            registry_records=lambda sessions_dir=None: registry,
+            session_transcript_age=lambda sid: ages.get(sid, float("inf")),
+        )
+        predispatch = _types.SimpleNamespace(
+            resolve_tracked_by_member=lambda vault, members: (tracked_rows, matched),
+        )
+        round_readings._MODS["who-needs-me"] = wnm
+        round_readings._MODS["manager-predispatch"] = predispatch
+        return wnm, predispatch
+
+    def compute_case(name, members, tracked_rows, matched, feed, registry=None,
+                     ages=None, mcp=None, vault="/vault"):
+        saved = {k: round_readings._MODS.get(k) for k in
+                 ("who-needs-me", "manager-predispatch", "permission-channel")}
+        stub_modules(registry or {}, ages or {}, tracked_rows, matched)
+        round_readings._MODS["permission-channel"] = _types.SimpleNamespace(
+            PERM_CHANNEL_WINDOW_S=900, PERM_CHANNEL_MIN=3, PERM_CHANNEL_STALE_S=1800,
+            read_recent_tail=lambda path, window_s: None,
+            channel_aborts=lambda tail, window=900: 0,
+        )
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                tracked_file = os.path.join(d, "tracked.txt")
+                with open(tracked_file, "w", encoding="utf-8") as fh:
+                    for member in members:
+                        fh.write(member + "\n")
+                doc = round_readings.compute(
+                    "subject", tracked_file, vault, 900, now=NOW2,
+                    endpoint=None, attention_dir=d, projects_dir=d,
+                    feed=feed, mcp_probe=mcp)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    round_readings._MODS.pop(key, None)
+                else:
+                    round_readings._MODS[key] = value
+        return {"name": name,
+                "members": members, "matched": matched,
+                "tracked_rows": [{"name": r["name"], "sessions": r["sessions"],
+                                  "mtime": r.get("mtime")} for r in tracked_rows],
+                "feed": {**feed, "panes": sorted(feed.get("panes") or [])},
+                "registry": registry or {}, "ages": ages or {},
+                "vault": vault, "mcp": mcp,
+                "expect": {"feed_state": doc["feed_state"],
+                           "feed_counts": doc["feed_counts"],
+                           "resolution": doc["resolution"],
+                           "probes": doc["probes"],
+                           "mcp_server": doc["mcp_server"],
+                           "rows": {k: {kk: vv for kk, vv in v.items()}
+                                    for k, v in doc["rows"].items()}}}
+
+    # `compute` takes the ALREADY-REDUCED feed, not the raw payload — a raw dict
+    # carrying no `state` would fall back to "unread" and every case would pin the
+    # same degenerate state.
+    GOOD_FEED = round_readings.feed_from_payload(dict(store_source, items=[]))
+    compute_cases = [
+        compute_case("compute_empty", [], [], [], GOOD_FEED),
+        compute_case("compute_unresolved_members", ["Ghost A"], [], [], GOOD_FEED),
+        compute_case("compute_one_row", ["Member A"],
+                     [{"name": "Task A", "sessions": [SID_A], "mtime": NOW2 - 10}],
+                     ["Member A"], GOOD_FEED),
+        compute_case("compute_feed_error", [], [], [],
+                     {"panes": [], "owners": {}, "orphan_owners": [],
+                      "state": "unread", "error": "boom"}),
+        compute_case("compute_unrecorded", ["Member A"],
+                     [{"name": "Task A", "sessions": [SID_A], "mtime": NOW2 - 10}],
+                     ["Member A"], GOOD_FEED,
+                     registry={"other-session": {"cwd": "/vault/sub", "alive": True}},
+                     vault="/vault"),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -958,6 +1038,13 @@ def main():
         json.dump(stuck_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d stuck cases to %s" % (len(stuck_cases), stuck_path))
+
+    compute_path = os.path.join(out, "round_readings_compute.json")
+    with open(compute_path, "w", encoding="utf-8") as handle:
+        json.dump(compute_cases, handle, separators=(",", ":"), sort_keys=True,
+                  default=str)
+        handle.write("\n")
+    print("wrote %d compute cases to %s" % (len(compute_cases), compute_path))
 
     print("wrote %d abort + %d channel cases to %s"
           % (len(abort_cases), len(channel_cases), channel_path))
