@@ -26,7 +26,7 @@ const (
 	workerTargetSoftMarker  = "The default is %d"
 	workerTargetHardMarker  = "The hard default is %d"
 	workerTargetConstName   = "maxWorkerSoft"
-	workerTargetCountInstr  = "worker-sessions.py --count"
+	workerTargetCountInstr  = "worker-sessions --count"
 	workerTargetTargetInstr = "worker-target.py"
 )
 

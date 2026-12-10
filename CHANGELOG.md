@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- feat: **`worker-sessions` is a `claude-wrapper` subcommand.** Ported from `scripts/worker-sessions.py` into `pkg/workersessions` with identical arguments, stdout and exit codes (`--list` · `--count` · `--populations`; exit 2 when either store is unreadable, never a fabricated `0`). The ledger ∩ liveness join, the ghost-row filter, the manager-only exclusion, resumed-worker counting, the four worker modes and the 60 s stale-count cache are unchanged. Parity is pinned by a 15-case fixture captured from the Python before deletion (`testdata/cmdhelpers/worker_sessions.json`, `capture_batch8.py`). Repoints every caller to `claude-wrapper worker-sessions` (`agents/goal-spawn-reader.md`, five `commands/steps/*.md`, `docs/fleet-surface.md`, `flagged-blockers.py`, `next-focus.py`, `open-queue.py`), deletes the script and its test, and moves `check-worker-target.py`'s count marker to the new spelling.
 
 ## v0.433.0
 
