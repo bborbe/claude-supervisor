@@ -72,15 +72,21 @@ def serve(body, status=200):
     return server, "http://127.0.0.1:%d" % server.server_port
 
 
-def write_log(directory, name, records):
-    """One `*.events.jsonl`, each element a JSON line (None writes a blank line)."""
+def write_log(directory, name, records, extra=""):
+    """One `*.events.jsonl`, each element a JSON line (None writes a blank line).
+
+    Returns the EXACT text written, which is what the fixture records: a list of
+    parsed records cannot reproduce the malformed-lines case, whose whole point
+    is that the file holds lines no record list can express.
+    """
     path = os.path.join(directory, name)
+    lines = []
+    for record in records:
+        lines.append("" if record is None else json.dumps(record))
+    text = "".join(line + "\n" for line in lines) + extra
     with open(path, "w", encoding="utf-8") as handle:
-        for record in records:
-            if record is None:
-                handle.write("\n")
-                continue
-            handle.write(json.dumps(record) + "\n")
+        handle.write(text)
+    return text
 
 
 def open_line(item_id, pane, session_id, ts, detail="gate text"):
@@ -113,9 +119,9 @@ def main():
                 open_line("i2", PANE_B, SID_B, 200),
             ]
         }
-        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        text = write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
         cases.append({"name": "log_items_two_open", "call": "log_items",
-                      "files": files, "expect": filt.log_items(d)})
+                      "files": {"s1.events.jsonl": text}, "expect": filt.log_items(d)})
 
     with tempfile.TemporaryDirectory() as d:
         files = {
@@ -124,9 +130,9 @@ def main():
                 {"type": "close", "item_id": "i1"},
             ]
         }
-        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        text = write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
         cases.append({"name": "log_items_open_then_close", "call": "log_items",
-                      "files": files, "expect": filt.log_items(d)})
+                      "files": {"s1.events.jsonl": text}, "expect": filt.log_items(d)})
 
     # A closed item is still RETURNED — the pane hop is not an openness test.
     # This is the branch that fails if a port filters on `state == "open"`.
@@ -138,9 +144,9 @@ def main():
                 {"type": "close", "item_id": "i1"},
             ]
         }
-        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
+        text = write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
         cases.append({"name": "log_items_closed_item_still_returned", "call": "log_items",
-                      "files": files, "expect": filt.log_items(d)})
+                      "files": {"s1.events.jsonl": text}, "expect": filt.log_items(d)})
 
     # Non-object JSON, blank lines and a missing item_id are all skipped rather
     # than taking the hop down for every gate.
@@ -152,11 +158,10 @@ def main():
                 open_line("i1", PANE_A, SID_A, 100),
             ]
         }
-        write_log(d, "s1.events.jsonl", files["s1.events.jsonl"])
-        with open(os.path.join(d, "s1.events.jsonl"), "a", encoding="utf-8") as handle:
-            handle.write("null\n42\n[]\n")
+        text = write_log(d, "s1.events.jsonl", files["s1.events.jsonl"],
+                         extra="null\n42\n[]\n")
         cases.append({"name": "log_items_skips_malformed_lines", "call": "log_items",
-                      "files": files, "expect": filt.log_items(d)})
+                      "files": {"s1.events.jsonl": text}, "expect": filt.log_items(d)})
 
     # -- newest_item_for_pane / session_for_pane --------------------------
     items = [
