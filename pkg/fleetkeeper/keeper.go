@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/fleetkeepalive"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
@@ -49,8 +51,8 @@ type Liveness func(ctx context.Context, args ...string) (string, string, int, er
 type Keeper struct {
 	// Config names the state directories.
 	Config Config
-	// Now is the clock in epoch seconds; `--now` overrides it per run.
-	Now func() float64
+	// Now is the clock; `--now` overrides it per run.
+	Now libtime.CurrentDateTimeGetter
 	// Keepalive is the staleness probe; nil runs pkg/fleetkeepalive in-process.
 	Keepalive Keepalive
 	// StandDown answers `manager-liveness --state`; nil runs it in-process.
@@ -68,7 +70,7 @@ type Keeper struct {
 func New() *Keeper {
 	keeper := &Keeper{
 		Config: ConfigFromEnv(os.LookupEnv),
-		Now:    func() float64 { return float64(time.Now().UnixNano()) / 1e9 },
+		Now:    libtime.NewCurrentDateTime(),
 		Err:    os.Stderr,
 	}
 	return keeper
@@ -138,6 +140,8 @@ type run struct {
 	ctx context.Context
 	out strings.Builder
 	cfg Config
+	// now is this run's clock reading — the `--now` override when given.
+	now float64
 }
 
 // Run parses args (`--ledger PATH`, `--now EPOCH`), runs one tick and returns what
@@ -170,12 +174,14 @@ func (k *Keeper) Run(ctx context.Context, args []string) (string, int) {
 	now := 0.0
 	if nowArg != nil {
 		now = *nowArg
-	} else if k.Now != nil {
-		now = k.Now()
 	} else {
-		now = float64(time.Now().UnixNano()) / 1e9
+		clock := k.Now
+		if clock == nil {
+			clock = libtime.NewCurrentDateTime()
+		}
+		now = float64(clock.Now().Time().UnixNano()) / 1e9
 	}
-	state := &run{k: k, ctx: ctx, cfg: k.Config}
+	state := &run{k: k, ctx: ctx, cfg: k.Config, now: now}
 	code := state.main(ledger, now)
 	return state.out.String(), code
 }
@@ -203,9 +209,10 @@ func (s *run) logLine(line string, now float64) {
 	_, _ = file.WriteString(stamp + "\t" + line + "\n")
 }
 
-// logNow is `log(line)` with no `now`: the wall clock.
+// logNow is `log(line)` with no `now`: the run's own clock reading, so a
+// `--now` override stamps every line of the run consistently.
 func (s *run) logNow(line string) {
-	s.logLine(line, float64(time.Now().UnixNano())/1e9)
+	s.logLine(line, s.now)
 }
 
 func (s *run) report(word, sentence string, now float64) {

@@ -7,6 +7,7 @@ package managerliveness
 import (
 	"bytes"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"math"
 	"sort"
@@ -170,6 +171,9 @@ func pyJSONValue(value any) string {
 	}
 }
 
+// errTrailingJSON reports data after the first JSON value.
+var errTrailingJSON = stderrors.New("trailing data after JSON value")
+
 // decodeJSON decodes with numbers preserved, so an integer is written back as
 // an integer.
 func decodeJSON(raw []byte, into any) error {
@@ -179,7 +183,7 @@ func decodeJSON(raw []byte, into any) error {
 		return err //nolint:wrapcheck // the caller reads a failed decode as "absent"
 	}
 	if _, err := decoder.Token(); err == nil {
-		return fmt.Errorf("trailing data after JSON value") //nolint:err113
+		return errTrailingJSON
 	}
 	return nil
 }

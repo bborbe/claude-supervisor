@@ -14,23 +14,19 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// This file binds the two jobs whose predicate stays in Python to the scripts
-// that already implement it.
+// This file holds the script-exec helpers the lapse job and the keepalive probes
+// share.
 //
-// ⚠️ **One definition.** The liveness rule now lives in pkg/managerliveness and
-// is called in-process; `fleet-keeper.py` still carries the 18/38/51-minute settle measurement the
-// operator's 2026-11-01 ruling was made against. Porting either to Go now would
-// put two definitions of one judgement in the fleet, and they would disagree —
-// the same reason the flagged tick execs `flagged-rows.py`.
+// ⚠️ **One definition.** The daemon's Go callers now run the Go ports in-process
+// (pkg/managerliveness, pkg/fleetkeeper); `manager-liveness.py` and
+// `fleet-keeper.py` remain only for non-Go callers (markdown commands, launchd)
+// until a follow-up re-points them. Do not grow a second definition of either
+// judgement here.
 const (
 	// PythonBin is the interpreter the shell ticks already used.
 	PythonBin = "/opt/homebrew/bin/python3"
-	// SupervisorScriptsDir is the marketplace clone holding the two checkers.
+	// SupervisorScriptsDir is the marketplace clone holding the supervisor scripts.
 	SupervisorScriptsDir = "~/.claude/plugins/marketplaces/claude-supervisor/scripts"
-	// ManagerLivenessCheckScript is the liveness predicate.
-	ManagerLivenessCheckScript = SupervisorScriptsDir + "/manager-liveness.py"
-	// FleetKeeperCheckScript is the fleet-round predicate and card poster.
-	FleetKeeperCheckScript = SupervisorScriptsDir + "/fleet-keeper.py"
 	// NotificationPublishScript is the vault's authenticated write path.
 	NotificationPublishScript = "~/Documents/Obsidian/private-personal/.claude/scripts/trading-api-write.sh"
 	// NotificationPublishEndpoint is the escalation route the shell tick used.
@@ -87,14 +83,6 @@ func NewLapsePublisher(script string, endpoint string) LapsePublisher {
 			return errors.Errorf(ctx, "publish exited %d: %s", code, strings.TrimSpace(errText))
 		}
 		return nil
-	}
-}
-
-// NewFleetCheck runs the fleet keeper, which posts its own card.
-func NewFleetCheck(script string) FleetCheck {
-	return func(ctx context.Context) (string, int, error) {
-		out, _, code, err := runScript(ctx, PythonBin, expandedDir(script))
-		return out, code, err
 	}
 }
 

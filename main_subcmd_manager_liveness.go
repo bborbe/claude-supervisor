@@ -13,8 +13,9 @@ import (
 
 // init registers the `claude-wrapper manager-liveness` subcommand — the model-free
 // liveness layer for manager loops, ported from `scripts/manager-liveness.py`
-// with the same arguments, stdout, stderr wording and exit codes. Callers are
-// not re-pointed yet: they still run the Python script.
+// with the same arguments, stdout, stderr wording and exit codes. The daemon's
+// Go callers run the port in-process; the Python script remains only for non-Go
+// callers until a follow-up re-points them.
 func init() {
 	registerSubcommand("manager-liveness", func(argv []string) int {
 		return managerliveness.NewRunner(os.Stdout, os.Stderr).Run(context.Background(), argv)

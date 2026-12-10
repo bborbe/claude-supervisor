@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
@@ -16,14 +18,41 @@ import (
 // A non-zero code is a verdict, never an error.
 type ManagerLivenessInvoker func(ctx context.Context, args ...string) (string, string, int, error)
 
+// managerLivenessRun is the seam under the invoker: one run, output and code.
+type managerLivenessRun func(ctx context.Context, args []string) (string, string, int)
+
 // NewInProcessManagerLiveness runs pkg/managerliveness in this process — no
 // interpreter, no script. Every call builds a fresh Runner over the process
 // environment, so the MANAGER_LIVENESS_* overrides apply per call.
 func NewInProcessManagerLiveness() ManagerLivenessInvoker {
-	return func(ctx context.Context, args ...string) (string, string, int, error) {
+	return newManagerLivenessInvoker(func(ctx context.Context, args []string) (string, string, int) {
 		var out, errOut bytes.Buffer
 		code := managerliveness.NewRunner(&out, &errOut).Run(ctx, args)
-		return out.String(), errOut.String(), code, nil
+		return out.String(), errOut.String(), code
+	})
+}
+
+// newManagerLivenessInvoker wraps run with the semantics runScript had as a
+// subprocess: a context already done runs nothing and returns ctx.Err(); one
+// done after the run returns ctx.Err() too, because the verdict of a cancelled
+// run is not the checker's answer; and a panic becomes an error, never a crash
+// of the daemon.
+func newManagerLivenessInvoker(run managerLivenessRun) ManagerLivenessInvoker {
+	return func(ctx context.Context, args ...string) (stdout string, stderr string, code int, err error) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", "", 0, ctxErr //nolint:wrapcheck // callers match the context error itself
+		}
+		defer func() {
+			if r := recover(); r != nil {
+				stdout, stderr, code = "", "", 0
+				err = errors.Errorf(ctx, "manager-liveness panic: %v", r)
+			}
+		}()
+		stdout, stderr, code = run(ctx, args)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", "", 0, ctxErr //nolint:wrapcheck // callers match the context error itself
+		}
+		return stdout, stderr, code, nil
 	}
 }
 

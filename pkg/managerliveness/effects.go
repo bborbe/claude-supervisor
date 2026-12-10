@@ -242,12 +242,17 @@ func (l *pythonLiveWorkers) LiveWorkers(
 	return workers, true
 }
 
-// pythonBinary prefers the interpreter on PATH, then the daemon's own.
+// defaultPython is the interpreter the daemon's other script ticks use.
+const defaultPython = "/opt/homebrew/bin/python3"
+
+// pythonBinary resolves the interpreter: MANAGER_LIVENESS_PYTHON when set and
+// non-empty, else the daemon's own homebrew python — never PATH, so the result
+// does not depend on the caller's shell (a pyenv shim has no `-c` import path).
 func pythonBinary() string {
-	if found, err := exec.LookPath("python3"); err == nil {
-		return found
+	if value := os.Getenv("MANAGER_LIVENESS_PYTHON"); value != "" {
+		return expandUser(value)
 	}
-	return "/opt/homebrew/bin/python3"
+	return defaultPython
 }
 
 // ---- identity registry ----

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/fleetkeeper"
 )
 
@@ -33,27 +35,39 @@ func inProcessRestarter(daemonURL string) fleetkeeper.Restarter {
 		var session, mode, prompt, reason string
 		var allowBusy, absent bool
 		for index := 0; index < len(args); index++ {
-			switch args[index] {
+			flag := args[index]
+			var target *string
+			switch flag {
 			case "--restart-session":
-				index++
-				session = args[index]
+				target = &session
 			case "--restart-mode":
-				index++
-				mode = args[index]
+				target = &mode
 			case "--restart-prompt":
-				index++
-				prompt = args[index]
+				target = &prompt
 			case "--restart-reason":
-				index++
-				reason = args[index]
+				target = &reason
 			case "--restart-allow-busy":
 				allowBusy = true
 			case "--restart-absent":
 				absent = true
 			}
+			if target == nil {
+				continue
+			}
+			if index+1 >= len(args) {
+				return fleetkeeper.ExecResult{}, errors.Errorf(ctx, "restart flag %s expects a value", flag)
+			}
+			index++
+			*target = args[index]
 		}
 		var stdout, stderr bytes.Buffer
 		code := runRestartCLI(ctx, daemonURL, session, mode, prompt, reason, allowBusy, absent, &stdout, &stderr)
-		return fleetkeeper.ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), Code: code}, nil
+		result := fleetkeeper.ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), Code: code}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// A deadline or cancel mid-call is not the restart's answer: surface it so
+			// the keeper's timed-out and could-not-run branches are reachable.
+			return result, ctxErr //nolint:wrapcheck // the keeper matches the context error itself
+		}
+		return result, nil
 	}
 }

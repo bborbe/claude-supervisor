@@ -9,9 +9,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetkeeper"
 )
@@ -54,3 +57,29 @@ var _ = ginkgo.Describe("the default in-process probes", func() {
 type discard struct{}
 
 func (*discard) Write(raw []byte) (int, error) { return len(raw), nil }
+
+var _ = ginkgo.Describe("the injected clock", func() {
+	ginkgo.It("stamps the log from the injected clock and honours --now", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		state := filepath.Join(root, "state")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_FLEET_KEEPER_DIR", state)
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_WORKER_MANAGER_DIR", filepath.Join(root, "register"))
+		ginkgo.GinkgoT().Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(root, "liveness"))
+		ledger := filepath.Join(root, "ledger.txt")
+		gomega.Expect(os.WriteFile(ledger, []byte("t age=5000s limit=1080s digest=d9\n"), 0o644)).To(gomega.Succeed())
+
+		keeper := fleetkeeper.New()
+		keeper.Now = libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(time.Unix(1800000000, 0))
+		})
+		_, _ = keeper.Run(context.Background(), []string{"--ledger", ledger})
+		log, err := os.ReadFile(filepath.Join(state, "keeper.log"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(log)).To(gomega.HavePrefix("2027-01-15T08:00:00Z\t"))
+
+		_, _ = keeper.Run(context.Background(), []string{"--ledger", ledger, "--now", "1800003600"})
+		log, err = os.ReadFile(filepath.Join(state, "keeper.log"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(log)).To(gomega.ContainSubstring("2027-01-15T09:00:00Z\t"))
+	})
+})

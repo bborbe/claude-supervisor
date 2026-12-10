@@ -27,8 +27,6 @@ const (
 	topicProbeTimeout = 30 * time.Second
 	// SessionLivenessScript is the liveness instrument.
 	SessionLivenessScript = SupervisorScriptsDir + "/session-liveness.py"
-	// LoopStateScript is the loop-state instrument.
-	LoopStateScript = SupervisorScriptsDir + "/manager-liveness.py"
 )
 
 // sessionVerdictByExit is `session-liveness.py`'s documented contract: the EXIT
