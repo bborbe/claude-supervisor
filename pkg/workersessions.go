@@ -93,10 +93,26 @@ type WorkerSessionsConfig struct {
 // true AND a non-empty `state`), and the identity registry's pid check — the only
 // channel that answers for a headless local worker.
 func WorkerSessionsLive(endpoint string, onFailure func(string)) map[string]string {
-	rows, err := NewHeartbeatClient(endpoint, nil).Rows(context.Background())
+	// ⚠️ The default belongs here, exactly as it does on the ledger read: the Python
+	// passed its (possibly None) endpoint to `session-liveness.read_endpoint`, which
+	// resolved the same base URL. Handing the raw value to the client instead makes
+	// the no-env path build a URL from "" and exit 2 on every default invocation —
+	// a behaviour change the port did not intend.
+	rows, err := NewHeartbeatClient(SpawnLedgerEndpointBase(endpoint), nil).Rows(context.Background())
 	if err != nil {
 		if onFailure != nil {
 			onFailure(err.Error())
+		}
+		return nil
+	}
+	// ⚠️ A JSON `null` body decodes into a nil slice with no error, so it must be
+	// refused here: the deleted Python rejected every non-list body as
+	// `unparseable body` and answered UNKNOWN, and the whole port rests on an
+	// unreadable store being UNKNOWN rather than a fabricated 0. `[]` is a
+	// different answer — an empty fleet — and decodes non-nil.
+	if rows == nil {
+		if onFailure != nil {
+			onFailure("unparseable body: null")
 		}
 		return nil
 	}

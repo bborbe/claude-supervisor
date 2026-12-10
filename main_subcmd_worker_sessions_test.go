@@ -15,6 +15,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // Parity test for `worker-sessions`, asserted against the fixture captured from
@@ -111,5 +113,44 @@ var _ = ginkgo.Describe("worker-sessions parity", func() {
 
 	ginkgo.It("registers the helper", func() {
 		gomega.Expect(subcommandNames()).To(gomega.ContainElement("worker-sessions"))
+	})
+
+	// The two cases the 15-case fixture cannot reach, because the fixture always
+	// supplies an endpoint and a body. Both are contract, not polish: the whole
+	// port rests on an unreadable store being UNKNOWN, never a fabricated 0.
+	ginkgo.It("resolves the heartbeat endpoint's default rather than refusing an empty one", func() {
+		// ⚠️ The assertion is the CAUSE, not the outcome: on a host where the
+		// store is listening this succeeds and on one where it is not it fails,
+		// so requiring a failure would be environment-dependent. What must never
+		// happen is the empty-endpoint refusal, which is what handing the raw ""
+		// to the client produces — it builds a URL from nothing and the helper
+		// exits 2 on every default invocation.
+		var causes []string
+		live := pkg.WorkerSessionsLive("", func(cause string) { causes = append(causes, cause) })
+		if live != nil {
+			return // the store answered: the default resolved
+		}
+		gomega.Expect(causes).NotTo(gomega.BeEmpty(), "a failed read must name its cause")
+		for _, cause := range causes {
+			gomega.Expect(cause).NotTo(gomega.ContainSubstring("no attention-controller endpoint configured"),
+				"an empty endpoint must resolve to the default, not be refused")
+		}
+	})
+
+	ginkgo.It("refuses a null heartbeat body instead of reporting an empty fleet", func() {
+		// A JSON `null` decodes into a nil slice with NO error, so an unguarded
+		// read reports zero live sessions and exits 0 — the exact collapse the
+		// port exists to prevent. `[]` stays an empty fleet; `null` is unreadable.
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("null"))
+		}))
+		defer server.Close()
+
+		var causes []string
+		live := pkg.WorkerSessionsLive(server.URL, func(cause string) { causes = append(causes, cause) })
+		gomega.Expect(live).To(gomega.BeNil(), "a null body is unreadable, not an empty fleet")
+		gomega.Expect(causes).To(gomega.ContainElement(gomega.ContainSubstring("null")),
+			"the refusal names the null body")
 	})
 })
