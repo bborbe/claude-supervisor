@@ -74,6 +74,7 @@ class FakeOwnership:
 
     is_manager = staticmethod(load_module("session_ownership", OWNERSHIP).is_manager)
     is_human = staticmethod(load_module("session_ownership", OWNERSHIP).is_human)
+    is_headless = staticmethod(load_module("session_ownership", OWNERSHIP).is_headless)
 
     def __init__(self, ledger):
         self._ledger = ledger
@@ -197,6 +198,33 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(err, "")
         self.assertEqual(self.records()[-1]["reason"], "not-a-tab-session")
+
+    def test_ledger_headless_session_is_not_routed_even_when_entrypoint_says_cli(self):
+        # The two 2026-12-10 coverage gaps: a headless-spawned session resumed
+        # under another launcher reports `cli` at question time, was routed, had
+        # no covering manager, and timed out. The ledger `mode` wins.
+        self.router._OWNERSHIP = FakeOwnership({SID: {"role": "agent", "mode": "headless"}})
+        code, err = self.run_hook(
+            payload(ONE_QUESTION),
+            poll="ANSWERED: feat/b",
+            env={"CLAUDE_CODE_ENTRYPOINT": "cli"},
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(self.records()[-1]["reason"], "headless-session")
+
+    def test_ledger_interactive_session_still_routes(self):
+        self.router._OWNERSHIP = FakeOwnership({SID: {"role": "agent", "mode": "interactive"}})
+        code, err = self.run_hook(payload(ONE_QUESTION), poll="ANSWERED: feat/b")
+        self.assertEqual(code, 2)
+        self.assertEqual(err, "Manager answer, via supervisor: feat/b")
+
+    def test_missing_ledger_mode_falls_through_to_the_entrypoint(self):
+        # Only an explicit `headless` excludes; a pre-field row still routes.
+        self.router._OWNERSHIP = FakeOwnership({SID: {"role": "agent"}})
+        code, err = self.run_hook(payload(ONE_QUESTION), poll="ANSWERED: feat/b")
+        self.assertEqual(code, 2)
+        self.assertEqual(err, "Manager answer, via supervisor: feat/b")
 
     def test_unreadable_ledger_allows(self):
         self.router._OWNERSHIP = FakeOwnership(None)
