@@ -150,8 +150,8 @@ check-drive-unverifiable-paste:
 # recipients, 0 sent, and the round still read as complete -- `Sent: 0` renders exactly
 # like `Sent: 5`. The ledger stamps at draft time, so the miss suppresses the next round
 # and step 5b then closes the row.
-check-drive-nudges-sent:
-	@python3 scripts/check-drive-nudges-sent.py
+check-drive-nudges-sent: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-nudges-sent
 
 # A freeable tab row that is reaped is not thereby closed -- the reap is a message and the
 # close is the FREEABLE TABS step. The 2026-11-12 round queued a reap for a row the same
