@@ -396,9 +396,9 @@ var _ = ginkgo.Describe("phase-locking the refresh read", func() {
 			18*time.Minute + 48*time.Second,
 			90 * time.Second,
 		}
-		at := start
+		at := start.Add(DefaultFlaggedTickInterval - serveGrace)
 		for i, cost := range costs {
-			next := nextRefreshStart(at, DefaultFlaggedTickInterval)
+			next := nextReadStart(start, at, DefaultFlaggedTickInterval, firstReadRetry, true)
 			gomega.Expect(next.Sub(at)).To(
 				gomega.Equal(DefaultFlaggedTickInterval),
 				"read %d (cost %s) moved the start by %s, not %s",
@@ -408,11 +408,72 @@ var _ = ginkgo.Describe("phase-locking the refresh read", func() {
 		}
 	})
 
-	ginkgo.It("starts the first read inside the first interval, not at the first tick", func() {
-		// A read started at the first tick finishes after it, so that tick serves
-		// a set read a moment earlier and the next tick serves one read before it.
-		first := start.Add(DefaultFlaggedTickInterval - serveGrace)
-		gomega.Expect(first.After(start)).To(gomega.BeTrue())
-		gomega.Expect(first.Before(start.Add(DefaultFlaggedTickInterval))).To(gomega.BeTrue())
+	ginkgo.It("puts a live read serveGrace before the next tick", func() {
+		// The first read now runs at start; once it lands, the next one returns to
+		// the grid, starting serveGrace before the tick it feeds.
+		next := nextReadStart(start, start, DefaultFlaggedTickInterval, firstReadRetry, true)
+		gomega.Expect(next).To(gomega.Equal(start.Add(DefaultFlaggedTickInterval - serveGrace)))
+	})
+
+	ginkgo.It("skips grid points a slow read overran instead of reading at once", func() {
+		interval := 5 * time.Minute
+		started := start.Add(interval - serveGrace + 10*time.Second)
+		next := nextReadStart(start, started, interval, firstReadRetry, true)
+		gomega.Expect(next).To(gomega.Equal(start.Add(2*interval - serveGrace)))
+	})
+})
+
+var _ = ginkgo.Describe("retrying the first live read after a start", func() {
+	// Restart → vault-api down → vault-api up. Measured 2026-12-10: with the 5 m
+	// interval of the seibert-brogrammers family the next read after a failed
+	// first read was a full interval away, and the family published nothing for
+	// 21 min across one wrapper start.
+	start := time.Date(2026, 12, 10, 17, 37, 22, 0, time.UTC)
+	interval := 5 * time.Minute
+
+	ginkgo.It("retries a failed read after 30s, not after the interval", func() {
+		next := nextReadStart(start, start, interval, firstReadRetry, false)
+		gomega.Expect(next).To(gomega.Equal(start.Add(30 * time.Second)))
+		gomega.Expect(next.Sub(start)).To(gomega.BeNumerically("<", interval))
+	})
+
+	ginkgo.It("keeps retrying every 30s until a read lands, then returns to the grid", func() {
+		// vault-api down for the first three reads, up for the fourth.
+		outcomes := []bool{false, false, false, true}
+		at := start
+		starts := make([]time.Time, 0, len(outcomes))
+		for _, ok := range outcomes {
+			starts = append(starts, at)
+			at = nextReadStart(start, at, interval, firstReadRetry, ok)
+		}
+		gomega.Expect(starts).To(gomega.Equal([]time.Time{
+			start,
+			start.Add(30 * time.Second),
+			start.Add(60 * time.Second),
+			start.Add(90 * time.Second),
+		}))
+		// After the first success the schedule is the tick grid again.
+		gomega.Expect(at).To(gomega.Equal(start.Add(interval - serveGrace)))
+	})
+
+	ginkgo.It("publishes the first live read once it lands", func() {
+		cache := &flaggedRowCache{}
+		persisted := []FlaggedRow{rowWith("agent", "headless", "Task A")}
+		cache.seedFromDisk(persisted, start.Add(-6*time.Minute))
+		_, fromDisk := cache.persistedAge()
+		gomega.Expect(fromDisk).To(gomega.BeTrue())
+
+		cache.store(nil, fmt.Errorf("vault-api unavailable"), time.Second, start)
+		_, fromDisk = cache.persistedAge()
+		gomega.Expect(fromDisk).To(gomega.BeTrue(), "a failed read must not clear the abstention")
+
+		live := []FlaggedRow{rowWith("agent", "headless", "Task B")}
+		cache.store(live, nil, time.Second, start.Add(90*time.Second))
+		rows, _, ok, stale := cache.snapshot()
+		_, fromDisk = cache.persistedAge()
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(stale).NotTo(gomega.HaveOccurred())
+		gomega.Expect(fromDisk).To(gomega.BeFalse())
+		gomega.Expect(rows).To(gomega.Equal(live))
 	})
 })
