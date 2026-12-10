@@ -964,6 +964,54 @@ def main():
                      vault="/vault"),
     ]
 
+    # -- verify / _round_started_at ---------------------------------------
+    VERIFY_NOW = 100_000.0
+    VERIFY_INTERVAL = 900
+
+    def verify_case(name, doc, receipt=None, write_doc=True, raw=None):
+        saved = round_readings.STATE_DIR
+        with tempfile.TemporaryDirectory() as d:
+            round_readings.STATE_DIR = d
+            try:
+                target = os.path.join(d, "sub.readings")
+                if raw is not None:
+                    with open(target, "w", encoding="utf-8") as fh:
+                        fh.write(raw)
+                elif write_doc:
+                    with open(target, "w", encoding="utf-8") as fh:
+                        json.dump(doc, fh)
+                if receipt is not None:
+                    with open(os.path.join(d, "sub.json"), "w", encoding="utf-8") as fh:
+                        json.dump(receipt, fh)
+                code, message = round_readings.verify(
+                    "sub", target, VERIFY_INTERVAL, now=VERIFY_NOW)
+                # The decoder's own wording is platform-specific ("Expecting property
+                # name" in Python, "invalid character" in Go); the fixture pins that a
+                # refusal was NAMED, not the parser's phrasing.
+                if " are unreadable — " in message:
+                    message = message.split(" are unreadable — ")[0] + " are unreadable — <DETAIL>"
+                started = round_readings._round_started_at("sub")
+            finally:
+                round_readings.STATE_DIR = saved
+            return {"name": name, "doc": doc, "receipt": receipt,
+                    "write_doc": write_doc, "raw": raw,
+                    "now": VERIFY_NOW, "interval": VERIFY_INTERVAL,
+                    "expect": {"code": code, "message": message,
+                               "round_started_at": started}}
+
+    verify_cases = [
+        verify_case("verify_missing_file", None, write_doc=False),
+        verify_case("verify_unreadable", None, raw="{not json"),
+        verify_case("verify_no_recorded_at", {"recorded_at_iso": "x"}),
+        verify_case("verify_predates_round",
+                    {"recorded_at": VERIFY_NOW - 100},
+                    receipt={"round_started_at": VERIFY_NOW - 50}),
+        verify_case("verify_too_old", {"recorded_at": VERIFY_NOW - VERIFY_INTERVAL - 1}),
+        verify_case("verify_ok", {"recorded_at": VERIFY_NOW - 10,
+                                  "recorded_at_iso": "2026-12-10T12:00:00+01:00"}),
+        verify_case("verify_ok_no_iso", {"recorded_at": VERIFY_NOW - 10}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -1045,6 +1093,12 @@ def main():
                   default=str)
         handle.write("\n")
     print("wrote %d compute cases to %s" % (len(compute_cases), compute_path))
+
+    verify_path = os.path.join(out, "round_readings_verify.json")
+    with open(verify_path, "w", encoding="utf-8") as handle:
+        json.dump(verify_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d verify cases to %s" % (len(verify_cases), verify_path))
 
     print("wrote %d abort + %d channel cases to %s"
           % (len(abort_cases), len(channel_cases), channel_path))
