@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **a dead MCP binding now has an intent-named home.** `skills/mcp-reconnect/SKILL.md` carries the decision — reconnect, restart, or neither — the per-outcome obligations, the worker-may-not rule and a verification step that a reconnect is done when the tools answer. `commands/slash.md` points at it and no longer repeats the outcome table.
 
 ## v0.437.0
