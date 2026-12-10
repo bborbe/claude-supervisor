@@ -139,8 +139,8 @@ check-drive-ledger-writes: $(CHECK_BIN)
 check-drive-audit-budget: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-audit-budget
 
-check-topic-sweep-budget:
-	@python3 scripts/check-topic-sweep-budget.py
+check-topic-sweep-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-sweep-budget
 
 check-drive-unverifiable-paste: $(CHECK_BIN)
 	@$(CHECK_BIN) drive-unverifiable-paste
