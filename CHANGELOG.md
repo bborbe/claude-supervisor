@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **The vault list is cached so a slow cold start can no longer 500 every open, and a cancelled caller is no longer reported as a 2 s kill.** `vault-cli config list` ran on every `POST /api/1.0/open`, so a child that started slowly — the 2026-12-10 outage: `POST /open` measured 2.002 s and returned HTTP 500 while the child sat in dyld startup, killed at the 2 s `vaultListTimeout` — failed every open. `pkg.CachingVaultLister` now serves one `vault-cli config list` result for `VaultListCacheTTL` (5 min) and, on a refresh failure, serves the last good list — only a caller that has never seen a successful read gets an error, so a transient slow start can no longer fail an open. `vaultCLILister.List` also classifies by *which* context ended: our own bound stays `ErrVaultListUnreadable`, a cancelled caller is the new `ErrVaultListCanceled`, and an already-done caller returns before `exec.CommandContext` is reached — so a parent cancellation is never reported as "killed after 2s". Task: 4f93ce10-d98d-4548-8eca-b99403b52016
+
 ## v0.436.0
 
 - feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
@@ -16,7 +20,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **batch 5a2 of the make-lint-checks port runs as Go.** `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their four `.py` scripts plus three tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5a2_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
-- fix: **The vault list is cached so a slow cold start can no longer 500 every open, and a cancelled caller is no longer reported as a 2 s kill.** `vault-cli config list` ran on every `POST /api/1.0/open`, so a child that started slowly — the 2026-12-10 outage: `POST /open` measured 2.002 s and returned HTTP 500 while the child sat in dyld startup, killed at the 2 s `vaultListTimeout` — failed every open. `pkg.CachingVaultLister` now serves one `vault-cli config list` result for `VaultListCacheTTL` (5 min) and, on a refresh failure, serves the last good list — only a caller that has never seen a successful read gets an error, so a transient slow start can no longer fail an open. `vaultCLILister.List` also classifies by *which* context ended: our own bound stays `ErrVaultListUnreadable`, a cancelled caller is the new `ErrVaultListCanceled`, and an already-done caller returns before `exec.CommandContext` is reached — so a parent cancellation is never reported as "killed after 2s". Task: 4f93ce10-d98d-4548-8eca-b99403b52016
 
 ## v0.434.0
 
