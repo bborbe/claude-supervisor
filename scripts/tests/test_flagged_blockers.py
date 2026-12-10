@@ -709,7 +709,7 @@ class ReadSlot(unittest.TestCase):
 
     def runner(self, count, target):
         def run(cmd):
-            return count if "worker-sessions.py" in cmd[1] else target
+            return count if "worker-sessions" in cmd[1] else target
         return run
 
     def test_both_reads_parse(self):
