@@ -8,6 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+- fix: **a ledger `mode: headless` session is never routed as a tab worker.** The 2026-12-10 post-fix reading found the router's only two coverage gaps were sessions the ledger records `role: agent mode: headless` but which report `CLAUDE_CODE_ENTRYPOINT=cli` at question time — both transcripts carry both entrypoints, a headless spawn resumed under another launcher. `classify()` gated on the live entrypoint only, routed them, no covering manager answered, and each timed out as `no_covering_manager` — 2 direct worker→operator gates against SC1's 0. `session-ownership.py` gains `is_headless(session_id, ledger)` (explicit `mode: headless` only, the same positive-assertion direction as `is_human`), and `classify()` consults it before the entrypoint with its own reason, `headless-session`. A record with no `mode` still falls through to the entrypoint, so the routable class is unchanged. Change set: `scripts/session-ownership.py`, `scripts/worker-question-router.py`, `scripts/tests/test_worker_question_router.py`, `hooks/hooks.json`, `docs/worker-question-routing.md`, `CHANGELOG.md`.
+
 ## v0.428.1
 - refactor: **`fleet-keepalive` is a `claude-wrapper` subcommand.** Ported from `scripts/fleet-keepalive.py` into `pkg/fleetkeepalive` with identical arguments, stdout and exit codes (0 ok · 10 stale · 2 unknown); `scripts/fleet-keeper.py` probes `claude-wrapper fleet-keepalive` instead of `sys.executable`, and `test_fleet_digest.py` crosses the same seam by building the binary and reading its real exit code. Deletes the script and its test.
 
