@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
+	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
@@ -236,6 +237,22 @@ func registerSweepGateFlags() sweepGateFlags {
 			"how often the daemon tick runs; 0 disables it"),
 		armed: flag.Bool("sweep-gate-armed-subjects", true,
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
+	}
+}
+
+// sessionCensusFlags are the session census' flags, registered together so
+// main stays inside its length budget.
+type sessionCensusFlags struct {
+	interval    *time.Duration
+	pushgateway *string
+}
+
+func registerSessionCensusFlags() sessionCensusFlags {
+	return sessionCensusFlags{
+		interval: flag.Duration("session-census-interval", sessioncensus.DefaultInterval,
+			"how often the session census runs; 0 disables it"),
+		pushgateway: flag.String("session-census-pushgateway", sessioncensus.DefaultPushgatewayURL,
+			"pushgateway base URL, for a probe against another group"),
 	}
 }
 
@@ -473,7 +490,7 @@ func main() {
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, families)
+	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }

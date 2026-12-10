@@ -133,11 +133,11 @@ check-round-gate-exit-code: $(CHECK_BIN)
 check-round-overlap: $(CHECK_BIN)
 	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
@@ -150,8 +150,8 @@ check-drive-unverifiable-paste:
 # recipients, 0 sent, and the round still read as complete -- `Sent: 0` renders exactly
 # like `Sent: 5`. The ledger stamps at draft time, so the miss suppresses the next round
 # and step 5b then closes the row.
-check-drive-nudges-sent:
-	@python3 scripts/check-drive-nudges-sent.py
+check-drive-nudges-sent: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-nudges-sent
 
 # A freeable tab row that is reaped is not thereby closed -- the reap is a message and the
 # close is the FREEABLE TABS step. The 2026-11-12 round queued a reap for a row the same
