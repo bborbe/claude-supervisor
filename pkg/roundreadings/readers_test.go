@@ -142,7 +142,42 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 		gomega.Expect(records).To(gomega.BeEmpty())
 		gomega.Expect(message).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("reduces the who-needs-me payload like the Python did", func() {
+		for _, test := range loadFeedCases() {
+			feed := FeedFromPayload(test.Payload)
+			actual := map[string]interface{}{
+				"panes":         feed.Panes,
+				"owners":        feed.Owners,
+				"orphan_owners": feed.OrphanOwners,
+				"state":         feed.State,
+			}
+			if feed.Error == "" {
+				actual["error"] = nil
+			} else {
+				actual["error"] = feed.Error
+			}
+			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
+		}
+	})
 })
+
+// feedCase is one who-needs-me payload and the reduction the Python produced.
+type feedCase struct {
+	Name    string                 `json:"name"`
+	Payload map[string]interface{} `json:"payload"`
+	Expect  map[string]interface{} `json:"expect"`
+}
+
+func loadFeedCases() []feedCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_feed.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []feedCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // headlessResult runs one store case and returns `[records, errorOrNull]` in the
 // fixture's own shape. The Python's message text is platform-specific and is not

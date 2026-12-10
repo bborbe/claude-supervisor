@@ -104,6 +104,7 @@ def main():
     root, out = sys.argv[1], sys.argv[2]
     scripts = os.path.join(root, "scripts")
     filt = load(scripts, "gate-owner-filter.py", "gate_owner_filter")
+    round_readings = load(scripts, "round-readings.py", "round_readings")
 
     cases = []
 
@@ -239,11 +240,65 @@ def main():
                   "keys": ["hst:abc"], "store": None, "endpoint": dead,
                   "expect": [list(records), bool(error)]})
 
+    # -- feed_from_payload -----------------------------------------------
+    # `panes` is a Python set, so its iteration order is undefined; the fixture
+    # records it SORTED, which is what the Go side returns and what the test
+    # compares. Everything else is order-stable already.
+    def feed_case(name, payload):
+        result = round_readings.feed_from_payload(payload)
+        return {
+            "name": name,
+            "payload": payload,
+            "expect": {
+                "panes": sorted(result["panes"]),
+                "owners": result["owners"],
+                "orphan_owners": result["orphan_owners"],
+                "state": result["state"],
+                "error": result["error"],
+            },
+        }
+
+    SID_F = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    store_source = {"source": "store", "sources": {"store": "ok"}}
+    fallback_source = {"source": "events", "sources": {"store": "unreachable"}}
+
+    feed_cases = [
+        feed_case("feed_empty", dict(store_source, items=[])),
+        feed_case("feed_pane_row", dict(store_source, items=[
+            {"kind": "permission", "state": "open", "pane": PANE_A, "session_id": SID_A},
+        ])),
+        feed_case("feed_headless_row", dict(store_source, items=[
+            {"kind": "question", "state": "open", "item_id": "abc", "session_id": SID_F},
+        ])),
+        feed_case("feed_ignores_other_kind", dict(store_source, items=[
+            {"kind": "info", "state": "open", "pane": PANE_A, "session_id": SID_A},
+        ])),
+        feed_case("feed_ignores_closed", dict(store_source, items=[
+            {"kind": "permission", "state": "answered", "pane": PANE_A, "session_id": SID_A},
+        ])),
+        feed_case("feed_unattributable_sets_partial", dict(store_source, items=[
+            {"kind": "permission", "state": "open"},
+        ])),
+        feed_case("feed_orphan_owner", dict(store_source, items=[
+            {"kind": "permission", "state": "open", "session_id": SID_F},
+        ])),
+        feed_case("feed_fallback_sets_partial", dict(fallback_source, items=[
+            {"kind": "permission", "state": "open", "pane": PANE_A, "session_id": SID_A},
+        ])),
+        feed_case("feed_skips_non_object", dict(store_source, items=["nope", 42])),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d cases to %s" % (len(cases), path))
+
+    feed_path = os.path.join(out, "round_readings_feed.json")
+    with open(feed_path, "w", encoding="utf-8") as handle:
+        json.dump(feed_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d feed cases to %s" % (len(feed_cases), feed_path))
 
 
 if __name__ == "__main__":
