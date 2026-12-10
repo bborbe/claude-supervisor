@@ -68,9 +68,9 @@
     "vault": "fixture-tasks",
     "kind": "goal",
     "name": "Goal Stood Down",
-    "expected_state": "stopped",
+    "expected_state": "deferred",
     "expected_decision": "held",
-    "note": "stop_date newer than flag_set_at stands the goal down; the tick reads a goal's stopped/stop_date from the list projection (flagged_rows_vaultapi.go rowForItem), so a deliberately stopped manager is no longer reopened"
+    "note": "a future defer_date holds the goal manager and is reported, not dropped; the stop mark this fixture used to carry was replaced by `running`, so a stopped goal is one whose running was cleared or that carries a defer"
   },
   {
     "vault": "fixture-tasks",

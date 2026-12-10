@@ -105,10 +105,19 @@ type subjectIndex struct {
 // are opposite answers — "nothing to do" versus "I do not know" — and a tick that
 // read an outage as an empty set would silently drop every row the operator
 // flagged. The caller decides: skip the tick, or serve the last good set.
-func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+// liveVerdictIndex reads the child table, heartbeats and registry once and
+// returns the two liveness indexes.
+//
+// The first error is a fatal child-table read. The second is the registry read
+// failure: it is NOT fatal to the reopen path (it makes every row UNKNOWN, which
+// the branch partition carries), but it IS fatal to the close path, which must
+// not close on no evidence. Returning them separately lets each caller decide.
+func (s VaultAPIFlaggedRowsSource) liveVerdictIndex(ctx context.Context) (
+	map[string]LivenessState, map[string]bool, error, error,
+) {
 	children, err := s.Supervisor.List(ctx)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "list children")
+		return nil, nil, nil, errors.Wrap(ctx, err, "list children")
 	}
 	var heartbeats []HeartbeatRow
 	if s.Heartbeats != nil {
@@ -116,24 +125,33 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 			heartbeats = rows
 		}
 	}
+	verdicts, verdictErr := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
+	liveByID, liveByName := indexVerdicts(verdicts)
+	return liveByID, liveByName, verdictErr, nil
+}
+
+func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+	liveByID, liveByName, verdictErr, err := s.liveVerdictIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// A registry read failure is NOT fatal here: it makes every row's liveness
 	// UNKNOWN, which is an answer the branch partition already carries (`unknown`
 	// / `degraded`). Failing the whole scan would turn a probe outage into "no
 	// rows", the direction that silently drops work.
-	verdicts, verdictErr := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
-	liveByID, liveByName := indexVerdicts(verdicts)
 
-	index, err := s.subjectIndex(ctx)
+	// One unfiltered read per kind serves all three consumers — the subject index,
+	// the blocker statuses and the `running` union. Reading them per consumer cost
+	// five extra list requests per tick.
+	allByKind, err := s.allRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// One unfiltered task read serves every blocker check this tick: the old scan
-	// resolved each blocker by reading its file, and a completed blocker must still
-	// be dropped or its row stays blocked forever.
-	statuses, err := s.blockerStatuses(ctx)
-	if err != nil {
-		return nil, err
-	}
+	index := subjectIndexFrom(allByKind)
+	// The blocker statuses come from the same read: the old scan resolved each
+	// blocker by reading its file, and a completed blocker must still be dropped or
+	// its row stays blocked forever.
+	statuses := blockerStatusesFrom(allByKind)
 
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
@@ -141,7 +159,12 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 		if listErr != nil {
 			return nil, listErr
 		}
-		for _, item := range eligible {
+		// The eligibility query is flag-based, and vault-api has no `running` filter
+		// (it answers `unknown_filter`). A row that carries `running` but no flag is
+		// therefore absent from `eligible`, so the unfiltered list is the only place
+		// it can be found. The union is additive only: the flagged set stays exactly
+		// what the index computed.
+		for _, item := range unionRunning(eligible, allByKind[kind.Kind]) {
 			row, ok, rowErr := s.rowForItem(
 				ctx, kind.Kind, item, index, statuses, liveByID, liveByName, verdictErr,
 			)
@@ -232,23 +255,136 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 	return rows, nil
 }
 
+// ClosableRows lists every task, goal or topic row whose page says its session
+// should not be running — `status: hold`, or an in-progress row deferred beyond
+// DeferredAutoCloseFloor — and whose recorded session is LIVE.
+//
+// It is the tick's auto-close candidate set, disjoint from Rows: a held row is
+// not `in_progress`, so Rows never returns it, and a deferred row Rows does
+// return is HELD there rather than opened. A row with no recorded session has
+// nothing to close and is dropped. Liveness is the same verdict Rows computes,
+// so a row whose session already ended is not offered a close.
+//
+// A task's own `defer_date` is read from its record endpoint (its list
+// projection does not serve it) and a task with none inherits its parent goal's,
+// exactly as rowForItem reads it. One unreadable task page is skipped, never
+// fatal: the close pass fails closed by not closing what it could not read.
+func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]ClosableRow, error) {
+	liveByID, _, verdictErr, err := s.liveVerdictIndex(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if verdictErr != nil {
+		// An unreadable liveness source is not evidence of a live session. Closing
+		// on no evidence is the one thing the guards exist to prevent.
+		return nil, errors.Wrap(ctx, verdictErr, "liveness verdicts")
+	}
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	index := subjectIndexFrom(allByKind)
+	rows := make([]ClosableRow, 0)
+	for _, kind := range kindDirs {
+		for _, item := range allByKind[kind.Kind] {
+			row, ok := s.closableRow(ctx, kind.Kind, item, index, liveByID)
+			if ok {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return rows, nil
+}
+
+// closableRow projects one row into the close pass's vocabulary, or reports
+// that it is not closable.
+func (s VaultAPIFlaggedRowsSource) closableRow(
+	ctx context.Context,
+	kind string,
+	item VaultAPIRow,
+	index subjectIndex,
+	liveByID map[string]LivenessState,
+) (ClosableRow, bool) {
+	if strings.TrimSpace(item.SessionID) == "" {
+		return ClosableRow{}, false
+	}
+	if liveByID[item.SessionID] != LivenessLive {
+		return ClosableRow{}, false
+	}
+	base := ClosableRow{Kind: kind, Vault: item.Vault, Name: item.Title, SessionID: item.SessionID}
+	if item.Status == "hold" {
+		base.Reason = "hold"
+		base.Detail = "status: hold"
+		return base, true
+	}
+	if item.Status != "in_progress" {
+		return ClosableRow{}, false
+	}
+	deferDate := item.DeferDate
+	if kind == "task" {
+		// The task list projection serves no defer_date; the record endpoint does.
+		enriched, err := s.taskFields(ctx, item)
+		if err != nil {
+			return ClosableRow{}, false
+		}
+		deferDate = enriched.deferDate
+	}
+	if strings.TrimSpace(deferDate) == "" && kind == "task" {
+		deferDate = index.parentGoalDeferDate(item.Vault, item.Goals)
+	}
+	if strings.TrimSpace(deferDate) == "" {
+		return ClosableRow{}, false
+	}
+	if !sweepgate.DeferredBeyond(
+		s.now(), sweepgate.Task{DeferDate: deferDate}, DeferredAutoCloseFloor,
+	) {
+		return ClosableRow{}, false
+	}
+	base.Reason = "deferred"
+	base.Detail = deferDate
+	return base, true
+}
+
 // subjectIndex builds the goal → topic map and every subject's recorded manager
 // session from the unfiltered goal and topic lists.
 //
 // An outage is returned rather than swallowed: a half-built index resolves owners
 // wrongly and silently, which is worse than a skipped tick.
 func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectIndex, error) {
+	all, err := s.allRows(ctx)
+	if err != nil {
+		return subjectIndex{}, err
+	}
+	return subjectIndexFrom(all), nil
+}
+
+// allRows reads every row of each kind once. The subject index, the blocker
+// statuses and the `running` union all need the unfiltered lists, so reading
+// them per consumer cost five extra list requests per tick.
+func (s VaultAPIFlaggedRowsSource) allRows(
+	ctx context.Context,
+) (map[string][]VaultAPIRow, error) {
+	out := make(map[string][]VaultAPIRow, len(kindDirs))
+	for _, kind := range kindDirs {
+		items, err := s.Client.ListAll(ctx, kind.Kind)
+		if err != nil {
+			return nil, err
+		}
+		out[kind.Kind] = items
+	}
+	return out, nil
+}
+
+// subjectIndexFrom builds the index from lists already read, so the tick does not
+// list every kind twice.
+func subjectIndexFrom(all map[string][]VaultAPIRow) subjectIndex {
 	index := subjectIndex{
 		TopicOf:     map[string]string{},
 		Sessions:    map[string]string{},
 		DeferDateOf: map[string]string{},
 	}
 	for _, kind := range []string{"goal", "topic"} {
-		items, err := s.Client.ListAll(ctx, kind)
-		if err != nil {
-			return subjectIndex{}, err
-		}
-		for _, item := range items {
+		for _, item := range all[kind] {
 			// Keyed by vault. The scan this replaced was per-vault, so the same
 			// subject name in two vaults never collided; a single global map would
 			// let one vault's goal resolve the other's manager session, and the
@@ -272,7 +408,7 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 			}
 		}
 	}
-	return index, nil
+	return index
 }
 
 // parentGoalDeferDate returns the first non-empty `defer_date` among a task's
@@ -401,19 +537,29 @@ func statusIndexFrom(ctx context.Context, client VaultAPIClient, kind string) (m
 // reads are new — without them a blocker naming an open goal or topic misses the
 // map and reads `blocked-never-clears` instead of waiting on it.
 func (s VaultAPIFlaggedRowsSource) blockerStatuses(ctx context.Context) (blockerStatus, error) {
-	tasks, err := statusIndexFrom(ctx, s.Client, "task")
+	all, err := s.allRows(ctx)
 	if err != nil {
 		return blockerStatus{}, err
 	}
-	goals, err := statusIndexFrom(ctx, s.Client, "goal")
-	if err != nil {
-		return blockerStatus{}, err
+	return blockerStatusesFrom(all), nil
+}
+
+// blockerStatusesFrom builds the three status maps from lists already read.
+func blockerStatusesFrom(all map[string][]VaultAPIRow) blockerStatus {
+	return blockerStatus{
+		tasks:  statusIndexFromRows(all["task"], "task"),
+		goals:  statusIndexFromRows(all["goal"], "goal"),
+		topics: statusIndexFromRows(all["topic"], "topic"),
 	}
-	topics, err := statusIndexFrom(ctx, s.Client, "topic")
-	if err != nil {
-		return blockerStatus{}, err
+}
+
+// statusIndexFromRows maps one kind's rows onto vault+kind+lower(title) → status.
+func statusIndexFromRows(items []VaultAPIRow, kind string) map[string]string {
+	statuses := make(map[string]string, len(items))
+	for _, item := range items {
+		statuses[vaultSubjectKey(item.Vault, kind, strings.ToLower(item.Title))] = item.Status
 	}
-	return blockerStatus{tasks: tasks, goals: goals, topics: topics}, nil
+	return statuses
 }
 
 // openBlockersOf drops the blockers the index reports as completed. "Cannot verify
@@ -611,7 +757,16 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		kind, item, task, block, role, normalisedRole, live,
 		index, liveByID, liveByName, verdictErr,
 	)
-	refused := append(refusalsFor(flagSetBy, item.Title), branchRefused...)
+	// The provenance rule refuses a row whose FLAG nobody attributed. An unflagged
+	// running row carries no flag to attribute, and its eligibility comes from
+	// `running` instead — so the provenance refusal is not applied to it. Every
+	// flagged row still gets it (an agent-set flag is not approval), and so does
+	// every unflagged row that is not running.
+	var refused []string
+	if item.Flag || !item.Running {
+		refused = append(refused, refusalsFor(flagSetBy, item.Title)...)
+	}
+	refused = append(refused, branchRefused...)
 
 	return FlaggedRow{
 		Kind:         kind,
@@ -639,6 +794,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		DeadPark:     task.DeferDate != "" && !deferred,
 		Flag:         item.Flag,
 		Priority:     item.Priority,
+		Running:      item.Running,
 	}, true, nil
 }
 
@@ -725,6 +881,43 @@ func indexVerdicts(verdicts []LivenessVerdict) (map[string]LivenessState, map[st
 // no due row was reached.
 func reportable(task sweepgate.Task) bool {
 	return task.Status == "in_progress"
+}
+
+// unionRunning adds every `running` in-progress row from the unfiltered list that
+// the eligibility query did not return.
+//
+// The flagged set is kept in request order first, so a row the index already
+// selected is never duplicated and the union only appends. Dedupe is by `id`
+// (served for every kind), falling back to vault+title.
+//
+// A terminal status is excluded even when `running` is still set: vault-cli
+// clears `running` on a terminal status, so a leftover is a stale write, and
+// reopening a completed row is the duplicate-session hazard the liveness guards
+// exist to prevent.
+func unionRunning(eligible, all []VaultAPIRow) []VaultAPIRow {
+	out := make([]VaultAPIRow, 0, len(eligible)+8)
+	seen := make(map[string]struct{}, len(eligible)+8)
+	key := func(item VaultAPIRow) string {
+		if item.ID != "" {
+			return item.Vault + "\x00" + item.ID
+		}
+		return item.Vault + "\x00" + item.Title
+	}
+	for _, item := range eligible {
+		seen[key(item)] = struct{}{}
+		out = append(out, item)
+	}
+	for _, item := range all {
+		if !item.Running || item.Status != "in_progress" {
+			continue
+		}
+		if _, ok := seen[key(item)]; ok {
+			continue
+		}
+		seen[key(item)] = struct{}{}
+		out = append(out, item)
+	}
+	return out
 }
 
 // now returns the injected clock's time, or wall-clock when none is wired.

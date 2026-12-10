@@ -394,7 +394,22 @@ func answeredCard(item BoardItem) bool {
 	if item.State == "answered" {
 		return true
 	}
-	return item.State == "open" && item.AnsweredAt != ""
+	if item.AnsweredAt == "" {
+		return false
+	}
+	// ⚠️ A CLOSED card that carries an answer is still undelivered to THIS
+	// process. The store closes a permission card once an arm observes the
+	// answer, and that arm is often the child-side `PermissionRequest` hook
+	// rather than this loop: the hook answers the CHILD, while the wrapper's
+	// own pending entry stays unresolved. Dropping the card on the state alone
+	// therefore left the wrapper's hold running to its deadline, which recorded
+	// `decided_by=timeout decision=deny` on a park the operator had already
+	// answered. Measured 2026-12-08 on gate `dnfc19wabg5s`: answered
+	// 12:01:30.148878Z on the board, no delivery attempt ever recorded, timeout
+	// deny 13:16:06.672 (latency 1020017 ms). The sibling gate `dnfdgn7x2cps`
+	// took the delivered path and recorded `decided_by=store` with no timeout —
+	// same code, one delivery apart.
+	return item.State == "open" || item.State == "closed"
 }
 
 // deliver settles the park an answered item belongs to.
@@ -425,7 +440,7 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		return nil
 	}
 	question := *session.Question
-	if d.refusesOtherPark(ctx, item, question, session.ID) {
+	if d.refusesOtherPark(ctx, item, question, session.ID, mechanism) {
 		return nil
 	}
 	if mechanism == "message" && question.Kind == AnswerKindQuestion {
@@ -520,6 +535,17 @@ func (d *BoardDelivery) settle(
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
+		// ⚠️ Terminal, not retryable. `pending.Resolve` wraps ErrAnswerUnsupported
+		// for BOTH "no pending request" and "already answered", and a shape
+		// mismatch is a bug rather than a transient fault. `tick` keeps an errored
+		// item watched and retries it every tick, so returning an error here would
+		// spin forever — and delivering closed cards (see `answeredCard`) is
+		// exactly what makes the "already answered" case reachable, since the
+		// child-side hook may have settled the park first. The attempt is recorded
+		// above; the card is dropped.
+		if errors.Is(err, ErrAnswerUnsupported) || errors.Is(err, ErrAnswerShapeMismatch) {
+			return nil
+		}
 		return errors.Wrapf(ctx, err, "settle %s", question.RequestID)
 	}
 	if d.Decider != nil {
@@ -559,13 +585,20 @@ func viaForAnsweredBy(answeredBy string) string {
 }
 
 // refusesOtherPark reports whether an item names a gate other than the current
-// park, and records that refusal before returning.
+// park, or — when it names no gate at all — whether its displayed call is not
+// the current park's. It records a refusal before returning.
 //
 // ⚠️ A card that names its gate settles only that gate. The session lookup in
 // deliver joins by producer, and one producer runs many parks over its life, so
 // without this an answer for an EARLIER park would release or block this one. The
 // request id is the only per-request identity the store carries, so it decides
 // alone when present.
+//
+// ⚠️ A card with NO request id is not settled on the session match alone. A
+// permission card still shows the call it was raised for, so that call is the
+// second join: a card from an earlier park displays a different command and is
+// refused. A message card carries no command, so the freshness guard in
+// `answerFor` remains its only join.
 //
 // The mismatch is permanent, so the refusal is recorded as a terminal attempt and
 // the caller drops the card: returning an error would re-watch it and retry it
@@ -575,20 +608,49 @@ func (d *BoardDelivery) refusesOtherPark(
 	item BoardItem,
 	question Question,
 	targetSession string,
+	mechanism string,
 ) bool {
-	if item.RequestID == "" || item.RequestID == question.RequestID {
+	if item.RequestID != "" {
+		if item.RequestID == question.RequestID {
+			return false
+		}
+		log.Printf(
+			"board delivery: item %s names gate %s but the current park is %s — refusing to settle",
+			item.ItemID, item.RequestID, question.RequestID,
+		)
+		d.recordParkRefusal(ctx, item, targetSession, "park-gone")
+		return true
+	}
+	if mechanism != "permission" || question.Kind != AnswerKindPermission {
 		return false
 	}
-	log.Printf(
-		"board delivery: item %s names gate %s but the current park is %s — refusing to settle",
-		item.ItemID, item.RequestID, question.RequestID,
-	)
-	if d.Store != nil {
-		if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "failed", targetSession); recordErr != nil {
-			log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
-		}
+	if cardSettlesPermissionPark(item, question) {
+		return false
 	}
+	// Never log the commands themselves: the card's copy is redacted but the
+	// park's is raw, and a credential must not reach the daemon log.
+	log.Printf(
+		"board delivery: item %s names no gate and its displayed call is not the current %s park — refusing to settle",
+		item.ItemID, question.ToolName,
+	)
+	d.recordParkRefusal(ctx, item, targetSession, "park-mismatch")
 	return true
+}
+
+// recordParkRefusal records a terminal refusal on the card, so a dropped answer
+// is distinguishable from one no carrier ever tried.
+func (d *BoardDelivery) recordParkRefusal(
+	ctx context.Context,
+	item BoardItem,
+	targetSession string,
+	reason string,
+) {
+	if d.Store == nil {
+		return
+	}
+	if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":"+reason, "failed", targetSession); recordErr != nil {
+		log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
+	}
 }
 
 // answerFor builds the answer one answered item settles its park with.
