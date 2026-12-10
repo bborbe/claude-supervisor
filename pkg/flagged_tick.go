@@ -181,6 +181,10 @@ const (
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
 	reasonForeignVault = ReasonForeignVault
+	// reasonStopped marks a row the operator deliberately stood down: the page
+	// carries an explicit `running: false`. It is the only stand-down now that the
+	// stop mark is gone, and it outranks every derived state.
+	reasonStopped = "stopped"
 	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
 	// marker names a FUTURE instant. The by-name open has always honoured that
 	// marker (`OpenParkSleeping`); the tick did not, so a slept goal read `open`
@@ -1547,7 +1551,9 @@ func (t *FlaggedTick) openPending(
 // already carries `running`. Best-effort — a failure is logged and the open
 // proceeds.
 func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
-	if row.Running || t.Running == nil || !row.OperatorNamed() {
+	// An explicit `running: false` is the operator's stand-down and is left alone;
+	// only an ABSENT field is set, so the tick does not overwrite a stop.
+	if row.Running || (row.RunningSet && !row.Running) || t.Running == nil || !row.OperatorNamed() {
 		return
 	}
 	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
@@ -1727,6 +1733,13 @@ func decision(
 	}
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
+	}
+	// The operator's stand-down: an explicit `running: false`. It outranks every
+	// derived state, exactly as `Park` orders it — running, then sleeping, then
+	// defer. Only an explicit false holds: an absent `running` reports
+	// `RunningSet == false`, which is what keeps a newly flagged row openable.
+	if row.RunningSet && !row.Running {
+		return reasonStopped, false, true
 	}
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
 	// sleeping, then defer. A past instant falls through and the row is opened,

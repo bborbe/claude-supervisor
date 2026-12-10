@@ -685,3 +685,50 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 			"a topicless goal is not the admission path's subject")
 	})
 })
+
+var _ = ginkgo.Describe("running presence", func() {
+	ctx := context.Background()
+
+	src := func(client VaultAPIClient) VaultAPIFlaggedRowsSource {
+		return VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Registry:   &fakeFleetRegistry{},
+		}
+	}
+
+	ginkgo.DescribeTable("a task's presence comes from the record frontmatter",
+		func(frontmatter map[string]any, wantSet bool) {
+			client := fakeVaultAPI{
+				eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+				pages:    map[string]VaultAPIPage{"t1": taskPage(frontmatter)},
+			}
+			rows, err := src(client).Rows(ctx)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(rows).To(gomega.HaveLen(1))
+			gomega.Expect(rows[0].RunningSet).To(gomega.Equal(wantSet))
+		},
+		ginkgo.Entry("explicit false is present", map[string]any{"running": false}, true),
+		ginkgo.Entry("explicit true is present", map[string]any{"running": true}, true),
+		ginkgo.Entry("absent is not present", map[string]any{}, false),
+	)
+
+	ginkgo.It("a goal reports presence only when the projection says running true", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"goal": {
+				{ID: "g1", Title: "Running Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: true},
+				{ID: "g2", Title: "Unmarked Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator"},
+			}},
+		}
+		rows, err := src(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Running Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Unmarked Goal"].RunningSet).To(gomega.BeFalse())
+	})
+})

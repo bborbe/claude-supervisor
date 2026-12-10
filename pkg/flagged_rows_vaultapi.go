@@ -633,6 +633,10 @@ type taskFields struct {
 	blockedBy                             []string
 	progressHash, progressTail            string
 	met, phase, block                     string
+	// runningSet reports whether the page carries a `running` key at all. Only the
+	// record endpoint's raw frontmatter can tell `running: false` from an absent
+	// field; the list projection serves a bool for both.
+	runningSet bool
 }
 
 // taskFields reads a task's enrichment from its record endpoint.
@@ -645,6 +649,7 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 		return taskFields{}, err
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
+	_, runningSet := page.Frontmatter["running"]
 	return taskFields{
 		role:         frontmatterString(page.Frontmatter, "role"),
 		mode:         frontmatterString(page.Frontmatter, "mode"),
@@ -656,6 +661,7 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 		progressTail: progressTail,
 		met:          met,
 		phase:        phase,
+		runningSet:   runningSet,
 		// The owner ladder's task branch reads managed_by and goals off this block.
 		block: ownerBlock(
 			frontmatterString(page.Frontmatter, "managed_by"),
@@ -695,6 +701,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
 	var progressHash, progressTail, met, phase string
+	runningSet := item.Running
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
 		if err != nil {
@@ -704,6 +711,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		cwd, deferDate, blockedBy = enriched.cwd, enriched.deferDate, enriched.blockedBy
 		progressHash, progressTail = enriched.progressHash, enriched.progressTail
 		met, phase, block = enriched.met, enriched.phase, enriched.block
+		runningSet = enriched.runningSet
 	} else {
 		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
@@ -776,6 +784,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Flag:         item.Flag,
 		Priority:     item.Priority,
 		Running:      item.Running,
+		RunningSet:   runningSet,
 	}, true, nil
 }
 

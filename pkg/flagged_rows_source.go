@@ -140,6 +140,14 @@ type FlaggedRow struct {
 	// no `running` filter, so it is read off the unfiltered list); the exec source
 	// never sets it.
 	Running bool `json:"-"`
+	// RunningSet reports whether the page carries a `running` key at all, so an
+	// explicit `running: false` (the operator's stand-down) is distinguishable from
+	// an absent field (never marked). Without it both read `Running == false`, and a
+	// hold keyed on `!Running` would stop every newly flagged row forever. Populated
+	// for tasks from the record endpoint's raw frontmatter; for goals and topics it
+	// is true only when the list projection says `running: true` (a false there is
+	// indistinguishable from absent, so those kinds report the field as unknown).
+	RunningSet bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.

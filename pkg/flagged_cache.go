@@ -93,6 +93,7 @@ type flaggedCacheRow struct {
 	Flag              bool   `json:"flag"`
 	Priority          int    `json:"priority"`
 	Running           bool   `json:"running"`
+	RunningSet        bool   `json:"running_set"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an
