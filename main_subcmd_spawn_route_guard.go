@@ -5,7 +5,11 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -21,6 +25,24 @@ import (
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("spawn-route-guard", func(_ []string) int {
-		return pkg.RunSpawnRouteGuard(pkg.SpawnRouteGuardDefaultConfig(), os.Stdin, os.Stderr)
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer cancel()
+		return pkg.RunSpawnRouteGuard(ctx, spawnRouteGuardConfig(), os.Stdin, os.Stderr)
 	})
+}
+
+// spawnRouteGuardConfig binds the guard's environment, the way the Python read it: the
+// two environment variables plus the three paths under the operator's home directory.
+//
+// This is the only place the process reads its own environment — `pkg` takes every value
+// as a field, so a test points the guard at a fixture tree instead of the real vault.
+func spawnRouteGuardConfig() pkg.SpawnRouteGuardConfig {
+	home, _ := os.UserHomeDir()
+	return pkg.SpawnRouteGuardConfig{
+		KillSwitch:  os.Getenv("SUPERVISOR_SPAWN_ROUTE_GUARD"),
+		SessionID:   os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		StateDir:    filepath.Join(home, ".claude", "state", "spawn-route-guard"),
+		RoleMapPath: filepath.Join(home, ".cache", "wezterm-role-map.json"),
+		VaultRoot:   filepath.Join(home, "Documents", "Obsidian"),
+	}
 }

@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -71,7 +72,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		cfg, parity := spawnRouteGuardFixture()
 		gomega.Expect(parity.Cases).NotTo(gomega.BeEmpty())
 		for _, oneCase := range parity.Cases {
-			decision, reason := SpawnRouteGuardVerdict(cfg, oneCase.Command)
+			decision, reason := SpawnRouteGuardVerdict(context.Background(), cfg, oneCase.Command)
 			gomega.Expect(decision).To(gomega.Equal(oneCase.Decision), oneCase.Name)
 			gomega.Expect(reason).To(gomega.Equal(oneCase.Reason), oneCase.Name)
 		}
@@ -86,7 +87,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("allows a non-Bash tool without recording", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			var stderr bytes.Buffer
-			code := RunSpawnRouteGuard(cfg, strings.NewReader(payload("Read", "", "s")), &stderr)
+			code := RunSpawnRouteGuard(context.Background(), cfg, strings.NewReader(payload("Read", "", "s")), &stderr)
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.BeEmpty())
 			_, err := os.Stat(filepath.Join(cfg.StateDir, "s.jsonl"))
@@ -96,7 +97,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("allows an unparseable payload", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			var stderr bytes.Buffer
-			code := RunSpawnRouteGuard(cfg, strings.NewReader("{not json"), &stderr)
+			code := RunSpawnRouteGuard(context.Background(), cfg, strings.NewReader("{not json"), &stderr)
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.BeEmpty())
 		})
@@ -104,7 +105,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("denies with the byte-identical hold-window text and exit 2", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			var stderr bytes.Buffer
-			code := RunSpawnRouteGuard(cfg,
+			code := RunSpawnRouteGuard(context.Background(), cfg,
 				strings.NewReader(payload("Bash", "wezterm cli spawn --window-id 7", "s")), &stderr)
 			gomega.Expect(code).To(gomega.Equal(2))
 			gomega.Expect(stderr.String()).To(gomega.Equal(
@@ -120,7 +121,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("denies with the byte-identical agent-tab text", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			var stderr bytes.Buffer
-			code := RunSpawnRouteGuard(cfg, strings.NewReader(payload("Bash",
+			code := RunSpawnRouteGuard(context.Background(), cfg, strings.NewReader(payload("Bash",
 				"wezterm cli spawn --resume aaaaaaaa-1111-2222-3333-444444444444", "s")), &stderr)
 			gomega.Expect(code).To(gomega.Equal(2))
 			gomega.Expect(stderr.String()).To(gomega.Equal(
@@ -140,7 +141,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 			// from the payload, so the record is keyed by CLAUDE_CODE_SESSION_ID.
 			cfg.SessionID = "s"
 			var stderr bytes.Buffer
-			code := RunSpawnRouteGuard(cfg,
+			code := RunSpawnRouteGuard(context.Background(), cfg,
 				strings.NewReader(payload("Bash", "wezterm cli spawn --window-id 7", "s")), &stderr)
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(stderr.String()).To(gomega.BeEmpty())
@@ -153,8 +154,8 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("records an allow and a deny alike", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			var stderr bytes.Buffer
-			RunSpawnRouteGuard(cfg, strings.NewReader(payload("Bash", "ls", "s")), &stderr)
-			RunSpawnRouteGuard(cfg, strings.NewReader(payload("Bash", "wezterm cli spawn --window-id 7", "s")), &stderr)
+			RunSpawnRouteGuard(context.Background(), cfg, strings.NewReader(payload("Bash", "ls", "s")), &stderr)
+			RunSpawnRouteGuard(context.Background(), cfg, strings.NewReader(payload("Bash", "wezterm cli spawn --window-id 7", "s")), &stderr)
 			record := spawnRouteGuardReadRecords(cfg, "s")
 			gomega.Expect(record).To(gomega.HaveLen(2))
 			gomega.Expect(record[0]["decision"]).To(gomega.Equal("allow"))
@@ -167,7 +168,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			cfg.SessionID = "env-session"
 			var stderr bytes.Buffer
-			RunSpawnRouteGuard(cfg,
+			RunSpawnRouteGuard(context.Background(), cfg,
 				strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"ls"}}`), &stderr)
 			gomega.Expect(spawnRouteGuardReadRecords(cfg, "env-session")).To(gomega.HaveLen(1))
 		})
@@ -202,7 +203,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 		ginkgo.It("treats a missing role map as no violation", func() {
 			cfg, _ := spawnRouteGuardFixture()
 			cfg.RoleMapPath = filepath.Join(cfg.VaultRoot, "absent.json")
-			decision, reason := SpawnRouteGuardVerdict(cfg, "wezterm cli spawn --window-id 7")
+			decision, reason := SpawnRouteGuardVerdict(context.Background(), cfg, "wezterm cli spawn --window-id 7")
 			gomega.Expect(decision).To(gomega.Equal("allow"))
 			gomega.Expect(reason).To(gomega.Equal("no-arm-fired"))
 		})
@@ -212,7 +213,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 			path := filepath.Join(cfg.VaultRoot, "null-hold.json")
 			gomega.Expect(os.WriteFile(path, []byte(`{"Hold":{"window_id":null}}`), 0o644)).To(gomega.Succeed())
 			cfg.RoleMapPath = path
-			decision, _ := SpawnRouteGuardVerdict(cfg, "wezterm cli spawn --window-id 7")
+			decision, _ := SpawnRouteGuardVerdict(context.Background(), cfg, "wezterm cli spawn --window-id 7")
 			gomega.Expect(decision).To(gomega.Equal("allow"))
 		})
 
@@ -222,7 +223,7 @@ var _ = ginkgo.Describe("spawn-route-guard", func() {
 			gomega.Expect(os.WriteFile(page, []byte(
 				"---\nclaude_session_id: \"ffffffff-1111-2222-3333-444444444444\"\nrole: agent\n---\n",
 			), 0o644)).To(gomega.Succeed())
-			decision, reason := SpawnRouteGuardVerdict(cfg,
+			decision, reason := SpawnRouteGuardVerdict(context.Background(), cfg,
 				"wezterm cli spawn --resume ffffffff-1111-2222-3333-444444444444")
 			gomega.Expect(decision).To(gomega.Equal("deny"))
 			gomega.Expect(reason).To(gomega.Equal("agent-tab:ffffffff"))

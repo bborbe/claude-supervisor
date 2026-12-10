@@ -5,6 +5,7 @@
 package pkg
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // PreToolUse guard: refuse a hand-run `wezterm cli spawn` that breaks the role rules.
@@ -37,10 +40,10 @@ import (
 //
 // Kill switch: SUPERVISOR_SPAWN_ROUTE_GUARD=off.
 
-const (
-	// spawnRouteGuardOpenEndpoint is the route the denial text tells the caller to use.
-	spawnRouteGuardOpenEndpoint = "POST http://127.0.0.1:18090/api/1.0/open"
+// spawnRouteGuardOpenEndpoint is the route the denial text tells the caller to use.
+const spawnRouteGuardOpenEndpoint = "POST http://127.0.0.1:18090/api/1.0/open"
 
+const (
 	// spawnRouteGuardRecordCapBytes and spawnRouteGuardRecordKeep bound the per-session
 	// record. This hook fires on EVERY Bash tool call fleet-wide, so an unbounded append
 	// is a slow disk leak — the sibling `manager-menu-guard` bounds its own record the
@@ -80,17 +83,9 @@ type SpawnRouteGuardConfig struct {
 	Now func() time.Time
 }
 
-// SpawnRouteGuardDefaultConfig reads the guard's environment the way the Python did.
-func SpawnRouteGuardDefaultConfig() SpawnRouteGuardConfig {
-	home, _ := os.UserHomeDir()
-	return SpawnRouteGuardConfig{
-		KillSwitch:  os.Getenv("SUPERVISOR_SPAWN_ROUTE_GUARD"),
-		SessionID:   os.Getenv("CLAUDE_CODE_SESSION_ID"),
-		StateDir:    filepath.Join(home, ".claude", "state", "spawn-route-guard"),
-		RoleMapPath: filepath.Join(home, ".cache", "wezterm-role-map.json"),
-		VaultRoot:   filepath.Join(home, "Documents", "Obsidian"),
-	}
-}
+// The environment binding lives in `main`, not here: this package takes every path as a
+// field so a test points it at a fixture tree, and the one place the process reads its own
+// environment is the entry point that builds the struct.
 
 // spawnRouteGuardInput is the hook payload, modelled to the fields the guard reads.
 type spawnRouteGuardInput struct {
@@ -103,7 +98,12 @@ type spawnRouteGuardInput struct {
 
 // RunSpawnRouteGuard reads one hook payload from stdin and returns the hook's exit code:
 // 0 to allow, 2 to deny.
-func RunSpawnRouteGuard(cfg SpawnRouteGuardConfig, stdin io.Reader, stderr io.Writer) int {
+func RunSpawnRouteGuard(
+	ctx context.Context,
+	cfg SpawnRouteGuardConfig,
+	stdin io.Reader,
+	stderr io.Writer,
+) int {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -131,7 +131,7 @@ func RunSpawnRouteGuard(cfg SpawnRouteGuardConfig, stdin io.Reader, stderr io.Wr
 	if sessionID != "" {
 		recorded = &sessionID
 	}
-	decision, reason := SpawnRouteGuardVerdict(cfg, input.ToolInput.Command)
+	decision, reason := SpawnRouteGuardVerdict(ctx, cfg, input.ToolInput.Command)
 	spawnRouteGuardRecord(cfg, recorded, decision, reason)
 	if decision != "deny" {
 		return 0
@@ -142,19 +142,23 @@ func RunSpawnRouteGuard(cfg SpawnRouteGuardConfig, stdin io.Reader, stderr io.Wr
 
 // SpawnRouteGuardVerdict returns the guard's decision and its reason. "deny" only when an
 // arm actually fires; every unreadable input allows, exactly as the Python did.
-func SpawnRouteGuardVerdict(cfg SpawnRouteGuardConfig, command string) (string, string) {
+func SpawnRouteGuardVerdict(
+	ctx context.Context,
+	cfg SpawnRouteGuardConfig,
+	command string,
+) (string, string) {
 	if !spawnRouteGuardSpawnPattern.MatchString(command) {
 		return "allow", "not-a-spawn"
 	}
 	if match := spawnRouteGuardWindowPattern.FindStringSubmatch(command); match != nil {
-		if hold, err := spawnRouteGuardHoldWindowID(cfg.RoleMapPath); err == nil && hold != nil {
+		if hold, err := spawnRouteGuardHoldWindowID(ctx, cfg.RoleMapPath); err == nil && hold != nil {
 			if window, convErr := strconv.Atoi(match[1]); convErr == nil && window == *hold {
 				return "deny", fmt.Sprintf("hold-window:%d", *hold)
 			}
 		}
 	}
 	if match := spawnRouteGuardResumePattern.FindStringSubmatch(command); match != nil {
-		role, claimed := spawnRouteGuardRoleForSession(cfg.VaultRoot, match[1])
+		role, claimed := spawnRouteGuardRoleForSession(ctx, cfg.VaultRoot, match[1])
 		if claimed && role == "agent" {
 			return "deny", fmt.Sprintf("agent-tab:%s", spawnRouteGuardPrefix8(match[1]))
 		}
@@ -191,7 +195,7 @@ func spawnRouteGuardDenialText(reason string) string {
 
 // spawnRouteGuardHoldWindowID returns the role map's `Hold.window_id`, or nil when the
 // map or the key is absent. A missing map is not a violation — the caller allows.
-func spawnRouteGuardHoldWindowID(path string) (*int, error) {
+func spawnRouteGuardHoldWindowID(ctx context.Context, path string) (*int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -228,7 +232,7 @@ func spawnRouteGuardHoldWindowID(path string) (*int, error) {
 		}
 		return &value, nil
 	}
-	return nil, fmt.Errorf("window_id: unsupported JSON value %s", valueRaw)
+	return nil, errors.Errorf(ctx, "window_id: unsupported JSON value %s", valueRaw)
 }
 
 // spawnRouteGuardRoleForSession returns the RESOLVED `role:` of the task recording
@@ -242,18 +246,24 @@ func spawnRouteGuardHoldWindowID(path string) (*int, error) {
 //
 // A bounded scan of the vault task dirs: the hook has 5 s, so it walks the known dirs only
 // and stops at the first match.
-func spawnRouteGuardRoleForSession(vaultRoot, sessionID string) (string, bool) {
+func spawnRouteGuardRoleForSession(
+	ctx context.Context,
+	vaultRoot, sessionID string,
+) (string, bool) {
 	// ⚠️ Match the KEY, not a literal `key: value` string: a quoted YAML value
 	// (`claude_session_id: "…"`) or extra spacing would slip past an exact-substring
 	// needle and the agent-tab arm would silently allow the spawn.
 	idPattern := regexp.MustCompile(
 		`(?m)^claude_session_id:[ \t]*["']?` + regexp.QuoteMeta(sessionID),
 	)
-	names, err := spawnRouteGuardSortedNames(vaultRoot)
+	names, err := spawnRouteGuardSortedNames(ctx, vaultRoot)
 	if err != nil {
 		return "", false
 	}
 	for _, vault := range names {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		for _, dir := range spawnRouteGuardTaskDirs {
 			folder := filepath.Join(vaultRoot, vault, dir)
 			info, statErr := os.Stat(folder)
@@ -263,11 +273,14 @@ func spawnRouteGuardRoleForSession(vaultRoot, sessionID string) (string, bool) {
 			// A Goals page is a MANAGER row: an absent `role:` there is not an agent, so the
 			// Rule-1 default must not be applied to it.
 			isTaskDir := strings.HasSuffix(dir, "Tasks")
-			pages, readErr := spawnRouteGuardSortedNames(folder)
+			pages, readErr := spawnRouteGuardSortedNames(ctx, folder)
 			if readErr != nil {
 				continue
 			}
 			for _, page := range pages {
+				if ctx.Err() != nil {
+					return "", false
+				}
 				if !strings.HasSuffix(page, ".md") {
 					continue
 				}
@@ -304,13 +317,16 @@ func spawnRouteGuardRoleForSession(vaultRoot, sessionID string) (string, bool) {
 }
 
 // spawnRouteGuardSortedNames lists dir sorted, the order the Python walked it in.
-func spawnRouteGuardSortedNames(dir string) ([]string, error) {
+func spawnRouteGuardSortedNames(ctx context.Context, dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "list %s", dir)
+		}
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
@@ -337,7 +353,7 @@ func spawnRouteGuardRecord(cfg SpawnRouteGuardConfig, sessionID *string, decisio
 	if sessionID != nil && *sessionID != "" {
 		name = *sessionID
 	}
-	if err := os.MkdirAll(cfg.StateDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return
 	}
 	path := filepath.Join(cfg.StateDir, name+".jsonl")
@@ -355,7 +371,7 @@ func spawnRouteGuardRecord(cfg SpawnRouteGuardConfig, sessionID *string, decisio
 	if err != nil {
 		return
 	}
-	handle, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	handle, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
@@ -386,7 +402,7 @@ func spawnRouteGuardTrim(path string) {
 		lines = lines[len(lines)-spawnRouteGuardRecordKeep:]
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "")), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines, "")), 0o600); err != nil {
 		return
 	}
 	_ = os.Rename(tmp, path)
