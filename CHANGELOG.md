@@ -8,10 +8,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.436.0
-
-- feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
-
 ## Unreleased
 
 - docs: docs/session-census.md states the session census' classification matrix, series, bounds and log line, and distinguishes it from the manager census
@@ -20,6 +16,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 - feat: pkg/sessioncensus reads each live session's entrypoint, anchor page and manager name in-process, and classifies a headless manager as invalid
 - feat: pkg/sessioncensus reads the fleet coverage family from flagged-rows.py, sums per-session output tokens over 15 minutes, and writes the census log line
+
+## v0.436.0
+
+- feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
 
 ## v0.435.0
 
