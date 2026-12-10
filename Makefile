@@ -93,11 +93,11 @@ check-inflight-limb: $(CHECK_BIN)
 check-goal-row-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) goal-row-clause
 
-check-topic-goal-row-legend:
-	@python3 scripts/check-topic-goal-row-legend.py
+check-topic-goal-row-legend: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-goal-row-legend
 
-check-budget:
-	@python3 scripts/check-budget.py
+check-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) budget
 
 check-gate-class-order: $(CHECK_BIN)
 	@$(CHECK_BIN) gate-class-order
@@ -107,8 +107,8 @@ check-step-when: $(CHECK_BIN)
 
 # The round's row split is written in four places and they must agree — the first cut of the
 # 2026-11-19 row move edited three and left the fourth re-owning a moved row to the manager.
-check-round-split:
-	@python3 scripts/check-round-split.py
+check-round-split: $(CHECK_BIN)
+	@$(CHECK_BIN) round-split
 
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
@@ -133,25 +133,25 @@ check-round-gate-exit-code: $(CHECK_BIN)
 check-round-overlap: $(CHECK_BIN)
 	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
-check-topic-sweep-budget:
-	@python3 scripts/check-topic-sweep-budget.py
+check-topic-sweep-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-sweep-budget
 
-check-drive-unverifiable-paste:
-	@python3 scripts/check-drive-unverifiable-paste.py
+check-drive-unverifiable-paste: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-unverifiable-paste
 
 # A round drafts its nudges into the payload and sends them from its own session, and
 # nothing compared the two. Measured 2026-11-11 (`2026-11-11T08-51-29Z`): 5 drafted
 # recipients, 0 sent, and the round still read as complete -- `Sent: 0` renders exactly
 # like `Sent: 5`. The ledger stamps at draft time, so the miss suppresses the next round
 # and step 5b then closes the row.
-check-drive-nudges-sent:
-	@python3 scripts/check-drive-nudges-sent.py
+check-drive-nudges-sent: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-nudges-sent
 
 # A freeable tab row that is reaped is not thereby closed -- the reap is a message and the
 # close is the FREEABLE TABS step. The 2026-11-12 round queued a reap for a row the same
@@ -187,8 +187,8 @@ check-own-parks-routing: $(CHECK_BIN)
 # The topic act leg resolves the keeper at `--tier topic`, then dispatches the goal-drive leg,
 # whose gate tier is an INPUT. Unnamed it asks as `goal`, one rung below the keeper, answers
 # `report topic` and holds every row — the measured zero-act round (2026-12-01).
-check-takeover-tier:
-	@python3 scripts/check-takeover-tier.py
+check-takeover-tier: $(CHECK_BIN)
+	@$(CHECK_BIN) takeover-tier
 
 check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing

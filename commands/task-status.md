@@ -6,6 +6,7 @@ allowed-tools:
   - Bash(find:*)
   - Bash(awk:*)
   - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - Bash(mkdir:*)
   - Bash(vault-cli:*)
   - Read
@@ -138,16 +139,15 @@ print(name, f'{t}/{t+o}')" "$SEC" "<page>"
    rather than `0/0` — a missing section is a different fact from an empty one.
 
 3. **Take the session verdicts from the shipped reading, never a private probe.** Write a
-   one-line tracked set and run `scripts/round-readings.py` — the same four verdict families
+   one-line tracked set and run `claude-wrapper round-readings` — the same four verdict families
    (`liveness`, `in_flight`, `feed`, `external_wait`) the manager rounds consume, so this
    command cannot disagree with a sweep about the same row:
 
    ```bash
-   P="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts"
    D="$HOME/.claude/state/task-status/$CLAUDE_CODE_SESSION_ID"
    mkdir -p "$D"
    python3 -c "import sys,pathlib; pathlib.Path(sys.argv[1]).write_text(sys.argv[2]+'\n')" "$D/tracked.txt" "<task name>"
-   python3 "$P/round-readings.py" --tracked "$D/tracked.txt" \
+   claude-wrapper round-readings --tracked "$D/tracked.txt" \
      --subject "task-status-$CLAUDE_CODE_SESSION_ID" --vault "<vault-root>" --out "$D/readings.json"
    ```
 

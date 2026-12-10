@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
+	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
@@ -236,6 +237,22 @@ func registerSweepGateFlags() sweepGateFlags {
 			"how often the daemon tick runs; 0 disables it"),
 		armed: flag.Bool("sweep-gate-armed-subjects", true,
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
+	}
+}
+
+// sessionCensusFlags are the session census' flags, registered together so
+// main stays inside its length budget.
+type sessionCensusFlags struct {
+	interval    *time.Duration
+	pushgateway *string
+}
+
+func registerSessionCensusFlags() sessionCensusFlags {
+	return sessionCensusFlags{
+		interval: flag.Duration("session-census-interval", sessioncensus.DefaultInterval,
+			"how often the session census runs; 0 disables it"),
+		pushgateway: flag.String("session-census-pushgateway", sessioncensus.DefaultPushgatewayURL,
+			"pushgateway base URL, for a probe against another group"),
 	}
 }
 
@@ -473,7 +490,7 @@ func main() {
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, families)
+	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
@@ -917,6 +934,19 @@ func newMux(
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.
 	mux.Handle("/api/1.0/liveness", handler.Liveness(registry, supervisor, heartbeats))
+	// The EXTENDED oracle, a sibling route rather than a change to the one above.
+	// The binary route's verdicts are live and consumed; adding unknown /
+	// ambiguous / malformed there would change what every existing consumer reads
+	// as "not live", which is the direction that authorises a resume. Consumers
+	// move here deliberately, one at a time.
+	mux.Handle("/api/1.0/liveness/oracle", handler.LivenessOracle(
+		registry,
+		supervisor,
+		heartbeats,
+		pkg.NewPsReader(pkg.OraclePsTimeout),
+		pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
+		pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
+	))
 	// The gate's classified rows as data, so a consumer reads buckets instead of
 	// parsing the rendered frame. Subject is a query parameter; see handler.Sweep.
 	mux.Handle("/api/1.0/sweep", handler.Sweep(sweepCfg))
@@ -1415,7 +1445,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReader("", "", now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
 		},
