@@ -352,6 +352,26 @@ func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, st
 	return StopClosed, detail
 }
 
+// CloseGuarded closes one recorded session through the same guards the Stop
+// endpoint applies, without the `running` clear that Stop writes.
+//
+// It is the flagged tick's auto-close: a live session on a held or beyond-floor
+// deferred row is closed, and the page is left otherwise untouched so `running`
+// stays set and the row reopens when the defer passes or the hold is lifted. It
+// returns the StopResult token (`closed`, or `refused:<token>`) and the detail.
+//
+// It takes the same one-at-a-time slot Stop does, so the auto-close never
+// closes a session a drive is typing into or a park is closing.
+func (s *Stopper) CloseGuarded(ctx context.Context, kind, sessionID string) (string, string) {
+	if s.Driver != nil {
+		if err := s.Driver.acquire(ctx); err != nil {
+			return StopRefusedCloseUnrunnable, err.Error()
+		}
+		defer s.Driver.release()
+	}
+	return s.close(ctx, kind, sessionID)
+}
+
 // runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
 // own stderr, so the real reason reaches the caller.
 func (s *Stopper) runVaultCLI(ctx context.Context, step string, args ...string) StopStep {

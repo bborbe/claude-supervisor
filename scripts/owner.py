@@ -584,35 +584,59 @@ def page_path(vault: str, subject: str, branch: str = "goal", directory: str = "
     return locate(vault, subject, branch, directory)[0]
 
 
-_CRASHED = None
+def goals_section(text: str) -> list[str]:
+    """The lines under the page's `## Goals` heading, up to the next `## ` heading.
 
-
-def _crashed():
-    """`scripts/crashed-managers.py` loaded lazily — the one home of `goals_section`/`declares`.
-
-    Loaded lazily because `crashed-managers.py` loads `topic-keepalive.py`, which loads this
-    module: a module-level import would close that cycle. Both scripts answer the same
-    topic→goal membership question, and a second parser is a second answer.
+    ⚠️ **This is the only region a declaration counts in, and the narrowness is the point.**
+    A whole-file substring match also matches a `# Progress` entry, a quoted comment or an
+    unrelated section that merely *mentions* the goal — and every such match made a goal look
+    covered by a topic manager whose keep-alive never touches it, which suppresses a real card.
+    A page with no `## Goals` heading declares nothing. ⚠️ **Any heading ends the section,
+    whatever its level** — a `# Progress` immediately after `## Goals` is a different section.
     """
-    global _CRASHED
-    if _CRASHED is None:
-        import importlib.util
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crashed-managers.py")
-        spec = importlib.util.spec_from_file_location("crashed_managers_for_owner", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _CRASHED = mod
-    return _CRASHED
+    lines: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            level = len(stripped) - len(stripped.lstrip("#"))
+            if level <= 2:
+                inside = stripped.lower() == "## goals"
+            # ⚠️ **A `###` subsection stays inside `## Goals`.** A topic page groups its goals
+            # under `### Lever …` sub-headings (measured 2026-11-25 on
+            # `23 Topics/Development Pipeline Throughput.md`: 54 goals under four `###` levers,
+            # and the old any-heading rule saw 6 intro lines and declared none of them). Only a
+            # level-1/2 heading ends the section.
+            continue
+        if inside:
+            lines.append(line)
+    return lines
 
 
 def declares(text: str, goal: str) -> bool:
-    """Does this topic page list `[[<goal>]]` as a bullet in its `## Goals` section?
-
-    Only a `-`/`*` bullet whose FIRST wikilink is the goal counts, case-insensitively — a prose
-    removal note in the section is not a declaration (the rule `crashed-managers.py` measured).
-    ⚠️ **Delegated, not re-implemented** — one predicate for the ownership verdict and the card.
-    """
-    return _crashed().declares(text, goal)
+    """Does this topic page list `[[<goal>]]` in its goals list?"""
+    # ⚠️ **Only a list entry declares.** A `## Goals` section routinely carries prose recording a
+    # goal's REMOVAL, and a section-wide `[[…]]` scan reads that retraction as a declaration —
+    # `agents/topic-verify.md` § parse_widths names this defect and measured it four times on
+    # 2026-09-20. Over-matching here makes a goal look covered and suppresses its real card, so
+    # only a `-`/`*` bullet whose FIRST wikilink is the goal counts.
+    #
+    # Obsidian resolves `[[link]]` case-insensitively, so `[[my goal]]` against `My Goal.md` DOES
+    # declare it; a case-sensitive test would card a covered manager.
+    wanted = goal.casefold()
+    for line in goals_section(text):
+        if not line.lstrip().startswith(("- ", "* ")):
+            continue
+        start = line.find("[[")
+        if start == -1:
+            continue
+        ends = [i for i in (line.find("]]", start), line.find("|", start), line.find("#", start)) if i != -1]
+        if not ends:
+            continue
+        target = line[start + 2 : min(ends)].strip().casefold()
+        if target == wanted:
+            return True
+    return False
 
 
 class Unreadable(Exception):
@@ -620,8 +644,8 @@ class Unreadable(Exception):
 
     ⚠️ **Never answered as `not-owner`.** `not-owner` licenses a caller to hand the subject to
     another keeper; answering it because a folder would not open is exactly the second writer
-    over a possibly live manager that this module exists to withhold. `crashed-managers.py`
-    raises the same way (`Refused`), so the census and the ownership verdict agree.
+    over a possibly live manager that this module exists to withhold. A read that cannot be
+    taken is never answered as `not-owner`, so the census and the ownership verdict agree.
     """
 
 
