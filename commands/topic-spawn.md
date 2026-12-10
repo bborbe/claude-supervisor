@@ -23,27 +23,14 @@ never starts a session (`docs/session-tiers.md` § The worker boundary).
 
 ## Opening a topic's manager — `--topic-open`
 
-The caller is the wrapper's open endpoint — `bborbe/claude-wrapper` `pkg/open_tab.go`
-(`runTopicCeiling`), which passes `--topic-open --hand-run`. It runs on a topic **create**
-only; `runTopicCeiling` returns early on a resume. No file inside this plugin invokes the flag.
+The ceiling runs **in-process** since 2026-12-10 (`pkg/open_tab.go` `runTopicCeiling`);
+`scripts/topic-spawn.py` is deleted, so there is no invocation to run by hand.
 
-```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/topic-spawn.py \
-  --vault "<vault-root>" --topic "<topic>" --topic-open --hand-run
-```
+It answers one question on a topic **create** only (`runTopicCeiling` returns early on a
+resume): does the topic page exist under `<vault>/23 Topics/` and declare `page_type: topic`?
+A refusal names the missing page or the missing declaration and nothing is spawned.
 
-The first line of stdout is the verdict: `open-ok: <topic>` on success, or a refusal token
-(`topic-unflagged`, `manager-cap`, `topic-not-found`) with a non-zero exit. ⚠️ **The
-`--hand-run` flag matters**: without it the flag gate applies and the call refuses
-`topic-unflagged` for exactly the unflagged case this section describes. ⚠️ **The
-`open-ok: <subject>` contract is byte-identical to what the wrapper matches on** — same
-prefix, same subject echo, same exit codes — because the wrapper's tests cannot run from this
-repo.
-
-⚠️ **Set the Bash call's timeout to at least 300 s.** `commands/open.md:243-246` states the
-rule: a short call is killed by the harness before the script answers, and an in-script
-`timeout=` cannot rescue it.
-
-⚠️ **`commands/open.md` no longer documents this invocation.** Commit `dcd2d991` made it a
-thin caller of the wrapper's open endpoint, and `claude-wrapper check open-hand-run` now forbids
-`topic-spawn.py` there — so this block is the invocation's only written home in the plugin.
+The manager ceiling is **not** re-checked here. `enforceCaps` runs immediately after and
+applies `spawn.maxManagersSoft` from the spawn ledger; the deleted script read the same
+ceiling from `fleet-board --manager-count`, so the two count sources can disagree — recorded
+on `TestTopicCeilingCountsCanDisagree`.
