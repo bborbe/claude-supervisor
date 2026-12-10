@@ -4,6 +4,13 @@
 
 package managerliveness
 
+import (
+	"context"
+	"math"
+	"strconv"
+	"time"
+)
+
 // StoppedMarker is `stopped_marker()`: the state-dir record that stands this
 // subject down, or "" when no record exists.
 //
@@ -31,4 +38,35 @@ func (r *Runner) StoppedMarker(subject, branch string) string {
 // subject the operator had deliberately ended.
 func (r *Runner) IsSubjectStopped(subject, branch string) bool {
 	return r.StoppedMarker(subject, branch) != ""
+}
+
+// WriteStanddownMarker is `write_standdown_marker()`: the deliberate-end marker
+// (`.stopped` plus `.reset`) for a subject; it returns the slug.
+//
+// The WRITER half of stop(), without the caller-liveness guard. stop() runs that
+// guard because it is a manager standing ITSELF down, so it must refuse while it
+// still has live spawned workers. A caller that has already established the
+// TARGET's liveness — close-worker closing a finished session — must not run it:
+// the guard reads the CALLER's spawned workers, not the target's, so it would
+// refuse on an unrelated count.
+//
+// The legacy-record migration is migrateLegacy, which already exists in this
+// package and is shared with the arm path — reusing it is what keeps the path
+// and shape from drifting between the two writers.
+func (r *Runner) WriteStanddownMarker(ctx context.Context, subject, branch string) (string, error) {
+	s := slug(subject, branch)
+	now := r.Now.Now().Time()
+	// `%Y-%m-%dT%H:%M:%S%z` — LOCAL time, offset without a colon.
+	stamp := now.In(time.Local).Format("2006-01-02T15:04:05-0700") + "\n"
+	if err := r.writeAtomic(ctx, r.path(s, "stopped"), stamp); err != nil {
+		return "", err
+	}
+	// `f"{time.time():.0f}"` — epoch seconds, ROUNDED. Unix() truncates, so the
+	// round is load-bearing for parity at a half second.
+	epoch := strconv.FormatInt(int64(math.Round(float64(now.UnixNano())/1e9)), 10) + "\n"
+	if err := r.writeAtomic(ctx, r.path(s, "reset"), epoch); err != nil {
+		return "", err
+	}
+	r.migrateLegacy(subject, s)
+	return s, nil
 }
