@@ -114,6 +114,31 @@ A **flagged row without `running`** has it set by the tick before the row opens
 true` argv). The write is best-effort: a failure is logged and the open proceeds,
 because the row is already admitted.
 
+## The decision order
+
+`decision` (`pkg/flagged_tick.go`) applies its rungs in this order, first match
+wins:
+
+```
+refused → blocked → stopped → sleeping → held → liveness
+```
+
+- **refused** — a non-empty `refused` list (provenance, or `manager-row`).
+- **blocked** — a non-empty `blocked_by` list.
+- **stopped** — `standDownHolds` over the legacy `stopped`/`stop_date` and the
+  `.stopped` marker (the fallback described above).
+- **sleeping** — a future `.sleeping` instant.
+- **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
+  then `deferred` for a future `defer_date`.
+- **liveness** — `ABSENT` is resumed; `none` with an empty `session_id` on a
+  `task` is opened fresh; anything the predicate could not prove absent is left
+  alone.
+
+**The reopen condition:** a row is opened when it survives every rung above and
+either carries `running: true` with no live session, or is an operator-flagged
+row the tick has just marked running. `status: hold` never reaches this function
+— the row filter (`reportable`) admits `in_progress` only.
+
 The **`.sleeping` marker** is the next rung, in the same order the by-name open
 applies it: `sleeping` → `defer`. A `<branch>--<slug>.sleeping`
 instant still in the future holds the row with reason `sleeping`, which classifies
