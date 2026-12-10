@@ -7,6 +7,7 @@ package roundreadings
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -185,7 +186,71 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 				gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("answers the drive leg's three limbs like the Python did", func() {
+		for _, test := range loadFlightCases() {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, marker := range test.Markers {
+				body, err := json.Marshal(marker)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".tool.json"),
+					body, 0o600)).To(gomega.Succeed())
+			}
+			for sessionID, records := range test.Ends {
+				body := ""
+				for _, record := range records {
+					encoded, err := json.Marshal(record)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
+					body += string(encoded) + "\n"
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".events.jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			ages := func(sessionID string) float64 {
+				recorded, ok := test.Ages[sessionID]
+				if !ok {
+					return math.Inf(1)
+				}
+				if recorded == "<UNREADABLE>" {
+					return math.Inf(1)
+				}
+				value, ok := recorded.(float64)
+				if !ok {
+					return math.Inf(1)
+				}
+				return value
+			}
+			verdict, limb := InFlight(test.SessionIDs, test.Registry, directory, flightNow, ages)
+			gomega.Expect([]string{verdict, limb}).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// flightNow is the `now` every captured in-flight case ran against.
+const flightNow = 1_000_000.0
+
+// flightCase is one registry/marker/transcript set and the verdict the Python gave.
+type flightCase struct {
+	Name       string                              `json:"name"`
+	SessionIDs []string                            `json:"session_ids"`
+	Registry   map[string]map[string]interface{}   `json:"registry"`
+	Markers    map[string]map[string]interface{}   `json:"markers"`
+	Ages       map[string]interface{}              `json:"ages"`
+	Ends       map[string][]map[string]interface{} `json:"ends"`
+	Expect     []string                            `json:"expect"`
+}
+
+func loadFlightCases() []flightCase {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_inflight.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var cases []flightCase
+	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+	gomega.Expect(cases).NotTo(gomega.BeEmpty())
+	return cases
+}
 
 // waitCase is one session-log set and the external-wait answer the Python gave.
 type waitCase struct {

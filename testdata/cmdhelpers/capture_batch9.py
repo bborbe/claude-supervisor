@@ -325,6 +325,53 @@ def main():
         wait_case("wait_empty_log", [SID_W], {SID_W: []}),
     ]
 
+    # -- in_flight -------------------------------------------------------
+    # `now` and `transcript_age` are injected, so every case is deterministic.
+    SID_F1 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    NOW = 1_000_000.0
+
+    def flight_case(name, session_ids, registry, markers, ages, ends=None):
+        with tempfile.TemporaryDirectory() as d:
+            for sid, record in (markers or {}).items():
+                with open(os.path.join(d, "%s.tool.json" % sid), "w", encoding="utf-8") as fh:
+                    json.dump(record, fh)
+            for sid, records in (ends or {}).items():
+                write_log(d, "%s.events.jsonl" % sid, records)
+            verdict, limb = round_readings.in_flight(
+                session_ids, registry, d, NOW, lambda sid: ages.get(sid, float("inf")))
+            # `float("inf")` is not valid JSON — Python writes the bare token
+            # `Infinity`, which every strict decoder rejects. An unreadable age is
+            # recorded as a sentinel the Go test turns back into +Inf.
+            recorded = {k: ("<UNREADABLE>" if v == float("inf") else v)
+                        for k, v in ages.items()}
+            return {"name": name, "session_ids": session_ids, "registry": registry,
+                    "markers": markers or {}, "ages": recorded,
+                    "ends": ends or {}, "expect": [verdict, limb]}
+
+    flight_cases = [
+        flight_case("flight_no_ids", [], {}, {}, {}),
+        flight_case("flight_registry_shell", [SID_F1], {SID_F1: {"status": "shell"}}, {}, {}),
+        flight_case("flight_registry_waiting", [SID_F1], {SID_F1: {"status": "waiting"}}, {}, {}),
+        flight_case("flight_registry_idle_falls_through", [SID_F1],
+                    {SID_F1: {"status": "idle"}}, {}, {SID_F1: 30}),
+        flight_case("flight_shell_with_ends_falls_through", [SID_F1],
+                    {SID_F1: {"status": "shell"}}, {}, {SID_F1: 30},
+                    ends={SID_F1: [{"event": "Stop", "ts": 100,
+                                    "detail": "⏰ Ends: watcher outlives the turn"}]}),
+        flight_case("flight_tool_marker_recent", [SID_F1], {},
+                    {SID_F1: {"state": "open", "ts": NOW - 120, "tool": "Bash"}}, {}),
+        flight_case("flight_tool_marker_closed_skipped", [SID_F1], {},
+                    {SID_F1: {"state": "closed", "ts": NOW - 120, "tool": "Bash"}},
+                    {SID_F1: 30}),
+        flight_case("flight_tool_marker_stale_falls_through", [SID_F1], {},
+                    {SID_F1: {"state": "open", "ts": NOW - 5000, "tool": "Bash"}},
+                    {SID_F1: 30}),
+        flight_case("flight_transcript_recent", [SID_F1], {}, {}, {SID_F1: 42}),
+        flight_case("flight_transcript_old_is_quiet", [SID_F1], {}, {}, {SID_F1: 900}),
+        flight_case("flight_transcript_unreadable_is_unread", [SID_F1], {}, {},
+                    {SID_F1: float("inf")}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -342,6 +389,12 @@ def main():
         json.dump(wait_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d wait cases to %s" % (len(wait_cases), wait_path))
+
+    flight_path = os.path.join(out, "round_readings_inflight.json")
+    with open(flight_path, "w", encoding="utf-8") as handle:
+        json.dump(flight_cases, handle, separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d in-flight cases to %s" % (len(flight_cases), flight_path))
 
 
 if __name__ == "__main__":
