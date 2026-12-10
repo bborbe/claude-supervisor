@@ -8,25 +8,26 @@ user-invocable: false
 
 When: every tick — take all seven readings (commands in the step)
 
-⚠️ **Run the gate before the first reading.** It hashes the inputs the readings render — each tracked row's `status`, `phase`, liveness of its owned ids (DEATH only), `blocked_by`, `defer_date` and membership, plus each owned session's attention events and open-card state — and answers `NOCHANGE` when none of them moved:
+⚠️ **The gate is ADVISORY: it never suppresses a reading.** Run it before the first reading and **take every reading below regardless of its verdict** — the line exists to measure how often the classification is quiet, not to skip work:
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
-  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>" --save
+  --tasks-dir "<vault>/<tasks-dir>" --session "<this manager's session id>"
 gate_rc=$?
 ```
 
+⚠️ **No `--save` here.** The store is written only by a caller that wants a baseline; saving on every round would advance it before the readings render, so a round whose readings then failed would still be recorded as seen. The gate reads a stored digest when one exists and reports `CHANGE` (first run) when it does not — both are advisory.
+
+**Every exit code takes the readings.** `0` (`NOCHANGE`), `10` (`CHANGE <reason>`) and `2` (refused) all fall through to the block below; so does any **unexpected** code, which prints `readings: gate failed (<rc>)` rather than matching no branch and reading as a quiet round.
+
 ⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
-⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0` and the gate is skipped on a round that moved.
+⚠️ **Capture `$?` on the very next line, and NEVER pipe this invocation.** `python3 … | tail -3; echo "rc=$?"` reports the *pipe's last stage*, so a `CHANGE` reads as `rc=0`.
 
-**`gate_rc` 10 (`CHANGE <reason>`)** → take every reading below, exactly as before.
+**Print the gate's own line beside the readings**, so a quiet round is still measurable: `readings: digest <CHANGE <reason>|NOCHANGE> (advisory)`.
 
-**`gate_rc` 0 (`NOCHANGE`)** → take **no** reading. Print one line — `readings: skipped (digest unchanged)` — and continue to the next step. ⚠️ **The line is not optional:** a skipped round and a dead round must never render the same.
+⚠️ **Why advisory and not a skip, stated here so it is not "fixed" back.** The digest covers task fields and the attention store. The readings below also render inputs it does **not** hash — plugin versions, registry status (saturation), `approved_at` (approved-not-started), goal pages (unarmed goals), the weekly plan (next-focus), service state (the **acting** service-guard `--apply`) and the keeper census. Skipping the block on `NOCHANGE` would silently suppress a change in any of those, and one of them acts. Widening the digest to cover them means hashing registry status, which churns every tick — so the gate would fire every round and save nothing. Until the input set is provably complete, nothing is skipped.
 
-**`gate_rc` 2** → the gate could not read its inputs. Take every reading (fail-open) and print `readings: gate refused — <the stderr reason>` beside them. A refusal is never a skip.
-
-⚠️ **A row crossing the frozen-file threshold is a change even though no hashed input moved** — its rendered cell flips while the digest stands still. Pass `--frozen-crossing` when this round's frozen-tree predicate fires, so the readings re-render the row that just went quiet.
 
 ## The plugin staleness reading — who is executing an old body
 
