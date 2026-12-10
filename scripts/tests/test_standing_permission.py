@@ -6,6 +6,7 @@ none of it. Every test below is a shape a hand-written or stale entry can take,
 plus the guard that keeps the operator-only class out of a standing grant.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -295,6 +296,111 @@ class ClassifierPremiseTest(unittest.TestCase):
         )
         self.assertEqual(0, out.returncode)
         self.assertEqual("manager", json.loads(out.stdout)["tier"])
+
+
+class BashScopeTest(unittest.TestCase):
+    """`check` must accept the same Bash commands the wrapper releases.
+
+    The grant names a command SCOPE, not one exact line: the worker composes the
+    command each time. These are the shapes `bashScopeMatches` releases, and the
+    CLI must agree or it refuses a call the daemon would allow.
+    """
+
+    SCOPE = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Path(self._tmp.name)
+        (self.store / "ask.py").write_text(
+            "import os, sys\n"
+            "if 'post' in sys.argv:\n"
+            "    print('ITEM_ID: ' + 'a' * 32)\n"
+            "else:\n"
+            "    print(os.environ.get('STANDING_TEST_POLL', 'ANSWERED: option: yes, standing'))\n",
+            encoding="utf-8",
+        )
+        self.key = "vitest-run-echo-sky-run-1-4"
+        write_entry(
+            self.store,
+            self.key,
+            json.dumps(
+                {"key": self.key, "tool": "Bash", "input": self.SCOPE, "card_id": "7" * 32}
+            ),
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_sc1_the_four_live_shapes_pass_check(self):
+        """SC1: bare, `2>&1 | sed`, `2>&1 | grep | head`, and a different test file."""
+        shapes = [
+            self.SCOPE,
+            self.SCOPE + " 2>&1 | sed -n '1,80p'",
+            self.SCOPE + ' 2>&1 | grep -E "FAIL|PASS" | head -n 20',
+            self.SCOPE + " src/levels/level2-3.replay.test.ts",
+        ]
+        for live in shapes:
+            out = run("check", "--key", self.key, "--tool", "Bash", "--input", live, store=self.store)
+            self.assertEqual(0, out.returncode, msg=f"{live!r} -> {out.stdout}{out.stderr}")
+            self.assertIn("GRANTED", out.stdout)
+
+    def test_sc2_a_different_command_class_is_refused(self):
+        """SC2: `npm run build` against the vitest scope is refused."""
+        out = run(
+            "check", "--key", self.key, "--tool", "Bash",
+            "--input", "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npm run build",
+            store=self.store,
+        )
+        self.assertEqual(1, out.returncode)
+        self.assertIn("not this call", out.stdout)
+
+    def test_a_matching_prefix_with_a_write_tail_is_refused(self):
+        """A naive any-tail matcher would wrongly grant this; the scope rule must not."""
+        out = run(
+            "check", "--key", self.key, "--tool", "Bash",
+            "--input", self.SCOPE + " && echo hi",
+            store=self.store,
+        )
+        self.assertEqual(1, out.returncode)
+
+
+class BashScopeUnitTest(unittest.TestCase):
+    """Direct tests of the ported matcher, independent of the classifier gate."""
+
+    SCOPE = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run"
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("standing_permission", SCRIPT)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def test_exact_match(self):
+        self.assertTrue(self.mod.bash_scope_matches(self.SCOPE, self.SCOPE))
+
+    def test_word_boundary_prefix(self):
+        self.assertTrue(self.mod.bash_scope_matches(self.SCOPE, self.SCOPE + " src/x.test.ts"))
+        # `...runx` fuses into a different word and must not match.
+        self.assertFalse(self.mod.bash_scope_matches(self.SCOPE, self.SCOPE + "x"))
+
+    def test_read_only_filters_allowed(self):
+        self.assertTrue(self.mod.bash_scope_matches(self.SCOPE, self.SCOPE + " 2>&1 | sed -n '1,80p'"))
+        self.assertTrue(
+            self.mod.bash_scope_matches(self.SCOPE, self.SCOPE + ' 2>&1 | grep -E "a|b" | head -n 5')
+        )
+
+    def test_write_and_separator_tails_refused(self):
+        for tail in [" && rm -rf x", " ; touch x", " > out.txt", " | tee x", " | sort", " | cat"]:
+            self.assertFalse(self.mod.bash_scope_matches(self.SCOPE, self.SCOPE + tail), msg=tail)
+
+    def test_separator_suffixed_scope_refused(self):
+        self.assertFalse(self.mod.bash_scope_matches(self.SCOPE + " &&", self.SCOPE + " && echo hi"))
+        self.assertFalse(self.mod.bash_scope_matches(self.SCOPE + " &&", self.SCOPE + " &&"))
+
+    def test_other_tool_is_exact(self):
+        # Non-Bash stays exact: the JSON-canonicalisation path is out of scope.
+        self.assertTrue(self.mod.grant_input_matches('{"a":1}', "Skill", '{"a":1}'))
+        self.assertFalse(self.mod.grant_input_matches('{"a": 1}', "Skill", '{"a":1}'))
 
 
 if __name__ == "__main__":
