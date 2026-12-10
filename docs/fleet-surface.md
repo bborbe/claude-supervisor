@@ -245,7 +245,7 @@ under `overrides` so a fed value is never read as a measured one.
 its own reference, and divergence claimed from a read that did not happen, are the two silent
 directions this instrument exists to close.
 
-**Wiring:** `scripts/round-readings.py` carries the reading into the round's readings document
+**Wiring:** `claude-wrapper round-readings` carries the reading into the round's readings document
 under `mcp_server` (so the receipt names it), and `commands/steps/round-readings.md` step 3
 prints the `--line` form on every tick and posts one `ack` card on a divergence. The card is
 deduped **fleet-wide** on the version pair — the probe passes a fixed `--producer-id`, so every
