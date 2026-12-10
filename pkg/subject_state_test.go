@@ -206,6 +206,27 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
 	})
 
+	// A page that exists but cannot be READ must not fail the guard closed either: one
+	// unreadable page would stop the whole fleet waking. The marker decides instead.
+	ginkgo.It("falls back to the markers when a page cannot be read", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		// A DIRECTORY at the page path: the stat succeeds, the read fails.
+		dir := filepath.Join(vault, "24 Goals", "Trading Strategy Factory.md")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+		gomega.Expect(writeMarker(state, "goal--trading-strategy-factory.stopped")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, resolved, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resolved).To(gomega.BeTrue())
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
 	// ⚠️ CUTOVER-DELETABLE: a topic stop wrote `stopped: true` and no `running`, so the
 	// legacy pair must still read as stopped or the fleet restarts it.
 	ginkgo.It("honours a legacy page stopped field with no running", func() {

@@ -303,19 +303,19 @@ def stamp(args):
     name, _ = _lookup(args)
     if not name:
         return 1
-    reason = set_field(name, STOPPED, "true", args.vault)
-    if reason:
-        print("cannot-tell\t%s" % name)
-        print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
-        return 1
-    # `running: false` is the preferred stand-down the readers now honour, so it is
-    # an OPERATIVE write beside `stopped`, not decoration: a stop that left `running`
-    # alone would be visible only to the legacy marker readers, and a page still
-    # saying `running: true` would outrank this very stop.
+    # ⚠️ `running: false` is written FIRST. It is the key every current reader prefers,
+    # so a `stopped: true` written before a FAILED `running` write would sit beside a
+    # stale `running: true` that wins — the stop would report success and read as
+    # running. Writing the operative key first makes a failure leave nothing behind.
     running_reason = set_field(name, RUNNING, "false", args.vault)
     if running_reason:
         print("cannot-tell\t%s" % name)
         print("could not write %s: %s" % (RUNNING, running_reason), file=sys.stderr)
+        return 1
+    reason = set_field(name, STOPPED, "true", args.vault)
+    if reason:
+        print("cannot-tell\t%s" % name)
+        print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
         return 1
     # The date is informational, so a failure here is reported and does not undo the stop:
     # `stopped` and `running` are the operative keys and every reader gates on them.

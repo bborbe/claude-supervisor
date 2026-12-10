@@ -20,6 +20,8 @@ Run: python3 -m unittest scripts.tests.test_subject_stopped_running -v
 import importlib.util
 import json
 import os
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
@@ -140,6 +142,73 @@ class SubjectStoppedRunningTest(unittest.TestCase):
             ["vault-cli", "goal", "clear", SUBJECT, "stopped"],
             ["vault-cli", "goal", "clear", SUBJECT, "stop_date"],
         ], argvs)
+
+    # ---- failure paths: a swallowed write inverts the command's outcome ---------------
+
+    def test_page_stand_down_reports_a_failed_running_write(self):
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(1, "")
+        ):
+            reason = self.ml.page_stand_down(SUBJECT, "goal")
+        self.assertTrue(reason, "a failed running write must be reported")
+
+    def test_page_stand_down_writes_running_before_stopped(self):
+        """A stopped:true beside a stale running:true reads AWAKE, so running goes first."""
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(0, "")
+        ) as run:
+            self.ml.page_stand_down(SUBJECT, "goal")
+        keys = [c[0][0][4] for c in run.call_args_list]
+        self.assertEqual("running", keys[0], keys)
+
+    def test_page_resume_reports_each_failed_clear(self):
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(1, "")
+        ):
+            reasons = self.ml.page_resume(SUBJECT, "goal")
+        self.assertEqual(3, len(reasons), reasons)
+
+    def test_clear_standdown_fails_when_the_page_clear_fails(self):
+        state = self._state_dir()
+        self.ml.STATE_DIR = state
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(1, "")
+        ):
+            rc = self.ml.clear_standdown(SUBJECT, "goal")
+        self.assertEqual(1, rc, "a failed page clear must not report success")
+
+    # ---- real shape: the real `vault-cli`, not a mock ---------------------------------
+
+    def test_reads_running_from_a_real_vault(self):
+        """The shape the mock cannot prove: `task show` is flat, so the read is `get`.
+
+        Skipped when `vault-cli` is not on PATH — CI has it, a bare sandbox may not.
+        """
+        real = shutil.which("vault-cli")
+        if not real:
+            self.skipTest("vault-cli not on PATH")
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = os.path.join(tmp, "vault")
+            os.makedirs(os.path.join(vault, "25 Tasks"))
+            with open(os.path.join(vault, "25 Tasks", "Probe Task.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nrunning: false\nstatus: in_progress\npage_type: task\n---\n")
+            config = os.path.join(tmp, "config.yaml")
+            with open(config, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "current_user: probe\ndefault_vault: probe\nvaults:\n"
+                    "  probe:\n    path: %s\n    name: probe\n"
+                    "    tasks_dir: 25 Tasks\n    goals_dir: 24 Goals\n"
+                    "    topics_dir: 23 Topics\n" % vault
+                )
+            bindir = os.path.join(tmp, "bin")
+            os.makedirs(bindir)
+            wrapper = os.path.join(bindir, "vault-cli")
+            with open(wrapper, "w", encoding="utf-8") as fh:
+                fh.write('#!/bin/sh\nexec %s --config %s "$@"\n' % (real, config))
+            os.chmod(wrapper, 0o755)
+            with mock.patch.dict(os.environ, {"PATH": bindir + ":" + os.environ["PATH"]}):
+                self.ml._PAGE_RUNNING_CACHE.clear()
+                self.assertEqual((False, True), self.ml.page_running("Probe Task", "task"))
 
 
 if __name__ == "__main__":

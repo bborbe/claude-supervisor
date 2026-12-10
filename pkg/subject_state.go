@@ -216,11 +216,11 @@ func (r *subjectStateReader) stateDirectory(ctx context.Context) (string, error)
 // and not a wake: the cutover writes the field, so a pre-cutover page must fall back to
 // the markers exactly as it does today.
 //
-// ⚠️ **An unreadable vault is "no page", not an error.** The marker is still the live
-// stop source, and returning an error here would make one broken vault abort the state
-// read for EVERY subject — the guard fails closed on the error, so the whole fleet
-// would stop waking. A page read error is still propagated: that is one subject's page,
-// and the same fail-closed contract the marker read keeps.
+// ⚠️ **Neither an unreadable vault nor an unreadable page is an error.** The marker is
+// still the live stop source, and returning an error here fails the guard closed — the
+// whole fleet would stop waking because one vault, or one page, could not be read. Both
+// are reported as "this page decided nothing", so the marker decides, exactly as the
+// vault-list fallback above does.
 func (r *subjectStateReader) pageRunning(
 	ctx context.Context,
 	kind, name string,
@@ -238,7 +238,9 @@ func (r *subjectStateReader) pageRunning(
 		}
 		page := ReadOpenPage(ctx, vault, kind, name)
 		if page.ReadErr != nil {
-			return false, false, errors.Wrapf(ctx, page.ReadErr, "read %s page %q", kind, name)
+			// Skip THIS vault; another may hold a readable copy, and if none does the
+			// markers decide. Propagating would fail the guard closed fleet-wide.
+			continue
 		}
 		if !page.Found {
 			continue
