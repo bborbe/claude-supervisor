@@ -142,8 +142,8 @@ check-drive-audit-budget: $(CHECK_BIN)
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
 
-check-drive-unverifiable-paste:
-	@python3 scripts/check-drive-unverifiable-paste.py
+check-drive-unverifiable-paste: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-unverifiable-paste
 
 # A round drafts its nudges into the payload and sends them from its own session, and
 # nothing compared the two. Measured 2026-11-11 (`2026-11-11T08-51-29Z`): 5 drafted
