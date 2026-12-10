@@ -108,6 +108,20 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
+		ginkgo.It("refuses the previous schema version after RunningSet was added", func() {
+			// Version 3 added `RunningSet` (and dropped Stopped/StopDate/FlagSetAt).
+			// A v2 file loads with RunningSet=false, which is indistinguishable from
+			// an explicit `running: false` — serving it would reopen a stopped task on
+			// the first tick after deploy. The gate must refuse it.
+			dir := ginkgo.GinkgoT().TempDir()
+			old := `{"version":2,"read_at":"2026-11-30T13:12:14Z","rows":[]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
 		ginkgo.It("accepts a cache at the current version", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)

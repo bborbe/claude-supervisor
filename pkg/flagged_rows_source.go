@@ -148,6 +148,11 @@ type FlaggedRow struct {
 	// is true only when the list projection says `running: true` (a false there is
 	// indistinguishable from absent, so those kinds report the field as unknown).
 	RunningSet bool `json:"-"`
+	// Stopped is a goal's or topic's legacy `stopped:` page field. It is NOT a
+	// hold — the goal/topic `.stopped` marker is (StopMarkerReader) — it exists only
+	// so the bounded absent-manager admission path keeps a stopped goal out of the
+	// cap, exactly as before this change.
+	Stopped bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.

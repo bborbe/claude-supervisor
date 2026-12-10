@@ -33,7 +33,7 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 // classify every held row as open. loadFlaggedCache refuses a mismatched version,
 // so the first tick after an upgrade opens nothing (the pre-cache dead tick)
 // instead of opening deferred or stood-down rows.
-const flaggedCacheVersion = 2
+const flaggedCacheVersion = 3
 
 // flaggedCacheFile is the on-disk form of one successful predicate read.
 type flaggedCacheFile struct {
@@ -94,6 +94,7 @@ type flaggedCacheRow struct {
 	Priority          int    `json:"priority"`
 	Running           bool   `json:"running"`
 	RunningSet        bool   `json:"running_set"`
+	Stopped           bool   `json:"stopped"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an

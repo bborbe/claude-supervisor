@@ -81,8 +81,17 @@ func NewSweepGateSleepMarkerReader(
 	return &sweepGateParkReader{stateDir: stateDir, now: now}
 }
 
-// StopMarkerReader reads the sweep-gate `.stopped` marker's instant for a
-// subject, or nil when no marker holds it.
+// StopMarker is one legacy `.stopped` marker as the by-name open reports it.
+type StopMarker struct {
+	// File is the marker file name, e.g. `topic--echo-sky-run.stopped`.
+	File string
+	// Instant is the file's content, verbatim — never re-derived from a parsed
+	// time, so the refusal names what the file actually says (the OpenPark
+	// contract's Marker/Instant rule).
+	Instant string
+}
+
+// StopMarkerReader reads the sweep-gate `.stopped` marker holding a subject.
 //
 // ⚠️ TRANSITIONAL FALLBACK — goals and topics only. A task is held by an explicit
 // `running: false`; a goal or topic carries no presence bit for that field (the
@@ -92,7 +101,10 @@ func NewSweepGateSleepMarkerReader(
 // `running`-only. Delete this interface, its constructor and every read with the
 // vault-api presence field.
 type StopMarkerReader interface {
-	StopInstant(ctx context.Context, kind, name string) (*time.Time, error)
+	// Stop returns the marker holding the subject, or false when none does. A
+	// present marker whose content does not parse is an error: the caller fails
+	// closed rather than reopening the row.
+	Stop(ctx context.Context, kind, name string) (StopMarker, bool, error)
 }
 
 // NewSweepGateStopMarkerReader builds the goal/topic fallback reader over the
@@ -146,15 +158,15 @@ func (r *sweepGateParkReader) Park(
 	// `running: false`; a goal or topic has no presence bit for it yet, so the
 	// legacy marker remains their hold. See StopMarkerReader.
 	if branch != OpenKindTask {
-		stop, err := r.StopInstant(ctx, branch, row.Name)
+		stop, ok, err := r.Stop(ctx, branch, row.Name)
 		if err != nil {
 			return OpenPark{}, err
 		}
-		if stop != nil {
+		if ok {
 			return OpenPark{
 				Kind:    OpenParkStopped,
-				Marker:  "stopped",
-				Instant: stop.Format(time.RFC3339),
+				Marker:  stop.File,
+				Instant: stop.Instant,
 			}, nil
 		}
 	}
@@ -255,23 +267,23 @@ func (r *sweepGateParkReader) SleepUntil(
 	return &until, nil
 }
 
-// StopInstant implements StopMarkerReader: the legacy `.stopped` marker's
-// instant, or nil when none holds the subject.
+// Stop implements StopMarkerReader: the legacy `.stopped` marker holding the
+// subject, with its file name and verbatim instant.
 //
 // ⚠️ TRANSITIONAL FALLBACK — goals and topics only. `Park` and the tick read it
 // for non-task kinds until vault-api serves a `running` presence bit; a task never
 // reads it. Delete with that field.
-func (r *sweepGateParkReader) StopInstant(
+func (r *sweepGateParkReader) Stop(
 	ctx context.Context,
 	kind, name string,
-) (*time.Time, error) {
+) (StopMarker, bool, error) {
 	dir, err := r.stateDirectory(ctx)
 	if err != nil {
-		return nil, err
+		return StopMarker{}, false, err
 	}
 	slug := baseSlug(name)
 	if slug == "" {
-		return nil, nil
+		return StopMarker{}, false, nil
 	}
 	branch := kind
 	if branch == "" {
@@ -279,23 +291,22 @@ func (r *sweepGateParkReader) StopInstant(
 	}
 	marker, err := readStoppedMarker(ctx, dir, branch, slug)
 	if err != nil {
-		return nil, err
+		return StopMarker{}, false, err
 	}
 	if marker == "" {
-		return nil, nil
+		return StopMarker{}, false, nil
 	}
 	raw, err := markerInstant(ctx, dir, marker)
 	if err != nil {
-		return nil, err
+		return StopMarker{}, false, err
 	}
-	at := parseStopInstant(raw)
-	if at == nil {
-		// A present marker whose content does not parse is fail-closed: returning
-		// nil,nil would let the tick reopen a row the by-name open still holds.
-		return nil, errors.Wrapf(ctx, os.ErrInvalid,
+	if parseStopInstant(raw) == nil {
+		// A present marker whose content does not parse is fail-closed: reporting
+		// none would let the tick reopen a row the by-name open still holds.
+		return StopMarker{}, false, errors.Wrapf(ctx, os.ErrInvalid,
 			"stop marker %s carries no parseable instant (%q)", marker, raw)
 	}
-	return at, nil
+	return StopMarker{File: marker, Instant: raw}, true, nil
 }
 
 // markerInstant returns a marker file's content, trimmed.
@@ -330,4 +341,16 @@ func parseStopInstant(raw string) *time.Time {
 		}
 	}
 	return nil
+}
+
+// truthy reads a frontmatter boolean the way the vault writers emit it.
+//
+// It stays after the stop readers were removed because `pkg/subject_state.go`'s
+// page stand-down read still uses it for the legacy `stopped:` field.
+func truthy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "yes", "1":
+		return true
+	}
+	return false
 }

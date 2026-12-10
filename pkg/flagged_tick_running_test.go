@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("the tick's stand-down rung", func() {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	decide := func(row FlaggedRow) (string, bool) {
-		reason, refused, skipped := decision(row, nil, livenessAbsent, now, false, false, false, nil, nil)
+		reason, refused, skipped := decision(row, nil, livenessAbsent, now, false, false, false, false, nil)
 		gomega.Expect(refused).To(gomega.BeFalse())
 		return reason, skipped
 	}

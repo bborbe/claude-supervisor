@@ -785,6 +785,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		Priority:     item.Priority,
 		Running:      item.Running,
 		RunningSet:   runningSet,
+		Stopped:      item.Stopped,
 	}, true, nil
 }
 
@@ -1121,7 +1122,7 @@ func isUnflaggedAbsentGoal(row FlaggedRow, index subjectIndex) bool {
 	if row.SessionID == "" || row.Liveness != "ABSENT" {
 		return false
 	}
-	if row.Deferred {
+	if row.Stopped || row.Deferred {
 		return false
 	}
 	return index.TopicOf[vaultSubjectKey(row.Vault, "goal", row.Name)] != ""

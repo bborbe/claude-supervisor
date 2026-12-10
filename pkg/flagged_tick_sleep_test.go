@@ -35,11 +35,14 @@ func (erroringSleepMarkerReader) SleepUntil(
 	return nil, stderrors.New("state dir unreadable")
 }
 
-// fixedStopMarkerReader returns one `.stopped` instant for every row.
+// fixedStopMarkerReader reports one `.stopped` marker for every row.
 type fixedStopMarkerReader struct{ at *time.Time }
 
-func (r fixedStopMarkerReader) StopInstant(context.Context, string, string) (*time.Time, error) {
-	return r.at, nil
+func (r fixedStopMarkerReader) Stop(context.Context, string, string) (StopMarker, bool, error) {
+	if r.at == nil {
+		return StopMarker{}, false, nil
+	}
+	return StopMarker{File: "goal--some-goal.stopped", Instant: r.at.Format(time.RFC3339)}, true, nil
 }
 
 // The goal/topic fallback: with no `running` presence bit for those kinds, the

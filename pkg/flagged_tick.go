@@ -1259,15 +1259,15 @@ func (t *FlaggedTick) classify(
 	// explicit `running: false` (the `decision` rung below); a goal or topic has no
 	// presence bit for that field yet, so the legacy `.stopped` marker remains their
 	// hold. Delete with the vault-api presence field.
-	var markerStop *time.Time
+	var markerStop bool
 	if row.Kind != "task" && t.StopMarkers != nil {
-		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
+		_, ok, err := t.StopMarkers.Stop(ctx, row.Kind, row.Name)
 		if err != nil {
 			// Fail closed: an unreadable marker must not reopen a held goal.
 			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
 			return reasonStopped, rowSkipped, false
 		}
-		markerStop = stop
+		markerStop = ok
 	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
@@ -1790,7 +1790,7 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
-	markerStop *time.Time,
+	markerStop bool,
 	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
@@ -1809,7 +1809,7 @@ func decision(
 	// ⚠️ TRANSITIONAL FALLBACK — goals and topics only. Their `running` has no
 	// presence bit, so a legacy `.stopped` marker is still their hold. A task never
 	// reaches this arm (the read is gated on kind in `classify`).
-	if row.Kind != "task" && markerStop != nil {
+	if row.Kind != "task" && markerStop {
 		return reasonStopped, false, true
 	}
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
