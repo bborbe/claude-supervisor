@@ -230,6 +230,11 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		// A `.sleeping` marker names a future instant: the row waits on a date that
 		// will pass on its own, exactly like `deferred`.
 		return RowStateWaiting, reasonSleeping
+	case reasonStopped:
+		// An explicit `running: false` is a deliberate stand-down. Nothing on the row
+		// moves it without the operator (a re-flag or a defer), so it is not waiting
+		// on a date that passes by itself.
+		return RowStateBroken, reasonStopped
 	case reasonSleepingUnreadable:
 		// The marker could not be read. The row is held (the open path fails closed
 		// on the same read), but nothing clears an unreadable marker, so it is
