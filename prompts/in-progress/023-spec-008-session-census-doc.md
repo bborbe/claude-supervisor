@@ -75,7 +75,7 @@ Coding guides (in container):
 </constraints>
 
 <verification>
-- `make precommit` is NOT runnable in this container (its suite is host-dependent and exceeds the timeout). Run `go build ./... && go test ./pkg/... -count=1` and `golangci-lint run ./pkg/sessioncensus/` instead — both must exit 0. The authoritative `make precommit` runs on the host after all five prompts.
+- `make precommit` is NOT runnable in this container (its suite is host-dependent and exceeds the timeout). Run `go build ./... && go test ./pkg/sessioncensus/... -count=1` and `golangci-lint run ./pkg/sessioncensus/` instead — both must exit 0. The authoritative `make precommit` runs on the host after all five prompts.
 - `test -f docs/session-census.md` — the contract page exists (AC7).
 - `grep -c 'manager-census' docs/session-census.md` — prints a number greater than or equal to `1` (AC7).
 - `go test ./pkg/sessioncensus/... -count=1 -v -args -ginkgo.focus='docs'` — exits 0.

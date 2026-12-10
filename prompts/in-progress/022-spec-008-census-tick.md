@@ -240,7 +240,7 @@ Coding guides (in container):
 </constraints>
 
 <verification>
-- `make precommit` is NOT runnable in this container (its suite is host-dependent and exceeds the timeout). Run `go build ./... && go test ./pkg/... -count=1` and `golangci-lint run ./pkg/sessioncensus/` instead — both must exit 0. The authoritative `make precommit` runs on the host after all five prompts.
+- `make precommit` is NOT runnable in this container (its suite is host-dependent and exceeds the timeout). Run `go build ./... && go test ./pkg/sessioncensus/... -count=1` and `golangci-lint run ./pkg/sessioncensus/` instead — both must exit 0. The authoritative `make precommit` runs on the host after all five prompts.
 - `go test ./pkg/sessioncensus/... -count=1 -v -args -ginkgo.focus='partial'` — exits 0 (AC4).
 - `go test . -count=1 -v -args -ginkgo.focus='wiring'` — exits 0 and prints at least one `push=` and one `line=` evidence line.
 - `go build ./...` — exits 0 (the `startDaemonJobs` signature change has exactly one call site, updated).
