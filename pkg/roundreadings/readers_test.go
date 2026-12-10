@@ -583,7 +583,65 @@ var _ = ginkgo.Describe("round-readings transcript readers", func() {
 			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+
+	ginkgo.It("counts channel aborts against the tail's LAST record, not its last abort", func() {
+		for _, test := range loadChannelCases().Aborts {
+			gomega.Expect(ChannelAborts(test.Tail, PermChannelWindowS)).To(
+				gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("fires the channel carrier only on a fresh transcript with enough aborts", func() {
+		for _, test := range loadChannelCases().Channel {
+			directory := ginkgo.GinkgoT().TempDir()
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			path := filepath.Join(project, test.SID+".jsonl")
+			body := ""
+			for _, line := range test.Records {
+				body += line + "\n"
+			}
+			gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+			info, err := os.Stat(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			now := float64(info.ModTime().Unix()) + test.NowOffset
+			_, found := PermissionChannelSid([]string{test.SID}, directory, now)
+			gomega.Expect(found).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
 })
+
+// channelFixture is the abort-count and channel-carrier cases.
+type channelFixture struct {
+	Aborts  []abortCase   `json:"aborts"`
+	Channel []channelCase `json:"channel"`
+}
+
+type abortCase struct {
+	Name   string `json:"name"`
+	Tail   string `json:"tail"`
+	Expect int    `json:"expect"`
+}
+
+type channelCase struct {
+	Name      string   `json:"name"`
+	SID       string   `json:"sid"`
+	Records   []string `json:"records"`
+	NowOffset float64  `json:"now_offset"`
+	Expect    bool     `json:"expect"`
+}
+
+func loadChannelCases() channelFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_channel.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture channelFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Aborts).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Channel).NotTo(gomega.BeEmpty())
+	return fixture
+}
 
 // transcriptFixture is the four transcript-reader families' captured cases.
 type transcriptFixture struct {

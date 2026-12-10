@@ -744,6 +744,77 @@ def main():
         fresh_case("fresh_min_wins", [T1, "b"], {T1: 90, "b": 30}),
     ]
 
+    # -- permission channel ----------------------------------------------
+    channel = load(scripts, "permission-channel.py", "permission_channel")
+    WINDOW = channel.PERM_CHANNEL_WINDOW_S
+
+    def abort_line(ts, tool_use_id="u1", text="permission request failed: Stream closed"):
+        return json.dumps({"type": "assistant", "timestamp": ts,
+                           "message": {"content": [
+                               {"type": "tool_result", "tool_use_id": tool_use_id,
+                                "is_error": True, "content": text}]}})
+
+    def ok_line(ts, tool_use_id="u1"):
+        return json.dumps({"type": "assistant", "timestamp": ts,
+                           "message": {"content": [
+                               {"type": "tool_result", "tool_use_id": tool_use_id}]}})
+
+    def abort_case(name, lines):
+        tail = "\n".join(lines)
+        return {"name": name, "tail": tail,
+                "expect": channel.channel_aborts(tail)}
+
+    T = "2026-12-10T12:00:00Z"
+    abort_cases = [
+        abort_case("aborts_empty_tail", []),
+        abort_case("aborts_none", [ok_line(T)]),
+        abort_case("aborts_three_in_window",
+                   [abort_line(T), abort_line(T), abort_line(T)]),
+        abort_case("aborts_two_not_enough", [abort_line(T), abort_line(T)]),
+        abort_case("aborts_other_text_ignored",
+                   [abort_line(T, text="permission request failed: other")]),
+        abort_case("aborts_not_an_error",
+                   [json.dumps({"type": "assistant", "timestamp": T,
+                                "message": {"content": [
+                                    {"type": "tool_result", "tool_use_id": "u1",
+                                     "content": "permission request failed: Stream closed"}]}})]),
+        # The anchor is the tail's LAST record, never its last abort: three old
+        # aborts plus a newer success must read ZERO, or the cause never clears.
+        abort_case("aborts_aged_out",
+                   [abort_line("2026-12-10T10:00:00Z"),
+                    abort_line("2026-12-10T10:00:00Z"),
+                    abort_line("2026-12-10T10:00:00Z"),
+                    ok_line("2026-12-10T12:00:00Z")]),
+    ]
+
+    def channel_sid_case(name, sid, records, now_offset):
+        with tempfile.TemporaryDirectory() as d:
+            project = os.path.join(d, "proj")
+            os.makedirs(project)
+            path = os.path.join(project, "%s.jsonl" % sid)
+            with open(path, "w", encoding="utf-8") as fh:
+                for record in records:
+                    fh.write(record + "\n")
+            mtime = os.path.getmtime(path)
+            got = round_readings.permission_channel_sid(
+                [sid], d, now=mtime + now_offset)
+            return {"name": name, "sid": sid, "records": records,
+                    "now_offset": now_offset,
+                    "expect": got is not None}
+
+    C1 = "cccc1111-1111-4111-8111-111111111111"
+    channel_cases = [
+        channel_sid_case("channel_three_aborts_fires", C1,
+                         [abort_line(T), abort_line(T), abort_line(T)], 10),
+        channel_sid_case("channel_two_aborts_quiet", C1,
+                         [abort_line(T), abort_line(T)], 10),
+        # A stale transcript is skipped entirely: without the bound the carrier is a
+        # permanent false positive on a row that died with aborts in its last 15 min.
+        channel_sid_case("channel_stale_skipped", C1,
+                         [abort_line(T), abort_line(T), abort_line(T)],
+                         channel.PERM_CHANNEL_STALE_S + 10),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -808,6 +879,14 @@ def main():
                    "still": still_cases, "fresh": fresh_cases}, handle,
                   separators=(",", ":"), sort_keys=True)
         handle.write("\n")
+    channel_path = os.path.join(out, "round_readings_channel.json")
+    with open(channel_path, "w", encoding="utf-8") as handle:
+        json.dump({"aborts": abort_cases, "channel": channel_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d abort + %d channel cases to %s"
+          % (len(abort_cases), len(channel_cases), channel_path))
+
     print("wrote %d success + %d epoch + %d still + %d fresh cases to %s"
           % (len(success_cases), len(epoch_cases), len(still_cases),
              len(fresh_cases), transcript_path))
