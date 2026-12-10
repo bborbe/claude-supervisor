@@ -394,7 +394,22 @@ func answeredCard(item BoardItem) bool {
 	if item.State == "answered" {
 		return true
 	}
-	return item.State == "open" && item.AnsweredAt != ""
+	if item.AnsweredAt == "" {
+		return false
+	}
+	// ⚠️ A CLOSED card that carries an answer is still undelivered to THIS
+	// process. The store closes a permission card once an arm observes the
+	// answer, and that arm is often the child-side `PermissionRequest` hook
+	// rather than this loop: the hook answers the CHILD, while the wrapper's
+	// own pending entry stays unresolved. Dropping the card on the state alone
+	// therefore left the wrapper's hold running to its deadline, which recorded
+	// `decided_by=timeout decision=deny` on a park the operator had already
+	// answered. Measured 2026-12-08 on gate `dnfc19wabg5s`: answered
+	// 12:01:30.148878Z on the board, no delivery attempt ever recorded, timeout
+	// deny 13:16:06.672 (latency 1020017 ms). The sibling gate `dnfdgn7x2cps`
+	// took the delivered path and recorded `decided_by=store` with no timeout —
+	// same code, one delivery apart.
+	return item.State == "open" || item.State == "closed"
 }
 
 // deliver settles the park an answered item belongs to.
@@ -519,6 +534,17 @@ func (d *BoardDelivery) settle(
 			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier(), "failed", session.ID); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
+		}
+		// ⚠️ Terminal, not retryable. `pending.Resolve` wraps ErrAnswerUnsupported
+		// for BOTH "no pending request" and "already answered", and a shape
+		// mismatch is a bug rather than a transient fault. `tick` keeps an errored
+		// item watched and retries it every tick, so returning an error here would
+		// spin forever — and delivering closed cards (see `answeredCard`) is
+		// exactly what makes the "already answered" case reachable, since the
+		// child-side hook may have settled the park first. The attempt is recorded
+		// above; the card is dropped.
+		if errors.Is(err, ErrAnswerUnsupported) || errors.Is(err, ErrAnswerShapeMismatch) {
+			return nil
 		}
 		return errors.Wrapf(ctx, err, "settle %s", question.RequestID)
 	}
