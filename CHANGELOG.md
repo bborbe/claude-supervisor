@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.434.0
 
 - feat: **`worker-sessions` is a `claude-wrapper` subcommand.** Ported from `scripts/worker-sessions.py` into `pkg/workersessions` with identical arguments, stdout and exit codes (`--list` · `--count` · `--populations`; exit 2 when either store is unreadable, never a fabricated `0`). The ledger ∩ liveness join, the ghost-row filter, the manager-only exclusion, resumed-worker counting, the four worker modes and the 60 s stale-count cache are unchanged. Parity is pinned by a 15-case fixture captured from the Python before deletion (`testdata/cmdhelpers/worker_sessions.json`, `capture_batch8.py`). Repoints every caller to `claude-wrapper worker-sessions` (`agents/goal-spawn-reader.md`, five `commands/steps/*.md`, `docs/fleet-surface.md`, `flagged-blockers.py`, `next-focus.py`, `open-queue.py`), deletes the script and its test, and moves `check-worker-target.py`'s count marker to the new spelling.
 
