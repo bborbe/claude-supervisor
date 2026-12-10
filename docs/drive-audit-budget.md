@@ -81,7 +81,7 @@ never acted on — the same rule the `Cap failure` block states for a row the di
   `scripts/drive-audit-budget.py`, and nowhere else. A second copy in prose is one a `grep`
   cannot tell from a real one.
 - **The rule** is `agents/goal-drive.md` clause (1).
-- **This page** is the rationale. `scripts/check-drive-audit-budget.py` keeps the clause wired
+- **This page** is the rationale. `claude-wrapper check drive-audit-budget` keeps the clause wired
   to the script — the callee exists, the script is named, all three branch tokens survive, the
   value is stated nowhere in the prose, and clause (1)'s row-cap prohibition is intact (a
   reader who resolves the apparent tension by deleting the prohibition has removed the

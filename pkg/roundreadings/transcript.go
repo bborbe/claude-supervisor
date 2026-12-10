@@ -51,7 +51,7 @@ func ISOTimestamp(value interface{}) (float64, bool) {
 func LaterSuccess(sessionID, tool string, sinceTS float64, projectsDir string) (bool, bool) {
 	// `sessionID` reaches a glob pattern and a path join from task-file state, so a
 	// value carrying a separator could address another session's transcript.
-	if sessionID == "" || filepath.Base(sessionID) != sessionID {
+	if !isSafeSessionID(sessionID) {
 		return false, false
 	}
 	path, found := newestTranscript(projectsDir, sessionID)

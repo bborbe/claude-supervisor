@@ -52,8 +52,8 @@ check-changelog-unreleased-fold:
 changelog-archive:
 	@python3 scripts/changelog-archive.py
 
-check-spawn-mode:
-	@python3 scripts/check-spawn-mode.py
+check-spawn-mode: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-mode
 
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
@@ -69,8 +69,8 @@ check-open-hand-run: $(CHECK_BIN)
 check-worker-target: $(CHECK_BIN)
 	@$(CHECK_BIN) worker-target
 
-check-recording-step:
-	@python3 scripts/check-recording-step.py
+check-recording-step: $(CHECK_BIN)
+	@$(CHECK_BIN) recording-step
 
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
@@ -93,8 +93,8 @@ check-inflight-limb: $(CHECK_BIN)
 check-goal-row-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) goal-row-clause
 
-check-topic-goal-row-legend:
-	@python3 scripts/check-topic-goal-row-legend.py
+check-topic-goal-row-legend: $(CHECK_BIN)
+	@$(CHECK_BIN) topic-goal-row-legend
 
 check-budget:
 	@python3 scripts/check-budget.py
@@ -107,8 +107,8 @@ check-step-when: $(CHECK_BIN)
 
 # The round's row split is written in four places and they must agree — the first cut of the
 # 2026-11-19 row move edited three and left the fourth re-owning a moved row to the manager.
-check-round-split:
-	@python3 scripts/check-round-split.py
+check-round-split: $(CHECK_BIN)
+	@$(CHECK_BIN) round-split
 
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
@@ -116,14 +116,14 @@ check-manager-proposal-row: $(CHECK_BIN)
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
 
-check-handback-keys:
-	@python3 scripts/check-handback-keys.py
+check-handback-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-keys
 
 # The hand-back contract's ≤ 1 KB cap was prose only until 2026-11-17 — every leg could exceed
 # it on every round and nothing failed. This measures each registered leg's own `<output_format>`
 # fence (minus the lines the contract declares variable) against the cap.
-check-handback-size:
-	@python3 scripts/check-handback-size.py
+check-handback-size: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-size
 
 # The round's hand-back must read the gate's exit code. Pins that the `check-handback-size.py`
 # invocation is not piped, captures `gate_rc=$?`, and is not deleted — an unread `$?` is silent.
@@ -133,25 +133,25 @@ check-round-gate-exit-code: $(CHECK_BIN)
 check-round-overlap: $(CHECK_BIN)
 	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
 
-check-drive-unverifiable-paste:
-	@python3 scripts/check-drive-unverifiable-paste.py
+check-drive-unverifiable-paste: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-unverifiable-paste
 
 # A round drafts its nudges into the payload and sends them from its own session, and
 # nothing compared the two. Measured 2026-11-11 (`2026-11-11T08-51-29Z`): 5 drafted
 # recipients, 0 sent, and the round still read as complete -- `Sent: 0` renders exactly
 # like `Sent: 5`. The ledger stamps at draft time, so the miss suppresses the next round
 # and step 5b then closes the row.
-check-drive-nudges-sent:
-	@python3 scripts/check-drive-nudges-sent.py
+check-drive-nudges-sent: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-nudges-sent
 
 # A freeable tab row that is reaped is not thereby closed -- the reap is a message and the
 # close is the FREEABLE TABS step. The 2026-11-12 round queued a reap for a row the same
@@ -187,8 +187,8 @@ check-own-parks-routing: $(CHECK_BIN)
 # The topic act leg resolves the keeper at `--tier topic`, then dispatches the goal-drive leg,
 # whose gate tier is an INPUT. Unnamed it asks as `goal`, one rung below the keeper, answers
 # `report topic` and holds every row — the measured zero-act round (2026-12-01).
-check-takeover-tier:
-	@python3 scripts/check-takeover-tier.py
+check-takeover-tier: $(CHECK_BIN)
+	@$(CHECK_BIN) takeover-tier
 
 check-wrote-nothing: $(CHECK_BIN)
 	@$(CHECK_BIN) wrote-nothing

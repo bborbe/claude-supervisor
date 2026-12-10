@@ -762,6 +762,7 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 			tick := newTick(source, &recordingReopener{}, &recordingCaps{})
 			tick.Interval = 10 * time.Millisecond
 			tick.ReadTimeout = 5 * time.Millisecond
+			tick.FirstReadRetry = 10 * time.Millisecond
 			ctx, cancel := context.WithCancel(context.Background())
 			go func() { _ = tick.Run(ctx) }()
 			gomega.Eventually(source.count, time.Second).Should(gomega.BeNumerically(">=", 2))

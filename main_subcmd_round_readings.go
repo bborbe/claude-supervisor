@@ -85,7 +85,10 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		})
 	}
 
-	doc := roundreadings.Compute(roundreadings.ComputeInput{
+	// The dispatcher hands a subcommand argv, not a context, so this boundary is where
+	// the context is created — the library below threads it through rather than
+	// synthesising its own.
+	doc := roundreadings.Compute(context.Background(), roundreadings.ComputeInput{
 		Subject:        *subject,
 		Members:        members,
 		Tracked:        trackedRows,
