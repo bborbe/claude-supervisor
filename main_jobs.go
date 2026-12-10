@@ -644,7 +644,7 @@ func newFlaggedTick(
 		// owner and branch enrichment stays here — vault-api answers "which rows are
 		// eligible", not "may this row open now".
 		Source: pkg.VaultAPIFlaggedRowsSource{
-			Client:     pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
 			Heartbeats: heartbeats,
 			Registry:   registry,
@@ -898,7 +898,7 @@ func newSessionCensusTickWith(
 	tick := &sessioncensus.Tick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
-			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
 		Tokens: sessioncensus.TokenCounter{Now: now},
