@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.435.0
 
 - feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
