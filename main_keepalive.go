@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // startTickJobs starts the launchd-replacement lifecycle jobs and the gated
@@ -270,7 +271,7 @@ func newKeepaliveJob(
 		nil, // the no-kill tripwire is never called in production
 		func(sessionID string) string { return "/supervisor:restart " + sessionID },
 	)
-	hold := pkg.NewKeepaliveHold(keepaliveScript("session-holds.py"))
+	hold := pkg.NewKeepaliveHold(sessionholds.DefaultDeps())
 	claim := pkg.NewTopicKeepaliveClaim()
 
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now)
@@ -297,6 +298,15 @@ func newKeepaliveProcedures(
 	now libtime.CurrentDateTimeGetter,
 ) []pkg.KeepaliveProcedure {
 	return []pkg.KeepaliveProcedure{
+		// The tick's own reading of the hold store: it acts on nothing, and exists so
+		// the port has a line that can prove it is wired. A hold gates the other
+		// procedures, so on a quiet tick the store was otherwise never read and
+		// `result=none` from this procedure is the healthy state.
+		&pkg.SessionHoldsProcedure{
+			Probe: func(ctx context.Context) error {
+				return sessionholds.Probe(ctx, sessionholds.DefaultDeps())
+			},
+		},
 		&pkg.LapsedManagerProcedure{
 			Action:  "lapsed-topic-manager",
 			Decide:  newManagerDecide(topicLister, filtered, "topic"),

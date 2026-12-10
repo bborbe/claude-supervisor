@@ -1,0 +1,607 @@
+{
+  "source": "scripts/session-holds.py",
+  "captured": "2026-12-10",
+  "notes": "Each case carries the declarative state it ran against. Timestamps -> <TS>, ages -> <AGE>, the registry dir -> <REGISTRY>, the invocation -> <CLI>.",
+  "cases": [
+    {
+      "name": "is_held_store",
+      "args": [
+        "is-held",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 0,
+      "stdout": "operator: do not work on this\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "operator: do not work on this",
+            "2026-12-10T08:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "is_held_near_miss",
+      "args": [
+        "is-held",
+        "aaaaaaab-1111-2222-3333-444444444444"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "held",
+            "2026-12-10T08:00:00Z"
+          ],
+          [
+            "bbbbbbbb-1111-2222-3333-444444444444",
+            "other",
+            "2026-12-10T08:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "is_held_empty_store",
+      "args": [
+        "is-held",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "is_held_corrupt_store",
+      "args": [
+        "is-held",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "store_raw": "{not json"
+      }
+    },
+    {
+      "name": "is_held_wrong_shape",
+      "args": [
+        "is-held",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "store_raw": "{\"version\": 1, \"holds\": [\"not\", \"a\", \"dict\"]}"
+      }
+    },
+    {
+      "name": "hold_new",
+      "args": [
+        "hold",
+        "aaaaaaaa-1111-2222-3333-444444444444",
+        "--reason",
+        "operator: leave it",
+        "--by",
+        "operator"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ HELD aaaaaaaa-1111-2222-3333-444444444444 — operator: leave it\n",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "hold_flag_first",
+      "args": [
+        "aaaaaaaa-1111-2222-3333-444444444444",
+        "--reason",
+        "bare target means hold",
+        "--by",
+        "operator"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ HELD aaaaaaaa-1111-2222-3333-444444444444 — bare target means hold\n",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "hold_rehold",
+      "args": [
+        "hold",
+        "aaaaaaaa-1111-2222-3333-444444444444",
+        "--reason",
+        "second",
+        "--by",
+        "operator"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ HELD aaaaaaaa-1111-2222-3333-444444444444 — second (reason updated; held_at kept at <TS>)\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "first",
+            "2026-12-01T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "hold_equals_form",
+      "args": [
+        "hold",
+        "aaaaaaaa-1111-2222-3333-444444444444",
+        "--reason=operator: equals form",
+        "--by=operator"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ HELD aaaaaaaa-1111-2222-3333-444444444444 — operator: equals form\n",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "hold_unresolvable",
+      "args": [
+        "hold",
+        "not-a-uuid-and-not-a-pane",
+        "--reason",
+        "x"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: cannot resolve 'not-a-uuid-and-not-a-pane' to a session id.\nnote: a session id is a uuid; a pane id resolves through its WezTerm\n      tab title to the registry `name`. Re-resolve after any WezTerm\n      restart -- pane ids do not survive one.\n",
+      "state": {}
+    },
+    {
+      "name": "release_held",
+      "args": [
+        "release",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 0,
+      "stdout": "▶️ RELEASED aaaaaaaa-1111-2222-3333-444444444444 — was held <AGE>: operator: leave it\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "operator: leave it",
+            "2026-12-01T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "release_flag_first",
+      "args": [
+        "--release",
+        "aaaaaaaa-1111-2222-3333-444444444444"
+      ],
+      "exit": 0,
+      "stdout": "▶️ RELEASED aaaaaaaa-1111-2222-3333-444444444444 — was held <AGE>: operator: leave it\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "operator: leave it",
+            "2026-12-01T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "release_not_held",
+      "args": [
+        "release",
+        "bbbbbbbb-1111-2222-3333-444444444444"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "error: bbbbbbbb-1111-2222-3333-444444444444 is not held.\n",
+      "state": {
+        "holds": [
+          [
+            "aaaaaaaa-1111-2222-3333-444444444444",
+            "held",
+            "2026-12-01T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "release_unresolvable",
+      "args": [
+        "release",
+        "not-a-uuid-and-not-a-pane"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: cannot resolve 'not-a-uuid-and-not-a-pane' to a session id.\n",
+      "state": {}
+    },
+    {
+      "name": "list_empty",
+      "args": [
+        "list"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ No session holds.\n",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "list_flag",
+      "args": [
+        "--list"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ No session holds.\n",
+      "stderr": "",
+      "state": {}
+    },
+    {
+      "name": "list_mixed",
+      "args": [
+        "list"
+      ],
+      "exit": 0,
+      "stdout": "⏸️ HELD cccccccc-1111-2222-3333-444444444444 — live one · <AGE> · by operator\n⚠️ RELEASE CANDIDATE dddddddd-1111-2222-3333-444444444444 — dead one · <AGE> · by operator\n   └─ session is gone (not in <REGISTRY>/sessions) — release with: <CLI> release dddddddd-1111-2222-3333-444444444444\n\n2 hold(s); 1 release candidate(s).\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "cccccccc-1111-2222-3333-444444444444",
+            "live one",
+            "2026-12-01T00:00:00Z"
+          ],
+          [
+            "dddddddd-1111-2222-3333-444444444444",
+            "dead one",
+            "2026-12-02T00:00:00Z"
+          ]
+        ],
+        "registry": [
+          [
+            "cccccccc-1111-2222-3333-444444444444",
+            "⚙ live"
+          ]
+        ],
+        "live": [
+          "cccccccc-1111-2222-3333-444444444444"
+        ]
+      }
+    },
+    {
+      "name": "list_json",
+      "args": [
+        "list",
+        "--json"
+      ],
+      "exit": 0,
+      "stdout": "{\n  \"holds\": {\n    \"cccccccc-1111-2222-3333-444444444444\": {\n      \"held_at\": \"<TS>\",\n      \"held_by\": \"operator\",\n      \"reason\": \"live one\"\n    },\n    \"dddddddd-1111-2222-3333-444444444444\": {\n      \"held_at\": \"<TS>\",\n      \"held_by\": \"operator\",\n      \"reason\": \"dead one\"\n    }\n  },\n  \"version\": 1\n}\n",
+      "stderr": "",
+      "state": {
+        "holds": [
+          [
+            "cccccccc-1111-2222-3333-444444444444",
+            "live one",
+            "2026-12-01T00:00:00Z"
+          ],
+          [
+            "dddddddd-1111-2222-3333-444444444444",
+            "dead one",
+            "2026-12-02T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "is_held_hold_window_pane",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 0,
+      "stdout": "hold-window\n",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          },
+          {
+            "pane_id": 1204,
+            "window_id": 9,
+            "title": "✳ ⚙ held"
+          }
+        ]
+      }
+    },
+    {
+      "name": "is_held_outside_window",
+      "args": [
+        "is-held",
+        "1204"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          },
+          {
+            "pane_id": 1204,
+            "window_id": 9,
+            "title": "✳ ⚙ held"
+          }
+        ]
+      }
+    },
+    {
+      "name": "is_held_hold_window_session",
+      "args": [
+        "is-held",
+        "eeeeeeee-1111-2222-3333-444444444444"
+      ],
+      "exit": 0,
+      "stdout": "hold-window\n",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          },
+          {
+            "pane_id": 1204,
+            "window_id": 9,
+            "title": "✳ ⚙ held"
+          }
+        ]
+      }
+    },
+    {
+      "name": "is_held_explicit_beats_window",
+      "args": [
+        "is-held",
+        "eeeeeeee-1111-2222-3333-444444444444"
+      ],
+      "exit": 0,
+      "stdout": "operator: leave it\n",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          },
+          {
+            "pane_id": 1204,
+            "window_id": 9,
+            "title": "✳ ⚙ held"
+          }
+        ],
+        "holds": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "operator: leave it",
+            "2026-01-01T00:00:00Z"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "is_held_missing_role_map",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          }
+        ]
+      }
+    },
+    {
+      "name": "is_held_role_map_without_hold",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": [
+          {
+            "pane_id": 874,
+            "window_id": 11,
+            "title": "✳ ⚙ held"
+          }
+        ],
+        "role_map": {
+          "Agents": {
+            "window_id": 9
+          }
+        }
+      }
+    },
+    {
+      "name": "is_held_unreadable_role_map",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "role_map": "{not json"
+      }
+    },
+    {
+      "name": "is_held_non_integer_window",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": "11"
+          }
+        }
+      }
+    },
+    {
+      "name": "is_held_failed_pane_read",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 2,
+      "stdout": "",
+      "stderr": "error: the WezTerm pane list could not be read, so whether '874' sits in\n       the Hold window is unknown. Refusing to report it as not held.\n",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": "failed"
+      }
+    },
+    {
+      "name": "is_held_empty_pane_list",
+      "args": [
+        "is-held",
+        "874"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "",
+      "state": {
+        "role_map": {
+          "Hold": {
+            "window_id": 11
+          },
+          "Agents": {
+            "window_id": 9
+          }
+        },
+        "registry": [
+          [
+            "eeeeeeee-1111-2222-3333-444444444444",
+            "⚙ held"
+          ]
+        ],
+        "panes": "empty"
+      }
+    }
+  ]
+}

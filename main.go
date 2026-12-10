@@ -26,6 +26,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/senddeliverydrill"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -1259,7 +1260,7 @@ func newRosterServer(
 		Runner: pkg.ExecCommandRunner{},
 		// The hold store restart_session refuses on. Without it the held-session
 		// refusal could never fire and a held session would be killed.
-		Hold: pkg.NewKeepaliveHold(keepaliveScript("session-holds.py")),
+		Hold: pkg.NewKeepaliveHold(sessionholds.DefaultDeps()),
 	}
 }
 
