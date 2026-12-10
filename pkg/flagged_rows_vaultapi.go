@@ -631,8 +631,6 @@ func blockersUnresolvable(
 type taskFields struct {
 	role, mode, flagSetBy, cwd, deferDate string
 	blockedBy                             []string
-	stopped                               bool
-	stopDate, flagSetAt                   *time.Time
 	progressHash, progressTail            string
 	met, phase, block                     string
 }
@@ -648,18 +646,12 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 	}
 	progressHash, progressTail, met, phase := pageStallFields(page)
 	return taskFields{
-		role:      frontmatterString(page.Frontmatter, "role"),
-		mode:      frontmatterString(page.Frontmatter, "mode"),
-		flagSetBy: frontmatterString(page.Frontmatter, "flag_set_by"),
-		cwd:       frontmatterString(page.Frontmatter, "cwd"),
-		deferDate: frontmatterString(page.Frontmatter, "defer_date"),
-		blockedBy: frontmatterStrings(page.Frontmatter, "blocked_by"),
-		stopped:   truthy(frontmatterString(page.Frontmatter, "stopped")),
-		// parseStopInstant, not frontmatterTime: the by-name open reads these same
-		// fields with the same parser, and a page value in the marker's `+0100`
-		// layout must not be "no instant" to the tick and a real one to the open.
-		stopDate:     parseStopInstant(frontmatterString(page.Frontmatter, "stop_date")),
-		flagSetAt:    parseStopInstant(frontmatterString(page.Frontmatter, "flag_set_at")),
+		role:         frontmatterString(page.Frontmatter, "role"),
+		mode:         frontmatterString(page.Frontmatter, "mode"),
+		flagSetBy:    frontmatterString(page.Frontmatter, "flag_set_by"),
+		cwd:          frontmatterString(page.Frontmatter, "cwd"),
+		deferDate:    frontmatterString(page.Frontmatter, "defer_date"),
+		blockedBy:    frontmatterStrings(page.Frontmatter, "blocked_by"),
 		progressHash: progressHash,
 		progressTail: progressTail,
 		met:          met,
@@ -702,8 +694,6 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 	role, mode, flagSetBy, deferDate, blockedBy :=
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
-	var stopped bool
-	var stopDate, flagSetAt *time.Time
 	var progressHash, progressTail, met, phase string
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
@@ -712,15 +702,9 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		}
 		role, mode, flagSetBy = enriched.role, enriched.mode, enriched.flagSetBy
 		cwd, deferDate, blockedBy = enriched.cwd, enriched.deferDate, enriched.blockedBy
-		stopped, stopDate, flagSetAt = enriched.stopped, enriched.stopDate, enriched.flagSetAt
 		progressHash, progressTail = enriched.progressHash, enriched.progressTail
 		met, phase, block = enriched.met, enriched.phase, enriched.block
 	} else {
-		// A goal or topic carries its stand-down on the list projection — vault-api
-		// serves Stopped/StopDate on GoalItem — while a task's stop lives on its
-		// record endpoint and is read through taskFields above. Without this the tick
-		// had no input for a goal and resumed a stood-down goal manager on ABSENT.
-		stopped, stopDate = item.Stopped, item.StopDate
 		phase = item.Phase // same projection; heldStateReason reads it (see VaultAPIRow.Phase)
 	}
 	blockedBy = openBlockersOf(blockedBy, item.Vault, kind, statuses)
@@ -782,9 +766,6 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		BlockedBy:    blockedBy,
 		Refused:      refused,
 		Provenance:   ProvenanceClass(flagSetBy),
-		Stopped:      stopped,
-		StopDate:     stopDate,
-		FlagSetAt:    flagSetAt,
 		ProgressHash: progressHash,
 		ProgressTail: progressTail,
 		Met:          met,
@@ -1131,7 +1112,7 @@ func isUnflaggedAbsentGoal(row FlaggedRow, index subjectIndex) bool {
 	if row.SessionID == "" || row.Liveness != "ABSENT" {
 		return false
 	}
-	if row.Stopped || row.Deferred {
+	if row.Deferred {
 		return false
 	}
 	return index.TopicOf[vaultSubjectKey(row.Vault, "goal", row.Name)] != ""

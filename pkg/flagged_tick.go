@@ -181,15 +181,11 @@ const (
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
 	reasonForeignVault = ReasonForeignVault
-	// reasonStopped marks a row the operator deliberately stood down: its
-	// stop_date is newer than its flag_set_at, so the stand-down outranks the
-	// reopen. A nil stamp is fail-closed.
-	reasonStopped = "stopped"
 	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
 	// marker names a FUTURE instant. The by-name open has always honoured that
 	// marker (`OpenParkSleeping`); the tick did not, so a slept goal read `open`
 	// from `/openable` while every open refused it `parked` — the same
-	// tick-versus-open disagreement `reasonStopped` closed for `.stopped`.
+	// tick-versus-open disagreement the `.stopped` marker once had.
 	reasonSleeping = "sleeping"
 	// reasonSleepingUnreadable marks a row whose `.sleeping` marker could not be
 	// read. The row is HELD (the open path fails closed on the same read) but it is
@@ -472,11 +468,10 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
-	// StopMarkers reads the sweep-gate `.stopped` and `.sleeping` marker instants,
-	// so the tick decides the marker files and the page's `stopped` field with the
-	// same predicates the by-name open runs. Nil falls back to the page field
-	// alone, which is what a test that predates this field gets.
-	StopMarkers StopMarkerReader
+	// SleepMarkers reads the sweep-gate `.sleeping` marker instant, so the tick
+	// holds a slept row exactly as the by-name open does. Nil disables the read,
+	// which is what a test that predates this field gets.
+	SleepMarkers SleepMarkerReader
 	// Running sets `running: true` on an operator-flagged row that lacks it, before
 	// the row opens. The flag still starts work; it does so by setting the field the
 	// tick reads. Nil disables the write.
@@ -1206,30 +1201,12 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
-	// The stand-down is decided from ONE rule over two sources, so read the
-	// sweep-gate `.stopped` marker here and hand it to the same predicate the open
-	// endpoint runs. A marker read failure HOLDS the row: Park refuses on the same
-	// read, so reopening here would hand the row an open that is then refused.
-	var markerStop *time.Time
-	if t.StopMarkers != nil {
-		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
-		if err != nil {
-			// Fail closed, matching the open path: Park refuses on the same read,
-			// so reopening here would hand the row an open that is then refused.
-			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
-			return reasonStopped, rowSkipped, false
-		}
-		markerStop = stop
-	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
-	// precedence matches `Park` exactly: stopped, then sleeping, then defer.
+	// precedence matches `Park` exactly: sleeping, then defer.
 	var sleepUntil *time.Time
-	// Only read the sleep marker when the stand-down does not already hold the row:
-	// a stopped row must report `stopped`, and an unreadable `.sleeping` file must
-	// not mask that with `sleeping-unreadable`.
-	if t.StopMarkers != nil && !standDownHolds(row, markerStop) {
-		sleep, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
+	if t.SleepMarkers != nil {
+		sleep, err := t.SleepMarkers.SleepUntil(ctx, row.Kind, row.Name)
 		if err != nil {
 			// Fail closed for the OPEN (hold the row), but report a reason that
 			// classifies as broken: an unreadable marker is not a wait.
@@ -1238,7 +1215,7 @@ func (t *FlaggedTick) classify(
 		}
 		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop, sleepUntil); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1743,7 +1720,6 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
-	markerStop *time.Time,
 	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
@@ -1752,17 +1728,9 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down outranks every derived state. A row whose stop
-	// instant is newer than its flag_set_at was stopped after it was flagged and
-	// must not be reopened; only a flag strictly newer than the stop reopens it.
-	// The stop instant is the later of the page's `stop_date` and the sweep-gate
-	// marker, so the marker file and the page field are decided by ONE rule.
-	if standDownHolds(row, markerStop) {
-		return reasonStopped, false, true
-	}
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
-	// stopped, then sleeping, then defer. A past instant falls through and the row
-	// is opened, which is what "a wait whose date has passed is not a wait" means.
+	// sleeping, then defer. A past instant falls through and the row is opened,
+	// which is what "a wait whose date has passed is not a wait" means.
 	if sleepUntil != nil && now.Before(*sleepUntil) {
 		return reasonSleeping, false, true
 	}

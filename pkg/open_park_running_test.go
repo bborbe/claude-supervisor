@@ -14,10 +14,9 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
-// TestParkPrefersRunning is the behavioural probe for SC4. It MEASURES what the
-// shipped reader does rather than asserting the intended design: the legacy
-// `.stopped` read is still live as a fallback, so a planted marker still holds a
-// row even when the page says `running: true`.
+// TestParkPrefersRunning is the behavioural probe for SC4. It MEASURES the
+// shipped reader: the legacy `.stopped` read is gone, so a planted marker holds
+// nothing and the page's `running` alone decides.
 func TestParkPrefersRunning(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -54,16 +53,27 @@ func TestParkPrefersRunning(t *testing.T) {
 		}
 	})
 
-	// The measured behaviour, not the hoped-for one: the fallback is live until
-	// the cutover, so a planted marker outranks `running: true`.
-	t.Run("a planted legacy .stopped marker still parks even with running true", func(t *testing.T) {
+	// SC4 probe 1: the stop read is gone, so a planted marker is inert and the
+	// page's `running: true` reopens the row.
+	t.Run("a planted legacy .stopped marker does not park a running true row", func(t *testing.T) {
 		got := park(
 			t,
 			map[string]string{"running": "true"},
 			map[string]string{"topic--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
 		)
-		if got.Kind != OpenParkStopped {
-			t.Fatalf("want the fallback to hold, got %+v", got)
+		if got.Kind != "" {
+			t.Fatalf("want no park, got %+v", got)
+		}
+	})
+
+	t.Run("a planted legacy .stopped marker alone does not park", func(t *testing.T) {
+		got := park(
+			t,
+			map[string]string{},
+			map[string]string{"topic--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
+		)
+		if got.Kind != "" {
+			t.Fatalf("want no park, got %+v", got)
 		}
 	})
 }

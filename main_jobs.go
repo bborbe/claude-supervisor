@@ -652,8 +652,8 @@ func newFlaggedTick(
 		// The same `.stopped` and `.sleeping` markers the by-name open reads, so the
 		// tick's hold rules and the open endpoint's park rule are one decision
 		// rather than two that can disagree.
-		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
-		Running:     pkg.VaultCLIRunningSetter{},
+		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
+		Running:      pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.

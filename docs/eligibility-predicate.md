@@ -80,27 +80,30 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**`running` is the preferred reopen signal; the stop mark is still read as its
-fallback.** The read is dual, and both halves are live on this branch:
+**`running` is the only reopen signal; the tick and the by-name open read no stop
+mark.** The dual read is gone — this branch removed it:
 
-- `pkg/flagged_tick.go` still runs `standDownHolds` / `stopOutranksFlag` /
-  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and still wires
-  `StopMarkers` (`main_jobs.go`).
-- `pkg/open_park.go`'s `stopPark` prefers the page's `running: false` and falls
-  back to the legacy `stopped`/`stop_date` fields and the
-  `<kind>--<slug>.stopped` marker.
+- `pkg/flagged_tick.go` no longer runs `standDownHolds` / `stopOutranksFlag` /
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires
+  `SleepMarkers` (the `.sleeping` read only) in `main_jobs.go`.
+- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then the
+  `.sleeping` marker, then `defer_date`. No `stopped`/`stop_date` field and no
+  `<kind>--<slug>.stopped` marker is read on either path.
 
 So a leftover `stopped: true` / `stop_date` on a page, or a leftover `.stopped`
-file, **still holds a row**. Removing the fallback belongs to
-[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]],
-not here.
+file, **holds nothing** — the mark is inert. Deleting the files and the page
+fields is [[Cutover Sets running on Every Open Session and Deletes the .stopped
+Files]]'s job; this branch removed the readers. (The keep-alive's own wake guard
+in `pkg/subject_state.go` still stats a `.stopped` marker; that reader is the
+Cutover row's, not this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
 opened is not reopened after a Stop until the flag sets `running` again. The
-stop-marker, stand-down and clear-flag steps are gone; the legacy
-`stopped`/`stop_date`/`.stopped` READERS stay until
-[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]].
+stop-marker, stand-down and clear-flag steps are gone, and so are the legacy
+`stopped`/`stop_date`/`.stopped` readers (this branch); only the files and page
+fields remain for [[Cutover Sets running on Every Open Session and Deletes the
+.stopped Files]] to delete.
 The two mechanisms to keep a row down are a future `defer_date` and
 `status: hold`.
 
@@ -121,13 +124,11 @@ because the row is already admitted.
 wins:
 
 ```
-refused → blocked → stopped → sleeping → held → liveness
+refused → blocked → sleeping → held → liveness
 ```
 
 - **refused** — a non-empty `refused` list (provenance, or `manager-row`).
 - **blocked** — a non-empty `blocked_by` list.
-- **stopped** — `standDownHolds` over the legacy `stopped`/`stop_date` and the
-  `.stopped` marker (the fallback described above).
 - **sleeping** — a future `.sleeping` instant.
 - **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
   then `deferred` for a future `defer_date`.

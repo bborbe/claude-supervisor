@@ -149,13 +149,12 @@ The first match wins. Every refusal is decided before the first side effect.
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
 
-**The park gate reads the stop first, then sleep, then defer.** `Park` evaluates in this order,
+**The park gate reads `running`, then sleep, then defer.** `Park` evaluates in this order,
 first match wins:
 
-1. **the stop** — an explicit `running: false`, else the legacy `stopped`/`stop_date` page fields
-   and the `<kind>--<slug>.stopped` marker. The legacy read stays live until
-   [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] removes it, so a
-   planted marker still parks a subject whose page says `running: true`.
+1. **the stand-down** — an explicit `running: false`. A planted `.stopped` marker and a legacy
+   `stopped`/`stop_date` page field are read by no path here; they are inert, and
+   [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] deletes them.
 2. **the sleep** — a `.sleeping` marker naming a future instant.
 3. **the defer** — a `defer_date` that has not passed.
 

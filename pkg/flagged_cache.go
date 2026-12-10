@@ -29,7 +29,7 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 //
 // Version 2 is the lossless row form (flaggedCacheRow). A file written before it
 // carries only the JSON-tagged FlaggedRow fields, so its state fields (Deferred,
-// Stopped, Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
+// Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
 // classify every held row as open. loadFlaggedCache refuses a mismatched version,
 // so the first tick after an upgrade opens nothing (the pre-cache dead tick)
 // instead of opening deferred or stood-down rows.
@@ -75,9 +75,6 @@ type flaggedCacheRow struct {
 	BlockedBy    []string   `json:"blocked_by"`
 	Refused      []string   `json:"refused"`
 	Provenance   Provenance `json:"provenance"`
-	Stopped      bool       `json:"stopped"`
-	StopDate     *time.Time `json:"stop_date"`
-	FlagSetAt    *time.Time `json:"flag_set_at"`
 	ProgressHash string     `json:"progress_hash"`
 	// BlockedUnresolvable mirrors FlaggedRow's field of the same name, in the same
 	// position: the conversion above is a plain struct cast, so the two must stay
