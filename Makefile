@@ -133,11 +133,11 @@ check-round-gate-exit-code: $(CHECK_BIN)
 check-round-overlap: $(CHECK_BIN)
 	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
