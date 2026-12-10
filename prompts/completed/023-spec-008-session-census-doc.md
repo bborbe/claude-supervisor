@@ -1,13 +1,12 @@
 ---
-status: failed
+status: completed
 spec: [008-session-census-tick]
 execution_id: claude-supervisor-census-exec-023-spec-008-session-census-doc
 dark-factory-version: v0.201.3
 created: "2026-12-09T18:45:10Z"
 queued: "2026-12-09T22:17:27Z"
 started: "2026-12-10T12:17:26Z"
-completed: "2026-12-10T12:26:35Z"
-lastFailReason: 'execute prompt: docker run failed: wait command: exit status 137'
+completed: "2026-12-10T12:27:23Z"
 ---
 
 # docs/session-census.md: the classification contract
