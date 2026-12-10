@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.443.0
 
 - feat: **a sweep-gate pass scans each vault's `25 Tasks/` once, not twice per subject.** `sweepgate.Tick` takes a `*SharedReads` and hands it to `PrepareShared` instead of `Prepare`, and `tickOnce` builds exactly one `NewSharedReads()` per pass and passes it to every `tickSubject` in that pass, so the snapshot read and the blocker-status read share one scan instead of each walking the directory per subject. The one-shot `--sweep-gate-mode tick` (`main_jobs.go`) passes nil and is unchanged; the snapshot's lifetime is one pass, so a page edited between passes is still read by the next. Correctness is pinned by `pkg/sweepgate/shared_pass_test.go`: one scan for a pass over three subjects, a fresh scan on the next pass, and a byte-identical table, stderr and digest with and without the shared reads on the fixture vault. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6
 
