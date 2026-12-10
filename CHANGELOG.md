@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **batch 6c of the make-lint-checks port runs as Go.** `check-drive-unverifiable-paste` is ported to the `check` subcommand (`claude-wrapper check drive-unverifiable-paste`) with identical arguments, stdout and exit codes — the static contract (payload template section, step 6b's `--digest` call, the round's print step, the producer line and the script's `--digest` wiring) and the `--digest`/`--drive` artifact pair comparison, including the "both must be given together" and unknown-flag guards. `scripts/check-drive-unverifiable-paste.py` and its test are deleted; `commands/steps/drive.md` now names the Go command, and the check's own name constant moved with it so the clause tracks what the step invokes. Parity is pinned by `pkg/check/checks_batch6c_test.go` (fixture specs for agreement, disagreement, a lost block, a half-given pair, an unknown flag and both static drops, plus a shipped-tree spec). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+
 ## v0.438.0
 
 - feat: **batch 6b of the make-lint-checks port runs as Go.** `check-drive-nudges-sent` is ported to the `check` subcommand (`claude-wrapper check drive-nudges-sent`) with identical arguments, stdout and exit codes — the static contract, the `--drive`/`--sent` artifact half, the three-state exit (0 clean, 1 deficit, 2 refused) and the NFKC/casefold recipient join all port unchanged. `scripts/check-drive-nudges-sent.py` and its test are deleted; the three `commands/steps/drive.md` mentions now name the Go command, and the check's own name constant moved with them so clause (c) tracks what the step actually invokes. Parity is pinned by `pkg/check/checks_batch6b_test.go` (fixture specs including the deficit, the closed-not-lost case, the dedupe, both refusals, and a shipped-tree spec). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
