@@ -1,6 +1,8 @@
 ---
-status: approved
+status: prompted
 approved: "2026-12-10T18:26:35Z"
+generating: "2026-12-10T19:38:42Z"
+prompted: "2026-12-10T19:38:42Z"
 branch: dark-factory/session-census-daily-tick
 task: 3a618c72-f3af-4a99-878e-8c2ecef16b8f
 ---
