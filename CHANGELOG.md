@@ -12,16 +12,19 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **the fleet round's readings gate reports whether the classification moved, and never suppresses a reading.**
 
-## v0.435.0
+## Unreleased
 
-- feat: **batch 5a2 of the make-lint-checks port runs as Go.** `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their four `.py` scripts plus three tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5a2_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
-- feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 - docs: docs/session-census.md states the session census' classification matrix, series, bounds and log line, and distinguishes it from the manager census
 - feat: the claude-wrapper daemon runs the session census every 60 s with named read bounds, a partial-run marker, a TeamVault-authenticated pushgateway push and the frozen census log line
 - feat: the per-minute session census runs as a daemon tick in Go — the eleven `claude_sessions`/`claude_fleet`/`claude_session_census` series are rendered from in-process reads and pushed to the nuke-prod Pushgateway, the `tok 15m` log line keeps landing in `~/Library/Logs/claude-session-census.log`, and the launchd Python job is retired
 - feat: pkg/sessioncensus renders the session census' eleven frozen series from in-process classification, with a value-level parity test against the captured payload
 - feat: pkg/sessioncensus reads each live session's entrypoint, anchor page and manager name in-process, and classifies a headless manager as invalid
 - feat: pkg/sessioncensus reads the fleet coverage family from flagged-rows.py, sums per-session output tokens over 15 minutes, and writes the census log line
+
+## v0.435.0
+
+- feat: **batch 5a2 of the make-lint-checks port runs as Go.** `check-wrote-nothing`, `check-headless-reap-close`, `check-open-hand-run` and `check-gate-class-order` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their four `.py` scripts plus three tests are deleted. `check-wrote-nothing` carries master's `claude-wrapper spawn-ledger --json` marker rather than the retired `spawn-ledger.py --json` one, so the port does not revert `f20f57bdc`. Parity is pinned by `pkg/check/checks_batch5a2_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
+- feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 
 ## v0.434.0
