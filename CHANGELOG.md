@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **the stop writers write `running: false`, and the manager census reads it.** The preferred signal was read everywhere and written nowhere: `scripts/task-standdown.py` and `scripts/goal-standdown.py` stamped `stopped`/`stop_date` and left `running` alone, so a page still saying `running: true` outranked the stop just written and only the legacy marker readers ever fired. Both stamp paths now write `running: false` as an OPERATIVE key beside `stopped` (a failed write is `cannot-tell`, not a half-stop), and both `--clear` paths remove it so a released subject is not left retired. `pkg/managerfleet/census.go` moves from `NewSubjectStateReader` to `NewSubjectStateReaderWithVaults`, so the census agrees with the tick and the wake guard about whether a manager is stood down instead of reading markers alone. Change set: `scripts/task-standdown.py`, `scripts/goal-standdown.py`, `pkg/managerfleet/census.go`, `scripts/tests/test_task_standdown.py`, `scripts/tests/test_goal_standdown.py`, `pkg/managerfleet/census_test.go`, `CHANGELOG.md`.
+
 - feat: **the wake guard and the stop predicate prefer the page's `running`.** `pkg/subject_state.go`'s `SubjectStateReader` reads the subject page's `running` before the `.stopped` marker: an explicit false retires it, an explicit true outranks a stale marker, and an absent value falls back to the marker so a pre-cutover page is unchanged. `scripts/manager-liveness.py`'s `is_subject_stopped` does the same for `open-queue.py`, `adopt-orphans.py` and `close-worker.py`. The marker fallback is marked CUTOVER-DELETABLE.
 
 ## v0.427.0

@@ -77,6 +77,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 STOPPED = "stopped"
 STOP_DATE = "stop_date"
+# RUNNING is the preferred reopen signal the readers now honour: an explicit
+# `running: false` retires the subject outright, and an explicit `true` outranks a
+# stale marker. The stop path must WRITE it, or the field is dead on write and only
+# the legacy markers ever decide.
+RUNNING = "running"
 
 
 def _load(name, filename):
@@ -323,8 +328,17 @@ def stamp(args):
         print("cannot-tell\t%s" % path)
         print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
         return 1
+    # `running: false` is the preferred stand-down the readers now honour, so it is
+    # an OPERATIVE write beside `stopped`, not decoration: a stop that left `running`
+    # alone would be visible only to the legacy marker readers, and a page still
+    # saying `running: true` would outrank this very stop.
+    running_reason = set_field(name, RUNNING, "false", vault)
+    if running_reason:
+        print("cannot-tell\t%s" % path)
+        print("could not write %s: %s" % (RUNNING, running_reason), file=sys.stderr)
+        return 1
     # The date is informational, so a failure here is reported and does not undo the stop:
-    # `stopped` is the operative key and every reader gates on it alone.
+    # `stopped` and `running` are the operative keys and every reader gates on them.
     date_reason = set_field(name, STOP_DATE, now_iso(), vault)
     if date_reason:
         print("stopped\t%s" % path)
@@ -393,7 +407,10 @@ def clear(args):
         return 1
     name = task_name(path)
 
-    for key in (STOPPED, STOP_DATE):
+    # RUNNING is cleared with the stop keys: absent `running` plus no marker is the
+    # awake state, and leaving `running: false` behind would retire a subject the
+    # operator just released.
+    for key in (STOPPED, STOP_DATE, RUNNING):
         reason = remove_field(name, key, vault)
         # A key that is already absent is the state we want, so a refusal here is only a
         # failure when the field is still present afterwards — checked by re-reading.
