@@ -339,7 +339,7 @@ func newKeepaliveProcedures(
 			Logf:      func(format string, args ...any) { log.Printf(format, args...) },
 		},
 		&pkg.DecisionParkedWorkerProcedure{
-			Decide:  newDecisionParkDecide(filtered, base),
+			Decide:  newDecisionParkDecide(filtered, base, now),
 			Act:     act,
 			Pending: store,
 			Now:     now,
@@ -434,12 +434,8 @@ func newPendingDrain(
 		case "worker":
 			return pkg.NewWorkerRecordResume(keepaliveScript("worker-keepalive.py"))(ctx, pending.Vault, pending.Task, pending.SessionID)
 		case "decision-park":
-			_, code, err := keepaliveScript("decision-park-resume.py")(ctx, "--record", pending.Task, "--sid", pending.SessionID)
-			if err != nil {
-				return errors.Wrapf(ctx, err, "decision-park record %s failed", pending.SessionID)
-			}
-			if code != 0 {
-				return errors.Errorf(ctx, "decision-park record %s exited %d", pending.SessionID, code)
+			if recordErr := pkg.RecordDecisionPark(ctx, pending.VaultPath, pending.Task, pending.SessionID, now.Now().Time()); recordErr != nil {
+				return errors.Wrapf(ctx, recordErr, "decision-park record %s failed", pending.SessionID)
 			}
 			return nil
 		default:
@@ -572,23 +568,43 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault) func(co
 	}
 }
 
-// newDecisionParkDecide runs decision-park-resume.py and returns its first resume row.
-func newDecisionParkDecide(filtered []pkg.Vault, base string) func(context.Context) (pkg.LapsedManagerDecision, error) {
+// newDecisionParkDecide runs the Go decision-park decider and returns its first
+// resume row. It persists the round's four readings beside the vault's digest,
+// exactly as the Python's `--persist-beside` did.
+func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
+	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
+			tasksDir := vault.TasksDir
+			if tasksDir == "" {
+				if dir, err := folderFor(ctx, vault); err == nil {
+					tasksDir = dir
+				}
+			}
+			if tasksDir == "" {
+				continue
+			}
+			decider := &pkg.DecisionParkDecider{
+				VaultPath: vault.Path,
+				TasksDir:  tasksDir,
+				Session:   newTopicKeepaliveSessionProbe(),
+				Now:       func() time.Time { return now.Now().Time() },
+			}
+			readings := decider.Decide(ctx)
 			digest := filepath.Join(base, "keepalive-park-"+vault.Name+".digest")
-			out, _, runErr := keepaliveScript("decision-park-resume.py")(ctx, "--vault", vault.Name, "--persist-beside", digest)
-			if runErr != nil {
-				return pkg.LapsedManagerDecision{}, runErr
+			if _, persistErr := pkg.PersistDecisionPark(ctx, digest, readings, decider.Now()); persistErr != nil {
+				log.Printf("decision-park persist %s failed: %v", digest, persistErr)
 			}
-			rows, parseErr := pkg.ParseDecisionParkRows(ctx, out)
-			if parseErr != nil {
-				return pkg.LapsedManagerDecision{}, parseErr
-			}
-			for _, row := range rows {
+			for _, row := range readings.Rows {
 				if row.Verdict == "resume" {
-					row.Vault = vault.Name
-					return row, nil
+					return pkg.LapsedManagerDecision{
+						Verdict:   "resume",
+						Name:      row.Task,
+						SessionID: row.SessionID,
+						Vault:     vault.Name,
+						VaultPath: vault.Path,
+						Branch:    "task",
+					}, nil
 				}
 			}
 		}

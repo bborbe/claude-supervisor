@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the decision-park leg decides in Go, and the tick no longer execs `decision-park-resume.py`.** The approval-cleared (kind a) and `blocked_by`-cleared (kind d) waits, the per-task resume cap (`crash-loop`) and the round's four readings are now `pkg.DecisionParkDecider`, `pkg.RecordDecisionPark` and `pkg.PersistDecisionPark`; the two exec sites that ran `decision-park-resume.py` in `main_keepalive.go` are gone, `pkg.ParseDecisionParkRows` and the script plus its test are deleted. This also fixes two live defects the shell-out carried: the decide call passed no `--tasks-dir` and the record call no `--vault`, so both exited 2 and the leg was a silent no-op — the Go path uses the vault's own `TasksDir`/`Path`. Parity is pinned by `pkg/decision_park_test.go` replaying 15 cases captured from the Python (`testdata/decisionpark`) — including a control limb that resumes a preserved-but-never-reapproved approval and is red when the ordering predicate is broken. Task: 2715aa28-f465-4989-8f7e-eed8690c0bd1
+
 ## v0.437.0
 
 - feat: **batch 5b of the make-lint-checks port runs as Go.** `check-recording-step` and `check-spawn-mode` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts are deleted (recording-step had no test). `spawn-mode` now fails loudly on a walk or read error instead of skipping the file, matching the batch-4 `spawn-target` fix. Parity is pinned by `pkg/check/checks_batch5b_test.go` (fixture specs plus a shipped-tree spec per check). `check-handback-keys` stays Python here because the still-Python `check-handback-size.py` imports it; the pair ports together in 5c. Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2

@@ -1,0 +1,451 @@
+{
+  "captured_at_claude_supervisor": "9c01b8b49",
+  "cases": [
+    {
+      "case": {
+        "name": "kind_a_fires_when_approval_later",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [
+          {
+            "detail": "attempt 1 of 3",
+            "kind": "a",
+            "sid": "sid-1",
+            "task": "A Row",
+            "verdict": "resume"
+          }
+        ],
+        "unread": []
+      },
+      "name": "kind_a_fires_when_approval_later"
+    },
+    {
+      "case": {
+        "name": "kind_a_requires_approval_to_postdate_turn",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-04T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "kind_a_requires_approval_to_postdate_turn"
+    },
+    {
+      "case": {
+        "name": "kind_a_fires_for_reapproved_row",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-04T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "reapproved_at": "2026-11-06T00:00:00Z",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [
+          {
+            "detail": "attempt 1 of 3",
+            "kind": "a",
+            "sid": "sid-1",
+            "task": "A Row",
+            "verdict": "resume"
+          }
+        ],
+        "unread": []
+      },
+      "name": "kind_a_fires_for_reapproved_row"
+    },
+    {
+      "case": {
+        "name": "kind_a_control_preserved_approval_not_reapproved",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-04T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "kind_a_control_preserved_approval_not_reapproved"
+    },
+    {
+      "case": {
+        "deps": {
+          "Dep Done": {
+            "claude_session_id": "",
+            "completed_date": "2026-11-06T00:00:00Z",
+            "status": "completed"
+          }
+        },
+        "name": "kind_d_fires_when_dependency_completed_after",
+        "tasks": {
+          "A Row": {
+            "blocked_by": "'[[Dep Done]]'",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [
+          {
+            "detail": "attempt 1 of 3",
+            "kind": "d",
+            "sid": "sid-1",
+            "task": "A Row",
+            "verdict": "resume"
+          }
+        ],
+        "unread": []
+      },
+      "name": "kind_d_fires_when_dependency_completed_after"
+    },
+    {
+      "case": {
+        "deps": {
+          "Dep Held": {
+            "claude_session_id": "",
+            "status": "hold"
+          }
+        },
+        "name": "kind_d_hold_does_not_fire",
+        "tasks": {
+          "A Row": {
+            "blocked_by": "'[[Dep Held]]'",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "kind_d_hold_does_not_fire"
+    },
+    {
+      "case": {
+        "name": "empty_blocked_by_is_not_a_cleared_wait",
+        "tasks": {
+          "A Row": {
+            "blocked_by": "[]",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "empty_blocked_by_is_not_a_cleared_wait"
+    },
+    {
+      "case": {
+        "name": "resume_cap_crash_loop",
+        "store": {
+          "A Row": [
+            1799999940.0,
+            1799999940.0,
+            1799999940.0
+          ]
+        },
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [
+          {
+            "detail": "3 resumes in 30 min; stop resuming",
+            "sid": "sid-1",
+            "task": "A Row",
+            "verdict": "crash-loop"
+          }
+        ],
+        "unread": []
+      },
+      "name": "resume_cap_crash_loop"
+    },
+    {
+      "case": {
+        "name": "unread_reapproved_at",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "reapproved_at": "not-a-date",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": [
+          {
+            "reason": "approved_at unreadable",
+            "task": "A Row"
+          }
+        ]
+      },
+      "name": "unread_reapproved_at"
+    },
+    {
+      "case": {
+        "deps": {
+          "Dep Undated": {
+            "claude_session_id": "",
+            "status": "completed"
+          }
+        },
+        "name": "unread_dependency_no_completed_date",
+        "tasks": {
+          "A Row": {
+            "blocked_by": "'[[Dep Undated]]'",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 1,
+        "ok": true,
+        "rows": [],
+        "unread": [
+          {
+            "reason": "blocked_by unresolvable",
+            "task": "A Row"
+          }
+        ]
+      },
+      "name": "unread_dependency_no_completed_date"
+    },
+    {
+      "case": {
+        "name": "live_session_not_candidate",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "LIVE"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 0,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "live_session_not_candidate"
+    },
+    {
+      "case": {
+        "name": "unknown_verdict_unread",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-1",
+            "status": "in_progress"
+          }
+        },
+        "transcripts": {
+          "sid-1": "2026-11-05T00:00:00Z"
+        },
+        "verdicts": {
+          "sid-1": "UNKNOWN"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 0,
+        "ok": true,
+        "rows": [],
+        "unread": [
+          {
+            "reason": "session sid-1 \u2192 UNKNOWN",
+            "task": "A Row"
+          }
+        ]
+      },
+      "name": "unknown_verdict_unread"
+    },
+    {
+      "case": {
+        "name": "null_session_id_not_candidate",
+        "tasks": {
+          "A Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "null",
+            "status": "in_progress"
+          }
+        },
+        "verdicts": {
+          "null": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 0,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "null_session_id_not_candidate"
+    },
+    {
+      "case": {
+        "name": "terminal_task_not_candidate",
+        "tasks": {
+          "Done Row": {
+            "approved_at": "2026-11-06T00:00:00Z",
+            "claude_session_id": "sid-9",
+            "status": "completed"
+          }
+        },
+        "verdicts": {
+          "sid-9": "ABSENT"
+        }
+      },
+      "exit": 0,
+      "expect": {
+        "candidates": 0,
+        "ok": true,
+        "rows": [],
+        "unread": []
+      },
+      "name": "terminal_task_not_candidate"
+    },
+    {
+      "case": {
+        "missing_tasks_dir": true,
+        "name": "unreadable_tasks_dir",
+        "tasks": {},
+        "verdicts": {}
+      },
+      "exit": 1,
+      "expect": {
+        "ok": false
+      },
+      "name": "unreadable_tasks_dir"
+    }
+  ],
+  "now": 1800000000.0
+}
