@@ -188,7 +188,7 @@ class NextFocusTest(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def run_script(self, *args, live="3", target="30", expect=0):
+    def run_script(self, *args, live="3", target="30", expect=0, env=None):
         cmd = [sys.executable, str(SCRIPT), "--vault", str(self.vault),
                "--tasks-dir", "25 Tasks", "--now", DAY, "--json"]
         if live is not None:
@@ -196,7 +196,8 @@ class NextFocusTest(unittest.TestCase):
         if target is not None:
             cmd += ["--target", str(target)]
         cmd += list(args)
-        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.vault.parent))
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.vault.parent),
+                              env=env)
         self.assertEqual(proc.returncode, expect, msg=proc.stderr)
         return json.loads(proc.stdout) if proc.stdout.strip() else None
 
@@ -454,8 +455,17 @@ class NextFocusTest(unittest.TestCase):
         self.assertEqual(self.run_script()["alerts"], "clear")
 
     def test_unknown_capacity_is_not_zero(self):
-        """A fleet that cannot count itself is not an idle fleet."""
-        result = self.run_script("--plugin", "/nonexistent", live=None, target=None)
+        """A fleet that cannot count itself is not an idle fleet.
+
+        ⚠️ The wrapper is an external binary, so `--plugin /nonexistent` alone no longer
+        forces the failure: a host with `claude-wrapper` installed resolves it and the
+        reading comes back as a number. Pin BOTH seams — the plugin (the target half) and
+        `CLAUDE_WRAPPER_BIN` (the live half) — or this asserts nothing on the host that
+        runs it.
+        """
+        result = self.run_script(
+            "--plugin", "/nonexistent", live=None, target=None,
+            env={**os.environ, "CLAUDE_WRAPPER_BIN": "/nonexistent/claude-wrapper"})
         self.assertIsNone(result["capacity"]["live"])
         self.assertIsNone(result["capacity"]["target"])
 
