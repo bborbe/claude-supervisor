@@ -408,9 +408,6 @@ def page_running(subject: str, branch: str):
     if key in _PAGE_RUNNING_CACHE:
         return _PAGE_RUNNING_CACHE[key]
     argv = ["vault-cli", branch, "get", subject, "running"]
-    override = os.environ.get("SUPERVISOR_VAULT_CONFIG")
-    if override:
-        argv[1:1] = ["--config", override]
     try:
         proc = subprocess.run(
             argv, check=False, capture_output=True, timeout=30, text=True,
@@ -1520,14 +1517,10 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
         except OSError:
             pass
     if resume:
-        stop_path, _ = resolve(s, "stopped")
-        try:
-            os.remove(stop_path)
-        except FileNotFoundError:
-            pass
-        # The marker is only half the stand-down: the page's `running: false` (written
-        # by task-standdown.py / goal-standdown.py) is read AHEAD of the marker, so a
-        # resume that cleared only the file left the subject stopped.
+        # ⚠️ The PAGE goes first. The marker is the legacy half and every current reader
+        # prefers `running`, so removing the marker before a failed page clear would
+        # leave the subject stopped with its marker already gone — an arm that reports
+        # failure and cannot be retried from the same state.
         resume_reasons = page_resume(subject, branch)
         if resume_reasons:
             print(
@@ -1535,6 +1528,12 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
                 file=sys.stderr,
             )
             resume_failed = True
+        else:
+            stop_path, _ = resolve(s, "stopped")
+            try:
+                os.remove(stop_path)
+            except FileNotFoundError:
+                pass
     # An arm ENDS a sleep: the manager woke up (or a human woke it), so the marker that
     # suppressed the STALE report must not outlive the state it described.
     try:
@@ -1553,12 +1552,6 @@ def _page_run(subject: str, branch: str, verb: str, key: str, value: str = None)
     argv = ["vault-cli", branch, verb, subject, key]
     if value is not None:
         argv.append(value)
-    # ⚠️ Honour the same config override the other vault readers use. Without it a test
-    # (or a drill) that drives `--stop` / `--clear-standdown` through the real subprocess
-    # would write to whatever vault the operator's own config names.
-    override = os.environ.get("SUPERVISOR_VAULT_CONFIG")
-    if override:
-        argv[1:1] = ["--config", override]
     try:
         proc = subprocess.run(
             argv, check=False, capture_output=True, timeout=30, text=True,
@@ -1742,6 +1735,17 @@ def clear_standdown(subject: str, branch: str) -> int:
     asked for "not stood down", which is the state it is already in.
     """
     s = slug(subject, branch)
+    # ⚠️ The PAGE goes first. The marker is the legacy half and every current reader
+    # prefers `running`, so removing the marker before a failed page clear would leave
+    # the subject stopped with its marker already gone — a reopen that reports failure
+    # and cannot be retried from the same state.
+    clear_reasons = page_resume(subject, branch)
+    if clear_reasons:
+        print(
+            f"page not cleared ({'; '.join(clear_reasons)}) — the subject still reads stopped",
+            file=sys.stderr,
+        )
+        return 1
     removed = []
     candidates = [path(s, "stopped")]
     base = legacy_base(s)
@@ -1753,15 +1757,6 @@ def clear_standdown(subject: str, branch: str) -> int:
             removed.append(candidate)
         except FileNotFoundError:
             pass
-    # The page fields are the other half of the stand-down; leaving them made the
-    # reopen a no-op for every reader that prefers `running`.
-    clear_reasons = page_resume(subject, branch)
-    if clear_reasons:
-        print(
-            f"page not cleared ({'; '.join(clear_reasons)}) — the subject still reads stopped",
-            file=sys.stderr,
-        )
-        return 1
     print(f"cleared {s}" if removed else f"not stopped {s}")
     return 0
 
