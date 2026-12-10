@@ -142,6 +142,13 @@ func (r *Runner) startReach(ctx context.Context, sessionID string) *reachJob {
 	job := &reachJob{done: make(chan struct{}), buffer: &bytes.Buffer{}}
 	go func() {
 		defer close(job.done)
+		// This goroutine is outside the in-process adapter's recover; a panic in
+		// the emitter must not take the daemon down with it.
+		defer func() {
+			if rec := recover(); rec != nil {
+				_, _ = fmt.Fprintf(&lockedWriter{lock: &job.lock, buffer: job.buffer}, "reach: emitter panic: %v\n", rec)
+			}
+		}()
 		r.Reach.Emit(ctx, sessionID, &lockedWriter{lock: &job.lock, buffer: job.buffer})
 	}()
 	return job

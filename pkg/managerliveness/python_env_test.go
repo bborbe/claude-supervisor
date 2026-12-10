@@ -27,7 +27,10 @@ var _ = ginkgo.Describe("MANAGER_LIVENESS_PYTHON", func() {
 		gomega.Expect(workers).To(gomega.Equal([]string{"w1", "w2"}))
 	})
 
-	ginkgo.It("is not resolved from PATH when unset", func() {
+	ginkgo.It("is not resolved from PATH when unset and the homebrew python exists", func() {
+		if _, err := os.Stat("/opt/homebrew/bin/python3"); err != nil {
+			ginkgo.Skip("no /opt/homebrew/bin/python3 here; PATH is the documented fallback")
+		}
 		dir := ginkgo.GinkgoT().TempDir()
 		pathPython := filepath.Join(dir, "python3")
 		gomega.Expect(os.WriteFile(pathPython, []byte("#!/bin/sh\necho '[\"from-path\"]'\n"), 0o755)).To(gomega.Succeed())

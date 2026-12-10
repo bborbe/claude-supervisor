@@ -44,6 +44,9 @@ func newFleetCheck(run fleetKeeperRun) FleetCheck {
 			}
 		}()
 		output, code = run(ctx)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return output, code, ctxErr //nolint:wrapcheck // callers match the context error itself
+		}
 		return output, code, nil
 	}
 }
