@@ -583,6 +583,65 @@ def main():
         payload_case("payload_unreachable", None, None, endpoint="http://127.0.0.1:1"),
     ]
 
+    # -- feed_verdict / gated_sessions_from_panes -------------------------
+    G1 = "11111111-1111-4111-8111-1111111111aa"
+    G2 = "22222222-2222-4222-8222-2222222222bb"
+
+    verdict_cases = [{"name": name, "session_ids": ids, "gated": gated,
+                      "state": state,
+                      "expect": round_readings.feed_verdict(ids, set(gated), state)}
+                     for name, ids, gated, state in [
+                         ("verdict_gated_wins_over_unread", [G1], [G1], "unread"),
+                         ("verdict_read_not_gated_is_clear", [G1], [], "read"),
+                         ("verdict_partial_is_unread", [G1], [], "partial"),
+                         ("verdict_unread_is_unread", [G1], [], "unread"),
+                         ("verdict_no_ids_read_is_clear", [], [], "read"),
+                         ("verdict_gated_other_id", [G1], [G2], "read"),
+                     ]]
+
+    def gated_case(name, feed, logs=None, store=None):
+        with tempfile.TemporaryDirectory() as d:
+            for sid, records in (logs or {}).items():
+                write_log(d, "%s.events.jsonl" % sid, records)
+            endpoint = None
+            server = None
+            if store is not None:
+                server, endpoint = serve(store, 200)
+            try:
+                got, state, error = round_readings.gated_sessions_from_panes(
+                    feed, d, store_endpoint=endpoint)
+            finally:
+                if server is not None:
+                    server.shutdown()
+            return {"name": name,
+                    "feed": {**feed, "panes": sorted(feed.get("panes") or [])},
+                    "logs": {k: v for k, v in (logs or {}).items()},
+                    "store": store,
+                    "expect": {"sessions": sorted(got), "state": state,
+                               "error": error}}
+
+    gated_cases = [
+        gated_case("gated_no_panes", {"panes": [], "owners": {},
+                                      "orphan_owners": [G1], "state": "read"}),
+        gated_case("gated_digit_pane_resolves",
+                   {"panes": [PANE_A], "owners": {}, "orphan_owners": [], "state": "read"},
+                   logs={SID_A: [open_line("i1", PANE_A, SID_A, 100)]}),
+        gated_case("gated_digit_pane_unresolved",
+                   {"panes": [PANE_A], "owners": {}, "orphan_owners": [], "state": "read"}),
+        gated_case("gated_hst_with_owner",
+                   {"panes": ["hst:abc"], "owners": {"hst:abc": G2},
+                    "orphan_owners": [], "state": "read"}),
+        gated_case("gated_hst_store_resolves",
+                   {"panes": ["hst:abc"], "owners": {}, "orphan_owners": [], "state": "read"},
+                   store=[{"item_id": "abc", "producer_id": G1, "payload": "x"}]),
+        gated_case("gated_hst_store_no_match",
+                   {"panes": ["hst:abc"], "owners": {}, "orphan_owners": [], "state": "read"},
+                   store=[{"item_id": "zzz", "producer_id": G1, "payload": "x"}]),
+        gated_case("gated_partial_state_propagates",
+                   {"panes": ["hst:abc"], "owners": {"hst:abc": G2},
+                    "orphan_owners": [], "state": "partial"}),
+    ]
+
     path = os.path.join(out, "round_readings_readers.json")
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(cases, handle, separators=(",", ":"), sort_keys=True)
@@ -635,6 +694,14 @@ def main():
         json.dump(payload_cases, handle, separators=(",", ":"), sort_keys=True)
         handle.write("\n")
     print("wrote %d feed-payload cases to %s" % (len(payload_cases), payload_path))
+
+    gated_path = os.path.join(out, "round_readings_gated.json")
+    with open(gated_path, "w", encoding="utf-8") as handle:
+        json.dump({"verdict": verdict_cases, "gated": gated_cases}, handle,
+                  separators=(",", ":"), sort_keys=True)
+        handle.write("\n")
+    print("wrote %d verdict + %d gated cases to %s"
+          % (len(verdict_cases), len(gated_cases), gated_path))
 
     print("wrote %d slug + %d path + %d tracked + %d state + %d under cases to %s"
           % (len(slug_cases), len(path_cases), len(tracked_cases), len(state_cases),

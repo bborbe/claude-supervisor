@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -385,7 +386,110 @@ var _ = ginkgo.Describe("round-readings readers parity", func() {
 			gomega.Expect(message).NotTo(gomega.BeEmpty(), test.Name)
 		}
 	})
+
+	ginkgo.It("answers gated before clear, and clear only from a read that ran", func() {
+		for _, test := range loadGatedCases().Verdict {
+			gated := map[string]bool{}
+			for _, sessionID := range test.Gated {
+				gated[sessionID] = true
+			}
+			gomega.Expect(FeedVerdict(test.SessionIDs, gated, test.State)).To(
+				gomega.Equal(test.Expect), test.Name)
+		}
+	})
+
+	ginkgo.It("joins the feed's panes to sessions like the Python did", func() {
+		for _, test := range loadGatedCases().Gated {
+			directory := ginkgo.GinkgoT().TempDir()
+			for sessionID, records := range test.Logs {
+				body := ""
+				for _, record := range records {
+					encoded, err := json.Marshal(record)
+					gomega.Expect(err).NotTo(gomega.HaveOccurred())
+					body += string(encoded) + "\n"
+				}
+				gomega.Expect(os.WriteFile(
+					filepath.Join(directory, sessionID+".events.jsonl"),
+					[]byte(body), 0o600)).To(gomega.Succeed())
+			}
+			endpoint := "http://127.0.0.1:1"
+			var server *httptest.Server
+			if test.Store != nil {
+				body, err := json.Marshal(test.Store)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				server = httptest.NewServer(http.HandlerFunc(
+					func(writer http.ResponseWriter, _ *http.Request) {
+						writer.Header().Set("Content-Type", "application/json")
+						_, _ = writer.Write(body)
+					}))
+				defer server.Close()
+				endpoint = server.URL
+			}
+			feed := Feed{
+				Panes:        test.Feed.Panes,
+				Owners:       test.Feed.Owners,
+				OrphanOwners: test.Feed.OrphanOwners,
+				State:        test.Feed.State,
+			}
+			sessions, state, message := GatedSessionsFromPanes(
+				context.Background(), feed, directory, endpoint)
+			ids := make([]string, 0, len(sessions))
+			for sessionID := range sessions {
+				ids = append(ids, sessionID)
+			}
+			sort.Strings(ids)
+			gomega.Expect(ids).To(gomega.Equal(test.Expect.Sessions), test.Name)
+			gomega.Expect(state).To(gomega.Equal(test.Expect.State), test.Name)
+			if test.Expect.Error == "" {
+				gomega.Expect(message).To(gomega.BeEmpty(), test.Name)
+			} else {
+				gomega.Expect(message).To(gomega.Equal(test.Expect.Error), test.Name)
+			}
+		}
+	})
 })
+
+// gatedFixture is the verdict and join cases, captured from the Python.
+type gatedFixture struct {
+	Verdict []verdictCase `json:"verdict"`
+	Gated   []gatedCase   `json:"gated"`
+}
+
+type verdictCase struct {
+	Name       string   `json:"name"`
+	SessionIDs []string `json:"session_ids"`
+	Gated      []string `json:"gated"`
+	State      string   `json:"state"`
+	Expect     string   `json:"expect"`
+}
+
+type gatedCase struct {
+	Name string `json:"name"`
+	Feed struct {
+		Panes        []string          `json:"panes"`
+		Owners       map[string]string `json:"owners"`
+		OrphanOwners []string          `json:"orphan_owners"`
+		State        string            `json:"state"`
+	} `json:"feed"`
+	Logs   map[string][]map[string]interface{} `json:"logs"`
+	Store  interface{}                         `json:"store"`
+	Expect struct {
+		Sessions []string `json:"sessions"`
+		State    string   `json:"state"`
+		Error    string   `json:"error"`
+	} `json:"expect"`
+}
+
+func loadGatedCases() gatedFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_gated.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture gatedFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Verdict).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Gated).NotTo(gomega.BeEmpty())
+	return fixture
+}
 
 // feedResponse is one scripted read: a payload and the message naming its failure.
 type feedResponse struct {
