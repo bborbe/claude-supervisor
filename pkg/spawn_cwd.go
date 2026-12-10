@@ -561,6 +561,78 @@ func TaskBySessionID(ctx context.Context, vaults []Vault, sessionID string) *Tas
 	return nil
 }
 
+// TaskHandedOffBySessionID reports whether a task records sessionID as one of its
+// past workers while its `claude_session_id:` names a DIFFERENT session — the
+// handed-off case, where the row now belongs to a successor.
+//
+// The membership is read from `metrics_sessions`, never from the task body: an id
+// appearing anywhere else in a page is not a claim of ownership. An id that IS the
+// task's `claude_session_id:` is an owner, not a handoff — TaskBySessionID answers
+// that case, and this returns false for it.
+//
+// It is a second scan, and deliberately so: it runs only when TaskBySessionID found
+// no owner, which is already a refusal path, and sharing one scan would put the
+// ownership answer behind a cache the caller could forget to refresh.
+func TaskHandedOffBySessionID(ctx context.Context, vaults []Vault, sessionID string) bool {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return false
+	}
+	for _, vault := range vaults {
+		if taskHandedOffInVault(ctx, vault, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// taskHandedOffInVault returns whether one vault records id as a handed-off worker.
+func taskHandedOffInVault(ctx context.Context, vault Vault, id string) bool {
+	root := strings.TrimSpace(vault.Path)
+	if root == "" {
+		return false
+	}
+	for _, folder := range taskFolders {
+		if taskHandedOffIn(ctx, filepath.Join(root, folder), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// taskHandedOffIn returns whether any task file in dir records id under
+// `metrics_sessions` while its `claude_session_id:` names someone else.
+//
+// An unreadable directory is false rather than an error, for the same reason
+// taskRefIn treats it that way: the caller's question is "does a successor own
+// it", and a directory that cannot be read answers nothing.
+func taskHandedOffIn(ctx context.Context, dir, id string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return false
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		frontmatter := StampCheckFrontmatter(string(raw))
+		if strings.TrimSpace(stampOf(frontmatter)) == id {
+			continue
+		}
+		if workedBy(frontmatter)[id] {
+			return true
+		}
+	}
+	return false
+}
+
 // taskRefInVault returns the task in one vault whose id matches, or nil.
 func taskRefInVault(ctx context.Context, vault Vault, id string) *TaskRef {
 	root := strings.TrimSpace(vault.Path)
