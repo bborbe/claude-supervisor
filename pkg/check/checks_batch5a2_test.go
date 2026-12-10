@@ -13,13 +13,6 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// routerTable renders a router table with the four-column header the parsers expect.
-func routerTable(rows ...string) string {
-	lines := []string{"| # | Step | When | File |", "|---|---|---|---|"}
-	lines = append(lines, rows...)
-	return strings.Join(lines, "\n") + "\n"
-}
-
 var _ = ginkgo.Describe("wrote-nothing", func() {
 	// The fixture is assembled from the marker list so a marker added later cannot make the
 	// pass case silently vacuous; the count spec below pins the list's size.
