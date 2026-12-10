@@ -427,7 +427,7 @@ once at server start — restart the MCP server after editing it. The spawn resp
 decided. Pass `interactive` as a per-call override in one case only: `true` to watch one
 worker's screen live — ⚠️ **and never for a `role: agent` row**, which is `headless` always
 (matrix Rule 2): a worker is `role: agent` by definition, so the override reaches only a
-`human` / `manager` row. `scripts/check-spawn-ledger.py` fails on a `role: agent` +
+`human` / `manager` row. `claude-wrapper check-spawn-ledger` fails on a `role: agent` +
 `mode=interactive` record, so the pair is caught after the fact rather than refused at the
 call boundary. ⚠️ **Local rows only** — a `docker` / `k8s` row refuses the argument
 entirely (item 7 above).
