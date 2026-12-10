@@ -6,7 +6,7 @@ rules, the red verdict, the exit code, the card dedup — is the real code.
 
 ⚠️ The verdicts are injected, never manufactured: a fabricated session id answers `UNKNOWN`
 from the real instrument, so a test asserting `kept` for one would assert a state the
-instrument never produces (`test_worker_keepalive.py` gives the same reason).
+instrument never produces (the Go parity fixtures give the same reason).
 """
 
 import importlib.util
@@ -21,8 +21,7 @@ _HERE = pathlib.Path(__file__).resolve().parent
 #: The topic and worker legs, and NOT the goal leg — the shape before v0.256.0 shipped it.
 LEGS_NO_GOAL = """\
 [ "--vault", vault, "--subject", name, "--branch", "topic", "--dir", topics ]
-[ "--vault", vault, "--task", name, "--dir", tasks, "--goals-dir", goals,
-  "worker-keepalive.py" ]
+[ "--vault", vault, "--task", name, "--dir", tasks, "--goals-dir", goals ]
 """
 
 LEGS_ALL = LEGS_NO_GOAL + """\

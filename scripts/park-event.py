@@ -539,7 +539,7 @@ def advance_members(
 
     A watch with several members is the case this store exists for. Advancing
     only the `--task` given to the re-register leaves the peers holding a past
-    `defer_date`, and a past defer is not "deferred" to `worker-keepalive.py` —
+    `defer_date`, and a past defer is not "deferred" to the worker keep-alive —
     it falls through to `resume`, so those peers are resumed into a wait that
     has not fired. The watch is counted once; the clock moves for all of it.
 

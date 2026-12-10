@@ -471,7 +471,7 @@ class Scope:
 
         ⚠️ **EVERY declared goal is handed over, in declaration order — not only the first.**
         `docs/fleet-surface.md` § Which manager owns a subject tries each goal in turn, and
-        `worker-keepalive.py` hands the resolver the whole list for the same reason: a task
+        the worker keep-alive hands the resolver the whole list for the same reason: a task
         whose SECOND goal has a live manager is that manager's row. Passing only `goals[0]`
         would route that row to the fleet here while the keep-alive defers it to the goal
         manager — two answers to one question.

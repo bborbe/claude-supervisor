@@ -3,8 +3,9 @@
 
 The marker is honoured by ORDERING, not presence. `/supervisor:stop` writes
 `stopped: true` + `stop_date`; a later `flag_set_at` is the operator's newest word
-and reopens the row. Both readers — `open-queue.is_stopped()` and the keepalive's
-resume decision — used to test truthiness alone, so a re-flagged row stayed shut.
+and reopens the row. Both readers — `open-queue.is_stopped()` and the worker
+keep-alive's resume decision (`pkg/worker_keepalive_decider.go`) — used to test
+truthiness alone, so a re-flagged row stayed shut.
 
 Measured 2026-11-24 on `Classify the Heat-Pump Penetration Seal`: flag cleared
 17:10, stopped 18:05:33, re-flagged 19:36:58.408271.
@@ -21,7 +22,8 @@ What this suite pins:
     unparseable `flag_set_at`, keeps the presence-only skip, because absent
     evidence never reopens a retired row;
   * each reader's own call path, not just the shared module: `open-queue`'s
-    `is_stopped(frontmatter(text))` and `worker-keepalive`'s `main()`.
+    `is_stopped(frontmatter(text))`. The worker keep-alive's half is now Go and
+    is pinned by `pkg/worker_keepalive_parity_test.go`.
 
 Run: python3 -m unittest discover -s scripts/tests -v
 """
@@ -49,7 +51,6 @@ def _load(name, filename):
 
 order = _load("standdown_order", "standdown-order.py")
 open_queue = _load("open_queue", "open-queue.py")
-keepalive = _load("worker_keepalive", "worker-keepalive.py")
 
 #: The measured 2026-11-24 pair. They differ ONLY in which instant is later.
 STOPPED_AFTER_FLAG = ("2026-11-24T18:05:33+01:00", "2026-11-24T17:10:00+01:00")
@@ -180,40 +181,6 @@ class OpenQueueReaderTest(unittest.TestCase):
                                       flag_set_at="2026-11-24T17:10:00+01:00"))
 
 
-class KeepaliveReaderTest(unittest.TestCase):
-    """SC2 — through `worker-keepalive.py`'s own resume decision (`main`)."""
-
-    def run_keepalive(self, stop_date=None, flag_set_at=None, **kwargs):
-        with tempfile.TemporaryDirectory() as vault, \
-                tempfile.TemporaryDirectory() as state:
-            tasks = os.path.join(vault, "25 Tasks")
-            os.makedirs(tasks)
-            with open(os.path.join(tasks, "Fixture Row.md"), "w", encoding="utf-8") as fh:
-                fh.write(page(stop_date=stop_date, flag_set_at=flag_set_at, **kwargs))
-            out = io.StringIO()
-            with mock.patch.dict(os.environ, {"MANAGER_RESUMES_STATE_DIR": state}), \
-                    redirect_stdout(out):
-                keepalive.main(["--vault", vault, "--task", "Fixture Row",
-                                "--dir", "25 Tasks", "--now", "1795000000"])
-            return out.getvalue()
-
-    STOP_LINE = "task is stopped by the operator; a stop is not a death"
-
-    def test_stop_after_flag_is_skipped(self):
-        self.assertIn(self.STOP_LINE, self.run_keepalive(*STOPPED_AFTER_FLAG))
-
-    def test_flag_after_stop_falls_through(self):
-        self.assertNotIn(self.STOP_LINE, self.run_keepalive(*FLAG_AFTER_STOP))
-
-    def test_no_date_fallbacks_are_skipped(self):
-        self.assertIn(self.STOP_LINE,
-                      self.run_keepalive(stop_date=None,
-                                         flag_set_at="2026-11-24T19:00:00+01:00"))
-        self.assertIn(self.STOP_LINE,
-                      self.run_keepalive(stop_date="2026-11-24T18:05:33+01:00",
-                                         flag_set_at="not-a-date"))
-
-
 _FIXTURES = os.path.join(_HERE, "fixtures", "standdown-order")
 
 
@@ -230,16 +197,6 @@ class FixturePairTest(unittest.TestCase):
         with open(os.path.join(_FIXTURES, name + ".md"), encoding="utf-8") as fh:
             return fh.read()
 
-    def keepalive_output(self, name):
-        out = io.StringIO()
-        with tempfile.TemporaryDirectory() as state, \
-                mock.patch.dict(os.environ, {"MANAGER_RESUMES_STATE_DIR": state}), \
-                redirect_stdout(out):
-            keepalive.main(["--vault", os.path.dirname(_FIXTURES), "--task", name,
-                            "--dir", "standdown-order", "--now", "1795000000"])
-        return out.getvalue()
-
-    STOP_LINE = "task is stopped by the operator; a stop is not a death"
 
     def test_open_queue_skips_the_stop_and_opens_the_reflag(self):
         self.assertTrue(open_queue.is_stopped(
@@ -247,9 +204,6 @@ class FixturePairTest(unittest.TestCase):
         self.assertFalse(open_queue.is_stopped(
             open_queue.frontmatter(self.read("flag-after-stop"))))
 
-    def test_keepalive_skips_the_stop_and_falls_through_the_reflag(self):
-        self.assertIn(self.STOP_LINE, self.keepalive_output("stopped-after-flag"))
-        self.assertNotIn(self.STOP_LINE, self.keepalive_output("flag-after-stop"))
 
     def test_guards_report_stopped_only_for_the_stop_after_flag_row(self):
         """The reopen must reach the SELECTION surface, not only the predicate."""

@@ -510,7 +510,7 @@ class Cap(Base):
         self.run_leg_settled()
         self.patch_control(poll="ANSWERED: option: restart it", post_id="item-2")
         self.run_leg_settled()
-        # A newer task page is the reset signal, exactly worker-keepalive.py's.
+        # A newer task page is the reset signal, exactly the worker keep-alive's.
         os.utime(self.task_path, (0, 10 ** 10))
         self.patch_control(poll="ANSWERED: option: restart it", post_id="item-3")
         rc, lines = self.run_leg_settled()

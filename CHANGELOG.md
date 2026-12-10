@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the worker keep-alive decides in Go, and its Python is deleted.** `pkg.WorkerKeepaliveDecider` ports `scripts/worker-keepalive.py`'s ladder rung for rung — terminal / operator-stop / parked / defer / no-open-boxes / goal-or-topic owner / no-recorded-id / liveness / progress-capped resume — and `newWorkerDecisions` calls it instead of execing the script. The record half was already native (`pkg/worker_keepalive_record.go`) and keeps writing the Python's ledger shape, so the cap counts across the cutover. Parity is pinned by `pkg/worker_keepalive_parity_test.go`, which replays 12 fixtures through both implementations and goes red when the Go predicate is broken. `scripts/worker-keepalive.py` and `scripts/tests/test_worker_keepalive.py` are deleted; `keeper-census.py` reports the worker leg as compiled-in, and `test_standdown_order.py` / `test_defer_date.py` drop their now-Go coverage. Task: 363d206c-f21c-414c-bd63-08d228b84491
+
 ## v0.438.0
 
 - feat: **batch 6b of the make-lint-checks port runs as Go.** `check-drive-nudges-sent` is ported to the `check` subcommand (`claude-wrapper check drive-nudges-sent`) with identical arguments, stdout and exit codes — the static contract, the `--drive`/`--sent` artifact half, the three-state exit (0 clean, 1 deficit, 2 refused) and the NFKC/casefold recipient join all port unchanged. `scripts/check-drive-nudges-sent.py` and its test are deleted; the three `commands/steps/drive.md` mentions now name the Go command, and the check's own name constant moved with them so clause (c) tracks what the step actually invokes. Parity is pinned by `pkg/check/checks_batch6b_test.go` (fixture specs including the deficit, the closed-not-lost case, the dedupe, both refusals, and a shipped-tree spec). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2

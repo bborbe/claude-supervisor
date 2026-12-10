@@ -33,7 +33,7 @@ one was a runtime contract. The seventh round found the tests themselves were gr
 
 The consumption bound is this script's own, and it is written here
 --------------------------------------------------------------
-`worker-keepalive.py`'s cap cannot bound this population: its verdict returns `jump` for exactly
+The worker keep-alive's cap cannot bound this population: its verdict returns `jump` for exactly
 these rows (a parked `phase`, a future `defer_date`, no open boxes, a live goal-manager owner) and
 its `crash-loop` branch sits after all of them. So this script keeps its own counter — and
 `--record` is what writes it, through the same `topic-keepalive.py` store helpers every other leg

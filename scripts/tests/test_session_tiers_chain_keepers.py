@@ -59,7 +59,12 @@ _DOC = os.path.join(_REPO, "docs", "session-tiers.md")
 SECTION = "## Keep-alive"
 SUBSECTION = "### The chain"
 COLUMNS = ("Level", "Opened by", "Kept alive by", "Mechanism", "Guard")
-ARTIFACT_PREFIXES = ("scripts/", "commands/", "agents/")
+#: `pkg/` is included because the keepers are moving from scripts into the Go
+#: daemon: the worker leg is `pkg/worker_keepalive_decider.go` since the
+#: worker-keepalive port, and a row that names it is naming a real artifact.
+#: The existence check below still proves the path resolves, so the prefix list
+#: stays a pre-filter rather than the verdict.
+ARTIFACT_PREFIXES = ("scripts/", "commands/", "agents/", "pkg/")
 EMPTY_CELLS = ("", "—", "–", "-")
 SUBAGENT_DECISION = "no keeper, by decision 2026-11-08"
 SUBAGENT_TIER = "Background sub-agent"
