@@ -5,15 +5,11 @@
 package roundreadings
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"math"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sort"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -36,347 +32,358 @@ func asJSON(value interface{}) interface{} {
 	return decoded
 }
 
-// waitCase is one session-log set and the external-wait answer the Python gave.
-type waitCase struct {
-	Name       string                              `json:"name"`
-	SessionIDs []string                            `json:"session_ids"`
-	Logs       map[string][]map[string]interface{} `json:"logs"`
-	Expect     string                              `json:"expect"`
+// denialFixture is the marker and timestamp case pair, written to one file.
+type denialFixture struct {
+	Markers    []denialCase   `json:"markers"`
+	Timestamps []markerTSCase `json:"timestamps"`
 }
 
-func loadWaitCases() []waitCase {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_wait.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []waitCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-// flightCase is one registry/marker/transcript set and the verdict the Python gave.
-type flightCase struct {
-	Name       string                              `json:"name"`
-	SessionIDs []string                            `json:"session_ids"`
-	Registry   map[string]map[string]interface{}   `json:"registry"`
-	Markers    map[string]map[string]interface{}   `json:"markers"`
-	Ages       map[string]interface{}              `json:"ages"`
-	Ends       map[string][]map[string]interface{} `json:"ends"`
-	Expect     []string                            `json:"expect"`
-}
-
-func loadFlightCases() []flightCase {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_inflight.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []flightCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-// flightNow is the `now` every captured in-flight case ran against.
-const flightNow = 1_000_000.0
-
-// livenessCase is one id set, the probe's per-id exit codes, and the verdict.
-type livenessCase struct {
+type denialCase struct {
 	Name       string                 `json:"name"`
 	SessionIDs []string               `json:"session_ids"`
-	Codes      map[string]interface{} `json:"codes"`
-	Expect     string                 `json:"expect"`
+	Markers    map[string]interface{} `json:"markers"`
+	Expect     [][]interface{}        `json:"expect"`
 }
 
-func loadLivenessCases() []livenessCase {
+type markerTSCase struct {
+	Name     string                 `json:"name"`
+	Record   map[string]interface{} `json:"record"`
+	ExpectTS interface{}            `json:"expect_ts"`
+	ExpectOK bool                   `json:"expect_ok"`
+}
+
+func loadDenialCases() denialFixture {
 	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_liveness.json"))
+		"round_readings_denial.json"))
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []livenessCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-// errProbeExploded stands in for a probe that raised, which the Python caught and
-// read as exit 2.
-var errProbeExploded = errors.New("probe exploded")
-
-// feedResponse is one scripted read: a payload and the message naming its failure.
-type feedResponse struct {
-	Payload map[string]interface{} `json:"payload"`
-	Error   string                 `json:"error"`
-}
-
-type feedPanesCase struct {
-	Name      string                 `json:"name"`
-	Responses []feedResponse         `json:"responses"`
-	Expect    map[string]interface{} `json:"expect"`
-}
-
-func loadFeedPanesCases() []feedPanesCase {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_feedpanes.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []feedPanesCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-type feedPayloadCase struct {
-	Name   string      `json:"name"`
-	Body   interface{} `json:"body"`
-	Status interface{} `json:"status"`
-	Expect struct {
-		OK    bool `json:"ok"`
-		Items int  `json:"items"`
-	} `json:"expect"`
-}
-
-func loadFeedPayloadCases() []feedPayloadCase {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_feedpayload.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var cases []feedPayloadCase
-	gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
-	gomega.Expect(cases).NotTo(gomega.BeEmpty())
-	return cases
-}
-
-// gatedFixture is the verdict and join cases, captured from the Python.
-type gatedFixture struct {
-	Verdict []verdictCase `json:"verdict"`
-	Gated   []gatedCase   `json:"gated"`
-}
-
-type verdictCase struct {
-	Name       string   `json:"name"`
-	SessionIDs []string `json:"session_ids"`
-	Gated      []string `json:"gated"`
-	State      string   `json:"state"`
-	Expect     string   `json:"expect"`
-}
-
-type gatedCase struct {
-	Name string `json:"name"`
-	Feed struct {
-		Panes        []string          `json:"panes"`
-		Owners       map[string]string `json:"owners"`
-		OrphanOwners []string          `json:"orphan_owners"`
-		State        string            `json:"state"`
-	} `json:"feed"`
-	Logs   map[string][]map[string]interface{} `json:"logs"`
-	Store  interface{}                         `json:"store"`
-	Expect struct {
-		Sessions []string `json:"sessions"`
-		State    string   `json:"state"`
-		Error    string   `json:"error"`
-	} `json:"expect"`
-}
-
-func loadGatedCases() gatedFixture {
-	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
-		"round_readings_gated.json"))
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	var fixture gatedFixture
+	var fixture denialFixture
 	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
-	gomega.Expect(fixture.Verdict).NotTo(gomega.BeEmpty())
-	gomega.Expect(fixture.Gated).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Markers).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Timestamps).NotTo(gomega.BeEmpty())
 	return fixture
 }
 
-var _ = ginkgo.Describe("round-readings verdicts", func() {
-	ginkgo.It("answers external-wait like the Python did, newest Stop wins", func() {
-		for _, test := range loadWaitCases() {
+// trackedFixture is the five helper families' captured cases.
+type trackedFixture struct {
+	Slug    []slugCase    `json:"slug"`
+	Path    []pathCase    `json:"path"`
+	Tracked []trackedCase `json:"tracked"`
+	State   []stateCase   `json:"state"`
+	Under   []underCase   `json:"under"`
+}
+
+type slugCase struct {
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+	Expect string `json:"expect"`
+}
+
+type pathCase struct {
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
+	Expect  string `json:"expect"`
+}
+
+type trackedCase struct {
+	Name   string   `json:"name"`
+	Text   string   `json:"text"`
+	Write  bool     `json:"write"`
+	Expect []string `json:"expect"`
+}
+
+type stateCase struct {
+	Name   string   `json:"name"`
+	States []string `json:"states"`
+	Expect string   `json:"expect"`
+}
+
+type underCase struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Root   string `json:"root"`
+	Expect bool   `json:"expect"`
+}
+
+func loadTrackedCases() trackedFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_tracked.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture trackedFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Slug).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
+// transcriptFixture is the four transcript-reader families' captured cases.
+type transcriptFixture struct {
+	Success []successCase `json:"success"`
+	Epoch   []epochCase   `json:"epoch"`
+	Still   []stillCase   `json:"still"`
+	Fresh   []freshCase   `json:"fresh"`
+}
+
+type successCase struct {
+	Name    string                   `json:"name"`
+	SID     string                   `json:"sid"`
+	Tool    string                   `json:"tool"`
+	SinceTS float64                  `json:"since_ts"`
+	Records []map[string]interface{} `json:"records"`
+	Write   bool                     `json:"write"`
+	Expect  interface{}              `json:"expect"`
+}
+
+type epochCase struct {
+	Name   string      `json:"name"`
+	Value  interface{} `json:"value"`
+	Expect interface{} `json:"expect"`
+}
+
+type stillCase struct {
+	Name    string                   `json:"name"`
+	SID     string                   `json:"sid"`
+	Record  map[string]interface{}   `json:"rec"`
+	Now     float64                  `json:"now"`
+	Records []map[string]interface{} `json:"records"`
+	Expect  bool                     `json:"expect"`
+}
+
+type freshCase struct {
+	Name       string                 `json:"name"`
+	IDs        []string               `json:"ids"`
+	Ages       map[string]interface{} `json:"ages"`
+	NoCallback bool                   `json:"no_callback"`
+	Expect     interface{}            `json:"expect"`
+}
+
+func loadTranscriptCases() transcriptFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_transcript.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture transcriptFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Success).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
+// channelFixture is the abort-count and channel-carrier cases.
+type channelFixture struct {
+	Aborts  []abortCase   `json:"aborts"`
+	Channel []channelCase `json:"channel"`
+}
+
+type abortCase struct {
+	Name   string `json:"name"`
+	Tail   string `json:"tail"`
+	Expect int    `json:"expect"`
+}
+
+type channelCase struct {
+	Name      string   `json:"name"`
+	SID       string   `json:"sid"`
+	Records   []string `json:"records"`
+	NowOffset float64  `json:"now_offset"`
+	Expect    bool     `json:"expect"`
+}
+
+func loadChannelCases() channelFixture {
+	body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers",
+		"round_readings_channel.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var fixture channelFixture
+	gomega.Expect(json.Unmarshal(body, &fixture)).To(gomega.Succeed())
+	gomega.Expect(fixture.Aborts).NotTo(gomega.BeEmpty())
+	gomega.Expect(fixture.Channel).NotTo(gomega.BeEmpty())
+	return fixture
+}
+
+var _ = ginkgo.Describe("round-readings readers", func() {
+	ginkgo.It("reads denial markers in id order and skips the unreadable", func() {
+		for _, test := range loadDenialCases().Markers {
 			directory := ginkgo.GinkgoT().TempDir()
-			for sessionID, records := range test.Logs {
-				lines := make([]string, 0, len(records))
-				for _, record := range records {
-					encoded, err := json.Marshal(record)
+			for sessionID, payload := range test.Markers {
+				// A string payload is the fixture's already-broken JSON; anything
+				// else is a record the test has to encode itself.
+				text, isString := payload.(string)
+				if !isString {
+					encoded, err := json.Marshal(payload)
 					gomega.Expect(err).NotTo(gomega.HaveOccurred())
-					lines = append(lines, string(encoded))
-				}
-				body := ""
-				for _, line := range lines {
-					body += line + "\n"
-				}
-				// Written even when empty: an ABSENT log is `unread`, an empty one
-				// is a readable log that declares nothing.
-				gomega.Expect(os.WriteFile(
-					filepath.Join(directory, sessionID+".events.jsonl"),
-					[]byte(body), 0o600)).To(gomega.Succeed())
-			}
-			gomega.Expect(ExternalWait(test.SessionIDs, directory)).To(
-				gomega.Equal(test.Expect), test.Name)
-		}
-	})
-	ginkgo.It("answers the drive leg's three limbs like the Python did", func() {
-		for _, test := range loadFlightCases() {
-			directory := ginkgo.GinkgoT().TempDir()
-			for sessionID, marker := range test.Markers {
-				body, err := json.Marshal(marker)
-				gomega.Expect(err).NotTo(gomega.HaveOccurred())
-				gomega.Expect(os.WriteFile(
-					filepath.Join(directory, sessionID+".tool.json"),
-					body, 0o600)).To(gomega.Succeed())
-			}
-			for sessionID, records := range test.Ends {
-				body := ""
-				for _, record := range records {
-					encoded, err := json.Marshal(record)
-					gomega.Expect(err).NotTo(gomega.HaveOccurred())
-					body += string(encoded) + "\n"
+					text = string(encoded)
 				}
 				gomega.Expect(os.WriteFile(
-					filepath.Join(directory, sessionID+".events.jsonl"),
-					[]byte(body), 0o600)).To(gomega.Succeed())
+					filepath.Join(directory, sessionID+".denial.json"),
+					[]byte(text), 0o600)).To(gomega.Succeed())
 			}
-			ages := func(sessionID string) float64 {
-				recorded, ok := test.Ages[sessionID]
-				if !ok {
-					return math.Inf(1)
-				}
-				if recorded == "<UNREADABLE>" {
-					return math.Inf(1)
-				}
-				value, ok := recorded.(float64)
-				if !ok {
-					return math.Inf(1)
-				}
-				return value
-			}
-			verdict, limb := InFlight(test.SessionIDs, test.Registry, directory, flightNow, ages)
-			gomega.Expect([]string{verdict, limb}).To(gomega.Equal(test.Expect), test.Name)
-		}
-	})
-	ginkgo.It("maps the probe's exit code to a verdict like the Python did", func() {
-		for _, test := range loadLivenessCases() {
-			probe := func(sessionID string) (int, error) {
-				recorded, ok := test.Codes[sessionID]
-				if !ok {
-					return 2, nil
-				}
-				if recorded == "raise" {
-					return 0, errProbeExploded
-				}
-				value, ok := recorded.(float64)
-				if !ok {
-					return 2, nil
-				}
-				return int(value), nil
-			}
-			gomega.Expect(Liveness(test.SessionIDs, probe)).To(gomega.Equal(test.Expect), test.Name)
-		}
-	})
-	ginkgo.It("retries the feed once, and names the failure after that", func() {
-		for _, test := range loadFeedPanesCases() {
-			queue := make([]feedResponse, len(test.Responses))
-			copy(queue, test.Responses)
-			read := func() (map[string]interface{}, string) {
-				if len(queue) == 0 {
-					return nil, "exhausted"
-				}
-				next := queue[0]
-				queue = queue[1:]
-				return next.Payload, next.Error
-			}
-			feed := FeedPanes(read)
-			actual := map[string]interface{}{
-				"panes":         feed.Panes,
-				"owners":        feed.Owners,
-				"orphan_owners": feed.OrphanOwners,
-				"state":         feed.State,
-			}
-			if feed.Error == "" {
-				actual["error"] = nil
-			} else {
-				actual["error"] = feed.Error
+			found := DenialMarkers(test.SessionIDs, directory)
+			actual := make([][]interface{}, 0, len(found))
+			for _, marker := range found {
+				actual = append(actual, []interface{}{marker.SessionID, marker.Record})
 			}
 			gomega.Expect(asJSON(actual)).To(gomega.Equal(asJSON(test.Expect)), test.Name)
 		}
 	})
-	ginkgo.It("reads one feed payload and names a body it cannot use", func() {
-		for _, test := range loadFeedPayloadCases() {
-			endpoint := "http://127.0.0.1:1"
-			var server *httptest.Server
-			if test.Body != nil {
-				body, err := json.Marshal(test.Body)
+	ginkgo.It("falls back to the marker's mtime when ts is not a number", func() {
+		for _, test := range loadDenialCases().Timestamps {
+			directory := ginkgo.GinkgoT().TempDir()
+			path := filepath.Join(directory, "cccccccc-cccc-4ccc-8ccc-cccccccccccc.denial.json")
+			body, err := json.Marshal(test.Record)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(path, body, 0o600)).To(gomega.Succeed())
+
+			got, ok := MarkerTS(test.Record,
+				directory, "cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+			gomega.Expect(ok).To(gomega.Equal(test.ExpectOK), test.Name)
+			if test.ExpectTS == "<MTIME>" {
+				// The mtime is a wall-clock value no fixture can pin, so the case
+				// pins WHICH source answered, and the value must be that file's own.
+				info, err := os.Stat(path)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
-				server = httptest.NewServer(http.HandlerFunc(
-					func(writer http.ResponseWriter, _ *http.Request) {
-						writer.Header().Set("Content-Type", "application/json")
-						_, _ = writer.Write(body)
-					}))
-				defer server.Close()
-				endpoint = server.URL
-			}
-			payload, message := ReadFeedPayload(context.Background(), endpoint,
-				FeedPayloadTimeout, nil)
-			if test.Expect.OK {
-				gomega.Expect(message).To(gomega.BeEmpty(), test.Name)
-				gomega.Expect(len(asRows(payload["items"]))).To(
-					gomega.Equal(test.Expect.Items), test.Name)
+				gomega.Expect(got).To(gomega.BeNumerically("~",
+					float64(info.ModTime().UnixNano())/1e9, 1e-6), test.Name)
 				continue
 			}
-			gomega.Expect(message).NotTo(gomega.BeEmpty(), test.Name)
+			gomega.Expect(got).To(gomega.Equal(test.ExpectTS), test.Name)
 		}
 	})
-	ginkgo.It("answers gated before clear, and clear only from a read that ran", func() {
-		for _, test := range loadGatedCases().Verdict {
-			gated := map[string]bool{}
-			for _, sessionID := range test.Gated {
-				gated[sessionID] = true
-			}
-			gomega.Expect(FeedVerdict(test.SessionIDs, gated, test.State)).To(
-				gomega.Equal(test.Expect), test.Name)
+	ginkgo.It("reduces a subject to a slug and a readings path like the Python did", func() {
+		fixture := loadTrackedCases()
+		for _, test := range fixture.Slug {
+			gomega.Expect(Slug(test.Input)).To(gomega.Equal(test.Expect), test.Name)
+		}
+		for _, test := range fixture.Path {
+			actual := strings.Replace(ReadingsPath(test.Subject), ReceiptsDir(), "<STATE>", 1)
+			gomega.Expect(actual).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
-	ginkgo.It("joins the feed's panes to sessions like the Python did", func() {
-		for _, test := range loadGatedCases().Gated {
+	ginkgo.It("reads the tracked set, a missing file being empty", func() {
+		for _, test := range loadTrackedCases().Tracked {
 			directory := ginkgo.GinkgoT().TempDir()
-			for sessionID, records := range test.Logs {
+			target := filepath.Join(directory, "tracked.txt")
+			if test.Write {
+				gomega.Expect(os.WriteFile(target, []byte(test.Text), 0o600)).To(gomega.Succeed())
+			}
+			gomega.Expect(ReadTracked(target)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("takes the worse state and keeps the first on a tie", func() {
+		for _, test := range loadTrackedCases().State {
+			gomega.Expect(WorstState(test.States...)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("reads a prefix under a root only on a separator boundary", func() {
+		for _, test := range loadTrackedCases().Under {
+			gomega.Expect(Under(test.Path, test.Root)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+})
+
+var _ = ginkgo.Describe("round-readings transcript readers", func() {
+	ginkgo.It("reads a later tool success from the transcript, three-valued", func() {
+		for _, test := range loadTranscriptCases().Success {
+			directory := ginkgo.GinkgoT().TempDir()
+			if test.Write {
+				project := filepath.Join(directory, "proj")
+				gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
 				body := ""
-				for _, record := range records {
+				for _, record := range test.Records {
 					encoded, err := json.Marshal(record)
 					gomega.Expect(err).NotTo(gomega.HaveOccurred())
 					body += string(encoded) + "\n"
 				}
 				gomega.Expect(os.WriteFile(
-					filepath.Join(directory, sessionID+".events.jsonl"),
+					filepath.Join(project, test.SID+".jsonl"),
 					[]byte(body), 0o600)).To(gomega.Succeed())
 			}
-			endpoint := "http://127.0.0.1:1"
-			var server *httptest.Server
-			if test.Store != nil {
-				body, err := json.Marshal(test.Store)
+			value, known := LaterSuccess(test.SID, test.Tool, test.SinceTS, directory)
+			if test.Expect == nil {
+				gomega.Expect(known).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(known).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("parses only an ISO-8601 timestamp", func() {
+		for _, test := range loadTranscriptCases().Epoch {
+			value, ok := ISOTimestamp(test.Value)
+			if test.Expect == nil {
+				gomega.Expect(ok).To(gomega.BeFalse(), test.Name)
+				continue
+			}
+			gomega.Expect(ok).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("keeps a denial in force unless the same tool succeeded or the TTL passed", func() {
+		for _, test := range loadTranscriptCases().Still {
+			directory := ginkgo.GinkgoT().TempDir()
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			body := ""
+			for _, record := range test.Records {
+				encoded, err := json.Marshal(record)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
-				server = httptest.NewServer(http.HandlerFunc(
-					func(writer http.ResponseWriter, _ *http.Request) {
-						writer.Header().Set("Content-Type", "application/json")
-						_, _ = writer.Write(body)
-					}))
-				defer server.Close()
-				endpoint = server.URL
+				body += string(encoded) + "\n"
 			}
-			feed := Feed{
-				Panes:        test.Feed.Panes,
-				Owners:       test.Feed.Owners,
-				OrphanOwners: test.Feed.OrphanOwners,
-				State:        test.Feed.State,
+			gomega.Expect(os.WriteFile(filepath.Join(project, test.SID+".jsonl"),
+				[]byte(body), 0o600)).To(gomega.Succeed())
+			marker, err := json.Marshal(test.Record)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(filepath.Join(directory, test.SID+".denial.json"),
+				marker, 0o600)).To(gomega.Succeed())
+
+			gomega.Expect(DenialStillBlocks(test.SID, test.Record, directory,
+				test.Now, directory)).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("takes the freshest readable transcript age", func() {
+		for _, test := range loadTranscriptCases().Fresh {
+			var callback func(string) float64
+			if !test.NoCallback {
+				ages := test.Ages
+				callback = func(sessionID string) float64 {
+					recorded, ok := ages[sessionID]
+					if !ok || recorded == "<UNREADABLE>" {
+						return math.Inf(1)
+					}
+					value, ok := recorded.(float64)
+					if !ok {
+						return math.Inf(1)
+					}
+					return value
+				}
 			}
-			sessions, state, message := GatedSessionsFromPanes(
-				context.Background(), feed, directory, endpoint)
-			ids := make([]string, 0, len(sessions))
-			for sessionID := range sessions {
-				ids = append(ids, sessionID)
+			value, found := FreshestTranscriptAge(test.IDs, callback)
+			if test.Expect == nil {
+				gomega.Expect(found).To(gomega.BeFalse(), test.Name)
+				continue
 			}
-			sort.Strings(ids)
-			gomega.Expect(ids).To(gomega.Equal(test.Expect.Sessions), test.Name)
-			gomega.Expect(state).To(gomega.Equal(test.Expect.State), test.Name)
-			if test.Expect.Error == "" {
-				gomega.Expect(message).To(gomega.BeEmpty(), test.Name)
-			} else {
-				gomega.Expect(message).To(gomega.Equal(test.Expect.Error), test.Name)
+			gomega.Expect(found).To(gomega.BeTrue(), test.Name)
+			gomega.Expect(value).To(gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("counts channel aborts against the tail's LAST record, not its last abort", func() {
+		for _, test := range loadChannelCases().Aborts {
+			gomega.Expect(ChannelAborts(test.Tail, PermChannelWindowS)).To(
+				gomega.Equal(test.Expect), test.Name)
+		}
+	})
+	ginkgo.It("fires the channel carrier only on a fresh transcript with enough aborts", func() {
+		for _, test := range loadChannelCases().Channel {
+			directory := ginkgo.GinkgoT().TempDir()
+			project := filepath.Join(directory, "proj")
+			gomega.Expect(os.MkdirAll(project, 0o755)).To(gomega.Succeed())
+			path := filepath.Join(project, test.SID+".jsonl")
+			body := ""
+			for _, line := range test.Records {
+				body += line + "\n"
 			}
+			gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+			info, err := os.Stat(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+			now := float64(info.ModTime().Unix()) + test.NowOffset
+			_, found := PermissionChannelSid([]string{test.SID}, directory, now)
+			gomega.Expect(found).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
 })
