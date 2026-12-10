@@ -6,6 +6,7 @@ package fleetkeepalive_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,7 @@ var _ = Describe("Runner", func() {
 	})
 
 	run := func(args ...string) int {
-		return runner.Run(append([]string{"--ledger", "/tmp/ledger.txt"}, args...))
+		return runner.Run(context.Background(), append([]string{"--ledger", "/tmp/ledger.txt"}, args...))
 	}
 
 	It("answers ok inside the limit", func() {
@@ -80,7 +81,7 @@ var _ = Describe("Runner", func() {
 	})
 
 	It("treats a missing --ledger value as unknown rather than reading a default", func() {
-		Expect(runner.Run([]string{"--ledger"})).To(Equal(2))
+		Expect(runner.Run(context.Background(), []string{"--ledger"})).To(Equal(2))
 		Expect(out.String()).To(HavePrefix("unknown"))
 	})
 })
@@ -94,7 +95,7 @@ var _ = Describe("tailLines", func() {
 		path := filepath.Join(dir, "ledger.txt")
 		Expect(os.WriteFile(path, []byte("a\nb\n"), 0o600)).To(Succeed())
 		runner := &fleetkeepalive.Runner{Out: &bytes.Buffer{}}
-		Expect(runner.Run([]string{"--ledger", path})).To(Equal(2), "no age/limit in that body")
+		Expect(runner.Run(context.Background(), []string{"--ledger", path})).To(Equal(2), "no age/limit in that body")
 	})
 
 	It("drops the partial first line when the seek lands inside one, and finds a valid tail", func() {
@@ -104,7 +105,7 @@ var _ = Describe("tailLines", func() {
 		Expect(os.WriteFile(path, []byte(body), 0o600)).To(Succeed())
 		out := &bytes.Buffer{}
 		runner := &fleetkeepalive.Runner{Out: out}
-		Expect(runner.Run([]string{"--ledger", path})).To(Equal(0))
+		Expect(runner.Run(context.Background(), []string{"--ledger", path})).To(Equal(0))
 		Expect(out.String()).To(ContainSubstring("digest real is 9s old"))
 	})
 })

@@ -20,6 +20,7 @@
 package fleetkeepalive
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -58,9 +59,14 @@ type Runner struct {
 }
 
 // Run parses args, prints the verdict and returns the exit code.
-func (r *Runner) Run(args []string) int {
+func (r *Runner) Run(ctx context.Context, args []string) int {
 	ledger := DefaultLedger
 	for index := 0; index < len(args); index++ {
+		if err := ctx.Err(); err != nil {
+			fmt.Fprintln(r.Out, "unknown")
+			fmt.Fprintln(r.Out, "cancelled before the ledger was read")
+			return 2
+		}
 		name, value, hasValue := strings.Cut(args[index], "=")
 		switch name {
 		case "--ledger":
@@ -83,7 +89,7 @@ func (r *Runner) Run(args []string) int {
 
 	read := r.Read
 	if read == nil {
-		read = tailLines
+		read = func(path string) []string { return tailLines(ctx, path) }
 	}
 	reading, ok := lastReading(read(ledger))
 	if !ok {
@@ -137,7 +143,7 @@ func lastReading(lines []string) (Reading, bool) {
 
 // tailLines returns the file's last TailBytes as lines, with the first
 // (partial) line dropped when the seek landed inside one.
-func tailLines(path string) []string {
+func tailLines(ctx context.Context, path string) []string {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil
@@ -154,6 +160,9 @@ func tailLines(path string) []string {
 		// Discard the partial line the seek landed inside.
 		buffer := make([]byte, 1)
 		for {
+			if err := ctx.Err(); err != nil {
+				return nil
+			}
 			if _, err := file.Read(buffer); err != nil {
 				return nil
 			}

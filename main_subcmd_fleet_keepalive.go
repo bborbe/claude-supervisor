@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetkeepalive"
@@ -16,6 +17,6 @@ import (
 func init() {
 	registerSubcommand("fleet-keepalive", func(argv []string) int {
 		runner := &fleetkeepalive.Runner{Out: os.Stdout}
-		return runner.Run(argv)
+		return runner.Run(context.Background(), argv)
 	})
 }
