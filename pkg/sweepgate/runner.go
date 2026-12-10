@@ -37,6 +37,13 @@ type TickRunner struct {
 	Interval time.Duration
 	Logf     func(format string, args ...any)
 
+	// NewPass builds one pass's snapshot of the subject-independent reads. It is
+	// called once per pass and the result is handed to every subject in that pass,
+	// which is what makes a pass scan each vault's `25 Tasks/` once rather than
+	// twice per subject. nil means NewSharedReads; it is a field rather than a
+	// direct call so a test can count the scans without a vault.
+	NewPass func() *SharedReads
+
 	// armedLast is the armed set the previous pass derived, keyed by slug. It is
 	// what makes "newly armed" a fact about the arm rather than about a file.
 	armedLast map[string]bool
@@ -85,13 +92,27 @@ func (r *TickRunner) Run(ctx context.Context) error {
 }
 
 // tickOnce runs one pass over every configured subject, then every armed one.
+//
+// One SharedReads is built for the pass and handed to every subject in it, so a
+// pass scans each vault's `25 Tasks/` once instead of twice per subject. It is
+// NOT kept across passes: a page edited between two passes must be observed by
+// the second, so the snapshot's lifetime is exactly this function's body.
 func (r *TickRunner) tickOnce(ctx context.Context) {
+	shared := r.newPass()
 	for _, cfg := range r.passConfigs(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
-		r.tickSubject(ctx, cfg)
+		r.tickSubject(ctx, cfg, shared)
 	}
+}
+
+// newPass builds the snapshot one pass reads through.
+func (r *TickRunner) newPass() *SharedReads {
+	if r.NewPass != nil {
+		return r.NewPass()
+	}
+	return NewSharedReads()
 }
 
 // passConfigs is this pass's subject set: the configured subjects, then the
@@ -136,10 +157,13 @@ func (r *TickRunner) passConfigs(ctx context.Context) []Config {
 
 // tickSubject ticks one subject and never stops the pass.
 //
+// shared is the pass's snapshot, built by tickOnce; every subject of the pass
+// reads through the same one.
+//
 // stdout is discarded: the daemon has no Monitor, so the change signal is the
 // log line plus the tick file's mtime. A subject that fails is named through the
 // stderr line's prefix and the next subject still runs.
-func (r *TickRunner) tickSubject(ctx context.Context, cfg Config) {
+func (r *TickRunner) tickSubject(ctx context.Context, cfg Config, shared *SharedReads) {
 	cfg.events = r.eventSnapshotFor(ctx, cfg.FeedDir)
 	logf := r.logfFor(cfg)
 	stderr := newLogWriter(logf, "sweep-gate "+cfg.Subject+": ")
@@ -151,7 +175,7 @@ func (r *TickRunner) tickSubject(ctx context.Context, cfg Config) {
 		}
 		baseline = r.baselineTick(cfg, statePath)
 	}
-	if exit := Tick(ctx, cfg, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
+	if exit := Tick(ctx, cfg, shared, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
 		logf("sweep-gate %s: VERDICT change (%s)", cfg.Subject, reason)
 		if baseline {
 			// A newly armed subject's first tick reads as a change against no

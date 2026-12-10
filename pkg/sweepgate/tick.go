@@ -21,6 +21,11 @@ type CardFunc func(ctx context.Context, prepared Prepared) ([]byte, error)
 
 // Tick runs one tick and writes what the reference writes.
 //
+// shared is the pass's snapshot of the subject-independent reads, or nil for a
+// tick with no pass around it (the one-shot CLI mode). A non-nil one is handed
+// to PrepareShared, so a pass over many subjects scans each vault's `25 Tasks/`
+// once instead of twice per subject.
+//
 // stdout is a Monitor's event stream: a no-change tick prints nothing there. The
 // tick file is written on EVERY tick, including a no-change one, because it is
 // the operator-facing table. Every failure path writes to stderr only and never
@@ -28,13 +33,14 @@ type CardFunc func(ctx context.Context, prepared Prepared) ([]byte, error)
 func Tick(
 	ctx context.Context,
 	cfg Config,
+	shared *SharedReads,
 	stdout, stderr io.Writer,
 	card CardFunc,
 ) int {
 	if ctx.Err() != nil {
 		return ExitFailed
 	}
-	prepared, err := Prepare(ctx, cfg)
+	prepared, err := PrepareShared(ctx, cfg, shared)
 	if err != nil {
 		fmt.Fprintf(stderr, "fail-open: subject unreadable/unparseable: %v\n", err)
 		return ExitFailed
