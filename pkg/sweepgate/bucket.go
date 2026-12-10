@@ -255,6 +255,34 @@ func IsDeferred(now time.Time, t Task) bool {
 	return date > todayDate
 }
 
+// DeferredBeyond reports whether the row's defer still has more than floor to
+// run, so a caller may treat it as a wait the operator meant rather than one
+// about to pass.
+//
+// It answers the same question IsDeferred answers, then asks "and is the end of
+// that wait more than floor away". The end of the wait is:
+//
+//   - for a TIMED defer_date, the instant itself;
+//   - for a DAY-granular value, the local midnight of that date — the moment the
+//     calendar date stops being "after today" and the row becomes due.
+//
+// A value IsDeferred calls not-deferred is never "beyond": a wait already due is
+// not a wait. An unparseable value is not beyond either, matching IsDeferred.
+func DeferredBeyond(now time.Time, t Task, floor time.Duration) bool {
+	if !IsDeferred(now, t) {
+		return false
+	}
+	if instant, ok := parseDeferInstant(t.DeferDate); ok {
+		return instant.Sub(now) > floor
+	}
+	year, month, date, ok := parseDeferDate(t.DeferDate)
+	if !ok {
+		return false
+	}
+	resolves := time.Date(year, month, date, 0, 0, 0, 0, time.Local)
+	return resolves.Sub(now) > floor
+}
+
 // cleanDeferDate strips the whitespace and the YAML quotes a stored defer_date
 // may carry.
 func cleanDeferDate(raw string) string {

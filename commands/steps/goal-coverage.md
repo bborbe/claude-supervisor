@@ -13,7 +13,7 @@ Rationale and incident history: the Manager Session runbook § Command rationale
 - ⚠️ **Ask the gate first — it decides how many dispatches this tick warrants, and on a no-change tick the answer is none.** Run it before any dispatch:
 
 ```
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/manager-coverage-gate.py \
+claude-wrapper manager-coverage-gate \
   --tracked "<the tracked-set path step 2 wrote>" \
   --delta "<the sweep's own delta, as the sweep reader rendered it>" \
   --changed "<the names the sweep reports as moved, comma-separated>" \
