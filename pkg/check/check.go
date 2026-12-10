@@ -48,6 +48,7 @@ var registry = map[string]Func{
 	"round-gate-exit-code": runRoundGateExitCode,
 	"round-overlap":        runRoundOverlap,
 	"step-when":            runStepWhen,
+	"topic-sweep-budget":   runTopicSweepBudget,
 	"versions":             runVersions,
 	"worker-target":        runWorkerTarget,
 	"wrote-nothing":        runWroteNothing,

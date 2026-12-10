@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **the 14 zero-caller scripts the 2026-12-08 inventory dispositioned `delete` are gone, with their 9 tests, and `check-topic-sweep-budget.py` is ported to the Go `check` dispatch.** The 14 — `check-open-hold-agrees-with-cli`, `closer-daily-reading`, `current-call-drill`, `gate-preanswer`, `permission-violations`, `reap-stale-gates`, `replay-tier-baseline`, `resume-check`, `resume-tab-drill`, `round-context-delta`, `shutdown-drill`, `topic-candidates`, `unmanaged-row-cards`, `voice-ask-pairing` — had zero invocations across `Makefile`, `launchd/`, `hooks/`, `commands/`, `agents/`, `skills/` and every `*.py` at `origin/master`, re-swept here with `park-nudge.py` as the known-positive control (21 hits). `scripts/check-topic-sweep-budget.py` is **ported, not deleted**: it is a live `precommit` prerequisite (`Makefile:142` target, `:143` ran it, `:260` lists it), and `pkg/check/topic_sweep_budget.go` reproduces its eight assertions with byte-identical stdout, stderr and exit code on both the passing tree and a restated-bound fixture. `check-topic-sweep-budget` now dispatches through `$(CHECK_BIN)`. The four docs that described the deleted scripts (`CLAUDE.md`, `docs/voice-asks.md`, `docs/closer-gate-lint-reasons.md`, `docs/session-tiers.md`) are reconciled in the same change.
+
 ## v0.439.0
 
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2

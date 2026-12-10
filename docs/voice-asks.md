@@ -13,4 +13,4 @@ Voice reaches the operator only while they are near audio; the board is the dura
 
 ## Detection
 
-`scripts/voice-ask-pairing.py [--days N] [--json] [TRANSCRIPT ...]` scans transcripts and reports every question `say` with no `attention-ask.py post` within 60 s in the same transcript. It reports; it never blocks a `say`.
+⚠️ **The detector script was retired 2026-12-10** — `scripts/voice-ask-pairing.py` had zero invocations anywhere (`Makefile`, `launchd/`, `hooks/`, `commands/`, `agents/`, `skills/`, every `*.py`) and was deleted with the other zero-caller scripts on the path to a Python-free plugin. The rule above is unchanged and still canonical; what is gone is its one mechanical reader, so nothing today reports an unpaired `say` automatically. A Go replacement belongs in `claude-supervisor`'s `check` dispatch (or `claude-wrapper`) and must scan transcripts for a question `say` with no `attention-ask.py post` within 60 s in the same transcript; it reports and never blocks a `say`.
