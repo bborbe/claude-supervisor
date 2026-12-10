@@ -12,6 +12,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **three of the eight fleet-board readers run as Go.** `fleet-colours.py` → `pkg/fleetcolours` (the session-colour census, with the panes-read unknown kept distinct from a measured zero), `live-workers.py` → `pkg/liveworkers` (the headless-worker heartbeat store, with the three-state live/unknown verdict and the cluster reachability marker) and `declared-wait.py` → `pkg/declaredwait` (the `⏰ Ends:` reader, with both clocks and the declared/expired verdict). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 
+- feat: **three more fleet-board readers run as Go.** `fleet-sessions.py` → `pkg/fleetsessions` (the one-pass task index and the age formatter), `exit-record-coverage.py` → `pkg/exitrecord` (the pane coverage check, with the session-id fallback that keeps the keeper's watch set non-empty, and the keeper heartbeat) and `owner.py` → `pkg/goalssection` (the `## Goals` region walk and the list-entry declaration test). Task: cc599657-dbf3-4887-8d8f-db26369c0482
+
 ## v0.439.0
 
 - feat: **batch 6a of the make-lint-checks port runs as Go.** `check-drive-audit-budget` and `check-drive-ledger-writes` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their two `.py` scripts plus two tests are deleted. The two prose callers move with them: `agents/fleet-drive.md` and `docs/drive-audit-budget.md` now name the Go command. Parity is pinned by `pkg/check/checks_batch6a_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
