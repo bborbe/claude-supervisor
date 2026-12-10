@@ -73,7 +73,7 @@ func newStoodDownReaper(
 	verdicts func(context.Context) ([]pkg.LivenessVerdict, error),
 ) pkg.Reaper {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
+		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
 			return nil, runErr
 		}

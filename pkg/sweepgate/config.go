@@ -102,10 +102,14 @@ type Config struct {
 	Interval         time.Duration
 	ReadTimeout      time.Duration
 	Logf             func(format string, args ...any)
-	// WakeCmd is the command the daemon runs on a verdict change (ExitChange) —
-	// manager-wake.py, which types a wake prompt into the subject's manager pane.
-	// Empty disables the wake: the tick then only logs the change, as before.
-	WakeCmd []string
+	// Wake types the wake prompt into the subject's manager pane on a verdict change
+	// (ExitChange) and returns its ONE result line, which the tick logs.
+	//
+	// It is a FUNCTION rather than an argv because the wake is decided in-process now:
+	// this package cannot import `pkg` (the import runs the other way), so the caller
+	// injects the ported decision. Nil disables the wake: the tick then only logs the
+	// change, as before.
+	Wake func(ctx context.Context, subject, vault string) string
 	// SnapshotQuarantined reports that the tick moved an unparseable fleet
 	// snapshot aside and rebuilt it — the daemon wires it to an attention card.
 	// It is called once per quarantine, by the one process whose rename
