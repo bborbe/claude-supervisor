@@ -47,6 +47,14 @@ func (l fixedVaultLister) List(context.Context) ([]Vault, error) {
 	return l.vaults, nil
 }
 
+// failingVaultLister always errors, to pin that an unreadable vault does not abort
+// every subject's state read.
+type failingVaultLister struct{}
+
+func (failingVaultLister) List(context.Context) ([]Vault, error) {
+	return nil, os.ErrClosed
+}
+
 // flakyVaultLister fails its first List and succeeds afterwards, to pin that a
 // transient list failure is retried rather than cached.
 type flakyVaultLister struct {
@@ -169,13 +177,48 @@ var _ = ginkgo.Describe("SubjectStateReader", func() {
 		lister := &flakyVaultLister{vaults: []Vault{{Name: "v", Path: vault}}}
 		reader := NewSubjectStateReaderWithVaults(records, state, lister, libtime.NewCurrentDateTime())
 
-		_, _, err := reader.State(context.Background(), "s1")
-		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(lister.calls).To(gomega.Equal(1))
-
+		// The failed list falls back to the markers (none here) rather than erroring.
 		got, _, err := reader.State(context.Background(), "s1")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.BeEmpty())
+		gomega.Expect(lister.calls).To(gomega.Equal(1))
+
+		// The retry reaches the page, which says not running.
+		got, _, err = reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(lister.calls).To(gomega.Equal(2))
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
+	// An unreadable vault must NOT abort the read: the marker is still the live stop
+	// source, and an error here fails the guard closed for every subject at once.
+	ginkgo.It("falls back to the markers when the vault list is unreadable", func() {
+		gomega.Expect(writeRecord(records, "s1", "Trading Strategy Factory", "goal")).
+			To(gomega.Succeed())
+		gomega.Expect(writeMarker(state, "goal--trading-strategy-factory.stopped")).
+			To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, failingVaultLister{},
+			libtime.NewCurrentDateTime())
+		got, resolved, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resolved).To(gomega.BeTrue())
+		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
+	})
+
+	// ⚠️ CUTOVER-DELETABLE: a topic stop wrote `stopped: true` and no `running`, so the
+	// legacy pair must still read as stopped or the fleet restarts it.
+	ginkgo.It("honours a legacy page stopped field with no running", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(writePage(vault, "23 Topics", "Echo Sky Run", "---\nstopped: true\n---\n")).
+			To(gomega.Succeed())
+		gomega.Expect(writeRecord(records, "s1", "Echo Sky Run", "topic")).To(gomega.Succeed())
+
+		reader := NewSubjectStateReaderWithVaults(records, state, fixedVaultLister{
+			vaults: []Vault{{Name: "v", Path: vault}},
+		}, libtime.NewCurrentDateTime())
+		got, _, err := reader.State(context.Background(), "s1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(got).To(gomega.Equal(SubjectStateStopped))
 	})
 

@@ -38,15 +38,6 @@ def _load(name):
     return module
 
 
-def _show_payload(fields):
-    """Unused: the read is `vault-cli <kind> get <name> running`, which prints a scalar.
-
-    Kept only as a note — the earlier `show --output json` reader was removed because
-    `task show` does not expose `running` at all (measured 2026-12-10).
-    """
-    return json.dumps({"name": SUBJECT, "fields": fields})
-
-
 class _Completed:
     def __init__(self, returncode, stdout=""):
         self.returncode = returncode
@@ -124,6 +115,31 @@ class SubjectStoppedRunningTest(unittest.TestCase):
             self.ml.is_subject_stopped(SUBJECT, "task")
         argv = run.call_args[0][0]
         self.assertEqual(["vault-cli", "task", "get", SUBJECT, "running"], argv)
+
+    # ---- the WRITE half: a stop must stamp the page, a resume must clear it ----------
+
+    def test_page_stand_down_writes_running_false_on_a_topic(self):
+        """A topic stop wrote no page field at all, so a stopped topic read awake."""
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(0, "")
+        ) as run:
+            self.ml.page_stand_down(SUBJECT, "topic")
+        argvs = [c[0][0] for c in run.call_args_list]
+        self.assertIn(["vault-cli", "topic", "set", SUBJECT, "running", "false"], argvs)
+        self.assertIn(["vault-cli", "topic", "set", SUBJECT, "stopped", "true"], argvs)
+
+    def test_page_resume_clears_running_and_the_legacy_pair(self):
+        """Removing only `<slug>.stopped` left the page saying `running: false`."""
+        with mock.patch.object(
+            self.ml.subprocess, "run", return_value=_Completed(0, "")
+        ) as run:
+            self.ml.page_resume(SUBJECT, "goal")
+        argvs = [c[0][0] for c in run.call_args_list]
+        self.assertEqual([
+            ["vault-cli", "goal", "clear", SUBJECT, "running"],
+            ["vault-cli", "goal", "clear", SUBJECT, "stopped"],
+            ["vault-cli", "goal", "clear", SUBJECT, "stop_date"],
+        ], argvs)
 
 
 if __name__ == "__main__":

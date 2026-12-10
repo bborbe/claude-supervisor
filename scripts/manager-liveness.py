@@ -378,6 +378,9 @@ def stopped_marker(subject: str, branch: str):
     return marker if os.path.exists(marker) else None
 
 
+_PAGE_RUNNING_CACHE = {}
+
+
 def page_running(subject: str, branch: str):
     """`(running, present)` from the subject's page, or `(False, False)` when absent.
 
@@ -398,6 +401,12 @@ def page_running(subject: str, branch: str):
     """
     if branch not in ("task", "goal", "topic"):
         return False, False
+    # One `vault-cli` per subject per process, not per call: `open-queue.py` asks once
+    # per row and `adopt-orphans.py` asks twice for the same row. The page cannot change
+    # inside a single round, so the memo is safe for the life of the process.
+    key = (subject, branch)
+    if key in _PAGE_RUNNING_CACHE:
+        return _PAGE_RUNNING_CACHE[key]
     try:
         proc = subprocess.run(
             ["vault-cli", branch, "get", subject, "running"],
@@ -408,11 +417,13 @@ def page_running(subject: str, branch: str):
     if proc.returncode != 0:
         return False, False
     low = (proc.stdout or "").strip().lower()
+    result = (False, False)
     if low in ("true", "yes", "1"):
-        return True, True
-    if low in ("false", "no", "0"):
-        return False, True
-    return False, False
+        result = (True, True)
+    elif low in ("false", "no", "0"):
+        result = (False, True)
+    _PAGE_RUNNING_CACHE[key] = result
+    return result
 
 
 def is_subject_stopped(subject: str, branch: str) -> bool:
@@ -1504,6 +1515,10 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
             os.remove(stop_path)
         except FileNotFoundError:
             pass
+        # The marker is only half the stand-down: the page's `running: false` (written
+        # by task-standdown.py / goal-standdown.py) is read AHEAD of the marker, so a
+        # resume that cleared only the file left the subject stopped.
+        page_resume(subject, branch)
     # An arm ENDS a sleep: the manager woke up (or a human woke it), so the marker that
     # suppressed the STALE report must not outlive the state it described.
     try:
@@ -1512,6 +1527,61 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
         pass
     print(f"armed {s} interval={interval}s" + (" resumed" if resume else ""))
     return 0
+
+
+def _page_run(subject: str, branch: str, verb: str, key: str, value: str = None):
+    """One `vault-cli <kind> <verb> <subject> <key> [value]`. Returns None or a reason."""
+    if branch not in ("task", "goal", "topic"):
+        return "unknown branch"
+    argv = ["vault-cli", branch, verb, subject, key]
+    if value is not None:
+        argv.append(value)
+    try:
+        proc = subprocess.run(
+            argv, check=False, capture_output=True, timeout=30, text=True,
+        )
+    except (OSError, subprocess.SubprocessError) as err:
+        return str(err)
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip().splitlines()
+        return detail[-1] if detail else "exit %d" % proc.returncode
+    return None
+
+
+def _page_set_ignoring(subject: str, branch: str, key: str, value: str):
+    """`_page_run(set)` whose failure is reported but never raised."""
+    reason = _page_run(subject, branch, "set", key, value)
+    if reason:
+        print(f"page {key} not written ({reason})", file=sys.stderr)
+
+
+def page_stand_down(subject: str, branch: str):
+    """Stamp the page's stand-down fields so EVERY reader agrees the subject is stopped.
+
+    ⚠️ **The marker file is no longer the only stop source.** `subject_state.go`'s
+    `pageRunning` reads the page's `running` ahead of any marker, and a topic stop wrote
+    no page field at all — so a stopped topic read awake. Writing `running: false` (and
+    the legacy `stopped`/`stop_date` pair, which the pre-cutover readers still key on)
+    here makes the stop visible to all of them.
+
+    Non-fatal by design: a subject with no page, or an unreadable vault, must not make
+    the stop fail — the marker is still written and is still the live stop state.
+    """
+    _page_set_ignoring(subject, branch, "running", "false")
+    _page_set_ignoring(subject, branch, "stopped", "true")
+    _page_set_ignoring(subject, branch, "stop_date", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+
+
+def page_resume(subject: str, branch: str):
+    """Clear the page's stand-down fields so a resumed subject reads awake.
+
+    ⚠️ **Removing `<slug>.stopped` is not enough.** `task-standdown.py` and
+    `goal-standdown.py` stamp `running: false` on the page, and `pageRunning` treats
+    that as stopped ahead of any marker — so a resume that cleared only the file left
+    the subject stopped, reading its own page.
+    """
+    for key in ("running", "stopped", "stop_date"):
+        _page_run(subject, branch, "clear", key)
 
 
 def write_standdown_marker(subject: str, branch: str) -> str:
@@ -1535,6 +1605,10 @@ def write_standdown_marker(subject: str, branch: str) -> str:
     # "when did this subject stop" and "has the history been reset" are two different
     # questions and the second must be answered once, not once per arm.
     write_atomic(path(s, "reset"), f"{time.time():.0f}\n")
+    # The page half of the stand-down. Without it a topic stop (which wrote no page
+    # field) and a resumed subject (whose page still said `running: false`) both read
+    # the wrong way to the Go guard.
+    page_stand_down(subject, branch)
     migrate_legacy(subject, s)
     return s
 
@@ -1603,6 +1677,9 @@ def clear_standdown(subject: str, branch: str) -> int:
             removed.append(candidate)
         except FileNotFoundError:
             pass
+    # The page fields are the other half of the stand-down; leaving them made the
+    # reopen a no-op for every reader that prefers `running`.
+    page_resume(subject, branch)
     print(f"cleared {s}" if removed else f"not stopped {s}")
     return 0
 

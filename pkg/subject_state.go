@@ -210,12 +210,17 @@ func (r *subjectStateReader) stateDirectory(ctx context.Context) (string, error)
 	return filepath.Join(home, ".claude", "state", "sweep-gate"), nil
 }
 
-// pageRunning reads the subject's page and returns its explicit `running` value.
+// pageRunning reads the subject's page and returns its stand-down state.
 //
-// The second result is "the page set the field at all". An ABSENT `running` is not
-// a stand-down and not a wake: the cutover writes the field, so a pre-cutover page
-// must fall back to the markers exactly as it does today. A read error is returned
-// so the guard fails closed, the same contract the marker read keeps.
+// The second result is "the page decided at all". An ABSENT value is not a stand-down
+// and not a wake: the cutover writes the field, so a pre-cutover page must fall back to
+// the markers exactly as it does today.
+//
+// ⚠️ **An unreadable vault is "no page", not an error.** The marker is still the live
+// stop source, and returning an error here would make one broken vault abort the state
+// read for EVERY subject — the guard fails closed on the error, so the whole fleet
+// would stop waking. A page read error is still propagated: that is one subject's page,
+// and the same fail-closed contract the marker read keeps.
 func (r *subjectStateReader) pageRunning(
 	ctx context.Context,
 	kind, name string,
@@ -225,9 +230,12 @@ func (r *subjectStateReader) pageRunning(
 	}
 	vaults, err := r.vaultList(ctx)
 	if err != nil {
-		return false, false, err
+		return false, false, nil
 	}
 	for _, vault := range vaults {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, false, errors.Wrapf(ctx, ctxErr, "read %s page %q", kind, name)
+		}
 		page := ReadOpenPage(ctx, vault, kind, name)
 		if page.ReadErr != nil {
 			return false, false, errors.Wrapf(ctx, page.ReadErr, "read %s page %q", kind, name)
@@ -241,19 +249,25 @@ func (r *subjectStateReader) pageRunning(
 	return false, false, nil
 }
 
-// explicitRunning reads a page's `running` boolean, reporting whether it was set.
+// explicitRunning reads a page's stand-down state, reporting whether the page decided.
 //
-// An unparseable value is reported as absent rather than as a guess: the markers
-// then decide, which is the pre-cutover behaviour for that page.
+// `running` wins when present. When it is absent the LEGACY pair decides: a page
+// stamped `stopped: true` by the pre-cutover writers (a topic stop wrote no `running`
+// at all) must read stopped, or it reads awake and the fleet restarts it.
+//
+// An unparseable `running` is treated as absent rather than as a guess — the legacy
+// pair and then the markers decide, which is the pre-cutover behaviour for that page.
 func explicitRunning(fields map[string]string) (bool, bool) {
-	raw, ok := fields["running"]
-	if !ok {
-		return false, false
+	if raw, ok := fields["running"]; ok {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "true", "yes", "1":
+			return true, true
+		case "false", "no", "0":
+			return false, true
+		}
 	}
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "yes", "1":
-		return true, true
-	case "false", "no", "0":
+	// ⚠️ CUTOVER-DELETABLE: the legacy page pair, removed with the fields.
+	if truthy(fields["stopped"]) {
 		return false, true
 	}
 	return false, false
