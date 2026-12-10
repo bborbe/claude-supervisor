@@ -5,18 +5,11 @@
 package check
 
 import (
-	"strings"
-
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// routerTable renders a router table with the four-column header the parsers expect.
-func routerTable(rows ...string) string {
-	lines := []string{"| # | Step | When | File |", "|---|---|---|---|"}
-	lines = append(lines, rows...)
-	return strings.Join(lines, "\n") + "\n"
-}
+// routerTable lives in checks_batch5a1_test.go on master.
 
 var _ = ginkgo.Describe("spawn-mode", func() {
 	siteBody := func(extra string) string {
