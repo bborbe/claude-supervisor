@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.442.1
 
 - fix: **the sweep gate folds the attention event logs incrementally instead of re-parsing all 10,285 of them twice per subject per tick.** `pkg/sweepgate/event_log_cache.go` keeps a per-file fold keyed on `(path, size, mtime)` plus a byte offset: an unchanged file is served without an open, a grown file folds only the appended bytes (guarded by the newline the previous fold ended on), a shrink or same-size mtime move re-folds from zero, a deleted file is dropped, and an incomplete trailing line is held back until its newline lands. `Config.events` carries one read per subject tick, shared by `ReadFeed` and `OpenCards`; per subject, not per pass, because a pass over 13 subjects runs ~4 minutes and a pass-wide snapshot would hand the last subject a feed that stale. `foldEventLog` now shares `foldLines`/`foldRecords` so both paths fold identically. Before: `logItems` was 43.3 % of `alloc_space` and GC 52.7 % of the daemon's CPU. Task: 3F466C22-A648-42AE-8EC3-6B0826DE7F76
 
