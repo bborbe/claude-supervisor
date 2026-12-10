@@ -1422,6 +1422,10 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     """
     s = slug(subject, branch)
     write_atomic(path(s, "cadence"), f"{interval}\n")
+    # Set when a `--resume` could not clear the page: the liveness beat is still
+    # recorded, but the command reports failure rather than claiming a resume that
+    # left the subject reading stopped.
+    resume_failed = False
     # The tier marker, beside the cadence it belongs to: THIS process's session id,
     # which is the manager's because `--arm` runs inside the manager's own session.
     # `scripts/park-nudge.py` reads it to keep a worker-tier park mechanism off the
@@ -1521,9 +1525,10 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
         resume_reasons = page_resume(subject, branch)
         if resume_reasons:
             print(
-                f"page not cleared ({'; '.join(resume_reasons)}) — the subject may still read stopped",
+                f"refused: page not cleared ({'; '.join(resume_reasons)}) — the subject would still read stopped",
                 file=sys.stderr,
             )
+            resume_failed = True
     # An arm ENDS a sleep: the manager woke up (or a human woke it), so the marker that
     # suppressed the STALE report must not outlive the state it described.
     try:
@@ -1531,7 +1536,7 @@ def arm(subject: str, branch: str, interval: int, resume: bool = False,
     except FileNotFoundError:
         pass
     print(f"armed {s} interval={interval}s" + (" resumed" if resume else ""))
-    return 0
+    return 1 if resume_failed else 0
 
 
 def _page_run(subject: str, branch: str, verb: str, key: str, value: str = None):
@@ -1623,7 +1628,7 @@ def page_resume(subject: str, branch: str):
     return reasons
 
 
-def write_standdown_marker(subject: str, branch: str) -> str:
+def write_standdown_marker(subject: str, branch: str, stamp_page: bool = True) -> str:
     """Write the deliberate-end marker (`.stopped` + `.reset`) for a subject; return the slug.
 
     The WRITER half of `stop()`, without the caller-liveness guard. `stop()` runs that guard
@@ -1647,11 +1652,12 @@ def write_standdown_marker(subject: str, branch: str) -> str:
     # The page half of the stand-down. Without it a topic stop (which wrote no page
     # field) and a resumed subject (whose page still said `running: false`) both read
     # the wrong way to the Go guard. Reported, not raised: `close-worker.py` reaches
-    # this path for a cleanup whose own verdicts are the outcome; `stop()` checks the
-    # write itself and aborts (see below).
-    page_reason = page_stand_down(subject, branch)
-    if page_reason:
-        print(f"page running not written ({page_reason})", file=sys.stderr)
+    # this path for a cleanup whose own verdicts are the outcome. `stop()` passes
+    # `stamp_page=False` and does the checked write itself, so the page is written once.
+    if stamp_page:
+        page_reason = page_stand_down(subject, branch)
+        if page_reason:
+            print(f"page running not written ({page_reason})", file=sys.stderr)
     migrate_legacy(subject, s)
     return s
 
@@ -1685,7 +1691,8 @@ def stop(subject: str, branch: str) -> int:
             )
     # ⚠️ The page's `running: false` is the DECISION every current reader prefers, so a
     # failure to write it aborts the stop: the marker alone would be outranked by a
-    # stale `running: true` and the subject would read as running.
+    # stale `running: true` and the subject would read as running. Stamped here, once —
+    # `write_standdown_marker` is told not to repeat it.
     page_reason = page_stand_down(subject, branch)
     if page_reason:
         print(
@@ -1693,7 +1700,7 @@ def stop(subject: str, branch: str) -> int:
             file=sys.stderr,
         )
         return 1
-    s = write_standdown_marker(subject, branch)
+    s = write_standdown_marker(subject, branch, stamp_page=False)
     print(f"stopped {s}")
     return 0
 

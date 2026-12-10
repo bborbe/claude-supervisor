@@ -95,12 +95,12 @@ class GoalStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\tA Goal", out[0])
-        # `running: false` is written BESIDE `stopped`: it is the preferred stand-down
-        # the readers now honour, and a stop that left it alone would be visible only to
-        # the legacy marker readers.
-        self.assertEqual([w[1] for w in self.writes], [gs.STOPPED, gs.RUNNING, gs.STOP_DATE])
-        self.assertEqual(self.writes[0][2], "true")
-        self.assertEqual(self.writes[1][2], "false")
+        # `running: false` is written FIRST: it is the key every current reader prefers,
+        # so a `stopped: true` written before a FAILED `running` write would sit beside a
+        # stale `running: true` that wins and the stop would read as running.
+        self.assertEqual([w[1] for w in self.writes], [gs.RUNNING, gs.STOPPED, gs.STOP_DATE])
+        self.assertEqual(self.writes[0][2], "false")
+        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be passed through")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):

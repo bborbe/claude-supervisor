@@ -111,9 +111,12 @@ class TaskStanddownTest(unittest.TestCase):
         # `running: false` is written BESIDE `stopped`: it is the preferred stand-down
         # the readers now honour, and a stop that left it alone would be visible only to
         # the legacy marker readers.
-        self.assertEqual([w[1] for w in self.writes], [ts.STOPPED, ts.RUNNING, ts.STOP_DATE])
-        self.assertEqual(self.writes[0][2], "true")
-        self.assertEqual(self.writes[1][2], "false")
+        # `running: false` is written FIRST: it is the key every current reader prefers,
+        # so a `stopped: true` written before a FAILED `running` write would sit beside a
+        # stale `running: true` that wins and the stop would read as running.
+        self.assertEqual([w[1] for w in self.writes], [ts.RUNNING, ts.STOPPED, ts.STOP_DATE])
+        self.assertEqual(self.writes[0][2], "false")
+        self.assertEqual(self.writes[1][2], "true")
         self.assertEqual(self.writes[0][3], "v", "the vault must be resolved from the path")
         # ⚠️ The writer takes the task's NAME, never its path. `vault-cli task set` joins
         # its argument under `<vault>/<tasks_dir>`, so a path resolves to
@@ -179,7 +182,7 @@ class TaskStanddownTest(unittest.TestCase):
 
         self.assertEqual(0, code)
         self.assertEqual("stopped\t/tmp/v/25 Tasks/A Task.md", out[0])
-        self.assertEqual([w[1] for w in self.writes], [ts.STOPPED, ts.RUNNING, ts.STOP_DATE])
+        self.assertEqual([w[1] for w in self.writes], [ts.RUNNING, ts.STOPPED, ts.STOP_DATE])
         self.assertEqual(self.writes[0][0], "A Task")
 
     def test_a_by_name_stamp_of_an_unknown_name_writes_nothing(self):
