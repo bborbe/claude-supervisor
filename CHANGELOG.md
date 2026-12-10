@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- fix: **`TestPageVerdict` is hermetic — its three refusal cases no longer read the developer's disk.** `page_verdict` consults the manager tier's `.stopped` marker through `subject_stopped`, and the fixture's fake subject is `g`; a real `~/.claude/state/sweep-gate/goal--g.stopped` made all three cases read as stopped, so `page_verdict` returned `None` and `refusal, detail = …` raised `TypeError: cannot unpack non-iterable NoneType`. `setUp` now isolates the marker set through the class's existing `_with_marker` seam, so the result depends on the code under test rather than on the host. Baseline `Ran 128 tests … errors=3` → `OK`. Change set: `scripts/tests/test_close_worker.py`, `CHANGELOG.md`. Task: 896c67c6-d0fe-4fea-8866-406e3fc40976
+- fix: **`TestPageVerdict` is hermetic — no case reads the developer's disk.** `page_verdict` consults the manager tier's `.stopped` marker through `subject_stopped`, and the fixture's fake subject is `g`; a real `~/.claude/state/sweep-gate/goal--g.stopped` made all three refusal cases read as stopped, so `page_verdict` returned `None` and the tests' unpack (`refusal, detail = …` / `refusal, _ = …`) raised `TypeError: cannot unpack non-iterable NoneType`. `setUp` now isolates the marker set through the class's existing `_with_marker` seam, so the result depends on the code under test rather than on the host. Baseline `Ran 128 tests … errors=3` → `OK`. Change set: `scripts/tests/test_close_worker.py`, `CHANGELOG.md`. Task: 896c67c6-d0fe-4fea-8866-406e3fc40976
 
 ## v0.428.2
 
