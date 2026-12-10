@@ -163,7 +163,7 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 
 		subjects := 3
 		for range subjects {
-			runner.tickSubject(context.Background(), cfg)
+			runner.tickSubject(context.Background(), cfg, nil)
 		}
 		gomega.Expect(listings).To(gomega.Equal(subjects))
 	})
