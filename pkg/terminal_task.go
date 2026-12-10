@@ -38,11 +38,23 @@ type AnchoredTaskResolver interface {
 // NewDirAnchoredTaskResolver scans each directory (non-recursive, `*.md`) for a
 // file whose frontmatter names the session in `claude_session_id`.
 func NewDirAnchoredTaskResolver(dirs []string) AnchoredTaskResolver {
-	return &dirAnchoredTaskResolver{dirs: dirs}
+	return newDirAnchoredTaskResolver(dirs, newFrontmatterCache(nil))
+}
+
+// newDirAnchoredTaskResolver is the constructor the tests use: it takes the
+// cache, so a spec can count the reads a scan actually performs. Production
+// goes through NewDirAnchoredTaskResolver, which builds the default cache.
+func newDirAnchoredTaskResolver(dirs []string, cache *frontmatterCache) AnchoredTaskResolver {
+	return &dirAnchoredTaskResolver{dirs: dirs, cache: cache}
 }
 
 type dirAnchoredTaskResolver struct {
 	dirs []string
+	// cache serves a page's frontmatter from memory while its (mtime, size) pair
+	// is unchanged. Resolve runs once per live session per reaper tick over every
+	// configured task directory, so without it the same pages are parsed N times
+	// per tick — the defect this field exists to remove.
+	cache *frontmatterCache
 }
 
 func (r *dirAnchoredTaskResolver) Resolve(
@@ -55,8 +67,12 @@ func (r *dirAnchoredTaskResolver) Resolve(
 		if err != nil {
 			return AnchoredTask{}, errors.Wrapf(ctx, err, "glob task dir %q failed", dir)
 		}
+		// Drop entries for pages this listing no longer carries, so a renamed or
+		// deleted page cannot leave a dead entry behind and the cache stays
+		// bounded by the pages actually on disk.
+		r.cache.retain(dir, paths)
 		for _, path := range paths {
-			fields, err := readFrontmatter(ctx, path)
+			fields, err := r.cache.fields(ctx, path)
 			if err != nil {
 				// A file renamed or deleted between the glob and the open (Obsidian
 				// renames) must not abort the scan for every other task.
