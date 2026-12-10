@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: **add a `classify` sweep-gate mode**, so the actionable-change classifier stops being a Python subprocess. `--sweep-gate-mode classify` diffs the subject's tracked state against the previous tick's snapshot and prints one line per actionable event (status → completed/aborted, phase → human_review, liveness → parked, stuck false → true, worker gone). The snapshot and its `.history.jsonl` are written per tick, so every verdict is replayable from its diff. Exit 0 quiet, 10 actionable, 2 usage; a crash exits 10 with a fail-open line. `Config.GateVerdict` and `-sweep-gate-gate-verdict` carry the gate's last stdout line so a gate-level fail-open is reported once per distinct reason. Change set: `pkg/sweepgate/mode_classify.go`, `pkg/sweepgate/mode_classify_test.go`, `pkg/sweepgate/config.go`, `main.go`, `main_jobs.go`, `CHANGELOG.md`. Task: 7c1e9d42-8b3a-4f6e-9c21-5d0a7b3e6f18
+
 - feat: **batch 5a1 of the make-lint-checks port runs as Go.** `check-worker-target`, `check-round-overlap` and `check-acting-legs` are ported to the `check` subcommand (`claude-wrapper check <name>`) with identical stdout and exit codes, and their three `.py` scripts plus three tests are deleted. Parity is pinned by `pkg/check/checks_batch5a1_test.go` (fixture specs plus a shipped-tree spec per check). Task: 2f2b4770-1ce0-4ab4-9d22-2ce1af55f4a2
 
 ## v0.434.0

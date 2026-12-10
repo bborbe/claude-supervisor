@@ -214,12 +214,13 @@ func registerFleetPusherFlags() fleetPusherFlags {
 // sweepGateFlags are the sweep gate's flags, registered together so main stays
 // inside its length budget.
 type sweepGateFlags struct {
-	mode     *string
-	topic    *string
-	vault    *string
-	topics   *string
-	interval *time.Duration
-	armed    *bool
+	mode        *string
+	topic       *string
+	vault       *string
+	topics      *string
+	interval    *time.Duration
+	armed       *bool
+	gateVerdict *string
 }
 
 func registerSweepGateFlags() sweepGateFlags {
@@ -236,6 +237,8 @@ func registerSweepGateFlags() sweepGateFlags {
 			"how often the daemon tick runs; 0 disables it"),
 		armed: flag.Bool("sweep-gate-armed-subjects", true,
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
+		gateVerdict: flag.String("sweep-gate-gate-verdict", "",
+			"the gate's last stdout line, handed to the classify mode so a gate-level fail-open is reported once per distinct reason"),
 	}
 }
 
