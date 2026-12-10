@@ -351,14 +351,23 @@ class TestRecord(Base):
         self.assertEqual(rec["verbs"], ["open"])
 
     def test_an_operator_only_menu_writes_an_allow_record(self):
-        # ⚠️ None of these labels even LEADS with a manager-owned verb, so the cheap
-        # pre-filter answers and the manager verdict is never evaluated — recorded as
-        # `null`, which is a different answer from `false`.
+        # None of these labels LEADS with a manager-owned verb, so the menu rule's
+        # pre-filter answers. The round rule ran first and already paid for the manager
+        # verdict, so the record carries it rather than `null`.
         self.run_guard(self.payload("manager-1", list(OPERATOR_ONLY_LABELS)))
         rec = self.last_record("manager-1")
         self.assertEqual(rec["decision"], "allow")
         self.assertEqual(rec["reason"], "no-manager-action")
         self.assertEqual(rec["verbs"], [])
+        self.assertIs(rec["manager"], True)
+        self.assertEqual(rec["manager_arm"], "name")
+
+    def test_an_unregistered_session_records_no_manager_verdict(self):
+        # ⚠️ `null`, not `false`: the registry never resolved the session, so no verdict
+        # was evaluated — a different answer from "evaluated, and not a manager".
+        self.run_guard(self.payload("nobody-1", list(OPERATOR_ONLY_LABELS)))
+        rec = self.last_record("nobody-1")
+        self.assertEqual(rec["reason"], "no-manager-action")
         self.assertIsNone(rec["manager"])
         self.assertIsNone(rec["manager_arm"])
 
@@ -394,11 +403,11 @@ class TestRecord(Base):
         self.run_guard(self.payload("manager-1", ["Open the approved row"]))
         self.assertEqual(set(self.last_record("manager-1")),
                          {"ts", "session_id", "decision", "reason", "manager",
-                          "manager_arm", "verbs"})
+                          "manager_arm", "verbs", "prompt"})
         guard = load_guard()
         self.assertEqual(set(guard.RECORD_FIELDS),
                          {"ts", "session_id", "decision", "reason", "manager",
-                          "manager_arm", "verbs"})
+                          "manager_arm", "verbs", "prompt"})
 
     def test_the_timestamp_is_iso8601_with_an_offset(self):
         import datetime
@@ -1020,6 +1029,174 @@ class TestCorpusRegression(Base):
         # menus while passing every manager case above.
         code, err = self.run_guard(self.payload("worker-1", ["File a task for goal SC2"]))
         self.assertEqual(code, 0, f"a worker's menu must survive; stderr={err!r}")
+
+
+
+class _Health(__import__("http.server").server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/healthz" else 404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def _start_store():
+    import http.server
+    import threading
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _closed_port_url():
+    import socket
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return f"http://127.0.0.1:{port}"
+
+
+# The real prompt shapes, copied from manager ccde8bc5's transcript (2026-12-10).
+ROUND_PROMPT = ("<command-message>supervisor:goal-drive</command-message>\n"
+                "<command-name>/supervisor:goal-drive</command-name>\n"
+                "<command-args>--interval 15m</command-args>")
+ASK_PROMPT = ("<command-message>ask</command-message>\n<command-name>/ask</command-name>\n"
+              "<command-args>what u recommend?</command-args>")
+
+
+class TestRoundRule(Base):
+    """A manager may not raise a modal inside an unattended round (goal-gates.md § One
+    batch per round). Graded both ways: a round is DENIED, an operator prompt — `/ask`
+    first of all — is ALLOWED; either alone is satisfied by a broken gate."""
+
+    def setUp(self):
+        super().setUp()
+        self.store = _start_store()
+        self.addCleanup(self.store.server_close)
+        self.addCleanup(self.store.shutdown)
+        self.store_url = f"http://127.0.0.1:{self.store.server_address[1]}"
+
+    def transcript(self, session_id, *records):
+        path = os.path.join(self.projects, self.escaped, f"{session_id}.jsonl")
+        with open(path, "a", encoding="utf-8") as fh:
+            for record in records:
+                fh.write(json.dumps(record) + "\n")
+        return path
+
+    @staticmethod
+    def prompt(text, meta=False):
+        rec = {"type": "user", "message": {"role": "user", "content": text},
+               "origin": {"kind": "human"}}
+        if meta:
+            rec["isMeta"] = True
+        return rec
+
+    def guard(self, session_id, labels=("Pick A", "Pick B"), **env):
+        env.setdefault("ATTENTION_STORE_URL", self.store_url)
+        return self.run_guard(self.payload(session_id, list(labels)), **env)
+
+    def test_a_drive_round_is_denied_and_names_the_card_channel(self):
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT),
+                        self.prompt("skill body", meta=True))
+        code, err = self.guard("manager-1")
+        self.assertEqual(code, 2, err)
+        self.assertIn("attention-ask.py", err)
+        self.assertIn("/supervisor:goal-drive", err)
+        rec = self.last_record("manager-1")
+        self.assertEqual((rec["decision"], rec["reason"]), ("deny", "round-ask"))
+        self.assertEqual(rec["prompt"], {"kind": "round", "label": "/supervisor:goal-drive"})
+
+    def test_ask_keeps_its_modal(self):
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT), self.prompt(ASK_PROMPT))
+        code, err = self.guard("manager-1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.last_record("manager-1")["prompt"],
+                         {"kind": "operator", "label": "/ask"})
+
+    def test_a_typed_operator_question_keeps_its_modal(self):
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT), self.prompt("what next?"))
+        code, err = self.guard("manager-1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.last_record("manager-1")["prompt"]["kind"], "operator")
+
+    def test_every_round_shape_is_denied(self):
+        shapes = {
+            "/supervisor:fleet-drive": "<command-name>/supervisor:fleet-drive</command-name>",
+            "/supervisor:topic-loop": "<command-name>/supervisor:topic-loop</command-name>",
+            "/supervisor:goal-drive": "/supervisor:goal-drive --interval 15m",
+            "attention gate:": "attention gate: ffb18543 (ffb18543) question card",
+            "Parked gate wake:": "Parked gate wake: a permission prompt is parked",
+            "Fleet wake:": "Fleet wake: you are idle at the prompt with open work.",
+        }
+        for label, text in shapes.items():
+            with self.subTest(label=label):
+                self.transcript("manager-1", self.prompt(text))
+                code, err = self.guard("manager-1")
+                self.assertEqual(code, 2, err)
+                self.assertEqual(self.last_record("manager-1")["prompt"]["label"], label)
+
+    def test_in_turn_records_do_not_end_the_round(self):
+        # A round that dispatched a sub-agent sees its notification, a tool result and a
+        # peer message before it asks; none of them started the turn.
+        self.transcript(
+            "manager-1", self.prompt(ROUND_PROMPT),
+            {"type": "user", "message": {"content": [{"type": "tool_result",
+                                                      "tool_use_id": "t", "content": "x"}]}},
+            self.prompt("<task-notification>\n<task-id>a1</task-id>"),
+            self.prompt("Another Claude session sent a message: hi"))
+        code, err = self.guard("manager-1")
+        self.assertEqual(code, 2, err)
+
+    def test_store_down_allows_and_names_the_store(self):
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT))
+        code, err = self.guard("manager-1", ATTENTION_STORE_URL=_closed_port_url())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.last_record("manager-1")["reason"], "round-ask-store-unreachable")
+
+    def test_a_worker_in_a_round_shaped_turn_is_untouched(self):
+        self.transcript("worker-1", self.prompt(ROUND_PROMPT))
+        code, err = self.guard("worker-1")
+        self.assertEqual(code, 0, err)
+        rec = self.last_record("worker-1")
+        self.assertIs(rec["manager"], False)
+        self.assertIsNone(rec["prompt"])
+
+    def test_the_colour_arm_is_covered(self):
+        self.transcript("colour-1", self.prompt(ROUND_PROMPT))
+        code, _ = self.guard("colour-1")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.last_record("colour-1")["manager_arm"], "colour")
+
+    def test_operator_only_menus_in_a_round_go_to_the_card_too(self):
+        # The round's operator-only decisions (approval, production-touching, TDR) ride
+        # the round's card as well — goal-gates.md puts EVERY round decision there.
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT))
+        code, _ = self.guard("manager-1", labels=OPERATOR_ONLY_LABELS)
+        self.assertEqual(code, 2)
+
+    def test_the_kill_switch_still_wins(self):
+        self.transcript("manager-1", self.prompt(ROUND_PROMPT))
+        code, _ = self.guard("manager-1", SUPERVISOR_MANAGER_MENU_GUARD="off")
+        self.assertEqual(code, 0)
+
+    def test_the_hook_transcript_path_is_preferred(self):
+        other = os.path.join(self.tmp, "hinted.jsonl")
+        with open(other, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(self.prompt(ROUND_PROMPT)) + "\n")
+        self.transcript("manager-1", self.prompt(ASK_PROMPT))
+        body = json.loads(self.payload("manager-1", ["A", "B"]))
+        body["transcript_path"] = other
+        code, _ = self.run_guard(json.dumps(body), ATTENTION_STORE_URL=self.store_url)
+        self.assertEqual(code, 2)
+
+    def test_a_prompt_beyond_one_window_is_still_found(self):
+        guard = load_guard()
+        path = self.transcript("manager-1", self.prompt(ROUND_PROMPT),
+                               *({"type": "assistant", "pad": "x" * 500} for _ in range(50)))
+        self.assertEqual(guard.turn_prompt(path, window=1024, cap=1 << 20),
+                         ("round", "/supervisor:goal-drive"))
 
 
 if __name__ == "__main__":
