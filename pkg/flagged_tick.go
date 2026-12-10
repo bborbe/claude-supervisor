@@ -140,11 +140,14 @@ func nextReadStart(
 	if !live {
 		return started.Add(retry)
 	}
-	next := anchor.Add(interval - serveGrace)
-	for !next.After(started) {
-		next = next.Add(interval)
+	first := anchor.Add(interval - serveGrace)
+	if started.Before(first) {
+		return first
 	}
-	return next
+	// Constant time: the number of whole grid steps already at or before started,
+	// plus one, lands on the first grid point strictly after it.
+	k := started.Sub(first)/interval + 1
+	return first.Add(k * interval)
 }
 
 // The refusal and skip reasons, named so the log line is greppable and so a
