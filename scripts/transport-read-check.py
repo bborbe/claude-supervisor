@@ -169,10 +169,10 @@ SITE_LIST = {
     # session with nothing to say, which is the exact silence the rule exists to end.
     # Enumerated so the mechanism and this list agree.
     ("drive-unverifiable.py", "pane_text"),
-    # removed 2026-12-10 — `spawn-goal.py` is ported to `claude-wrapper spawn-goal`
-    # (`pkg/spawngoal`). Its `Pane.Text` keeps the three states apart in Go (`ok=false` on a
-    # failed read), asserted by `pkg/spawngoal` tests; the Python entries would now name a
-    # mechanism that no longer exists.
+    # removed 2026-12-10 — `spawn-goal.py` was deleted as dead code: no live caller, and
+    # its only reader was this list, which enumerated it as a script rather than calling it.
+    # A script nothing invokes has no observable behaviour to enumerate, so the entries are
+    # retired with it. There is no Go replacement to point at — the deletion is the fix.
     # added 2026-11-08 — the fleet-triage pane wake's two viewport reads (#692). `None` on a
     # failed `get-text`: the guard maps it to `error:unreadable` and the wake skips the pane,
     # so a failed read can never read as an empty, wakeable composer.
@@ -206,8 +206,8 @@ SITE_LIST = {
     # readiness wait, `send-text` for the command and its separate submit). It keeps the
     # three states apart by returning `(rc, stdout)`: a failed or hung query is `rc != 0`,
     # a reachable pane with nothing on it is `(0, "")`, and `rearm()` acts only on `rc == 0`
-    # — so an unreadable pane can never satisfy the readiness wait and get typed into, which
-    # is the same reason the `spawn-goal` wait refuses to read absence as arming. Enumerated
+    # — so an unreadable pane can never satisfy the readiness wait and get typed into: absence
+    # of a prompt is not evidence of readiness. Enumerated
     # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
     ("fleet-keeper.py", "wezterm"),
