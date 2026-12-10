@@ -649,9 +649,9 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
-		// The same `.stopped` and `.sleeping` markers the by-name open reads, so the
-		// tick's hold rules and the open endpoint's park rule are one decision
-		// rather than two that can disagree.
+		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
+		// hold and the open endpoint's park rule are one decision rather than two
+		// that can disagree.
 		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
 		Running:      pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor

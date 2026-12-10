@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -74,6 +76,28 @@ var _ = ginkgo.Describe("the tick reads the sleep marker and holds when it canno
 			nil, nil, nil, nil, now, false, taskSessionLiveness{},
 		)
 		gomega.Expect(reason).NotTo(gomega.Equal(reasonSleeping))
+		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
+	})
+
+	ginkgo.It("ignores a planted legacy .stopped marker", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "goal--slept-goal.stopped"),
+			[]byte("2026-11-24T18:05:33+0100"), 0o600,
+		)).To(gomega.Succeed())
+		tick := &FlaggedTick{
+			OwnVault:     DaemonVault{Name: "private-personal"},
+			SleepMarkers: NewSweepGateSleepMarkerReader(dir, fixedNow(now)),
+			Logf:         func(string, ...any) {},
+		}
+		reason, action, _ := tick.classify(
+			context.Background(),
+			FlaggedRow{
+				Vault: "private-personal", Kind: "goal", Name: "slept-goal",
+				Liveness: "ABSENT",
+			},
+			nil, nil, nil, nil, now, false, taskSessionLiveness{},
+		)
 		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
 	})
 

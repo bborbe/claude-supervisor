@@ -63,6 +63,14 @@ Run this section only when a name survives argument parsing. A bare call skips i
 
    ⚠️ **When the resolved branch is `goal`, also stamp the page** — `goal-standdown.py --subject "<name>" --vault "<vault-name>"`. Both artifacts are consumers: the wrapper's flagged tick reads the `goal--<base>.stopped` state file for every kind and the page field as the goal's `Stopped`, and `vault-cli` retires a stopped goal from `goal list` — while `open-queue.py` gates the goal tier on the marker through `manager-liveness.is_subject_stopped`, not on the page field. A goal stopped by name therefore needs both, and `goal-standdown.py --clear` removes both. Report the second line as `✓ goal marker — <name>`; the verdicts are `stopped`, `no-goal`, `ambiguous`, `cannot-tell`, handled exactly as the task line above (keep the state marker; say which verdict, and never report `cannot-tell` as a stamp).
 
+   **Then clear the page's `running`** — the flagged tick and the by-name open read `running` and no stop mark, so a marker alone is inert:
+
+   ```bash
+   vault-cli --vault "<vault-name>" <task|goal|topic> set -- "<name>" running false
+   ```
+
+   Report it as `✓ running: false — <name>`. The marker is still written because the keep-alive's stand-down read keys on it until the cutover removes it; the page field is what makes the stop visible to the reopen path. ⚠️ A write failure here is reported, never swallowed: the stop has not taken effect for the reopen path if the field was not written.
+
 5. **Print the report** — the header form `⏹️ STOP — <subject> (<branch> · <vault>) · session <sid8>` that `<process>` step 3 owns, then only the rows this run can actually fill:
 
    ```
