@@ -71,6 +71,7 @@ The review task lands at `phase: todo` like any new task. That is correct: the o
 | **Human task row** (`role: human`) | operator work that fails the size test | a yes/no the operator could click in seconds — it would sit in the task list for a week |
 | **Jump link** (`/supervisor:jump <pane>`) | taking the operator to a live pane holding a modal or wizard only they can drive | deciding anything — it only moves focus |
 | **Voice** (`mcp__tts__say`) | announcing a card the operator must act on now | asking anything by itself — every voiced ask is also a card ([`voice-asks.md`](voice-asks.md)) |
+| **Pane modal** (`AskUserQuestion`) | a manager answering a prompt the operator typed into its own pane (`/ask`, a typed question), or a round whose attention store is unreachable | a question raised inside an unattended round — `scripts/manager-menu-guard.py` denies it (reason `round-ask`) and points at the board card |
 | **`SendMessage`** | session to session: a worker's scope question to its manager, a manager's nudge to a worker | reaching the operator, or releasing a permission gate — a peer message can do neither |
 
 ## 6. Evidence ownership per shape

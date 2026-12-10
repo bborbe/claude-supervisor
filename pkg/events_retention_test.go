@@ -27,14 +27,14 @@ var _ = ginkgo.Describe("child event retention", func() {
 		}
 
 		gomega.Expect(c.events).To(gomega.HaveLen(maxRetainedEvents))
-		gomega.Expect(c.events[0]["seq"]).To(gomega.Equal(float64(overflow)),
+		gomega.Expect(c.events[0].event["seq"]).To(gomega.Equal(float64(overflow)),
 			"the oldest retained event must be the one that fell inside the window")
 		// firstSeq is the absolute sequence of events[0]; a resume point is checked
 		// against it, so a trim that leaves it behind makes a retained event look
 		// like a gap and a dropped one look valid.
 		gomega.Expect(c.firstSeq).To(gomega.Equal(overflow),
 			"trimming must advance firstSeq by the number of events dropped")
-		gomega.Expect(c.events[len(c.events)-1]["seq"]).To(gomega.Equal(float64(maxRetainedEvents+overflow-1)),
+		gomega.Expect(c.events[len(c.events)-1].event["seq"]).To(gomega.Equal(float64(maxRetainedEvents+overflow-1)),
 			"the newest event must always be retained")
 	})
 
@@ -45,9 +45,42 @@ var _ = ginkgo.Describe("child event retention", func() {
 		}
 
 		for i := 1; i < len(c.events); i++ {
-			gomega.Expect(c.events[i]["seq"]).To(gomega.BeNumerically(">", c.events[i-1]["seq"]),
+			gomega.Expect(c.events[i].event["seq"]).To(gomega.BeNumerically(">", c.events[i-1].event["seq"]),
 				"event %d is out of order after compaction", i)
 		}
+	})
+
+	// A count cap is not a memory cap: with --include-partial-messages one turn
+	// emits thousands of lines and one line can carry a whole tool result, so 4096
+	// events is an unbounded number of bytes. The byte bound is what actually limits
+	// the footprint, and this spec is the defect it exists to fix — on v0.422.0 the
+	// retained maps measured 94.68 MB of a 122.70 MB in-use heap across 29 children.
+	ginkgo.It("retains only the newest events that fit inside the byte budget", func() {
+		c := &child{}
+		// Literal sizes, not maxRetainedEventBytes/4: a spec that derives its input
+		// from the constant it is testing scales with it and passes for any value —
+		// it would report green on an unbounded budget, which is the defect.
+		const size = 64 << 10
+		for i := 0; i < 6; i++ {
+			c.publishSized(i, Event{"seq": float64(i)}, size)
+		}
+
+		gomega.Expect(c.eventBytes).To(gomega.BeNumerically("<=", 256<<10))
+		gomega.Expect(c.events).To(gomega.HaveLen(4),
+			"six 64 KiB lines against a 256 KiB budget must retain the newest four")
+		gomega.Expect(c.events[0].event["seq"]).To(gomega.Equal(float64(2)),
+			"the oldest retained event must be the newest one that still fits")
+		gomega.Expect(c.firstSeq).To(gomega.Equal(2),
+			"the byte trim must advance firstSeq exactly as the count trim does")
+	})
+
+	ginkgo.It("retains the newest event even when it alone exceeds the byte budget", func() {
+		c := &child{}
+		c.publishSized(7, Event{"seq": float64(7)}, 512<<10)
+
+		gomega.Expect(c.events).To(gomega.HaveLen(1),
+			"a single oversized line must not empty the replay buffer")
+		gomega.Expect(c.firstSeq).To(gomega.Equal(7))
 	})
 
 	// The defect this guards: reallocating the retained window per event made

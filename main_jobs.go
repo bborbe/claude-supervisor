@@ -320,6 +320,24 @@ func splitSessions(value string) []string {
 // per-family expansion, so the one-shot modes (`-sweep-gate-mode=check|render|
 // tick|invariant`) admit exactly the managers the daemon admits. A manual check
 // that answered differently from the running gate would be worse than no check.
+// newWakeFunc builds the sweep gate's wake from the ported decision. The guard stays
+// an exec: `pane-wake-guard.py` is its own port, the same class as the three probes the
+// keeper still runs.
+func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) string {
+	home, _ := os.UserHomeDir()
+	return pkg.NewWakeFunc(pkg.WakeWiring{
+		ManagerStateDir: pkg.ResolveFleetDir(os.Getenv, pkg.ManagerStateDirEnv,
+			pkg.DefaultManagerStateDir, home),
+		SessionMarkerDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionMarkerDirEnv,
+			pkg.DefaultSessionMarkerDir, home),
+		SessionsDir: pkg.ResolveFleetDir(os.Getenv, pkg.SessionsRegistryDirEnv,
+			pkg.DefaultSessionsRegistryDir, home),
+		Vault:       *flags.vault,
+		WeztermBin:  pkg.DefaultWeztermBin,
+		GuardScript: pkg.SupervisorScriptsDir + "/pane-wake-guard.py",
+	})
+}
+
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
@@ -328,7 +346,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Subjects: splitSessions(*flags.topics),
 		Armed:    *flags.armed,
 		Interval: interval,
-		WakeCmd:  strings.Fields(*flags.wakeCmd),
+		Wake:     newWakeFunc(flags),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -406,8 +424,9 @@ func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 // POST /api/1.0/managers/drive and the manager_drive tool share one driver.
 //
 // ownVault is the same value every open and spawn is refused on, so the drive
-// applies the daemon's one rule for "which vault family is mine". Contract:
-// docs/manager-census.md § The unblock drive.
+// applies the daemon's one rule for "which vault family is mine". It returns the
+// Stopper so the flagged tick's auto-close shares the Stop endpoint's close path
+// and guards. Contract: docs/manager-census.md § The unblock drive.
 func mountManagerDrive(
 	mux *http.ServeMux,
 	rosterServer *pkg.RosterToolServer,
@@ -417,7 +436,7 @@ func mountManagerDrive(
 	now libtime.CurrentDateTimeGetter,
 	children managerfleet.OwnChildren,
 	liveWorkers func(ctx context.Context, managerID string) ([]string, error),
-) {
+) *managerfleet.Stopper {
 	driver := &managerfleet.Driver{
 		Census:   newManagerCensus(registry),
 		Registry: registry,
@@ -446,20 +465,16 @@ func mountManagerDrive(
 	rosterServer.Park = parker
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
 
-	// The operator's Stop click from vault-ui: the by-name stand-down markers, the
-	// page's flag cleared, and its recorded session closed through the same
-	// close-worker.py the park runs. The marker scripts sit beside close-worker.py,
-	// so the scripts dir follows that flag. The stop takes the drive's SLOT, as the
-	// park does: one drive, park or stop runs at a time. A session this daemon
-	// spawned is closed through its own child table (close-worker.py does not know
-	// it). Contract: docs/stop-endpoint.md.
+	// The operator's Stop click from vault-ui: the page's `running` field cleared
+	// and its recorded session closed through the same close-worker.py the park
+	// runs. The flag is untouched. The stop takes the drive's SLOT, as the park
+	// does: one drive, park or stop runs at a time. A session this daemon spawned
+	// is closed through its own child table (close-worker.py does not know it).
+	// Contract: docs/stop-endpoint.md.
 	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
-	mux.Handle("/api/1.0/stop", handler.Stop(&managerfleet.Stopper{
-		Driver:     driver,
-		Scripts:    pkg.ExecScriptRunner{},
-		Python:     pkg.ScriptPython,
-		ScriptsDir: filepath.Dir(closeWorkerScript),
-		VaultCLI:   pkg.ExecCommandRunner{},
+	stopper := &managerfleet.Stopper{
+		Driver:   driver,
+		VaultCLI: pkg.ExecCommandRunner{},
 		Closer: managerfleet.NewScriptCloser(
 			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
 			pkg.ScriptPython, closeWorkerScript,
@@ -467,7 +482,8 @@ func mountManagerDrive(
 		Children:    children,
 		Registry:    registry,
 		LiveWorkers: liveWorkers,
-	}))
+	}
+	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
@@ -477,6 +493,7 @@ func mountManagerDrive(
 	// deferred with its manager still open. Bounded, and it only logs; off the
 	// start path so a slow vault-cli cannot delay the listener.
 	go parker.ReconcilePending(context.Background(), log.Printf)
+	return stopper
 }
 
 // runSweepGateMode runs one named mode against the process's stdio.
@@ -605,6 +622,7 @@ func newFlaggedTick(
 	interval time.Duration,
 	attentionURL string,
 	stall pkg.ProgressStallClock,
+	autoClose pkg.AutoCloser,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -636,6 +654,10 @@ func newFlaggedTick(
 		// rather than two that can disagree.
 		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
 		Running:     pkg.VaultCLIRunningSetter{},
+		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
+		// deferred row's live session is closed through the same guards and the
+		// same refusal tokens the operator's Stop uses.
+		AutoClose: autoClose,
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.

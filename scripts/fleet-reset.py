@@ -96,8 +96,9 @@ class Stores(object):
 class Locked(object):
     """The whole run is one read-modify-write; the sidecar flock makes it one critical section.
 
-    Same discipline `session-holds.py` uses: a sidecar lock, released on exit, and every
-    individual change landed by `os.unlink` or a tmp+`os.replace`. The lock is skipped in
+    Same discipline the hold store's CLI (`claude-wrapper session-holds`) uses: a
+    sidecar lock, released on exit, and every individual change landed by
+    `os.unlink` or a tmp+`os.replace`. The lock is skipped in
     dry-run, because creating it would itself be a write.
     """
 

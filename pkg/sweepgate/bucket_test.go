@@ -204,6 +204,37 @@ var _ = ginkgo.Describe("reads defer_date as defer-until", func() {
 	})
 })
 
+var _ = ginkgo.Describe("DeferredBeyond", func() {
+	const floor = 15 * time.Minute
+
+	ginkgo.DescribeTable("reports a defer with more than the floor left",
+		func(deferDate string, want bool) {
+			gomega.Expect(DeferredBeyond(fixedNow, Task{DeferDate: deferDate}, floor)).
+				To(gomega.Equal(want))
+		},
+		ginkgo.Entry("a timed defer 20 minutes out is beyond a 15-minute floor",
+			fixedNow.Add(20*time.Minute).Format(time.RFC3339), true),
+		ginkgo.Entry("a timed defer exactly at the floor is not beyond",
+			fixedNow.Add(floor).Format(time.RFC3339), false),
+		ginkgo.Entry("a timed defer 10 minutes out is within the floor",
+			fixedNow.Add(10*time.Minute).Format(time.RFC3339), false),
+		ginkgo.Entry("a past instant is not beyond",
+			fixedNow.Add(-2*time.Minute).Format(time.RFC3339), false),
+		ginkgo.Entry("a bare date tomorrow resolves at local midnight, beyond the floor",
+			"2026-11-19", true),
+		ginkgo.Entry("a bare date today is not deferred at all", "2026-11-18", false),
+		ginkgo.Entry("garbage is not beyond", "not-a-date", false),
+		ginkgo.Entry("empty is not beyond", "", false),
+	)
+
+	ginkgo.It("keeps a day-granular defer within the floor when local midnight is close", func() {
+		// 23:50 local, the next calendar date resolves in ten minutes — inside the
+		// floor, so a row parked for "tomorrow" is not auto-closed for ten minutes.
+		late := time.Date(2026, 11, 18, 23, 50, 0, 0, time.Local)
+		gomega.Expect(DeferredBeyond(late, Task{DeferDate: "2026-11-19"}, floor)).To(gomega.BeFalse())
+	})
+})
+
 var _ = ginkgo.Describe("refuses", func() {
 	emptyHolds := map[string]Hold{}
 
