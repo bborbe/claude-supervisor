@@ -220,6 +220,10 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
 }
 
+// managerLivenessRunner is the in-process manager-liveness port. A package var
+// so a fixture can substitute it.
+var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
+
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
 	filtered []pkg.Vault,
@@ -525,7 +529,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.Topic
 	return pkg.NewTopicKeepaliveDecider(
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
-		pkg.NewLoopStateProbe(pkg.LoopStateScript),
+		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
 		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
 	)
 }
@@ -642,7 +646,7 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 // page's claude_session_id and confirmed live.
 func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
-		out, _, runErr := keepaliveScript("manager-liveness.py")(ctx, "--stood-down-past", "60")
+		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
 			return nil, runErr
 		}
