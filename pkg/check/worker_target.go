@@ -84,12 +84,12 @@ func workerTargetCheck(root string) []string {
 	if !strings.Contains(homeText, workerTargetHomeHeading) {
 		failures = append(failures, fmt.Sprintf(
 			"%s: no %s section — the constant's home is gone, so every pointer to it now points at nothing",
-			workerTargetHome, workerTargetRepr(workerTargetHomeHeading)))
+			workerTargetHome, pyRepr(workerTargetHomeHeading)))
 	} else if !workerTargetItem.MatchString(homeText) {
 		failures = append(failures, fmt.Sprintf(
 			"%s: %s exists but carries no item 5 for the fleet-wide worker target — the "+
 				"section was renumbered or retitled, and every `%s` pointer into it now lands "+
-				"somewhere else", workerTargetHome, workerTargetRepr(workerTargetHomeHeading), workerTargetAnchor))
+				"somewhere else", workerTargetHome, pyRepr(workerTargetHomeHeading), workerTargetAnchor))
 	}
 
 	for _, pair := range []struct {
@@ -144,7 +144,7 @@ func workerTargetReferencingFailures(root string) []string {
 			if !strings.Contains(text, workerTargetAnchor) {
 				failures = append(failures, fmt.Sprintf(
 					"%s: names `%s` but carries no pointer to the constant's home (%s) — read "+
-						"it there, never restate it", rel, workerTargetConstName, workerTargetRepr(workerTargetAnchor)))
+						"it there, never restate it", rel, workerTargetConstName, pyRepr(workerTargetAnchor)))
 			}
 			if strings.Contains(text, workerTargetCountInstr) && !strings.Contains(text, workerTargetTargetInstr) {
 				failures = append(failures, fmt.Sprintf(
@@ -183,13 +183,4 @@ func workerTargetReferencingCount(root string) int {
 		}
 	}
 	return count
-}
-
-// workerTargetRepr renders s the way Python's repr does for a plain string, so the failure
-// messages match the Python.
-func workerTargetRepr(s string) string {
-	if strings.Contains(s, "'") && !strings.Contains(s, "\"") {
-		return "\"" + s + "\""
-	}
-	return "'" + s + "'"
 }

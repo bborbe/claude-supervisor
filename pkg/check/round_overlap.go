@@ -51,7 +51,7 @@ func runRoundOverlap(root string, _ []string, stdout, stderr io.Writer) int {
 		failures = append(failures, fmt.Sprintf(
 			"no file under commands/ carries the rule marker %s.\n"+
 				"      The rule is missing, not merely misplaced — and a missing rule passes "+
-				"a naive single-home count.", workerTargetRepr(roundOverlapMarker)))
+				"a naive single-home count.", pyRepr(roundOverlapMarker)))
 	case total > 1:
 		var where []string
 		for _, f := range found {
@@ -61,7 +61,7 @@ func runRoundOverlap(root string, _ []string, stdout, stderr io.Writer) int {
 			"the rule marker %s appears %d times: %s.\n"+
 				"      One copy only — a second copy is the counter a grep cannot tell from "+
 				"the real one, and one file carrying it twice is still two homes.",
-			workerTargetRepr(roundOverlapMarker), total, strings.Join(where, ", ")))
+			pyRepr(roundOverlapMarker), total, strings.Join(where, ", ")))
 	default:
 		home := found[0]
 		failures = append(failures, roundOverlapHomeFailures(root, commandsDir, stepsDir, home.rel)...)
@@ -76,7 +76,7 @@ func runRoundOverlap(root string, _ []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout,
 		"round-overlap ok: %s appears once, in %s, named by a round-router row that fires every tick\n",
-		workerTargetRepr(roundOverlapMarker), found[0].rel)
+		pyRepr(roundOverlapMarker), found[0].rel)
 	return 0
 }
 
@@ -136,7 +136,7 @@ func roundOverlapHomeFailures(root, commandsDir, stepsDir, rel string) []string 
 func roundOverlapShown(rows []roundOverlapRow) string {
 	parts := make([]string, len(rows))
 	for i, r := range rows {
-		parts[i] = fmt.Sprintf("%s: %s", filepath.Base(r.router), workerTargetRepr(r.when))
+		parts[i] = fmt.Sprintf("%s: %s", filepath.Base(r.router), pyRepr(r.when))
 	}
 	return strings.Join(parts, "; ")
 }

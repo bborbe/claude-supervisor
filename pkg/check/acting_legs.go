@@ -47,7 +47,7 @@ func runActingLegs(root string, _ []string, stdout, stderr io.Writer) int {
 			"no file under commands/ carries the carve-out %s.\n"+
 				"      Without it the delegate rule reads as 'anything not the sweep', which "+
 				"swallows rows 5b, 5c, 5d and 16b — the legs whose whole purpose is to act.",
-			workerTargetRepr(actingLegsCarveout)))
+			pyRepr(actingLegsCarveout)))
 	case total > 1:
 		var where []string
 		for _, f := range found {
@@ -56,7 +56,7 @@ func runActingLegs(root string, _ []string, stdout, stderr io.Writer) int {
 		failures = append(failures, fmt.Sprintf(
 			"the carve-out %s appears %d times: %s.\n"+
 				"      One copy only — the step files point at it rather than restating it.",
-			workerTargetRepr(actingLegsCarveout), total, strings.Join(where, ", ")))
+			pyRepr(actingLegsCarveout), total, strings.Join(where, ", ")))
 	default:
 		home := found[0].rel
 		if home != actingLegsCarveoutHome {
@@ -72,7 +72,7 @@ func runActingLegs(root string, _ []string, stdout, stderr io.Writer) int {
 						"%s: the carve-out does not state %s.\n"+
 							"      It must name the write tools a delegated run needs and say that "+
 							"a read-only run is not a run of the leg — the measured failure.",
-						home, workerTargetRepr(need)))
+						home, pyRepr(need)))
 				}
 			}
 		}
@@ -101,7 +101,7 @@ func runActingLegs(root string, _ []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout,
 		"acting-legs ok: %s appears once, in %s, and every acting leg states it at its own home\n",
-		workerTargetRepr(actingLegsCarveout), actingLegsCarveoutHome)
+		pyRepr(actingLegsCarveout), actingLegsCarveoutHome)
 	return 0
 }
 
@@ -120,7 +120,7 @@ func actingLegsLegFailures(root, row, leg string) []string {
 			"%s: carries no acting statement %s.\n"+
 				"      Row %s exists to act. A file that never says so can be delegated "+
 				"read-only — the round then prints a count it was told to, not one it measured.",
-			rel, workerTargetRepr(actingLegsStepMarker), row))
+			rel, pyRepr(actingLegsStepMarker), row))
 	} else if n > 1 {
 		failures = append(failures, fmt.Sprintf("%s: the acting statement appears %d times — once is the rule", rel, n))
 	}
