@@ -8,8 +8,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.442.1
-
 ## Unreleased
 
 - feat: **`topic-spawn.py` is ported into the open endpoint and deleted.** `pkg/open_tab.go` `runTopicCeiling` no longer execs the script: it resolves the topic page under `<vault>/23 Topics/` (exact basename, case-insensitive) and requires `page_type: topic`. The manager ceiling is not re-checked here — `enforceCaps` runs immediately after and applies `spawn.maxManagersSoft` from the spawn ledger, whereas the deleted script read the same ceiling from `fleet-board --manager-count`. ⚠️ The two count sources can disagree, and that is recorded rather than absorbed (`TestTopicCeilingCountsCanDisagree`): a manager opened outside the wrapper counts on the board but not in the ledger (the old check could refuse `manager-cap` where the Go check admits), and an unreaped ledger row counts in the ledger but not on the board (the Go check can refuse where the old one admitted). The flag gate is not reproduced either: the wrapper always passed `--hand-run`, which skipped it. Goal-manager ruling 2026-12-10 (Go-native; a Go binary that execs Python leaves the file alive, so the faithful port could never satisfy the deletion criterion). `DefaultTopicSpawnScript` and the `--topic-spawn-script` flag are removed. Change set: `pkg/open_tab.go`, `pkg/open_surface.go`, `main.go`, `scripts/topic-spawn.py`, `scripts/tests/test_topic_spawn.py`, `docs/open-endpoint.md`, `docs/session-tiers.md`, `docs/fleet-surface.md`, `commands/topic-spawn.md`, `CLAUDE.md`, tests. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
