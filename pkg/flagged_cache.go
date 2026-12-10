@@ -29,11 +29,19 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 //
 // Version 2 is the lossless row form (flaggedCacheRow). A file written before it
 // carries only the JSON-tagged FlaggedRow fields, so its state fields (Deferred,
-// Stopped, Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
+// Phase, DeadPark, …) are absent and unmarshal zeroed — serving it would
 // classify every held row as open. loadFlaggedCache refuses a mismatched version,
 // so the first tick after an upgrade opens nothing (the pre-cache dead tick)
 // instead of opening deferred or stood-down rows.
-const flaggedCacheVersion = 2
+const flaggedCacheVersion = 3
+
+// FlaggedRowCacheVersion exposes flaggedCacheVersion to callers outside this
+// package. It is NOT FlaggedCacheVersion, which is the page cache's
+// (flagged-rows.py) version. A test that seeds this cache file on disk must write
+// the version loadFlaggedCache expects; hard-coding it in the test silently breaks
+// that test on every bump, which is how the v2→v3 bump turned a passing spec into
+// a 5 s timeout.
+const FlaggedRowCacheVersion = flaggedCacheVersion
 
 // flaggedCacheFile is the on-disk form of one successful predicate read.
 type flaggedCacheFile struct {
@@ -50,11 +58,11 @@ type flaggedCacheFile struct {
 //
 // FlaggedRow tags its state fields `json:"-"` because the exec source decodes the
 // Python predicate's payload straight into it (see flagged_rows_source.go), and a
-// JSON-supplied `deferred`/`stopped` there would let the predicate's output set
+// JSON-supplied `deferred` there would let the predicate's output set
 // Go-derived state. This DTO keeps that contract intact while letting the cache
 // round-trip losslessly: without it, saveFlaggedCache drops every state field on
 // the json.Marshal round-trip, a cache-served tick restores them all zeroed, and
-// it cannot classify a row `deferred`, `stopped`, `awaiting-approval` or
+// it cannot classify a row `deferred`, `awaiting-approval` or
 // `progress-stalled` — so it opens every held row on the first tick after a
 // restart.
 type flaggedCacheRow struct {
@@ -75,9 +83,6 @@ type flaggedCacheRow struct {
 	BlockedBy    []string   `json:"blocked_by"`
 	Refused      []string   `json:"refused"`
 	Provenance   Provenance `json:"provenance"`
-	Stopped      bool       `json:"stopped"`
-	StopDate     *time.Time `json:"stop_date"`
-	FlagSetAt    *time.Time `json:"flag_set_at"`
 	ProgressHash string     `json:"progress_hash"`
 	// BlockedUnresolvable mirrors FlaggedRow's field of the same name, in the same
 	// position: the conversion above is a plain struct cast, so the two must stay
@@ -96,6 +101,8 @@ type flaggedCacheRow struct {
 	Flag              bool   `json:"flag"`
 	Priority          int    `json:"priority"`
 	Running           bool   `json:"running"`
+	RunningSet        bool   `json:"running_set"`
+	Stopped           bool   `json:"stopped"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an
