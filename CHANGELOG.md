@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`spawn-route-guard` runs as Go.** The PreToolUse Bash guard that refuses a hand-run `wezterm cli spawn` of a `role: agent` row, or of anything into the role map's Hold window, is ported to `claude-wrapper spawn-route-guard` with identical arguments, stdout, exit codes and JSONL record; `scripts/spawn-route-guard.py` and `scripts/tests/test_spawn_route_guard.py` are deleted, and `hooks/hooks.json` registers the Go command. Parity is pinned by `testdata/spawn-route-guard/parity.json`, captured from the Python before deletion — all 10 cases agree on decision, reason and exit code. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
+
 ## v0.440.0
 - fix: **`standing-permission.py check` applies the same Bash scope rule as the wrapper, so the CLI releases a call the daemon would.** `check` compared the stored `input` to the live command by exact equality while `pkg/standing_grant.go` matches a command scope, so a manager running `check` before parking got "not this call" for a command the daemon would release. Ports `bashScopeMatches` and its helpers into `scripts/standing-permission.py` and routes the Bash comparison through it; every other tool stays exact. Covered in `scripts/tests/test_standing_permission.py`: the four released shapes pass and `npm run build` / a write tail are refused. Change set: `scripts/standing-permission.py`, `scripts/tests/test_standing_permission.py`, `CHANGELOG.md`. Task: a237eb7d-d8f1-4bd1-94d9-d75e1dd7d124
 
