@@ -13,8 +13,8 @@ which would make the comparison self-referential.
 |---|---|
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
-| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3, 5, 6) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch5.py`, `capture_batch6.py` in this directory |
+| Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3, 5, 6), 2026-12-10 (batch 7) |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py` in this directory |
 
 ## Regenerating
 
@@ -75,6 +75,19 @@ deliberately — never to make a failing Go test pass.
   undated row, a non-object row, an unreadable store, both `role: agent` cases with
   their `role: human` / headless controls, an absent and a blank `role`, a resumed
   agent row, a row failing both classes, and two offenders in sorted order.
+- `worker_sessions.json` (`capture_batch7.py`) — the live-worker count over HTTP, and
+  the only fixture that serves **two** routes: `session-ledger` (identity) and
+  `session-heartbeat` (liveness), each with its own status so a case failing one is
+  distinguishable from a case failing the other. 15 cases pin `--count`, `--list` and
+  `--populations`: a single worker, a ledger-only row, a ghost row (`live: true` with
+  no `state`), an explicit `manager`, an absent `role`, a resumed worker, two workers,
+  label sorting, an empty fleet, a `cluster` source, the four-mode split with its
+  manager, an unknown mode reading as interactive, both unreadable endpoints, and the
+  three accepted-and-ignored flags warning on stderr. Two capture settings are
+  load-bearing: `XDG_STATE_HOME` is a **fresh directory per case** (the `--count`
+  fallback to the last successful count would otherwise turn both `unreadable_*` cases
+  into a stale success), and `SUPERVISOR_SESSIONS_DIR` is empty so the capturing host's
+  own sessions never enter a fixture.
 
 ## Known, intentional deviations
 

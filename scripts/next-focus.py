@@ -524,7 +524,7 @@ def read_capacity(live, target, plugin):
     try:
         if live is None:
             live = int(subprocess.run(
-                [sys.executable, str(script_dir / "worker-sessions.py"), "--count"],
+                ["claude-wrapper", "worker-sessions", "--count"],
                 capture_output=True, text=True, timeout=30).stdout.strip())
         if target is None:
             target = int(subprocess.run(

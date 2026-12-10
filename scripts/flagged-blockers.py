@@ -533,9 +533,9 @@ def read_slot(run=None):
     """
     run = run or _run_bounded
 
-    def one(script, *args):
+    def one_command(argv):
         try:
-            res = run([sys.executable, os.path.join(HERE, script), *args])
+            res = run(argv)
         except Exception:  # noqa: BLE001 — a hung or missing script is an unknown read
             return None
         out = (res.stdout or "").strip()
@@ -548,7 +548,10 @@ def read_slot(run=None):
         except ValueError:
             return None
 
-    count = one("worker-sessions.py", "--count")
+    def one(script, *args):
+        return one_command([sys.executable, os.path.join(HERE, script), *args])
+
+    count = one_command(["claude-wrapper", "worker-sessions", "--count"])
     return {"count": count if isinstance(count, int) else None, "target": one("worker-target.py")}
 
 

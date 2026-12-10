@@ -191,7 +191,7 @@ fleet_board = _load("fleet_board", "fleet-board.py")
 ATTENTION_DIR = _declared_wait.STATE
 
 APPROVED = os.path.join(HERE, "approved-not-started.py")
-WORKER_SESSIONS = os.path.join(HERE, "worker-sessions.py")
+WORKER_SESSIONS = ["claude-wrapper", "worker-sessions"]
 WORKER_TARGET = os.path.join(HERE, "worker-target.py")
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -716,7 +716,7 @@ def collect(tasks_dir, today, approved_json=None, attention_dir=None, topics_dir
 
 def capacity():
     """(live, target) — `target` is None for `unlimited`; (None, None) on a failed read."""
-    live_raw, live_err = run_scalar([sys.executable, WORKER_SESSIONS, "--count"])
+    live_raw, live_err = run_scalar([*WORKER_SESSIONS, "--count"])
     target_raw, target_err = run_scalar([sys.executable, WORKER_TARGET])
     if live_err or target_err:
         return None, None
