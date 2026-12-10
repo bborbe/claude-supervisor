@@ -1,13 +1,12 @@
 ---
-status: failed
+status: completed
 spec: [008-session-census-tick]
 execution_id: claude-supervisor-census-exec-020-spec-008-session-classification
 dark-factory-version: v0.201.3
 created: "2026-12-09T18:45:10Z"
 queued: "2026-12-09T22:17:27Z"
 started: "2026-12-10T11:52:33Z"
-completed: "2026-12-10T11:58:38Z"
-lastFailReason: 'validate completion report: completion report status: partial'
+completed: "2026-12-10T12:01:43Z"
 ---
 
 # Session classification sources: registry entrypoint, anchor pages, derived kind
