@@ -77,7 +77,7 @@ CONSTANT_NAME = "maxWorkerSoft"
 #: The two read commands a tick needs to compare live against target. A file that runs one
 #: and not the other is measuring one side of the comparison and remembering the other,
 #: which is check (d)'s whole subject.
-COUNT_INSTRUMENT = "worker-sessions.py --count"
+COUNT_INSTRUMENT = "worker-sessions --count"
 TARGET_INSTRUMENT = "worker-target.py"
 
 

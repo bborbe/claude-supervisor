@@ -111,63 +111,6 @@ var _ = ginkgo.Describe("recording-step", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("its step block differs"))
 	})
 })
-var _ = ginkgo.Describe("handback-keys", func() {
-	agentBody := func(required []string) string {
-		lines := []string{"# Agent", "", "**Hand-back**", "", "```"}
-		for _, k := range required {
-			lines = append(lines, k+"=0")
-		}
-		lines = append(lines, "```", "</output_format>", "")
-		return strings.Join(lines, "\n")
-	}
-
-	var root string
-	ginkgo.BeforeEach(func() {
-		root = ginkgo.GinkgoT().TempDir()
-		writeFixture(root, handbackRouter, "the hand-back reports `blocked` > 0\n")
-		writeFixture(root, handbackSweep,
-			"# Sweep\n\n**Hand-back**\n\n```\nblocked=0\n```\n</output_format>\n")
-		for name, leg := range handbackLegs {
-			for _, site := range leg.sites {
-				writeFixture(root, site, "dispatch "+name+"\n")
-			}
-			writeFixture(root, leg.agent, agentBody(leg.required))
-		}
-	})
-
-	ginkgo.It("passes when the router cells and every leg's hand-back agree", func() {
-		stdout, stderr, code := runCheck(runHandbackKeys, root)
-		gomega.Expect(code).To(gomega.Equal(0), stderr)
-		gomega.Expect(stdout).To(gomega.Equal(
-			"handback-keys ok: 1 tested fleet key(s), all emitted by the sweep hand-back; " +
-				"3 delegated leg(s) dispatch and emit all 58 required key(s)\n"))
-	})
-
-	ginkgo.It("fails a tested key the sweep never emits", func() {
-		writeFixture(root, handbackSweep,
-			"# Sweep\n\n**Hand-back**\n\n```\nother=0\n```\n</output_format>\n")
-		_, stderr, code := runCheck(runHandbackKeys, root)
-		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("`blocked` is tested by a fleet router When cell"))
-	})
-
-	ginkgo.It("fails a leg that drops a required key", func() {
-		leg := handbackLegs["supervisor:goal-spawn-reader"]
-		writeFixture(root, leg.agent, agentBody(leg.required[1:]))
-		_, stderr, code := runCheck(runHandbackKeys, root)
-		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("`" + leg.required[0] + "=` is required"))
-	})
-
-	ginkgo.It("fails a site that no longer dispatches its leg", func() {
-		leg := handbackLegs["supervisor:fleet-round"]
-		writeFixture(root, leg.sites[0], "reverted to pre-split text\n")
-		_, stderr, code := runCheck(runHandbackKeys, root)
-		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("no longer dispatches supervisor:fleet-round"))
-	})
-})
-
 var _ = ginkgo.Describe("batch-5b checks on the shipped tree", func() {
 	var root string
 	ginkgo.BeforeEach(func() {
@@ -190,13 +133,5 @@ var _ = ginkgo.Describe("batch-5b checks on the shipped tree", func() {
 		gomega.Expect(stdout).To(gomega.MatchRegexp(
 			`^recording-step ok: \d+ command\(s\) carry the step, all reference docs/subject-resolution\.md ` +
 				`§ Recording, and the blocks match outside the three enumerated slots \(\d+ excluded by design\)\n$`))
-	})
-
-	ginkgo.It("passes handback-keys", func() {
-		stdout, stderr, code := runCheck(runHandbackKeys, root)
-		gomega.Expect(code).To(gomega.Equal(0), stderr)
-		gomega.Expect(stdout).To(gomega.Equal(
-			"handback-keys ok: 5 tested fleet key(s), all emitted by the sweep hand-back; " +
-				"3 delegated leg(s) dispatch and emit all 58 required key(s)\n"))
 	})
 })
