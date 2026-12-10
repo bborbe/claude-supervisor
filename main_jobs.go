@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -485,6 +486,15 @@ func mountManagerDrive(
 		LiveWorkers: liveWorkers,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
+
+	// The board's targeted session termination: a take-over stops the session it
+	// replaces here instead of scanning `ps` and signalling a pid itself. It is
+	// deliberately NOT the stop route above — a stop clears a page's `running` and
+	// its close refuses a mid-turn or gate-held child, while a take-over exists to
+	// reach exactly those. Contract: docs/terminate-endpoint.md.
+	mux.Handle("/api/1.0/terminate", handler.Terminate(
+		sessionterminate.New(sessionterminate.ProcessSignaler{}),
+	))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
 	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
