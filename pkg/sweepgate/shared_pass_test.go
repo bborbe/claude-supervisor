@@ -135,6 +135,9 @@ var _ = ginkgo.Describe("shared reads change no output", func() {
 		// fresh state so it reads as a change, and the state path is the one thing
 		// the rendered output is allowed to name differently.
 		root := ginkgo.GinkgoT().TempDir()
+		// Tick persists the fleet snapshot; point it at the temp root so a spec
+		// never rewrites the operator's own store.
+		ginkgo.GinkgoT().Setenv("FLEET_SNAPSHOT_PATH", filepath.Join(root, "fleet-snapshot.json"))
 		plainCfg := sharedPassConfig("Parity Topic")
 		plainCfg.StateDir = filepath.Join(root, "plain-state")
 		sharedCfg := plainCfg
