@@ -52,8 +52,8 @@ check-changelog-unreleased-fold:
 changelog-archive:
 	@python3 scripts/changelog-archive.py
 
-check-spawn-mode:
-	@python3 scripts/check-spawn-mode.py
+check-spawn-mode: $(CHECK_BIN)
+	@$(CHECK_BIN) spawn-mode
 
 check-spawn-keys:
 	@python3 scripts/check-spawn-keys.py
@@ -69,8 +69,8 @@ check-open-hand-run: $(CHECK_BIN)
 check-worker-target: $(CHECK_BIN)
 	@$(CHECK_BIN) worker-target
 
-check-recording-step:
-	@python3 scripts/check-recording-step.py
+check-recording-step: $(CHECK_BIN)
+	@$(CHECK_BIN) recording-step
 
 check-bucket-clause: $(CHECK_BIN)
 	@$(CHECK_BIN) bucket-clause
@@ -116,14 +116,14 @@ check-manager-proposal-row: $(CHECK_BIN)
 check-checkbox-regex-drift:
 	@python3 scripts/check-checkbox-regex-drift.py
 
-check-handback-keys:
-	@python3 scripts/check-handback-keys.py
+check-handback-keys: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-keys
 
 # The hand-back contract's ≤ 1 KB cap was prose only until 2026-11-17 — every leg could exceed
 # it on every round and nothing failed. This measures each registered leg's own `<output_format>`
 # fence (minus the lines the contract declares variable) against the cap.
-check-handback-size:
-	@python3 scripts/check-handback-size.py
+check-handback-size: $(CHECK_BIN)
+	@$(CHECK_BIN) handback-size
 
 # The round's hand-back must read the gate's exit code. Pins that the `check-handback-size.py`
 # invocation is not piped, captures `gate_rc=$?`, and is not deleted — an unread `$?` is silent.
@@ -133,11 +133,11 @@ check-round-gate-exit-code: $(CHECK_BIN)
 check-round-overlap: $(CHECK_BIN)
 	@$(CHECK_BIN) round-overlap
 
-check-drive-ledger-writes:
-	@python3 scripts/check-drive-ledger-writes.py
+check-drive-ledger-writes: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-ledger-writes
 
-check-drive-audit-budget:
-	@python3 scripts/check-drive-audit-budget.py
+check-drive-audit-budget: $(CHECK_BIN)
+	@$(CHECK_BIN) drive-audit-budget
 
 check-topic-sweep-budget:
 	@python3 scripts/check-topic-sweep-budget.py
