@@ -404,6 +404,9 @@ func main() {
 	if runOneShotMode(ctx, f.sweepGate, f.fleetPusher, *f.attentionURL) {
 		return
 	}
+	// The crashed-managers scan is a second one-shot: it never builds the
+	// supervisor. It exits the process when its mode flag is set.
+	maybeRunCrashedManagers(ctx)
 	// The unclaimable-tasks render is another one-shot: it reads, prints and exits.
 	maybeRunUnclaimableTasks(ctx)
 	// The expired-defer count is another one-shot: it reads, prints and exits.
@@ -1059,7 +1062,9 @@ func startFleetFaces(
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
 		ledger, pkg.NewKeepaliveVerdicts(registry, supervisor.List, heartbeats.Rows))
-	mountManagerDrive(mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers)
+	stopper := mountManagerDrive(
+		mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers,
+	)
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
@@ -1081,7 +1086,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name),
+			attentionURL, stalls.For(family.Vault.Name), stopper,
 		)
 	}, ledger, registry, now)
 

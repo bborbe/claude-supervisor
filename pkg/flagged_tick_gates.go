@@ -50,6 +50,15 @@ func (t *FlaggedTick) progressStalledHold(
 	if sweepgate.OpenBoxCount(row.Met) < 1 {
 		return "", false
 	}
+	// A row whose session directory is gone has no artifact to stall on: the
+	// session is absent, not doing nothing. Arming the clock for it would hold the
+	// row behind a timer that can never clear — the clock reads a `# Progress`
+	// hash, and a session that no longer exists will never write one. Returning
+	// before the tracker is what keeps the clock unarmed; leaving the row eligible
+	// is the honest response to a session that vanished.
+	if t.sessionStoreGone(ctx, row) {
+		return "", false
+	}
 	// A session that ended WITHOUT an exit record — a reboot, a crash, a killed
 	// child — is not evidence that the row is doing nothing: it is evidence that
 	// the thing that was doing the work was destroyed. Such a row is given one
