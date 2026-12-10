@@ -1,0 +1,86 @@
+{
+  "description": "Parity fixture for scripts/spawn-route-guard.py, captured before its deletion. Each case is a hook payload plus the (decision, reason) the Python returned for it; the Go port must return the same pair. `pages` are materialised under a temporary vault root, and `role_map` becomes the role map the guard reads.",
+  "role_map": {
+    "Hold": {
+      "window_id": 7
+    }
+  },
+  "pages": {
+    "private-personal/25 Tasks/Agent Row.md": "---\nclaude_session_id: aaaaaaaa-1111-2222-3333-444444444444\nrole: agent\n---\n",
+    "private-personal/25 Tasks/Roleless Row.md": "---\nclaude_session_id: bbbbbbbb-1111-2222-3333-444444444444\nmode: headless\n---\n",
+    "private-personal/25 Tasks/Manager Row.md": "---\nclaude_session_id: cccccccc-1111-2222-3333-444444444444\nrole: manager\n---\n",
+    "private-personal/24 Goals/Manager Goal.md": "---\nclaude_session_id: dddddddd-1111-2222-3333-444444444444\n---\n"
+  },
+  "cases": [
+    {
+      "name": "not a spawn",
+      "command": "ls -la",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "allow",
+      "reason": "not-a-spawn"
+    },
+    {
+      "name": "hold window, space separator",
+      "command": "wezterm cli spawn --window-id 7",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "deny",
+      "reason": "hold-window:7"
+    },
+    {
+      "name": "hold window, equals separator",
+      "command": "wezterm cli spawn --window-id=7",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "deny",
+      "reason": "hold-window:7"
+    },
+    {
+      "name": "another window",
+      "command": "wezterm cli spawn --window-id 9",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "allow",
+      "reason": "no-arm-fired"
+    },
+    {
+      "name": "agent row resumed as a tab",
+      "command": "wezterm cli spawn --resume aaaaaaaa-1111-2222-3333-444444444444",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "deny",
+      "reason": "agent-tab:aaaaaaaa"
+    },
+    {
+      "name": "roleless task is an agent row",
+      "command": "wezterm cli spawn --resume bbbbbbbb-1111-2222-3333-444444444444",
+      "session_id": "bbbbbbbb-1111-2222-3333-444444444444",
+      "decision": "deny",
+      "reason": "agent-tab:bbbbbbbb"
+    },
+    {
+      "name": "manager row is not an agent",
+      "command": "wezterm cli spawn --resume cccccccc-1111-2222-3333-444444444444",
+      "session_id": "cccccccc-1111-2222-3333-444444444444",
+      "decision": "allow",
+      "reason": "no-arm-fired"
+    },
+    {
+      "name": "roleless goal page is not an agent",
+      "command": "wezterm cli spawn --resume dddddddd-1111-2222-3333-444444444444",
+      "session_id": "dddddddd-1111-2222-3333-444444444444",
+      "decision": "allow",
+      "reason": "no-arm-fired"
+    },
+    {
+      "name": "no page claims the session",
+      "command": "wezterm cli spawn --resume eeeeeeee-1111-2222-3333-444444444444",
+      "session_id": "eeeeeeee-1111-2222-3333-444444444444",
+      "decision": "allow",
+      "reason": "no-arm-fired"
+    },
+    {
+      "name": "spawn with irregular whitespace",
+      "command": "wezterm   cli  spawn --window-id 7",
+      "session_id": "aaaaaaaa-1111-2222-3333-444444444444",
+      "decision": "deny",
+      "reason": "hold-window:7"
+    }
+  ]
+}
