@@ -112,6 +112,19 @@ func LivenessOracle(
 			}
 		}
 
+		// ⚠️ The transcript tree is listed ONCE here and every id is answered from
+		// that snapshot. A listing per id walked the whole tree once per session
+		// and kept this endpoint from answering at all (2026-12-11: 194 handlers
+		// parked in `readdir`, a 20 s curl got zero bytes).
+		transcriptIdle := transcriptFunc(ctx, transcript)
+
+		// A client that has gone gets no answer: the listing above stops on
+		// cancellation, and computing verdicts nobody will read is the work this
+		// check exists to skip.
+		if ctx.Err() != nil {
+			return
+		}
+
 		verdicts := pkg.OracleVerdicts(pkg.OracleRequest{
 			SessionIDs:       ids,
 			Rows:             rows,
@@ -121,28 +134,33 @@ func LivenessOracle(
 			StoreReadable:    rowsReadable,
 			ClusterReachable: reachable,
 			Holder:           holderFunc(table),
-			Transcript:       transcriptFunc(ctx, transcript),
+			Transcript:       transcriptIdle,
 		})
 		writeJSON(resp, http.StatusOK, verdicts)
 	})
 }
 
-// holderFunc closes over the request's process table.
+// holderFunc closes over the request's process table and ONE index built from
+// it.
 //
 // The table is captured by value and never written, so concurrent requests each
-// hold their own and no synchronisation is needed.
+// hold their own and no synchronisation is needed. The index is what keeps the
+// endpoint affordable: the oracle answers every id the store carries, and
+// re-parsing the process table per id was 14.45 % of an 8 s profile plus most of
+// its GC (2026-12-11).
 func holderFunc(table pkg.PsTable) func(string) (pkg.OracleHolderState, string) {
+	index := pkg.NewHolderIndex(table)
 	return func(sid string) (pkg.OracleHolderState, string) {
-		return pkg.HolderFromTable(table, sid)
+		return index.Lookup(table, sid)
 	}
 }
 
-// transcriptFunc adapts an optional source to the request's per-id lookup.
+// transcriptFunc takes the request's one transcript snapshot and adapts it to
+// the per-id lookup. It is called once per request, never once per id.
 func transcriptFunc(ctx context.Context, transcript pkg.OracleTranscriptSource) func(string) *time.Duration {
 	if transcript == nil {
 		return nil
 	}
-	return func(sid string) *time.Duration {
-		return transcript.Idle(ctx, sid)
-	}
+	snapshot := transcript.Snapshot(ctx)
+	return snapshot.Idle
 }

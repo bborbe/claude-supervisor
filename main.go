@@ -945,6 +945,12 @@ func newMux(
 		Tabs:        pkg.NewTabClient(""),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
+	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
+	// every pane read and write here instead of shelling out to `wezterm cli`.
+	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|text} acts.
+	paneDriver := pkg.NewWeztermPaneDriver("")
+	mux.Handle("/api/1.0/panes", handler.Panes(paneDriver))
+	mux.Handle("/api/1.0/panes/", handler.Pane(paneDriver))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.

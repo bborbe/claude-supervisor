@@ -386,7 +386,27 @@ func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	for _, line := range strings.Split(string(stdout), "\n") {
+	return parsePSStart(string(stdout))
+}
+
+// parsePSStart reads `ps -o pid=,lstart=` output and returns the first usable start time.
+//
+// Split out of readPIDStart so it can be parity-asserted against the Python's own parse
+// without spawning `ps`: the fixture is captured `ps` output, which is the only input this
+// function has.
+//
+// Two refusals carry the weight. A line whose first field is not all digits is skipped
+// rather than parsed, because `ps` prints a header and an error message on some paths and
+// neither is a pid. A line whose remainder is not a ctime is skipped too — and a skipped
+// line is the safe direction here, because the caller reads "no answer" as UNKNOWN, while
+// inventing a start time would let a caller resume onto a live session.
+//
+// ⚠️ **`time.Local`, not `time.UTC`.** `ps` prints in the host's zone, so this side of the
+// comparison must read it the same way. The other side — a registry record's `procStart` —
+// is UTC, and `RecordStartEpoch` tags it as such; the two are never string-comparable, and
+// that asymmetry is the whole reason both functions exist.
+func parsePSStart(stdout string) (int64, bool) {
+	for _, line := range strings.Split(stdout, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -394,8 +414,6 @@ func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
 		if !allDigits(fields[0]) {
 			continue
 		}
-		// `ps` prints in the host's LOCAL zone; ParseInLocation reads it as local,
-		// which is exactly what is wanted on this side of the comparison.
 		startStr := strings.Join(fields[1:], " ")
 		parsed, parseErr := time.ParseInLocation(ctimeLayout, startStr, time.Local)
 		if parseErr != nil {
