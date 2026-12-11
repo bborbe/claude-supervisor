@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.446.0
+## Unreleased
 
 - feat: **the worker keep-alive decides in Go, and its Python is deleted.** `pkg.WorkerKeepaliveDecider` ports `scripts/worker-keepalive.py`'s ladder rung for rung — terminal / operator-stop / parked / defer / no-open-boxes / goal-or-topic owner / no-recorded-id / liveness / progress-capped resume — and `newWorkerDecisions` calls it instead of execing the script. The record half was already native (`pkg/worker_keepalive_record.go`) and keeps writing the Python's ledger shape, so the cap counts across the cutover. Parity is pinned by `pkg/worker_keepalive_parity_test.go`, which replays 12 fixtures through both implementations and goes red when the Go predicate is broken. `scripts/worker-keepalive.py` and `scripts/tests/test_worker_keepalive.py` are deleted; `keeper-census.py` reports the worker leg as compiled-in, and `test_standdown_order.py` / `test_defer_date.py` drop their now-Go coverage. Task: 363d206c-f21c-414c-bd63-08d228b84491
+
+## v0.446.0
 
 - feat: **`goals_section` and `declares` ported from `scripts/owner.py` into `pkg/ownership`.** `GoalsSection` returns the lines under `## Goals` up to the next level-1/2 heading, and a `###` subsection stays INSIDE the section — a topic page groups its goals under `### Lever …` headings, and an any-heading rule ends the section at the first of them. `Declares` counts only a `-`/`*` bullet whose FIRST wikilink is the goal, so a prose retraction inside the section does not read as a declaration, and compares case-insensitively as Obsidian resolves links. Asserted against the Python's own output (`testdata/owner_goals_golden.jsonl`, 14 rows) by `goals_test.go`. No caller re-pointed; `owner.py` stays until its last loader moves.
 
