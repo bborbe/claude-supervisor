@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `jump-visited.json` moves out of `~/.claude/state` — `scripts/jump.py`'s `VISITED_PATH` now resolves `$XDG_STATE_HOME/claude-supervisor/jump-visited.json` (default `~/.local/state/…`), with a new `JUMP_VISITED_PATH` override. One-file slice: no Go file and no other script names the path (the earlier reader list matched the word "visited", not the file). Change set: `scripts/jump.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: `fleet-keeper` moves out of `~/.claude/state` in both languages — `pkg/fleetkeeper.ConfigFromEnv` and `scripts/fleet-keeper.py` now resolve `$XDG_STATE_HOME/claude-supervisor/fleet-keeper` (default `~/.local/state/…`); `SUPERVISOR_FLEET_KEEPER_DIR` still wins. The Go default is computed from the same lookup that reads the override, so the daemon honours `XDG_STATE_HOME` exactly as the script does rather than hard-coding one branch. Change set: `pkg/fleetkeeper/config.go`, `scripts/fleet-keeper.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: `stalled-tab` moves out of `~/.claude/state` — `scripts/stalled-tab-restart.py`'s `STATE_DIR` now resolves `$XDG_STATE_HOME/claude-supervisor/stalled-tab` (default `~/.local/state/…`); `SUPERVISOR_STALLED_TAB_STATE` still wins. One-file slice: the `pkg/keepalive_stalled_tabs` and `pkg/sweepgate` hits name the script, not the folder, and no other script resolves the path. Change set: `scripts/stalled-tab-restart.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
