@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 )
 
 // regressionGoal is one goal whose round refreshes its regression sweep.
@@ -73,7 +75,7 @@ func (g *RegressionSweepGuard) Applies(input Input) bool {
 // Evaluate launches the sweep for every matching goal whose receipt exists.
 func (g *RegressionSweepGuard) Evaluate(input Input) Decision {
 	command, _ := input.BashCommand()
-	receipts := filepath.Join(os.Getenv("HOME"), ".claude", "state", "manager-receipts")
+	receipts := roundreadings.ReceiptsDir()
 	for _, goal := range regressionGoals {
 		if !strings.Contains(command, goal.Goal) {
 			continue

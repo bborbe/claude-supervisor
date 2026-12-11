@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `manager-receipts` moves out of `~/.claude/state` in **both languages** — `scripts/manager-receipt.py` writes it and `pkg/roundreadings.ReceiptsDir()` (used by the regression-sweep guard) reads it, so the two had to move together. Both now resolve under `$XDG_STATE_HOME/claude-supervisor/manager-receipts` (default `~/.local/state/…`); the Go side gained a `stateRoot()` that honours `XDG_STATE_HOME`, because a Python-only move would have made the script and the daemon read different directories the moment that variable is set. `MANAGER_RECEIPT_STATE_DIR` still overrides both. Change set: `scripts/manager-receipt.py`, `pkg/roundreadings/tracked.go`, `pkg/hook/guard_regression_sweep.go`, `pkg/hook/guards_test.go`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: `worker-question-router.py` keeps its own record outside `~/.claude/state` — its `worker-question-router` directory now resolves under `$XDG_STATE_HOME/claude-supervisor/` (default `~/.local/state/…`). Its `attention` marker writes are untouched: that folder belongs to the attention store. Change set: `scripts/worker-question-router.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: `task-claims.json` moves out of `~/.claude/state` — `task-claim.py` (writer) and `approved-not-started.py` (reader) now resolve it under `$XDG_STATE_HOME/claude-supervisor/task-claims.json` (default `~/.local/state/…`). Both keep the existing `SUPERVISOR_TASK_CLAIMS` override, so a caller pinning a path still works. Change set: `scripts/task-claim.py`, `scripts/approved-not-started.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F

@@ -998,7 +998,7 @@ var _ = Describe("RegressionSweepGuard", func() {
 
 	It("launches the sweep when the goal's round writes its receipt", func() {
 		blockedLogHome(func(home string) {
-			dir := home + "/.claude/state/manager-receipts"
+			dir := home + "/.local/state/claude-supervisor/manager-receipts"
 			Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
 			Expect(os.WriteFile(dir+"/throughput-is-measured-as-goals-delivered-per-week-at-"+
 				"bounded-operator-attention.json", []byte("{}\n"), 0o600)).To(Succeed())
@@ -1010,7 +1010,7 @@ var _ = Describe("RegressionSweepGuard", func() {
 
 	It("does nothing when the receipt is missing", func() {
 		blockedLogHome(func(home string) {
-			Expect(os.MkdirAll(home+"/.claude/state/manager-receipts", 0o700)).To(Succeed())
+			Expect(os.MkdirAll(home+"/.local/state/claude-supervisor/manager-receipts", 0o700)).To(Succeed())
 			guard.Evaluate(roundInput())
 			Expect(started).To(BeEmpty())
 		})
