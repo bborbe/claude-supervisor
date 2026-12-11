@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **two fleet-board readers run as Go.** `fleet-colours.py` → `pkg/fleetcolours` (the session-colour census, with the panes-read unknown kept distinct from a measured zero) and `live-workers.py` → `pkg/liveworkers` (the headless-worker heartbeat store, with the three-state live/unknown verdict and the cluster reachability marker). Task: cc599657-dbf3-4887-8d8f-db26369c0482
+
 ## v0.448.2
 
 - feat: **two fleet-board readers run as Go.** `fleet-colours.py` → `pkg/fleetcolours` (the session-colour census, with the panes-read unknown kept distinct from a measured zero) and `live-workers.py` → `pkg/liveworkers` (the headless-worker heartbeat store, with the three-state live/unknown verdict and the cluster reachability marker). Task: cc599657-dbf3-4887-8d8f-db26369c0482
