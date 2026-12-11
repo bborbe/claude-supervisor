@@ -67,7 +67,7 @@ declares. Rule: `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Session roles.
 never rejected. Parse it out of `$ARGUMENTS` before resolving the subject.
 
 **The tick is one number, used twice.** Pass the clamped seconds to `ScheduleWakeup`'s
-`delaySeconds`, and the *same* seconds to `manager-liveness.py --arm --interval`.
+`delaySeconds`, and the *same* seconds to `manager-liveness --arm --interval`.
 
 ## Arguments
 
@@ -125,7 +125,7 @@ Print `Tracked (N): <goal> · <goal> …` at manager start, and **re-print it wh
 declaration read changes it**. Membership is never widened mid-run; the subject and branch
 detection resolve **once** at manager start, never per wakeup.
 
-4b. **⚠️ The phase precondition — a loop arms only a subject at `phase: execution`.** Having found the page, run `${CLAUDE_PLUGIN_ROOT}/docs/subject-resolution.md` § *The phase precondition* **before arming anything**: run `claude-wrapper phase-precondition --page "<page>" --branch topic`: `run-gate` → doc § *Second exception*, steps 0–3; `refuse` → print the refusal naming `/vault-cli:execute-topic "<subject>"` and **STOP** — arm no cadence, record no arm, write no `status`, and **record the stand-down with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/manager-liveness.py --stop --subject "<subject>" --branch topic`**. ⚠️ **`planning`, `todo` and an absent `phase:` are all refusals** unless `run-gate`. ⚠️ **Say plainly that the operator re-runs this command after the flip** — the refusal ends the loop, so no cadence is left running to carry the retry. The round carries the same rule: a refused loop stops rather than re-arming, because a re-arming refusal keeps recording liveness and would hide the subject from the armed-set check. ⚠️ **The loop never writes `phase:`; it runs the gate only on `run-gate`** — else the operator runs it. ⚠️ **The rule, the refusal shape, the version-drift rationale and the eight-command scope table live in the doc — read them there; they are not restated here.**
+4b. **⚠️ The phase precondition — a loop arms only a subject at `phase: execution`.** Having found the page, run `${CLAUDE_PLUGIN_ROOT}/docs/subject-resolution.md` § *The phase precondition* **before arming anything**: run `claude-wrapper phase-precondition --page "<page>" --branch topic`: `run-gate` → doc § *Second exception*, steps 0–3; `refuse` → print the refusal naming `/vault-cli:execute-topic "<subject>"` and **STOP** — arm no cadence, record no arm, write no `status`, and **record the stand-down with `claude-wrapper manager-liveness --stop --subject "<subject>" --branch topic`**. ⚠️ **`planning`, `todo` and an absent `phase:` are all refusals** unless `run-gate`. ⚠️ **Say plainly that the operator re-runs this command after the flip** — the refusal ends the loop, so no cadence is left running to carry the retry. The round carries the same rule: a refused loop stops rather than re-arming, because a re-arming refusal keeps recording liveness and would hide the subject from the armed-set check. ⚠️ **The loop never writes `phase:`; it runs the gate only on `run-gate`** — else the operator runs it. ⚠️ **The rule, the refusal shape, the version-drift rationale and the eight-command scope table live in the doc — read them there; they are not restated here.**
 
 5. **Confirm no manager already owns this subject — before arming anything.** `ListAgents`
    for `<Topic> Manager`. Hit → print its name and age and **stop**. Miss → re-read the
@@ -145,7 +145,7 @@ detection resolve **once** at manager start, never per wakeup.
    the same motion, right after the arm call:**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
+   claude-wrapper manager-liveness \
      --arm --resume --subject "<topic>" --branch topic --interval <the clamped seconds just armed>
    ```
 
@@ -159,7 +159,7 @@ detection resolve **once** at manager start, never per wakeup.
    erased (measured 2026-11-07 — stood down 12:13, read 12:51, restarted at 13:14). This
    loop-start arm is the one place that passes it; a round's liveness step must never.
 
-   ⚠️ **The wakeup target carries a hard ceiling — ≤10 KB — and `scripts/check-budget.py`
+   ⚠️ **The wakeup target carries a hard ceiling — ≤10 KB — and `claude-wrapper check budget`
    enforces it.** `commands/topic-drive.md` is in that checker's explicit `WAKEUP_TARGETS`
    list. Keep the round under the ceiling by moving rationale to the runbook, never by
    deleting a rule.

@@ -182,7 +182,6 @@ func openProbeScripts() *fakeScriptRunner {
 	return &fakeScriptRunner{results: map[string]ScriptResult{
 		openAnswerPathScript:           {ExitCode: 0},
 		"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-		"/scripts/topic-spawn.py":      {Stdout: "open-ok: T\n"},
 	}}
 }
 
@@ -706,7 +705,6 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 			scripts:               scripts,
 			now:                   steppingClock(),
 			managerLauncherScript: "/scripts/manager-launcher.py",
-			topicSpawnScript:      "/scripts/topic-spawn.py",
 			exitRecord:            "/scripts/exit.py",
 			sleep:                 func(time.Duration) {},
 		}
@@ -874,13 +872,10 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 	// entry both faces share, so a broken main.go wiring fails here.
 	ginkgo.It("refuses a parked row through the real reader and OpenSurface", func() {
 		f := newOpenExecutorFixture()
-		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
-		stateDir := parkStateDir(map[string]string{
-			"topic--tp.stopped": "2026-11-30T12:08:21+0100",
-		})
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
 		deps := f.deps()
 		deps.Park = NewSweepGateParkReader(
-			stateDir, fixedNow(time.Date(2026, time.November, 30, 13, 0, 0, 0, time.UTC)),
+			parkStateDir(nil), fixedNow(time.Date(2026, time.November, 30, 13, 0, 0, 0, time.UTC)),
 		)
 		surface := &OpenSurface{Executor: NewOpenExecutor(deps), Vaults: f.vaults}
 		body, err := json.Marshal(OpenRequestBody{
@@ -895,7 +890,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(resp.Verdicts).To(gomega.HaveLen(1))
 		gomega.Expect(resp.Verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(resp.Verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
-		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("topic--tp.stopped"))
+		gomega.Expect(resp.Verdicts[0].Message).To(gomega.ContainSubstring("running"))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})

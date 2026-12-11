@@ -198,7 +198,7 @@ SITE_LIST = {
     # this list already enumerates and drives. ⚠️ A dead entry is not harmless in this
     # list — it claims a mechanism exists that nothing can fail, which is the "enumerated
     # but never driven" gap the list exists to catch.
-    # added 2026-10-31 — `fleet-keeper.py`'s `wezterm` helper, behind the re-arm the fleet
+    # added 2026-10-31 — `fleet-keeper`'s `wezterm` helper, behind the re-arm the fleet
     # keeper sends into the pane its own resume just spawned (`get-text` for the bounded
     # readiness wait, `send-text` for the command and its separate submit). It keeps the
     # three states apart by returning `(rc, stdout)`: a failed or hung query is `rc != 0`,
@@ -207,7 +207,7 @@ SITE_LIST = {
     # of a prompt is not evidence of readiness. Enumerated
     # so the mechanism and this list agree; like `manager-wake.py`'s `wake` it is also an
     # ACTION, so it is deliberately not driven into the three states below.
-    ("fleet-keeper.py", "wezterm"),
+    ("fleet-keeper", "wezterm"),
     # added 2026-11-10 — `fleet-reset.py`'s three `ps` reads behind the stop leg. They are
     # PREDICATES, not read-and-render sites, and each fails CLOSED rather than empty:
     # `own_pids` protects this process and its parent even when the walk fails (so a broken

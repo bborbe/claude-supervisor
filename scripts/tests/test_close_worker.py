@@ -1325,6 +1325,13 @@ class TestPageVerdict(unittest.TestCase):
     def setUp(self):
         import datetime
         self.today = datetime.date(2026, 10, 20)
+        # `page_verdict` reads the manager tier's `.stopped` marker through
+        # `subject_stopped`, and the fake subject here is `g`. Without an isolated marker
+        # set, a real `~/.claude/state/sweep-gate/goal--g.stopped` makes every case read as
+        # stopped and `page_verdict` returns `None` — a result that depends on the
+        # developer's disk rather than on the code under test. Tests that exercise the
+        # marker re-stub via `_with_marker`.
+        self._with_marker(set())
 
     def _verdict(self, handed_off=False, kind="goal", **fm):
         return cw.page_verdict((kind, "/v/24 Goals/g.md", fm, handed_off), self.today)
@@ -1360,13 +1367,9 @@ class TestPageVerdict(unittest.TestCase):
 
     def _with_marker(self, stopped_subjects):
         """Stub the manager tier's `.stopped` marker read for (name, branch) pairs."""
-        class FakeLiveness:
-            @staticmethod
-            def is_subject_stopped(name, branch):
-                return (name, branch) in stopped_subjects
-        original = cw._manager_liveness
-        cw._manager_liveness = lambda: FakeLiveness
-        self.addCleanup(setattr, cw, "_manager_liveness", original)
+        original = cw._stopped
+        cw._stopped = lambda name, branch: (name, branch) in stopped_subjects
+        self.addCleanup(setattr, cw, "_stopped", original)
 
     def test_stopped_goal_marker_passes(self):
         """A goal stood down by `/supervisor:stop` (the `.stopped` marker) is closable."""

@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -65,5 +66,88 @@ var _ = ginkgo.Describe("the tick sets running on a flagged row that lacks it", 
 		}).NotTo(gomega.Panic())
 		gomega.Expect(setter.calls).To(gomega.HaveLen(1))
 		gomega.Expect(logged).NotTo(gomega.BeEmpty())
+	})
+})
+
+// The stand-down rung: an explicit `running: false` holds the row, `running: true`
+// opens it, and a row with NO `running` key still opens — the last case is what a
+// naive `!row.Running` hold would break, since an absent field decodes to false.
+var _ = ginkgo.Describe("the tick's stand-down rung", func() {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	decide := func(row FlaggedRow) (string, bool) {
+		reason, refused, skipped := decision(row, nil, livenessAbsent, now, false, false, false, nil)
+		gomega.Expect(refused).To(gomega.BeFalse())
+		return reason, skipped
+	}
+
+	ginkgo.It("holds an explicit running: false", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "task", Name: "stopped", Liveness: "ABSENT",
+			Running: false, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("opens an explicit running: true", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "task", Name: "running", Liveness: "ABSENT",
+			Running: true, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeFalse(), reason)
+	})
+
+	ginkgo.It("opens a row with NO running key at all", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "task", Name: "never-marked", Liveness: "ABSENT",
+			Running: false, RunningSet: false,
+		})
+		gomega.Expect(skipped).To(gomega.BeFalse(), reason)
+	})
+
+	// SC3: goals and topics take the same rung. Before the presence bit they read
+	// `RunningSet == false` always and fell through to a marker read; now a goal
+	// carrying `running: false` is held here and a goal with no key opens.
+	ginkgo.It("holds an explicit running: false on a goal", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "goal", Name: "stopped-goal", Liveness: "ABSENT",
+			Running: false, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("opens a goal with NO running key at all", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "goal", Name: "fresh-goal", Liveness: "ABSENT",
+			Running: false, RunningSet: false,
+		})
+		gomega.Expect(skipped).To(gomega.BeFalse(), reason)
+	})
+
+	ginkgo.It("holds an explicit running: false on a topic", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "topic", Name: "stopped-topic", Liveness: "ABSENT",
+			Running: false, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("ensureRunning leaves an explicit running: false alone", func() {
+		setter := &recordingRunningSetter{}
+		tick := &FlaggedTick{Running: setter, Logf: func(string, ...any) {}}
+		tick.ensureRunning(context.Background(), FlaggedRow{
+			Kind: "task", Vault: "v", Name: "Stopped", Running: false, RunningSet: true,
+		})
+		gomega.Expect(setter.calls).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("ensureRunning still writes a row with NO running key", func() {
+		setter := &recordingRunningSetter{}
+		tick := &FlaggedTick{Running: setter, Logf: func(string, ...any) {}}
+		tick.ensureRunning(context.Background(), FlaggedRow{Kind: "task", Vault: "v", Name: "NeverMarked"})
+		gomega.Expect(setter.calls).To(gomega.Equal([]string{"v/task/NeverMarked"}))
 	})
 })

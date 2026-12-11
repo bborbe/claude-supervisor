@@ -56,7 +56,7 @@ file reaches you, it is a caller bug — say so and render no row for it.
       `takeover-leg.py` at the act leg, never by a blanket probe here — so a goal page's
       `claude_session_id` is not probed in this step.
    6. **The cadence verdicts**, as `<topic> → OK | WORKING | LAPSED | IDLE | STALE | STOPPED | SLEEPING | UNARMED | INVALID | WRONG-BRANCH`, from the
-      caller's `manager-liveness.py --state --subject <topic> --branch topic --vault <vault-root>`.
+      caller's `manager-liveness --state --subject <topic> --branch topic --vault <vault-root>`.
       ⚠️ **This slot carries the TOPIC manager's cadence only.** A goal manager's cadence is
       its own, read by the takeover gate per goal (`takeover-leg.py`) at the act leg — not by
       this loop reading.

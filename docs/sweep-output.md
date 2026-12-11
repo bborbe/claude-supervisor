@@ -12,6 +12,7 @@ Every firing, no-change ticks included. **Every tick also prints a one-line live
 
 ```
 19:55 ✓ Billing — 4 tasks · 2 ⌛ · 1 🔄 · 1 ✅ · no change
+19:55 ✓ Billing — 5 tasks · 2 ⌛ · 1 🔄 · 1 🚀 (1 parked) · 1 ✅
 ```
 
 Silence is ambiguous: a quiet loop and a dead loop look identical from the outside, and the wakeup is session-scoped so it can genuinely stop — the marker answers *alive or stuck?* at a glance down the transcript. For one on-demand table without a loop, run `/supervisor:goal-status`.
@@ -19,6 +20,13 @@ Silence is ambiguous: a quiet loop and a dead loop look identical from the outsi
 **The marker leads, and the box hangs two spaces under it.** The marker line is what a glance down a long transcript catches — it says *this is a tick*, not prose — and the two-space indent nests the table beneath its own header so the two read as one block. Both are part of the frame, not decoration: a tick that drops either one stops matching every other tick in the transcript. `/supervisor:goal-status` carries **no** marker (it is a one-shot snapshot, not a tick) but indents its box the same two spaces under its own `Tracked (N):` line, so the two commands still render one table one way.
 
 ⚠️ **Do not type a leading glyph.** An earlier revision of this rule specified a literal `⏺ ` prefix; the harness already bullets assistant output with `⏺`, so a literal copy renders as `⏺ ⏺`, doubled. The marker's distinctiveness comes from its **shape** (timestamp + `✓` + topic + counts), not from a glyph the terminal supplies.
+
+⚠️ **The `🚀` count carries the parked split, and it is the only count that does.** The token is `<n> 🚀 (<m> parked)` — `1 🚀 (1 parked)` — where `<m>` counts the rows **inside `ready-to-start`** whose Status cell reads `⏸️ deferred`. Two rules make that a reconciliation rather than a second opinion:
+
+- **`<m>` is derived from the cell, never from a fresh `defer_date` read.** The `deferred` overlay is the single date authority (`agents/goal-sweep-reader.md` § step 4 *deferred*); a second parse would let the annotation and the cell disagree about the same row, which is precisely the divergence the overlay exists to prevent.
+- **`<m> ≤ <n>`, always.** Deferred rows sit in other buckets too — five of the six measured on 2026-12-10 were `orphaned` — so a tally counting every deferred row in the frame would print a number larger than its own bucket and still read as correct. A `🚀` count with no parked row prints bare, `1 🚀`; never `1 🚀 (0 parked)`, because a zero annotation on every line trains the reader to skip the one line where it is not zero.
+
+⚠️ **This is a render-only change and the classification is untouched.** A parked row stays in `ready-to-start` and stays in the tally — the overlay "changes the cell and the offer, never the classification" — so the annotation reports how many counted rows are parked; it moves nothing out of the bucket.
 
 ## The frame
 
@@ -71,7 +79,7 @@ Non-bucket dispositions: `hold` uses `⏸️ blocked/hold`; `backlog` renders wi
 
 ⚠️ **`stalled` rests on two clocks, and only one of them is rendered.** The class needs the task file's mtime unchanged for ≥2 consecutive sweeps **and** the transcript quiet past `STALL_TRANSCRIPT_SECONDS` (`scripts/who-needs-me.py`, 30 min). A session in a long turn writes its transcript continuously and edits its task page never, so the task clock alone classifies it as dead — measured 2026-10-23, when five working sessions were reported 37–59 minutes inactive and every one of those values was its **task file's** mtime age. The row's `<age>` column therefore renders the **transcript** age, read in one call as `python3 scripts/who-needs-me.py --ages <ids…>`; the task-file mtime is never rendered. The two values answer different questions on purpose — the same split `who-needs-me.py`'s `session_transcript_age()` docstring records against `fleet-sessions.py`'s `last_message_ts()`.
 
-⚠️ **The rows themselves live in `agents/fleet-sweep-reader.md`'s classification table, and getting them there cost prose.** That file sits against a **30720-byte body budget**, and `scripts/check-budget.py` refuses a new oversized body outright rather than ratcheting it — so the rows had to be **funded** by cutting existing text in the same file, not merely added. Read the table and this section together: the table names the classes and their rank order, this section says what each one means and why the ranking holds. ⚠️ **The budget is why the table is the place to look rather than this file** — and it is also why a future change wanting to add a class should expect to pay for it in that file rather than assume room exists.
+⚠️ **The rows themselves live in `agents/fleet-sweep-reader.md`'s classification table, and getting them there cost prose.** That file sits against a **30720-byte body budget**, and `claude-wrapper check budget` refuses a new oversized body outright rather than ratcheting it — so the rows had to be **funded** by cutting existing text in the same file, not merely added. Read the table and this section together: the table names the classes and their rank order, this section says what each one means and why the ranking holds. ⚠️ **The budget is why the table is the place to look rather than this file** — and it is also why a future change wanting to add a class should expect to pay for it in that file rather than assume room exists.
 
 The legend is complete — `optional` is **not** in it and gets no glyph.
 

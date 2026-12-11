@@ -38,8 +38,33 @@ func CardBuilder(cfg Config) CardFunc {
 // The sources, order and fallback rules are identical to ReadFeed; the only
 // difference is that nothing is collapsed.
 func OpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
+	if cfg.cards == nil {
+		return readOpenCards(ctx, cfg)
+	}
+	if !cfg.cards.read {
+		cfg.cards.cards, cfg.cards.err = readOpenCards(ctx, cfg)
+		cfg.cards.read = true
+	}
+	return cfg.cards.cards, cfg.cards.err
+}
+
+// cardsMemo is one pass's read of the open cards.
+//
+// Every subject of a pass builds its card from the same list, and rebuilding it
+// per subject was the daemon's largest single allocation term: measured
+// 2026-12-11 on pid 74020, `OpenCards` was 595 MB cum of a 122 MB/s
+// `alloc_space` rate — 24 % of it — while the sweep-gate's own share of CPU was
+// 1.78 %. One read per pass is the same list at a ninth of the cost.
+type cardsMemo struct {
+	read  bool
+	cards []FeedRecord
+	err   error
+}
+
+// readOpenCards is OpenCards without the pass memo.
+func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	events := map[string]FeedRecord{}
-	for _, rec := range logItems(cfg.FeedDir) {
+	for _, rec := range cfg.eventLogItems() {
 		if rec.ItemID == "" {
 			continue
 		}

@@ -26,6 +26,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/sessioncensus"
+	"github.com/bborbe/claude-supervisor/pkg/sessionterminate"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -485,8 +487,17 @@ func mountManagerDrive(
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
+	// The board's targeted session termination: a take-over stops the session it
+	// replaces here instead of scanning `ps` and signalling a pid itself. It is
+	// deliberately NOT the stop route above — a stop clears a page's `running` and
+	// its close refuses a mid-turn or gate-held child, while a take-over exists to
+	// reach exactly those. Contract: docs/terminate-endpoint.md.
+	mux.Handle("/api/1.0/terminate", handler.Terminate(
+		sessionterminate.New(sessionterminate.ProcessSignaler{}),
+	))
+
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
-	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
+	// so `fleet-keeper` can reach the guards and the ledger write without
 	// a session header.
 	mux.Handle("/api/1.0/restart", handler.Restart(rosterServer))
 	// Once at start: a park the previous daemon died in the middle of left a subject
@@ -504,7 +515,9 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 	case "render":
 		return sweepgate.Render(ctx, cfg, os.Stdout, os.Stderr)
 	case "tick":
-		exit := sweepgate.Tick(ctx, cfg, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
+		// One-shot: there is no pass around this tick, so it has no shared reads
+		// to reuse and pays the per-subject scan exactly as it always has.
+		exit := sweepgate.Tick(ctx, cfg, nil, os.Stdout, os.Stderr, sweepgate.CardBuilder(cfg))
 		if exit == sweepgate.ExitChange {
 			sweepgate.Wake(ctx, cfg, log.Printf)
 		}
@@ -631,7 +644,7 @@ func newFlaggedTick(
 		// owner and branch enrichment stays here — vault-api answers "which rows are
 		// eligible", not "may this row open now".
 		Source: pkg.VaultAPIFlaggedRowsSource{
-			Client:     pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
 			Heartbeats: heartbeats,
 			Registry:   registry,
@@ -649,11 +662,11 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
-		// The same `.stopped` and `.sleeping` markers the by-name open reads, so the
-		// tick's hold rules and the open endpoint's park rule are one decision
-		// rather than two that can disagree.
-		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
-		Running:     pkg.VaultCLIRunningSetter{},
+		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
+		// hold and the open endpoint's park rule are one decision rather than two
+		// that can disagree.
+		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
+		Running:      pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
@@ -716,7 +729,7 @@ const adoptSelf = "claude-wrapper"
 // gates have one owner. Ported from `adopt-orphans.py` (fleet-round row 4).
 //
 // ⚠️ The stores are the SCRIPT's own: `ownership-claim.py`'s file and lock, and
-// `manager-liveness.py`'s stand-down markers. A second format or a second marker
+// `manager-liveness`'s stand-down markers. A second format or a second marker
 // derivation would drift from those writers silently, which is the defect the
 // whole port exists to avoid.
 func startAdoptTick(
@@ -807,6 +820,8 @@ func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
 	sweepGate sweepGateFlags,
+	census sessionCensusFlags,
+	censusDaily sessionCensusDailyFlags,
 	families []pkg.FamilyConfig,
 ) {
 	// One gate per family: the tick is a subject's only wake source, and a gate
@@ -824,6 +839,191 @@ func startDaemonJobs(
 	// The inbox's catch-all trigger: it delivers what a turn result did not, and
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
+	// The per-minute session census. One goroutine, every read bounded.
+	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime())
+	// The day-end idle census. One goroutine, sequential, every read bounded.
+	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
+}
+
+// startSessionCensus runs the per-minute session census.
+//
+// It is one goroutine whose every read is bounded, so a slow vault or a slow
+// classifier delays the next census and nothing else. An interval of 0
+// disables it.
+func startSessionCensus(
+	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+) {
+	tick := newSessionCensusTick(flags, now)
+	if tick == nil {
+		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
+		return
+	}
+	if err := tick.Run(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("session census stopped: %v", err)
+	}
+}
+
+// startSessionCensusDaily runs the day-end census at its wall-clock time.
+func startSessionCensusDaily(
+	ctx context.Context, flags sessionCensusDailyFlags, now libtime.CurrentDateTimeGetter,
+) {
+	tick := newSessionCensusDailyTick(flags, now)
+	// Run returns only on a parse failure or a sleep error, and a cancelled
+	// context is the normal shutdown path, not a failure to report.
+	if err := tick.Run(ctx); ctx.Err() == nil {
+		log.Printf("session census daily stopped: %v", err)
+	}
+}
+
+// sessionCensusDailyDeps carries the optional overrides the wiring test
+// injects. Every field defaults to the production value.
+type sessionCensusDailyDeps struct {
+	Source   sessioncensus.DailySnapshotSource
+	Activity sessioncensus.DailyActivitySource
+	Closer   sessioncensus.DailyCloserSource
+	Writer   sessioncensus.DailyEntryWriter
+}
+
+// newSessionCensusDailyTick builds the production tick.
+func newSessionCensusDailyTick(
+	flags sessionCensusDailyFlags, now libtime.CurrentDateTimeGetter,
+) *sessioncensus.DailyTick {
+	return newSessionCensusDailyTickWith(flags, now, sessionCensusDailyDeps{})
+}
+
+// newSessionCensusDailyTickWith builds the production tick with optional
+// overrides.
+//
+// Every interface field is set to its production implementation: a zero-value
+// field is a defect, not a default — a nil source or writer would panic on the
+// first tick, which is exactly the run the entry cannot lose.
+func newSessionCensusDailyTickWith(
+	flags sessionCensusDailyFlags,
+	now libtime.CurrentDateTimeGetter,
+	deps sessionCensusDailyDeps,
+) *sessioncensus.DailyTick {
+	tick := &sessioncensus.DailyTick{
+		Source: sessioncensus.Source{
+			Registry: pkg.NewSessionRegistry(""),
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			Now:      now,
+		},
+		Activity: sessioncensus.ActivityReader{
+			Script: expandHome("~/.local/bin/session-activity.py"),
+			Runner: sessioncensus.ExecCommandRunner{},
+		},
+		Closer: sessioncensus.CloserReader{Runner: sessioncensus.DailyExecRunner{}},
+		Writer: sessioncensus.DailyWriter{
+			Path:    expandHome(*flags.goal),
+			TempDir: expandHome("~/.claude/state/idle-census"),
+			Now:     now,
+		},
+		At:      *flags.at,
+		Carrier: sessioncensus.DailyCarrier,
+		PID:     os.Getpid(),
+		Now:     now,
+	}
+	applySessionCensusDailyDeps(tick, deps)
+	return tick
+}
+
+// applySessionCensusDailyDeps replaces the production fields a test overrides.
+// Each override is assigned only when non-nil, so a zero-value override cannot
+// blank a production collaborator.
+func applySessionCensusDailyDeps(tick *sessioncensus.DailyTick, deps sessionCensusDailyDeps) {
+	if deps.Source != nil {
+		tick.Source = deps.Source
+	}
+	if deps.Activity != nil {
+		tick.Activity = deps.Activity
+	}
+	if deps.Closer != nil {
+		tick.Closer = deps.Closer
+	}
+	if deps.Writer != nil {
+		tick.Writer = deps.Writer
+	}
+}
+
+// sessionCensusDeps carries the optional overrides the wiring test injects.
+// Every field defaults to the production value.
+type sessionCensusDeps struct {
+	Source sessioncensus.SnapshotSource
+	Tokens sessioncensus.TokenReader
+	Fleet  sessioncensus.FleetSource
+	Kills  func() *int
+	Pusher sessioncensus.Pusher
+}
+
+// newSessionCensusTick builds the production tick from the flags, or nil when
+// the interval disables it. Split out so the wiring is testable.
+func newSessionCensusTick(
+	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
+) *sessioncensus.Tick {
+	if *flags.interval <= 0 {
+		return nil
+	}
+	return newSessionCensusTickWith(flags, now, sessionCensusDeps{})
+}
+
+// newSessionCensusTickWith builds the production tick with optional overrides.
+//
+// Every interface field is set to its production implementation: a zero-value
+// field is a defect, not a default — a nil credential runner would panic on the
+// first tick, and a nil HTTP client would surface only on the first push, which
+// is exactly the minute the census must not lose.
+func newSessionCensusTickWith(
+	flags sessionCensusFlags,
+	now libtime.CurrentDateTimeGetter,
+	deps sessionCensusDeps,
+) *sessioncensus.Tick {
+	tick := &sessioncensus.Tick{
+		Source: sessioncensus.Source{
+			Registry: pkg.NewSessionRegistry(""),
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			Now:      now,
+		},
+		Tokens: sessioncensus.TokenCounter{Now: now},
+		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Kills: func() *int {
+			return sessioncensus.StartupKills(
+				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
+			)
+		},
+		Pusher: sessioncensus.PushgatewayPusher{
+			URL: *flags.pushgateway,
+			Credentials: sessioncensus.TeamVaultCredentials{
+				Runner: sessioncensus.ExecCommandRunner{},
+			},
+			Client: &http.Client{},
+		},
+		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		Now:              now,
+		Interval:         *flags.interval,
+		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
+		PushTimeout:      sessioncensus.DefaultPushTimeout,
+	}
+	applySessionCensusDeps(tick, deps)
+	return tick
+}
+
+// applySessionCensusDeps replaces the production fields a test overrides.
+func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
+	if deps.Source != nil {
+		tick.Source = deps.Source
+	}
+	if deps.Tokens != nil {
+		tick.Tokens = deps.Tokens
+	}
+	if deps.Fleet != nil {
+		tick.Fleet = deps.Fleet
+	}
+	if deps.Kills != nil {
+		tick.Kills = deps.Kills
+	}
+	if deps.Pusher != nil {
+		tick.Pusher = deps.Pusher
+	}
 }
 
 // sweepGateConfigs returns one gate config per vault family the daemon serves.

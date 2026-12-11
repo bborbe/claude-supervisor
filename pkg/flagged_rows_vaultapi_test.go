@@ -7,7 +7,6 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
-	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -256,28 +255,6 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource", func() {
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0].Role).To(gomega.Equal(RoleManager))
 		gomega.Expect(rows[0].BlockedBy).To(gomega.ConsistOf("[[Unfinished]]"))
-	})
-
-	ginkgo.It("carries a goal's stand-down marker from the list projection", func() {
-		// A goal's stop lives on the list projection (vault-api serves Stopped and
-		// StopDate on GoalItem), not the record endpoint. Before this the row carried
-		// Stopped=false for every goal, so a stood-down goal manager was resumed on
-		// ABSENT — the reasonStopped branch was starved of input.
-		stopAt := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{
-				"goal": {{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
-					Vault: "v", FlagSetBy: "operator", Stopped: true, StopDate: &stopAt}},
-			},
-		}
-
-		rows, err := source(client, nil).Rows(ctx)
-		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(rows).To(gomega.HaveLen(1))
-		gomega.Expect(rows[0].Stopped).To(gomega.BeTrue())
-		gomega.Expect(rows[0].StopDate).NotTo(gomega.BeNil())
-		gomega.Expect(rows[0].StopDate.UTC().Format(time.RFC3339)).
-			To(gomega.Equal("2026-11-29T12:00:00Z"))
 	})
 
 	ginkgo.It("carries a goal's and topic's phase; an operator flag still opens a subject below execution", func() {
@@ -709,168 +686,74 @@ var _ = ginkgo.Describe("bounded admission path for absent goal managers", func(
 	})
 })
 
-var _ = ginkgo.Describe("SC4 probe: crash versus deliberate close", func() {
-	// The probe runs THROUGH the source adapter, not the resolver alone: it builds
-	// two goal rows from the vault-api payload and lets the adapter populate the
-	// stand-down marker. The test never sets Stopped on a row after construction —
-	// that is the whole point, because the defect was the adapter leaving it false
-	// for every goal.
-	ginkgo.It("leaves a deliberately stopped manager and resumes a crashed one", func() {
-		ctx := context.Background()
-		stopAt := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-		client := fakeVaultAPI{
-			eligible: map[string][]VaultAPIRow{
-				"goal": {
-					{
-						ID: "g-retired", Title: "Retired Goal", Status: "in_progress",
-						Vault: "v", SessionID: "s-retired", Flag: true, FlagSetBy: "operator",
-						Stopped: true, StopDate: &stopAt, Priority: 1,
-					},
-					{
-						ID: "g-crashed", Title: "Crashed Goal", Status: "in_progress",
-						Vault: "v", SessionID: "s-crashed", Priority: 1,
-					},
-				},
-			},
-			all: map[string][]VaultAPIRow{
-				"topic": {{
-					ID: "p1", Title: "A Topic", Vault: "v",
-					Goals: []string{"[[Retired Goal]]", "[[Crashed Goal]]"},
-				}},
-			},
-		}
-		src := VaultAPIFlaggedRowsSource{
+var _ = ginkgo.Describe("running presence", func() {
+	ctx := context.Background()
+
+	src := func(client VaultAPIClient) VaultAPIFlaggedRowsSource {
+		return VaultAPIFlaggedRowsSource{
 			Client:     client,
 			Supervisor: nativeSupervisor{},
-			Registry: &fakeFleetRegistry{entries: []RegistryEntry{
-				{SessionID: "topic-mgr", Name: "A Topic", PID: 1},
+			Registry:   &fakeFleetRegistry{},
+		}
+	}
+
+	ginkgo.DescribeTable("a task's presence comes from the record frontmatter",
+		func(frontmatter map[string]any, wantSet bool) {
+			client := fakeVaultAPI{
+				eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+				pages:    map[string]VaultAPIPage{"t1": taskPage(frontmatter)},
+			}
+			rows, err := src(client).Rows(ctx)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(rows).To(gomega.HaveLen(1))
+			gomega.Expect(rows[0].RunningSet).To(gomega.Equal(wantSet))
+		},
+		ginkgo.Entry("explicit false is present", map[string]any{"running": false}, true),
+		ginkgo.Entry("explicit true is present", map[string]any{"running": true}, true),
+		ginkgo.Entry("absent is not present", map[string]any{}, false),
+	)
+
+	// SC2: a goal's presence comes from the projection's `running_set`, so an
+	// explicit `running: false` — a deliberate stand-down — is distinguishable from
+	// a page with no `running` key. Before vault-api served the field, both
+	// reported `RunningSet == false` and a stopped goal had to be held by a marker.
+	ginkgo.It("a goal's presence comes from the projection's running_set", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"goal": {
+				{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
+				{ID: "g2", Title: "Unmarked Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator"},
 			}},
 		}
-
-		rows, err := src.Rows(ctx)
+		rows, err := src(client).Rows(ctx)
 		gomega.Expect(err).To(gomega.BeNil())
 		byName := map[string]FlaggedRow{}
 		for _, row := range rows {
 			byName[row.Name] = row
 		}
-		retired, ok := byName["Retired Goal"]
-		gomega.Expect(ok).To(gomega.BeTrue())
-		crashed, ok := byName["Crashed Goal"]
-		gomega.Expect(ok).To(gomega.BeTrue())
-
-		// The adapter itself populated the marker from the payload.
-		gomega.Expect(retired.Stopped).To(gomega.BeTrue(),
-			"the adapter must read a goal's stand-down from the list projection")
-		gomega.Expect(retired.StopDate).ToNot(gomega.BeNil())
-		gomega.Expect(crashed.Stopped).To(gomega.BeFalse())
-
-		// verdictWord projects `decision`'s three-way outcome onto the criterion's
-		// vocabulary. The distinction that matters is leave vs refuse: on the
-		// pre-fix tree the crashed row is refused, which is the broken state this
-		// task exists to remove.
-		verdictWord := func(row FlaggedRow) string {
-			_, refused, skipped := decision(row, nil, livenessAbsent, time.Now(), false, false, false, nil, nil)
-			switch {
-			case refused:
-				return "refuse"
-			case skipped:
-				return "leave"
-			default:
-				return "resume"
-			}
-		}
-
-		stoppedVerdict := verdictWord(retired)
-		absentVerdict := verdictWord(crashed)
-		ginkgo.GinkgoWriter.Println("verdict(stopped)=" + stoppedVerdict +
-			" verdict(absent)=" + absentVerdict)
-
-		gomega.Expect(stoppedVerdict).To(gomega.Equal("leave"),
-			"a deliberate stand-down is left alone, never reopened")
-		gomega.Expect(absentVerdict).To(gomega.Equal("resume"),
-			"a crashed manager with a recorded session is resumed")
+		gomega.Expect(byName["Stopped Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Goal"].Running).To(gomega.BeFalse())
+		gomega.Expect(byName["Unmarked Goal"].RunningSet).To(gomega.BeFalse())
 	})
-})
 
-var _ = ginkgo.Describe("populates the stand-down marker from the record frontmatter", func() {
-	var ctx context.Context
-
-	ginkgo.BeforeEach(func() { ctx = context.Background() })
-
-	source := func(client VaultAPIClient, registry SessionRegistry) VaultAPIFlaggedRowsSource {
-		return VaultAPIFlaggedRowsSource{
-			Client:     client,
-			Supervisor: nativeSupervisor{},
-			Registry:   registry,
+	ginkgo.It("a topic's presence comes from the projection's running_set", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"topic": {
+				{ID: "t1", Title: "Stopped Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
+				{ID: "t2", Title: "Unmarked Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator"},
+			}},
 		}
-	}
-
-	// stamp renders a parsed instant the way the tick will see it: a nil stamp
-	// (absent or unparseable) prints as the empty string, never a zero time.Time.
-	stamp := func(at *time.Time) string {
-		if at == nil {
-			return ""
+		rows, err := src(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
 		}
-		return at.Format(time.RFC3339Nano)
-	}
-
-	ginkgo.DescribeTable("reads the marker and both instants from the task page",
-		func(frontmatter map[string]any, expected string) {
-			client := fakeVaultAPI{
-				eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
-				pages:    map[string]VaultAPIPage{"t1": taskPage(frontmatter)},
-			}
-
-			rows, err := source(client, nil).Rows(ctx)
-			gomega.Expect(err).To(gomega.BeNil())
-			gomega.Expect(rows).To(gomega.HaveLen(1))
-
-			line := fmt.Sprintf(
-				"stopped=%t stop_date=%s flag_set_at=%s",
-				rows[0].Stopped, stamp(rows[0].StopDate), stamp(rows[0].FlagSetAt),
-			)
-			ginkgo.GinkgoWriter.Println(line)
-			gomega.Expect(line).To(gomega.Equal(expected))
-		},
-		ginkgo.Entry("all three keys, quoted forms",
-			map[string]any{
-				"flag_set_by": "operator",
-				"stopped":     "true",
-				"stop_date":   "2026-11-24T18:05:33+01:00",
-				"flag_set_at": "2026-11-24T19:36:58.408271+01:00",
-			},
-			"stopped=true stop_date=2026-11-24T18:05:33+01:00 flag_set_at=2026-11-24T19:36:58.408271+01:00",
-		),
-		ginkgo.Entry("unquoted YAML bool",
-			map[string]any{
-				"flag_set_by": "operator",
-				"stopped":     true,
-				"stop_date":   "2026-11-24T18:05:33+01:00",
-				"flag_set_at": "2026-11-24T19:36:58.408271+01:00",
-			},
-			"stopped=true stop_date=2026-11-24T18:05:33+01:00 flag_set_at=2026-11-24T19:36:58.408271+01:00",
-		),
-		ginkgo.Entry("none",
-			map[string]any{"flag_set_by": "operator"},
-			"stopped=false stop_date= flag_set_at=",
-		),
-		ginkgo.Entry("unparseable stop_date",
-			map[string]any{
-				"flag_set_by": "operator",
-				"stopped":     "true",
-				"stop_date":   "not-a-date",
-				"flag_set_at": "2026-11-24T19:36:58.408271+01:00",
-			},
-			"stopped=true stop_date= flag_set_at=2026-11-24T19:36:58.408271+01:00",
-		),
-		ginkgo.Entry("unparseable flag_set_at",
-			map[string]any{
-				"flag_set_by": "operator",
-				"stopped":     "true",
-				"stop_date":   "2026-11-24T18:05:33+01:00",
-				"flag_set_at": "not-a-time",
-			},
-			"stopped=true stop_date=2026-11-24T18:05:33+01:00 flag_set_at=",
-		),
-	)
+		gomega.Expect(byName["Stopped Topic"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Topic"].Running).To(gomega.BeFalse())
+		gomega.Expect(byName["Unmarked Topic"].RunningSet).To(gomega.BeFalse())
+	})
 })

@@ -112,17 +112,42 @@ func servedSetMaxAge(interval time.Duration) time.Duration {
 	return interval + serveGrace
 }
 
-// nextRefreshStart is when the read after one that began at `prev` starts: exactly
-// one tick interval later.
+// firstReadRetry is how soon a failed read is retried while this process has no
+// live read yet. A full interval is the wrong wait there: the tick serves a set
+// a previous process read and publishes no count until a read lands, and the
+// common failure — vault-api restarting alongside this daemon — clears within a
+// minute or two. Measured 2026-12-10: the seibert-brogrammers family (5 m
+// interval) published nothing for 21 min across one wrapper start because every
+// read fell in a vault-api restart and the next was a full interval away.
+const firstReadRetry = 30 * time.Second
+
+// nextReadStart is when the read after one that began at `started` starts.
+//
+// Before the first live read (`live` false) it is started + retry.
+// After it, it is the first point of the tick grid — anchor + k·interval −
+// serveGrace — after `started`. A read that started on the grid therefore runs
+// again exactly one interval later.
 //
 // The read's own cost is deliberately NOT an input. A schedule derived from the
 // cost drifts: subtracting the duration from the wait makes start-to-start
 // `interval - lead`, so the read fires more often than the tick and slides out
-// of phase. Start-to-start is the tick interval, full stop; a read slower than
-// `serveGrace` lands after its tick, which then serves the previous set and
-// reports its age via `rows_age=` rather than being hidden.
-func nextRefreshStart(prev time.Time, interval time.Duration) time.Time {
-	return prev.Add(interval)
+// of phase. A read slower than `serveGrace` lands after its tick, which then
+// serves the previous set and reports its age via `rows_age=` rather than
+// being hidden.
+func nextReadStart(
+	anchor, started time.Time, interval, retry time.Duration, live bool,
+) time.Time {
+	if !live {
+		return started.Add(retry)
+	}
+	first := anchor.Add(interval - serveGrace)
+	if started.Before(first) {
+		return first
+	}
+	// Constant time: the number of whole grid steps already at or before started,
+	// plus one, lands on the first grid point strictly after it.
+	k := started.Sub(first)/interval + 1
+	return first.Add(k * interval)
 }
 
 // The refusal and skip reasons, named so the log line is greppable and so a
@@ -181,15 +206,15 @@ const (
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
 	reasonForeignVault = ReasonForeignVault
-	// reasonStopped marks a row the operator deliberately stood down: its
-	// stop_date is newer than its flag_set_at, so the stand-down outranks the
-	// reopen. A nil stamp is fail-closed.
+	// reasonStopped marks a row the operator deliberately stood down: the page
+	// carries an explicit `running: false`. It is the only stand-down now that the
+	// stop mark is gone, and it outranks every derived state.
 	reasonStopped = "stopped"
 	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
 	// marker names a FUTURE instant. The by-name open has always honoured that
 	// marker (`OpenParkSleeping`); the tick did not, so a slept goal read `open`
 	// from `/openable` while every open refused it `parked` — the same
-	// tick-versus-open disagreement `reasonStopped` closed for `.stopped`.
+	// tick-versus-open disagreement the `.stopped` marker once had.
 	reasonSleeping = "sleeping"
 	// reasonSleepingUnreadable marks a row whose `.sleeping` marker could not be
 	// read. The row is HELD (the open path fails closed on the same read) but it is
@@ -472,11 +497,10 @@ type FlaggedTick struct {
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
 	Ledger LedgerReader
-	// StopMarkers reads the sweep-gate `.stopped` and `.sleeping` marker instants,
-	// so the tick decides the marker files and the page's `stopped` field with the
-	// same predicates the by-name open runs. Nil falls back to the page field
-	// alone, which is what a test that predates this field gets.
-	StopMarkers StopMarkerReader
+	// SleepMarkers reads the sweep-gate `.sleeping` marker instant, so the tick
+	// holds a slept row exactly as the by-name open does. Nil disables the read,
+	// which is what a test that predates this field gets.
+	SleepMarkers SleepMarkerReader
 	// Running sets `running: true` on an operator-flagged row that lacks it, before
 	// the row opens. The flag still starts work; it does so by setting the field the
 	// tick reads. Nil disables the write.
@@ -573,6 +597,10 @@ type FlaggedTick struct {
 	// It is a field rather than only a constant so a test can drive the
 	// abandonment path without waiting the production two minutes.
 	ReadTimeout time.Duration
+	// FirstReadRetry is how soon a failed read is retried before this process
+	// has landed a live read, defaulting to firstReadRetry. A field for the same
+	// reason as ReadTimeout: a test drives the retry path in milliseconds.
+	FirstReadRetry time.Duration
 	// Logf defaults to log.Printf.
 	Logf func(format string, args ...any)
 
@@ -881,9 +909,13 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	// late `saveFlaggedCache`. Observed as "unlinkat … directory not empty" in
 	// the send-timeout spec even after that spec joined Run itself.
 	refreshDone := make(chan struct{})
+	// firstLive carries one signal: the first read this process landed. The tick
+	// runs on it at once, so the count it withheld (`no-read-since-start`) is
+	// published when the read lands rather than up to one interval later.
+	firstLive := make(chan struct{}, 1)
 	go func() {
 		defer close(refreshDone)
-		t.refreshLoop(ctx, cache, interval, stateDir)
+		t.refreshLoop(ctx, cache, interval, stateDir, firstLive)
 	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -894,6 +926,7 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 			<-refreshDone
 			return ctx.Err()
 		case <-ticker.C:
+		case <-firstLive:
 		}
 	}
 }
@@ -960,16 +993,23 @@ func (t *FlaggedTick) seedCacheFromDisk(
 
 // refreshLoop keeps the row set warm, off the tick's critical path.
 //
-// The first read starts serveGrace before the SECOND tick, not at the first: a
-// read that starts on a tick finishes after it, so that tick would serve a set
-// read a moment earlier and the next tick would serve one read before it — the
-// two-interval wait this phase-lock exists to remove. Every later read starts
-// one interval after the previous one, so start-to-start is exactly the tick
-// interval and the read begins serveGrace before the tick it feeds.
+// The first read starts at once: until a read lands in THIS process the tick
+// either skips or serves a set a previous process read and withholds its count
+// (`no-read-since-start`), so there is nothing to protect by waiting. A failed
+// read before the first success retries after firstReadRetry rather than a full
+// interval — see nextReadStart. Once a read has landed, every read starts
+// serveGrace before a tick, so the set a tick serves was read shortly before it.
 func (t *FlaggedTick) refreshLoop(
 	ctx context.Context, cache *flaggedRowCache, interval time.Duration, stateDir string,
+	firstLive chan<- struct{},
 ) {
-	next := t.now().Add(interval - serveGrace)
+	anchor := t.now()
+	next := anchor
+	live := false
+	retry := t.FirstReadRetry
+	if retry <= 0 {
+		retry = firstReadRetry
+	}
 	for {
 		if wait := next.Sub(t.now()); wait > 0 {
 			select {
@@ -985,17 +1025,21 @@ func (t *FlaggedTick) refreshLoop(
 		// down exactly on the slow reads.
 		cache.store(rows, err, t.now().Sub(started), started)
 		if err == nil {
+			if !live {
+				// Buffered with room for exactly this one send, so it never blocks.
+				firstLive <- struct{}{}
+			}
+			live = true
 			// Persist only a successful read, and treat a failed write as a lost
 			// optimisation rather than a tick failure: the in-process cache still
 			// serves this process, and only the next start pays for it.
 			if saveErr := saveFlaggedCache(ctx, stateDir, rows, started); saveErr != nil {
 				t.logf("flagged-tick cache save failed: %v", saveErr)
 			}
+		} else if !live {
+			t.logf("flagged-tick read retry in %s: no live read since start", retry)
 		}
-		// One interval after this read started, never one interval after it
-		// finished: the latter adds the read's cost to the cadence every cycle and
-		// slides the read out of phase with the tick.
-		next = nextRefreshStart(started, interval)
+		next = nextReadStart(anchor, started, interval, retry, live)
 	}
 }
 
@@ -1206,30 +1250,12 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
-	// The stand-down is decided from ONE rule over two sources, so read the
-	// sweep-gate `.stopped` marker here and hand it to the same predicate the open
-	// endpoint runs. A marker read failure HOLDS the row: Park refuses on the same
-	// read, so reopening here would hand the row an open that is then refused.
-	var markerStop *time.Time
-	if t.StopMarkers != nil {
-		stop, err := t.StopMarkers.StopInstant(ctx, row.Kind, row.Name)
-		if err != nil {
-			// Fail closed, matching the open path: Park refuses on the same read,
-			// so reopening here would hand the row an open that is then refused.
-			t.logf("flagged-tick: stop marker read failed, holding row=%s: %v", row.Key(), err)
-			return reasonStopped, rowSkipped, false
-		}
-		markerStop = stop
-	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
-	// precedence matches `Park` exactly: stopped, then sleeping, then defer.
+	// precedence matches `Park` exactly: sleeping, then defer.
 	var sleepUntil *time.Time
-	// Only read the sleep marker when the stand-down does not already hold the row:
-	// a stopped row must report `stopped`, and an unreadable `.sleeping` file must
-	// not mask that with `sleeping-unreadable`.
-	if t.StopMarkers != nil && !standDownHolds(row, markerStop) {
-		sleep, err := t.StopMarkers.SleepUntil(ctx, row.Kind, row.Name)
+	if t.SleepMarkers != nil {
+		sleep, err := t.SleepMarkers.SleepUntil(ctx, row.Kind, row.Name)
 		if err != nil {
 			// Fail closed for the OPEN (hold the row), but report a reason that
 			// classifies as broken: an unreadable marker is not a wait.
@@ -1238,7 +1264,7 @@ func (t *FlaggedTick) classify(
 		}
 		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, markerStop, sleepUntil); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
 		}
@@ -1570,7 +1596,9 @@ func (t *FlaggedTick) openPending(
 // already carries `running`. Best-effort — a failure is logged and the open
 // proceeds.
 func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
-	if row.Running || t.Running == nil || !row.OperatorNamed() {
+	// An explicit `running: false` is the operator's stand-down and is left alone;
+	// only an ABSENT field is set, so the tick does not overwrite a stop.
+	if row.Running || (row.RunningSet && !row.Running) || t.Running == nil || !row.OperatorNamed() {
 		return
 	}
 	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
@@ -1743,7 +1771,6 @@ func decision(
 	fresh bool,
 	retryNotLanded bool,
 	admitStaleSpawn bool,
-	markerStop *time.Time,
 	sleepUntil *time.Time,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
@@ -1752,17 +1779,16 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down outranks every derived state. A row whose stop
-	// instant is newer than its flag_set_at was stopped after it was flagged and
-	// must not be reopened; only a flag strictly newer than the stop reopens it.
-	// The stop instant is the later of the page's `stop_date` and the sweep-gate
-	// marker, so the marker file and the page field are decided by ONE rule.
-	if standDownHolds(row, markerStop) {
+	// The operator's stand-down: an explicit `running: false`. It outranks every
+	// derived state, exactly as `Park` orders it — running, then sleeping, then
+	// defer. Only an explicit false holds: an absent `running` reports
+	// `RunningSet == false`, which is what keeps a newly flagged row openable.
+	if row.RunningSet && !row.Running {
 		return reasonStopped, false, true
 	}
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
-	// stopped, then sleeping, then defer. A past instant falls through and the row
-	// is opened, which is what "a wait whose date has passed is not a wait" means.
+	// sleeping, then defer. A past instant falls through and the row is opened,
+	// which is what "a wait whose date has passed is not a wait" means.
 	if sleepUntil != nil && now.Before(*sleepUntil) {
 		return reasonSleeping, false, true
 	}

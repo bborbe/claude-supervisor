@@ -1447,6 +1447,22 @@ class AnswerClaimRaceTest(unittest.TestCase):
         self.assertEqual(posted.call_count, 1)
         self.assertIn("LOST:", out)
 
+    def test_a_claim_that_lands_after_the_first_reread_is_still_caught(self):
+        # The claim lands asynchronously after the card is pushed, so ONE re-read
+        # only samples that window. Measured 2026-12-09: with the single-re-read
+        # retry in v0.422.0, two sessions on that release were still refused 69
+        # times between them, every one naming their session rather than an
+        # invocation. This pins the fix: the claim arrives on the third read, and
+        # the answer must still go through.
+        unclaimed = dict(self.ITEM)
+        claimed = dict(self.ITEM, can_release=True, invocation_id="inv-late")
+        posts = [_claim_conflict(), {"answered_at": "t", "answered_by": "manager"}]
+        rc, out, posted, fetched = self._run([unclaimed, unclaimed, claimed], posts)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(posted.call_count, 2)
+        self.assertEqual(posted.call_args.kwargs["invocation_id"], "inv-late")
+        self.assertEqual(fetched.call_count, 3, "two misses then the claim")
+
     def test_a_repost_that_conflicts_again_reports_the_second_refusal(self):
         # The retry is bounded at one: a hook that claims after the re-read too is
         # reported, never papered over with a third attempt.

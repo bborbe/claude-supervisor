@@ -80,27 +80,34 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. There is no `running` list filter — vault-api rejects one as `unknown_filter` — so the source reads it off the unfiltered list and unions those rows into the eligible set (`unionRunning` in `pkg/flagged_rows_vaultapi.go`) |
 
-**`running` is the preferred reopen signal; the stop mark is still read as its
-fallback.** The read is dual, and both halves are live on this branch:
+**Every kind — task, goal and topic — is held by `running: false` alone.** The
+`.stopped` marker read is gone from the tick and from the by-name open:
 
-- `pkg/flagged_tick.go` still runs `standDownHolds` / `stopOutranksFlag` /
-  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and still wires
-  `StopMarkers` (`main_jobs.go`).
-- `pkg/open_park.go`'s `stopPark` prefers the page's `running: false` and falls
-  back to the legacy `stopped`/`stop_date` fields and the
-  `<kind>--<slug>.stopped` marker.
+- `pkg/flagged_tick.go` runs no `standDownHolds` / `stopOutranksFlag` /
+  `latestStop` over `stopped`/`stop_date`/`flag_set_at`, and wires only
+  `SleepMarkers` (the `.sleeping` read) in `main_jobs.go`. The goal/topic
+  `StopMarkers` field and its read are deleted.
+- `pkg/open_park.go`'s `Park` reads the page's `running: false`, then the
+  `.sleeping` marker, then `defer_date`. It reads no marker file.
 
-So a leftover `stopped: true` / `stop_date` on a page, or a leftover `.stopped`
-file, **still holds a row**. Removing the fallback belongs to
-[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]],
-not here.
+Presence comes from vault-api on both paths: a task's from its record endpoint's
+raw frontmatter, a goal's or topic's from the list projection's `running_set`
+(vault-api, the release carrying `running_set`). `RunningSet` is what makes the hold safe — an absent
+`running` key is not a stand-down, so a newly flagged row still opens.
+
+So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
+nothing on any kind** — the mark is inert. Deleting the marker files and page
+fields is [[Cutover Sets running on Every Open Session and Deletes the .stopped
+Files]]'s job. (The keep-alive's own wake guard in `pkg/subject_state.go` also
+stats a `.stopped` marker; that reader is the Cutover row's, not this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
 opened is not reopened after a Stop until the flag sets `running` again. The
-stop-marker, stand-down and clear-flag steps are gone; the legacy
-`stopped`/`stop_date`/`.stopped` READERS stay until
-[[Cutover Sets running on Every Open Session and Deletes the .stopped Files]].
+stop-marker, stand-down and clear-flag steps are gone, and so are the legacy
+`stopped`/`stop_date`/`.stopped` readers (this branch); only the files and page
+fields remain for [[Cutover Sets running on Every Open Session and Deletes the
+.stopped Files]] to delete.
 The two mechanisms to keep a row down are a future `defer_date` and
 `status: hold`.
 
@@ -126,8 +133,9 @@ refused → blocked → stopped → sleeping → held → liveness
 
 - **refused** — a non-empty `refused` list (provenance, or `manager-row`).
 - **blocked** — a non-empty `blocked_by` list.
-- **stopped** — `standDownHolds` over the legacy `stopped`/`stop_date` and the
-  `.stopped` marker (the fallback described above).
+- **stopped** — an explicit `running: false` (`RunningSet && !Running`), on every
+  kind. An absent `running` key does not reach this rung, so a newly flagged row
+  still opens.
 - **sleeping** — a future `.sleeping` instant.
 - **held** — `heldStateReason`: `awaiting-approval` for an unflagged `todo` row,
   then `deferred` for a future `defer_date`.
