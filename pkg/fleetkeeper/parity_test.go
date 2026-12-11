@@ -430,14 +430,10 @@ var _ = ginkgo.Describe("the fleet-keeper parity", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		stubs := map[string]string{
 			"attention-ask.py": attentionStub,
-			// ⚠️ BOTH names, and that is the honest state of the migration rather
-			// than belt-and-braces: the PYTHON reference (`fleet-keeper.py`) now
-			// calls `liveness-oracle.py`, while the GO port still execs
-			// `session-liveness.py`. One stub body serves both, because both ask the
-			// same question — the exit code. Drop the old name once the Go port is
-			// repointed, which is PR 4's work.
+			// One name now: the Go port was repointed to `liveness-oracle.py` in the
+			// same change that deletes `session-liveness.py`, so the both-names
+			// bridge this sandbox carried is no longer needed.
 			"liveness-oracle.py":  livenessStub,
-			"session-liveness.py": livenessStub,
 			"manager-liveness.py": managerStub,
 		}
 		for name, body := range stubs {

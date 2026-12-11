@@ -397,7 +397,7 @@ func a2aLivenessDefaultProbes(scriptsDir string) A2ALivenessProbes {
 			return ids, true
 		},
 		Liveness: func(ctx context.Context, sessionID string) (int, bool) {
-			return a2aLivenessRunPythonCode(ctx, dir, "session-liveness.py", "--check", sessionID)
+			return a2aLivenessRunPythonCode(ctx, dir, "liveness-oracle.py", "--check", sessionID)
 		},
 		Ledger: func(ctx context.Context, endpoint string) ([]map[string]interface{}, bool) {
 			return a2aLivenessReadLedger(ctx, endpoint)

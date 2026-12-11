@@ -518,7 +518,7 @@ class SessionLivenessTableTest(unittest.TestCase):
         # ⚠️ `session-liveness.py` is hyphenated, so it cannot be `import`ed by name —
         # `spec_from_file_location` is the only route, and it is the same one `load()` uses.
         spec = importlib.util.spec_from_file_location(
-            "session_liveness", str(_HERE.parent / "session-liveness.py")
+            "session_liveness", str(_HERE.parent / "liveness-oracle.py")
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

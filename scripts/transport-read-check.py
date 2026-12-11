@@ -77,7 +77,7 @@ SITE_LIST = {
     # table could not be read (UNKNOWN, never ABSENT), `[]` means read-and-empty (the only
     # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
     # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
-    ("session-liveness.py", "_ps_table"),
+    ("liveness-oracle.py", "_ps_table"),
     ("stop-probe.py", "gate_processes"),
     # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
     # `ps -o args=` per child, asking whether a backgrounded command is still running.
