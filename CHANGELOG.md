@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **two fleet-board readers run as Go.** `fleet-sessions.py` → `pkg/fleetsessions` (the one-pass task index and the age formatter) and `who-needs-me.py`'s `session_transcript_age` family → `pkg/transcriptage` (the one-listing transcript index, the absent-vs-unreadable split of `inf` against `unknown`, the prefix resolver that refuses to guess between two matching ids, and the `--ages` row). Task: cc599657-dbf3-4887-8d8f-db26369c0482
+- feat: **two fleet-board readers run as Go.** `fleet-colours.py` → `pkg/fleetcolours` (the session-colour census, with the panes-read unknown kept distinct from a measured zero) and `live-workers.py` → `pkg/liveworkers` (the headless-worker heartbeat store, with the three-state live/unknown verdict and the cluster reachability marker). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 
 ## v0.449.2
 
