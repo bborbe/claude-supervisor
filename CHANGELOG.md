@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.453.1
 
 - perf: **the flagged tick reads the index once per tick instead of three times, and the openable route stops re-listing per request.** `Rows`, `ClosableRows` and `DeferredRows` each ran their own `ListAll` per kind, so one tick downloaded the whole vault nine times; `HTTPVaultAPIClient.ListAll` was the daemon's largest allocator at **3 426 MB cumulative (20.75 % of alloc_space, 22.8 MB/s)** over a 150 s window measured 2026-12-11. `pkg.FlaggedRowSnapshot` carries the eligible rows, the close set and the deferred count out of ONE read, and the tick's row cache holds the whole snapshot. `GET /api/1.0/openable` served `Source.Rows` per request, so a manager polling once a minute re-downloaded the vault every minute; it now serves a row set cached for **5 s**, bounded rather than permanent — a request after the TTL lists again, and a failed read is not cached. Behaviour is unchanged: a source that cannot snapshot is still read per consumer through the same optional interfaces, and a set restored from disk still falls back to the source for the two derived halves. Change set: `pkg/flagged_rows_vaultapi.go`, `pkg/flagged_tick.go`, `pkg/flagged_tick_ledger.go`, `pkg/flagged_row_state.go`, `pkg/auto_close.go`, `pkg/openable.go`, `pkg/flagged_snapshot_test.go`, `pkg/flagged_cache_test.go`, `pkg/flagged_tick_test.go`, `CHANGELOG.md`. Task: c65adc3c-ee67-4eaa-958c-88753ce68777
 
