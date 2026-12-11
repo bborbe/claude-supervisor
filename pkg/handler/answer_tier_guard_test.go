@@ -5,7 +5,6 @@
 package handler_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,58 +16,15 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 )
 
-// permissionTierTestScript is the probe path the fixtures wire. It matches no real
-// file: the runner is a fake, and a real path would invite a spec that silently
-// depends on the operator's marketplace clone.
-const permissionTierTestScript = "/scripts/permission-tier.py"
-
-// fakeTierScripts answers the permission-tier probe with a fixed result.
-type fakeTierScripts struct {
-	result pkg.ScriptResult
-	calls  [][]string
-}
-
-func (f *fakeTierScripts) RunScript(
-	_ context.Context, name string, args ...string,
-) (pkg.ScriptResult, error) {
-	f.calls = append(f.calls, append([]string{name}, args...))
-	return f.result, nil
-}
-
-func (f *fakeTierScripts) RunScriptWithStdin(
-	_ context.Context, _ string, name string, args ...string,
-) (pkg.ScriptResult, error) {
-	f.calls = append(f.calls, append([]string{name}, args...))
-	return f.result, nil
-}
-
-func operatorTierProbe() pkg.ScriptResult {
-	return pkg.ScriptResult{
-		ExitCode: 0,
-		Stdout:   `{"tier":"operator","form":"cluster-unknown-env","reason":"operator-only form: cluster-unknown-env"}`,
-	}
-}
-
-func managerTierProbe() pkg.ScriptResult {
-	return pkg.ScriptResult{ExitCode: 0, Stdout: `{"tier":"manager","form":null,"reason":"manager"}`}
-}
-
 // SC1 — the REST `answer` route was the third unguarded answer surface. A manager
 // that reached a park over REST settled an operator-tier gate with no tier check.
 // The route now applies the same guard as answer_permission, before the answer
 // lands.
 var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
-	var (
-		scripts *fakeTierScripts
-		guard   pkg.PermissionTierGuard
-	)
+	var guard pkg.PermissionTierGuard
 
 	ginkgo.BeforeEach(func() {
-		scripts = &fakeTierScripts{result: managerTierProbe()}
-		guard = pkg.PermissionTierGuard{
-			Scripts:              scripts,
-			PermissionTierScript: permissionTierTestScript,
-		}
+		guard = pkg.PermissionTierGuard{}
 	})
 
 	// postAnswer drives the answer route with the wired guard.
@@ -80,7 +36,6 @@ var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
 	}
 
 	ginkgo.It("refuses an operator-tier park before the answer lands", func() {
-		scripts.result = operatorTierProbe()
 		sup := &fakeSupervisor{question: &pkg.Question{
 			RequestID: "r1",
 			Kind:      pkg.AnswerKindPermission,
@@ -102,7 +57,7 @@ var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
 			RequestID: "r1",
 			Kind:      pkg.AnswerKindPermission,
 			ToolName:  "Bash",
-			Input:     map[string]any{"command": "ls -la"},
+			Input:     map[string]any{"command": "git status"},
 		}}
 
 		recorder := postAnswer(sup, `{"request_id":"r1","behavior":"allow"}`)
@@ -116,7 +71,7 @@ var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
 			RequestID: "other",
 			Kind:      pkg.AnswerKindPermission,
 			ToolName:  "Bash",
-			Input:     map[string]any{"command": "ls -la"},
+			Input:     map[string]any{"command": "git status"},
 		}}
 
 		recorder := postAnswer(sup, `{"request_id":"r1","behavior":"allow"}`)
@@ -126,10 +81,9 @@ var _ = ginkgo.Describe("REST answer route permission-tier guard", func() {
 		gomega.Expect(sup.answerCalls).To(gomega.Equal(0))
 	})
 
-	// An unwired guard refuses: the daemon cannot prove an operator-tier gate is
-	// safe to answer, so it must not answer one.
-	ginkgo.It("refuses an operator-tier park when the guard is unwired", func() {
-		scripts.result = operatorTierProbe()
+	// An empty guard still refuses an operator-tier park: the classifier is the
+	// fail-closed half, and the allowlist only ever widens `manager`.
+	ginkgo.It("refuses an operator-tier park with no allowlist entries", func() {
 		guard = pkg.PermissionTierGuard{}
 		sup := &fakeSupervisor{question: &pkg.Question{
 			RequestID: "r1",

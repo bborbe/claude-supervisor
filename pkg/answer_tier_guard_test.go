@@ -7,127 +7,77 @@ package pkg
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
-// permissionTierTestScript is the probe path the fixtures wire. It matches no
-// real file: the runner is a fake, and a real path would invite a spec that
-// silently depends on the operator's marketplace clone.
-const permissionTierTestScript = "/scripts/permission-tier.py"
-
-func operatorTierProbe() ScriptResult {
-	return ScriptResult{ExitCode: 0, Stdout: `{"tier":"operator","form":"cluster-unknown-env","reason":"operator-only form: cluster-unknown-env"}`}
+// operatorQuestion classifies `operator` through the real classifier: a bare
+// `kubectl` is `cluster-unknown-env`, because its environment cannot be resolved.
+func operatorQuestion() *Question {
+	return &Question{
+		ToolName: "Bash",
+		Input:    map[string]any{"command": "kubectl apply -f x.yaml"},
+	}
 }
 
-func managerTierProbe() ScriptResult {
-	return ScriptResult{ExitCode: 0, Stdout: `{"tier":"manager","form":null,"reason":"manager"}`}
+// managerQuestion classifies `manager`: git is never `allowlist`.
+func managerQuestion() *Question {
+	return &Question{ToolName: "Bash", Input: map[string]any{"command": "git status"}}
 }
 
 var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer path", func() {
 	var (
 		ctx        context.Context
-		scripts    *fakeScriptRunner
 		supervisor *toolSupervisor
 		server     *RosterToolServer
 	)
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			permissionTierTestScript: managerTierProbe(),
-		}}
 		supervisor = &toolSupervisor{live: make(chan Event, 64)}
-		server = &RosterToolServer{
-			Supervisor:           supervisor,
-			Scripts:              scripts,
-			PermissionTierScript: permissionTierTestScript,
-		}
+		server = &RosterToolServer{Supervisor: supervisor}
 	})
 
 	ginkgo.Describe("permissionTierRefusal", func() {
 		// SC3 — an operator-tier park is refused, and the refusal names the reason.
 		ginkgo.It("refuses an operator-tier park and names the reason", func() {
-			scripts.results[permissionTierTestScript] = operatorTierProbe()
-			refusal := server.permissionTierRefusal(ctx, &Question{
-				ToolName: "Bash",
-				Input:    map[string]any{"command": "kubectl apply -f x.yaml"},
-			})
+			refusal := server.permissionTierRefusal(ctx, operatorQuestion())
 			gomega.Expect(refusal).To(gomega.ContainSubstring("operator-tier"))
 			gomega.Expect(refusal).To(gomega.ContainSubstring("cluster-unknown-env"))
 		})
 
 		// The guard is not a blanket refusal: a manager-tier park is answerable.
 		ginkgo.It("allows a manager-tier park", func() {
-			refusal := server.permissionTierRefusal(ctx, &Question{
-				ToolName: "Bash",
-				Input:    map[string]any{"command": "ls -la"},
-			})
-			gomega.Expect(refusal).To(gomega.BeEmpty())
+			gomega.Expect(server.permissionTierRefusal(ctx, managerQuestion())).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("allows an allowlist-tier park", func() {
-			scripts.results[permissionTierTestScript] = ScriptResult{ExitCode: 0, Stdout: `{"tier":"allowlist"}`}
-			refusal := server.permissionTierRefusal(ctx, &Question{
-				ToolName: "Read",
-				Input:    map[string]any{"file_path": "/x"},
-			})
-			gomega.Expect(refusal).To(gomega.BeEmpty())
+			server.PermissionTierEntries = []permissiontier.AllowlistEntry{
+				{Tool: "Bash", Prefix: "ls"},
+			}
+			gomega.Expect(server.permissionTierRefusal(ctx, &Question{
+				ToolName: "Bash", Input: map[string]any{"command": "ls -la"},
+			})).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("has no refusal when there is no park", func() {
 			gomega.Expect(server.permissionTierRefusal(ctx, nil)).To(gomega.BeEmpty())
 		})
 
-		// It calls the probe with the park's own input on stdin, never argv.
-		ginkgo.It("passes a Bash command on stdin, never argv", func() {
-			_ = server.permissionTierRefusal(ctx, &Question{
-				ToolName: "Bash",
-				Input:    map[string]any{"command": "ls -la"},
-			})
-			gomega.Expect(scripts.calls).To(gomega.ContainElement(
-				[]string{openPython, permissionTierTestScript, "--tool", "Bash", "--input", "-"},
-			))
-			gomega.Expect(scripts.stdin).To(gomega.ContainElement("ls -la"))
-		})
-
-		ginkgo.It("passes a non-Bash input as JSON on stdin, never argv", func() {
-			_ = server.permissionTierRefusal(ctx, &Question{
-				ToolName: "Write",
-				Input:    map[string]any{"file_path": "/x"},
-			})
-			gomega.Expect(scripts.calls).To(gomega.ContainElement(
-				[]string{openPython, permissionTierTestScript, "--tool", "Write", "--input", "-"},
-			))
-			gomega.Expect(scripts.stdin).To(gomega.ContainElement(`{"file_path":"/x"}`))
-		})
-
 		// Every branch refuses: a guard that failed open would answer the very gate
 		// it exists to protect.
 		ginkgo.DescribeTable("refuses rather than allowing an unclassifiable park",
-			func(mutate func(*RosterToolServer, *fakeScriptRunner), question *Question) {
-				mutate(server, scripts)
+			func(question *Question) {
 				gomega.Expect(server.permissionTierRefusal(ctx, question)).NotTo(gomega.BeEmpty())
 			},
-			ginkgo.Entry("probe not wired", func(s *RosterToolServer, _ *fakeScriptRunner) { s.Scripts = nil },
-				&Question{ToolName: "Bash", Input: map[string]any{"command": "ls"}}),
-			ginkgo.Entry("probe path empty", func(s *RosterToolServer, _ *fakeScriptRunner) { s.PermissionTierScript = "" },
-				&Question{ToolName: "Bash", Input: map[string]any{"command": "ls"}}),
-			ginkgo.Entry("prompt names no tool", func(_ *RosterToolServer, _ *fakeScriptRunner) {},
-				&Question{ToolName: "", Input: map[string]any{}}),
-			ginkgo.Entry("Bash prompt has no command", func(_ *RosterToolServer, _ *fakeScriptRunner) {},
-				&Question{ToolName: "Bash", Input: map[string]any{}}),
-			ginkgo.Entry("probe cannot run", func(_ *RosterToolServer, f *fakeScriptRunner) {
-				f.errs = map[string]error{permissionTierTestScript: stderrors.New("boom")}
-			}, &Question{ToolName: "Bash", Input: map[string]any{"command": "ls"}}),
-			ginkgo.Entry("probe exits non-zero", func(_ *RosterToolServer, f *fakeScriptRunner) {
-				f.results[permissionTierTestScript] = ScriptResult{ExitCode: 1, Stdout: "classifier error"}
-			}, &Question{ToolName: "Bash", Input: map[string]any{"command": "ls"}}),
-			ginkgo.Entry("probe returns garbage", func(_ *RosterToolServer, f *fakeScriptRunner) {
-				f.results[permissionTierTestScript] = ScriptResult{ExitCode: 0, Stdout: "not json"}
-			}, &Question{ToolName: "Bash", Input: map[string]any{"command": "ls"}}),
+			ginkgo.Entry("prompt names no tool", &Question{ToolName: "", Input: map[string]any{}}),
+			ginkgo.Entry("Bash prompt has no command", &Question{ToolName: "Bash", Input: map[string]any{}}),
+			ginkgo.Entry("command cannot be taken apart", &Question{
+				ToolName: "Bash", Input: map[string]any{"command": `echo "unterminated`},
+			}),
 		)
 	})
 
@@ -135,11 +85,9 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 	// park, so an operator-tier gate stays open on the board.
 	ginkgo.Describe("answerPermission", func() {
 		ginkgo.It("refuses an operator-tier park before the answer lands", func() {
-			scripts.results[permissionTierTestScript] = operatorTierProbe()
 			supervisor.question = &Question{
-				RequestID: "r1",
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "kubectl apply -f x.yaml"},
+				RequestID: "r1", ToolName: "Bash",
+				Input: map[string]any{"command": "kubectl apply -f x.yaml"},
 			}
 			_, err := server.answerPermission(ctx,
 				json.RawMessage(`{"agent_id":"a1","request_id":"r1","behavior":"allow"}`), "")
@@ -149,7 +97,10 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		})
 
 		ginkgo.It("answers a manager-tier park", func() {
-			supervisor.question = &Question{RequestID: "r1", ToolName: "Bash", Input: map[string]any{"command": "ls -la"}}
+			supervisor.question = &Question{
+				RequestID: "r1", ToolName: "Bash",
+				Input: map[string]any{"command": "git status"},
+			}
 			_, err := server.answerPermission(ctx,
 				json.RawMessage(`{"agent_id":"a1","request_id":"r1","behavior":"allow"}`), "")
 			gomega.Expect(err).To(gomega.BeNil())
@@ -161,9 +112,7 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		// and the worker stays parked while this call reports success.
 		ginkgo.It("carries the manager's selection into the answered question park", func() {
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindQuestion,
-				ToolName:  "AskUserQuestion",
+				RequestID: "r1", Kind: AnswerKindQuestion, ToolName: "AskUserQuestion",
 			}
 			// The marker write must not reach the real attention state dir.
 			ginkgo.GinkgoT().Setenv(AnswerMarkerDirEnv, ginkgo.GinkgoT().TempDir())
@@ -183,9 +132,7 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		// later, so it is refused before the park is settled.
 		ginkgo.It("refuses a question allow that names no selection", func() {
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindQuestion,
-				ToolName:  "AskUserQuestion",
+				RequestID: "r1", Kind: AnswerKindQuestion, ToolName: "AskUserQuestion",
 			}
 			_, err := server.answerPermission(ctx,
 				json.RawMessage(`{"agent_id":"a1","request_id":"r1","behavior":"allow"}`), "mgr-1")
@@ -199,9 +146,8 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		// park is not the answered one.
 		ginkgo.It("refuses when the request_id does not match the parked prompt", func() {
 			supervisor.question = &Question{
-				RequestID: "other",
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "ls -la"},
+				RequestID: "other", ToolName: "Bash",
+				Input: map[string]any{"command": "git status"},
 			}
 			_, err := server.answerPermission(ctx,
 				json.RawMessage(`{"agent_id":"a1","request_id":"r1","behavior":"allow"}`), "")
@@ -220,20 +166,14 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		ginkgo.BeforeEach(func() {
 			mcp = &MCPToolServer{
 				Supervisor: supervisor,
-				TierGuard: PermissionTierGuard{
-					Scripts:              scripts,
-					PermissionTierScript: permissionTierTestScript,
-				},
+				TierGuard:  PermissionTierGuard{},
 			}
 		})
 
 		ginkgo.It("refuses an operator-tier park before the answer lands", func() {
-			scripts.results[permissionTierTestScript] = operatorTierProbe()
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindPermission,
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "kubectl apply -f x.yaml"},
+				RequestID: "r1", Kind: AnswerKindPermission, ToolName: "Bash",
+				Input: map[string]any{"command": "kubectl apply -f x.yaml"},
 			}
 
 			_, err := mcp.answerPending(ctx,
@@ -249,10 +189,8 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		// refusal assertion above and break the product.
 		ginkgo.It("answers a manager-tier park", func() {
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindPermission,
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "ls -la"},
+				RequestID: "r1", Kind: AnswerKindPermission, ToolName: "Bash",
+				Input: map[string]any{"command": "git status"},
 			}
 
 			_, err := mcp.answerPending(ctx,
@@ -264,10 +202,8 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 
 		ginkgo.It("refuses when the request_id does not match the parked prompt", func() {
 			supervisor.question = &Question{
-				RequestID: "other",
-				Kind:      AnswerKindPermission,
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "ls -la"},
+				RequestID: "other", Kind: AnswerKindPermission, ToolName: "Bash",
+				Input: map[string]any{"command": "git status"},
 			}
 
 			_, err := mcp.answerPending(ctx,
@@ -278,15 +214,12 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
 		})
 
-		// An unwired guard refuses: the daemon cannot prove an operator-tier gate is
-		// safe to answer, so it must not answer one.
-		ginkgo.It("refuses an operator-tier park when the guard is unwired", func() {
-			scripts.results[permissionTierTestScript] = operatorTierProbe()
+		// An empty guard still refuses an operator-tier park: the classifier is the
+		// fail-closed half, and the allowlist only ever widens `manager`.
+		ginkgo.It("refuses an operator-tier park with no allowlist entries", func() {
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindPermission,
-				ToolName:  "Bash",
-				Input:     map[string]any{"command": "kubectl apply -f x.yaml"},
+				RequestID: "r1", Kind: AnswerKindPermission, ToolName: "Bash",
+				Input: map[string]any{"command": "kubectl apply -f x.yaml"},
 			}
 			mcp.TierGuard = PermissionTierGuard{}
 
@@ -301,9 +234,7 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 		// selection no arm has ever been tier-checked for.
 		ginkgo.It("answers an AskUserQuestion park", func() {
 			supervisor.question = &Question{
-				RequestID: "r1",
-				Kind:      AnswerKindQuestion,
-				ToolName:  "AskUserQuestion",
+				RequestID: "r1", Kind: AnswerKindQuestion, ToolName: "AskUserQuestion",
 			}
 
 			_, err := mcp.answerPending(ctx,

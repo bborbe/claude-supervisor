@@ -123,16 +123,10 @@ var _ = ginkgo.Describe("FileParkCauseReader", func() {
 var _ = ginkgo.Describe("PermissionTierGuard refusal recording", func() {
 	ginkgo.It("writes the refusal against the park it refused", func() {
 		recorder := &recordingRefusalRecorder{}
-		guard := PermissionTierGuard{
-			Scripts: &fakeScriptRunner{results: map[string]ScriptResult{
-				"/probe.py": {Stdout: `{"tier":"operator","form":"secret","reason":"operator-only form: secret"}`},
-			}},
-			PermissionTierScript: "/probe.py",
-			Recorder:             recorder,
-		}
+		guard := PermissionTierGuard{Recorder: recorder}
 		refusal := guard.Refusal(
 			context.Background(),
-			&Question{RequestID: "gate-9", ToolName: "Bash", Input: map[string]any{"command": "ls"}},
+			&Question{RequestID: "gate-9", ToolName: "Bash", Input: map[string]any{"command": "cat ~/.netrc"}},
 			"session-7",
 		)
 		gomega.Expect(refusal).To(gomega.ContainSubstring("operator-tier"))
