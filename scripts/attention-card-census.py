@@ -128,7 +128,12 @@ MANAGER_DIR = os.environ.get(
     "SUPERVISOR_WORKER_MANAGER_DIR", os.path.expanduser("~/.claude/state/worker-manager")
 )
 OUT_DIR = os.environ.get(
-    "ATTENTION_CENSUS_OUT", os.path.expanduser("~/.claude/state/attention-census")
+    "ATTENTION_CENSUS_OUT",
+    os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        "claude-supervisor",
+        "attention-census",
+    ),
 )
 
 CLASSES = (
