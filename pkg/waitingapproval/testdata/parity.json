@@ -1,114 +1,292 @@
 [
   {
     "name": "key over a three-row set",
-    "args": ["key", "--topic", "manager-layer", "--row", "a", "--row", "b", "--row", "c"],
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--row",
+      "b",
+      "--row",
+      "c"
+    ],
     "want_stdout": "49d93f365d47e1ba\n",
     "want_exit": 0
   },
   {
     "name": "key is order-independent",
-    "args": ["key", "--topic", "manager-layer", "--row", "c", "--row", "a", "--row", "b"],
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "c",
+      "--row",
+      "a",
+      "--row",
+      "b"
+    ],
     "want_stdout": "49d93f365d47e1ba\n",
     "want_exit": 0
   },
   {
     "name": "key refuses an empty row set",
-    "args": ["key", "--topic", "manager-layer"],
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer"
+    ],
     "want_stderr": "REFUSED: no --row given; an empty row set has no membership to key on\n",
     "want_exit": 2
   },
   {
     "name": "key refuses a repeated row",
-    "args": ["key", "--topic", "manager-layer", "--row", "a", "--row", "a"],
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--row",
+      "a"
+    ],
     "want_stderr": "REFUSED: the row set repeats a row; membership is a set\n",
     "want_exit": 2
   },
   {
     "name": "key refuses a topic that is not a slug",
-    "args": ["key", "--topic", "Bad Topic", "--row", "a"],
+    "args": [
+      "key",
+      "--topic",
+      "Bad Topic",
+      "--row",
+      "a"
+    ],
     "want_stderr": "REFUSED: topic 'Bad Topic' is not a slug (want ^[a-z0-9][a-z0-9._-]*$)\n",
     "want_exit": 2
   },
   {
     "name": "key refuses an empty topic",
-    "args": ["key", "--topic", "", "--row", "a"],
+    "args": [
+      "key",
+      "--topic",
+      "",
+      "--row",
+      "a"
+    ],
     "want_stderr": "REFUSED: topic '' is not a slug (want ^[a-z0-9][a-z0-9._-]*$)\n",
     "want_exit": 2
   },
   {
     "name": "verify confirms the row set's own key",
-    "args": ["verify", "--topic", "manager-layer", "--row", "a", "--row", "b", "--row", "c", "--dedup-key", "49d93f365d47e1ba"],
+    "args": [
+      "verify",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--row",
+      "b",
+      "--row",
+      "c",
+      "--dedup-key",
+      "49d93f365d47e1ba"
+    ],
     "want_stdout": "OK: 49d93f365d47e1ba is this row set's key\n",
     "want_exit": 0
   },
   {
     "name": "verify refuses the template placeholder",
-    "args": ["verify", "--topic", "manager-layer", "--row", "a", "--row", "b", "--row", "c", "--dedup-key", "<the round's waiting-approval row set>"],
+    "args": [
+      "verify",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--row",
+      "b",
+      "--row",
+      "c",
+      "--dedup-key",
+      "<the round's waiting-approval row set>"
+    ],
     "want_stderr": "REFUSED: --dedup-key is the `Card (1)` template's placeholder, not a key — derive the real one: waiting-approval-state.py key --topic <topic> --row <row> …\n",
     "want_exit": 2
   },
   {
     "name": "verify refuses a key from another row set, naming the expected one",
-    "args": ["verify", "--topic", "manager-layer", "--row", "a", "--row", "b", "--row", "c", "--dedup-key", "deadbeefdeadbeef"],
+    "args": [
+      "verify",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--row",
+      "b",
+      "--row",
+      "c",
+      "--dedup-key",
+      "deadbeefdeadbeef"
+    ],
     "want_stderr": "REFUSED: --dedup-key 'deadbeefdeadbeef' is not this row set's key (49d93f365d47e1ba) — derive it: waiting-approval-state.py key --topic <topic> --row <row> …\n",
     "want_exit": 2
   },
   {
     "name": "verify refuses an empty key",
-    "args": ["verify", "--topic", "manager-layer", "--row", "a", "--dedup-key", ""],
+    "args": [
+      "verify",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--dedup-key",
+      ""
+    ],
     "want_stderr": "REFUSED: --dedup-key is empty; derive it with `waiting-approval-state.py key --topic <topic> --row …`\n",
     "want_exit": 2
   },
   {
     "name": "read with no state recorded exits 3",
-    "args": ["read", "--topic", "manager-layer"],
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer"
+    ],
     "want_stderr": "no state recorded for manager-layer\n",
     "want_exit": 3
   },
   {
     "name": "write records the card atomically and prints the path",
-    "args": ["write", "--topic", "manager-layer", "--item-id", "abc123", "--row", "a", "--row", "b", "--row", "c", "--now", "2026-12-11T19:00:00+01:00"],
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "abc123",
+      "--row",
+      "a",
+      "--row",
+      "b",
+      "--row",
+      "c",
+      "--now",
+      "2026-12-11T19:00:00+01:00"
+    ],
     "want_stdout_suffix": "/manager-layer.json\n",
     "want_exit": 0,
     "then": {
       "name": "read prints the record complete, with the key labelled derived",
-      "args": ["read", "--topic", "manager-layer"],
+      "args": [
+        "read",
+        "--topic",
+        "manager-layer"
+      ],
       "want_stdout": "card_item_id: abc123\nposted_at:    2026-12-11T19:00:00+01:00\nrow_set:      a | b | c\nkey (derived): 49d93f365d47e1ba\n",
       "want_exit": 0
     }
   },
   {
     "name": "read --json returns the record verbatim",
-    "setup_write": {"topic": "manager-layer", "item_id": "abc123", "rows": ["a", "b", "c"], "now": "2026-12-11T19:00:00+01:00"},
-    "args": ["read", "--topic", "manager-layer", "--json"],
+    "setup_write": {
+      "topic": "manager-layer",
+      "item_id": "abc123",
+      "rows": [
+        "a",
+        "b",
+        "c"
+      ],
+      "now": "2026-12-11T19:00:00+01:00"
+    },
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer",
+      "--json"
+    ],
     "want_stdout": "{\n  \"card_item_id\": \"abc123\",\n  \"key\": \"49d93f365d47e1ba\",\n  \"row_set\": [\n    \"a\",\n    \"b\",\n    \"c\"\n  ],\n  \"posted_at\": \"2026-12-11T19:00:00+01:00\"\n}\n",
     "want_exit": 0
   },
   {
     "name": "read --json refuses an unparseable record rather than dumping it",
     "setup_raw": "not json",
-    "args": ["read", "--topic", "manager-layer", "--json"],
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer",
+      "--json"
+    ],
     "want_stderr_prefix": "REFUSED: the recorded state for manager-layer is unreadable (",
     "want_exit": 2
   },
   {
     "name": "read refuses a record whose row set is empty, --json included",
     "setup_raw": "{\"card_item_id\": \"abc123\", \"key\": \"e3b0c44298fc1c14\", \"row_set\": [], \"posted_at\": \"2026-12-11T19:00:00+01:00\"}",
-    "args": ["read", "--topic", "manager-layer", "--json"],
+    "args": [
+      "read",
+      "--topic",
+      "manager-layer",
+      "--json"
+    ],
     "want_stderr": "REFUSED: the recorded state for manager-layer is unusable (no --row given; an empty row set has no membership to key on) — nothing printed; re-post the card to rewrite it\n",
     "want_exit": 2
   },
   {
     "name": "clear removes the state and prints the topic",
-    "setup_write": {"topic": "manager-layer", "item_id": "abc123", "rows": ["a"], "now": "2026-12-11T19:00:00+01:00"},
-    "args": ["clear", "--topic", "manager-layer"],
+    "setup_write": {
+      "topic": "manager-layer",
+      "item_id": "abc123",
+      "rows": [
+        "a"
+      ],
+      "now": "2026-12-11T19:00:00+01:00"
+    },
+    "args": [
+      "clear",
+      "--topic",
+      "manager-layer"
+    ],
     "want_stdout": "cleared manager-layer\n",
     "want_exit": 0
   },
   {
     "name": "write refuses an empty item id",
-    "args": ["write", "--topic", "manager-layer", "--item-id", "", "--row", "a"],
+    "args": [
+      "write",
+      "--topic",
+      "manager-layer",
+      "--item-id",
+      "",
+      "--row",
+      "a"
+    ],
     "want_stderr": "REFUSED: --item-id is empty; the state records which card was posted\n",
+    "want_exit": 2
+  },
+  {
+    "name": "read --json with the flag before --topic still reads that topic",
+    "args": [
+      "read",
+      "--json",
+      "--topic",
+      "manager-layer"
+    ],
+    "want_stderr": "no state recorded for manager-layer\n",
+    "want_exit": 3
+  },
+  {
+    "name": "an unknown flag is refused rather than silently ignored",
+    "args": [
+      "key",
+      "--topic",
+      "manager-layer",
+      "--row",
+      "a",
+      "--rowss",
+      "b"
+    ],
+    "want_stderr": "REFUSED: unrecognized argument '--rowss'\n",
     "want_exit": 2
   }
 ]

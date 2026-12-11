@@ -219,7 +219,10 @@ func refuse(errOut io.Writer, msg string) int {
 }
 
 func cmdKey(argv []string, out, errOut io.Writer) int {
-	topic, rows, _ := parseFlags(argv)
+	topic, rows, _, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
@@ -231,7 +234,10 @@ func cmdKey(argv []string, out, errOut io.Writer) int {
 }
 
 func cmdVerify(argv []string, out, errOut io.Writer) int {
-	topic, rows, opts := parseFlags(argv)
+	topic, rows, opts, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
@@ -257,7 +263,10 @@ func cmdVerify(argv []string, out, errOut io.Writer) int {
 }
 
 func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
-	topic, rows, opts := parseFlags(argv)
+	topic, rows, opts, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
@@ -276,7 +285,10 @@ func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
 }
 
 func cmdRead(cfg Config, argv []string, out, errOut io.Writer) int {
-	topic, _, opts := parseFlags(argv)
+	topic, _, opts, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
@@ -325,7 +337,10 @@ func cmdRead(cfg Config, argv []string, out, errOut io.Writer) int {
 }
 
 func cmdClear(cfg Config, argv []string, out, errOut io.Writer) int {
-	topic, _, _ := parseFlags(argv)
+	topic, _, _, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
@@ -347,19 +362,32 @@ type options struct {
 
 // parseFlags reads the Python's own flag set. `--row` repeats and accumulates; an empty
 // row set is a refusal with a reason, never a usage error, so nothing here requires it.
-func parseFlags(argv []string) (string, []string, options) {
+//
+// Unknown flags and a valueless trailing flag are refusals, not silent no-ops: argparse
+// exited 2 on both, and ignoring them would let `--rowss a` derive a key over the wrong
+// row set with exit 0. `--json` is a store_true flag and never consumes the next token.
+func parseFlags(argv []string) (string, []string, options, string) {
 	var topic string
 	var rows []string
 	var opts options
 	for i := 0; i < len(argv); i++ {
 		name := argv[i]
 		if !strings.HasPrefix(name, "--") {
-			continue
+			return "", nil, options{}, fmt.Sprintf("unrecognized argument %s", pyRepr(name))
 		}
 		value := ""
+		hasValue := false
 		if eq := strings.Index(name, "="); eq >= 0 {
-			name, value = name[:eq], name[eq+1:]
-		} else if i+1 < len(argv) {
+			name, value, hasValue = name[:eq], name[eq+1:], true
+		}
+		if name == "--json" {
+			opts.json = true
+			continue
+		}
+		if !hasValue {
+			if i+1 >= len(argv) {
+				return "", nil, options{}, fmt.Sprintf("argument %s: expected one argument", name)
+			}
 			value = argv[i+1]
 			i++
 		}
@@ -374,9 +402,9 @@ func parseFlags(argv []string) (string, []string, options) {
 			opts.itemID = value
 		case "--now":
 			opts.now = value
-		case "--json":
-			opts.json = true
+		default:
+			return "", nil, options{}, fmt.Sprintf("unrecognized argument %s", pyRepr(name))
 		}
 	}
-	return topic, rows, opts
+	return topic, rows, opts, ""
 }
