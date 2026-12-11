@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.450.0
 
 - fix: three more plugin scripts keep their state outside `~/.claude/state` — `attention-card-census.py` (`attention-census`), `resource-lock.py` (`resource-locks`) and `propose-managers.py` (`manager-propose`) now resolve under `$XDG_STATE_HOME/claude-supervisor/<folder>` (default `~/.local/state/…`). No reader moves: each folder is read only by the script that writes it. Change set: `scripts/attention-card-census.py`, `scripts/resource-lock.py`, `scripts/propose-managers.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
