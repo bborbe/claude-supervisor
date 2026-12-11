@@ -240,10 +240,10 @@ type TranscriptDir struct {
 // TranscriptLister lists the transcript tree one directory at a time.
 //
 // It is a seam so a test can count per-directory reads and hold one open until
-// the request is cancelled. ⚠️ It is deliberately NOT a whole-tree `List`:
-// `~/.claude/projects` holds one directory with ~7 600 entries that takes 4-8 s
-// to read on this machine (measured 2026-12-11), so the tree cannot be walked
-// per request, and a cache can only skip the walks it can name individually.
+// the request is cancelled. ⚠️ It is deliberately NOT a whole-tree `List`: the
+// projects dir holds one directory with ~7 600 entries that takes 4-8 s to read
+// on this machine (measured 2026-12-11), so the tree cannot be walked per
+// request, and a cache can only skip the walks it can name individually.
 type TranscriptLister interface {
 	// Dirs lists the project directories under projectsDir, with their mtimes.
 	Dirs(ctx context.Context, projectsDir string) ([]TranscriptDir, error)
