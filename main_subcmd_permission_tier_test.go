@@ -6,6 +6,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -60,5 +62,19 @@ var _ = ginkgo.Describe("permission-tier subcommand", func() {
 		code, stdout := run(nil, "")
 		gomega.Expect(code).To(gomega.Equal(2))
 		gomega.Expect(stdout).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("loads the allowlist from CLAUDE_PLUGIN_ROOT", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "server"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(root, "server", "manager-allowlist.json"),
+			[]byte(`{"entries":[{"tool":"Bash","prefix":"ls"}]}`), 0o644,
+		)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("CLAUDE_PLUGIN_ROOT", root)
+
+		entries := loadPermissionTierAllowlist()
+		gomega.Expect(entries).To(gomega.HaveLen(1))
+		gomega.Expect(entries[0].Prefix).To(gomega.Equal("ls"))
 	})
 })

@@ -112,20 +112,24 @@ func loadPermissionTierAllowlist() []permissiontier.AllowlistEntry {
 }
 
 // permissionTierAllowlistCandidates is the plugin root candidates, in order: the env override,
-// the binary's own directory, then the marketplace checkout.
+// the binary's own directory, the repo root beside a test binary, the marketplace checkout, and
+// the working directory (the repo root when `make test` runs the suite).
 func permissionTierAllowlistCandidates() []string {
-	candidates := make([]string, 0, 3)
+	candidates := make([]string, 0, 5)
 	if root := os.Getenv("CLAUDE_PLUGIN_ROOT"); root != "" {
 		candidates = append(candidates, filepath.Join(root, "server", "manager-allowlist.json"))
 	}
 	if executable, err := os.Executable(); err == nil {
+		binDir := filepath.Dir(executable)
 		candidates = append(candidates,
-			filepath.Join(filepath.Dir(executable), "server", "manager-allowlist.json"))
+			filepath.Join(binDir, "server", "manager-allowlist.json"),
+			filepath.Join(binDir, "..", "server", "manager-allowlist.json"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates, filepath.Join(home, ".claude", "plugins", "marketplaces",
 			"claude-supervisor", "server", "manager-allowlist.json"))
 	}
+	candidates = append(candidates, filepath.Join("server", "manager-allowlist.json"))
 	return candidates
 }
 

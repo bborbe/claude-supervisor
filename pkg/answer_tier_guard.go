@@ -99,8 +99,8 @@ func RefuseSettledAnswer(
 	return guard.Refusal(ctx, question, sessionID)
 }
 
-// Refusal runs the probe for a parked permission prompt and returns its refusal
-// text, or "" when the prompt is safe for a manager to answer.
+// Refusal classifies a parked permission prompt and returns its refusal text, or
+// "" when the prompt is safe for a manager to answer.
 func (g PermissionTierGuard) Refusal(
 	ctx context.Context,
 	question *Question,
