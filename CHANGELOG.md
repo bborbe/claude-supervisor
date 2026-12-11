@@ -8,6 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: serve `GET /api/1.0/sweep/verdict?subject=` — one subject's current digest and when the tick recorded it, so a consumer can tell whether the digest moved since it last looked without running a tick of its own. The value is the SAME digest `-sweep-gate-mode tick` compares to decide exit 10, read from the tick's state file, so the two paths cannot disagree about what "changed" means; freshness is bounded exactly as the rows route bounds it (503 past three intervals, never a stale verdict served as current). An unreadable state is a 503, never "unchanged": a consumer told "same digest" would suppress the change-wake the gate reports for the same subject. Change set: `pkg/handler/sweep.go`, `pkg/handler/sweep_test.go`, `main.go`, `CHANGELOG.md`.
+- test: pin that one subject's failure does not stop the pass — a pass over two fixture subjects with the second's snapshotter failing still writes rows for the first, and writes none for the failing one. The pass is fail-soft by contract and a single unreadable page blanking the whole table reads as "nothing is tracked", the direction that hides a fleet. Change set: `pkg/sweepgate/shared_pass_test.go`, `CHANGELOG.md`.
+
+## v0.447.0
+
 ## v0.447.1
 
 - fix: **`claude-wrapper` sends `X-Gateway-Secret` on its vault-api reads, so a gate-enabled vault-api stops answering 401 and the flagged tick reads rows again.** `HTTPVaultAPIClient` gained a `GatewaySecret` field, read once from `GATEWAY_SECRET` at construction (`VaultAPIClientFromEnv`) and set as the header in `get()` only when non-empty — an unset value leaves the header off, so a secret-free vault-api keeps answering. Measured 2026-12-10: with vault-api's gate on 21:34–22:10 every read answered 401, `rows_age` grew 10m32s → 40m31s, and no `auto-close … kind=topic` line appeared, so the whole held/deferred auto-close was blind. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main.go`, `main_jobs.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: ee9fa1e6-2c6a-433f-8a13-186e8dac4f1d
