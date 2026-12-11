@@ -700,64 +700,6 @@ var _ = Describe("the park's script and vault-cli adapters", func() {
 		SessionID: "s-wait", Kind: "goal", Subject: "Waiting Goal", Vault: "test-vault",
 	}
 
-	DescribeTable("reads close-worker.py's exit and first output line",
-		func(result pkg.ScriptResult, refusal, detail string) {
-			scripts := &fakeScripts{result: result}
-			closer := managerfleet.NewScriptCloser(scripts, "python3", "/scripts/close-worker.py")
-
-			gotRefusal, gotDetail, err := closer.Close(ctx, "s-wait")
-
-			Expect(err).To(BeNil())
-			Expect(gotRefusal).To(Equal(refusal))
-			Expect(gotDetail).To(Equal(detail))
-			// The session id is the script's one argument.
-			Expect(scripts.runs).To(Equal([]scriptRun{
-				{name: "python3", args: []string{"/scripts/close-worker.py", "s-wait"}},
-			}))
-		},
-		Entry("exit 0 is a close",
-			pkg.ScriptResult{Stdout: "🧹 close-worker · session s-wait\n   ✅ closed\n"},
-			"", "🧹 close-worker · session s-wait\n   ✅ closed"),
-		// `unanchored-closed` is a close outcome printed before the header, not a refusal.
-		Entry("exit 0 with the unanchored token is still a close",
-			pkg.ScriptResult{Stdout: "unanchored-closed\n🧹 close-worker\n"},
-			"", "unanchored-closed\n🧹 close-worker"),
-		Entry("exit 1 with a reason token is that refusal, verbatim",
-			pkg.ScriptResult{
-				ExitCode: 1,
-				Stdout:   "task-not-terminal\n❌ task-not-terminal: the goal page is in_progress\n",
-			},
-			"task-not-terminal", "❌ task-not-terminal: the goal page is in_progress"),
-		// The exit code is the authority: a close token over a non-zero exit is a
-		// refusal, reported verbatim, with the contradiction spelled out.
-		Entry("exit 1 after printing the close outcome is NOT a close",
-			pkg.ScriptResult{ExitCode: 1, Stdout: "unanchored-closed\n❌ error: pid 7 still alive\n"},
-			"unanchored-closed",
-			`close-worker.py printed the close outcome "unanchored-closed" and then exited 1; `+
-				"the exit code decides, so the session is treated as NOT closed: ❌ error: pid 7 still alive"),
-		Entry("exit 1 with only a token",
-			pkg.ScriptResult{ExitCode: 1, Stdout: "busy-target\n"}, "busy-target", "busy-target"),
-		// An operational error is printed as a sentence, with no token to pass on.
-		Entry("exit 1 with a sentence is a named error",
-			pkg.ScriptResult{ExitCode: 1, Stdout: "❌ error: cannot signal pid 7: denied\n"},
-			managerfleet.CloseErrorToken, "❌ error: cannot signal pid 7: denied"),
-		Entry("exit 2 with usage on stderr is a named error",
-			pkg.ScriptResult{ExitCode: 2, Stderr: "❌ usage: close-worker.py <session-id>\n"},
-			managerfleet.CloseErrorToken, "❌ usage: close-worker.py <session-id>"),
-		Entry("a silent failure is a named error",
-			pkg.ScriptResult{ExitCode: 1},
-			managerfleet.CloseErrorToken, "close-worker.py exited without a reason"),
-	)
-
-	It("returns an error when close-worker.py could not run", func() {
-		scripts := &fakeScripts{err: stderrors.New("exec: python3 not found")}
-		closer := managerfleet.NewScriptCloser(scripts, "python3", "/scripts/close-worker.py")
-
-		_, _, err := closer.Close(ctx, "s-wait")
-
-		Expect(err).NotTo(BeNil())
-	})
-
 	It("defers through vault-cli with the kind's own verb and the full instant", func() {
 		commands := &fakeCommands{}
 		wake := time.Date(2099, 1, 15, 16, 30, 0, 0, time.UTC)

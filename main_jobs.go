@@ -451,13 +451,14 @@ func mountManagerDrive(
 	// The park shares the drive's census, registry, pane, family rule and SLOT: it
 	// parks only what the drive has already asked, and never while a drive runs. POST /api/1.0/managers/park and the
 	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
+	// The close runs IN-PROCESS: the same guard sequence and the same readers
+	// `cmd/close-worker` wires, so the daemon and the binary cannot disagree.
+	closeDeps := managerfleet.NewEnvCloseDeps(
+		*flaggedTickVaultAPIURL, pkg.NewWeztermPaneJoiner(""), tabs, now)
 	parker := &managerfleet.Parker{
 		Driver: driver,
 		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
-		),
+		Closer: managerfleet.NewInProcessCloser(closeDeps),
 		Cards: managerfleet.NewScriptCardPoster(
 			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
 		),
@@ -471,14 +472,10 @@ func mountManagerDrive(
 	// does: one drive, park or stop runs at a time. A session this daemon spawned
 	// is closed through its own child table (close-worker.py does not know it).
 	// Contract: docs/stop-endpoint.md.
-	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	stopper := &managerfleet.Stopper{
-		Driver:   driver,
-		VaultCLI: pkg.ExecCommandRunner{},
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, closeWorkerScript,
-		),
+		Driver:      driver,
+		VaultCLI:    pkg.ExecCommandRunner{},
+		Closer:      managerfleet.NewInProcessCloser(closeDeps),
 		Children:    children,
 		Registry:    registry,
 		LiveWorkers: liveWorkers,
