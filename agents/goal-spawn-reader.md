@@ -70,7 +70,7 @@ not carry.
 
    frontmatter `status`, `phase`, `role`, `mode`, `target`, `shipping`, `claude_session_id`,
    `cwd`, and the `blocked_by` declaration when present. Then the session hold:
-   `~/.claude/state/session-holds.json`, keyed on the task's **`claude_session_id`** — the same
+   `~/.local/state/claude-supervisor/session-holds.json`, keyed on the task's **`claude_session_id`** — the same
    key and file the vault gate's `bucket()` reads, deliberately not the whole id set.
 
 4. **Apply the gates, in this order, and stop the row at the first that holds.** Each produces a
@@ -146,7 +146,7 @@ not carry.
    the target, never rewrite the row's frontmatter, never hold the row on this ground
    (`docs/fleet-surface.md` § Spawn a worker item 7 — the disqualifier list's single home).
 
-6. **Write the payload** to `~/.claude/state/manager-predispatch/<slug>.spawn` — the sibling of
+6. **Write the payload** to `~/.local/state/claude-supervisor/manager-predispatch/<slug>.spawn` — the sibling of
    the round's other per-subject files. **Write it through `python3`**, atomically
    (`Path(...).expanduser()` → `.parent.mkdir(parents=True, exist_ok=True)` → write `<path>.tmp`
    → `os.replace`), because a partial file read as rows is indistinguishable from a short one.
@@ -173,7 +173,7 @@ not carry.
 
 <output_format>
 **Two artifacts, two shapes.** The **payload** is the per-row decision document at
-`~/.claude/state/manager-predispatch/<slug>.spawn`. The **hand-back** is the ≤ 1 KB call shape
+`~/.local/state/claude-supervisor/manager-predispatch/<slug>.spawn`. The **hand-back** is the ≤ 1 KB call shape
 below, obeying `${CLAUDE_PLUGIN_ROOT}/docs/handback-contract.md` for the form.
 
 **Hand-back** — verdict lines in `key=value` form, one line per row, non-empty, `payload=` the

@@ -10,7 +10,7 @@ If the argument lacks a request_id or an allow/deny verb, ask for the missing pa
 ⚠️ **Resolve the request to its session first, and refuse when that session carries an operator hold — for a *manager*-voiced answer only.** A hold is operator *policy* about a **session** (*do not work on this*), and answering a prompt unblocks that session to keep working. `mcp__supervisor__list_agents` returns each row with **both** `pending_permissions` and `session_id` side by side (`server/supervisor.mjs:1054,1068`), so the join is direct and needs no guessing:
 
 1. `mcp__supervisor__list_agents` → the row whose `pending_permissions` contains this `request_id` → take its **`session_id`**.
-2. `Read` `~/.claude/state/session-holds.json` and take the entry keyed on that **`session_id`** — never the row's `agent_id`, which is a supervisor handle and not a session id.
+2. `Read` `~/.local/state/claude-supervisor/session-holds.json` and take the entry keyed on that **`session_id`** — never the row's `agent_id`, which is a supervisor handle and not a session id.
 3. Held **and** the answer is your own → **do not call `answer_permission`.** Report the hold and its reason, and name the release path (`/supervisor:hold release <target>`) — the operator can release and re-answer in one step.
 4. No row carries the request id → say so and stop. **Never fall through to answering**: an unresolvable request is not an absent hold, and the two are indistinguishable downstream.
 

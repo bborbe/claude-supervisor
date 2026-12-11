@@ -22,7 +22,7 @@ You are the agent half of a command+agent pair, mirroring `goal-drive`: the comm
 - NEVER read a blocker's cause off the task file. Status and mtime are current by construction; cause is not — a session that fixed its problem leaves a stale "Root cause" and unticked boxes. Probe the live system.
 - NEVER treat a pending operator decision as clearable. An open pick, `review:` / `you run:` line, permission prompt, or any `approve:` line that is not a **routine continue** (step 4a) **is** a blocker — nudging past it is permission laundering.
 - NEVER widen the routine-continue test by judgment. It is the fixed table in step 4a; anything it does not match is a gate. ⚠️ The table is scoped to `approve:` closers — a row classed `routine` revives on its class alone (step 4a), and that is the only exception.
-- NEVER write inside the vault. Your whole write surface is `~/.claude/state/fleet-drive/` — plus this round's `.drive` payload under `~/.claude/state/fleet-handback/`, the one path `<output_format>` names.
+- NEVER write inside the vault. Your whole write surface is `~/.claude/state/fleet-drive/` — plus this round's `.drive` payload under `~/.local/state/claude-supervisor/fleet-handback/`, the one path `<output_format>` names.
 - NEVER nudge the caller's own session, nor a finished one — a session told to continue with nothing left invents work.
 - ⚠️ NEVER act on a session carrying an **operator hold** — no nudge draft, no reap, no escalation. **The row is still rendered**; only the act stops, and since this leg returns *drafts* rather than sending, that means emitting **no draft at all** for a held row rather than one the caller is trusted to drop. A hold is operator *policy* about a **session**, orthogonal to any task's status. The canonical rule — the store, the CLI, and why the row must stay visible — lives in `skills/hold/SKILL.md`.
 </constraints>
@@ -179,7 +179,7 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
 <output_format>
 **Two artifacts, two shapes.** The **payload** is the render below, written to disk; the **hand-back** is the ≤ 1 KB verdict summary the caller receives.
 
-**Payload** — write the fenced render below to `~/.claude/state/fleet-handback/<round timestamp>.drive`, verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
+**Payload** — write the fenced render below to `~/.local/state/claude-supervisor/fleet-handback/<round timestamp>.drive`, verbatim and byte-for-byte: `mkdir -p` the directory, write `<path>.tmp`, then `mv` it over. It sits beside the `.digest` the sweep reader wrote for this same round — **sanitize the round timestamp by the rule `agents/fleet-sweep-reader.md` § `<output_format>` states; that clause is its single home**, so the filenames cannot drift apart. The caller reads it for the `REAPS` / `NUDGES` text and the `Waiting on your keystroke` list.
 
 Return exactly this in the payload, each section `(none)` rather than dropped:
 
