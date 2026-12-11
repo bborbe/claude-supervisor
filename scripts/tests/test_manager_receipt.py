@@ -2329,6 +2329,23 @@ class SpendReadout(unittest.TestCase):
         self.assertEqual(second["previous_round_ended_at"], finished["round_ended_at"])
         self.assertEqual(second["previous_round_started_at"], finished["round_started_at"])
 
+    def test_start_carries_the_previous_round_end_for_a_goal_round(self):
+        # A goal/topic round is never `--finish`ed, so `round_ended_at` never appears on
+        # that path. Without the receipt's own last write as the end, the pair is written
+        # HALF — a start with no end — and `--tokens` refuses from the second round
+        # onward. Caught in review 2026-12-11; the end is the same value `window_started_at`
+        # already takes on this path.
+        self.cli("--start", "--topic", self.topic)
+        first = self.receipt()
+        self.assertNotIn("round_ended_at", first)
+        first_mtime = os.path.getmtime(os.path.join(self.tmp.name, self.slug + ".json"))
+        self.cli("--start", "--topic", self.topic)
+        second = self.receipt()
+        self.assertEqual(second["previous_round_started_at"], first["round_started_at"])
+        self.assertIn("previous_round_ended_at", second)
+        self.assertAlmostEqual(second["previous_round_ended_at"], first_mtime, places=2)
+        self.assertLessEqual(second["previous_round_ended_at"], second["round_started_at"])
+
     def test_an_abandoned_round_keeps_the_last_completed_window(self):
         # start -> finish -> start -> start: the second start replaces a receipt that has
         # no `round_ended_at` but DOES hold the completed pair; that pair must survive.

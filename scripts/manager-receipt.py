@@ -1441,6 +1441,14 @@ def start(topic: str, branch: str = "") -> int:
         d["previous_round_ended_at"] = previous["previous_round_ended_at"]
     elif started is not None:
         d["previous_round_started_at"] = started
+        # ⚠️ **A goal/topic round is never `--finish`ed, so without this the pair is
+        # half-written and `--tokens` has no end to window to.** `previous_end` above is
+        # already the previous round's end on this path (the receipt's own last write);
+        # it was written to `window_started_at` and then dropped from the pair, so from
+        # the second round onward the receipt carried a start with no end and the
+        # spend-per-change readout refused. Caught in review 2026-12-11.
+        if previous_end is not None:
+            d["previous_round_ended_at"] = previous_end
     write_atomic(path(s), json.dumps(d) + "\n")
     # ⚠️ **The round id is printed, never reconstructed by the caller.** Artifacts are
     # named by `handback_stem` (six decimals); a caller re-reading the receipt float gets
