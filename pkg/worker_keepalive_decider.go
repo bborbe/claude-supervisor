@@ -173,6 +173,9 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 	// when its liveness is UNANSWERABLE (`nil`), so a failed registry read never
 	// demotes a live manager to the fleet.
 	owner := ResolveOwner("task", d.Task, block, d.Owner)
+	if owner.IsFleet() {
+		owner = d.declaringTopicOwner(block)
+	}
 	if !owner.IsFleet() {
 		return workerDecision("jump", fmt.Sprintf(
 			"%s %q is an owner and keeps the row; the fleet leg does not resume it",
@@ -208,6 +211,36 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 		`session %s is ABSENT; resume with /supervisor:open --task "%s" — attempt %d of %d`,
 		sessionID, d.Task, spent+1, WorkerResumeCap,
 	), sessionID), nil
+}
+
+// declaringTopicOwner is the rung `ResolveOwner`'s TASK ladder does not walk: a
+// task whose goal's own manager is gone is still kept by the TOPIC that declares
+// that goal.
+//
+// ⚠️ **Omitting it is a double-drive regression, not a simplification.** The
+// retired `worker-keepalive.py` walked goal manager → declaring topic → fleet
+// through `owner.keeper_detail()`; `ResolveOwner` checks a task's `goals:` for a
+// live GOAL manager and the task's OWN topic, but never a goal's declaring topic.
+// So a worker whose goal manager is dead while the goal's topic manager is live
+// read `fleet` here and was resumed by this leg — the exact second writer the
+// keep-alive exists to prevent.
+//
+// The answer keeps a topic on an UNANSWERABLE probe (`nil`), the same rule
+// `keepsAsOwner` applies: only a proven-false demotes.
+func (d *WorkerKeepaliveDecider) declaringTopicOwner(block string) Owner {
+	if d.Owner.SubjectLive == nil {
+		return FleetOwnerRef
+	}
+	for _, goal := range goalsOf(block) {
+		topic, ok := topicOfLookup(d.Owner.TopicOf, goal)
+		if !ok || topic == "" {
+			continue
+		}
+		if live := d.Owner.SubjectLive("topic", topic); live == nil || *live {
+			return Owner{Kind: "topic", Name: topic}
+		}
+	}
+	return FleetOwnerRef
 }
 
 // spent is how many resumes the cap counts for this task: 0 when the task made

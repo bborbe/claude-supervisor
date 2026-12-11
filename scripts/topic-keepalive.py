@@ -110,7 +110,7 @@ def session_verdict(sid: str) -> str:
     """`LIVE` / `ABSENT` / `UNKNOWN` / `AMBIGUOUS` / `MALFORMED` — `owner.py`'s probe.
 
     Kept as a module-level name because the suites reach it here; the
-    implementation is the resolver's, so the two tiers cannot drift apart.
+    implementation is the resolver's, so every tier that reads it agrees.
     """
     return _owner().session_verdict(sid)
 

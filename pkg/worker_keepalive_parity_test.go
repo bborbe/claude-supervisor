@@ -118,6 +118,19 @@ var workerParityFixtures = []workerParityFixture{
 		Session: SessionVerdictAbsent, Expect: "cannot-tell",
 	},
 	{
+		Name: "jump-live", Task: "My Task", Body: workerParityTaskBody,
+		Session: SessionVerdictLive, Expect: "jump",
+	},
+	{
+		Name: "cannot-tell-undecidable", Task: "My Task", Body: workerParityTaskBody,
+		Session: SessionVerdictUnknown, Expect: "cannot-tell",
+	},
+	{
+		Name: "jump-defer-unreadable", Task: "My Task",
+		Body:    "---\nstatus: in_progress\ndefer_date: \"not-a-date\"\nclaude_session_id: s1\n---\n\n- [ ] box\n",
+		Session: SessionVerdictAbsent, Expect: "jump",
+	},
+	{
 		Name: "resume", Task: "My Task", Body: workerParityTaskBody,
 		Session: SessionVerdictAbsent, Expect: "resume",
 	},
@@ -218,6 +231,16 @@ sys.stdout.write("OK\tfixture\t\n")
 	ginkgo.It("answers the same verdict as the Python reference, fixture by fixture", func() {
 		harness := pythonHarness()
 		compared := 0
+		// The ledger root is process-global; restore it so a sibling spec that seeds
+		// a ledger cannot inherit this one's temp dir.
+		originalResumes, hadResumes := os.LookupEnv("MANAGER_RESUMES_STATE_DIR")
+		ginkgo.DeferCleanup(func() {
+			if hadResumes {
+				_ = os.Setenv("MANAGER_RESUMES_STATE_DIR", originalResumes)
+				return
+			}
+			_ = os.Unsetenv("MANAGER_RESUMES_STATE_DIR")
+		})
 		for _, fixture := range workerParityFixtures {
 			vault := ginkgo.GinkgoT().TempDir()
 			resolved, err := filepath.EvalSymlinks(vault)
@@ -290,7 +313,6 @@ sys.stdout.write("OK\tfixture\t\n")
 				fixture.Name, decision.Detail, stdout.String(), stderr.String(), runErr)
 			compared++
 		}
-		gomega.Expect(os.Unsetenv("MANAGER_RESUMES_STATE_DIR")).To(gomega.Succeed())
 		if harness == "" {
 			ginkgo.GinkgoWriter.Printf("worker-keepalive.py is gone; %d fixtures pinned against the recorded verdicts\n",
 				len(workerParityFixtures))

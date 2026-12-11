@@ -25,63 +25,120 @@ import (
 // live topic manager was merely unreadable. The caller passes an unanswerable
 // `SubjectLive` when this errors, which keeps every subject as its owner.
 
-// workerTopicOfDir is the directory a topic map is built from.
-const workerTopicOfDir = "23 Topics"
+// workerTopicOfDirs is `owner.py`'s `SUBJECT_DIRS["topic"]`: the current folder
+// name first, then the lowercase spelling some vaults use.
+var workerTopicOfDirs = []string{"23 Topics", "topics"}
 
 // WorkerTopicOf scans a vault's topic pages and returns subject name → declaring
-// topic, for every wikilink a `## Goals` section carries.
+// topic for every goal a `## Goals` list declares.
 //
-// A goal and a task are both rungs `ResolveOwner` may walk, so both are keyed the
-// same way: the wikilink target is the subject, the page it appears on is the
-// topic. The first topic to declare a subject wins, which keeps the mapping
-// stable across ticks.
+// Both the exact target and its lowercase spelling are keyed, because `declares()`
+// compares casefolded (Obsidian resolves `[[my goal]]` against `My Goal.md`) while
+// `ResolveOwner` looks the subject up by its page name.
 func WorkerTopicOf(ctx context.Context, vaultPath string) (map[string]string, error) {
 	out := make(map[string]string)
-	directory := filepath.Join(vaultPath, workerTopicOfDir)
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
+	for _, dir := range workerTopicOfDirs {
+		directory := filepath.Join(vaultPath, dir)
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, errors.Wrapf(ctx, err, "read topics dir %s failed", directory)
 		}
-		return nil, errors.Wrapf(ctx, err, "read topics dir %s failed", directory)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
-		if readErr != nil {
-			return nil, errors.Wrapf(ctx, readErr, "read topic page %s failed", entry.Name())
-		}
-		topic := strings.TrimSuffix(entry.Name(), ".md")
-		for _, subject := range goalsSectionSubjects(string(raw)) {
-			if _, seen := out[subject]; !seen {
-				out[subject] = topic
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
+			if readErr != nil {
+				return nil, errors.Wrapf(ctx, readErr, "read topic page %s failed", entry.Name())
+			}
+			topic := strings.TrimSuffix(entry.Name(), ".md")
+			for _, subject := range declaredSubjects(string(raw)) {
+				rememberTopic(out, subject, topic)
+				rememberTopic(out, strings.ToLower(subject), topic)
 			}
 		}
 	}
 	return out, nil
 }
 
-// goalsSectionSubjects returns every wikilink target inside the page's `## Goals`
-// section, YAML-unescaped the way the rest of the owner ladder unwraps one.
-func goalsSectionSubjects(text string) []string {
+// topicOfLookup resolves a subject in the topic map, exactly then casefolded.
+//
+// `declares()` compares casefolded, so `[[my goal]]` declares `My Goal`; the map
+// carries both the literal target and its lowercase spelling, and this is the
+// read point that makes the comparison case-insensitive for any other casing.
+func topicOfLookup(topicOf map[string]string, subject string) (string, bool) {
+	if topic, ok := topicOf[subject]; ok {
+		return topic, true
+	}
+	topic, ok := topicOf[strings.ToLower(subject)]
+	return topic, ok
+}
+
+// rememberTopic records the first topic that declares a subject.
+func rememberTopic(out map[string]string, subject, topic string) {
+	if subject == "" {
+		return
+	}
+	if _, seen := out[subject]; !seen {
+		out[subject] = topic
+	}
+}
+
+// declaredSubjects returns the goals a page's `## Goals` list declares.
+//
+// ⚠️ **Only a `-`/`*` bullet's FIRST wikilink declares.** A `## Goals` section
+// routinely carries prose recording a goal's REMOVAL, and a section-wide scan
+// reads that retraction as a declaration — which makes a goal look covered and
+// suppresses its real card. This mirrors `owner.py`'s `declares()` exactly.
+func declaredSubjects(text string) []string {
+	var out []string
+	for _, line := range goalsSectionLines(text) {
+		trimmed := strings.TrimLeft(line, " \t")
+		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
+			continue
+		}
+		start := strings.Index(trimmed, "[[")
+		if start == -1 {
+			continue
+		}
+		rest := trimmed[start+2:]
+		end := strings.IndexAny(rest, "]]|#")
+		if end == -1 {
+			continue
+		}
+		target := strings.TrimSpace(rest[:end])
+		if target == "" {
+			continue
+		}
+		out = append(out, sweepgate.UnescapeApostrophes(target))
+	}
+	return out
+}
+
+// goalsSectionLines returns the lines under `## Goals` up to the next level-1 or
+// level-2 heading.
+//
+// ⚠️ **A `###` subsection stays inside `## Goals`** — a topic page groups its
+// goals under `### Lever …` headings — while any `#`/`##` heading ends it. Ending
+// on every heading would miss the grouped goals; continuing past `# Progress`
+// would read a progress entry as a declaration.
+func goalsSectionLines(text string) []string {
 	var out []string
 	inside := false
 	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "## ") {
-			inside = strings.EqualFold(strings.TrimSpace(line), "## goals")
-			continue
-		}
-		if !inside {
-			continue
-		}
-		for _, match := range wikilinkNameRe.FindAllStringSubmatch(line, -1) {
-			name := strings.TrimSpace(match[1])
-			if name == "" {
-				continue
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			level := len(trimmed) - len(strings.TrimLeft(trimmed, "#"))
+			if level <= 2 {
+				inside = strings.EqualFold(trimmed, "## goals")
 			}
-			out = append(out, sweepgate.UnescapeApostrophes(name))
+			continue
+		}
+		if inside {
+			out = append(out, line)
 		}
 	}
 	return out

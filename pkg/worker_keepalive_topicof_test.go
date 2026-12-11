@@ -1,0 +1,92 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("worker topic map", func() {
+	ctx := context.Background()
+
+	writeTopic := func(root, dir, name, body string) {
+		directory := filepath.Join(root, dir)
+		gomega.Expect(os.MkdirAll(directory, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(directory, name+".md"), []byte(body), 0o600,
+		)).To(gomega.Succeed())
+	}
+
+	ginkgo.It("declares a goal named by a bullet in ## Goals", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "23 Topics", "My Topic", "---\n---\n\n## Goals\n\n- [[Goal A]]\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got["Goal A"]).To(gomega.Equal("My Topic"))
+	})
+
+	ginkgo.It("ignores a prose mention of a goal inside ## Goals", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "23 Topics", "My Topic",
+			"---\n---\n\n## Goals\n\nWe removed [[Goal B]] last week.\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got).NotTo(gomega.HaveKey("Goal B"))
+	})
+
+	ginkgo.It("declares goals under a ### lever subsection inside ## Goals", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "23 Topics", "My Topic",
+			"---\n---\n\n## Goals\n\n### Lever one\n\n- [[Goal C]]\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got["Goal C"]).To(gomega.Equal("My Topic"))
+	})
+
+	ginkgo.It("ends the section at a # Progress heading", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "23 Topics", "My Topic",
+			"---\n---\n\n## Goals\n\n- [[Goal D]]\n\n# Progress\n\n- [[Goal E]]\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got["Goal D"]).To(gomega.Equal("My Topic"))
+		gomega.Expect(got).NotTo(gomega.HaveKey("Goal E"))
+	})
+
+	ginkgo.It("scans the lowercase topics folder as well as 23 Topics", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "topics", "Legacy Topic", "---\n---\n\n## Goals\n\n- [[Goal F]]\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got["Goal F"]).To(gomega.Equal("Legacy Topic"))
+	})
+
+	ginkgo.It("resolves a subject case-insensitively, as declares() does", func() {
+		vault := ginkgo.GinkgoT().TempDir()
+		writeTopic(vault, "23 Topics", "My Topic", "---\n---\n\n## Goals\n\n- [[my goal]]\n")
+
+		got, err := WorkerTopicOf(ctx, vault)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		topic, ok := topicOfLookup(got, "My Goal")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(topic).To(gomega.Equal("My Topic"))
+	})
+
+	ginkgo.It("returns an empty map for a vault with no topics folder", func() {
+		got, err := WorkerTopicOf(ctx, ginkgo.GinkgoT().TempDir())
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+})
