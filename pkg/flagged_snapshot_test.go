@@ -71,6 +71,15 @@ func snapshotFixture() fakeVaultAPI {
 	}
 }
 
+// stubAutoCloser makes the close pass RUN, so the SC2 count covers all three
+// readers. With AutoClose nil the pass returns before reading anything, and a
+// regression that made the close pass list again would still measure 1.
+type stubAutoCloser struct{}
+
+func (stubAutoCloser) CloseGuarded(context.Context, string, string) (string, string) {
+	return "closed", ""
+}
+
 func snapshotTick(client VaultAPIClient, clock libtime.CurrentDateTimeGetter) *FlaggedTick {
 	return &FlaggedTick{
 		Source: VaultAPIFlaggedRowsSource{
@@ -80,6 +89,7 @@ func snapshotTick(client VaultAPIClient, clock libtime.CurrentDateTimeGetter) *F
 		RowsSource: "vault-api",
 		Reopener:   &recordingReopener{},
 		Caps:       &recordingCaps{},
+		AutoClose:  stubAutoCloser{},
 		Now:        clock,
 		Logf:       func(string, ...any) {},
 		// A spec must never read the host's real child table: `Home` scopes the
