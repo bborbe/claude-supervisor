@@ -453,7 +453,7 @@ func main() {
 	families, familiesErr := pkg.BuildFamilyConfigs(
 		ctx, familyFlags,
 		*daemonVaultFlag, *f.sweepGate.vault,
-		*f.stateDir, *f.flagged.interval, pkg.SplitTopics(*f.sweepGate.topics),
+		*f.stateDir, *f.flagged.interval, splitSessions(*f.sweepGate.topics),
 		*f.fleetPusher.interval > 0,
 	)
 	if familiesErr != nil {
