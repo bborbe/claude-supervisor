@@ -30,6 +30,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // Placeholder is the literal the drive leg handed over at ticks 90 and 91
@@ -128,9 +130,9 @@ func StatePath(cfg Config, topic string) string {
 
 // WriteState records a posted card atomically: a refused or interrupted write leaves the
 // previous state intact. An empty now means the caller gave none and the clock decides.
-func WriteState(cfg Config, topic, itemID string, rows []string, now string) (string, error) {
+func WriteState(ctx context.Context, cfg Config, topic, itemID string, rows []string, now string) (string, error) {
 	if err := os.MkdirAll(cfg.StateDir, 0o750); err != nil {
-		return "", fmt.Errorf("create state dir %q: %w", cfg.StateDir, err)
+		return "", errors.Wrapf(ctx, err, "create state dir %q failed", cfg.StateDir)
 	}
 	stamp := now
 	if stamp == "" {
@@ -150,20 +152,20 @@ func WriteState(cfg Config, topic, itemID string, rows []string, now string) (st
 	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
 	file, err := os.Create(tmp) // #nosec G304 -- the path is built from a validated slug.
 	if err != nil {
-		return "", fmt.Errorf("create %q: %w", tmp, err)
+		return "", errors.Wrapf(ctx, err, "create %q failed", tmp)
 	}
 	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
 	encoder.SetEscapeHTML(false)
 	if encodeErr := encoder.Encode(state); encodeErr != nil {
 		_ = file.Close()
-		return "", fmt.Errorf("encode state: %w", encodeErr)
+		return "", errors.Wrapf(ctx, encodeErr, "encode state failed")
 	}
 	if closeErr := file.Close(); closeErr != nil {
-		return "", fmt.Errorf("close %q: %w", tmp, closeErr)
+		return "", errors.Wrapf(ctx, closeErr, "close %q failed", tmp)
 	}
 	if renameErr := os.Rename(tmp, path); renameErr != nil {
-		return "", fmt.Errorf("rename %q to %q: %w", tmp, path, renameErr)
+		return "", errors.Wrapf(ctx, renameErr, "rename %q to %q failed", tmp, path)
 	}
 	return path, nil
 }
@@ -171,25 +173,24 @@ func WriteState(cfg Config, topic, itemID string, rows []string, now string) (st
 // ReadState loads one topic's record. A missing record is reported separately from an
 // unreadable one: the caller renders the first as "no state recorded" and the second as a
 // refusal, because "there is nothing" and "could not tell" are different answers.
-func ReadState(cfg Config, topic string) (State, bool, error) {
+func ReadState(ctx context.Context, cfg Config, topic string) (State, bool, error) {
 	path := StatePath(cfg, topic)
 	data, err := os.ReadFile(path) // #nosec G304 -- the path is built from a validated slug.
 	if err != nil {
 		if os.IsNotExist(err) {
 			return State{}, false, nil
 		}
-		return State{}, false, fmt.Errorf("read %q: %w", path, err)
+		return State{}, false, errors.Wrapf(ctx, err, "read %q failed", path)
 	}
 	var state State
 	if unmarshalErr := json.Unmarshal(data, &state); unmarshalErr != nil {
-		return State{}, false, fmt.Errorf("unmarshal %q: %w", path, unmarshalErr)
+		return State{}, false, errors.Wrapf(ctx, unmarshalErr, "unmarshal %q failed", path)
 	}
 	return state, true, nil
 }
 
 // Run dispatches one verb. argv is the argument list after the subcommand name.
 func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
-	_ = ctx
 	if len(argv) == 0 {
 		_, _ = fmt.Fprintln(errOut, "usage: waiting-approval-state {key,verify,write,read,clear} ...")
 		return ExitRefused
@@ -201,9 +202,9 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 	case "verify":
 		return cmdVerify(flags, out, errOut)
 	case "write":
-		return cmdWrite(cfg, flags, out, errOut)
+		return cmdWrite(ctx, cfg, flags, out, errOut)
 	case "read":
-		return cmdRead(cfg, flags, out, errOut)
+		return cmdRead(ctx, cfg, flags, out, errOut)
 	case "clear":
 		return cmdClear(cfg, flags, out, errOut)
 	default:
@@ -262,7 +263,7 @@ func cmdVerify(argv []string, out, errOut io.Writer) int {
 	return ExitOK
 }
 
-func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
+func cmdWrite(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
 	topic, rows, opts, parseErr := parseFlags(argv)
 	if parseErr != "" {
 		return refuse(errOut, parseErr)
@@ -276,7 +277,7 @@ func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
 	if strings.TrimSpace(opts.itemID) == "" {
 		return refuse(errOut, "--item-id is empty; the state records which card was posted")
 	}
-	path, err := WriteState(cfg, topic, opts.itemID, rows, opts.now)
+	path, err := WriteState(ctx, cfg, topic, opts.itemID, rows, opts.now)
 	if err != nil {
 		return refuse(errOut, fmt.Sprintf("could not write the state: %v", err))
 	}
@@ -284,7 +285,7 @@ func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
 	return ExitOK
 }
 
-func cmdRead(cfg Config, argv []string, out, errOut io.Writer) int {
+func cmdRead(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
 	topic, _, opts, parseErr := parseFlags(argv)
 	if parseErr != "" {
 		return refuse(errOut, parseErr)
@@ -292,7 +293,7 @@ func cmdRead(cfg Config, argv []string, out, errOut io.Writer) int {
 	if err := ValidateTopic(topic); err != "" {
 		return refuse(errOut, err)
 	}
-	state, found, err := ReadState(cfg, topic)
+	state, found, err := ReadState(ctx, cfg, topic)
 	if err != nil {
 		// An unparseable record is a refusal, not a crash: the contract is that this
 		// command never emits a value it cannot stand behind, and a crash reads as a
