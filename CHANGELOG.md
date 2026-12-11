@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.448.1
+## Unreleased
 
 - fix: **the sweep gate materialises its event-log fold once per change, not once per subject.** `eventLogCache.items` rebuilt the whole concatenated, sorted record slice on every call, and every subject of a pass calls it once, so a pass over ten subjects copied the same ~160 k records ten times, growing the slice by doubling each time. The cache now keeps the merged slice, rebuilds it only when a file's fold or the entry set changed, and sizes it exactly. The freshness contract is unchanged — every call still lists the directory and stats each log, so an appended line is seen by the next subject exactly as before. Measured 2026-12-11 on the real 10,394-log feed: one read was 94.16 MB / 96.7 ms before, 11.49 MB / 81.4 ms after with nothing changed, and 24.46 MB / 105.3 ms after when every read rebuilds (the worst case). On the deployed pid `(*eventLogCache).items` was 248 MB flat of a 3,074 MB / 20 s `alloc_space` delta (8.09 %) and 246 MB of 1,772 MB (13.90 %) in the next window — the absolute bytes steady while the share moved, which is why the criterion reads the MB and not the share. Change set: `pkg/sweepgate/event_log_cache.go`, `pkg/sweepgate/event_log_cache_test.go`, `CHANGELOG.md`. Task: 02910dbc-1882-47aa-940f-8e567d307193
+
+## v0.448.1
+
 - fix: **the ledger-verdict specs wait for the terminal write instead of budgeting 20 s for it.** `verdictTimeout` was a latency assertion on a real child round-trip whose last hop is unsynchronised: `applyResult` files the verdict on its own goroutine (`go c.fileTurnVerdict`) and the result reaches it through the 100 ms event-file poll, so a merely busy host could exceed the budget and fail `Expected "running" to equal "done"` — measured 2026-12-10 on three heads across two branches (#1337 `f876b0a9`, #1328 `0866ad31`, #1337 `6c47a7674`), each green on one re-run. `fakeLedger` now signals each recorded patch and `awaitVerdict` blocks on that signal, so a slow host delays the assertion rather than failing it; the 5-minute `verdictHangGuard` is a hang guard that separates "never filed" from "slow". A new spec holds the result 22 s — longer than the old budget — and is red against the pre-fix assertion, green after. Task: C1ADAC0C-B281-4D84-9DCE-79A74876889F
 
 ## v0.448.0
