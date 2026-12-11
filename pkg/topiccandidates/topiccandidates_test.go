@@ -87,6 +87,15 @@ var _ = ginkgo.Describe("Candidates", func() {
 			func(string) string { return "" }, func(string) string { return "" })
 		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("uses an absolute topics directory as given, not joined under the vault", func() {
+		// Python's `Path(vault) / directory` discards the vault for an absolute path.
+		vault := writeVault(map[string]string{"A.md": "x"})
+		rows := topiccandidates.Candidates(vault, filepath.Join(vault, "Topics"),
+			func(string) string { return "" }, func(string) string { return "" })
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Name).To(gomega.Equal("A"))
+	})
 })
 
 var _ = ginkgo.Describe("Run", func() {

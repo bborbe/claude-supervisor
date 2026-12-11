@@ -72,7 +72,8 @@ type Row struct {
 
 // Candidates returns every topic page the leg must look at, in name order.
 func Candidates(vault, directory string, verdict VerdictFunc, ladder LadderFunc) []Row {
-	entries, err := os.ReadDir(filepath.Join(vault, directory))
+	base := topicsDir(vault, directory)
+	entries, err := os.ReadDir(base)
 	if err != nil {
 		return nil
 	}
@@ -88,8 +89,7 @@ func Candidates(vault, directory string, verdict VerdictFunc, ladder LadderFunc)
 
 	rows := make([]Row, 0, len(names))
 	for _, name := range names {
-		path := filepath.Join(vault, directory, name)
-		if _, readErr := os.ReadFile(path); readErr != nil {
+		if _, readErr := os.ReadFile(filepath.Join(base, name)); readErr != nil {
 			// an unreadable file fails `grep -q` too
 			continue
 		}
@@ -100,6 +100,18 @@ func Candidates(vault, directory string, verdict VerdictFunc, ladder LadderFunc)
 		rows = append(rows, Row{Name: subject, Head: ladder(subject)})
 	}
 	return rows
+}
+
+// topicsDir is `vault` joined with the topics directory, or the directory itself
+// when it is absolute.
+//
+// ⚠️ Python's `Path(vault) / directory` DISCARDS the vault for an absolute
+// directory; `filepath.Join` would concatenate instead and find nothing.
+func topicsDir(vault, directory string) string {
+	if filepath.IsAbs(directory) {
+		return directory
+	}
+	return filepath.Join(vault, directory)
 }
 
 // Run is `topic-candidates --vault V [--dir D]`.
