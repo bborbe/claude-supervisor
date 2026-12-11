@@ -209,8 +209,8 @@ alive, what counts as an owner, and what happens to a session nobody keeps. Ever
 that touches it points here and carries only its own commands, flags and thresholds —
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
-`docs/fleet-surface.md` § Which manager owns a subject, `scripts/topic-spawn.py`, and the
-docstrings of `scripts/topic-keepalive.py`, the worker decider
+`docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
+and the docstrings of `scripts/topic-keepalive.py`, the worker decider
 (`pkg/worker_keepalive_decider.go`) and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,

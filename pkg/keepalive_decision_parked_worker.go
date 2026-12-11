@@ -14,18 +14,17 @@ import (
 
 // DecisionParkedWorkerProcedure resumes a worker whose parked wait has cleared.
 //
-// The script (`decision-park-resume.py`) decides and RECORDS: it carries the
-// resume cap (`spent()` / `RESUME_CAP`, reported as `crash-loop`), it records
-// each resume through its own `--record <task> --sid <session-id>`, and it
-// persists its counts beside the round's digest. This procedure therefore takes
-// NO claim — the script's own record is the de-duplication, and a second claim
-// store would be a second owner of the same fact.
+// The Go decision-park leg decides and RECORDS: it carries the resume cap
+// (`spent()` / `RESUME_CAP`, reported as `crash-loop`), records each resume through
+// `pkg.RecordDecisionPark`, and persists its counts beside the round's digest. This
+// procedure therefore takes NO claim — the record is the de-duplication, and a
+// second claim store would be a second owner of the same fact.
 //
 // A row's shape is `{task, sid, verdict, kind, detail}`; this procedure acts on
 // one `resume` row per tick, for the same reason every other procedure acts on
 // one: a cleared backlog must not fire at once.
 type DecisionParkedWorkerProcedure struct {
-	// Decide runs the script and returns the row it wants acted on.
+	// Decide runs the Go decider and returns the row it wants acted on.
 	Decide func(ctx context.Context) (LapsedManagerDecision, error)
 	// Act resumes the session. It receives the whole decision so the resume path
 	// has the subject (vault, task name) the open surface opens by. The verdict is
@@ -78,6 +77,7 @@ func (p *DecisionParkedWorkerProcedure) Run(ctx context.Context) (KeepaliveEffec
 			SessionID: decision.SessionID,
 			Task:      decision.Name,
 			Vault:     decision.Vault,
+			VaultPath: decision.VaultPath,
 			Kind:      "decision-park",
 			CreatedAt: p.now(),
 		}
