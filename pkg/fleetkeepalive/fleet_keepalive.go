@@ -30,7 +30,13 @@ import (
 )
 
 // DefaultLedger is the digest ledger the fleet round appends to.
-var DefaultLedger = expandHome("~/.claude/state/fleet-digest/ledger.txt")
+//
+// The folder belongs to attention-controller, whose notify job writes it, so the path is
+// that service's own state root — not this one's, and not the shared `~/.claude/state`
+// tree that belongs to the claude-wrapper daemon.
+var DefaultLedger = expandHome(
+	"~/Library/Application Support/attention-controller/fleet-digest/ledger.txt",
+)
 
 var (
 	agePattern    = regexp.MustCompile(`\bage=(\d+)s\b`)
