@@ -549,6 +549,13 @@ type TaskRef struct {
 // paid once per headless resume, never per turn. The ctx check is what bounds it:
 // a cancelled or timed-out spawn stops scanning instead of holding the handler.
 func TaskBySessionID(ctx context.Context, vaults []Vault, sessionID string) *TaskRef {
+	return taskRefScan(ctx, vaults, sessionID)
+}
+
+// taskRefScan is the full scan: every task folder of every vault, one open() per
+// page. It is the fallback for a session no index holds, and the only path when
+// no index is supplied at all.
+func taskRefScan(ctx context.Context, vaults []Vault, sessionID string) *TaskRef {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
 		return nil
@@ -559,6 +566,154 @@ func TaskBySessionID(ctx context.Context, vaults []Vault, sessionID string) *Tas
 		}
 	}
 	return nil
+}
+
+// TaskIndex answers "which task does this session hold" from rows already read,
+// so a resume does not open every task file in every vault to learn one field.
+//
+// It is an interface rather than the map itself because the caller that fills it
+// (the flagged tick, from the rows it has just fetched) and the caller that reads
+// it (the resume guard) are wired separately: a test supplies a fixed index, and
+// a daemon that has not read rows yet passes nil, which is a legal no-op.
+type TaskIndex interface {
+	// Lookup returns the task a session id names, and whether the index answered.
+	// A duplicated id is not answered — see NewTaskIndexFromRows.
+	Lookup(sessionID string) (TaskRef, bool)
+}
+
+// taskIndexFromRows is the TaskIndex built from vault-api rows.
+type taskIndexFromRows struct {
+	bySession map[string]TaskRef
+	// duplicated holds every session id more than one row carries. Such an id is
+	// never answered: see NewTaskIndexFromRows for why a map cannot decide it.
+	duplicated map[string]struct{}
+}
+
+// NewTaskIndexFromRows builds the session-id index from rows the tick has
+// already read, so building it costs no extra request.
+//
+// A row with no `claude_session_id` is skipped — a never-opened page names no
+// session, which is the state the tick opens fresh.
+//
+// ⚠️ An id carried by TWO rows is recorded as duplicated and never answered.
+// `taskRefScan` resolves that case by first hit in vault-then-`taskFolders`
+// order, and a map cannot reproduce that order, so answering here would be a
+// silent behaviour change on the one path this guard exists for. A duplicated id
+// is therefore an index MISS and the scan decides, exactly as it does today.
+func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
+	index := &taskIndexFromRows{
+		bySession:  make(map[string]TaskRef, len(rows)),
+		duplicated: map[string]struct{}{},
+	}
+	for _, row := range rows {
+		id := strings.TrimSpace(row.SessionID)
+		if id == "" {
+			continue
+		}
+		if _, seen := index.bySession[id]; seen {
+			index.duplicated[id] = struct{}{}
+			continue
+		}
+		index.bySession[id] = TaskRef{
+			Title:  strings.TrimSpace(row.Title),
+			Status: row.Status,
+			Vault:  row.Vault,
+		}
+	}
+	return index
+}
+
+// Lookup implements TaskIndex. A nil receiver answers nothing, so a daemon that
+// has never read rows falls through to the scan rather than refusing the resume.
+func (i *taskIndexFromRows) Lookup(sessionID string) (TaskRef, bool) {
+	if i == nil {
+		return TaskRef{}, false
+	}
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return TaskRef{}, false
+	}
+	if _, dup := i.duplicated[id]; dup {
+		return TaskRef{}, false
+	}
+	ref, ok := i.bySession[id]
+	if !ok || strings.TrimSpace(ref.Title) == "" {
+		return TaskRef{}, false
+	}
+	return ref, true
+}
+
+// TaskRefFromPage reads ONE task page and returns its ref, or nil when the page
+// does not carry sessionID.
+//
+// The index answers identity; this read answers the two things a snapshot cannot.
+// The first is the `status:` as it is on disk now — a page completed after the
+// snapshot must not be handed a live worker. The second is whether the id still
+// names this page: TaskBySessionID's own comment rejects an index because "a
+// stale index would answer for a session id that has since moved", and this check
+// is what keeps that objection answered.
+//
+// The cost is one open() rather than one per task file.
+func TaskRefFromPage(vaultPath, vaultName, task, sessionID string) *TaskRef {
+	id := strings.TrimSpace(sessionID)
+	title := strings.TrimSpace(task)
+	if id == "" || title == "" {
+		return nil
+	}
+	text := taskText(vaultPath, title)
+	if text == "" {
+		return nil
+	}
+	if frontmatterValue(text, "claude_session_id") != id {
+		return nil
+	}
+	return &TaskRef{
+		Title:  title,
+		Status: frontmatterValue(text, "status"),
+		Vault:  vaultName,
+	}
+}
+
+// TaskBySessionIDWithIndex answers from index when it holds the session id, and
+// falls back to the full scan when it does not.
+//
+// Three cases reach the scan, and all three are deliberate:
+//   - the index has no entry (a page written after the rows were read);
+//   - the id is duplicated (see NewTaskIndexFromRows);
+//   - the one-page read shows the id has moved, or the page is gone.
+//
+// The answer is the same TaskRef the scan returns, with the `status:` taken from
+// disk rather than from the snapshot.
+func TaskBySessionIDWithIndex(
+	ctx context.Context,
+	vaults []Vault,
+	index TaskIndex,
+	sessionID string,
+) *TaskRef {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return nil
+	}
+	if ref, ok := lookupTaskRef(index, id); ok {
+		for _, vault := range vaults {
+			if vault.Name != ref.Vault {
+				continue
+			}
+			if fresh := TaskRefFromPage(vault.Path, vault.Name, ref.Title, id); fresh != nil {
+				return fresh
+			}
+			break
+		}
+	}
+	return taskRefScan(ctx, vaults, id)
+}
+
+// lookupTaskRef asks the index, tolerating a nil one.
+func lookupTaskRef(index TaskIndex, sessionID string) (TaskRef, bool) {
+	if index == nil {
+		return TaskRef{}, false
+	}
+	return index.Lookup(sessionID)
 }
 
 // TaskHandedOffBySessionID reports whether a task records sessionID as one of its
