@@ -7,8 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1103,29 +1101,13 @@ func gateConfigsFromVaults(
 }
 
 // gateOutputDirName turns a vault name into a directory name for that gate's own
-// files. Anything outside the safe alphabet becomes a dash, and a name that had to
-// be changed gets a short suffix of its original, so two vault names can never
-// sanitize onto one directory and share a digest.
+// files.
+//
+// The rule itself lives in sweepgate.GateOutputDirName: the reader needs the same
+// mapping when `?vault=<family>` resolves a directory, and two copies would let
+// the selector name a directory the gates never write to.
 func gateOutputDirName(vaultName string) string {
-	trimmed := strings.TrimSpace(vaultName)
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return r
-		case r == '-', r == '_', r == '.':
-			return r
-		default:
-			return '-'
-		}
-	}, trimmed)
-	if safe == "" || safe == "." || safe == ".." {
-		return "unknown-vault"
-	}
-	if safe == trimmed {
-		return safe
-	}
-	digest := sha256.Sum256([]byte(trimmed))
-	return safe + "-" + hex.EncodeToString(digest[:3])
+	return sweepgate.GateOutputDirName(vaultName)
 }
 
 // vaultPathForName resolves a family's vault path from vault-cli config, falling
