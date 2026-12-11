@@ -63,8 +63,19 @@ const HeartbeatStaleSeconds = 45
 // KeeperStaleSeconds is how old the exit-observer keeper's own heartbeat may be.
 const KeeperStaleSeconds = 300
 
+// stateRoot is this service's own state root, outside `~/.claude/state` (which belongs
+// to the claude-wrapper daemon) and honouring `XDG_STATE_HOME` as the Python side does.
+func stateRoot() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor")
+	}
+	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+}
+
 // DefaultStoreDir is where the per-pane record logs live.
-const DefaultStoreDir = "~/.claude/state/session-exit"
+func DefaultStoreDir() string {
+	return filepath.Join(stateRoot(), "session-exit")
+}
 
 // controlRe strips ANSI escape sequences, control characters (C0/C1) and the
 // invisible format characters (zero-width, bidi overrides, BOM) before a name reaches
@@ -129,7 +140,7 @@ func (c Config) storeDir() string {
 	if env := os.Getenv("SUPERVISOR_SESSION_EXIT_DIR"); env != "" {
 		return expandHome(env)
 	}
-	return expandHome(DefaultStoreDir)
+	return DefaultStoreDir()
 }
 
 // alive resolves the pid probe.

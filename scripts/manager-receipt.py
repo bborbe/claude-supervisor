@@ -342,7 +342,11 @@ def keepalive_module():
 def session_exit_dir() -> str:
     # Same override and default as `scripts/session-exit-record.py:state_dir()`.
     return os.path.expanduser(
-        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or os.path.join(
+            os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+            "claude-supervisor",
+            "session-exit",
+        )
     )
 
 

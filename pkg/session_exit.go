@@ -30,14 +30,21 @@ import (
 // so the only key it holds is the session id. Both families live in the same
 // directory and a reader globs it.
 const (
-	// DefaultSessionExitDir is where the per-session exit files live.
-	DefaultSessionExitDir = "~/.claude/state/session-exit"
 	// SessionExitWriterWrapper marks a record the daemon wrote, beside the
 	// script's `trap` and `observer`.
 	SessionExitWriterWrapper = "wrapper"
 	// SessionExitJobName is the name this job writes in its `job=` lines.
 	SessionExitJobName = "session-exit-daily"
 )
+
+// DefaultSessionExitDir is where the per-session exit files live.
+//
+// It sits under this service's own state root rather than `~/.claude/state`, which
+// belongs to the claude-wrapper daemon, and honours `XDG_STATE_HOME` so the daemon and
+// the Python writers resolve one directory.
+func DefaultSessionExitDir() string {
+	return filepath.Join(defaultStateRoot(), "session-exit")
+}
 
 // ExitStatus is how a child left: the code it exited with, the signal that
 // killed it, and the daemon job that sent that signal.
@@ -245,7 +252,7 @@ func exitCodeField(exitCode *int) string {
 func (r *SessionExitFileRecorder) path(sid string) string {
 	dir := r.Dir
 	if dir == "" {
-		dir = DefaultSessionExitDir
+		dir = DefaultSessionExitDir()
 	}
 	return filepath.Join(expandedDir(dir), "session-"+sid+".log")
 }

@@ -507,7 +507,7 @@ func (j *SessionExitDailyJob) statePath() string {
 
 func (j *SessionExitDailyJob) dir() string {
 	if j.Dir == "" {
-		return DefaultSessionExitDir
+		return DefaultSessionExitDir()
 	}
 	return j.Dir
 }

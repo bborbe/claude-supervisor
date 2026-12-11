@@ -45,8 +45,11 @@ ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 # ⚠️ The SAME override the store owner reads (`session-exit-record.py` `state_dir()`), not a
 # second name for it: a keeper pointed at a different directory would watch an empty store and
 # report every pane healthy forever.
-STATE_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit")
+STATE_DIR = os.path.expanduser(os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "session-exit",
+))
 HEARTBEAT = os.path.join(STATE_DIR, "keeper-heartbeat")
 
 PRODUCER_ID = "exit-observer-keeper"
