@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/permission-channel.py` is deleted — `pkg/roundreadings/channel.go` is now the only implementation of the permission-channel reading.** The Go port (`ReadRecentTail`, `ChannelAborts`, `PermissionChannelSid`, `PermChannelWindowS`, `PermChannelMin`, `PermChannelStaleS`, `PermFailureMark`) shipped with the round-readings port and is what the round already reads; the `.py` survived only because `scripts/round-readings.py` loaded it, and that importer was deleted with the round-readings CLI (#1367). `channel.go`'s header no longer defers to a Python file that no longer exists, so the package states its own ownership of the rule. No behaviour change: the constants and the window semantics are untouched. Change set: `scripts/permission-channel.py`, `pkg/roundreadings/channel.go`, `CHANGELOG.md`. Task: 1e6aeb59-c612-4b0a-b797-c3702b4bbd42
+
 ## v0.448.0
 
 - feat: serve `GET /api/1.0/sweep/verdict?subject=` — one subject's current digest and when the tick recorded it, so a consumer can tell whether the digest moved since it last looked without running a tick of its own. The value is the SAME digest `-sweep-gate-mode tick` compares to decide exit 10, read from the tick's state file, so the two paths cannot disagree about what "changed" means; freshness is bounded exactly as the rows route bounds it (503 past three intervals, never a stale verdict served as current). An unreadable state is a 503, never "unchanged": a consumer told "same digest" would suppress the change-wake the gate reports for the same subject. Change set: `pkg/handler/sweep.go`, `pkg/handler/sweep_test.go`, `main.go`, `CHANGELOG.md`.
