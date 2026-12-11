@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a spawn can carry its own tool allowlist.** `SpawnOptions` gained `allowed_tools`, passed to the child as `--allowedTools`. It exists because the two permission modes are not interchangeable for a restricted child: under `dontAsk` a tool that is not pre-approved is refused, so a migrated child that names no tools can do nothing, while the default (`bypassPermissions`) allows everything. A caller moving a `--allowedTools` + `dontAsk` child onto the wrapper needs both halves carried, or the migration either breaks the child or silently widens what it may do. `validateArgv` refuses an empty entry, a comma inside an entry, and a dash-led entry. Change set: `pkg/supervisor.go`, `pkg/supervisor_test.go`, `CHANGELOG.md`. Task: 9c4e7a2b-3f61-4d08-b5a2-6e1f0c9d7a34
+
 ## v0.450.1
 
 - fix: **`close-worker.py` answers `gone` for a session that already ended, instead of a refusal no verb could resolve.** A session with no registry entry and a stale transcript (older than `LIVE_WINDOW`) had no pane to kill and no work to lose, yet the verb returned `unknown-session-id` — the same token it uses for a session it genuinely cannot resolve — and the comment above it said so: *"No sanctioned verb reaches it yet … this needs an operator decision, not a restart."* The board rendered a Close button on such a card that could never succeed. It now prints `gone` and exits 0, naming what it found, so a caller can clear the stale session marker; `unregistered-live` (fresh transcript) and `unknown-session-id` (no transcript at all — a pod session, or one this host never ran) are unchanged. Change set: `scripts/close-worker.py`, `scripts/tests/test_close_worker.py`, `CHANGELOG.md`.
