@@ -416,15 +416,10 @@ var _ = ginkgo.Describe("TaskLauncher", func() {
 // vaultListSpecHangGuard bounds the `vault-cli config list` child these specs run.
 //
 // ⚠️ **It is a hang guard, not a latency budget, and that distinction IS the fix.**
-// The passing spec used to hand the lister a 1 s budget (`time.Second`) and then
-// assert the real shell child finished inside it — a latency assertion on a
-// subprocess whose fork+exec a loaded host can delay past any small number.
-// Measured 2026-12-11 under an 18-core `yes` burner against origin/master
-// `9672390b` (v0.448.1): two of three post-merge full-suite runs failed here with
-// `vault-cli config list was killed after 1s without finishing`, while the same
-// call runs in 0.02–0.07 s on an idle box. A minute only separates "still running"
-// from "hung forever" — the bug worth waiting to tell apart from a slow host — and
-// it can never fire on a merely busy one.
+// These specs used to hand the lister a small wall-clock budget and assert a real
+// shell child finished inside it; a loaded host can delay fork+exec past any small
+// number, so the spec failed on a machine that was merely busy. A minute only
+// separates "still running" from "hung forever", and it cannot fire on a busy host.
 const vaultListSpecHangGuard = time.Minute
 
 // The resume guard runs this on the request path. An UNBOUNDED child inherits the
@@ -452,8 +447,11 @@ var _ = ginkgo.Describe("vaultCLILister", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("was killed"))
 		gomega.Expect(stderrors.Is(err, ErrVaultListUnreadable)).To(gomega.BeTrue())
 		// The bound is what matters: the call reaches a decision on its own, well
-		// before the request's own timeout could have killed it.
-		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 2*time.Second))
+		// before the child's 30 s sleep would have ended. The 10 s ceiling is 100x the
+		// bound and still below that sleep, so it separates "the bound fired" from
+		// "the call waited for the child" without making a latency claim a starved
+		// host can fail.
+		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 10*time.Second))
 	})
 
 	ginkgo.It("returns a readable list unchanged, never a fabricated empty one", func() {
@@ -475,18 +473,17 @@ var _ = ginkgo.Describe("vaultCLILister", func() {
 		gomega.Expect(vaults[0].Name).To(gomega.Equal("v"))
 	})
 
-	// A child that takes longer than the old 1 s budget must still be READ, not
-	// killed: the lister waits on the process. The shim holds the answer for 2 s —
-	// longer than the budget the passing spec used to carry — so a spec that
-	// reintroduced a short wall-clock budget here would be red by construction,
-	// while the hang-guard bound above lets a slow host delay the assertion
-	// instead of failing it.
-	ginkgo.It("waits for a child that finishes after the old 1s budget", func() {
+	// A slow child must still be READ, not killed: the lister waits on the process.
+	// The shim holds its answer for 3 s — above both the old 1 s test budget and the
+	// 2 s production default — so a lister that fell back to the default instead of
+	// honouring the injected bound would be killed here and fail, while the
+	// hang-guard bound lets a slow host delay the assertion instead of failing it.
+	ginkgo.It("waits for a child slower than the default timeout", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		shim := filepath.Join(dir, "vault-cli")
 		gomega.Expect(os.WriteFile(
 			shim,
-			[]byte("#!/bin/sh\nsleep 2\nprintf '%s' '[{\"name\":\"v\",\"path\":\"/tmp/v\"}]'\n"),
+			[]byte("#!/bin/sh\nsleep 3\nprintf '%s' '[{\"name\":\"v\",\"path\":\"/tmp/v\"}]'\n"),
 			0o755,
 		)).To(gomega.Succeed())
 		ginkgo.GinkgoT().Setenv(
