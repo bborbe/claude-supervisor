@@ -434,6 +434,13 @@ func newPendingDrain(
 		case "worker":
 			return pkg.NewWorkerRecordResume(keepaliveScript("worker-keepalive.py"))(ctx, pending.Vault, pending.Task, pending.SessionID)
 		case "decision-park":
+			if pending.VaultPath == "" {
+				// A record written before VaultPath existed (the old adapter set only
+				// Vault) cannot key the resume store — `vaultStoreName("")` would arm
+				// the cap in the daemon cwd's basename. Drop it, like the legacy
+				// `manager` case; the record expires at 45 min anyway.
+				return nil
+			}
 			if recordErr := pkg.RecordDecisionPark(ctx, pending.VaultPath, pending.Task, pending.SessionID, now.Now().Time()); recordErr != nil {
 				return errors.Wrapf(ctx, recordErr, "decision-park record %s failed", pending.SessionID)
 			}
@@ -575,11 +582,16 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
-			tasksDir := vault.TasksDir
-			if tasksDir == "" {
-				if dir, err := folderFor(ctx, vault); err == nil {
-					tasksDir = dir
-				}
+			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
+			// resolves against the daemon's cwd, not the vault, which reproduces the
+			// silent no-op this leg exists to fix. `folderFor` runs resolve-folders.py,
+			// which joins the folder onto the vault root and prints the absolute path
+			// (the convention vault_coverage.go and unclaimable_tasks.go follow).
+			// Calling it unconditionally also stops a resolve failure being swallowed.
+			tasksDir, resolveErr := folderFor(ctx, vault)
+			if resolveErr != nil {
+				log.Printf("decision-park: resolve tasks_dir for %s failed: %v", vault.Name, resolveErr)
+				continue
 			}
 			if tasksDir == "" {
 				continue
@@ -596,6 +608,9 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 				log.Printf("decision-park persist %s failed: %v", digest, persistErr)
 			}
 			for _, row := range readings.Rows {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return pkg.LapsedManagerDecision{}, errors.Wrap(ctx, ctxErr, "decision-park decide cancelled")
+				}
 				if row.Verdict == "resume" {
 					return pkg.LapsedManagerDecision{
 						Verdict:   "resume",
