@@ -472,7 +472,11 @@ func main() {
 	locks := pkg.NewSessionLocks()
 	supervisor, ledger := newSupervisor(
 		ctx, *f.claudeBin, *f.listen, *f.attentionURL, store, decider, *f.permissionTimeout, now,
-		taskResolverFromFlag(*f.closeOnTerminalTaskDirs), *f.stateDir, locks,
+		taskResolverFromFlags(
+			*f.closeOnTerminalTaskDirs,
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			servedVaultNames(families),
+		), *f.stateDir, locks,
 	)
 	// Re-adoption runs before the listener opens, so a supervisor that connects the
 	// instant the port is up already sees the sessions that survived the restart.
@@ -715,6 +719,47 @@ func newParkedGate(
 	return pkg.NewParkedGate(
 		sessionsDir, parkedDir, openCardsFromURL(attentionURL), pkg.ExecCommandRunner{}, now,
 	)
+}
+
+// taskResolverFromFlags builds the close-on-terminal-task resolver.
+//
+// vault-api is preferred whenever the daemon serves named vaults: the resolver
+// then reads frontmatter through the API instead of this process carrying a
+// second definition of a vault page. The directory scan stays as the fallback
+// for a daemon with no named vault, where there is nothing to scope a list to.
+func taskResolverFromFlags(
+	dirs string,
+	client pkg.VaultScopedTaskLister,
+	vaults []string,
+) pkg.AnchoredTaskResolver {
+	if client != nil && len(vaults) > 0 {
+		log.Printf("close-on-terminal-task: reading %d vault(s) through vault-api", len(vaults))
+		return pkg.NewVaultAPIAnchoredTaskResolver(client, vaults)
+	}
+	return taskResolverFromFlag(dirs)
+}
+
+// servedVaultNames returns the vault names the daemon serves, in family order.
+//
+// A family carries its own vault plus any further vaults it serves; a session
+// anchored in any of them is anchored for this daemon, so every name is listed.
+func servedVaultNames(families []pkg.FamilyConfig) []string {
+	names := make([]string, 0, len(families))
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	for _, family := range families {
+		add(family.Vault.Name)
+		for _, also := range family.Vault.Also {
+			add(also.Name)
+		}
+	}
+	return names
 }
 
 // taskResolverFromFlag builds the close-on-terminal-task resolver; an empty
