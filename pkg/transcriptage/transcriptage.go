@@ -53,6 +53,12 @@ type Config struct {
 	Now func() time.Time
 }
 
+// ageReading is one memoised answer: the age and whether the read failed.
+type ageReading struct {
+	age    float64
+	failed bool
+}
+
 // Reader answers transcript ages, memoising both the directory listing and each id's
 // age.
 //
@@ -67,7 +73,7 @@ type Reader struct {
 	index    map[string][]string
 	indexed  bool
 	indexNil bool
-	ages     map[string]float64
+	ages     map[string]ageReading
 }
 
 // New builds a reader.
@@ -84,7 +90,7 @@ func New(cfg Config) *Reader {
 	if now == nil {
 		now = time.Now
 	}
-	return &Reader{cfg: cfg, dir: dir, now: now, ages: map[string]float64{}}
+	return &Reader{cfg: cfg, dir: dir, now: now, ages: map[string]ageReading{}}
 }
 
 // Age returns seconds since the session's transcript was last written, and whether
@@ -93,15 +99,20 @@ func New(cfg Config) *Reader {
 // A failed read is memoised as `inf`, exactly as the Python's `session_transcript_age`
 // does: every existing caller keeps the `inf`-for-both contract, and only the ages row
 // distinguishes the two.
+//
+// ⚠️ The FAILED flag is memoised with the age, not recomputed. Memoising the age alone
+// made the second call answer `(inf, false)` for a read the first call had reported as
+// failed — the same id answering "absent" and "unreadable" depending on call order,
+// which is the collapsed distinction this package exists to keep.
 func (r *Reader) Age(sessionID string) (float64, bool) {
-	if age, ok := r.ages[sessionID]; ok {
-		return age, false
+	if cached, ok := r.ages[sessionID]; ok {
+		return cached.age, cached.failed
 	}
 	age, failed := r.indexedAgeRead(sessionID)
 	if failed {
 		age = posInf()
 	}
-	r.ages[sessionID] = age
+	r.ages[sessionID] = ageReading{age: age, failed: failed}
 	return age, failed
 }
 

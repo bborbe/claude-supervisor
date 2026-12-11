@@ -71,6 +71,24 @@ var _ = ginkgo.Describe("Age", func() {
 		gomega.Expect(age).To(gomega.BeNumerically(">", 1e300))
 	})
 
+	ginkgo.It("keeps the failed flag on the memoised second read", func() {
+		// A dangling symlink named like a transcript makes os.Stat fail, which is the one
+		// way to reach the failed branch without a permissions trick.
+		dir := filepath.Join(projectsDir, "p")
+		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "dddd4444.jsonl"))).To(gomega.Succeed())
+
+		reader := reader()
+		firstAge, firstFailed := reader.Age("dddd4444")
+		gomega.Expect(firstFailed).To(gomega.BeTrue())
+		gomega.Expect(firstAge).To(gomega.BeNumerically(">", 1e300))
+
+		// The second call must not report the same id as a clean absent reading.
+		secondAge, secondFailed := reader.Age("dddd4444")
+		gomega.Expect(secondFailed).To(gomega.BeTrue())
+		gomega.Expect(secondAge).To(gomega.BeNumerically(">", 1e300))
+	})
+
 	ginkgo.It("skips a dot-named project directory, matching glob", func() {
 		writeTranscript(projectsDir, ".hidden", "aaaa1111", time.Minute, now)
 		age, failed := reader().Age("aaaa1111")
