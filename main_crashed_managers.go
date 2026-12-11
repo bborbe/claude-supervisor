@@ -42,7 +42,7 @@ func maybeRunCrashedManagers(ctx context.Context) {
 		stateDir = os.Getenv("MANAGER_LIVENESS_STATE_DIR")
 	}
 	if stateDir == "" {
-		stateDir = "~/.local/state/claude-supervisor/sweep-gate"
+		stateDir = serviceStateDir("sweep-gate")
 	}
 	os.Exit(pkg.RunCrashedManagers(ctx, pkg.CrashedManagersConfig{
 		Vault:    *crashedManagersVault,

@@ -167,7 +167,7 @@ func (c Config) Validate(ctx context.Context) error {
 func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 	var err error
 	if c.StateDir, err = resolveDir(ctx, c.StateDir, "SWEEP_GATE_STATE_DIR",
-		".local", "state", "claude-supervisor", "sweep-gate"); err != nil {
+		serviceStateDir("sweep-gate")); err != nil {
 		return Config{}, err
 	}
 	if c.SettledDir, err = resolveDir(ctx, c.SettledDir, "SWEEP_GATE_SETTLED_DIR",
@@ -179,11 +179,11 @@ func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 	if c.HoldsPath, err = resolveDir(ctx, c.HoldsPath, "SWEEP_GATE_HOLDS",
-		".local", "state", "claude-supervisor", "session-holds.json"); err != nil {
+		serviceStateDir("session-holds.json")); err != nil {
 		return Config{}, err
 	}
 	if c.PredispatchDir, err = resolveDir(ctx, c.PredispatchDir, "SWEEP_GATE_PREDISPATCH_DIR",
-		".local", "state", "claude-supervisor", "manager-predispatch"); err != nil {
+		serviceStateDir("manager-predispatch")); err != nil {
 		return Config{}, err
 	}
 	if c.WorkerManagerDir, err = resolveDir(ctx, c.WorkerManagerDir,
@@ -235,12 +235,29 @@ func resolveDir(ctx context.Context, explicit, envKey string, defaultParts ...st
 			return expandHome(ctx, value)
 		}
 	}
+	if len(defaultParts) > 0 && filepath.IsAbs(defaultParts[0]) {
+		return filepath.Join(defaultParts...), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resolve home dir failed")
 	}
 	parts := append([]string{home}, defaultParts...)
 	return filepath.Join(parts...), nil
+}
+
+// serviceStateDir is this service's own state root for name, honouring
+// `XDG_STATE_HOME` exactly as the Python counterparts do — with it set, the daemon
+// must write the same tree the scripts read.
+func serviceStateDir(name string) string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", name)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join("~", ".local", "state", "claude-supervisor", name)
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
 }
 
 // expandHome resolves a leading `~` with os.UserHomeDir, the way
