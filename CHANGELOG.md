@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.448.2
 
 - feat: **two fleet-board readers run as Go.** `fleet-sessions.py` → `pkg/fleetsessions` (the one-pass task index and the age formatter) and `who-needs-me.py`'s `session_transcript_age` family → `pkg/transcriptage` (the one-listing transcript index, the absent-vs-unreadable split of `inf` against `unknown`, the prefix resolver that refuses to guess between two matching ids, and the `--ages` row). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 - test: **`sessionidentity.envFloat` is parity-asserted against `scripts/session-identity.py`.** `testdata/env_float_golden.jsonl` carries 8 rows captured from the Python's `_env_float`: unset, plain, float, garbage (`5s`), `nan`, `inf`, negative, empty. The four refusals are the point — a tolerant parse keeps one typo'd `SUPERVISOR_*` variable from disabling every script that imports the module, and `nan`/`inf` are refused because `min(nan, remaining)` is nan and the probe would then never be killed. No behaviour change; `session-identity.py` stays until its last loader moves.
