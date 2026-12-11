@@ -98,11 +98,52 @@ func serveOracle(
 	cluster pkg.OracleClusterSource,
 	transcript pkg.OracleTranscriptSource,
 ) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "/api/1.0/liveness/oracle", nil)
+	return serveOracleURL(method, "/api/1.0/liveness/oracle", registry, supervisor,
+		heartbeats, psReader, cluster, transcript)
+}
+
+// serveOracleURL is serveOracle with the request URL spelled out, so a spec can
+// exercise the query string.
+func serveOracleURL(
+	method string,
+	url string,
+	registry pkg.SessionRegistry,
+	supervisor pkg.Supervisor,
+	heartbeats pkg.HeartbeatReader,
+	psReader pkg.PsReader,
+	cluster pkg.OracleClusterSource,
+	transcript pkg.OracleTranscriptSource,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, url, nil)
 	rec := httptest.NewRecorder()
 	handler.LivenessOracle(registry, supervisor, heartbeats, psReader, cluster, transcript).
 		ServeHTTP(rec, req)
 	return rec
+}
+
+// triples reduces verdicts to the three fields an equivalence claim is about.
+func triples(verdicts []pkg.OracleVerdictResult) []pkg.OracleVerdictResult {
+	out := make([]pkg.OracleVerdictResult, 0, len(verdicts))
+	for _, v := range verdicts {
+		out = append(out, pkg.OracleVerdictResult{SessionID: v.SessionID, State: v.State, Source: v.Source})
+	}
+	return out
+}
+
+// fiveStateStore is five sessions spanning every shape the store can hold: live,
+// not-live, a registry-only session the store has no row for, a row with no live
+// flag, and one the registry calls live while the store disagrees.
+func fiveStateStore() (*stubRegistry, *stubHeartbeats) {
+	return &stubRegistry{
+			live: []pkg.RegistryEntry{{SessionID: "s3", PID: 4242}},
+		}, &stubHeartbeats{
+			rows: []pkg.HeartbeatRow{
+				{SessionID: "s1", Live: true, Source: "mcp-timer"},
+				{SessionID: "s2", Live: false, Source: "mcp-timer"},
+				{SessionID: "s4", Live: true, Source: "ws-event"},
+				{SessionID: "s5", Live: false, Source: "ws-event"},
+			},
+		}
 }
 
 // decodeOracle reads the served verdicts.
@@ -202,5 +243,59 @@ var _ = Describe("LivenessOracle", func() {
 		rec := serveOracle(http.MethodPost, &stubRegistry{}, &fakeSupervisor{}, &stubHeartbeats{},
 			&stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+	})
+
+	It("answers only the ids it names when the request carries ?session=", func() {
+		registry, heartbeats := fiveStateStore()
+		rec := serveOracleURL(http.MethodGet,
+			"/api/1.0/liveness/oracle?session=s1&session=s3", registry, &fakeSupervisor{},
+			heartbeats, &stubPs{}, &stubCluster{}, &stubTranscript{})
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		verdicts := decodeOracle(rec)
+		Expect(verdicts).To(HaveLen(2))
+		Expect(verdicts[0].SessionID).To(Equal("s1"))
+		Expect(verdicts[1].SessionID).To(Equal("s3"))
+	})
+
+	It("still answers every id when the request carries no ?session=", func() {
+		registry, heartbeats := fiveStateStore()
+		rec := serveOracle(http.MethodGet, registry, &fakeSupervisor{}, heartbeats,
+			&stubPs{}, &stubCluster{}, &stubTranscript{})
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(decodeOracle(rec)).To(HaveLen(5))
+	})
+
+	It("collapses a repeated id rather than counting it twice", func() {
+		registry, heartbeats := fiveStateStore()
+		rec := serveOracleURL(http.MethodGet,
+			"/api/1.0/liveness/oracle?session=s1&session=s1", registry, &fakeSupervisor{},
+			heartbeats, &stubPs{}, &stubCluster{}, &stubTranscript{})
+		Expect(decodeOracle(rec)).To(HaveLen(1))
+	})
+
+	It("treats an empty ?session= as unfiltered, not as a session named ''", func() {
+		registry, heartbeats := fiveStateStore()
+		rec := serveOracleURL(http.MethodGet,
+			"/api/1.0/liveness/oracle?session=", registry, &fakeSupervisor{},
+			heartbeats, &stubPs{}, &stubCluster{}, &stubTranscript{})
+		Expect(decodeOracle(rec)).To(HaveLen(5))
+	})
+
+	It("serves the same verdict for an id through the filtered and unfiltered paths", func() {
+		registry, heartbeats := fiveStateStore()
+		all := decodeOracle(serveOracle(http.MethodGet, registry, &fakeSupervisor{}, heartbeats,
+			&stubPs{}, &stubCluster{}, &stubTranscript{}))
+		Expect(all).To(HaveLen(5))
+
+		// Ask for every id the fixture holds, so the two lists are directly
+		// comparable and an empty comparison cannot pass.
+		url := "/api/1.0/liveness/oracle?session=s1&session=s2&session=s3&session=s4&session=s5"
+		filtered := decodeOracle(serveOracleURL(http.MethodGet, url, registry, &fakeSupervisor{},
+			heartbeats, &stubPs{}, &stubCluster{}, &stubTranscript{}))
+		Expect(filtered).To(HaveLen(5))
+
+		// The filtered list is the unfiltered list restricted to the ids asked
+		// for: same verdicts, same order, nothing dropped and nothing altered.
+		Expect(triples(filtered)).To(Equal(triples(all)))
 	})
 })
