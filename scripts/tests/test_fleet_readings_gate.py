@@ -176,6 +176,14 @@ class DigestPureTests(unittest.TestCase):
         text = "## Goals\n[[A]]\n[[B]]\n## Other\nx\n"
         self.assertEqual(self.mod._section(text, "Goals"), "[[A]]\n[[B]]")
 
+    def test_parse_dt_offsetless_is_utc(self):
+        """An offset-less timestamp must not stay naive — subtracting it from `now`
+        raises TypeError and the gate refuses every round."""
+        dt = self.mod._parse_dt("2026-12-10T21:57:14.244091")
+        self.assertIsNotNone(dt)
+        self.assertEqual(dt.tzinfo, timezone.utc)
+        self.assertIsInstance((NOW - dt).total_seconds(), float)
+
 
 class InputTests(unittest.TestCase):
     def setUp(self):
@@ -296,6 +304,16 @@ class InputTests(unittest.TestCase):
         registry = {"sid": {"pid": 1, "alive": True}}
         before = self.fx.digest(registry=registry)
         with open(os.path.join(self.fx.manager, "goal--g.stopped"), "w") as fh:
+            fh.write("")
+        self.assertNotEqual(before, self.fx.digest(registry=registry))
+
+    def test_manager_sleeping_moves(self):
+        """`.sleeping` is a hold `manager-liveness --state` classifies, so it must move."""
+        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
+            fh.write("sid\n1700000000\n")
+        registry = {"sid": {"pid": 1, "alive": True}}
+        before = self.fx.digest(registry=registry)
+        with open(os.path.join(self.fx.manager, "goal--g.sleeping"), "w") as fh:
             fh.write("")
         self.assertNotEqual(before, self.fx.digest(registry=registry))
 

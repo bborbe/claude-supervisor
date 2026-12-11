@@ -199,18 +199,29 @@ def _section(text: str, heading: str) -> str:
 
 
 def _parse_dt(raw: str) -> datetime | None:
-    """Parse an ISO date or timestamp to an aware UTC datetime, or None."""
+    """Parse an ISO date or timestamp to an aware UTC datetime, or None.
+
+    ⚠️ An offset-less timestamp (`2026-12-10T21:57:14.244091`) parses to a NAIVE
+    datetime, and subtracting it from the aware `now` raises `TypeError` — which the
+    caller turns into a refusal, so the gate would refuse EVERY round on a row carrying
+    one. Assume UTC for a naive value; the vault writes local-offset timestamps, but a
+    date-only or a bare `created_date` carries none.
+    """
     value = (raw or "").strip().strip("'\"")
     if not value:
         return None
     try:
         if len(value) == 10 and value[4] == "-" and value[7] == "-":
-            return datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
-        if len(value) >= 10 and value[4] == "-" and value[7] == "-":
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(value)
+        elif len(value) >= 10 and value[4] == "-" and value[7] == "-":
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        else:
+            return None
     except ValueError:
         return None
-    return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 # ------------------------------------------------------------------ inputs
@@ -307,15 +318,18 @@ def _plan_terms(vault: str, day: datetime) -> list[str]:
     return terms
 
 
-def _manager_terms() -> list[str]:
-    """Manager-liveness state as subject -> (armed, stopped), never the cadence epoch.
+def _manager_terms(registry: dict) -> list[str]:
+    """Manager-liveness state as subject → (armed, stopped, sleeping).
 
     ⚠️ The `.cadence` file carries an epoch the arm rewrites every round; hashing its
     content would fire the gate on every manager tick. The first line is the session id,
-    and its presence is the armed fact `unarmed-goals` and `keeper-census` read.
+    and its LIVENESS — not merely its presence — is the armed fact `unarmed-goals` and
+    `keeper-census` read; a cadence naming a dead session is stale, not armed. `.sleeping`
+    is a hold `manager-liveness --state` classifies, so it moves the census too.
     """
     if not os.path.isdir(MANAGER_STATE):
         return ["manager-state|absent"]
+    alive = _alive_ids(registry)
     subjects: dict[str, dict] = {}
     for name in sorted(os.listdir(MANAGER_STATE)):
         if name.endswith(".cadence"):
@@ -324,15 +338,20 @@ def _manager_terms() -> list[str]:
             )
         elif name.endswith(".stopped"):
             subjects.setdefault(name[: -len(".stopped")], {})["stopped"] = True
+        elif name.endswith(".sleeping"):
+            subjects.setdefault(name[: -len(".sleeping")], {})["sleeping"] = True
     terms: list[str] = []
     for subject in sorted(subjects):
         record = subjects[subject]
         live = 0
         if "cadence" in record:
             first = (_read(record["cadence"]).splitlines() or [""])[0].strip().strip("'\"")
-            live = 1 if first else 0
+            live = 1 if first and first in alive else 0
         stopped = 1 if record.get("stopped") else 0
-        terms.append(f"manager|{subject}|live={live}|stopped={stopped}")
+        sleeping = 1 if record.get("sleeping") else 0
+        terms.append(
+            f"manager|{subject}|live={live}|stopped={stopped}|sleeping={sleeping}"
+        )
     return terms
 
 
@@ -476,7 +495,7 @@ def collect_inputs(
     terms += _task_terms(tasks_dir, mp, now_dt, registry)
     terms += _page_terms(vault, mp)
     terms += _plan_terms(vault, now_dt)
-    terms += _manager_terms()
+    terms += _manager_terms(registry)
     terms += _dismissal_terms()
     terms += _plugin_terms(registry)
     terms += _membership_terms(registry, entrypoints)
