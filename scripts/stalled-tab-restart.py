@@ -64,7 +64,11 @@ ASK = os.path.join(HERE, "attention-ask.py")
 HOLDS_CMD = [WRAPPER, "session-holds"]
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_STALLED_TAB_STATE", "~/.claude/state/stalled-tab")
+    os.environ.get("SUPERVISOR_STALLED_TAB_STATE") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "stalled-tab",
+    )
 )
 
 #: Two restarts with no progress is the cap — deliberately below `worker-keepalive.py`'s
