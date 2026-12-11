@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -102,6 +103,18 @@ func TestPSStartsOrchestrationParity(t *testing.T) {
 				saveStartCache(seeded)
 			}
 
+			// ⚠️ The fixture's determinism rests on pid 999999 being FREE. That holds on
+			// macOS (pid_max is 99999) but NOT necessarily on a Linux CI runner, where
+			// pid_max can be 4194304 — so the premise is asserted here rather than assumed.
+			// If it ever breaks, this fails loudly instead of the rows quietly passing for
+			// the wrong reason.
+			for _, pid := range c.PIDs {
+				if pidIsLive(pid) {
+					t.Fatalf("fixture premise broken: pid %d is LIVE on this host, so this row "+
+						"cannot prove anything — pick a pid above the platform's pid_max", pid)
+				}
+			}
+
 			deadline := time.Now().Add(time.Minute)
 			if c.PastDeadline {
 				deadline = time.Now().Add(-time.Second)
@@ -129,4 +142,10 @@ func TestPSStartsOrchestrationParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+// pidIsLive reports whether any process holds pid. It exists only so the test can assert
+// its own determinism premise rather than trusting a comment.
+func pidIsLive(pid int) bool {
+	return syscall.Kill(pid, 0) == nil
 }
