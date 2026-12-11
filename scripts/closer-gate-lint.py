@@ -240,6 +240,121 @@ def card_in_store(item_id, environ=None):
 # even though it is not a gate the lint releases.
 GATE_OR_HANDLE_RE = re.compile(r"^(?:approve|review|you run|pick)\b", re.IGNORECASE)
 
+# A `pick —` closer whose RECOMMENDED option names a manager-owned action. ⚠️ The mint guard
+# (`attention-log.py` `mint_closer_question` → `manager_settleable_verb`) suppresses such a
+# card BY DESIGN — a manager-owned action must never be an operator menu option — but the
+# suppression is SILENT: the emitting session sees a clean turn and believes it asked, so the
+# question reaches nobody. Measured 2026-12-11, `suppressed.jsonl`: `family=flag | reason=
+# recommended option is a manager action`. This check refuses the turn so the session learns
+# in its own turn, naming the offending option. It does NOT change the guard's decision.
+#
+# ⚠️ The VERB classification is NOT reimplemented here — it is LOADED from
+# `manager-menu-guard.py`'s `names_manager_owned_action`, the same predicate
+# `attention-log.py` loads, so the lint and the guard cannot drift. Only the `pick` option
+# PARSING is local: the closer line is the sole carrier of the menu, and the patterns mirror
+# `attention-log.py`'s `pick_options`.
+_PICK_LEAD = re.compile(r"^\s*pick\b\s*[—–-]?\s*", re.I)
+_PICK_ANY_LEAD = re.compile(r"^\s*pick\s+any\b\s*[—–-]?\s*", re.I)
+_PICK_ITEM = re.compile(r"^(\d+)\.\s+(.+)$")
+_PICK_SEP = "·"
+_PICK_REC = re.compile(r"^(.*?)\s*\(recommended(?:\s*[—–-]\s*(.*?))?\)\s*$", re.I | re.S)
+
+# The guard module sits beside this script — a same-repo sibling, not a cache path.
+_MANAGER_GUARD_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "manager-menu-guard.py")
+_guard_module = None
+_guard_loaded = False
+
+
+def _manager_guard():
+    """The canonical guard module, or `None` when it is not installed.
+
+    Import-safe: the guard's own side effects sit behind its `if __name__ == "__main__"`
+    block. Cached so a Stop hook pays the import once per process. Fail-OPEN by
+    construction — `None` makes the manager-owned check a no-op, so a missing module can
+    never block a turn.
+    """
+    global _guard_module, _guard_loaded
+    if not _guard_loaded:
+        _guard_loaded = True
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "manager_menu_guard", _MANAGER_GUARD_PATH)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if hasattr(mod, "names_manager_owned_action"):
+                    _guard_module = mod
+        except Exception:
+            _guard_module = None
+    return _guard_module
+
+
+def manager_owned_pick_option(body):
+    """The full text of a `pick —` closer's RECOMMENDED option when it names a manager-owned
+    action, else `None`.
+
+    ⚠️ Mirrors `attention-log.py`'s `answer_options` on which marker counts: a SINGLE-pick
+    menu keeps only its FIRST `(recommended)` (later ones are stripped before the guard sees
+    them), so only that one is judged; a `pick any —` (MULTIPLE) menu keeps every marker and
+    all are judged. Judging a stripped marker would block a turn the guard would mint.
+
+    Fail-open at every step: no guard module, a non-menu, a malformed item, or no
+    `(recommended)` marker all return `None` and skip the check.
+    """
+    guard = _manager_guard()
+    if guard is None:
+        return None
+    any_lead = _PICK_ANY_LEAD.match(body)
+    lead = any_lead or _PICK_LEAD.match(body)
+    if not lead:
+        return None
+    parts = [p.strip() for p in body[lead.end():].split(_PICK_SEP)]
+    if len(parts) < 2:
+        return None
+    # ⚠️ All-or-nothing, as `attention-log.py`'s `pick_options`: if ANY part is not a
+    # numbered item the whole line is not a menu, so nothing is judged — a partial parse
+    # would block a turn whose closer the guard reads as free text.
+    items = []
+    for part in parts:
+        item = _PICK_ITEM.match(part)
+        if not item:
+            return None
+        items.append(item.group(2).strip())
+    # ⚠️ Mirror `answer_options`: a SINGLE-pick menu keeps only the FIRST `(recommended)`
+    # marker (later ones are stripped), so the guard judges only that one — this must too,
+    # or it would block a turn whose card the guard would mint. A `pick any —` menu is
+    # MULTIPLE, where every marker survives, so all are judged.
+    single = any_lead is None
+    for text in items:
+        rec = _PICK_REC.match(text)
+        if not rec:
+            continue
+        label = rec.group(1).strip()
+        if not label:
+            return None
+        if guard.names_manager_owned_action(label):
+            return label
+        if single:
+            # The first marker is operator-only; a later marker is stripped by
+            # `answer_options` and never reaches the guard.
+            return None
+    return None
+
+
+def _manager_pick_message(label):
+    return (
+        f"closer-gate-lint: this `pick` closer's RECOMMENDED option — `{label}` — names a "
+        "manager-owned action, so the mint guard (`attention-log.py` `mint_closer_question`) "
+        "suppresses the card. That suppression is CORRECT — a manager-owned action must never "
+        "be an operator menu option — but it is SILENT, so this turn looked like it asked and "
+        "nothing reached the operator. Do not wait for an answer: perform the manager-owned "
+        "step yourself now (flag / approve / open / resume / ready / file / re-prioritise / "
+        "repair a page box), or, if the operator genuinely must decide, rewrite the `pick` so "
+        "EVERY option is operator-only.\n"
+    )
+
+
 # A `⏰ Ends:` line carrying an observable. ⚠️ Matched over the whole message, never the
 # `👤 You:` body alone — the conventional layout puts it on its own line.
 ENDS_OWNER_RE = re.compile(r"^[\s>*#-]*⏰\s*Ends:\s*\S", re.MULTILINE)
@@ -941,6 +1056,18 @@ def evaluate(payload, environ=None, card_probe=None):
         code, _text, record = verdict(2, "paneless-pane-only-ask", closer=line,
                                       phrase=pane_only)
         return code, _paneless_message(pane_only), record
+    # ⚠️ A `pick —` closer whose recommended option is a manager-owned action is suppressed
+    # by the mint guard — correctly, but SILENTLY. Refuse it here so the session learns in
+    # its own turn rather than believing it asked. Fail-open: an unimportable guard or a
+    # malformed menu skips this check.
+    try:
+        pick_verb = manager_owned_pick_option(body)
+    except Exception:
+        pick_verb = None
+    if pick_verb:
+        code, _text, record = verdict(2, "manager-owned-pick", closer=line,
+                                      phrase=pick_verb)
+        return code, _manager_pick_message(pick_verb), record
     handle_gate = HANDLE_GATE_RE.match(body)
     if handle_gate:
         bad = unpollable_handles(body)
