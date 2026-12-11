@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- feat: `pkg/wnmsurface` starts the port of who-needs-me's own function surface — `IsLive` and `WeztermPanes`. `IsLive` keeps the two-clause rule that a readable pane map lacking the pane drops the row, except a store-vouched pane-less row which is exempt because a headless worker owns no pane by construction; a nil map (unreadable read) keeps and an empty map drops everything. `WeztermPanes` returns nil plus an error on a failed read, never an empty map, so no caller can read a dead socket as "no panes exist". Both are proved against the Python-captured goldens, and a deliberate break of the vouched exemption flips exactly its case. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 - test: capture who-needs-me's `is_live` and `wezterm_panes` goldens from the Python reference. Seven `is_live` branch cases (store-vouched pane-less survives, unvouched pane-less drops, readable-map-missing-pane drops, `nil` map keeps, `{}` map drops everything, quiet drops, not-quiet keeps) and two `wezterm_panes` cases (a real 26-pane listing parses and keys by `pane_id`; a failing read yields `nil`, never `{}`). The capture harness imports `scripts/who-needs-me.py` and re-runs against it, so no golden is hand-written. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
 ## v0.453.1

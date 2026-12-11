@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package wnmsurface ports the functions `scripts/fleet-board.py` calls directly
+// from `scripts/who-needs-me.py`.
+//
+// This is a different dependency from the eight `_load(...)` reader modules those
+// two scripts share: fleet-board does not merely import who-needs-me, it calls nine
+// of its functions. Each symbol here answers the same question as its Python
+// counterpart and is proved against goldens captured from that counterpart, never
+// from Go output — see `testdata/wnmsurface/capture.py`.
+package wnmsurface
+
+// Record is one attention row, in the shape who-needs-me classifies.
+//
+// The field set is the union the surface reads, not a faithful copy of any one
+// writer's payload: the hook, the event log and the store each emit a subset, and
+// every predicate treats an absent field as its zero value. That is deliberate —
+// the Python uses `.get(...)` throughout, so a row from the log fallback and a row
+// from the store classify through the same code.
+type Record struct {
+	SessionID string `json:"session_id"`
+	// Pane is the owning pane id as text. "" means the row owns no pane — a
+	// headless worker by construction — which is why IsLive exempts a
+	// store-vouched row carrying it.
+	Pane         string `json:"pane"`
+	StoreVouched bool   `json:"store_vouched"`
+	Kind         string `json:"kind"`
+	State        string `json:"state"`
+	Detail       string `json:"detail"`
+	// Event names the writer. "Stop" marks a rendered closer panel rather than a
+	// parked gate; anything else is a real tool call waiting.
+	Event string `json:"event"`
+	// TS is the row's own timestamp, used only for ordering.
+	TS int64 `json:"ts"`
+}
+
+// Pane is one entry of `wezterm cli list --format json`.
+type Pane struct {
+	PaneID int    `json:"pane_id"`
+	TabID  int    `json:"tab_id"`
+	Title  string `json:"title"`
+}
