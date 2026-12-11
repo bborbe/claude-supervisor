@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- test: **`sessionidentity.startCachePath` is parity-asserted against `scripts/session-identity.py`.** `testdata/start_cache_path_golden.jsonl` carries 3 rows captured from the Python's `_start_cache_path`: unset, an explicit override, and an empty value (which must fall back to the default, not resolve to the empty path). The path is resolved **per call** rather than at import so a test can redirect the store with one variable — five test modules load this helper, and a pid-keyed cache read against the real store is the shape that goes flaky when a pid is recycled between runs. No behaviour change; `session-identity.py` stays until its last loader moves.
 - feat: **two more fleet-board readers run as Go.** `exit-record-coverage.py` → `pkg/exitrecord` (the pane coverage check, with the session-id fallback that keeps the keeper's watch set non-empty, and the keeper heartbeat) and `owner.py` → `pkg/goalssection` (the `## Goals` region walk and the list-entry declaration test). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 
 ## v0.448.2
