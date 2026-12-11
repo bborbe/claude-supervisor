@@ -5,7 +5,12 @@
 package topiccandidates
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // TestHeadOf pins the ladder-head truncation, which the injected-ladder tests bypass.
@@ -27,5 +32,38 @@ func TestHeadOf(t *testing.T) {
 				t.Fatalf("headOf(%q) = %q, want %q", test.out, got, test.want)
 			}
 		})
+	}
+}
+
+// TestExpandDir pins the expansion the production constant needs: `pkg.SupervisorScriptsDir`
+// is a literal `~/.claude/...`, and `exec` does not expand a leading `~`. Without it every
+// production edge handed python3 a nonexistent path while the parity test, which passes an
+// absolute directory, stayed green.
+func TestExpandDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("home dir: %v", err)
+	}
+	for _, test := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{"the production constant's shape", "~/.claude/plugins/marketplaces/claude-supervisor/scripts",
+			filepath.Join(home, ".claude/plugins/marketplaces/claude-supervisor/scripts")},
+		{"a bare tilde", "~", home},
+		{"an absolute path is untouched", "/opt/scripts", "/opt/scripts"},
+		{"a relative path is untouched", "scripts", "scripts"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := expandDir(test.path); got != test.want {
+				t.Fatalf("expandDir(%q) = %q, want %q", test.path, got, test.want)
+			}
+		})
+	}
+
+	expanded := expandDir(pkg.SupervisorScriptsDir)
+	if strings.HasPrefix(expanded, "~") || !filepath.IsAbs(expanded) {
+		t.Fatalf("expandDir(pkg.SupervisorScriptsDir) = %q, want an absolute path", expanded)
 	}
 }

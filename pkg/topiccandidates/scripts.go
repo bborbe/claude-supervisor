@@ -5,7 +5,9 @@
 package topiccandidates
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -77,16 +79,40 @@ func headOf(out string) string {
 // cannot start, or that exits non-zero, answers with what it printed — the callers
 // above each decide what an empty answer means.
 func run(pythonBin, scriptsDir, script string, args ...string) string {
+	// ⚠️ The scripts directory is `pkg.SupervisorScriptsDir`, a literal
+	// `~/.claude/plugins/marketplaces/claude-supervisor/scripts`, and neither
+	// `exec.Command` nor the interpreter expands a leading `~`. Without this every
+	// production edge handed python3 a nonexistent path — `resolve-folders.py` failed,
+	// so the command exited 2 on every host — while the parity test, which passes an
+	// absolute directory, could not see it.
 	// #nosec G204 -- the interpreter and scripts directory are build-time constants
 	// (`pkg.PythonBin`, `pkg.SupervisorScriptsDir`), and every argument is a vault path
 	// or a subject name this process already read off disk. No argument comes from a
 	// request, and the script name is a literal in this file.
-	command := exec.Command(pythonBin, append([]string{scriptsDir + "/" + script}, args...)...)
+	command := exec.Command(pythonBin, append([]string{expandDir(scriptsDir) + "/" + script}, args...)...)
 	out, err := command.Output()
 	if err != nil && len(out) == 0 {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// expandDir resolves a leading `~` in a directory path, leaving anything else alone.
+//
+// It mirrors the repo's other script callers (`pkg.expandedDir`), which every one of
+// them applies before handing a path to `exec`.
+func expandDir(path string) string {
+	if !strings.HasPrefix(path, "~") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, path[1:])
 }
 
 // firstLine is the first line of a script's stdout.
