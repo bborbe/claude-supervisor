@@ -232,7 +232,7 @@ func keepaliveLister(
 ) *pkg.KeepaliveLister {
 	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), require)
 	return &pkg.KeepaliveLister{
-		Source: pkg.NewKeepalivePageSource(filtered, folderFor, logf),
+		Source: pkg.NewKeepalivePageSource(filtered, folderFor, logf, frontmatterCache),
 		Cursor: pkg.NewKeepaliveCursorFile(cursorPath),
 		Kind:   kind,
 		Cap:    20,
