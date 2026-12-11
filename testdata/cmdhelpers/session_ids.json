@@ -1,0 +1,180 @@
+[
+  {
+    "name": "primary only",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "metrics sessions only",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\ncccccccc-cccc-4ccc-8ccc-cccccccccccc\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "primary plus metrics, in frontmatter order",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a duplicate id appears once",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "quoted id is unquoted",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "crlf frontmatter",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "no ids at all",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "no frontmatter",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "",
+    "stderr": "UNREADABLE: no frontmatter in <TASK> — cannot read an id set from it\n",
+    "exit": 2
+  },
+  {
+    "name": "missing file",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "",
+    "stderr": "UNREADABLE: cannot read <TASK>: [Errno 2] No such file or directory: '<TASK>'\n",
+    "exit": 2
+  },
+  {
+    "name": "shape is refused",
+    "args": [
+      "--shape",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ],
+    "stdout": "",
+    "stderr": "REJECTED: --shape is the prohibited extraction mode. A bare-uuid shape match sweeps in `task_identifier` — a uuid of exactly the same shape — giving a task with no session a phantom owner. Read by field: claude_session_id, metrics_sessions[].session_id.\n",
+    "exit": 1
+  },
+  {
+    "name": "phantom id is refused",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "",
+    "stderr": "REJECTED: dddddddd-dddd-4ddd-8ddd-dddddddddddd is this task's `task_identifier`, not a session id. A shape match sweeps it in — a uuid of exactly the same shape, which gives a task with no session a PHANTOM OWNER. Read the set by field (claude_session_id, metrics_sessions[].session_id); never by shape.\n",
+    "exit": 1
+  },
+  {
+    "name": "owns matches",
+    "args": [
+      "--task",
+      "<TASK>",
+      "--owns",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ],
+    "stdout": "OWNS\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "owns does not match",
+    "args": [
+      "--task",
+      "<TASK>",
+      "--owns",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    ],
+    "stdout": "NOT-OWNS page-stamp=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa session=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n",
+    "stderr": "",
+    "exit": 3
+  },
+  {
+    "name": "owns on a page with no ids",
+    "args": [
+      "--task",
+      "<TASK>",
+      "--owns",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ],
+    "stdout": "NOT-OWNS page-stamp=(none) session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 3
+  },
+  {
+    "name": "owns needs a task, not a frontmatter file",
+    "args": [
+      "--frontmatter",
+      "<TASK>",
+      "--owns",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ],
+    "stdout": "",
+    "stderr": "UNREADABLE: --owns needs --task <file> — the guard asks whether a TASK PAGE owns a session, so the page must be named as a task.\n",
+    "exit": 2
+  },
+  {
+    "name": "frontmatter mode reads the same set",
+    "args": [
+      "--frontmatter",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "empty path is unreadable",
+    "args": [
+      "--task",
+      ""
+    ],
+    "stdout": "",
+    "stderr": "UNREADABLE: empty path — pass a task file. An unset shell variable expands to an empty argument, which names no file.\n",
+    "exit": 2
+  }
+]

@@ -47,6 +47,13 @@ type Snapshot struct {
 	Sessions []Input
 	Subjects map[string]bool
 	Stats    Stats
+	// Statuses is the registry status split over the live entries, so the
+	// entry's registry line needs no second registry read. An entry with no
+	// status counts as "unknown".
+	Statuses map[string]int
+	// Anchors maps a session id to the page the index resolved for it. It is
+	// nil on a cancelled index read, exactly like the inputs' nil anchors.
+	Anchors map[string]*Anchor
 	// Now is the injected clock's instant, read once by Source.Snapshot.
 	// CensusOf copies it into Census.Now, so the value carries the clock
 	// reading instead of reaching for a clock of its own.
@@ -73,7 +80,11 @@ func (s Source) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, errors.Wrapf(ctx, err, "read the live session registry")
 	}
-	snap := Snapshot{Now: s.Now.Now().Time(), Subjects: map[string]bool{}}
+	snap := Snapshot{
+		Now:      s.Now.Now().Time(),
+		Subjects: map[string]bool{},
+		Statuses: statusSplit(entries),
+	}
 	rows, cancelled, ctxErr := s.readIndex(ctx, &snap)
 	if cancelled {
 		snap.Sessions = inputsOf(entries, nil)
@@ -82,10 +93,25 @@ func (s Source) Snapshot(ctx context.Context) (Snapshot, error) {
 		return snap, ctxErr
 	}
 	anchors := anchorMap(rows)
+	snap.Anchors = anchors
 	snap.Sessions = inputsOf(entries, anchors)
 	snap.Stats = Stats{Anchored: anchoredCount(snap.Sessions), Subjects: len(snap.Subjects)}
 	sort.Strings(snap.Notes)
 	return snap, nil
+}
+
+// statusSplit counts the live entries by their registry status, folding an
+// empty status to "unknown" so a missing status is counted rather than dropped.
+func statusSplit(entries []pkg.RegistryEntry) map[string]int {
+	statuses := make(map[string]int, len(entries))
+	for _, entry := range entries {
+		status := entry.Status
+		if status == "" {
+			status = "unknown"
+		}
+		statuses[status]++
+	}
+	return statuses
 }
 
 // readIndex reads the three index kinds, recording a degraded kind in Notes.
@@ -159,7 +185,14 @@ func anchorMap(rows map[string][]pkg.VaultAPIRow) map[string]*Anchor {
 
 // anchorOf converts one row into the anchor the classifier reads.
 func anchorOf(kind string, row pkg.VaultAPIRow) *Anchor {
-	return &Anchor{PageType: kind, Role: row.Role, Mode: row.Mode}
+	return &Anchor{
+		PageType:  kind,
+		Role:      row.Role,
+		Mode:      row.Mode,
+		Title:     row.Title,
+		Status:    row.Status,
+		DeferDate: row.DeferDate,
+	}
 }
 
 // inputsOf builds one Input per live entry. A nil anchor map means every input
