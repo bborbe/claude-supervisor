@@ -7,9 +7,9 @@ package pkg
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -109,7 +109,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 			"printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m\",\"permissionMode\":\"auto\"}'\n" +
 			"while IFS= read -r line; do\n" +
 			"  printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"model\":\"m\"}}'\n" +
-			"  sleep " + fmt.Sprintf("%d", seconds) + "\n" +
+			"  sleep " + strconv.Itoa(seconds) + "\n" +
 			"  printf '%s\\n' '" + result + "'\n" +
 			"done\n"
 		gomega.Expect(os.WriteFile(path, []byte(script), 0o700)).To(gomega.Succeed())
@@ -198,14 +198,18 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	awaitVerdict := func(ledger *fakeLedger, sessionID, want string) LedgerPatch {
 		gomega.Expect(ledger.signal).NotTo(gomega.BeNil(),
 			"awaitVerdict needs a signalling ledger — build it with newFakeLedger()")
-		deadline := time.After(verdictHangGuard)
+		// A stopped timer, not time.After: this suite runs thousands of specs, and a
+		// five-minute time.After stays on the runtime timer heap until it fires even
+		// after the wait it bounds has returned.
+		hangGuard := time.NewTimer(verdictHangGuard)
+		defer hangGuard.Stop()
 		for {
 			if patch, ok := verdictPatch(ledger, sessionID, want); ok {
 				return patch
 			}
 			select {
 			case <-ledger.signal:
-			case <-deadline:
+			case <-hangGuard.C:
 				gomega.Expect(verdictStatuses(ledger, sessionID)).To(
 					gomega.ContainElement(want),
 					"no %q verdict was filed for session %s within %s — the writes that landed were %v",
