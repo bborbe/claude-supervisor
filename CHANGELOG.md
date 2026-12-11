@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `manager-waiting-approval` moves with its port — `pkg/waitingapproval.DefaultStateDir()` now resolves `$XDG_STATE_HOME/claude-supervisor/manager-waiting-approval` (default `~/.local/state/…`), honouring `XDG_STATE_HOME` as the Python did. Master ported `waiting-approval-state.py` to Go while this branch was open, so the Python-side move was re-applied to the port rather than lost with the file. Change set: `pkg/waitingapproval/waitingapproval.go`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: `who-needs-me` and `attention-watcher` move out of `~/.claude/state` — `scripts/who-needs-me.py`'s `CAUSE_STATE_DIR` and `WATCHER_DIR` now resolve `$XDG_STATE_HOME/claude-supervisor/<folder>` (default `~/.local/state/…`); `WHO_NEEDS_ME_STATE_DIR` and `ATTENTION_WATCHER_DIR` still win. One-file slice: no Go file and no other script names either path. Change set: `scripts/who-needs-me.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: `jump-visited.json` moves out of `~/.claude/state` — `scripts/jump.py`'s `VISITED_PATH` now resolves `$XDG_STATE_HOME/claude-supervisor/jump-visited.json` (default `~/.local/state/…`), with a new `JUMP_VISITED_PATH` override. One-file slice: no Go file and no other script names the path (the earlier reader list matched the word "visited", not the file). Change set: `scripts/jump.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F

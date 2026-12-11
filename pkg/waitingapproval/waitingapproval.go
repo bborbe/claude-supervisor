@@ -72,10 +72,15 @@ type Config struct {
 	Now func() time.Time
 }
 
-// DefaultStateDir is the live store the Python wrote to.
+// DefaultStateDir is this service's own store for the card's record — outside
+// `~/.claude/state`, which belongs to the claude-wrapper daemon — honouring
+// `XDG_STATE_HOME` exactly as the Python it replaced did.
 func DefaultStateDir() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", "manager-waiting-approval")
+	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "manager-waiting-approval")
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "manager-waiting-approval")
 }
 
 // CanonicalKey is the one derivation: membership and topic, so a re-ranking that names
