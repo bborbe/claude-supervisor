@@ -1,0 +1,8 @@
+{"name": "unset", "env": null, "default": 7.0, "want": 7.0}
+{"name": "plain", "env": "5", "default": 7.0, "want": 5.0}
+{"name": "float", "env": "2.5", "default": 7.0, "want": 2.5}
+{"name": "garbage", "env": "5s", "default": 7.0, "want": 7.0}
+{"name": "nan", "env": "nan", "default": 7.0, "want": 7.0}
+{"name": "inf", "env": "inf", "default": 7.0, "want": 7.0}
+{"name": "negative", "env": "-3", "default": 7.0, "want": 7.0}
+{"name": "empty", "env": "", "default": 7.0, "want": 7.0}

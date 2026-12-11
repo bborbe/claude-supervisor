@@ -1,0 +1,72 @@
+[
+  {
+    "name": "writes the digest marker",
+    "stdout": "snapshot written: <TS> - 2 sessions\n",
+    "stderr": "",
+    "exit": 0,
+    "marker": "DIGEST <TS> · 2 sessions · snapshot written: <TS>\n"
+  },
+  {
+    "name": "accepts the sessions wrapper",
+    "stdout": "snapshot written: <TS> - 1 sessions\n",
+    "stderr": "",
+    "exit": 0,
+    "marker": "DIGEST <TS> · 1 sessions · snapshot written: <TS>\n"
+  },
+  {
+    "name": "accepts a list of objects",
+    "stdout": "snapshot written: <TS> - 2 sessions\n",
+    "stderr": "",
+    "exit": 0,
+    "marker": "DIGEST <TS> · 2 sessions · snapshot written: <TS>\n"
+  },
+  {
+    "name": "refuses an empty payload",
+    "stdout": "",
+    "stderr": "refusing to write an empty snapshot: the payload carries no sessions. A failed read and an empty fleet must not look alike; the existing snapshot is left unchanged.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "refuses an empty sessions wrapper",
+    "stdout": "",
+    "stderr": "refusing to write an empty snapshot: the payload carries no sessions. A failed read and an empty fleet must not look alike; the existing snapshot is left unchanged.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "refuses an error envelope",
+    "stdout": "",
+    "stderr": "refusing to write a malformed snapshot: an entry is not an object, so this payload did not come from a roster read (schema: {\"<session id>\": {\"...\": ...}}). The existing snapshot is left unchanged.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "refuses a scalar entry",
+    "stdout": "",
+    "stderr": "refusing to write a malformed snapshot: an entry is not an object, so this payload did not come from a roster read (schema: {\"<session id>\": {\"...\": ...}}). The existing snapshot is left unchanged.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "refuses a list of scalars",
+    "stdout": "",
+    "stderr": "refusing to write a malformed snapshot: an entry is not an object, so this payload did not come from a roster read (schema: {\"<session id>\": {\"...\": ...}}). The existing snapshot is left unchanged.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "refuses without a digest path",
+    "stdout": "",
+    "stderr": "refusing to run without --digest-path: the snapshot is written by the wrapper's sweep tick, so the only thing left to do here is stamp this round's .digest marker. Pass --digest-path <this round's payload path>.\n",
+    "exit": 1,
+    "marker": null
+  },
+  {
+    "name": "honours FLEET_SNAPSHOT_DIGEST_PATH",
+    "stdout": "snapshot written: <TS> - 1 sessions\n",
+    "stderr": "",
+    "exit": 0,
+    "marker": "DIGEST <TS> · 1 sessions · snapshot written: <TS>\n"
+  }
+]
