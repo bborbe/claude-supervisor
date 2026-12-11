@@ -50,6 +50,16 @@ var replayableGuards = map[string]bool{
 	"gate-uncarded":      true,
 }
 
+var _ = ginkgo.Describe("an unwired close", func() {
+	// Skipping a missing seam would run the close with its task and liveness
+	// guards disabled — a close that looks guarded and is not.
+	ginkgo.It("refuses rather than running with its guards disabled", func() {
+		verdict := managerfleet.RunClose(context.Background(), managerfleet.CloseDeps{}, "sid", true, false)
+		gomega.Expect(verdict.Token).To(gomega.Equal(managerfleet.TokenNotWired))
+		gomega.Expect(verdict.ExitCode).To(gomega.Equal(1))
+	})
+})
+
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
 	dir := "../../pkg/managerfleet/testdata/close"
 

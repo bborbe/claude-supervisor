@@ -44,6 +44,10 @@ const (
 	TokenLiveWorkers      = "live-workers"
 	TokenLivenessUnknown  = "liveness-unknown"
 	TokenUnregisteredLive = "unregistered-live"
+	// TokenNotWired is a WIRING failure, not a verdict about a session: the caller
+	// passed no anchor or liveness reader, so the guards that depend on them would
+	// silently not run.
+	TokenNotWired = "not-wired"
 )
 
 // LiveWorkerLister reports the live workers a manager spawned.
@@ -133,6 +137,14 @@ func RunClose(
 	sessionID string,
 	dryRun, self bool,
 ) CloseVerdict {
+	// A missing seam is a WIRING failure and must refuse, never skip. Skipping
+	// would run the close with its task and liveness guards disabled — a close
+	// that looks guarded and is not, which is the worst failure this path can have.
+	if deps.Anchor == nil || deps.Lister == nil {
+		return CloseVerdict{Token: TokenNotWired,
+			Detail:   "the close path needs an anchor and a liveness reader; refusing rather than running with those guards disabled",
+			ExitCode: 1}
+	}
 	entries, err := pkg.NewSessionRegistry(deps.RegistryDir).Entries(ctx)
 	if err != nil {
 		return CloseVerdict{Token: TokenUnknownSessionID,
