@@ -134,7 +134,27 @@ type Runner struct {
 
 // NewRunner builds a Runner over the process environment, with the default side
 // effects. Out and Err are the process's own streams when nil.
-func NewRunner(out, errOut io.Writer) *Runner {
+// RunnerOption adjusts a Runner at construction.
+//
+// It exists so a caller can supply the Go live-worker lister without this package
+// importing the package that owns it: `pkg` imports `managerliveness`, never the
+// reverse, so the concrete lister cannot be named here. The default stays the
+// Python exec until every call site passes the Go one.
+type RunnerOption func(*Runner)
+
+// WithWorkers replaces the live-worker lister.
+//
+// A nil lister is ignored rather than installed: a nil would make every liveness
+// read panic, and the caller's intent is never "remove the guard".
+func WithWorkers(lister LiveWorkerLister) RunnerOption {
+	return func(r *Runner) {
+		if lister != nil {
+			r.Workers = lister
+		}
+	}
+}
+
+func NewRunner(out, errOut io.Writer, opts ...RunnerOption) *Runner {
 	if out == nil {
 		out = os.Stdout
 	}
@@ -142,7 +162,7 @@ func NewRunner(out, errOut io.Writer) *Runner {
 		errOut = os.Stderr
 	}
 	config := ConfigFromEnv(os.LookupEnv)
-	return &Runner{
+	runner := &Runner{
 		Out:       out,
 		Err:       errOut,
 		Config:    config,
@@ -153,6 +173,10 @@ func NewRunner(out, errOut io.Writer) *Runner {
 		Workers:   NewPythonLiveWorkers(config.ScriptsDir),
 		Registry:  NewIdentityRegistry(),
 	}
+	for _, opt := range opts {
+		opt(runner)
+	}
+	return runner
 }
 
 // expandUser is `os.path.expanduser` for the `~` and `~/` forms.
