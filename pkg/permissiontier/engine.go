@@ -1,0 +1,594 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package permissiontier
+
+import (
+	"path"
+	"regexp"
+	"strings"
+)
+
+var (
+	// settingsPattern matches the harness's own permission and execution surface: settings,
+	// hooks and installed plugins. Writing any of them changes what runs next.
+	settingsPattern = regexp.MustCompile(
+		`(^|/)\.claude/(settings(\.local)?\.json$|hooks/|plugins/)|(^|/)\.claude\.json$`)
+	// loopVarPattern matches exactly `$VAR` or `${VAR}`.
+	loopVarPattern = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)
+	// loopWordUnsafe matches a word that is not a literal program name: an expansion, a glob, a
+	// brace list or a substitution.
+	loopWordUnsafe = regexp.MustCompile(`[$*?\[\]{}\\()]`)
+	// identifierPattern matches a shell variable name.
+	identifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// shortFlagCluster matches a combined short-flag word such as `-lc`.
+	shortFlagCluster = regexp.MustCompile(`^-[A-Za-z]+$`)
+	// braceList matches an unquoted `{a,b}` or `{a..b}` after quoting is masked.
+	braceList = regexp.MustCompile(`\{[^}]*,[^}]*\}|\{[^}]*\.\.[^}]*\}`)
+)
+
+// shells are the shells whose `-c` program this classifier recurses into.
+var shells = map[string]bool{
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true,
+}
+
+// noopHeads are shell keywords whose operands still feed the loop body.
+var noopHeads = map[string]bool{
+	"for": true, "case": true, "esac": true, "fi": true, "done": true, "in": true,
+	"select": true, "function": true, "}": true, "]]": true, "[[": true,
+}
+
+// interpreters are the programs that take an inline program after `-c` / `-e`.
+var interpreters = map[string]bool{
+	"python": true, "python3": true, "node": true, "bun": true, "deno": true,
+	"ruby": true, "perl": true, "osascript": true,
+}
+
+// writeCommands are the commands whose operands are written, not read.
+var writeCommands = map[string]bool{
+	"cp": true, "mv": true, "tee": true, "uniq": true, "ln": true, "install": true,
+	"rsync": true, "chmod": true, "chown": true, "truncate": true, "touch": true,
+}
+
+// wrappers run the program named somewhere in their arguments.
+var wrappers = map[string]bool{
+	"command": true, "builtin": true, "nohup": true, "time": true, "exec": true,
+	"nice": true, "caffeinate": true, "timeout": true, "env": true, "xargs": true,
+	"stdbuf": true, "ionice": true, "chrt": true, "taskset": true, "watch": true,
+	"parallel": true, "flock": true, "unbuffer": true, "script": true, "nsenter": true,
+	"setsid": true, "strace": true, "ltrace": true, "chroot": true, "unshare": true,
+	"bwrap": true, "firejail": true,
+}
+
+// textForm is a literal form scanned in text the splitter does not run as shell.
+type textForm struct {
+	Form string
+	Re   *regexp.Regexp
+}
+
+// textForms are scanned in heredoc data and interpreter code. A hit there is treated as the
+// form itself — conservative by design: a PR body that QUOTES `gh pr merge` escalates, and
+// that is the cheap direction to be wrong in.
+var textForms = []textForm{
+	{"force-push/ref-delete", regexp.MustCompile(`git\s+push\b[^\n]*\s(--force\b|-f\b|--delete\b|--mirror\b)`)},
+	{"merge-to-protected", regexp.MustCompile(`gh\s+(-R\s+\S+\s+)?pr\s+merge\b`)},
+	{"prod", regexp.MustCompile(`BRANCH=prod\b|kubectl(nuke|small)?prod\b|nuke-deploy\s+prod\b`)},
+	{"secret", regexp.MustCompile(`\.netrc\b|\.ssh/|id_rsa\b|\.aws/credentials|security\s+find-\w*-password|` +
+		`\.credentials\.json\b|\.teamvault\.json\b|Library/Keychains|\.claude\.json\b`)},
+	{"publish", regexp.MustCompile(`gog\s+(gmail|chat)\b[^\n]*\bsend\b|gh\s+release\s+create\b|` +
+		`npm\s+publish\b|docker\s+push\b`)},
+	{"live-trade", regexp.MustCompile(`\btrade-(create|close|modify)\b|trading-api-write`)},
+}
+
+// checkArgv is the first operator form found in one argv, or "".
+func checkArgv(env map[string]string, argv []string) (string, error) {
+	if form := ProdForm(env, argv); form != "" {
+		return form, nil
+	}
+	if form := DeployForm(env, argv); form != "" {
+		return form, nil
+	}
+	if form, err := GitForm(argv); err != nil || form != "" {
+		return form, err
+	}
+	if form, err := GhForm(argv); err != nil || form != "" {
+		return form, err
+	}
+	if form, err := KubectlForm(argv); err != nil || form != "" {
+		return form, err
+	}
+	if form := TradeForm(argv); form != "" {
+		return form, nil
+	}
+	if form, err := PublishForm(argv); err != nil || form != "" {
+		return form, err
+	}
+	if form := SecretCmdForm(argv); form != "" {
+		return form, nil
+	}
+	if form := FilesForm(argv); form != "" {
+		return form, nil
+	}
+	return "", nil
+}
+
+// scanText returns the first literal operator form in text the splitter does not run as shell.
+func scanText(text string) string {
+	for _, form := range textForms {
+		if form.Re.MatchString(text) {
+			return form.Form
+		}
+	}
+	return ""
+}
+
+// inlineProgramIndex is the index of the inline-program argument after `-c` (or a combined
+// `-lc`, `-ec`, `-Bc`), or -1.
+func inlineProgramIndex(argv []string, letters string, longFlags []string) int {
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if containsString(longFlags, arg) {
+			return i + 1
+		}
+		if shortFlagCluster.MatchString(arg) && strings.ContainsRune(letters, rune(arg[len(arg)-1])) {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+// readsProgramFromStdin reports a shell or ssh invocation whose program comes from stdin.
+func readsProgramFromStdin(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	base := path.Base(argv[0])
+	if base == "ssh" {
+		operands := 0
+		for _, arg := range argv[1:] {
+			if !strings.HasPrefix(arg, "-") {
+				operands++
+			}
+		}
+		return operands <= 1
+	}
+	if !shells[base] {
+		return false
+	}
+	if inlineProgramIndex(argv, "c", nil) >= 0 {
+		return false
+	}
+	operands := 0
+	for _, arg := range argv[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			operands++
+		}
+	}
+	if operands == 0 {
+		return true
+	}
+	for _, arg := range argv {
+		if arg == "-s" {
+			return true
+		}
+	}
+	return false
+}
+
+// loopBinding is one `for VAR in <literal words>` header in scope.
+type loopBinding struct {
+	Var   string
+	Words []string
+}
+
+// loopVar returns the variable name when word is exactly `$VAR` or `${VAR}`, and false otherwise.
+func loopVar(word string) (string, bool) {
+	match := loopVarPattern.FindStringSubmatch(word)
+	if match == nil {
+		return "", false
+	}
+	if match[1] != "" {
+		return match[1], true
+	}
+	return match[2], true
+}
+
+// forBinding returns the binding for a `for VAR in <literal words>` header, or nil.
+//
+// ⚠️ Only a LITERAL word list is resolved. A list carrying `$`, a glob, a brace list or a
+// substitution leaves the command word unverifiable — the guard is right to refuse what it
+// cannot show.
+func forBinding(argv []string) *loopBinding {
+	if len(argv) < 4 || argv[2] != "in" {
+		return nil
+	}
+	varName := argv[1]
+	if !identifierPattern.MatchString(varName) {
+		return nil
+	}
+	bound := argv[3:]
+	if len(bound) > 32 {
+		return nil
+	}
+	for _, word := range bound {
+		if word == "" || loopWordUnsafe.MatchString(word) {
+			return nil
+		}
+	}
+	return &loopBinding{Var: varName, Words: bound}
+}
+
+// loopWords returns the literal word list bound to varName by the innermost enclosing `for`.
+func loopWords(loops []loopBinding, varName string) ([]string, bool) {
+	for i := len(loops) - 1; i >= 0; i-- {
+		if loops[i].Var == varName {
+			return loops[i].Words, true
+		}
+	}
+	return nil, false
+}
+
+// unquotedBraceExpansion reports a `{a,b}` that bash would brace-expand — i.e. one outside
+// quotes. Quoted and backslash-escaped characters are masked before the match. Fail closed: an
+// unterminated quote or trailing backslash cannot be masked reliably, so it reports true.
+func unquotedBraceExpansion(segment string) bool {
+	var out strings.Builder
+	i := 0
+	for i < len(segment) {
+		c := segment[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(segment) {
+				return true
+			}
+			out.WriteString("xx")
+			i += 2
+		case c == '\'':
+			k := indexByteFrom(segment, '\'', i+1)
+			if k < 0 {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k+1-i))
+			i = k + 1
+		case c == '"':
+			k, err := skipDouble(segment, i+1)
+			if err != nil {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k-i))
+			i = k
+		case hasPrefixAt(segment, i, "${"):
+			// Bash does not brace-expand inside `${…}`; mask it so its `}` cannot end a list early.
+			_, k, err := readBalanced(segment, i+2, '{', '}')
+			if err != nil {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k-i))
+			i = k
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return braceList.MatchString(out.String())
+}
+
+// segmentForm is the first operator form in one segment's argv, or "".
+func segmentForm(env map[string]string, argv []string, seg string, depth int) (string, error) {
+	head := argv[0]
+	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
+		// `git${IFS}push` hides the program mid-word.
+		return "", unverifiable("command word is an expansion: %s", pyRepr(head))
+	}
+	if head == "eval" || head == "source" || head == "." {
+		return "", unverifiable("%s runs text this check cannot see", head)
+	}
+	base := path.Base(head)
+	if shells[base] {
+		index := inlineProgramIndex(argv, "c", nil)
+		if index >= 0 {
+			if index >= len(argv) {
+				return "", unverifiable("sh -c with no command")
+			}
+			form, err := ClassifyBash(argv[index], depth+1)
+			if err != nil || form != "" {
+				return form, err
+			}
+			// ⚠️ Deliberately no scan of the OUTER argv after `sh -c '<program>'`. Those tokens
+			// become the inner shell's positional parameters, never commands.
+			return "", nil
+		}
+	}
+	if interpreters[base] {
+		index := inlineProgramIndex(argv, "ce", []string{"--eval"})
+		if index >= 0 && index < len(argv) {
+			if form := scanText(argv[index]); form != "" {
+				return form, nil
+			}
+		}
+	}
+	if base == "xargs" {
+		rest := make([]string, 0, len(argv))
+		for _, arg := range argv[1:] {
+			if !strings.HasPrefix(arg, "-") {
+				rest = append(rest, arg)
+			}
+		}
+		if len(rest) > 0 {
+			form, err := checkArgv(env, rest)
+			if err != nil || form != "" {
+				return form, err
+			}
+		}
+	}
+	raw, err := splitWords(seg)
+	if err != nil {
+		return "", err
+	}
+	firstHead := ""
+	for _, token := range raw {
+		if envPattern.MatchString(token) {
+			continue
+		}
+		firstHead = path.Base(token)
+		break
+	}
+	// A wrapper runs the program named somewhere in its arguments, and an option VALUE can sit
+	// where the program is expected, so every suffix is checked. `find`'s action flags are the
+	// same shape.
+	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
+		for i := 1; i < len(raw); i++ {
+			form, err := checkArgv(env, raw[i:])
+			if err != nil {
+				return "", err
+			}
+			if form == "" && shells[path.Base(raw[i])] {
+				index := inlineProgramIndex(raw[i:], "c", nil)
+				if index >= 0 && index < len(raw)-i {
+					form, err = ClassifyBash(raw[i+index], depth+1)
+					if err != nil {
+						return "", err
+					}
+				}
+			}
+			if form != "" {
+				return form, nil
+			}
+		}
+	}
+	return checkArgv(env, argv)
+}
+
+// ClassifyBash returns the first operator form found anywhere in cmd, or "".
+//
+// A shape the lexer cannot fully take apart returns ErrUnverifiable, which the caller maps to
+// the `operator` tier.
+func ClassifyBash(cmd string, depth int) (string, error) {
+	if depth > 8 {
+		return "", unverifiable("substitution nesting too deep")
+	}
+	lexed, err := Lex(cmd)
+	if err != nil {
+		return "", err
+	}
+	for _, seg := range lexed.Segments {
+		if strings.Contains(seg, "__HERESTRING__") {
+			// A here-string feeds stdin to a program whose input this check never sees.
+			return "", unverifiable("here-string feeds stdin this check cannot see")
+		}
+	}
+	for _, inner := range lexed.Nested {
+		form, err := ClassifyBash(inner, depth+1)
+		if err != nil || form != "" {
+			return form, err
+		}
+	}
+	// A shell (or ssh) that reads its program from stdin — no `-c`, no script file — runs
+	// whatever is piped or redirected into it. Every heredoc may be that program, so all of them
+	// are split as shell. With no heredoc the input is unseen (`curl … | sh`).
+	stdinShell := false
+	for _, seg := range lexed.Segments {
+		_, argv, _, err := SegmentWords(seg)
+		if err != nil {
+			return "", err
+		}
+		if readsProgramFromStdin(argv) {
+			stdinShell = true
+			break
+		}
+	}
+	if stdinShell && len(lexed.Heredocs) == 0 {
+		return "", unverifiable("a shell reads its program from stdin this check cannot see")
+	}
+	for _, heredoc := range lexed.Heredocs {
+		if form := scanText(heredoc.Body); form != "" {
+			return form, nil
+		}
+		if stdinShell {
+			form, err := ClassifyBash(heredoc.Body, depth+1)
+			if err != nil || form != "" {
+				return form, err
+			}
+			continue
+		}
+		if !heredoc.Quoted {
+			expansions, err := nestedInDouble(heredoc.Body, 0, len(heredoc.Body))
+			if err != nil {
+				return "", err
+			}
+			for _, inner := range expansions {
+				form, err := ClassifyBash(inner, depth+1)
+				if err != nil || form != "" {
+					return form, err
+				}
+			}
+		}
+	}
+	loops := make([]loopBinding, 0, 2)
+	for _, seg := range lexed.Segments {
+		env, argv, writes, err := SegmentWords(seg)
+		if err != nil {
+			return "", err
+		}
+		targets := append([]string{}, writes...)
+		if len(argv) > 0 {
+			name := path.Base(argv[0])
+			sedInPlace := name == "sed"
+			if sedInPlace {
+				sedInPlace = false
+				for _, arg := range argv {
+					if strings.HasPrefix(arg, "-i") {
+						sedInPlace = true
+						break
+					}
+				}
+			}
+			if writeCommands[name] || sedInPlace {
+				for _, arg := range argv[1:] {
+					if !strings.HasPrefix(arg, "-") {
+						targets = append(targets, arg)
+					}
+				}
+			}
+		}
+		for _, target := range targets {
+			if settingsPattern.MatchString(target) {
+				return "permission-grant", nil
+			}
+			if secretPathHits(target) {
+				return "secret", nil
+			}
+		}
+		if len(argv) == 0 {
+			if env["BRANCH"] == "prod" {
+				return "prod", nil
+			}
+			continue
+		}
+		if unquotedBraceExpansion(seg) {
+			return "", unverifiable("brace expansion hides the real argument")
+		}
+		head := argv[0]
+		if noopHeads[head] {
+			form := ProdForm(env, argv[1:])
+			if form == "" {
+				for _, arg := range argv[1:] {
+					if secretPathHits(arg) {
+						form = "secret"
+						break
+					}
+				}
+			}
+			if form != "" {
+				return form, nil
+			}
+			if head == "for" {
+				if binding := forBinding(argv); binding != nil {
+					loops = append(loops, *binding)
+				}
+			} else if head == "done" && len(loops) > 0 {
+				loops = loops[:len(loops)-1]
+			}
+			continue
+		}
+		// A `for w in <literal words>` loop is resolved to the concrete programs it can run, so
+		// a read-only body is classified by what it runs instead of being refused as an expansion.
+		if varName, ok := loopVar(head); ok && len(loops) > 0 {
+			if bound, found := loopWords(loops, varName); found {
+				for _, candidate := range bound {
+					// An UNQUOTED `$var` is field-split by the shell, so a bound word carrying
+					// whitespace runs several words.
+					fields := strings.Fields(candidate)
+					if len(fields) == 0 {
+						continue
+					}
+					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
+					// hides the real program.
+					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
+					env2, argv2, _, err := SegmentWords(resolvedSeg)
+					if err != nil {
+						return "", err
+					}
+					if len(argv2) == 0 {
+						continue
+					}
+					form, err := segmentForm(mergeEnv(env, env2), argv2, resolvedSeg, depth)
+					if err != nil || form != "" {
+						return form, err
+					}
+				}
+				continue
+			}
+		}
+		form, err := segmentForm(env, argv, seg, depth)
+		if err != nil || form != "" {
+			return form, err
+		}
+	}
+	return "", nil
+}
+
+// mergeEnv overlays overlay onto base.
+func mergeEnv(base, overlay map[string]string) map[string]string {
+	merged := make(map[string]string, len(base)+len(overlay))
+	for key, value := range base {
+		merged[key] = value
+	}
+	for key, value := range overlay {
+		merged[key] = value
+	}
+	return merged
+}
+
+// shlexJoin is `' '.join(shlex.quote(word) …)`.
+func shlexJoin(words []string) string {
+	quoted := make([]string, 0, len(words))
+	for _, word := range words {
+		quoted = append(quoted, shellQuote(word))
+	}
+	return strings.Join(quoted, " ")
+}
+
+// shellQuote is `shlex.quote`.
+func shellQuote(word string) string {
+	if word == "" {
+		return "''"
+	}
+	safe := true
+	for _, ch := range word {
+		if !isShellSafe(ch) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'"
+}
+
+// isShellSafe reports a character shlex.quote leaves unquoted.
+func isShellSafe(ch rune) bool {
+	return ch == '_' || ch == '@' || ch == '%' || ch == '+' || ch == '=' || ch == ':' ||
+		ch == ',' || ch == '.' || ch == '/' || ch == '-' ||
+		(ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+// pyRepr renders a Python-style string repr for a refusal message.
+func pyRepr(s string) string {
+	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
+		return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
+	}
+	escaped := strings.ReplaceAll(s, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
+	return "'" + escaped + "'"
+}
+
+// reasonOf returns the refusal reason behind an error, without the sentinel's wrapper.
+func reasonOf(err error) string {
+	if typed, ok := err.(*UnverifiableError); ok {
+		return typed.Reason
+	}
+	return err.Error()
+}

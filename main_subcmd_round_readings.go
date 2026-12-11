@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 )
 
@@ -76,7 +77,16 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	}
 
 	members := roundreadings.ReadTracked(*tracked)
-	resolved, matched := roundreadings.ResolveTrackedByMember(*vault, members, nil)
+	// ⚠️ `goalNames` is the fourth seam, and it is the one whose nil is NOT neutral.
+	// `ResolveTrackedByMember` admits a task only through its `goals:` declaration, so a
+	// nil reader leaves every task's Goals empty and no goal member can ever admit a row:
+	// measured 2026-12-11 on 0.446.1, a topic round over six declared goals resolved
+	// `unresolved` with `matched_members: 0` and every tracked row unseen. The Python this
+	// replaced read the declaration internally; the port turned that into an injected seam
+	// and left this call site nil. `goalsdeclaration.GoalNames` is the ONE normaliser for
+	// every `goals:` shape, so the admission rule stays single-homed.
+	resolved, matched := roundreadings.ResolveTrackedByMember(
+		*vault, members, goalsdeclaration.GoalNames)
 	trackedRows := make([]roundreadings.TrackedRow, 0, len(resolved))
 	for _, task := range resolved {
 		mtime := task.MTime

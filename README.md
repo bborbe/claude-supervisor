@@ -279,6 +279,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ## Documentation
 
+* [State folder ownership](docs/state-folder-ownership.md) — which program writes each `~/.claude/state` folder, and which only read it
 - [Fleet surface](docs/fleet-surface.md) — the spawn shape and the table render spec (canonical)
 - [Fleet pusher](docs/fleet-pusher.md) — the cheap wake cadence: two in-process interval jobs in `bborbe/claude-wrapper`, and the things that look healthy and are not
 - [Session tiers](docs/session-tiers.md) — which commands each session tier may run
@@ -352,6 +353,10 @@ Every call between claude-supervisor and attention-controller is an HTTP route w
 | POST | /api/1.0/sessions/{sessionID}/message | attention-controller → claude-supervisor | Post a turn |
 | GET | /api/1.0/sweep/subjects | attention-controller → claude-supervisor | List sweep subjects |
 | GET | /api/1.0/sweep/verdict | attention-controller → claude-supervisor | Read a gate verdict |
+| GET | /api/1.0/panes | attention-controller → claude-supervisor | List panes |
+| POST | /api/1.0/panes/{paneID}/activate | attention-controller → claude-supervisor | Activate a pane |
+| GET | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Read a pane's text |
+| POST | /api/1.0/panes/{paneID}/text | attention-controller → claude-supervisor | Type into a pane |
 <!-- interaction-table:end -->
 
 Non-HTTP channels are listed below. They are not part of the route contract; they are read by the grep probes in the same test and by `One Writer Owns the attention and worker-manager State Folders`.
