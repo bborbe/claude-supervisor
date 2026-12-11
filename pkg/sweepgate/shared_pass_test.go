@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -124,6 +125,44 @@ var _ = ginkgo.Describe("one snapshot per pass", func() {
 		gomega.Expect(built).To(gomega.HaveLen(2))
 		gomega.Expect(built[0].TaskScans()).To(gomega.Equal(1))
 		gomega.Expect(built[1].TaskScans()).To(gomega.Equal(1))
+	})
+})
+
+// failingSnapshotter refuses every subject, the shape of one unreadable page.
+type failingSnapshotter struct{}
+
+// Snapshot always fails.
+func (failingSnapshotter) Snapshot(ctx context.Context, _ string) (Snapshot, error) {
+	return Snapshot{}, errors.Errorf(ctx, "subject is unreadable")
+}
+
+var _ = ginkgo.Describe("one subject's failure does not stop the pass", func() {
+	// ⚠️ The pass is fail-soft by contract: a subject that cannot be prepared is
+	// named and skipped, and the rest still classify. Without this a single
+	// unreadable page would blank the whole table, which reads as "nothing is
+	// tracked" — the direction that hides a fleet.
+	ginkgo.It("still writes rows for the other subjects", func() {
+		ctx := context.Background()
+		var built []*SharedReads
+		runner := sharedPassRunner([]string{"Parity Topic", "Parity Goal"}, &built)
+		// The second subject is the one that fails; the first must still classify.
+		runner.Configs[1].Source = failingSnapshotter{}
+
+		runner.tickOnce(ctx)
+
+		failed := runner.Configs[1]
+		failedRows, err := RowsPath(ctx, failed, failed.Subject)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, statErr := os.Stat(failedRows)
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue(),
+			"the failing subject must produce no rows")
+
+		cfg := runner.Configs[0]
+		rowsPath, err := RowsPath(ctx, cfg, cfg.Subject)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, statErr = os.Stat(rowsPath)
+		gomega.Expect(statErr).NotTo(gomega.HaveOccurred(),
+			"subject %q must still classify", cfg.Subject)
 	})
 })
 
