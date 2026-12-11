@@ -97,6 +97,38 @@ tier down. The sweep is the product; everything else is delegated.
    The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
+   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**
+     `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --predicate`.
+
+     ```bash
+     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
+       --vault "<vault-root>" --subject "<goal>" --predicate
+     ```
+
+     Act on its exit code, never on its prose:
+
+     - **exit 0 (`FROZEN`)** — the goal's classification digest is unchanged since the last
+       `--save`, so this round's table would render identically. **Skip the whole block
+       below** — tracked set, readings, sweep dispatch, save — and report the goal in
+       `Sweep` as `gated`. Count it as swept for the budget check (`--swept` includes it):
+       a gated goal consumed no wall clock, so it cannot exhaust the bound.
+     - **exit 1 (`NOT-FROZEN`)** — run the block as written.
+     - **any other exit, an unreadable verdict, or the script missing** — **dispatch anyway**
+       and say so in the report. An unresolved gate is never permission to skip a sweep:
+       a skipped sweep leaves a live worker unreaped, and one unnecessary sweep is the cost
+       this gate reduces, not one it may introduce.
+
+     ⚠️ **The gate is per goal, never per round.** One busy goal must not un-freeze the other
+     nine, and a round where every goal reads `FROZEN` must dispatch nothing — that is the
+     point. ⚠️ **It is reachable only because the block's own `--save` (below) wrote the
+     state it reads.** The predicate compares the live digest against
+     `~/.claude/state/manager-predispatch/<slug>.json`; a goal with no `.json` reads
+     `NOT-FROZEN` every tick and is swept every tick, which is the correct fail-open
+     behaviour and self-heals on its first `--save`. ⚠️ **Never gate on the TOPIC subject
+     here** — the topic tier never calls `--save`, so that verdict is permanently
+     `NOT-FROZEN`; the topic sweep leg's own gate belongs to `commands/steps/topic-sweep.md`,
+     not to this leg.
+
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
      and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
