@@ -99,10 +99,15 @@ func (r *TickRunner) Run(ctx context.Context) error {
 // the second, so the snapshot's lifetime is exactly this function's body.
 func (r *TickRunner) tickOnce(ctx context.Context) {
 	shared := r.newPass()
+	// One read of the open cards for the whole pass: every subject's card build
+	// wants the same list, and rebuilding it per subject was the daemon's largest
+	// allocation term (OpenCards 595 MB cum of a 122 MB/s rate, 2026-12-11).
+	cards := &cardsMemo{}
 	for _, cfg := range r.passConfigs(ctx) {
 		if ctx.Err() != nil {
 			return
 		}
+		cfg.cards = cards
 		r.tickSubject(ctx, cfg, shared)
 	}
 }
