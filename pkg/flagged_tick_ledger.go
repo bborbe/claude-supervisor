@@ -15,18 +15,40 @@ import (
 //
 // The real script takes ~2 minutes; a hung read would otherwise stall the single
 // goroutine and every later tick with it.
-func (t *FlaggedTick) readRows(ctx context.Context) ([]FlaggedRow, error) {
+//
+// It returns a SNAPSHOT, not just the eligible rows: a source that can answer all
+// three per-tick reads from one download is asked once, so the close pass and the
+// deferred count stop re-listing every kind. A source that cannot (a fixture, the
+// exec source) is read per consumer exactly as before, through the same optional
+// interfaces the tick used to probe at each call site.
+func (t *FlaggedTick) readRows(ctx context.Context) (FlaggedRowSnapshot, error) {
 	timeout := t.ReadTimeout
 	if timeout <= 0 {
 		timeout = predicateTimeout
 	}
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if snapshotter, ok := t.Source.(FlaggedRowSnapshotter); ok {
+		snap, err := snapshotter.Snapshot(readCtx)
+		if err != nil {
+			return FlaggedRowSnapshot{}, errors.Wrap(ctx, err, "read flagged rows")
+		}
+		return snap, nil
+	}
 	rows, err := t.Source.Rows(readCtx)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "read flagged rows")
+		return FlaggedRowSnapshot{}, errors.Wrap(ctx, err, "read flagged rows")
 	}
-	return rows, nil
+	snap := FlaggedRowSnapshot{Rows: rows}
+	if source, ok := t.Source.(ClosableRowSource); ok {
+		snap.ClosableRows, snap.ClosableErr = source.ClosableRows(readCtx)
+		snap.ClosableRead = true
+	}
+	if source, ok := t.Source.(DeferredRowSource); ok {
+		snap.DeferredRows, snap.DeferredErr = source.DeferredRows(readCtx)
+		snap.DeferredRead = true
+	}
+	return snap, nil
 }
 
 // ledgerRows reads the ledger once for a tick.
