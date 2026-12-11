@@ -380,8 +380,9 @@ CARD_ROW_LIMIT = 8      #: red rows listed on the card before the remainder is c
 NOT_LIVE_LIMIT = 10     #: dead-session pages printed before the remainder is counted
 
 #: Sessions the operator opens and nothing else keeps (`docs/session-tiers.md` § The four
-#: tiers): the **Fleet Manager** and the **Fleet Pusher**. Neither holds a vault page.
-OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher"}
+#: tiers): the **Fleet Manager**, the **Fleet Pusher** and the **Fleet Triage** pass. None
+#: holds a vault page.
+OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher", "Fleet Triage"}
 
 
 def _page_for(sid, by_session):
