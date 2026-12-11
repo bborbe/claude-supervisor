@@ -9,28 +9,26 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// ⚠️ KNOWN GAP (pinned deliberately): `goals_of` drops a wikilink that carries an
-// alias (`[[X|alias]]`) or a heading (`[[X#h]]`), because its match is
-// `\[\[([^\]|#]+)\]\]`. This port replicates that exactly — the manager ruled it a
-// pure translation, and a separate follow-up task will fix aliased/heading
-// wikilinks on purpose. Do NOT "fix" these cases to `pkg/goalsdeclaration.GoalNames`
-// here: that would silently change which rows are eligible.
-//
-// Expected values captured from the Python `goals_of`.
+// The Python's `goals_of` dropped an aliased (`[[X|alias]]`) and a heading
+// (`[[X#heading]]`) wikilink, and never read the bare-item list shape. This
+// resolver admits all three. The change is deliberate: the port shipped the drop
+// as a pinned gap, and these three shapes are the behaviour difference it now
+// pins. The plain-wikilink entry is the control — it must keep resolving, so the
+// table cannot pass on an empty fixture.
 var _ = ginkgo.Describe("flagged-rows goals_of", func() {
-	ginkgo.It("extracts plain wikilinks and drops aliased/heading ones (faithful)", func() {
-		cases := []struct {
-			block string
-			want  []string
-		}{
-			{"goals:\n  - \"[[A]]\"\n  - \"[[B|alias]]\"\nstatus: x", []string{"A"}},
-			{"goals: [[C]]\nstatus: y", []string{"C"}},
-			{"no goals here", []string{}},
-			{"goals:\n  - bare-item\n  - \"[[D]]\"\n", []string{"D"}},
-			{"goals:\n  - \"[[E#heading]]\"\n", []string{}},
-		}
-		for _, tc := range cases {
-			gomega.Expect(FlaggedGoalsOf(tc.block)).To(gomega.Equal(tc.want))
-		}
-	})
+	ginkgo.DescribeTable("resolves every declared goal shape to its bare name",
+		func(block string, want []string) {
+			gomega.Expect(FlaggedGoalsOf(block)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("plain wikilink (control)", "goals:\n  - \"[[Plain]]\"\n", []string{"Plain"}),
+		ginkgo.Entry(
+			"aliased wikilink resolves to its page",
+			"goals:\n  - \"[[A]]\"\n  - \"[[B|alias]]\"\nstatus: x",
+			[]string{"A", "B"},
+		),
+		ginkgo.Entry("heading wikilink resolves to its page", "goals:\n  - \"[[E#heading]]\"\n", []string{"E"}),
+		ginkgo.Entry("bare item resolves", "goals:\n  - bare-item\n  - \"[[D]]\"\n", []string{"bare-item", "D"}),
+		ginkgo.Entry("inline single wikilink", "goals: [[C]]\nstatus: y", []string{"C"}),
+		ginkgo.Entry("absent key", "no goals here", []string{}),
+	)
 })

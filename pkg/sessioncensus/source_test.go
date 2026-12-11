@@ -185,6 +185,51 @@ var _ = ginkgo.Describe("registry: an unreadable registry is an error", func() {
 	})
 })
 
+var _ = ginkgo.Describe("snapshot-facts: the status split and the anchor's page facts", func() {
+	ctx := context.Background()
+
+	ginkgo.It("carries the registry status split on the snapshot", func() {
+		registry := fakeRegistry{entries: []pkg.RegistryEntry{
+			{SessionID: "a", Status: "busy"},
+			{SessionID: "b", Status: "idle"},
+			{SessionID: "c"},
+		}}
+		snap, err := newSource(registry, fakeIndex{}).Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(snap.Statuses).To(gomega.Equal(map[string]int{
+			"busy":    1,
+			"idle":    1,
+			"unknown": 1,
+		}))
+	})
+
+	ginkgo.It("carries the anchor's title, status and defer date on the snapshot", func() {
+		registry := fakeRegistry{entries: []pkg.RegistryEntry{
+			{SessionID: "sess-1", Entrypoint: "cli"},
+		}}
+		index := fakeIndex{rows: map[string][]pkg.VaultAPIRow{
+			"task": {{
+				SessionID: "sess-1",
+				Title:     "Placeholder Goal Five",
+				Role:      RoleAgent,
+				Mode:      "interactive",
+				Status:    "hold",
+				DeferDate: "2026-12-17",
+			}},
+		}}
+		snap, err := newSource(registry, index).Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(snap.Anchors).To(gomega.HaveKey("sess-1"))
+		anchor := snap.Anchors["sess-1"]
+		gomega.Expect(anchor.PageType).To(gomega.Equal("task"))
+		gomega.Expect(anchor.Role).To(gomega.Equal(RoleAgent))
+		gomega.Expect(anchor.Mode).To(gomega.Equal("interactive"))
+		gomega.Expect(anchor.Title).To(gomega.Equal("Placeholder Goal Five"))
+		gomega.Expect(anchor.Status).To(gomega.Equal("hold"))
+		gomega.Expect(anchor.DeferDate).To(gomega.Equal("2026-12-17"))
+	})
+})
+
 var _ = ginkgo.Describe("registry: the on-disk entrypoint key is read", func() {
 	ctx := context.Background()
 
