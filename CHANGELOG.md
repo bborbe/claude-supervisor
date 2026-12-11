@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the frontmatter cache is now shared, so the keepalive page source stops re-parsing every task page the resolver already read.** `readPagesFromDir` was the last consumer calling `readFrontmatter` per page: measured 2026-12-11 on v0.446.1 (pid 74020, tick-aligned 30 s window), `readFrontmatter` was still **8.06 %** of the daemon's CPU and `-peek` attributed **100 % of it** to `readPagesFromDir`, while `(*dirAnchoredTaskResolver).Resolve` — cached since v0.440.0 — was at zero. `NewKeepalivePageSource` and `NewDirAnchoredTaskResolver` now take one `*FrontmatterCache`, built once in `main` (`main_reaper.go`'s `frontmatterCache`) and passed to both, so the 17 309 task pages are parsed once per change for the whole process instead of once per consumer. A nil cache still works and gets its own instance, which is what the tests use. Pinned by a spec that reads the same directory through the resolver and then the page source and asserts the parser ran exactly once per page. Task: 8C4D1E62-7A93-4B18-9F52-3E6A0D7B1C48
+
 ## v0.449.1
 
 - feat: **the declared-wait reader runs as Go.** `declared-wait.py` → `pkg/declaredwait`: the `⏰ Ends:` reader, with both clocks (`ts` = when the wait began, `last_ts` = its newest render), the declared/expired verdict, the card-wait exemption, and the session-bound/external mechanism flag. Task: cc599657-dbf3-4887-8d8f-db26369c0482
