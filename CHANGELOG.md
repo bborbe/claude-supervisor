@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.454.0
 
 - feat: **`waiting-approval-state.py` runs as `claude-wrapper waiting-approval-state`.** The five verbs (`key`, `verify`, `write`, `read`, `clear`) keep the Python's arguments, stdout and exit codes (0 ok, 2 refused, 3 no state). Parity is `pkg/waitingapproval/testdata/parity.json`: 19 cases captured from the Python before its deletion — the order-independent key, the empty and repeated row sets, the non-slug topic, the `Card (1)` placeholder and a foreign key refused by name, the atomic write plus its complete read, the `--json` dump, and the two damaged-record arms (unparseable, empty row set) refused rather than printed, and the unknown-flag and `--json`-before-`--topic` arms the first review found; two further specs cover the recorded-key disagreement and the default clock. Callers repointed: `agents/goal-drive.md`, `commands/steps/goal-gates.md`, `commands/steps/goal-plan-undriven.md`. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
