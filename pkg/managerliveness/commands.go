@@ -298,7 +298,7 @@ func baseName(path string) string {
 func (r *Runner) writeStanddownMarker(ctx context.Context, subject, branch string) (string, error) {
 	s := slug(subject, branch)
 	local := r.Now.Now().Time().In(time.Local)
-	if err := r.writeAtomic(ctx, r.path(s, "stopped"),
+	if err := r.writeAtomic(ctx, StanddownMarkerPath(r.Config.StateDir, subject, branch),
 		local.Format("2006-01-02T15:04:05-0700")+"\n"); err != nil {
 		return "", err
 	}

@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+)
+
+// `claude-wrapper flag-provenance` — `flag_provenance.py`'s public surface
+// (`scalar`, `flag_set`, `flag_admits`, `flag_refusal`, `is_approved`,
+// `approval_instant`) behind one verb, so `open-queue.py`, `flagged-rows.py`,
+// `inbox.py`, `keeper-census.py` and the rest reach the Go predicate without
+// loading the script by path.
+//
+// The whole surface is reported at once rather than one function per invocation:
+// every caller asks several of these questions about the same page, and a verb
+// per question would cost a process start each.
+func init() {
+	registerSubcommand("flag-provenance", func(argv []string) int {
+		return runFlagProvenance(argv, os.Stdout, os.Stderr)
+	})
+}
+
+// flagProvenanceResult is the JSON shape a caller parses. `refusal` is omitted
+// when the flag admits the row; `approval_instant` is omitted when it is not
+// approved — the Python's `None` in both cases.
+type flagProvenanceResult struct {
+	FlagSet         bool   `json:"flag_set"`
+	Admits          bool   `json:"admits"`
+	Approved        bool   `json:"approved"`
+	Refusal         string `json:"refusal,omitempty"`
+	ApprovalInstant string `json:"approval_instant,omitempty"`
+}
+
+// runFlagProvenance dispatches one invocation:
+// `flag-provenance --file <path> [--kind task|goal|topic] [--json]`.
+func runFlagProvenance(argv []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("flag-provenance", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	file := fs.String("file", "", "page whose frontmatter block is read")
+	kind := fs.String("kind", "task", "row kind: task, goal or topic")
+	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
+
+	if err := fs.Parse(argv); err != nil {
+		return 2
+	}
+	if *file == "" {
+		fmt.Fprintln(errOut,
+			"usage: claude-wrapper flag-provenance --file <path> [--kind task|goal|topic] [--json]")
+		return 2
+	}
+
+	block := readFrontmatterBlock(*file)
+	result := flagProvenanceResult{
+		FlagSet:  pkg.FlagSet(deref(block), *kind),
+		Admits:   pkg.FlagAdmits(deref(block), *kind),
+		Approved: pkg.IsApproved(block, *kind),
+	}
+	if refusal := pkg.FlagRefusal(block, *kind); refusal != nil {
+		result.Refusal = *refusal
+	}
+	if instant := pkg.ApprovalInstant(block, *kind); instant != nil {
+		result.ApprovalInstant = *instant
+	}
+
+	if *asJSON {
+		if err := json.NewEncoder(out).Encode(result); err != nil {
+			fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(out, "flag_set=%t admits=%t approved=%t\n",
+		result.FlagSet, result.Admits, result.Approved)
+	return 0
+}
+
+// readFrontmatterBlock returns the page's frontmatter block, or nil when the file
+// cannot be read. The nil/"" distinction is the Python's: nil is `unreadable
+// page`, "" is `read, but no frontmatter` — and only the first is a refusal.
+func readFrontmatterBlock(path string) *string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	block := pkg.FlaggedFrontmatter(string(raw))
+	return &block
+}
+
+// deref is the value form the string-taking predicates need. An unreadable page
+// passes "" — `FlagSet`/`FlagAdmits` answer false either way, and the refusal
+// reason, which is the answer that distinguishes the two, comes from `FlagRefusal`.
+func deref(block *string) string {
+	if block == nil {
+		return ""
+	}
+	return *block
+}
