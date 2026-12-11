@@ -1,0 +1,141 @@
+[
+  {
+    "name": "lists one live worker",
+    "args": [
+      "--list"
+    ],
+    "stdout": "11111111-1111-4111-8111-111111111111  age <N>s  pid 42\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "lists sorted by session id",
+    "args": [
+      "--list"
+    ],
+    "stdout": "11111111-1111-4111-8111-111111111111  age <N>s  pid 1\n22222222-2222-4222-8222-222222222222  age <N>s  pid 2\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an empty store is not an error",
+    "args": [
+      "--list"
+    ],
+    "stdout": "no live headless workers in <DIR>\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "count prints the integer",
+    "args": [
+      "--count"
+    ],
+    "stdout": "1\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "count of an empty store is zero",
+    "args": [
+      "--count"
+    ],
+    "stdout": "0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check LIVE",
+    "args": [
+      "--check",
+      "11111111-1111-4111-8111-111111111111"
+    ],
+    "stdout": "LIVE — 11111111-1111-4111-8111-111111111111 stamped <N>s ago (pid 42)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check STALE",
+    "args": [
+      "--check",
+      "11111111-1111-4111-8111-111111111111"
+    ],
+    "stdout": "STALE — 11111111-1111-4111-8111-111111111111 has no fresh stamp in <DIR>\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "check an absent id is STALE",
+    "args": [
+      "--check",
+      "11111111-1111-4111-8111-111111111111"
+    ],
+    "stdout": "STALE — 11111111-1111-4111-8111-111111111111 has no fresh stamp in <DIR>\n",
+    "stderr": "",
+    "exit": 1
+  },
+  {
+    "name": "a stale stamp is dropped from the list",
+    "args": [
+      "--list"
+    ],
+    "stdout": "no live headless workers in <DIR>\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a fresh stamp with bad json is still live",
+    "args": [
+      "--list"
+    ],
+    "stdout": "11111111-1111-4111-8111-111111111111  age <N>s  pid None\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a stale cluster stamp with no mirror is unknown",
+    "args": [
+      "--list"
+    ],
+    "stdout": "33333333-3333-4333-8333-333333333333  age <N>s  UNKNOWN (cluster unreachable)\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a stale cluster stamp with a fresh mirror is dropped",
+    "args": [
+      "--list"
+    ],
+    "stdout": "no live headless workers in <DIR>\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "check on an unknown cluster worker",
+    "args": [
+      "--check",
+      "33333333-3333-4333-8333-333333333333"
+    ],
+    "stdout": "",
+    "stderr": "UNKNOWN — 33333333-3333-4333-8333-333333333333 is a cluster worker and the cluster store could not be read\n",
+    "exit": 2
+  },
+  {
+    "name": "count includes an unknown cluster worker",
+    "args": [
+      "--count"
+    ],
+    "stdout": "1\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an unreadable store is UNKNOWN",
+    "args": [
+      "--list"
+    ],
+    "stdout": "",
+    "stderr": "UNKNOWN — cannot read <DIR>\n",
+    "exit": 2
+  }
+]
