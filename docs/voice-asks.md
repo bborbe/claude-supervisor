@@ -13,4 +13,4 @@ Voice reaches the operator only while they are near audio; the board is the dura
 
 ## Detection
 
-`scripts/voice-ask-pairing.py [--days N] [--json] [TRANSCRIPT ...]` scans transcripts and reports every question `say` with no `attention-ask.py post` within 60 s in the same transcript. It reports; it never blocks a `say`.
+`claude-wrapper voice-ask-pairing [--days N] [--json] [TRANSCRIPT ...]` scans transcripts and reports every question `say` with no `attention-ask.py post` within 60 s in the same transcript. It reports; it never blocks a `say`.
