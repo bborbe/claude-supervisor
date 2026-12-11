@@ -14,8 +14,17 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
+
+// liveWindow is `who-needs-me.py`'s LIVE_WINDOW: a transcript written inside it
+// means the session is live even though the registry does not list it.
+//
+// The seconds-to-Duration conversion is load-bearing — `roundreadings.LiveWindow`
+// is the bare number 300, and comparing a Duration to it directly would compare
+// against 300 NANOSECONDS.
+const liveWindow = time.Duration(roundreadings.LiveWindow) * time.Second
 
 // Refusal tokens. The string IS the contract: it is the first line of stdout and
 // the thing every caller branches on.
@@ -33,6 +42,7 @@ const (
 	TokenUnanchoredClosed = "unanchored-closed"
 	TokenLiveWorkers      = "live-workers"
 	TokenLivenessUnknown  = "liveness-unknown"
+	TokenUnregisteredLive = "unregistered-live"
 )
 
 // LiveWorkerLister reports the live workers a manager spawned.
@@ -123,6 +133,20 @@ func RunClose(
 	entry, refusal := pkg.ResolveRestartTarget(sessionID, entries)
 	switch refusal {
 	case pkg.RestartRefusalUnknownSessionID:
+		// A live session with NO registry entry is unaddressable, not unknown: its
+		// transcript proves it is running while the registry cannot name a pid to
+		// close. Reporting `unknown-session-id` there would tell a caller the id is
+		// wrong when it is merely unregistered.
+		now := deps.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if age, ok := TranscriptAge(now, sessionID, deps.ProjectsDir); ok && age <= liveWindow {
+			return CloseVerdict{Token: TokenUnregisteredLive,
+				Detail: fmt.Sprintf("no registry entry carries session id %s, but its transcript was written %s ago — a live session this verb cannot close",
+					sessionID, age.Truncate(time.Second)),
+				ExitCode: 1}
+		}
 		return CloseVerdict{Token: TokenUnknownSessionID,
 			Detail: fmt.Sprintf("no registry entry carries session id %s", sessionID), ExitCode: 1}
 	case pkg.RestartRefusalAmbiguousPID:

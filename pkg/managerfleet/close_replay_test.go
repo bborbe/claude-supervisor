@@ -46,6 +46,7 @@ var replayableGuards = map[string]bool{
 	"unanchored-closed":  true,
 	"live-workers":       true,
 	"liveness-unknown":   true,
+	"unregistered-live":  true,
 }
 
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
