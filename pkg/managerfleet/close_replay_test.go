@@ -28,9 +28,9 @@ type closeFixture struct {
 	ExitCode        int            `json:"exit_code"`
 }
 
-// replayableGuards are the fixtures whose guards RunClose implements. The rest
-// need the live-workers guard, the task guards or the close itself, which are not
-// ported — replaying them would assert a token this code cannot produce.
+// replayableGuards are the fixtures the close path implements. Every captured
+// token is here: the guard sequence and the close itself both run in Go, so a
+// fixture that needed the script would be a port that is not finished.
 var replayableGuards = map[string]bool{
 	"unknown-session-id": true,
 	"ambiguous-pid":      true,
@@ -107,6 +107,45 @@ var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
 			}
 		})
 	}
+})
+
+// The closer main_jobs.go builds is NewInProcessCloser, so the fixtures are
+// replayed through that constructor — not a test-only path — with every Python
+// interpreter made unreachable: a surviving shell-out would fail here rather than
+// pass. The refusals are the ones whose guards run before any git probe, so the
+// stripped PATH cannot change the verdict.
+var _ = ginkgo.Describe("replaying a fixture through the production closer", func() {
+	dir := "../../pkg/managerfleet/testdata/close"
+
+	ginkgo.DescribeTable("reports the captured refusal",
+		func(name string) {
+			// No python on PATH and an empty HOME: the daemon reaches Python by
+			// absolute path, so PATH alone is not the proof — the proof is that the
+			// close path names no interpreter at all (SC2's grep).
+			ginkgo.GinkgoT().Setenv("PATH", "/usr/bin:/bin")
+			ginkgo.GinkgoT().Setenv("HOME", ginkgo.GinkgoT().TempDir())
+
+			raw, err := os.ReadFile(filepath.Join(dir, name+".json"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			var fixture closeFixture
+			gomega.Expect(json.Unmarshal(raw, &fixture)).To(gomega.Succeed())
+
+			root := ginkgo.GinkgoT().TempDir()
+			deps := materializeCloseFixture(root, fixture.Env)
+			sessionID, _, _ := parseReplayArgs(fixture.Args)
+			deps.Lister = buildFixtureLister(fixture.Env, sessionID)
+
+			refusal, detail, err := managerfleet.NewInProcessCloser(deps).Close(context.Background(), sessionID)
+
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(refusal).To(gomega.Equal(fixture.StdoutFirstLine), "detail: %s", detail)
+			gomega.Expect(detail).NotTo(gomega.BeEmpty())
+		},
+		ginkgo.Entry("unknown-session-id", "unknown-session-id"),
+		ginkgo.Entry("ambiguous-pid", "ambiguous-pid"),
+		ginkgo.Entry("held-session", "held-session"),
+		ginkgo.Entry("busy-target", "busy-target"),
+	)
 })
 
 // pidPattern is the environment-dependent pid in the close header.

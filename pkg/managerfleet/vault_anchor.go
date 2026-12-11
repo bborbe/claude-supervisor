@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -17,13 +18,21 @@ import (
 // order the vault-api serves them.
 var anchorKinds = []string{"task", "goal", "topic"}
 
-// terminalStatuses are the statuses whose page still names a session but permits
-// a close. It is `close-worker.py`'s TERMINAL, which includes `hold` — the
+// taskTerminal is `close-worker.py`'s TERMINAL, which includes `hold` — the
 // operator's own decision, not an absence of one.
-var terminalStatuses = map[string]bool{
+var taskTerminal = map[string]bool{
 	"completed": true,
 	"aborted":   true,
 	"hold":      true,
+}
+
+// pageTerminal is `PAGE_TERMINAL`, the goal/topic rule. Narrower than the task set
+// on purpose: `hold` on a goal or topic is a parked page whose manager still holds
+// it, not a finished one — so a goal manager on `hold` is refused, and a task on
+// `hold` is closed.
+var pageTerminal = map[string]bool{
+	"completed": true,
+	"aborted":   true,
 }
 
 // productionTouchingMarker is the checkbox marker that declares an operator gate.
@@ -39,6 +48,8 @@ var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
 // kinds.
 type VaultAnchor struct {
 	Client pkg.VaultAPIClient
+	// Now is the clock a `defer_date` is compared against. Nil reads time.Now.
+	Now func() time.Time
 
 	once     sync.Once
 	rows     map[string]pkg.VaultAPIRow
@@ -59,14 +70,47 @@ func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
 	return carried, a.complete
 }
 
-// Open reports whether the session's page is non-terminal.
-func (a *VaultAnchor) Open(_ context.Context, sessionID string) bool {
+// Open reports whether the session's page is non-terminal — that is, whether it
+// REFUSES the close.
+//
+// `close-worker.py`'s terminal rule has three arms, and all three are checked
+// here: a terminal status (the task and goal/topic sets differ), a future
+// `defer_date`, and an operator stand-down (`stopped: true`). Implementing only
+// the status arm would refuse a task the operator deliberately stopped, and would
+// admit a goal parked on `hold` — both wrong in opposite directions.
+func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 	a.load()
 	row, ok := a.rows[sessionID]
 	if !ok {
 		return false
 	}
-	return !terminalStatuses[strings.ToLower(strings.TrimSpace(row.Status))]
+	terminal := taskTerminal
+	if a.kinds[sessionID] != "task" {
+		terminal = pageTerminal
+	}
+	if terminal[strings.ToLower(strings.TrimSpace(row.Status))] {
+		return false
+	}
+	if row.Stopped {
+		// The operator's own stand-down. `stop_date` is not compared against a
+		// re-flag here because the row index carries no flag timestamp — the
+		// narrower "a newer operator flag reopens the row" arm of
+		// `standdown-order.py` is not reachable from this read.
+		return false
+	}
+	if state, _, err := pkg.DeferState(ctx, row.DeferDate, a.now()); err == nil &&
+		state == pkg.DeferDeferred {
+		return false
+	}
+	return true
+}
+
+// now is the clock the defer comparison uses.
+func (a *VaultAnchor) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
 }
 
 // GateUncarded is `uncarded_gate()`: a declared operator gate with no card.

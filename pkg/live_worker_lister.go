@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	"os"
+	"strings"
 
 	libtime "github.com/bborbe/time"
 
@@ -45,11 +47,18 @@ type liveWorkerLister struct {
 // `live_session_ids` makes; the child table is NOT part of it, so an empty source
 // is faithful rather than a shortcut.
 func NewEnvLiveWorkerLister() managerliveness.LiveWorkerLister {
-	storeBase := SpawnLedgerEndpointBase("")
+	// `ATTENTION_STORE_URL` is honoured here because THIS is the caller that
+	// resolves the environment override — SpawnLedgerEndpointBase refuses to read
+	// it so the library stays testable. Without it a caller pointed at another
+	// store read the default one and answered a different fleet's liveness.
+	storeBase := SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 	heartbeats := NewHeartbeatClient(storeBase, nil)
 	ledger := NewLedgerClient(storeBase, nil, libtime.NewCurrentDateTime())
 	verdicts := NewKeepaliveVerdicts(
-		NewSessionRegistry(""),
+		// The registry override is honoured for the same reason: a caller pointed
+		// at a fabricated registry must not have its liveness join read the real
+		// one, and under a test HOME the real one does not exist at all.
+		NewSessionRegistry(strings.TrimSpace(os.Getenv("SUPERVISOR_SESSIONS_DIR"))),
 		func(context.Context) ([]Session, error) { return nil, nil },
 		heartbeats.Rows,
 	)

@@ -6,10 +6,15 @@ package managerfleet_test
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 )
 
@@ -23,5 +28,55 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(refusal).To(gomega.Equal(managerfleet.TokenNotWired))
 		gomega.Expect(detail).NotTo(gomega.BeEmpty())
+	})
+
+	// `is_subject_stopped`'s stand-down branch, reached through the entry point
+	// main_jobs.go calls. The page is still `in_progress`, so the status arm alone
+	// would refuse `task-not-terminal`; only the stop permits the close. The pid is
+	// a throwaway child, so the close itself runs for real.
+	ginkgo.It("closes a stood-down task through the production constructor", func() {
+		child := exec.Command("sleep", "300")
+		gomega.Expect(child.Start()).To(gomega.Succeed())
+		// Reaped concurrently: an unreaped child stays visible to kill(pid, 0) and
+		// would read as "survived SIGTERM".
+		waited := make(chan struct{})
+		go func() {
+			defer ginkgo.GinkgoRecover()
+			_ = child.Wait()
+			close(waited)
+		}()
+
+		sessionID := "55555555-0000-0000-0000-00000000000a"
+		root := ginkgo.GinkgoT().TempDir()
+		registryDir := filepath.Join(root, "registry")
+		gomega.Expect(os.MkdirAll(registryDir, 0o755)).To(gomega.Succeed())
+		record, err := json.Marshal(map[string]any{
+			"sessionId":  sessionID,
+			"pid":        child.Process.Pid,
+			"kind":       "interactive",
+			"entrypoint": "sdk-cli",
+			"status":     "idle",
+			"name":       "w1",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(registryDir, "a.json"), record, 0o600)).To(gomega.Succeed())
+
+		deps := managerfleet.CloseDeps{
+			RegistryDir: registryDir,
+			ProjectsDir: filepath.Join(root, "projects"),
+			Store:       emptyStore,
+			Lister:      fixtureLister{known: true},
+			Anchor: &managerfleet.VaultAnchor{Client: fakeVault{
+				rows: map[string][]pkg.VaultAPIRow{
+					"task": {{ID: "t1", SessionID: sessionID, Status: "in_progress", Stopped: true}},
+				},
+			}},
+		}
+
+		refusal, detail, closeErr := managerfleet.NewInProcessCloser(deps).Close(context.Background(), sessionID)
+
+		gomega.Expect(closeErr).To(gomega.BeNil())
+		gomega.Expect(refusal).To(gomega.BeEmpty(), "detail: %s", detail)
+		<-waited
 	})
 })

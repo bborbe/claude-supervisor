@@ -4,14 +4,15 @@
 
 // Command close-worker is the Go close path — `close-worker.py`'s replacement.
 //
-// ⚠️ It still refuses on a real session: the guards run, but the CLOSE itself is
-// not ported, so a session that passes every guard reaches the dry-run outcome
-// and nothing is signalled. Do not wire it in as the close yet.
+// Same argv, same first-stdout-line refusal token, same exit codes: 0 closed,
+// 1 refused, 2 usage. The guards and the close both live in pkg/managerfleet, so
+// this binary and the daemon's in-process closer run one implementation.
 package main
 
 import (
 	"context"
 	"os"
+	"strings"
 
 	libtime "github.com/bborbe/time"
 
@@ -21,32 +22,18 @@ import (
 )
 
 func main() {
-	// The ledger and the heartbeat store are both served by attention-controller,
-	// so one base URL serves both. SpawnLedgerEndpointBase honours
-	// $ATTENTION_STORE_URL and falls back to the local default.
-	storeBase := pkg.SpawnLedgerEndpointBase("")
-
-	heartbeats := pkg.NewHeartbeatClient(storeBase, nil)
-	ledger := pkg.NewLedgerClient(storeBase, nil, libtime.NewCurrentDateTime())
-
-	// The verdicts are registry ∪ heartbeat — the same join `live_session_ids`
-	// makes. The child table `main.go` also passes is NOT part of that join, so an
-	// empty source here is faithful rather than a shortcut.
-	verdicts := pkg.NewKeepaliveVerdicts(
-		pkg.NewSessionRegistry(""),
-		func(context.Context) ([]pkg.Session, error) { return nil, nil },
-		heartbeats.Rows,
-	)
-
-	deps := managerfleet.CloseDeps{
-		// Empty values fall back to the defaults the Python used: the registry at
-		// ~/.claude/sessions, and the projects root for transcript reads.
-		RegistryDir:   os.Getenv("SUPERVISOR_SESSIONS_DIR"),
-		HoldStore:     os.Getenv("SUPERVISOR_SESSION_HOLDS"),
-		ProjectsDir:   os.Getenv("PROJECTS_DIR"),
-		SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
-		Anchor:        &managerfleet.VaultAnchor{Client: pkg.VaultAPIClientFromEnv("")},
-		Lister:        pkg.NewLiveWorkerLister(ledger, verdicts),
+	// The same deps the daemon's park and stop build: registry, hold store,
+	// vault anchor, live-worker join, and the pane surface used to deliver a tab
+	// close. VAULT_API_URL overrides the local index's root.
+	vaultAPIURL := strings.TrimSpace(os.Getenv("VAULT_API_URL"))
+	if vaultAPIURL == "" {
+		vaultAPIURL = pkg.DefaultVaultAPIURL
 	}
+	deps := managerfleet.NewEnvCloseDeps(
+		vaultAPIURL,
+		pkg.NewWeztermPaneJoiner(""),
+		pkg.NewTabClient(""),
+		libtime.NewCurrentDateTime(),
+	)
 	os.Exit(closeworker.Run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, deps))
 }

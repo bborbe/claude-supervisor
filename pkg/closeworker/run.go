@@ -19,9 +19,6 @@ import (
 // same function. A deps value with no anchor or lister makes RunClose refuse
 // `not-wired`, which is deliberate: a close that ran with its guards disabled
 // would look guarded and not be.
-//
-// ⚠️ The outcome is DRY-RUN ONLY: nothing is signalled. The real close is not
-// ported, so this must not be wired in as the close yet.
 func Run(
 	ctx context.Context,
 	argv []string,
