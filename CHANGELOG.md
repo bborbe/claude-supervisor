@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`goals_section` and `declares` ported from `scripts/owner.py` into `pkg/ownership`.** `GoalsSection` returns the lines under `## Goals` up to the next level-1/2 heading, and a `###` subsection stays INSIDE the section — a topic page groups its goals under `### Lever …` headings, and an any-heading rule ends the section at the first of them. `Declares` counts only a `-`/`*` bullet whose FIRST wikilink is the goal, so a prose retraction inside the section does not read as a declaration, and compares case-insensitively as Obsidian resolves links. Asserted against the Python's own output (`testdata/owner_goals_golden.jsonl`, 14 rows) by `goals_test.go`. No caller re-pointed; `owner.py` stays until its last loader moves.
 
+## Unreleased
+
+- feat: **`locate` and `page_path` ported from `scripts/owner.py` into `pkg/ownership`.** `Locate` returns the subject page's path or the reason it could not be shown that there is none, and keeps the two apart: an unreadable FOLDER is a reason (the caller answers cannot-tell), while a folder that is genuinely missing is a known absence (the caller answers not-owner, which is what licenses a second keeper). `PagePath` drops the reason and is documented as unsafe for an ownership verdict. Exact basename, case-insensitive, both layer generations; `fleet` resolves nothing by design. Tested against a temp vault with real page files (`locate_test.go`), including a 0o000 folder. No caller re-pointed; `owner.py` stays until its last loader moves.
+
 ## v0.445.1
 
 - fix: **`--state` prefers the page's `running` over a `.stopped` marker.** `classify()` decided STOPPED from the marker alone, so the lapse detector reported a re-armed subject as stood down — measured on the deployed build: a goal with `running: true` and a stale marker read `STOPPED`. `state()` now reads the page through the same `page_path` seam `defer_date` uses and passes `(value, present)` into `classify`, where an explicit true outranks the marker, an explicit false stops, and an absent value leaves the marker deciding.
