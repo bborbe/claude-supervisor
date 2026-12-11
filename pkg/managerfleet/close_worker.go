@@ -332,6 +332,31 @@ func RunClose(
 	return CloseVerdict{Lines: lines, ExitCode: 0}
 }
 
+// inProcessCloser runs the Go close path in-process.
+type inProcessCloser struct {
+	deps CloseDeps
+}
+
+// NewInProcessCloser is the Go replacement for NewScriptCloser: the same
+// SessionCloser contract, run in-process instead of shelling out to
+// close-worker.py.
+//
+// The refusal is the verdict's token and sentence, which is what the script
+// closer returned too — so a caller cannot tell the two apart by their contract,
+// only by their speed and by the absence of a Python process.
+func NewInProcessCloser(deps CloseDeps) SessionCloser {
+	return &inProcessCloser{deps: deps}
+}
+
+// Close runs the guard sequence and reports the refusal, if any.
+func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, string, error) {
+	verdict := RunClose(ctx, c.deps, sessionID, false, false)
+	if verdict.ExitCode == 0 {
+		return "", "", nil
+	}
+	return verdict.Token, verdict.Detail, nil
+}
+
 // heldReason is `held_reason()`: the hold's reason, and whether one exists.
 //
 // A missing or corrupt store reads as "nothing held" — the safe direction here,
