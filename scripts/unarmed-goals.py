@@ -50,7 +50,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
+MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
 #: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
@@ -130,7 +131,7 @@ def session_ids(block):
 def read_live(registry_dir=None, heartbeat_dir=None):
     """The live session records, or None when the liveness read failed.
 
-    Delegates to `session-liveness.py --list --json`; `None` preserves a failed read
+    Delegates to `liveness-oracle.py --list --json`; `None` preserves a failed read
     rather than collapsing it to an empty fleet.
     """
     cmd = [sys.executable, SESSION_LIVENESS, "--list", "--json"]

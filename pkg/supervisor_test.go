@@ -91,6 +91,25 @@ var _ = ginkgo.Describe("buildArgs", func() {
 		gomega.Expect(indexOf(args, "--permission-mode") + 1).To(gomega.Equal(indexOf(args, "acceptEdits")))
 	})
 
+	// dontAsk refuses a tool that is not pre-approved, so a migrated child that
+	// names no tools can do nothing. The allowlist has to reach the child as one
+	// comma-joined value, ahead of the variadic --mcp-config.
+	ginkgo.It("passes the allowlist as one comma-joined value before --mcp-config", func() {
+		args := buildArgs(id, SpawnOptions{
+			PermissionMode: "dontAsk",
+			AllowedTools:   []string{"Read", "Grep", "Bash(git:*)"},
+		}, "/tmp/generated.json")
+		at := indexOf(args, "--allowedTools")
+		gomega.Expect(at).To(gomega.BeNumerically(">=", 0))
+		gomega.Expect(args[at+1]).To(gomega.Equal("Read,Grep,Bash(git:*)"))
+		gomega.Expect(at).To(gomega.BeNumerically("<", indexOf(args, "--mcp-config")))
+	})
+
+	ginkgo.It("omits --allowedTools when the allowlist is empty", func() {
+		args := buildArgs(id, SpawnOptions{PermissionMode: "bypassPermissions"}, "/tmp/generated.json")
+		gomega.Expect(args).NotTo(gomega.ContainElement("--allowedTools"))
+	})
+
 	// The label is the session's display name and the join key a reap resolves a
 	// live child by. Without --name the CLI derives a name that joins to nothing,
 	// which is the defect this pins.
@@ -245,6 +264,33 @@ var _ = ginkgo.Describe("validateArgv", func() {
 	// the caller sees a 500 for their own bad input.
 	ginkgo.It("refuses an mcp config containing a NUL byte", func() {
 		err := validateArgv(context.Background(), SpawnOptions{MCPConfigs: []string{"a\x00b.json"}})
+		gomega.Expect(stderrors.Is(err, ErrInvalidSpawnOptions)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("accepts an ordinary allowlist", func() {
+		gomega.Expect(validateArgv(context.Background(), SpawnOptions{
+			AllowedTools: []string{"Read", "Bash(git:*)"},
+		})).To(gomega.Succeed())
+	})
+
+	// A comma is the join separator, so an entry carrying one would reach the
+	// child as two tools the caller never named.
+	ginkgo.It("refuses an allowed tool containing a comma", func() {
+		err := validateArgv(context.Background(), SpawnOptions{AllowedTools: []string{"Read,Grep"}})
+		gomega.Expect(stderrors.Is(err, ErrInvalidSpawnOptions)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses an empty allowed tool entry", func() {
+		err := validateArgv(context.Background(), SpawnOptions{AllowedTools: []string{""}})
+		gomega.Expect(stderrors.Is(err, ErrInvalidSpawnOptions)).To(gomega.BeTrue())
+	})
+
+	// The value follows --allowedTools, so a dash-led entry is parsed as the next
+	// flag rather than as a tool name.
+	ginkgo.It("refuses an allowed tool that begins with a dash", func() {
+		err := validateArgv(context.Background(), SpawnOptions{
+			AllowedTools: []string{"--dangerously-skip-permissions"},
+		})
 		gomega.Expect(stderrors.Is(err, ErrInvalidSpawnOptions)).To(gomega.BeTrue())
 	})
 })
