@@ -1,0 +1,86 @@
+{
+  "env": {
+    "ATTENTION_STORE_DIR": "<DIR>/retired-ledger-dir",
+    "ATTENTION_STORE_URL": "<STORE>",
+    "OBSIDIAN_DIR": "<DIR>/obsidian",
+    "PATH": "<DIR>/bin:<host PATH>",
+    "SUPERVISOR_PROJECTS_DIR": "<DIR>/projects",
+    "TZ": "Europe/Berlin"
+  },
+  "fixed_epoch": 1796994000,
+  "ledger_body": [
+    {
+      "agent_id": "fleet-sweep-reader",
+      "label": "sweep-reader",
+      "mode": "headless",
+      "parent_session": "ffff1111-2222-3333-4444-555566667777",
+      "session_id": "aaaa1111-2222-3333-4444-555566667777",
+      "spawned_at": "2026-12-11T10:00:00Z"
+    },
+    {
+      "agent_id": "",
+      "label": "",
+      "mode": "interactive",
+      "parent_session": "ffff1111-2222-3333-4444-555566667777",
+      "session_id": "bbbb1111-2222-3333-4444-555566667777",
+      "spawned_at": "2026-12-10T23:30:00Z"
+    },
+    {
+      "agent_id": "orphan",
+      "label": "orphan",
+      "mode": "",
+      "parent_session": "eeee1111-2222-3333-4444-555566667777",
+      "session_id": "cccc1111-2222-3333-4444-555566667777",
+      "spawned_at": null
+    }
+  ],
+  "ledger_path": "/api/1.0/session-ledger",
+  "note": "Oracle captured from the Python before deletion. Never regenerate from the Go.",
+  "path_prefix": "<DIR>/bin",
+  "ps_stdout": "/usr/local/bin/claude --settings {} --model sonnet\nclaude --model opus --resume bbbb1111-2222-3333-4444-555566667777\n/opt/homebrew/bin/python3 -m unittest\n",
+  "retired_flags_identical": true,
+  "runs": {
+    "bare": {
+      "args": [],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "LAST-ACTIVE  PROJECT      LIVE SESSION    WORKING ON                                   SPAWN MODE  ATTRIBUTION\n30s ago      private           aaaa1111   Alpha Task                                   headless    ffff1111 sweep-reader\n10m ago      ws:trading   \u25cf    bbbb1111   \u2014                                            interactive ffff1111\n2h ago       private           cccc1111   \u2014                                            unknown     eeee1111 orphan\n24h ago      private           dddd1111   \u2014                                            unknown     unknown\n\n2 live `claude` sessions (ps, machine-wide) \u00b7 scope: all projects \u00b7 \u25cf = confirmed via --resume \u00b7 age = last transcript message (liveness proxy; <~5m \u2248 active, hours \u2248 stale)\nledger: 3 records from <STORE>/api/1.0/session-ledger \u00b7 1 roster rows with no ledger record (rendered `unknown`) \u00b7 spawn mode + attribution are ledger-sourced, never inferred\nspawned today (UTC): 1\nspawned today (local): 2\n"
+    },
+    "no_projects": {
+      "args": [],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "no ~/.claude/projects\n"
+    },
+    "retired_flags": {
+      "args": [
+        "--all",
+        "--minutes",
+        "5",
+        "--vault",
+        "X"
+      ],
+      "exit": 0,
+      "stderr": "",
+      "stdout": "LAST-ACTIVE  PROJECT      LIVE SESSION    WORKING ON                                   SPAWN MODE  ATTRIBUTION\n30s ago      private           aaaa1111   Alpha Task                                   headless    ffff1111 sweep-reader\n10m ago      ws:trading   \u25cf    bbbb1111   \u2014                                            interactive ffff1111\n2h ago       private           cccc1111   \u2014                                            unknown     eeee1111 orphan\n24h ago      private           dddd1111   \u2014                                            unknown     unknown\n\n2 live `claude` sessions (ps, machine-wide) \u00b7 scope: all projects \u00b7 \u25cf = confirmed via --resume \u00b7 age = last transcript message (liveness proxy; <~5m \u2248 active, hours \u2248 stale)\nledger: 3 records from <STORE>/api/1.0/session-ledger \u00b7 1 roster rows with no ledger record (rendered `unknown`) \u00b7 spawn mode + attribution are ledger-sourced, never inferred\nspawned today (UTC): 1\nspawned today (local): 2\n"
+    }
+  },
+  "script": "scripts/fleet-sessions.py",
+  "source_revision": "9f5e8ca74",
+  "store_placeholder": "<STORE>",
+  "tree": {
+    "bin/ps": "#!/bin/sh\ncat <<'EOF'\n/usr/local/bin/claude --settings {} --model sonnet\nclaude --model opus --resume bbbb1111-2222-3333-4444-555566667777\n/opt/homebrew/bin/python3 -m unittest\nEOF\n",
+    "bin/vault-cli": "#!/bin/sh\ncat <<'EOF'\n[{\"path\": \"<DIR>/obsidian/private-personal\", \"tasks_dir\": \"25 Tasks\", \"goals_dir\": \"24 Goals\"}]\nEOF\n",
+    "fixed_clock.py": "import runpy, sys, time\nscript, fixed = sys.argv[1], float(sys.argv[2])\nsys.argv = [script] + sys.argv[3:]\ntime.time = lambda: fixed\nrunpy.run_path(script, run_name='__main__')\n",
+    "obsidian/private-personal/25 Tasks/Alpha Task.md": "---\nstatus: in_progress\nphase: execution\nclaude_session_id: aaaa1111-2222-3333-4444-555566667777\n---\n\n- [ ] box\n",
+    "obsidian/private-personal/25 Tasks/Beta Task.md": "---\nstatus: next\nclaude_session_id: aaaa1111-2222-3333-4444-555566667777\n---\n\nbody\n",
+    "obsidian/private-personal/25 Tasks/Unstamped.md": "---\nstatus: next\n---\n\nbody\n",
+    "projects/-Users-bborbe-Documents-Obsidian-private-personal/aaaa1111-2222-3333-4444-555566667777.jsonl": "{\"type\": \"user\", \"timestamp\": \"2026-12-01T00:00:00.000Z\", \"message\": {\"content\": \"hi\"}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-11T12:59:30.000Z\", \"message\": {\"content\": \"done\"}}\n",
+    "projects/-Users-bborbe-Documents-Obsidian-private-personal/cccc1111-2222-3333-4444-555566667777.jsonl": "{\"type\": \"user\", \"timestamp\": \"2026-12-01T00:00:00.000Z\", \"message\": {\"content\": \"hi\"}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-11T11:00:00.000Z\", \"message\": {\"content\": \"done\"}}\n",
+    "projects/-Users-bborbe-Documents-Obsidian-private-personal/dddd1111-2222-3333-4444-555566667777.jsonl": "{\"type\": \"user\", \"timestamp\": \"2026-12-01T00:00:00.000Z\", \"message\": {\"content\": \"hi\"}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-10T13:00:00.000Z\", \"message\": {\"content\": \"done\"}}\n",
+    "projects/-Users-bborbe-Documents-Obsidian-private-personal/notes.jsonl": "{\"type\": \"user\", \"timestamp\": \"2026-12-01T00:00:00.000Z\", \"message\": {\"content\": \"hi\"}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-11T12:00:00.000Z\", \"message\": {\"content\": \"done\"}}\n",
+    "projects/-Users-bborbe-Documents-workspaces-trading/bbbb1111-2222-3333-4444-555566667777.jsonl": "{\"type\": \"user\", \"timestamp\": \"2026-12-01T00:00:00.000Z\", \"message\": {\"content\": \"hi\"}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-11T12:50:00.000Z\", \"message\": {\"content\": \"done\"}}\n"
+  },
+  "tz": "Europe/Berlin",
+  "vault_path": "<DIR>/obsidian/private-personal"
+}
