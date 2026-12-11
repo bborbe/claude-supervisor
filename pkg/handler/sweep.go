@@ -161,3 +161,97 @@ func SweepSubjects(base sweepgate.Config) http.Handler {
 		}
 	})
 }
+
+// SweepVerdict serves one subject's CURRENT digest and the time the daemon last
+// recorded it, so a consumer can tell whether the digest moved since it last
+// looked without running a tick of its own.
+//
+// The rows route answers what the classification says NOW; this one answers
+// whether it says something NEW. A consumer that only had the rows would have to
+// diff them itself and would miss a change that reverted between two reads, so
+// the digest is served as the gate's own change key rather than reconstructed.
+//
+// The digest comes from the tick's state file — the same value `--sweep-gate-mode
+// tick` compares to decide exit 10 — so the two paths cannot disagree about what
+// "changed" means. Freshness is bounded exactly as the rows route bounds it: a
+// stale verdict served as current is the mislabelling this endpoint must not
+// repeat.
+func SweepVerdict(base sweepgate.Config) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		if req.Method != http.MethodGet {
+			writeError(resp, http.StatusMethodNotAllowed,
+				errors.Errorf(ctx, "method %q not allowed", req.Method))
+			return
+		}
+		subject := req.URL.Query().Get("subject")
+		if subject == "" {
+			writeError(resp, http.StatusBadRequest,
+				errors.Errorf(ctx, "query parameter %q is required", "subject"))
+			return
+		}
+		if err := sweepgate.RefuseUnsafeSubject(ctx, subject); err != nil {
+			writeError(resp, http.StatusBadRequest, err)
+			return
+		}
+		cfg, err := base.WithDefaults(ctx)
+		if err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
+		cfg.Subject = subject
+		// The rows file is the freshness clock: the tick writes it on every tick,
+		// so its mtime says when this subject was last classified.
+		rowsPath, err := sweepgate.RowsPathForRead(ctx, cfg, subject)
+		if err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
+		info, err := os.Stat(rowsPath) //nolint:gosec // subject validated by RefuseUnsafeSubject + Slug
+		if err != nil {
+			writeError(resp, http.StatusServiceUnavailable,
+				errors.Errorf(ctx, "no cached rows for subject %q yet — the tick has not written them", subject))
+			return
+		}
+		limit := time.Duration(staleRowsFactor) * cfg.Interval
+		recordedAt := info.ModTime()
+		if age := cfg.Now.Now().Time().Sub(recordedAt); age > limit {
+			writeError(resp, http.StatusServiceUnavailable,
+				errors.Errorf(ctx, "cached rows for %q are %s old, past the %s bound",
+					subject, age.Round(time.Second), limit))
+			return
+		}
+		statePath, err := sweepgate.StatePath(ctx, cfg, subject)
+		if err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
+		digest, failReason, _ := sweepgate.LoadStored(ctx, statePath)
+		// ⚠️ An unreadable state is a FAILED verdict, not an unchanged one: a
+		// consumer told "same digest" would suppress the change the gate itself
+		// reports as a change-wake.
+		if failReason != "" {
+			writeError(resp, http.StatusServiceUnavailable,
+				errors.Errorf(ctx, "stored digest for %q is unusable: %s", subject, failReason))
+			return
+		}
+		body, err := json.Marshal(struct {
+			Subject    string `json:"subject"`
+			Digest     string `json:"digest"`
+			RecordedAt string `json:"recorded_at"`
+		}{
+			Subject:    subject,
+			Digest:     digest,
+			RecordedAt: recordedAt.UTC().Format(time.RFC3339),
+		})
+		if err != nil {
+			writeError(resp, http.StatusInternalServerError, err)
+			return
+		}
+		resp.Header().Set("Content-Type", "application/json")
+		resp.WriteHeader(http.StatusOK)
+		if _, err := resp.Write(body); err != nil { //nolint:gosec // served as application/json, not HTML
+			_ = err // the client went away; nothing useful to do with it
+		}
+	})
+}
