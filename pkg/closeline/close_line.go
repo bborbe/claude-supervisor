@@ -69,7 +69,7 @@ func PluginRoot(override string) string {
 
 // RecheckCommand is the exact command a reader runs to re-settle the line.
 func RecheckCommand(session, root string) string {
-	return fmt.Sprintf("python3 %s/scripts/session-liveness.py --check %s", root, session)
+	return fmt.Sprintf("python3 %s/scripts/liveness-oracle.py --check %s", root, session)
 }
 
 // Stamp is the emission moment, ISO-8601 in UTC, second precision, Z-suffixed.

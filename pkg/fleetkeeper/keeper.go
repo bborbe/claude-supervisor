@@ -448,7 +448,7 @@ func (s *run) liveness(sid string) string {
 	probeCtx, cancel := context.WithTimeout(s.ctx, ProbeTimeout)
 	defer cancel()
 	result, err := s.k.exec(probeCtx, s.cfg.Python,
-		filepath.Join(s.cfg.ScriptsDir, "session-liveness.py"), "--check", sid)
+		filepath.Join(s.cfg.ScriptsDir, "liveness-oracle.py"), "--check", sid)
 	if err != nil {
 		return "UNKNOWN"
 	}
