@@ -221,7 +221,7 @@ def _live_rows():
         result = subprocess.run(
             [
                 sys.executable,
-                os.path.join(HERE, "session-liveness.py"),
+                os.path.join(HERE, "liveness-oracle.py"),
                 "--list",
                 "--json",
             ],
@@ -345,7 +345,7 @@ def _id_keys(session_id):
 def live_sessions():
     """Every session the heartbeat store lists, or None when the probe failed.
 
-    ⚠️ A session ABSENT from this set is GONE, not silent. `session-liveness.py`
+    ⚠️ A session ABSENT from this set is GONE, not silent. `liveness-oracle.py`
     separates absent from unknown precisely so a reader can tell them apart, and the
     distinction is the whole point: a stall is a running session that is not moving,
     while a session that no longer exists has nothing to investigate and no card the
@@ -374,7 +374,7 @@ def live_states():
     * `state` is the heartbeat store's event-driven activity, written by the
       `Notification` / `UserPromptSubmit` / `Stop` hooks: `busy` / `idle` /
       `waiting-on-operator`. ⚠️ `unstamped` and `live` are NOT hook values — the
-      producer substitutes them when it finds no row (`session-liveness.py:858`,
+      producer substitutes them when it finds no row (`liveness-oracle.py:858`,
       `:876`), so a fixture must expect them.
 
     ⚠️ Returns `None`, never `{}`, on a failed probe: an empty mapping would make

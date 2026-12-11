@@ -21,7 +21,7 @@ Four properties are load-bearing, and each has a test in `tests/test_fleet_reset
     state clear. A state-only run leaves every task file byte-identical.
   * The strip is LIVENESS-GATED: it unlinks a task only when EVERY session id it carries —
     `claude_session_id` and each `metrics_sessions` entry — answers `ABSENT` from
-    `session-liveness.py --check` AND the identity registry holds no running pid for it.
+    `liveness-oracle.py --check` AND the identity registry holds no running pid for it.
     `LIVE`, `UNKNOWN`, `AMBIGUOUS`, `MALFORMED` and a registry-backed process all KEEP the
     link — fail-closed, because an unlink is what makes a live session invisible to
     keep-alive, nudge, close and resume (measured 2026-11-10: one status-only strip
@@ -479,7 +479,7 @@ def _verdict_from(returncode, stderr):
 
 
 def session_verdict(sid):
-    """`session-liveness.py --check`'s verdict for one id, memoized per run.
+    """`liveness-oracle.py --check`'s verdict for one id, memoized per run.
 
     Read from the exit code, not the text: the instrument prints `LIVE` on stdout and every
     other verdict on stderr, so a stdout-only reader can only ever answer `LIVE` or `UNKNOWN`.
@@ -490,7 +490,7 @@ def session_verdict(sid):
         return _VERDICT_MEMO[sid]
     try:
         done = subprocess.run(
-            [sys.executable, os.path.join(_HERE, "session-liveness.py"), "--check", sid],
+            [sys.executable, os.path.join(_HERE, "liveness-oracle.py"), "--check", sid],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):
