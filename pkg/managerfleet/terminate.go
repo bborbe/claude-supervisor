@@ -5,9 +5,14 @@
 package managerfleet
 
 import (
+	"bytes"
 	"context"
+	"os/exec"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // closeExitDeadline bounds the wait for a signalled pid to disappear. Claude Code
@@ -17,6 +22,31 @@ const closeExitDeadline = 8 * time.Second
 
 // closePollInterval is how often the pid is re-checked while waiting.
 const closePollInterval = 50 * time.Millisecond
+
+// paneCloseTimeout bounds one kill-pane. A wedged wezterm must report, not hang
+// the close.
+const paneCloseTimeout = 15 * time.Second
+
+// KillPane closes a pane: `wezterm cli kill-pane --pane-id <id>`.
+//
+// It REFUSES a dead pane, so a non-nil error is a report the caller must surface
+// rather than a close it may assume happened. The pane id is passed as its own
+// argv element, never interpolated into a shell string.
+func KillPane(ctx context.Context, paneID string) error {
+	if strings.TrimSpace(paneID) == "" {
+		return errors.New(ctx, "no pane id to close")
+	}
+	runCtx, cancel := context.WithTimeout(ctx, paneCloseTimeout)
+	defer cancel()
+	var errOut bytes.Buffer
+	command := exec.CommandContext(runCtx, "wezterm", "cli", "kill-pane", "--pane-id", paneID)
+	command.Stderr = &errOut
+	if err := command.Run(); err != nil {
+		return errors.Wrapf(ctx, err, "wezterm refused to close pane %s (%s)",
+			paneID, strings.TrimSpace(errOut.String()))
+	}
+	return nil
+}
 
 // TerminateSession sends SIGTERM and reports whether the pid died inside the
 // deadline.

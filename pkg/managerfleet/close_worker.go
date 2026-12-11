@@ -55,6 +55,14 @@ const (
 	TokenCloseFailed = "close-failed"
 )
 
+// PaneResolver resolves a session's pid to the pane it runs in.
+//
+// Narrower than the fleet's Pane interface on purpose: the close path resolves and
+// kills, and has no business reading a screen or typing into one.
+type PaneResolver interface {
+	PaneFor(ctx context.Context, pid int) (paneID string, err error)
+}
+
 // LiveWorkerLister reports the live workers a manager spawned.
 //
 // Structurally identical to `managerliveness.LiveWorkerLister`, declared here so
@@ -105,6 +113,9 @@ type CloseDeps struct {
 	// Lister counts the session's live spawned workers. Nil skips the liveness
 	// guards, for the same reason.
 	Lister LiveWorkerLister
+	// Pane resolves a session's pid to the pane it runs in. Nil refuses a
+	// pane-backed close rather than reporting one that did not happen.
+	Pane PaneResolver
 	// SelfSessionID is the caller's own session id, from its environment.
 	SelfSessionID string
 	// Now is the clock, injected so a test never races the wall.
@@ -274,12 +285,26 @@ func RunClose(
 		}
 	}
 
-	// A pane-backed session is closed through its pane, and the pane join is not
-	// ported. Refuse rather than report a close that did not happen.
+	// A pane-backed session is closed through its pane.
 	if !dryRun && entry.Entrypoint != headlessEntrypoint {
-		return CloseVerdict{Token: TokenPaneCloseUnported,
-			Detail:   fmt.Sprintf("session %s is pane-backed (entrypoint %q) and the pane close is not ported; nothing was closed", sessionID, entry.Entrypoint),
-			ExitCode: 1}
+		if deps.Pane == nil {
+			return CloseVerdict{Token: TokenPaneCloseUnported,
+				Detail:   fmt.Sprintf("session %s is pane-backed (entrypoint %q) and no pane resolver is wired; nothing was closed", sessionID, entry.Entrypoint),
+				ExitCode: 1}
+		}
+		paneID, paneErr := deps.Pane.PaneFor(ctx, entry.PID)
+		if paneErr != nil || paneID == "" {
+			return CloseVerdict{Token: TokenPaneCloseUnported,
+				Detail:   fmt.Sprintf("session %s is pane-backed but its pane could not be resolved; nothing was closed", sessionID),
+				ExitCode: 1}
+		}
+		// `kill-pane` refuses a DEAD pane, so an error here is a report, not a
+		// silent no-op.
+		if err := KillPane(ctx, paneID); err != nil {
+			return CloseVerdict{Token: TokenCloseFailed,
+				Detail:   err.Error(),
+				ExitCode: 1}
+		}
 	}
 
 	// A headless session is closed by signalling its registry pid.
