@@ -359,7 +359,7 @@ const (
 func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
 	opts, err := parseArgs(argv)
 	if err != "" {
-		_, _ = fmt.Fprintf(errOut, "usage error: %s\n", err)
+		writeUsageError(errOut, err)
 		return ExitRefused
 	}
 	selfID, refusal := ResolveSelf(opts.selfID, cfg.Environ)
@@ -485,6 +485,20 @@ func parseArgs(argv []string) (options, string) {
 		return opts, "--answer takes exactly one --item and its --expect hash"
 	}
 	return opts, ""
+}
+
+// usageText is argparse's own usage block for this script, byte for byte — a caller that
+// greps the refusal reads the same two lines whether the Python or the Go answered.
+const usageText = "usage: gate-answer-check.py [-h] [--self SELF_ID] [--item ITEM] [--answer]\n" +
+	"                            [--expect EXPECT] [--dry] [--by BY]\n" +
+	"                            [--max-tier {allowlist,manager,operator}]\n" +
+	"                            [--release]\n"
+
+// writeUsageError prints the refusal the way argparse did: the usage block, then
+// `<prog>: error: <message>` on stderr, exit 2.
+func writeUsageError(errOut io.Writer, message string) {
+	_, _ = fmt.Fprint(errOut, usageText)
+	_, _ = fmt.Fprintf(errOut, "gate-answer-check.py: error: %s\n", message)
 }
 
 // stripHST drops the feed's `hst:` prefix.

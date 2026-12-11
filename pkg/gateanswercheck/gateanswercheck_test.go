@@ -78,15 +78,31 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 			"--self does not match CLAUDE_CODE_SESSION_ID; ownership is never taken from an argument"),
 	)
 
-	ginkgo.DescribeTable("refuses a malformed invocation",
-		func(argv []string) {
+	// The usage block is argparse's own, byte for byte: a caller that greps the refusal
+	// reads the same two lines whether the Python or the Go answered.
+	const usage = "usage: gate-answer-check.py [-h] [--self SELF_ID] [--item ITEM] [--answer]\n" +
+		"                            [--expect EXPECT] [--dry] [--by BY]\n" +
+		"                            [--max-tier {allowlist,manager,operator}]\n" +
+		"                            [--release]\n"
+
+	ginkgo.DescribeTable("refuses a malformed invocation with argparse's own text",
+		func(argv []string, wantMessage string) {
 			gomega.Expect(run(argv, &fakeDecider{})).To(gomega.Equal(gateanswercheck.ExitRefused))
-			gomega.Expect(stderr.String()).To(gomega.HavePrefix("usage error: "))
+			gomega.Expect(stderr.String()).To(gomega.Equal(
+				usage + "gate-answer-check.py: error: " + wantMessage + "\n"))
 		},
-		ginkgo.Entry("a --by that is not the supervisor's", []string{"--self", sessionID, "--item", "a", "--by", "operator"}),
-		ginkgo.Entry("--release with two items", []string{"--self", sessionID, "--item", "a", "--item", "b", "--release"}),
-		ginkgo.Entry("no --item", []string{"--self", sessionID}),
-		ginkgo.Entry("--answer without --expect", []string{"--self", sessionID, "--item", "a", "--answer"}),
+		ginkgo.Entry("a --by that is not the supervisor's",
+			[]string{"--self", sessionID, "--item", "a", "--by", "operator"},
+			"--by must start with 'supervisor:' — a manager never answers in the operator's name"),
+		ginkgo.Entry("--release with two items",
+			[]string{"--self", sessionID, "--item", "a", "--item", "b", "--release"},
+			"--release takes exactly one --item"),
+		ginkgo.Entry("no --item",
+			[]string{"--self", sessionID},
+			"pass --self <this session id> and at least one --item"),
+		ginkgo.Entry("--answer without --expect",
+			[]string{"--self", sessionID, "--item", "a", "--answer"},
+			"--answer takes exactly one --item and its --expect hash"),
 	)
 
 	ginkgo.It("releases one item, stripping the feed's hst: prefix", func() {
