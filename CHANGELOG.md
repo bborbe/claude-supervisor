@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **`sessionidentity.startCachePath` is parity-asserted against `scripts/session-identity.py`.** `testdata/start_cache_path_golden.jsonl` carries 7 rows captured from the Python's `_start_cache_path`: unset, set, empty, relative, tilde, `0`, whitespace. The four redirect hazards are the point, not the happy path — an EMPTY variable must fall back to the default rather than an empty path (which would fail every cache write and read as "no cached start time"), a TILDE in the variable must come back verbatim rather than home-expanded (only the built-in default is resolved), a RELATIVE path must stay unanchored, and the value must be read PER CALL so a test can redirect the store with one variable. The default literal `~/.claude/state/session-liveness-starts.json` is pinned by the fixture so a drift in it fails. One deliberate divergence recorded in the test: Python's `os.path.expanduser` runs once at import while Go resolves `~` per call — identical for any process that does not move `HOME`. No behaviour change; `session-identity.py` stays until its last loader moves. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
+
 ## v0.449.0
 
 - feat: **two more fleet-board readers run as Go.** `exit-record-coverage.py` → `pkg/exitrecord` (the pane coverage check, with the session-id fallback that keeps the keeper's watch set non-empty, and the keeper heartbeat) and `owner.py` → `pkg/goalssection` (the `## Goals` region walk and the list-entry declaration test). Task: cc599657-dbf3-4887-8d8f-db26369c0482
