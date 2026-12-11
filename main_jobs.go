@@ -341,12 +341,14 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
-		Vault:    *flags.vault,
-		Subject:  *flags.topic,
-		Subjects: splitSessions(*flags.topics),
-		Armed:    *flags.armed,
-		Interval: interval,
-		Wake:     newWakeFunc(flags),
+		Vault:       *flags.vault,
+		Subject:     *flags.topic,
+		GateVerdict: *flags.gateVerdict,
+		Version:     version,
+		Subjects:    splitSessions(*flags.topics),
+		Armed:       *flags.armed,
+		Interval:    interval,
+		Wake:        newWakeFunc(flags),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -519,9 +521,11 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 		return exit
 	case "invariant":
 		return sweepgate.Invariant(ctx, cfg, os.Stdout, os.Stderr)
+	case "classify":
+		return sweepgate.RunClassify(ctx, cfg, os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr,
-			"unknown --sweep-gate-mode %q: want check, render, tick or invariant\n", mode)
+			"unknown --sweep-gate-mode %q: want check, render, tick, invariant or classify\n", mode)
 		return sweepgate.ExitUsage
 	}
 }
