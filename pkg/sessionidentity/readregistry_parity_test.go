@@ -115,17 +115,20 @@ func TestReadRegistryAliveStates(t *testing.T) {
 	})
 
 	t.Run("live-pid-match-is-true", func(t *testing.T) {
-		// Feed the record a procStart that resolves to the same instant `ps` reports for
-		// this pid, via the seam — the only way to construct a genuine match without
-		// depending on when the process actually started.
+		// ⚠️ **Both sides are derived from ONE instant, never hardcoded.** `ps` prints LOCAL
+		// and `procStart` is UTC, so a hand-written pair only matches in the timezone it was
+		// written in — this test originally hardcoded a 2-hour offset and passed on a UTC+2
+		// host while failing on the UTC CI runner. Deriving each side from the same epoch is
+		// the only host-independent construction.
+		instant := time.Date(2026, 9, 30, 15, 18, 21, 0, time.UTC)
 		original := psRunner
 		t.Cleanup(func() { psRunner = original })
 		psRunner = func(pid int, timeout time.Duration) (string, bool) {
-			return fmt.Sprintf("  %d Wed Sep 30 17:18:21 2026\n", pid), true
+			return fmt.Sprintf("  %d %s\n", pid, instant.Local().Format(ctimeLayout)), true
 		}
 		dir := filepath.Join(t.TempDir(), "sessions")
 		writeRecord(t, dir, "1.json", map[string]any{
-			"sessionId": "s1", "pid": live, "procStart": "Wed Sep 30 15:18:21 2026",
+			"sessionId": "s1", "pid": live, "procStart": instant.Format(ctimeLayout),
 		})
 		yes := true
 		assertReadRegistry(t, NewRegistry(dir).Read, true, []string{"s1"}, map[string]*bool{"s1": &yes})
