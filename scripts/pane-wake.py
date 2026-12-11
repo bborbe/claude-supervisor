@@ -16,7 +16,8 @@ Per session, in order (the first refusal wins, and every refusal is reported):
 
   skip:self              the session running this script, or its own pane
   skip:fleet-manager     the session registered as `Fleet Manager`
-  skip:pusher            another session registered as `Fleet Pusher…` (idle between rounds by design)
+  skip:pusher            another session registered as `Fleet Pusher…` or `Fleet Triage…`
+                         (runs a fleet command; idle between rounds by design)
   skip:not-live          the session is not in `session-liveness.py --list` as alive
   skip:no-pane           no pane joins to its pid (headless, or the join failed)
   skip:open-card         an open attention card names it — it is waiting on the operator
@@ -65,7 +66,7 @@ WORKER_MANAGER_DIR = os.path.expanduser(
     or "~/.claude/state/worker-manager"
 )
 FLEET_MANAGER_NAME = "Fleet Manager"
-PUSHER_NAME = "Fleet Pusher"
+PUSHER_NAMES = ("Fleet Pusher", "Fleet Triage")
 DEFAULT_MESSAGE = (
     "Fleet wake: you are idle at the prompt with open work. Take the next unchecked subtask "
     "on your anchored task. Nothing was authorised on your behalf and this is not a green "
@@ -327,9 +328,9 @@ def plan(session_ids, *, records, panes, pid_ttys, read, card, state, reason=Non
             row["verdict"] = "skip:self"
         elif rec is not None and (rec.get("name") or "").strip() == FLEET_MANAGER_NAME:
             row["verdict"] = "skip:fleet-manager"
-        elif rec is not None and (rec.get("name") or "").strip().startswith(PUSHER_NAME):
-            # Another pusher is idle between its own rounds by design; waking it starts a round
-            # nobody scheduled, and two pushers waking each other is a loop.
+        elif rec is not None and (rec.get("name") or "").strip().startswith(PUSHER_NAMES):
+            # A fleet-command session is idle between its own rounds by design; waking it
+            # starts a round nobody scheduled, and two of them waking each other is a loop.
             row["verdict"] = "skip:pusher"
         elif rec is None or not rec.get("alive"):
             row["verdict"] = "skip:not-live"
