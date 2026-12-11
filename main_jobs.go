@@ -981,7 +981,7 @@ func newSessionCensusTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Tokens: sessioncensus.TokenCounter{Now: now},
+		Tokens: &sessioncensus.TokenCounter{Now: now},
 		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
 		Kills: func() *int {
 			return sessioncensus.StartupKills(
