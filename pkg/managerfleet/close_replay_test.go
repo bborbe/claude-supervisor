@@ -1,0 +1,179 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerfleet_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+)
+
+// closeFixture is one captured oracle.
+type closeFixture struct {
+	Args            []string       `json:"args"`
+	Env             map[string]any `json:"env"`
+	StdoutFirstLine string         `json:"stdout_first_line"`
+	StdoutTokens    []string       `json:"stdout_tokens"`
+	ExitCode        int            `json:"exit_code"`
+}
+
+// replayableGuards are the fixtures whose guards RunClose implements. The rest
+// need the live-workers guard, the task guards or the close itself, which are not
+// ported — replaying them would assert a token this code cannot produce.
+var replayableGuards = map[string]bool{
+	"unknown-session-id": true,
+	"ambiguous-pid":      true,
+	"held-session":       true,
+	"busy-target":        true,
+	"not-self":           true,
+	"dirty-worktree":     true,
+	"gate-held":          true,
+}
+
+var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
+	dir := "../../pkg/managerfleet/testdata/close"
+
+	entries, err := os.ReadDir(dir)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	for _, file := range entries {
+		name := strings.TrimSuffix(file.Name(), ".json")
+		if !replayableGuards[name] {
+			continue
+		}
+		file, name := file, name
+		ginkgo.It("reproduces "+name, func() {
+			raw, err := os.ReadFile(filepath.Join(dir, file.Name()))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			var fixture closeFixture
+			gomega.Expect(json.Unmarshal(raw, &fixture)).To(gomega.Succeed())
+
+			root := ginkgo.GinkgoT().TempDir()
+			deps := materializeCloseFixture(root, fixture.Env)
+
+			args := make([]string, len(fixture.Args))
+			for i, arg := range fixture.Args {
+				args[i] = strings.ReplaceAll(arg, "{root}", root)
+			}
+			sessionID, dryRun, self := parseReplayArgs(args)
+			verdict := managerfleet.RunClose(context.Background(), deps, sessionID, dryRun, self)
+
+			gomega.Expect(verdict.ExitCode).To(gomega.Equal(fixture.ExitCode),
+				"exit code for %s", name)
+			if len(fixture.StdoutTokens) > 0 {
+				gomega.Expect(verdict.Token).To(gomega.Equal(fixture.StdoutTokens[0]),
+					"first token for %s", name)
+			}
+		})
+	}
+})
+
+// parseReplayArgs mirrors closeworker.ParseArgs for the subset the fixtures use.
+func parseReplayArgs(args []string) (sessionID string, dryRun, self bool) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--dry-run":
+			dryRun = true
+		case "--self":
+			self = true
+		case "--sessions-dir":
+			i++
+		default:
+			if sessionID == "" {
+				sessionID = strings.TrimSpace(args[i])
+			}
+		}
+	}
+	return sessionID, dryRun, self
+}
+
+// materializeCloseFixture rebuilds a fixture's `env` on disk and returns the deps.
+func materializeCloseFixture(root string, env map[string]any) managerfleet.CloseDeps {
+	registryDir := filepath.Join(root, "registry")
+	gomega.Expect(os.MkdirAll(registryDir, 0o755)).To(gomega.Succeed())
+
+	if env["dirty_repo"] == true {
+		makeDirtyRepo(filepath.Join(root, "dirtyrepo"))
+	}
+
+	pids := map[string]int{"{{PID}}": os.Getpid(), "{{PID2}}": os.Getppid()}
+	if registry, ok := env["registry"].(map[string]any); ok {
+		for name, raw := range registry {
+			record, isObj := raw.(map[string]any)
+			gomega.Expect(isObj).To(gomega.BeTrue(), "registry record %s", name)
+			// `{root}` is substituted inside record values too — a `cwd` left
+			// literal points at a path that does not exist, and the worktree probe
+			// then reports `unknown` instead of `dirty`.
+			for key, value := range record {
+				if text, isStr := value.(string); isStr {
+					record[key] = strings.ReplaceAll(text, "{root}", root)
+				}
+			}
+			if placeholder, isStr := record["pid"].(string); isStr {
+				record["pid"] = pids[placeholder]
+			}
+			blob, err := json.Marshal(record)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(filepath.Join(registryDir, name), blob, 0o600)).To(gomega.Succeed())
+		}
+	}
+
+	deps := managerfleet.CloseDeps{
+		RegistryDir: registryDir,
+		ProjectsDir: filepath.Join(root, "projects"),
+		Store:       emptyStore,
+	}
+	if holds, ok := env["holds"]; ok {
+		blob, err := json.Marshal(holds)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		deps.HoldStore = filepath.Join(root, "holds.json")
+		gomega.Expect(os.WriteFile(deps.HoldStore, blob, 0o600)).To(gomega.Succeed())
+	}
+	if own, ok := env["own_session_id"].(string); ok {
+		deps.SelfSessionID = own
+	}
+	if projects, ok := env["projects"].(map[string]any); ok {
+		for rel, content := range projects {
+			path := filepath.Join(root, "projects", rel)
+			gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
+			text, _ := content.(string)
+			gomega.Expect(os.WriteFile(path, []byte(text), 0o600)).To(gomega.Succeed())
+		}
+	}
+	return deps
+}
+
+// makeDirtyRepo builds a git repo with one tracked change.
+func makeDirtyRepo(dir string) {
+	gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+	path := filepath.Join(dir, "f.txt")
+	gomega.Expect(os.WriteFile(path, []byte("tracked\n"), 0o600)).To(gomega.Succeed())
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "f.txt"},
+		{"-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "git %v: %s", args, out)
+	}
+	gomega.Expect(os.WriteFile(path, []byte("tracked\nchanged\n"), 0o600)).To(gomega.Succeed())
+}
+
+// emptyStore is a store with no open cards, so a headless gate is unanswerable.
+func emptyStore(path string) (any, error) {
+	if strings.HasPrefix(path, "/api/1.0/attention?limit=") {
+		return []any{}, nil
+	}
+	return nil, nil
+}
