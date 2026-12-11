@@ -2346,16 +2346,34 @@ class SpendReadout(unittest.TestCase):
         self.assertAlmostEqual(second["previous_round_ended_at"], first_mtime, places=2)
         self.assertLessEqual(second["previous_round_ended_at"], second["round_started_at"])
 
-    def test_an_abandoned_round_keeps_the_last_completed_window(self):
-        # start -> finish -> start -> start: the second start replaces a receipt that has
-        # no `round_ended_at` but DOES hold the completed pair; that pair must survive.
+    def test_an_abandoned_round_advances_the_window(self):
+        # start -> finish -> start -> start. The pair must describe the round that
+        # IMMEDIATELY precedes, i.e. the abandoned one — never a stale earlier window.
+        # Carrying the older pair forward was the pre-fix behaviour, and once every round
+        # has an end it turned into a permanent stale window: from the third round the
+        # carry matched every time and `--tokens` reported round 1's spend forever.
         self.cli("--start", "--topic", self.topic)
         self.cli("--finish", "--topic", self.topic)
         finished = self.receipt()
         self.cli("--start", "--topic", self.topic)   # round that never finishes
+        abandoned = self.receipt()
         self.cli("--start", "--topic", self.topic)   # abandoned, started again
         third = self.receipt()
-        self.assertEqual(third["previous_round_ended_at"], finished["round_ended_at"])
+        self.assertEqual(third["previous_round_started_at"], abandoned["round_started_at"])
+        self.assertGreaterEqual(third["previous_round_ended_at"],
+                                abandoned["round_started_at"])
+
+    def test_the_window_advances_on_every_round(self):
+        # The regression the carry caused: round 3 must NOT report round 1's pair.
+        self.cli("--start", "--topic", self.topic)
+        r1 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r2 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r3 = self.receipt()
+        self.assertEqual(r2["previous_round_started_at"], r1["round_started_at"])
+        self.assertEqual(r3["previous_round_started_at"], r2["round_started_at"])
+        self.assertGreaterEqual(r3["previous_round_ended_at"], r2["round_started_at"])
 
     def test_tokens_without_a_round_refuses(self):
         rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)

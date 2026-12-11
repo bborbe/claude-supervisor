@@ -1432,21 +1432,18 @@ def start(topic: str, branch: str = "") -> int:
         # the round's last write, which is the end a reader wants.
         d["previous_round_started_at"] = started
         d["previous_round_ended_at"] = os.path.getmtime(handback_path(started))
-    elif previous.get("previous_round_ended_at"):
-        # ⚠️ **An abandoned round must not destroy the last completed window.** A round
-        # that is `--start`ed and never `--finish`ed replaces a receipt that still holds
-        # the previous completed pair; carrying only `round_started_at` would drop it, so
-        # `start → finish → start → start` would lose the window this carry exists to keep.
-        d["previous_round_started_at"] = previous["previous_round_started_at"]
-        d["previous_round_ended_at"] = previous["previous_round_ended_at"]
     elif started is not None:
+        # ⚠️ **The pair describes the round that IMMEDIATELY precedes this one, always.**
+        # A goal/topic round is never `--finish`ed, so its end is the receipt's own last
+        # write — `previous_end`, read above before this write replaced the file, the same
+        # value `window_started_at` takes.
+        #
+        # ⚠️ **Never carry an OLDER pair forward instead.** An earlier version did, to keep
+        # an abandoned round's predecessor measurable. Once every round has an end that
+        # carry stops being a rescue and becomes a stale window: from the third round on it
+        # matched every time and `--tokens` reported round 1's spend as the previous
+        # round's, forever. Caught in review 2026-12-11.
         d["previous_round_started_at"] = started
-        # ⚠️ **A goal/topic round is never `--finish`ed, so without this the pair is
-        # half-written and `--tokens` has no end to window to.** `previous_end` above is
-        # already the previous round's end on this path (the receipt's own last write);
-        # it was written to `window_started_at` and then dropped from the pair, so from
-        # the second round onward the receipt carried a start with no end and the
-        # spend-per-change readout refused. Caught in review 2026-12-11.
         if previous_end is not None:
             d["previous_round_ended_at"] = previous_end
     write_atomic(path(s), json.dumps(d) + "\n")
