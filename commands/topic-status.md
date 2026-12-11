@@ -86,7 +86,7 @@ cross-session state for every later tick.
    - the `# Success Criteria` tally — `n` ticked of `m` total;
    - a goal's own manager is resolved per goal by `takeover-leg.py` at the act leg, not probed
      here; the topic manager's own state is the loop cadence below;
-   - the loop cadence — `manager-liveness.py --state --subject "<topic>" --branch topic --vault "<vault-root>"` →
+   - the loop cadence — `manager-liveness --state --subject "<topic>" --branch topic --vault "<vault-root>"` →
      `OK` / `STALE` / `STOPPED` / `SLEEPING` / `UNARMED` / `INVALID` / `WRONG-BRANCH`; a non-zero
      exit (exit 3: the name resolves no page and no record) renders `UNVERIFIED`, never `UNARMED`.
      ⚠️ **`--vault` is not optional** — without it the page test runs against the process cwd, and a

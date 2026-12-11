@@ -287,7 +287,7 @@ session failing any limb is some other state and belongs to its own branch.
    subject, not a missing loop, and a re-arm sent on one lands on a manager that is running or
    stood down on purpose.
 
-   ⚠️ **Never run `manager-liveness.py --arm` from here.** `--arm` is documented as *"run by the
+   ⚠️ **Never run `manager-liveness --arm` from here.** `--arm` is documented as *"run by the
    manager at EVERY re-arm"*: it writes the cadence record, so calling it
    from the triage session **fakes an arm on a manager that never armed itself** — the record
    then reads armed while nothing ticks, and the next sweep reports a healthy loop that does not
