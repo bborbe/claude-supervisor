@@ -736,7 +736,16 @@ func taskResolverFromFlags(
 		log.Printf("close-on-terminal-task: reading %d vault(s) through vault-api", len(vaults))
 		return pkg.NewVaultAPIAnchoredTaskResolver(client, vaults)
 	}
-	return taskResolverFromFlag(dirs)
+	// No named vault means there is nothing to scope a vault-api list to. The
+	// directory scan is deliberately NOT the fallback: it parses frontmatter in
+	// the daemon, which is the second definition of a vault page this change
+	// exists to remove. The feature stays off instead, and `dirs` is only
+	// consulted to report the misconfiguration.
+	if dirs != "" {
+		log.Printf("close-on-terminal-task: disabled — %q configured but no vault named; "+
+			"the directory scan is retired in favour of vault-api", dirs)
+	}
+	return nil
 }
 
 // servedVaultNames returns the vault names the daemon serves, in family order.
@@ -760,22 +769,6 @@ func servedVaultNames(families []pkg.FamilyConfig) []string {
 		}
 	}
 	return names
-}
-
-// taskResolverFromFlag builds the close-on-terminal-task resolver; an empty
-// flag returns nil, which leaves the feature off.
-func taskResolverFromFlag(value string) pkg.AnchoredTaskResolver {
-	var dirs []string
-	for _, dir := range strings.Split(value, ",") {
-		if dir = strings.TrimSpace(dir); dir != "" {
-			dirs = append(dirs, dir)
-		}
-	}
-	if len(dirs) == 0 {
-		return nil
-	}
-	log.Printf("close-on-terminal-task: watching %d task dir(s)", len(dirs))
-	return pkg.NewDirAnchoredTaskResolver(dirs, frontmatterCache)
 }
 
 // startStartupSweeper terminates children that rest in `starting` past the
