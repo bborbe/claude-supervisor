@@ -1029,7 +1029,11 @@ def resolve_branch(kind, role, sid, live, pane, chain_live, block,
 
 
 #: The default cache file. Outside every repo and vault on purpose: a vault autocommits.
-CACHE_PATH = os.path.expanduser("~/.claude/state/flagged-rows-cache.json")
+CACHE_PATH = os.path.expanduser(os.environ.get("FLAGGED_ROWS_CACHE") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "flagged-rows-cache.json",
+))
 #: Bump when the cached verdict's meaning changes, so an old file is discarded whole.
 CACHE_VERSION = 1
 
