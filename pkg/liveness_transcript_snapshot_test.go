@@ -52,6 +52,22 @@ func globIdle(projectsDir string, now libtime.CurrentDateTimeGetter) func(string
 	}
 }
 
+// countingDirLister serves fixed directories and files, counting directory reads.
+type countingDirLister struct {
+	dirs       []TranscriptDir
+	files      []TranscriptFile
+	filesCalls int
+}
+
+func (l *countingDirLister) Dirs(context.Context, string) ([]TranscriptDir, error) {
+	return l.dirs, nil
+}
+
+func (l *countingDirLister) Files(context.Context, string) ([]TranscriptFile, error) {
+	l.filesCalls++
+	return l.files, nil
+}
+
 func writeAgedFile(dir, project, name string, age time.Duration, now time.Time) {
 	sub := filepath.Join(dir, project)
 	gomega.Expect(os.MkdirAll(sub, 0o700)).To(gomega.Succeed())
@@ -181,12 +197,35 @@ var _ = ginkgo.Describe("the transcript snapshot", func() {
 		gomega.Expect(snapshot.Idle(fixLive)).To(gomega.BeNil())
 	})
 
+	ginkgo.It("re-reads only the directories whose mtime moved", func() {
+		// One project directory, so the counts are unambiguous: the first
+		// snapshot reads it, a second with the same mtime must not, and a third
+		// after the mtime moves must.
+		lister := &countingDirLister{
+			dirs:  []TranscriptDir{{Name: "p1", Path: "/p1", ModTime: time.Unix(100, 0)}},
+			files: []TranscriptFile{{Name: "aaaa1111.jsonl", Path: "/p1/aaaa1111.jsonl"}},
+		}
+		source := NewTranscriptSourceWithLister("/projects", lister, fixedNow(time.Now()))
+
+		// The snapshot is what reads; Idle only stats the paths it was given, and
+		// these fake paths do not exist on disk.
+		_ = source.Snapshot(ctx)
+		gomega.Expect(lister.filesCalls).To(gomega.Equal(1))
+
+		_ = source.Snapshot(ctx)
+		gomega.Expect(lister.filesCalls).To(gomega.Equal(1), "an unchanged directory must not be read again")
+
+		lister.dirs[0].ModTime = time.Unix(200, 0)
+		_ = source.Snapshot(ctx)
+		gomega.Expect(lister.filesCalls).To(gomega.Equal(2), "a moved mtime must re-read the directory")
+	})
+
 	ginkgo.It("stops listing once the context is cancelled", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		buildOracleFixture(dir, time.Now())
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		files, err := NewTranscriptLister().List(cancelled, dir)
+		files, err := NewTranscriptLister().Files(cancelled, filepath.Join(dir, "p1"))
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("context canceled")))
 		gomega.Expect(files).To(gomega.BeNil())
 	})

@@ -56,26 +56,36 @@ func (s *stubTranscript) Idle(sid string) *time.Duration {
 	return nil
 }
 
-// countingLister counts listings and lists nothing.
+// countingLister counts per-directory reads and returns no files.
 type countingLister struct {
 	calls atomic.Int32
 }
 
-func (l *countingLister) List(context.Context, string) ([]pkg.TranscriptFile, error) {
+// Dirs reports one project directory at a fixed mtime, so a second request would
+// find the cache warm.
+func (l *countingLister) Dirs(context.Context, string) ([]pkg.TranscriptDir, error) {
+	return []pkg.TranscriptDir{{Name: "p1", Path: "/p1", ModTime: time.Unix(0, 0)}}, nil
+}
+
+func (l *countingLister) Files(context.Context, string) ([]pkg.TranscriptFile, error) {
 	l.calls.Add(1)
 	return nil, nil
 }
 
-// blockingLister holds its listing open until the request is cancelled, then
-// returns no listing — the shape of a walk the client has abandoned.
+// blockingLister holds the directory read open until the request is cancelled —
+// the shape of a walk the client has abandoned.
 type blockingLister struct {
 	started chan struct{}
 }
 
-func (l *blockingLister) List(ctx context.Context, _ string) ([]pkg.TranscriptFile, error) {
+func (l *blockingLister) Dirs(ctx context.Context, _ string) ([]pkg.TranscriptDir, error) {
 	close(l.started)
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+
+func (l *blockingLister) Files(context.Context, string) ([]pkg.TranscriptFile, error) {
+	return nil, nil
 }
 
 // serveOracle runs one request through the oracle handler.
