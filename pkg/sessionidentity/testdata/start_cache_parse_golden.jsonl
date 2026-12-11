@@ -17,3 +17,7 @@
 {"name": "read-at-nan", "payload": "{\"123\": [1000, NaN]}", "want": {}, "divergence": "the Python keeps readAt=NaN; refused here because now-NaN is NaN, which compares false against any ttl, so the entry never goes stale"}
 {"name": "read-at-1e400", "payload": "{\"123\": [1000, 1e400]}", "want": {}, "divergence": "1e400 is VALID JSON and Python parses it to +Inf, keeping an immortal entry; refused here by the non-finite guard, which is the only arm that can catch this shape"}
 {"name": "start-1e400", "payload": "{\"123\": [1e400, 1.0]}", "want": {}, "note": "ParseFloat returns +Inf with ErrRange, so the entry is dropped before the guard; the Python drops it too via OverflowError"}
+{"name": "read-at-quoted-nan", "payload": "{\"123\": [1000, \"NaN\"]}", "want": {}, "divergence": "a QUOTED \"NaN\" reaches strconv.ParseFloat through the string fallback and returns NaN with no error — this is the path that makes the non-finite guard load-bearing, and it is the one the first version of this slice missed"}
+{"name": "read-at-quoted-inf", "payload": "{\"123\": [1000, \"Inf\"]}", "want": {}, "divergence": "a QUOTED \"Inf\" parses to +Inf with no error; refused by the guard"}
+{"name": "read-at-quoted-infinity", "payload": "{\"123\": [1000, \"Infinity\"]}", "want": {}, "divergence": "a QUOTED \"Infinity\" parses to +Inf with no error; refused by the guard"}
+{"name": "start-at-quoted-nan", "payload": "{\"123\": [\"NaN\", 1.0]}", "want": {}, "divergence": "same quoted path on the start field"}

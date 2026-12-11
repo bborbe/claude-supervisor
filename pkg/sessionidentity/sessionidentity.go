@@ -502,10 +502,17 @@ func parseCachePID(key string) (int, bool) {
 // A quoted number is accepted (`"1.5"`) because the Python loader's float()/int() accept
 // it, so an entry written that way must not be dropped here.
 //
-// The refusal needs no explicit check: strconv.ParseFloat reports an ErrRange for a value
-// that overflows float64, so the `err != nil` arm above already drops it. Verified by
-// adding a NaN/Inf guard, deleting it, and watching every golden row still pass — a guard
-// there is unreachable, and unreachable code reads as protection without being any.
+// A non-finite result is refused. ⚠️ **This guard is load-bearing, and the first version of
+// this slice deleted it after a falsification attempt wrongly concluded it was unreachable.**
+// The attempt tested only the bare tokens (`Infinity`, `1e400`): the bare token is not valid
+// JSON so the document is rejected before an entry is reached, and `1e400` overflows in
+// ParseFloat and comes back with an ErrRange. Neither reaches the guard — but a **quoted**
+// `"NaN"`, `"Inf"` or `"Infinity"` takes the string fallback below, where ParseFloat returns
+// `(NaN, nil)` / `(+Inf, nil)` with no error at all. Such an entry makes `now - read_at`
+// NaN or -Inf, which compares false against any TTL, so it never expires and a recycled pid
+// reads LIVE forever — the failure this module exists to prevent. The reviewer caught it;
+// the lesson is that a falsification control has to cover every input shape the code admits,
+// not the one that was easiest to construct.
 func parseCacheNumber(raw json.RawMessage) (float64, bool) {
 	var number json.Number
 	if err := json.Unmarshal(raw, &number); err != nil {
@@ -517,6 +524,9 @@ func parseCacheNumber(raw json.RawMessage) (float64, bool) {
 	}
 	value, err := number.Float64()
 	if err != nil {
+		return 0, false
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0, false
 	}
 	return value, true
