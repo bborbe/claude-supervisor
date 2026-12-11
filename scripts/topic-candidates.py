@@ -23,6 +23,11 @@ import pathlib
 import subprocess
 import sys
 
+#: Absolute, because a bare name does not resolve under the launchd PATH.
+WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 #: The one reason that removes a page from the population. Everything else is the ladder's
@@ -79,10 +84,16 @@ def resolve_directory(vault, explicit):
         return explicit, ""
     # ⚠️ The resolver is the Go subcommand, not the deleted script: this was the
     # last live `python3 …/resolve-folders.py` invocation in the tree.
-    out = subprocess.run(
-        ["claude-wrapper", "resolve-folders",
-         "--vault", vault, "--require", "topics_dir"],
-        stdout=subprocess.PIPE, text=True).stdout.strip()
+    # ⚠️ The wrapper is resolved ABSOLUTELY, for the same reason the tick's other
+    # callers do: a bare name does not resolve under the launchd PATH, and a
+    # resolver that cannot be found fails closed.
+    try:
+        out = subprocess.run(
+            [WRAPPER, "resolve-folders",
+             "--vault", vault, "--require", "topics_dir"],
+            stdout=subprocess.PIPE, text=True).stdout.strip()
+    except OSError as error:
+        return "", f"resolve-folders could not be run: {error.strerror or error}"
     if not out or out.startswith("UNKNOWN"):
         return "", out or "resolve-folders printed nothing"
     return out.split("|")[0], ""

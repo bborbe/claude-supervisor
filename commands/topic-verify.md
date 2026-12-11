@@ -7,7 +7,7 @@ allowed-tools:
   - Bash(find:*)
   - Bash(awk:*)
   - Bash(grep:*)
-  - Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/*)
+  - Bash(claude-wrapper:*)
 ---
 
 <objective>
