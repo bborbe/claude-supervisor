@@ -112,7 +112,8 @@ class FleetRegister(unittest.TestCase):
         os.environ["MANAGER_LIVENESS_STATE_DIR"] = state
         try:
             subprocess.run(
-                [sys.executable, probe.LIVENESS, "--arm", "--subject", "Fleet Manager",
+                [os.environ.get("CLAUDE_WRAPPER_BIN") or probe.CLAUDE_WRAPPER,
+                 "manager-liveness", "--arm", "--subject", "Fleet Manager",
                  "--branch", "fleet", "--interval", "900"],
                 check=True, capture_output=True,
             )

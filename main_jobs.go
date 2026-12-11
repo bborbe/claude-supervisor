@@ -497,7 +497,7 @@ func mountManagerDrive(
 	))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
-	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
+	// so `fleet-keeper` can reach the guards and the ledger write without
 	// a session header.
 	mux.Handle("/api/1.0/restart", handler.Restart(rosterServer))
 	// Once at start: a park the previous daemon died in the middle of left a subject
@@ -732,7 +732,7 @@ const adoptSelf = "claude-wrapper"
 // gates have one owner. Ported from `adopt-orphans.py` (fleet-round row 4).
 //
 // ⚠️ The stores are the SCRIPT's own: `ownership-claim.py`'s file and lock, and
-// `manager-liveness.py`'s stand-down markers. A second format or a second marker
+// `manager-liveness`'s stand-down markers. A second format or a second marker
 // derivation would drift from those writers silently, which is the defect the
 // whole port exists to avoid.
 func startAdoptTick(

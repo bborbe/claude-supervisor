@@ -108,10 +108,25 @@ func (s *SharedReads) CheckTasks(ctx context.Context, vault string) error {
 	return scan.listErr
 }
 
+// taskPage is one page of a vault's `25 Tasks/`: its frontmatter-only read, and
+// the path its body can be read from when a subject actually tracks it.
+type taskPage struct {
+	task Task
+	path string
+}
+
 // vaultTasks is one read of a vault's `25 Tasks/`.
 type vaultTasks struct {
-	// tasks is every page ReadTask parses, sorted by name.
-	tasks []Task
+	// pages is every page's frontmatter-only read, sorted by name.
+	//
+	// ⚠️ The body is deliberately not kept. A scan that parses every page in
+	// full retains the whole vault — measured 2026-12-11 at 1,885 pages: 225 MB
+	// live, which the collector then had to mark on every cycle and which put
+	// gcBgMarkWorker at 75 % of the daemon's CPU. Admission and the status map
+	// both need only the frontmatter (see ReadTaskShallow), so the snapshot
+	// keeps that and tracked reads a body only for the handful of pages one
+	// subject admits.
+	pages []taskPage
 	// statuses is every parsed page's status by name — what BlockerStatuses
 	// answers, except that a page with no frontmatter is absent rather than "".
 	// ApplyBlockedUpstream reads both as "not completed".
@@ -137,10 +152,10 @@ func (s *SharedReads) vaultTasks(ctx context.Context, vault string) (*vaultTasks
 	return scan, nil
 }
 
-// scanVaultTasks lists `25 Tasks/` once and reads every page in it once.
+// scanVaultTasks lists `25 Tasks/` once and reads every page's frontmatter once.
 func scanVaultTasks(ctx context.Context, vault string) (*vaultTasks, error) {
 	tasksDir := filepath.Join(vault, "25 Tasks")
-	scan := &vaultTasks{tasks: []Task{}, statuses: map[string]string{}}
+	scan := &vaultTasks{pages: []taskPage{}, statuses: map[string]string{}}
 	entries, err := os.ReadDir(tasksDir)
 	if err != nil {
 		scan.listErr = errors.Wrapf(ctx, err, "list %s", tasksDir)
@@ -153,41 +168,55 @@ func scanVaultTasks(ctx context.Context, vault string) (*vaultTasks, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		task, ok, err := ReadTask(ctx, filepath.Join(tasksDir, entry.Name()))
+		path := filepath.Join(tasksDir, entry.Name())
+		task, ok, err := ReadTaskShallow(ctx, path)
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "read task %s", entry.Name())
 		}
 		if !ok {
 			continue
 		}
-		scan.tasks = append(scan.tasks, task)
+		scan.pages = append(scan.pages, taskPage{task: task, path: path})
 		scan.statuses[task.Name] = task.Status
 	}
-	sort.Slice(scan.tasks, func(i, j int) bool { return scan.tasks[i].Name < scan.tasks[j].Name })
+	sort.Slice(scan.pages, func(i, j int) bool { return scan.pages[i].task.Name < scan.pages[j].task.Name })
 	return scan, nil
 }
 
 // tracked returns the members' tracked set, by ResolveTracked's admission rule.
 //
+// Admission reads Name and Goals, both frontmatter, so the scan's shallow rows
+// decide it; only an admitted page is then read in full. That is the same
+// shallow-then-full split NewVaultSnapshotter makes per subject, kept here so
+// the shared path never pays for a body no subject asked for.
+//
 // The rows are copies, slices included: the enrichment passes write onto the
 // tasks they are handed, and a caller may too, so each subject gets rows that
 // share nothing with the scan or with another subject's.
-func (v *vaultTasks) tracked(members []string) []Task {
+func (v *vaultTasks) tracked(ctx context.Context, members []string) ([]Task, error) {
 	memberSet := make(map[string]bool, len(members))
 	for _, member := range members {
 		memberSet[member] = true
 	}
 	tracked := make([]Task, 0)
-	for _, task := range v.tasks {
-		if admits(memberSet, task) {
-			task.SessionIDs = slices.Clone(task.SessionIDs)
-			task.Goals = slices.Clone(task.Goals)
-			task.BlockedBy = slices.Clone(task.BlockedBy)
-			task.BlockedByUnmet = slices.Clone(task.BlockedByUnmet)
-			tracked = append(tracked, task)
+	for _, page := range v.pages {
+		if !admits(memberSet, page.task) {
+			continue
 		}
+		task, ok, err := ReadTask(ctx, page.path)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read tracked task %s", filepath.Base(page.path))
+		}
+		if !ok {
+			continue
+		}
+		task.SessionIDs = slices.Clone(task.SessionIDs)
+		task.Goals = slices.Clone(task.Goals)
+		task.BlockedBy = slices.Clone(task.BlockedBy)
+		task.BlockedByUnmet = slices.Clone(task.BlockedByUnmet)
+		tracked = append(tracked, task)
 	}
-	return tracked
+	return tracked, nil
 }
 
 // sharedSnapshotter resolves a subject against one vault's shared scan. It is
@@ -208,7 +237,11 @@ func (s *sharedSnapshotter) Snapshot(ctx context.Context, subject string) (Snaps
 	if err != nil {
 		return Snapshot{}, errors.Wrapf(ctx, err, "scan tasks of %s", s.vault)
 	}
-	return Snapshot{Branch: branch, Members: members, Tasks: scan.tracked(members)}, nil
+	trackedTasks, err := scan.tracked(ctx, members)
+	if err != nil {
+		return Snapshot{}, errors.Wrapf(ctx, err, "read tracked tasks of %s", s.vault)
+	}
+	return Snapshot{Branch: branch, Members: members, Tasks: trackedTasks}, nil
 }
 
 // readRegistry is ReadRegistry, once per pass when shared.

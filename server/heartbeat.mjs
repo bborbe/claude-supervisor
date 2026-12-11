@@ -27,7 +27,7 @@
 // whose entries are transient by construction, and `sweep` exists so a dead server's stamps
 // do not accumulate.
 //
-// The shape follows `scripts/manager-liveness.py`, which solves the sibling problem — a
+// The shape follows `manager-liveness`, which solves the sibling problem — a
 // lapsed manager vs a deliberately stopped one — the same way: a file whose mtime marks the
 // last event that actually happened, read against a period rather than a boolean flag. A
 // flag decays silently in the dangerous direction; an age over-reports loudly.
