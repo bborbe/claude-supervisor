@@ -90,9 +90,8 @@ func newEventLogCache() *eventLogCache {
 // items returns every log's folded items, sorted by item id — the same answer
 // logItems gives — reading only what changed since the previous call.
 //
-// The returned slice is the cache's own: a caller must not write to it, and must
-// not keep it past its own tick, because the next call that finds a change
-// rebuilds into the same array.
+// The returned slice is the cache's own and a caller must not write to it. It is
+// safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
 	entries, err := c.readDir(feedDir)
 	if err != nil {
@@ -121,7 +120,7 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 		}
 	}
 	if c.dirty || c.merged == nil {
-		c.rebuild()
+		c.rebuild(ctx)
 	}
 	return c.merged
 }
@@ -137,19 +136,32 @@ func (c *eventLogCache) snapshot() []FeedRecord {
 // rebuild materialises every file's records into one slice in item-id order.
 //
 // It is the expensive step — on a 10,394-log feed it copies ~160 k records — so
-// it runs only when a fold or the entry set changed, never once per subject, and
-// it reuses the previous slice's capacity instead of allocating a fresh one. A
-// caller must therefore not keep the returned slice past the call that follows.
-func (c *eventLogCache) rebuild() {
+// it runs only when a fold or the entry set changed, never once per subject.
+//
+// The new slice is built apart from the published one and swapped in only when
+// complete: a cancelled read must leave the previous fold intact rather than
+// publish a half-built one, and the next call then finds the cache still dirty
+// and rebuilds.
+func (c *eventLogCache) rebuild(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	total := 0
 	for _, file := range c.files {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
 		total += len(file.records)
 	}
-	out := c.merged[:0]
-	if cap(out) < total {
-		out = make([]FeedRecord, 0, total)
-	}
+	out := make([]FeedRecord, 0, total)
 	for _, file := range c.files {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
 		out = append(out, file.records...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
