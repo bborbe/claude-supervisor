@@ -18,8 +18,8 @@ import (
 // share.
 //
 // ⚠️ **One definition.** The daemon's Go callers now run the Go ports in-process
-// (pkg/managerliveness, pkg/fleetkeeper); `manager-liveness.py` and
-// `fleet-keeper.py` remain only for non-Go callers (markdown commands, launchd)
+// (pkg/managerliveness, pkg/fleetkeeper); `manager-liveness` and
+// `fleet-keeper` remain only for non-Go callers (markdown commands, launchd)
 // until a follow-up re-points them. Do not grow a second definition of either
 // judgement here.
 const (
