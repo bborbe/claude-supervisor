@@ -701,8 +701,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
 	var progressHash, progressTail, met, phase string
-	// Presence comes from the list projection for every kind now: vault-api serves
-	// `running_set` on the goal and topic projections as well as the task record.
+	// Every kind's list projection now carries `running_set` (see VaultAPIRow).
 	runningSet := item.RunningSet
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
