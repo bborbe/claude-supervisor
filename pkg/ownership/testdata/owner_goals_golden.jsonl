@@ -1,0 +1,14 @@
+{"fn": "goals_section", "name": "goals with bullets", "in": "## Goals\n\n- [[A]]\n- [[B]]\n\n## Tasks\n- x", "want": ["", "- [[A]]", "- [[B]]", ""]}
+{"fn": "goals_section", "name": "no goals heading", "in": "# Impact\n\n- [[A]]", "want": []}
+{"fn": "goals_section", "name": "level-1 ends section", "in": "## Goals\n- [[A]]\n# Progress\n- [[B]]", "want": ["- [[A]]"]}
+{"fn": "goals_section", "name": "level-3 stays inside", "in": "## Goals\n### Lever\n- [[A]]\n## Tasks\n- [[B]]", "want": ["- [[A]]"]}
+{"fn": "goals_section", "name": "goals then tasks", "in": "## Goals\n- [[A]]\n## Tasks\n- [[B]]", "want": ["- [[A]]"]}
+{"fn": "goals_section", "name": "empty goals", "in": "## Goals\n\n## Tasks", "want": [""]}
+{"fn": "declares", "name": "bullet plain", "in": "## Goals\n- [[A]]", "goal": "A", "yes": true}
+{"fn": "declares", "name": "bullet casefold", "in": "## Goals\n- [[a]]", "goal": "A", "yes": true}
+{"fn": "declares", "name": "prose not a bullet", "in": "## Goals\nSee [[A]]", "goal": "A", "yes": false}
+{"fn": "declares", "name": "alias", "in": "## Goals\n- [[A|alias]]", "goal": "A", "yes": true}
+{"fn": "declares", "name": "heading link", "in": "## Goals\n- [[A#sub]]", "goal": "A", "yes": true}
+{"fn": "declares", "name": "second link only", "in": "## Goals\n- [[B]] [[A]]", "goal": "A", "yes": false}
+{"fn": "declares", "name": "star bullet", "in": "## Goals\n* [[A]]", "goal": "A", "yes": true}
+{"fn": "declares", "name": "outside section", "in": "## Goals\n- [[B]]\n## Tasks\n- [[A]]", "goal": "A", "yes": false}

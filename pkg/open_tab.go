@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -106,7 +108,6 @@ func NewOpenTabOpener(
 	scripts ScriptRunner,
 	now libtime.CurrentDateTimeGetter,
 	managerLauncherScript string,
-	topicSpawnScript string,
 	exitRecord string,
 	binders ...OpenPageBinder,
 ) OpenTabOpener {
@@ -119,7 +120,6 @@ func NewOpenTabOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: managerLauncherScript,
-		topicSpawnScript:      topicSpawnScript,
 		exitRecord:            exitRecord,
 		sleep:                 time.Sleep,
 	}
@@ -140,7 +140,6 @@ type openTabOpener struct {
 	scripts               ScriptRunner
 	now                   libtime.CurrentDateTimeGetter
 	managerLauncherScript string
-	topicSpawnScript      string
 	exitRecord            string
 	// binder stamps a goal manager's page at open time. Nil writes no bind, which
 	// is the historical behaviour for every row but a goal tab.
@@ -349,54 +348,66 @@ func firstLauncherField(stdout string) string {
 	return strings.TrimSpace(fields[0])
 }
 
-// runTopicCeiling runs topic-spawn.py for a topic create and passes its refusal
-// through unchanged.
+// topicCeilingTopicsDir is the vault directory topic pages live in — the
+// `DEFAULT_TOPICS_DIR` topic-spawn.py carried.
+const topicCeilingTopicsDir = "23 Topics"
+
+// runTopicCeiling refuses a topic create whose page is missing or does not
+// declare `page_type: topic`.
+//
+// Ported in-process from scripts/topic-spawn.py on the goal manager's 2026-12-10
+// ruling (Go-native, not a faithful exec). Two of the script's three checks are
+// deliberately NOT reproduced, for the same reason: this package already runs
+// them.
+//
+//   - The manager ceiling is enforced by enforceCaps, which runs immediately
+//     after this call against the same `maxManagersSoft` config. It counts from
+//     the spawn ledger rather than `fleet-board.py --manager-count`, so the two
+//     counts CAN disagree — the divergence is recorded on
+//     TestTopicCeilingCountsCanDisagree. Only the Go count decides now.
+//   - The flag gate was already dead on this path: the wrapper always passed
+//     `--hand-run`, which skipped it.
 func (o *openTabOpener) runTopicCeiling(ctx context.Context, request OpenTabRequest) error {
 	if request.Kind != OpenKindTopic || request.Resume != "" {
 		return nil
 	}
-	result, err := o.scripts.RunScript(
-		ctx,
-		openPython,
-		o.topicSpawnScript,
-		"--vault", request.Vault.Path,
-		"--topic", request.Subject,
-		"--topic-open", "--hand-run",
-	)
+	topicsDir := filepath.Join(request.Vault.Path, topicCeilingTopicsDir)
+	page, err := resolveTopicPage(topicsDir, request.Subject)
 	if err != nil {
-		return errors.Wrap(ctx, err, "topic-spawn.py could not run")
+		return errors.Wrap(ctx, err, "resolve the topic page")
 	}
-	lines := nonEmptyLines(result.Stdout)
-	if result.ExitCode == 0 && len(lines) > 0 && lines[0] == "open-ok: "+request.Subject {
-		return nil
+	if page == "" {
+		return errors.Errorf(ctx, "no page at %s/%s.md", topicsDir, request.Subject)
 	}
-	return errors.Errorf(ctx, "%s", topicCeilingRefusal(result, lines))
+	text, err := os.ReadFile(page)
+	if err != nil {
+		return errors.Wrap(ctx, err, "read the topic page")
+	}
+	if frontmatterValue(string(text), "page_type") != "topic" {
+		return errors.Errorf(ctx, "%s does not declare `page_type: topic` in its frontmatter", page)
+	}
+	return nil
 }
 
-// topicCeilingRefusal is the message a refusing topic-spawn.py passes through:
-// its second stdout line, else its first, else stderr, else its exit code.
-func topicCeilingRefusal(result ScriptResult, lines []string) string {
-	if len(lines) > 1 {
-		return lines[1]
+// resolveTopicPage returns the page path for an exact basename match, compared
+// case-insensitively — docs/subject-resolution.md § The page test. An empty
+// result means nothing matched; a missing directory is not an error, because a
+// vault without a topics dir simply has no topic pages.
+func resolveTopicPage(directory, subject string) (string, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
 	}
-	if len(lines) > 0 {
-		return lines[0]
-	}
-	if text := strings.TrimSpace(result.Stderr); text != "" {
-		return text
-	}
-	return fmt.Sprintf("topic-spawn.py exited %d", result.ExitCode)
-}
-
-// nonEmptyLines returns the trimmed, non-empty lines of text.
-func nonEmptyLines(text string) []string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
+	want := strings.ToLower(subject) + ".md"
+	for _, entry := range entries {
+		if strings.ToLower(entry.Name()) == want {
+			return filepath.Join(directory, entry.Name()), nil
 		}
 	}
-	return lines
+	return "", nil
 }
 
 // enforceCaps runs the shared caps guard for the row's role.

@@ -11,7 +11,7 @@ that file for no kind, so a stood-down goal manager was **resumed** on ABSENT. T
 writes the page field, the same read path the task tier uses, so a deliberately stopped
 goal stays stopped.
 
-`manager-liveness.py --stop` still writes `<branch>--<base>.stopped` (a deliberate
+`manager-liveness --stop` still writes `<branch>--<base>.stopped` (a deliberate
 stand-down must not read as a lapse), so a stamp writes BOTH the page field and that
 marker. Since claude-wrapper's flagged tick reads the marker for every kind, the marker
 is a consumer too — so `--clear` removes both. Clearing only the page field left the row
@@ -52,6 +52,11 @@ from datetime import datetime, timezone
 
 STOPPED = "stopped"
 STOP_DATE = "stop_date"
+# RUNNING is the preferred reopen signal the readers now honour: an explicit
+# `running: false` retires the subject outright, and an explicit `true` outranks a
+# stale marker. The stop path must WRITE it, or the field is dead on write and only
+# the legacy markers ever decide.
+RUNNING = "running"
 TRUTHY = ("true", "yes", "1")
 
 
@@ -217,15 +222,17 @@ def clear_field(name, key, vault):
 
 
 def manager_liveness_script():
-    """The sibling script that owns the stand-down marker's path."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+    """The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+    stand-down marker's path. `CLAUDE_WRAPPER_BIN` is the test/host override."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+        "~/.local/bin/claude-wrapper")
 
 
 def clear_state_marker(name, branch):
     """Remove `<branch>--<slug>.stopped` via the script that owns its path.
 
     `None` on success, a reason string on failure. The path is never re-composed here:
-    `manager-liveness.py --clear-standdown` resolves the prefixed record AND its legacy
+    `manager-liveness --clear-standdown` resolves the prefixed record AND its legacy
     twin, which a local `<branch>--<slug>` guess would miss.
 
     ⚠️ The marker is keyed by SLUG, not by vault. Clearing lifts every twin of the slug —
@@ -234,12 +241,12 @@ def clear_state_marker(name, branch):
     the accepted cost of a machine-local marker file, and the reason the page field stays
     the primary stop.
     """
-    proc = run([sys.executable, manager_liveness_script(),
+    proc = run([manager_liveness_script(), "manager-liveness",
                 "--clear-standdown", "--subject", name, "--branch", branch], timeout=30)
     if proc is None:
         # `run()` collapses OSError and TimeoutExpired into None, so the message must
         # not claim a timeout: a missing or unexecutable sibling lands here too.
-        return "could not run manager-liveness.py (missing, unexecutable or timed out)"
+        return "could not run manager-liveness (missing, unexecutable or timed out)"
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
         return detail[-1] if detail else "exit %d" % proc.returncode
@@ -298,13 +305,22 @@ def stamp(args):
     name, _ = _lookup(args)
     if not name:
         return 1
+    # ⚠️ `running: false` is written FIRST. It is the key every current reader prefers,
+    # so a `stopped: true` written before a FAILED `running` write would sit beside a
+    # stale `running: true` that wins — the stop would report success and read as
+    # running. Writing the operative key first makes a failure leave nothing behind.
+    running_reason = set_field(name, RUNNING, "false", args.vault)
+    if running_reason:
+        print("cannot-tell\t%s" % name)
+        print("could not write %s: %s" % (RUNNING, running_reason), file=sys.stderr)
+        return 1
     reason = set_field(name, STOPPED, "true", args.vault)
     if reason:
         print("cannot-tell\t%s" % name)
         print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
         return 1
     # The date is informational, so a failure here is reported and does not undo the stop:
-    # `stopped` is the operative key and every reader gates on it alone.
+    # `stopped` and `running` are the operative keys and every reader gates on them.
     date_reason = set_field(name, STOP_DATE, now_iso(), args.vault)
     if date_reason:
         print("stopped\t%s" % name)
@@ -319,7 +335,10 @@ def clear(args):
     name, _ = _lookup(args)
     if not name:
         return 1
-    for key in (STOPPED, STOP_DATE):
+    # RUNNING is cleared with the stop keys: absent `running` plus no marker is the
+    # awake state, and leaving `running: false` behind would retire a subject the
+    # operator just released.
+    for key in (STOPPED, STOP_DATE, RUNNING):
         reason = clear_field(name, key, args.vault)
         # A key that is already absent is the state we want, so a refusal here is only a
         # failure when the field is still present afterwards — checked by re-reading.

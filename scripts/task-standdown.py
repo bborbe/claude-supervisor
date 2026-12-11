@@ -77,6 +77,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 STOPPED = "stopped"
 STOP_DATE = "stop_date"
+# RUNNING is the preferred reopen signal the readers now honour: an explicit
+# `running: false` retires the subject outright, and an explicit `true` outranks a
+# stale marker. The stop path must WRITE it, or the field is dead on write and only
+# the legacy markers ever decide.
+RUNNING = "running"
 
 
 def _load(name, filename):
@@ -173,8 +178,10 @@ def remove_field(task, key, vault):
 
 
 def manager_liveness_script():
-    """The sibling script that owns the stand-down marker's path."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
+    """The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+    stand-down marker's path. `CLAUDE_WRAPPER_BIN` is the test/host override."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+        "~/.local/bin/claude-wrapper")
 
 
 def clear_state_marker(task):
@@ -190,7 +197,7 @@ def clear_state_marker(task):
     that may have been written for a goal or topic of that name. That is the accepted cost
     of a machine-local marker file, and the reason the page field stays the primary stop.
     """
-    cmd = [sys.executable, manager_liveness_script(),
+    cmd = [manager_liveness_script(), "manager-liveness",
            "--clear-standdown", "--subject", task, "--branch", "task"]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -318,13 +325,22 @@ def stamp(args):
         return 1
     name = task_name(path)
 
+    # ⚠️ `running: false` is written FIRST. It is the key every current reader prefers,
+    # so a `stopped: true` written before a FAILED `running` write would sit beside a
+    # stale `running: true` that wins — the stop would report success and read as
+    # running. Writing the operative key first makes a failure leave nothing behind.
+    running_reason = set_field(name, RUNNING, "false", vault)
+    if running_reason:
+        print("cannot-tell\t%s" % path)
+        print("could not write %s: %s" % (RUNNING, running_reason), file=sys.stderr)
+        return 1
     reason = set_field(name, STOPPED, "true", vault)
     if reason:
         print("cannot-tell\t%s" % path)
         print("could not write %s: %s" % (STOPPED, reason), file=sys.stderr)
         return 1
     # The date is informational, so a failure here is reported and does not undo the stop:
-    # `stopped` is the operative key and every reader gates on it alone.
+    # `stopped` and `running` are the operative keys and every reader gates on them.
     date_reason = set_field(name, STOP_DATE, now_iso(), vault)
     if date_reason:
         print("stopped\t%s" % path)
@@ -393,7 +409,10 @@ def clear(args):
         return 1
     name = task_name(path)
 
-    for key in (STOPPED, STOP_DATE):
+    # RUNNING is cleared with the stop keys: absent `running` plus no marker is the
+    # awake state, and leaving `running: false` behind would retire a subject the
+    # operator just released.
+    for key in (STOPPED, STOP_DATE, RUNNING):
         reason = remove_field(name, key, vault)
         # A key that is already absent is the state we want, so a refusal here is only a
         # failure when the field is still present afterwards — checked by re-reading.

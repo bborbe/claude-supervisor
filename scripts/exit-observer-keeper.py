@@ -20,7 +20,7 @@ action and never reaches the board (operator decision 2026-11-19). It files an `
 when the record cannot be written or the re-arm fails — the card is the fallback trace, so a
 death is never silent. This supersedes the earlier "card is filed before the re-arm" rule.
 
-**Why this is not a step in `fleet-keeper.py`:** that script is pinned by `NoKillPathTest` to
+**Why this is not a step in `fleet-keeper`:** that script is pinned by `NoKillPathTest` to
 hold no kill, resume, re-arm or spawn path (operator decision 2026-11-06, card `7653b7b6`).
 
 Usage:

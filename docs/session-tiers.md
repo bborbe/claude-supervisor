@@ -209,8 +209,8 @@ alive, what counts as an owner, and what happens to a session nobody keeps. Ever
 that touches it points here and carries only its own commands, flags and thresholds —
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
-`docs/fleet-surface.md` § Which manager owns a subject, `scripts/topic-spawn.py`, and the
-docstrings of `scripts/topic-keepalive.py`,
+`docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
+and the docstrings of `scripts/topic-keepalive.py`,
 `scripts/worker-keepalive.py` and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
@@ -349,7 +349,7 @@ other side.
 | `/supervisor:fleet-drive` | fleet manager | worker; topic manager (use `topic-drive`) |
 | `/supervisor:fleet-workers` | fleet manager | worker |
 | `/supervisor:fleet-verify` | fleet manager | worker; topic manager (use `topic-verify`) |
-| `/supervisor:fleet-triage` | **Fleet Pusher** — a dedicated session the operator opens and names `Fleet Pusher`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Folds every manager into four lifecycle buckets (Step 4m). Ends green only on the set `commands/steps/fleet-triage-verify.md` § *Green requires* states — zero stuck, uncarded, finished-but-open and no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
+| `/supervisor:fleet-triage` | **Fleet Pusher** or **Fleet Triage** — a dedicated session the operator opens and names `Fleet Pusher` or `Fleet Triage`, doing nothing but this. One pass over every live session: classify, close, drive (including the guarded pane wake), card. Folds every manager into four lifecycle buckets (Step 4m). Ends green only on the set `commands/steps/fleet-triage-verify.md` § *Green requires* states — zero stuck, uncarded, finished-but-open and no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed | **Fleet Manager** (it must stay shallow, and a fleet-wide pass with its pane reads fills the manager's context until it can no longer do its own job); worker; topic manager (use `topic-drive` — it serves one subject) |
 | `/supervisor:topic-loop` | topic manager | worker — arming it collapses the two roles silently |
 | `/supervisor:topic-status` | topic manager | worker |
 | `/supervisor:topic-drive` | topic manager | worker |

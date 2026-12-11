@@ -111,6 +111,101 @@ var _ = Describe("Sweep", func() {
 	})
 })
 
+// serveSweepVerdict runs one request through the digest route.
+func serveSweepVerdict(method, target string, cfg sweepgate.Config) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	rec := httptest.NewRecorder()
+	handler.SweepVerdict(cfg).ServeHTTP(rec, req)
+	return rec
+}
+
+// writeVerdictFixtures writes one subject's fresh rows file and its stored
+// digest, the two artifacts the verdict route reads.
+func writeVerdictFixtures(dir, subject, digest string) sweepgate.Config {
+	ctx := context.Background()
+	cfg := sweepgate.Config{StateDir: dir, Interval: time.Minute}
+	cfg.Subject = subject
+	rowsPath, err := sweepgate.RowsPath(ctx, cfg, subject)
+	Expect(err).To(BeNil())
+	Expect(os.WriteFile(rowsPath, []byte("[]"), 0o600)).To(Succeed())
+	statePath, err := sweepgate.StatePath(ctx, cfg, subject)
+	Expect(err).To(BeNil())
+	Expect(sweepgate.SaveStored(ctx, statePath, sweepgate.State{
+		Topic:  subject,
+		Digest: digest,
+	})).To(Succeed())
+	return cfg
+}
+
+var _ = Describe("SweepVerdict", func() {
+	It("answers 405 for a method other than GET", func() {
+		rec := serveSweepVerdict(http.MethodPost, "/api/1.0/sweep/verdict?subject=S", sweepgate.Config{})
+
+		Expect(rec.Code).To(Equal(http.StatusMethodNotAllowed))
+	})
+
+	It("answers 400 when the subject is missing", func() {
+		rec := serveSweepVerdict(http.MethodGet, "/api/1.0/sweep/verdict", sweepgate.Config{})
+
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	It("answers 400 for a subject that would traverse a path", func() {
+		rec := serveSweepVerdict(
+			http.MethodGet,
+			"/api/1.0/sweep/verdict?subject=../../../etc/passwd",
+			sweepgate.Config{StateDir: GinkgoT().TempDir(), Interval: time.Minute},
+		)
+
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	})
+
+	// The route exists to answer "did the digest move", so the value it serves
+	// must be the tick's own — the same string `--sweep-gate-mode tick` compares
+	// to decide exit 10. Serving anything else would let a consumer suppress a
+	// change the gate itself reports.
+	It("serves the stored digest and when the tick recorded it", func() {
+		cfg := writeVerdictFixtures(GinkgoT().TempDir(), "S", "digest-abc")
+
+		rec := serveSweepVerdict(http.MethodGet, "/api/1.0/sweep/verdict?subject=S", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(ContainSubstring(`"digest":"digest-abc"`))
+		Expect(rec.Body.String()).To(ContainSubstring(`"recorded_at":`))
+	})
+
+	// A stale verdict served as current is the mislabelling the rows route
+	// already refuses; this route must not reintroduce it.
+	It("answers 503 when the cached rows are past the bound", func() {
+		dir := GinkgoT().TempDir()
+		cfg := writeVerdictFixtures(dir, "S", "digest-abc")
+		rowsPath, err := sweepgate.RowsPath(context.Background(), cfg, "S")
+		Expect(err).To(BeNil())
+		old := time.Now().Add(-10 * time.Minute)
+		Expect(os.Chtimes(rowsPath, old, old)).To(Succeed())
+
+		rec := serveSweepVerdict(http.MethodGet, "/api/1.0/sweep/verdict?subject=S", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(rec.Body.String()).To(ContainSubstring("past the"))
+	})
+
+	// An unreadable state is a FAILED verdict, never an unchanged one: a
+	// consumer told "same digest" would suppress the change-wake the gate
+	// reports for the same subject.
+	It("answers 503 rather than a digest when the state file is unreadable", func() {
+		dir := GinkgoT().TempDir()
+		cfg := writeVerdictFixtures(dir, "S", "digest-abc")
+		statePath, err := sweepgate.StatePath(context.Background(), cfg, "S")
+		Expect(err).To(BeNil())
+		Expect(os.WriteFile(statePath, []byte("not json"), 0o600)).To(Succeed())
+
+		rec := serveSweepVerdict(http.MethodGet, "/api/1.0/sweep/verdict?subject=S", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+	})
+})
+
 // serveSweepSubjects runs one request through the enumeration handler.
 func serveSweepSubjects(method string, cfg sweepgate.Config) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/api/1.0/sweep/subjects", nil)

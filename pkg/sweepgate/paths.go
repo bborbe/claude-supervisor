@@ -123,6 +123,44 @@ func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, e
 	return newest, nil
 }
 
+// StatePathForRead returns the state file a READER should open for a subject.
+//
+// It is the same reader/writer split RowsPathForRead exists for, and the same
+// defect appears without it: a consolidated daemon gives each gate its own
+// `<StateDir>/vaults/<vault>` root, while /api/1.0/sweep/verdict is built from
+// the flags alone and knows no family. Reading the primary path alone answers 503
+// for every subject on a consolidated daemon — measured 2026-12-11, the route as
+// first written could never have served the live fleet.
+//
+// The primary path when it exists, else the newest match under the per-vault
+// roots. A subject belongs to one vault, so the newest match is that vault's.
+func StatePathForRead(ctx context.Context, cfg Config, subject string) (string, error) {
+	primary, err := StatePath(ctx, cfg, subject)
+	if err != nil {
+		return "", err
+	}
+	if _, statErr := os.Stat(primary); statErr == nil {
+		return primary, nil
+	}
+	matches, globErr := filepath.Glob(
+		filepath.Join(cfg.StateDir, "vaults", "*", filepath.Base(primary)),
+	)
+	if globErr != nil || len(matches) == 0 {
+		return primary, nil
+	}
+	newest, newestMod := matches[0], time.Time{}
+	for _, candidate := range matches {
+		info, statErr := os.Stat(candidate)
+		if statErr != nil {
+			continue
+		}
+		if info.ModTime().After(newestMod) {
+			newest, newestMod = candidate, info.ModTime()
+		}
+	}
+	return newest, nil
+}
+
 // SettledPath is `<SettledDir>/<slug>.json` — the settled-ask memory.
 func SettledPath(ctx context.Context, cfg Config, subject string) (string, error) {
 	return sluggedPath(ctx, cfg.SettledDir, subject, ".json")

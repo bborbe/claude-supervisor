@@ -10,19 +10,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
-// TestParkPrefersRunning is the behavioural probe for SC4. It MEASURES what the
-// shipped reader does rather than asserting the intended design: the legacy
-// `.stopped` read is still live as a fallback, so a planted marker still holds a
-// row even when the page says `running: true`.
+// TestParkPrefersRunning is the behavioural probe for SC4. Every kind — task,
+// goal and topic — is decided by the page's `running` alone: the legacy
+// `.stopped` marker fallback is gone, so a planted marker is inert and a page
+// carrying `running: false` is the only stand-down.
 func TestParkPrefersRunning(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
-	park := func(t *testing.T, fields, markers map[string]string) OpenPark {
+	park := func(t *testing.T, kind string, fields, markers map[string]string) OpenPark {
 		t.Helper()
 		dir := t.TempDir()
 		for name, content := range markers {
@@ -32,7 +30,7 @@ func TestParkPrefersRunning(t *testing.T) {
 		}
 		got, err := NewSweepGateParkReader(dir, fixedNow(now)).Park(
 			ctx,
-			OpenRow{Kind: OpenKindTopic, Name: "Echo Sky Run"},
+			OpenRow{Kind: kind, Name: "Echo Sky Run"},
 			OpenPage{Found: true, Fields: fields},
 		)
 		if err != nil {
@@ -41,43 +39,63 @@ func TestParkPrefersRunning(t *testing.T) {
 		return got
 	}
 
-	t.Run("running false parks", func(t *testing.T) {
-		got := park(t, map[string]string{"running": "false"}, nil)
+	t.Run("running false parks a task", func(t *testing.T) {
+		got := park(t, OpenKindTask, map[string]string{"running": "false"}, nil)
 		if got.Kind != OpenParkStopped || got.Marker != "running" {
 			t.Fatalf("want stopped/running, got %+v", got)
 		}
 	})
 
-	t.Run("running true with no marker does not park", func(t *testing.T) {
-		if got := park(t, map[string]string{"running": "true"}, nil); got.Kind != "" {
+	t.Run("running true with no marker does not park a task", func(t *testing.T) {
+		if got := park(t, OpenKindTask, map[string]string{"running": "true"}, nil); got.Kind != "" {
 			t.Fatalf("want no park, got %+v", got)
 		}
 	})
 
-	// The measured behaviour, not the hoped-for one: the fallback is live until
-	// the cutover, so a planted marker outranks `running: true`.
-	t.Run("a planted legacy .stopped marker still parks even with running true", func(t *testing.T) {
-		got := park(
-			t,
+	// SC4 probe 1, task half: the stop read is gone for tasks, so a planted marker
+	// is inert and `running: true` reopens the row.
+	t.Run("a task ignores a planted legacy .stopped marker", func(t *testing.T) {
+		got := park(t, OpenKindTask,
 			map[string]string{"running": "true"},
-			map[string]string{"topic--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
+			map[string]string{"task--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
 		)
-		if got.Kind != OpenParkStopped {
-			t.Fatalf("want the fallback to hold, got %+v", got)
+		if got.Kind != "" {
+			t.Fatalf("want no park, got %+v", got)
 		}
 	})
-}
 
-// TestStatusHoldIsExcludedFromEligibility pins how a `status: hold` row is kept
-// out of the tick: the row filter admits `in_progress` only, so a held row never
-// reaches `decision` at all.
-func TestStatusHoldIsExcludedFromEligibility(t *testing.T) {
-	for _, status := range []string{"hold", "next", "backlog", "todo", "completed", "aborted"} {
-		if reportable(sweepgate.Task{Status: status}) {
-			t.Errorf("status %q must not be reportable", status)
+	// SC3 probe: a goal is held by `running: false`, and the refusal names
+	// `running` — not the marker file — even with a planted marker beside it. A
+	// surviving fallback would report Marker "goal--echo-sky-run.stopped".
+	t.Run("a goal with running false is held by the running rung, not the marker", func(t *testing.T) {
+		got := park(t, OpenKindGoal,
+			map[string]string{"running": "false"},
+			map[string]string{"goal--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
+		)
+		if got.Kind != OpenParkStopped || got.Marker != "running" {
+			t.Fatalf("want stopped/running, got %+v", got)
 		}
-	}
-	if !reportable(sweepgate.Task{Status: "in_progress"}) {
-		t.Error("in_progress must be reportable")
-	}
+	})
+
+	// SC3 probe: with no `running` key the goal opens, marker or not. A surviving
+	// decision arm would hold it.
+	t.Run("a goal with no running key opens despite a planted marker", func(t *testing.T) {
+		got := park(t, OpenKindGoal,
+			map[string]string{"phase": "execution"},
+			map[string]string{"goal--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
+		)
+		if got.Kind != "" {
+			t.Fatalf("want no park, got %+v", got)
+		}
+	})
+
+	t.Run("a topic with no running key opens despite a planted marker", func(t *testing.T) {
+		got := park(t, OpenKindTopic,
+			map[string]string{"phase": "execution"},
+			map[string]string{"topic--echo-sky-run.stopped": "2026-12-09T12:08:21+0100"},
+		)
+		if got.Kind != "" {
+			t.Fatalf("want no park, got %+v", got)
+		}
+	})
 }
