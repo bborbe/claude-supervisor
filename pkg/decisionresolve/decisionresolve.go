@@ -20,9 +20,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+
+	"github.com/bborbe/errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -116,10 +119,10 @@ func Root(root string) string {
 
 // vaultDirs lists every vault directory under the root. An unreadable root is an error,
 // not an empty list: "there is nothing" and "could not tell" are different answers.
-func vaultDirs(root string) ([]string, error) {
+func vaultDirs(ctx context.Context, root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", root, err)
+		return nil, errors.Wrapf(ctx, err, "cannot list %s", root)
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -137,8 +140,8 @@ func vaultDirs(root string) ([]string, error) {
 // same directory on a case-insensitive filesystem, so they are deduped by realpath —
 // scanning both would count every task twice and break the title-uniqueness check that
 // gates the title join.
-func taskFiles(root string) ([]string, error) {
-	dirs, err := vaultDirs(root)
+func taskFiles(ctx context.Context, root string) ([]string, error) {
+	dirs, err := vaultDirs(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +166,7 @@ func taskFiles(root string) ([]string, error) {
 			seenAny = true
 			entries, readErr := os.ReadDir(dir)
 			if readErr != nil {
-				return nil, fmt.Errorf("list %s: %w", dir, readErr)
+				return nil, errors.Wrapf(ctx, readErr, "cannot list %s", dir)
 			}
 			names := make([]string, 0, len(entries))
 			for _, entry := range entries {
@@ -178,14 +181,14 @@ func taskFiles(root string) ([]string, error) {
 		}
 	}
 	if !seenAny {
-		return nil, fmt.Errorf("incomplete scan: no task directory under %s", root)
+		return nil, errors.Errorf(ctx, "incomplete scan: no task directory under %s", root)
 	}
 	return files, nil
 }
 
 // decisionFiles lists every decision record across the registered vaults.
-func decisionFiles(root string) ([]string, error) {
-	dirs, err := vaultDirs(root)
+func decisionFiles(ctx context.Context, root string) ([]string, error) {
+	dirs, err := vaultDirs(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +201,7 @@ func decisionFiles(root string) ([]string, error) {
 		}
 		entries, readErr := os.ReadDir(dir)
 		if readErr != nil {
-			return nil, fmt.Errorf("list %s: %w", dir, readErr)
+			return nil, errors.Wrapf(ctx, readErr, "cannot list %s", dir)
 		}
 		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
@@ -229,7 +232,7 @@ func recordMatches(front map[string]string, taskName, taskID string, titleUnique
 }
 
 // Resolve resolves the decision state for one task file.
-func Resolve(taskPath, root string) Result {
+func Resolve(ctx context.Context, taskPath, root string) Result {
 	root = Root(root)
 	task := taskPath
 	text, err := os.ReadFile(taskPath) // #nosec G304 -- the caller names the task it is closing.
@@ -248,13 +251,13 @@ func Resolve(taskPath, root string) Result {
 	flagged := strings.ToLower(strings.TrimSpace(front["wide_reach_decision"])) == "pending"
 	block := hasDecisionHeading(body)
 
-	titles, err := titleOccurrences(taskName, root)
+	titles, err := titleOccurrences(ctx, taskName, root)
 	if err != nil {
 		return Result{Status: StatusUnresolvable, Task: &task, Reason: err.Error()}
 	}
 	titleUnique := titles == 1
 
-	records, err := decisionFiles(root)
+	records, err := decisionFiles(ctx, root)
 	if err != nil {
 		return Result{Status: StatusUnresolvable, Task: &task, Reason: err.Error()}
 	}
@@ -327,9 +330,9 @@ func Resolve(taskPath, root string) Result {
 // ResolveForSession resolves the decision state for the task owned by sessionID — the
 // post path's entry point, with the no-task / scan-failed split the close path does not
 // need.
-func ResolveForSession(sessionID, root string) Result {
+func ResolveForSession(ctx context.Context, sessionID, root string) Result {
 	root = Root(root)
-	path, err := findTaskBySession(sessionID, root)
+	path, err := findTaskBySession(ctx, sessionID, root)
 	if err != nil {
 		// A machine with no vault root at all has no tasks — that is `no-task`, not a
 		// failed scan. Only a root that exists but cannot be read is `scan-failed`.
@@ -344,12 +347,12 @@ func ResolveForSession(sessionID, root string) Result {
 	if path == "" {
 		return Result{Status: StatusNoTask, Reason: fmt.Sprintf("no task matches session %s", sessionID)}
 	}
-	return Resolve(path, root)
+	return Resolve(ctx, path, root)
 }
 
 // findTaskBySession returns the in-progress task file carrying sessionID, or "".
-func findTaskBySession(sessionID, root string) (string, error) {
-	files, err := taskFiles(root)
+func findTaskBySession(ctx context.Context, sessionID, root string) (string, error) {
+	files, err := taskFiles(ctx, root)
 	if err != nil {
 		return "", err
 	}
@@ -373,14 +376,14 @@ func findTaskBySession(sessionID, root string) (string, error) {
 		return path, nil
 	}
 	if unreadable > 0 {
-		return "", fmt.Errorf("%d task file(s) unreadable", unreadable)
+		return "", errors.Errorf(ctx, "%d task file(s) unreadable", unreadable)
 	}
 	return "", nil
 }
 
 // titleOccurrences counts how many tasks across every registered vault carry this title.
-func titleOccurrences(taskName, root string) (int, error) {
-	files, err := taskFiles(root)
+func titleOccurrences(ctx context.Context, taskName, root string) (int, error) {
+	files, err := taskFiles(ctx, root)
 	if err != nil {
 		return 0, err
 	}
@@ -393,14 +396,15 @@ func titleOccurrences(taskName, root string) (int, error) {
 	return count, nil
 }
 
+// decisionHeadingRe is the Python's own `^#\s+Decision\s*$` under MULTILINE. It is a
+// regex rather than an exact literal on purpose: `#  Decision` and `#\tDecision` are the
+// same mark, and narrowing it to one spelling would resolve them to `none` — the
+// fail-open this package exists to close.
+var decisionHeadingRe = regexp.MustCompile(`(?m)^#\s+Decision\s*$`)
+
 // hasDecisionHeading reports whether the body carries a `# Decision` heading.
 func hasDecisionHeading(body string) bool {
-	for _, line := range strings.Split(body, "\n") {
-		if strings.TrimRight(line, " \t\r") == "# Decision" {
-			return true
-		}
-	}
-	return false
+	return decisionHeadingRe.MatchString(body)
 }
 
 // pyRepr renders a string the way the Python's `%r` did, so a refusal reads the same.
@@ -444,7 +448,6 @@ const (
 
 // Run dispatches the CLI. argv is the argument list after the subcommand name.
 func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
-	_ = ctx
 	if len(argv) == 0 || argv[0] != "resolve" {
 		_, _ = fmt.Fprintln(errOut, "usage: task-decision-resolver.py resolve --task <path>")
 		return ExitUsage
@@ -468,7 +471,7 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 		_, _ = fmt.Fprintln(errOut, "REFUSED: --task is required")
 		return ExitRefused
 	}
-	result := Resolve(taskPath, root)
+	result := Resolve(ctx, taskPath, root)
 	line, err := MarshalJSONLine(result)
 	if err != nil {
 		_, _ = fmt.Fprintf(errOut, "REFUSED: %v\n", err)
