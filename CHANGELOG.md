@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- docs: **who reads `running` depends on the path, and the `.stopped` marker is still the sole source on `open-queue.py`'s subject guard.** `docs/fleet-surface.md` Â§ *`stop` is not a close* is now an explicit per-path list: goal/topic readers that consult the page prefer `running` (`classify`, `is_subject_stopped`), `open-queue.py`'s subject guard reads only the marker (`claude-wrapper manager-liveness --json`, `pkg/managerliveness/json.go`), the task tier reads the legacy `stopped`/`stop_date` pair via `standdown-order.py`, and the Python stop path still writes the marker. `docs/eligibility-predicate.md` scopes âholds nothingâ to the tick and points at the readers that still honour the mark. `docs/stop-endpoint.md` and `docs/sweep-gate.md` already matched what shipped.
+- docs: **who reads `running` depends on the path, and the `.stopped` marker is still the sole source on `open-queue.py`'s subject guard.** `docs/fleet-surface.md` § *`stop` is not a close* is now an explicit per-path list: goal/topic readers that consult the page prefer `running` (`classify`, `is_subject_stopped`), `open-queue.py`'s subject guard reads only the marker (`claude-wrapper manager-liveness --json`, `pkg/managerliveness/json.go`), the task tier reads the legacy `stopped`/`stop_date` pair via `standdown-order.py`, and the Python stop path still writes the marker. `docs/eligibility-predicate.md` scopes “holds nothing” to the tick and points at the readers that still honour the mark. `docs/stop-endpoint.md` and `docs/sweep-gate.md` already matched what shipped.
 
 ## v0.449.0
 
