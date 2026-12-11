@@ -46,7 +46,7 @@ type frontmatterStamp struct {
 	fields map[string]string
 }
 
-// frontmatterCache serves a page's frontmatter from memory while its
+// FrontmatterCache serves a page's frontmatter from memory while its
 // `(mtime, size)` pair is unchanged, so a scan over a task directory opens only
 // the pages that actually changed.
 //
@@ -61,24 +61,24 @@ type frontmatterStamp struct {
 // drops the entries a directory listing no longer carries, so a renamed or
 // deleted page cannot leave a dead entry behind. That bound matters because
 // this is a memory-sensitive process.
-type frontmatterCache struct {
+type FrontmatterCache struct {
 	mutex   sync.Mutex
 	entries map[string]frontmatterStamp
 	read    frontmatterReadFunc
 }
 
-// newFrontmatterCache builds a cache that parses a miss with read. A nil read
+// NewFrontmatterCache builds a cache that parses a miss with read. A nil read
 // means readFrontmatter.
-func newFrontmatterCache(read frontmatterReadFunc) *frontmatterCache {
+func NewFrontmatterCache(read frontmatterReadFunc) *FrontmatterCache {
 	if read == nil {
 		read = readFrontmatter
 	}
-	return &frontmatterCache{entries: map[string]frontmatterStamp{}, read: read}
+	return &FrontmatterCache{entries: map[string]frontmatterStamp{}, read: read}
 }
 
 // fields returns the page's frontmatter, re-reading it only when its
 // `(mtime, size)` pair differs from the cached one.
-func (c *frontmatterCache) fields(ctx context.Context, path string) (map[string]string, error) {
+func (c *FrontmatterCache) fields(ctx context.Context, path string) (map[string]string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		// A page that has gone must not keep answering from the cache: the next
@@ -100,7 +100,7 @@ func (c *frontmatterCache) fields(ctx context.Context, path string) (map[string]
 }
 
 // lookup returns the cached frontmatter when the page's stamp is unchanged.
-func (c *frontmatterCache) lookup(path string, info os.FileInfo) (map[string]string, bool) {
+func (c *FrontmatterCache) lookup(path string, info os.FileInfo) (map[string]string, bool) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	entry, ok := c.entries[path]
@@ -119,7 +119,7 @@ func (c *frontmatterCache) lookup(path string, info os.FileInfo) (map[string]str
 // rewritten between the stat and the open is cached under the older stamp, so
 // the very next lookup sees a mismatch and re-reads it — the cache degrades to
 // one extra read, never to a stale answer.
-func (c *frontmatterCache) store(path string, info os.FileInfo, fields map[string]string) {
+func (c *FrontmatterCache) store(path string, info os.FileInfo, fields map[string]string) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.entries[path] = frontmatterStamp{
@@ -130,7 +130,7 @@ func (c *frontmatterCache) store(path string, info os.FileInfo, fields map[strin
 }
 
 // forget drops one path's entry.
-func (c *frontmatterCache) forget(path string) {
+func (c *FrontmatterCache) forget(path string) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	delete(c.entries, path)
@@ -143,7 +143,7 @@ func (c *frontmatterCache) forget(path string) {
 // A cancelled context stops the sweep early rather than finishing it: the sweep
 // only bounds MEMORY, so leaving entries behind on shutdown costs nothing a
 // restart does not fix, and the caller is going away anyway.
-func (c *frontmatterCache) retain(ctx context.Context, dir string, paths []string) {
+func (c *FrontmatterCache) retain(ctx context.Context, dir string, paths []string) {
 	prefix := dir + string(filepath.Separator)
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -164,7 +164,7 @@ func (c *frontmatterCache) retain(ctx context.Context, dir string, paths []strin
 
 // size reports how many pages are cached. It exists for the tests that pin the
 // retain bound.
-func (c *frontmatterCache) size() int {
+func (c *FrontmatterCache) size() int {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	return len(c.entries)

@@ -729,7 +729,7 @@ func taskResolverFromFlag(value string) pkg.AnchoredTaskResolver {
 		return nil
 	}
 	log.Printf("close-on-terminal-task: watching %d task dir(s)", len(dirs))
-	return pkg.NewDirAnchoredTaskResolver(dirs)
+	return pkg.NewDirAnchoredTaskResolver(dirs, frontmatterCache)
 }
 
 // startStartupSweeper terminates children that rest in `starting` past the
