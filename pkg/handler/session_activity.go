@@ -48,7 +48,7 @@ func handleActivity(
 			errors.Errorf(ctx, "activity route is not configured"))
 		return
 	}
-	cwd, err := extras.Registry.Cwd(ctx, id)
+	cwd, location, err := resolveRegistry(ctx, extras.Registry, id)
 	if err != nil {
 		writeError(resp, http.StatusInternalServerError, err)
 		return
@@ -59,14 +59,6 @@ func handleActivity(
 		// resolve the transcript path.
 		if child, getErr := extras.Supervisor.Get(ctx, id); getErr == nil && child.Cwd != "" {
 			cwd = &child.Cwd
-		}
-	}
-	location := ""
-	if locator, ok := extras.Registry.(pkg.RegistryLocator); ok {
-		location, err = locator.Location(ctx, id)
-		if err != nil {
-			writeError(resp, http.StatusInternalServerError, err)
-			return
 		}
 	}
 	if cwd == nil && location == "" {
@@ -88,6 +80,31 @@ func handleActivity(
 		RegistryLocation: location,
 		LastActivity:     latestTime(mtime, fileMtime(location)),
 	})
+}
+
+// resolveRegistry resolves a session's cwd and registry file in one lookup when
+// the registry offers Resolve, and falls back to the two single-field calls
+// otherwise, so a fake that implements only SessionRegistry keeps working.
+func resolveRegistry(
+	ctx context.Context,
+	registry pkg.SessionRegistry,
+	id string,
+) (*string, string, error) {
+	if resolver, ok := registry.(pkg.RegistryResolver); ok {
+		return resolver.Resolve(ctx, id)
+	}
+	cwd, err := registry.Cwd(ctx, id)
+	if err != nil {
+		return nil, "", err
+	}
+	location := ""
+	if locator, ok := registry.(pkg.RegistryLocator); ok {
+		location, err = locator.Location(ctx, id)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return cwd, location, nil
 }
 
 // fileMtime returns the file's mtime, or nil when it cannot be read.

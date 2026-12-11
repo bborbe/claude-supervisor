@@ -57,7 +57,7 @@ type flaggedTickFlags struct {
 // flagged predicate. It is a package-level flag because the tick's wiring is
 // several call frames below where the flags are parsed; a tick with no reachable
 // index skips rather than falling back to reading pages.
-var flaggedTickVaultAPIURL = flag.String("vault-api-url", "http://localhost:9091/api/v1",
+var flaggedTickVaultAPIURL = flag.String("vault-api-url", pkg.DefaultVaultAPIURL,
 	"base URL of the local vault-api the flagged tick reads its rows from")
 
 // daemonVaultFlag names the vault(s) this daemon serves, so a spawn or open into
@@ -98,15 +98,11 @@ func init() {
 var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
 	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
 
-// closeWorkerScriptFlag and attentionAskScriptFlag are the two claude-supervisor
-// scripts the manager park runs, resolved like the open endpoint's: a flag whose
-// default is the deployed marketplace clone, tilde-expanded at wiring.
-var (
-	closeWorkerScriptFlag = flag.String("close-worker-script", pkg.DefaultCloseWorkerScript,
-		"path to claude-supervisor's close-worker.py, which the manager park runs to close a parked manager's session")
-	attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
-		"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
-)
+// attentionAskScriptFlag is the claude-supervisor script the manager park runs,
+// resolved like the open endpoint's: a flag whose default is the deployed
+// marketplace clone, tilde-expanded at wiring.
+var attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
+	"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
 
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
@@ -457,7 +453,7 @@ func main() {
 	families, familiesErr := pkg.BuildFamilyConfigs(
 		ctx, familyFlags,
 		*daemonVaultFlag, *f.sweepGate.vault,
-		*f.stateDir, *f.flagged.interval, pkg.SplitTopics(*f.sweepGate.topics),
+		*f.stateDir, *f.flagged.interval, splitSessions(*f.sweepGate.topics),
 		*f.fleetPusher.interval > 0,
 	)
 	if familiesErr != nil {
@@ -542,16 +538,15 @@ func serveUntilStopped(
 	drainAndStop(supervisor, server, drainBound, stop)
 }
 
-// permissionTierGuard is the ONE construction of the permission-tier probe.
+// permissionTierGuard is the ONE construction of the permission-tier classifier.
 //
 // The answer surfaces and the park site's standing-grant release both classify
-// through it, so a change to the runner or the script path cannot reach only
-// one of them — the two-counters defect this repo refuses everywhere else.
+// through it, so a change to the allowlist cannot reach only one of them — the
+// two-counters defect this repo refuses everywhere else.
 func permissionTierGuard() pkg.PermissionTierGuard {
 	return pkg.PermissionTierGuard{
-		Scripts:              pkg.ExecScriptRunner{},
-		PermissionTierScript: expandHome(pkg.DefaultPermissionTierScript),
-		Recorder:             &pkg.FileRefusalRecorder{Path: pkg.TierRefusalRecordPath("")},
+		Entries:  loadPermissionTierAllowlist(),
+		Recorder: &pkg.FileRefusalRecorder{Path: pkg.TierRefusalRecordPath("")},
 	}
 }
 
@@ -730,7 +725,7 @@ func taskResolverFromFlag(value string) pkg.AnchoredTaskResolver {
 		return nil
 	}
 	log.Printf("close-on-terminal-task: watching %d task dir(s)", len(dirs))
-	return pkg.NewDirAnchoredTaskResolver(dirs)
+	return pkg.NewDirAnchoredTaskResolver(dirs, frontmatterCache)
 }
 
 // startStartupSweeper terminates children that rest in `starting` past the
@@ -946,6 +941,12 @@ func newMux(
 		Tabs:        pkg.NewTabClient(""),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
+	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
+	// every pane read and write here instead of shelling out to `wezterm cli`.
+	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|text} acts.
+	paneDriver := pkg.NewWeztermPaneDriver("")
+	mux.Handle("/api/1.0/panes", handler.Panes(paneDriver))
+	mux.Handle("/api/1.0/panes/", handler.Pane(paneDriver))
 	// The ONE authoritative liveness verdict per session. Python scripts and the
 	// LLM fleet round each derived liveness separately and disagreed; this route
 	// is the single source, and it is binary — live or not-live, never unknown.
@@ -1298,7 +1299,7 @@ func newRosterServer(
 		// Answer-path guard on the live spawn path: spawn_agent refuses a headless
 		// spawn from a session whose probe reads non-OK (its parks would die).
 		Scripts: pkg.ExecScriptRunner{}, AnswerPathScript: openPaths.answerPath,
-		PermissionTierScript: expandHome(pkg.DefaultPermissionTierScript),
+		PermissionTierEntries: loadPermissionTierAllowlist(),
 		// Persist an operator-tier refusal against the park it refused, so the timeout
 		// denial can name its cause rather than returning one sentence for a refused
 		// park and one that reached nobody.

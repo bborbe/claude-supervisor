@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -28,6 +29,15 @@ const (
 // sees the other families' rows as foreign; the merged endpoint drops them,
 // because the owning tick reports the same row.
 const ReasonForeignVault = "foreign-vault"
+
+// openableCacheTTL bounds how stale the openable route's row set may be.
+//
+// It is deliberately short: the route reports what the tick WOULD do this cycle,
+// and a manager reads it to decide whether to open a row itself. Five seconds is
+// shorter than any caller's poll interval, so a manager polling in a loop still
+// sees each tick's fresh verdict, while five requests inside one second cost one
+// download instead of five.
+const openableCacheTTL = 5 * time.Second
 
 type OpenableEntry struct {
 	Vault     string `json:"vault"`
@@ -64,7 +74,7 @@ type OpenableEntry struct {
 // the endpoint's budget counter is lower than the tick's, and it can report `open`
 // for a row the tick would refuse with `row budget`. Every other gate is shared.
 func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
-	rows, err := t.Source.Rows(ctx)
+	rows, err := t.openableRowsCached(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read flagged rows failed")
 	}
@@ -147,4 +157,40 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+// openableRowsCached serves the openable route's row set from a short-lived cache.
+//
+// The route runs the tick's whole read per request, so a manager polling it once a
+// minute used to download the entire vault once a minute — the same allocation the
+// per-tick snapshot removes, arriving on a request path instead. The TTL is
+// openableCacheTTL (5 s) and the staleness bound it carries is exactly that: the
+// route may report a verdict up to five seconds old, which is shorter than any
+// caller's poll interval and far shorter than the tick interval whose verdict it
+// echoes.
+//
+// The mutex is held across the read on purpose. Concurrent requests then share one
+// download rather than racing several; the alternative — read outside the lock and
+// store after — lets N simultaneous callers each pay for a full read, which is the
+// cost this exists to remove.
+//
+// A FAILED read is not cached: the error is returned to this caller and the next
+// request retries immediately, because an outage is exactly when a stale "nothing
+// to do" answer would be most misleading.
+func (t *FlaggedTick) openableRowsCached(ctx context.Context) ([]FlaggedRow, error) {
+	t.openableMu.Lock()
+	defer t.openableMu.Unlock()
+	now := t.now()
+	if !t.openableAt.IsZero() && now.Sub(t.openableAt) < openableCacheTTL {
+		return t.openableRows, nil
+	}
+	rows, err := t.Source.Rows(ctx)
+	if err != nil {
+		// A failed read is NOT cached: the next request retries immediately, because
+		// an outage is exactly when a stale "nothing to do" answer would mislead.
+		t.openableRows, t.openableAt = nil, time.Time{}
+		return nil, err
+	}
+	t.openableRows, t.openableAt = rows, now
+	return rows, nil
 }

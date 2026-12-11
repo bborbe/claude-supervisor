@@ -29,9 +29,8 @@ queues the request, as the park does; a request whose connection ends while it
 is queued is a `500` and nothing was written.
 
 Once the slot is held the whole stop runs under a 4-minute bound (`StopTimeout`)
-detached from the request: a client that disconnects does not stop close-worker.py
-halfway. Every vault-cli and script call runs under that bound (close-worker.py
-also under its own runner timeout, `CloseWorkerTimeout`, 3 min).
+detached from the request: a client that disconnects does not stop the close
+halfway. Every vault-cli call runs under that bound.
 
 ## Steps, in order
 

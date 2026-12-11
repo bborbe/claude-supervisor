@@ -104,6 +104,11 @@ func HeartbeatLive(ctx context.Context, dir, sessionID string, now time.Time) (b
 }
 
 // FeedRecord is one attention-feed record, from any of the three sources.
+//
+// A record read from the event-log fold carries Detail only when a consumer
+// renders it — a raised gate, an idle record, or a Stop record (see
+// compactRecord). Every other record's Detail is empty; read the fields a
+// consumer actually uses (ItemID, SessionID, Kind, Event, State).
 type FeedRecord struct {
 	SessionID string  `json:"session_id"`
 	ItemID    string  `json:"item_id"`
@@ -265,7 +270,7 @@ func foldEventLog(path string) []FeedRecord {
 	}
 	cut := bytes.LastIndexByte(raw, '\n')
 	if cut < 0 {
-		return nil
+		return []FeedRecord{}
 	}
 	opened := map[string]FeedRecord{}
 	closed := map[string]bool{}

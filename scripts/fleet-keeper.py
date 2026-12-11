@@ -26,7 +26,7 @@ on it is load-bearing:
   * nothing runs without the answer: no timer, no staleness threshold, no autonomous branch
     reaches `resume_absent_session`, which has a single call site in `act_on_answer`;
   * `acknowledge` is not resolution, and never starts anything;
-  * death is corroborated first — `session-liveness.py` ABSENT alone is not trusted (it read
+  * death is corroborated first — `liveness-oracle.py` ABSENT alone is not trusted (it read
     ABSENT for live sessions three times on 2026-11-06), so no registry entry may carry the
     id and the transcript must be silent `RESUME_SETTLE` seconds (`death_corroborated`);
   * once per answer, marked before it runs — an answer never becomes a loop;
@@ -101,7 +101,7 @@ BRANCH = "fleet"
 #: `scripts/fleet-keepalive.py`, run through `sys.executable`, until the port. Absolute
 #: binary for the same reason as `CLAUDE_WRAPPER` below — launchd's PATH has no bare name.
 KEEPALIVE_CMD = ("fleet-keepalive",)
-LIVENESS = os.path.join(HERE, "session-liveness.py")
+LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 # ⚠️ `WORKING`, `LAPSED` and `IDLE` are running loops; a word missing here reads as an unreadable probe.
@@ -208,7 +208,7 @@ def stand_down():
 def liveness(sid):
     """`LIVE` / `ABSENT` / `UNKNOWN` / `AMBIGUOUS` / `MALFORMED`, from the EXIT CODE.
 
-    ⚠️ The exit code, never the text: `session-liveness.py` prints `ABSENT` to stderr and exits 1.
+    ⚠️ The exit code, never the text: `liveness-oracle.py` prints `ABSENT` to stderr and exits 1.
     """
     try:
         probe = subprocess.run(
@@ -490,7 +490,7 @@ RESTART_WORKER_TIMEOUT = 400
 def death_corroborated(sid, now):
     """`(ok, why, retryable)` — `ok` only when every independent read agrees the session is gone.
 
-    `session-liveness.py` ABSENT is the branch's own precondition, and on its own it is NOT
+    `liveness-oracle.py` ABSENT is the branch's own precondition, and on its own it is NOT
     enough: it published ABSENT for live sessions three times on 2026-11-06. Two more reads
     must agree, and the first is the strong one — a live session's registry file exists:
 

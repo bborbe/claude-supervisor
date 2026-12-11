@@ -7,8 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -453,13 +451,14 @@ func mountManagerDrive(
 	// The park shares the drive's census, registry, pane, family rule and SLOT: it
 	// parks only what the drive has already asked, and never while a drive runs. POST /api/1.0/managers/park and the
 	// manager_park tool share one parker. Contract: docs/manager-census.md § The park.
+	// The close runs IN-PROCESS: the same guard sequence and the same readers
+	// `cmd/close-worker` wires, so the daemon and the binary cannot disagree.
+	closeDeps := managerfleet.NewEnvCloseDeps(
+		*flaggedTickVaultAPIURL, pkg.NewWeztermPaneJoiner(""), tabs, now)
 	parker := &managerfleet.Parker{
 		Driver: driver,
 		Defer:  managerfleet.NewVaultCLIDeferrer(pkg.ExecCommandRunner{}),
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, expandHome(*closeWorkerScriptFlag),
-		),
+		Closer: managerfleet.NewInProcessCloser(closeDeps),
 		Cards: managerfleet.NewScriptCardPoster(
 			pkg.ExecScriptRunner{}, pkg.ScriptPython, expandHome(*attentionAskScriptFlag),
 		),
@@ -473,14 +472,10 @@ func mountManagerDrive(
 	// does: one drive, park or stop runs at a time. A session this daemon spawned
 	// is closed through its own child table (close-worker.py does not know it).
 	// Contract: docs/stop-endpoint.md.
-	closeWorkerScript := expandHome(*closeWorkerScriptFlag)
 	stopper := &managerfleet.Stopper{
-		Driver:   driver,
-		VaultCLI: pkg.ExecCommandRunner{},
-		Closer: managerfleet.NewScriptCloser(
-			pkg.ExecScriptRunner{Timeout: managerfleet.CloseWorkerTimeout},
-			pkg.ScriptPython, closeWorkerScript,
-		),
+		Driver:      driver,
+		VaultCLI:    pkg.ExecCommandRunner{},
+		Closer:      managerfleet.NewInProcessCloser(closeDeps),
 		Children:    children,
 		Registry:    registry,
 		LiveWorkers: liveWorkers,
@@ -983,8 +978,8 @@ func newSessionCensusTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Tokens: sessioncensus.TokenCounter{Now: now},
-		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Tokens: &sessioncensus.TokenCounter{Now: now},
+		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
 		Kills: func() *int {
 			return sessioncensus.StartupKills(
 				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
@@ -1106,29 +1101,13 @@ func gateConfigsFromVaults(
 }
 
 // gateOutputDirName turns a vault name into a directory name for that gate's own
-// files. Anything outside the safe alphabet becomes a dash, and a name that had to
-// be changed gets a short suffix of its original, so two vault names can never
-// sanitize onto one directory and share a digest.
+// files.
+//
+// The rule itself lives in sweepgate.GateOutputDirName: the reader needs the same
+// mapping when `?vault=<family>` resolves a directory, and two copies would let
+// the selector name a directory the gates never write to.
 func gateOutputDirName(vaultName string) string {
-	trimmed := strings.TrimSpace(vaultName)
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return r
-		case r == '-', r == '_', r == '.':
-			return r
-		default:
-			return '-'
-		}
-	}, trimmed)
-	if safe == "" || safe == "." || safe == ".." {
-		return "unknown-vault"
-	}
-	if safe == trimmed {
-		return safe
-	}
-	digest := sha256.Sum256([]byte(trimmed))
-	return safe + "-" + hex.EncodeToString(digest[:3])
+	return sweepgate.GateOutputDirName(vaultName)
 }
 
 // vaultPathForName resolves a family's vault path from vault-cli config, falling
