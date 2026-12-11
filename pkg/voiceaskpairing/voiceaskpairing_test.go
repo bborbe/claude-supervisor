@@ -126,6 +126,47 @@ var _ = ginkgo.Describe("pairing", func() {
 		gomega.Expect(unpaired).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.It("reads a line larger than a scanner's buffer", func() {
+		// A `bufio.Scanner` stops silently at its cap, so a transcript holding one
+		// oversized line would lose every say after it and the report would read clean.
+		dir := ginkgo.GinkgoT().TempDir()
+		big := strings.Repeat("x", 17*1024*1024)
+		records := []map[string]any{
+			say("2026-10-02T10:00:00Z", big+" continue?"),
+			say("2026-10-02T11:00:00Z", "second question?"),
+		}
+		questions, _ := voiceaskpairing.Scan(writeTranscript(dir, records))
+		gomega.Expect(questions).To(gomega.HaveLen(2))
+	})
+
+	ginkgo.It("treats a zone-less stamp as local time, as fromisoformat does", func() {
+		// `datetime.fromisoformat` builds a NAIVE datetime for a zone-less stamp and
+		// `.timestamp()` reads it in local time; parsing it as UTC would shift it.
+		dir := ginkgo.GinkgoT().TempDir()
+		local := time.Date(2026, 10, 2, 10, 0, 0, 0, time.Local)
+		records := []map[string]any{
+			say("2026-10-02T10:00:00", "Want a worker on it?"),
+			post(local.Add(30 * time.Second).Format(time.RFC3339)),
+		}
+		_, unpaired := voiceaskpairing.Scan(writeTranscript(dir, records))
+		gomega.Expect(unpaired).To(gomega.BeEmpty())
+	})
+
+	ginkgo.DescribeTable("a stamp shape fromisoformat accepts is not read as unpaired",
+		func(stamp string) {
+			dir := ginkgo.GinkgoT().TempDir()
+			records := []map[string]any{
+				say(stamp, "Want a worker on it?"),
+				post("2026-10-02T10:00:30Z"),
+			}
+			_, unpaired := voiceaskpairing.Scan(writeTranscript(dir, records))
+			gomega.Expect(unpaired).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("an offset with no colon", "2026-10-02T10:00:00+0000"),
+		ginkgo.Entry("a space separator", "2026-10-02 10:00:00+00:00"),
+		ginkgo.Entry("no seconds", "2026-10-02T10:00Z"),
+	)
+
 	ginkgo.It("treats an unreadable transcript as empty rather than failing", func() {
 		questions, unpaired := voiceaskpairing.Scan(filepath.Join(ginkgo.GinkgoT().TempDir(), "absent.jsonl"))
 		gomega.Expect(questions).To(gomega.BeEmpty())

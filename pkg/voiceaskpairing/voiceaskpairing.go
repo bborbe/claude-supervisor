@@ -111,6 +111,12 @@ func Scan(path string) (questions, unpaired []Say) {
 }
 
 // scanRecords collects every say and every posting time in one transcript.
+//
+// ⚠️ Lines are read with a `bufio.Reader`, never a `bufio.Scanner`: a Scanner
+// silently stops at its buffer cap (16 MB by default here) and reports the truncation
+// only through `Err()`, which this reader never surfaced — so a transcript holding one
+// oversized line would lose every say after it, and the report would read clean. The
+// Python iterates the file object and has no cap at all, so the port must not have one.
 func scanRecords(path string) (says []Say, posts []*float64) {
 	handle, err := os.Open(path)
 	if err != nil {
@@ -118,18 +124,21 @@ func scanRecords(path string) (says []Say, posts []*float64) {
 	}
 	defer handle.Close()
 
-	scanner := bufio.NewScanner(handle)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
+	reader := bufio.NewReader(handle)
+	for {
+		line, readErr := reader.ReadString('\n')
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 		// The Python prefilters on the substring, so a line carrying neither marker is
 		// never parsed. Keeping the filter keeps the port's cost identical.
-		if !strings.Contains(line, "mcp__tts__say") && !strings.Contains(line, "attention-ask.py") {
-			continue
+		if strings.Contains(line, "mcp__tts__say") || strings.Contains(line, "attention-ask.py") {
+			rowSays, rowPosts := parseRecord(line)
+			says = append(says, rowSays...)
+			posts = append(posts, rowPosts...)
 		}
-		rowSays, rowPosts := parseRecord(line)
-		says = append(says, rowSays...)
-		posts = append(posts, rowPosts...)
+		if readErr != nil {
+			// A read error ends the scan with what was read, as a truncated file would.
+			break
+		}
 	}
 	return says, posts
 }
@@ -282,14 +291,33 @@ func timestampOf(raw json.RawMessage) *float64 {
 		return nil
 	}
 	text = strings.ReplaceAll(text, "Z", "+00:00")
+	// ⚠️ `datetime.fromisoformat` also accepts a naive stamp (read as local time), an
+	// offset with no colon, an hour-only clock and a date alone. Each layout below is a
+	// shape it accepts; a stamp this misses would make a question unpaired that the
+	// Python pairs, which is the direction that reports a phantom finding.
 	for _, layout := range []string{
 		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999-0700",
+		"2006-01-02 15:04:05.999999999-0700",
+		"2006-01-02 15:04:05.999999999-07:00",
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02 15:04:05-0700",
+		"2006-01-02 15:04:05-07:00",
 		"2006-01-02T15:04:05",
 		"2006-01-02 15:04:05",
+		"2006-01-02T15:04-0700",
+		"2006-01-02 15:04-0700",
+		"2006-01-02T15:04-07:00",
+		"2006-01-02 15:04-07:00",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04",
+		"2006-01-02T15",
+		"2006-01-02 15",
+		"2006-01-02",
 	} {
-		if stamp, err := time.Parse(layout, text); err == nil {
+		if stamp, err := time.ParseInLocation(layout, text, time.Local); err == nil {
 			value := float64(stamp.UnixNano()) / 1e9
 			return &value
 		}
