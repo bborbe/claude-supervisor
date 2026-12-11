@@ -131,6 +131,22 @@ var _ = ginkgo.Describe("pairing", func() {
 		gomega.Expect(questions).To(gomega.BeEmpty())
 		gomega.Expect(unpaired).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("truncates a flagged say to 120 characters, by rune and not by byte", func() {
+		// The Python slices a str, so a multi-byte glyph counts once. A byte slice
+		// would cut mid-rune and emit a different report for the same input.
+		text := strings.Repeat("é", 100) + strings.Repeat("x", 40) + "?"
+		dir := ginkgo.GinkgoT().TempDir()
+		path := writeTranscript(dir, []map[string]any{say("2026-10-02T10:00:00Z", text)})
+
+		code, stdout, _ := run(path)
+		gomega.Expect(code).To(gomega.Equal(0))
+		prefix := "UNPAIRED transcript.jsonl: "
+		gomega.Expect(stdout).To(gomega.HavePrefix(prefix))
+		reported := strings.SplitN(strings.TrimPrefix(stdout, prefix), "\n", 2)[0]
+		gomega.Expect([]rune(reported)).To(gomega.HaveLen(120))
+		gomega.Expect(reported).To(gomega.Equal(string([]rune(text)[:120])))
+	})
 })
 
 // TestUnpairedCountIsDerivedFromTheConstructedTranscript is SC1's held-out case:
