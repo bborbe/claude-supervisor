@@ -97,7 +97,11 @@ func NewEnvCloseDeps(
 		Store:         NewHTTPStoreGetter(storeBase, nil),
 		Anchor:        &VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
 		Lister:        pkg.NewEnvLiveWorkerLister(),
-		Pane:          NewPane(joiner, tabs, now),
+		Marker:        pkg.NewStanddownMarkerWriter(),
+		WorkerManagerDir: envPath(
+			"WORKER_MANAGER_STATE_DIR", ".claude/state/worker-manager",
+		),
+		Pane: NewPane(joiner, tabs, now),
 	}
 }
 

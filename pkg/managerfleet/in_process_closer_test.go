@@ -79,4 +79,117 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(refusal).To(gomega.BeEmpty(), "detail: %s", detail)
 		<-waited
 	})
+
+	// `write_standdown_marker`'s branch, reached through the close entry point: a
+	// manager that is closed deliberately must leave a marker, or the next round
+	// reads it as a crash. The registration supplies the subject and branch, so the
+	// marker is keyed exactly as the resolver reads it.
+	ginkgo.It("writes the deliberate-end marker for a registered manager", func() {
+		child := exec.Command("sleep", "300")
+		gomega.Expect(child.Start()).To(gomega.Succeed())
+		waited := make(chan struct{})
+		go func() {
+			defer ginkgo.GinkgoRecover()
+			_ = child.Wait()
+			close(waited)
+		}()
+
+		sessionID := "66666666-0000-0000-0000-00000000000b"
+		root := ginkgo.GinkgoT().TempDir()
+		registryDir := filepath.Join(root, "registry")
+		gomega.Expect(os.MkdirAll(registryDir, 0o755)).To(gomega.Succeed())
+		record, err := json.Marshal(map[string]any{
+			"sessionId": sessionID, "pid": child.Process.Pid, "kind": "interactive",
+			"entrypoint": "sdk-cli", "status": "idle", "name": "m1",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(registryDir, "a.json"), record, 0o600)).To(gomega.Succeed())
+
+		managerDir := filepath.Join(root, "worker-manager")
+		gomega.Expect(os.MkdirAll(managerDir, 0o755)).To(gomega.Succeed())
+		registration, err := json.Marshal(map[string]any{
+			"subject": "Waiting Goal", "branch": "goal",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(managerDir, sessionID+".json"), registration, 0o600)).To(gomega.Succeed())
+
+		marker := &fakeMarker{slug: "waiting-goal--goal"}
+		deps := managerfleet.CloseDeps{
+			RegistryDir:      registryDir,
+			ProjectsDir:      filepath.Join(root, "projects"),
+			Store:            emptyStore,
+			Lister:           fixtureLister{known: true},
+			WorkerManagerDir: managerDir,
+			Marker:           marker,
+			Anchor: &managerfleet.VaultAnchor{Client: fakeVault{
+				rows: map[string][]pkg.VaultAPIRow{
+					"goal": {{ID: "g1", SessionID: sessionID, Status: "completed"}},
+				},
+			}},
+		}
+
+		refusal, detail, closeErr := managerfleet.NewInProcessCloser(deps).Close(context.Background(), sessionID)
+
+		gomega.Expect(closeErr).To(gomega.BeNil())
+		gomega.Expect(refusal).To(gomega.BeEmpty(), "detail: %s", detail)
+		gomega.Expect(marker.written).To(gomega.Equal([]string{"Waiting Goal/goal"}))
+		<-waited
+	})
+
+	// A worker owns no loop, so a fabricated marker would suppress a legitimate
+	// restart of the task it was working.
+	ginkgo.It("writes no marker for a session with no registration", func() {
+		child := exec.Command("sleep", "300")
+		gomega.Expect(child.Start()).To(gomega.Succeed())
+		waited := make(chan struct{})
+		go func() {
+			defer ginkgo.GinkgoRecover()
+			_ = child.Wait()
+			close(waited)
+		}()
+
+		sessionID := "77777777-0000-0000-0000-00000000000c"
+		root := ginkgo.GinkgoT().TempDir()
+		registryDir := filepath.Join(root, "registry")
+		gomega.Expect(os.MkdirAll(registryDir, 0o755)).To(gomega.Succeed())
+		record, err := json.Marshal(map[string]any{
+			"sessionId": sessionID, "pid": child.Process.Pid, "kind": "interactive",
+			"entrypoint": "sdk-cli", "status": "idle", "name": "w9",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(registryDir, "a.json"), record, 0o600)).To(gomega.Succeed())
+
+		marker := &fakeMarker{slug: "should-not-happen"}
+		deps := managerfleet.CloseDeps{
+			RegistryDir:      registryDir,
+			ProjectsDir:      filepath.Join(root, "projects"),
+			Store:            emptyStore,
+			Lister:           fixtureLister{known: true},
+			WorkerManagerDir: filepath.Join(root, "worker-manager"),
+			Marker:           marker,
+			Anchor: &managerfleet.VaultAnchor{Client: fakeVault{
+				rows: map[string][]pkg.VaultAPIRow{
+					"task": {{ID: "t1", SessionID: sessionID, Status: "completed"}},
+				},
+			}},
+		}
+
+		refusal, _, closeErr := managerfleet.NewInProcessCloser(deps).Close(context.Background(), sessionID)
+
+		gomega.Expect(closeErr).To(gomega.BeNil())
+		gomega.Expect(refusal).To(gomega.BeEmpty())
+		gomega.Expect(marker.written).To(gomega.BeEmpty())
+		<-waited
+	})
 })
+
+// fakeMarker records the stand-down markers the close path wrote.
+type fakeMarker struct {
+	slug    string
+	written []string
+}
+
+func (f *fakeMarker) WriteStanddown(_ context.Context, subject, branch string) (string, error) {
+	f.written = append(f.written, subject+"/"+branch)
+	return f.slug, nil
+}
