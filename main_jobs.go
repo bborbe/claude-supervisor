@@ -103,7 +103,12 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
 	}
-	issues, err := pkg.CheckVaultCoverage(ctx, vaults, served)
+	issues, err := pkg.CheckVaultCoverage(
+		ctx,
+		pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+		vaults,
+		served,
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: %v\n", err)
 		return 2
