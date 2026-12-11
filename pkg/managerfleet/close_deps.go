@@ -91,7 +91,7 @@ func NewEnvCloseDeps(
 	storeBase := pkg.SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 	return CloseDeps{
 		RegistryDir:   os.Getenv("SUPERVISOR_SESSIONS_DIR"),
-		HoldStore:     envPath("SUPERVISOR_SESSION_HOLDS", ".claude/state/session-holds.json"),
+		HoldStore:     envPath("SUPERVISOR_SESSION_HOLDS", ".local/state/claude-supervisor/session-holds.json"),
 		ProjectsDir:   envPath("PROJECTS_DIR", ".claude/projects"),
 		SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Store:         NewHTTPStoreGetter(storeBase, nil),

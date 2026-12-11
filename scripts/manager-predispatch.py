@@ -273,7 +273,11 @@ import unicodedata
 from datetime import datetime
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_PREDISPATCH_STATE_DIR", "~/.claude/state/manager-predispatch")
+    os.environ.get("MANAGER_PREDISPATCH_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "manager-predispatch",
+    )
 )
 REGISTRY_DIR = os.path.expanduser("~/.claude/sessions")
 FEED_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
@@ -1666,7 +1670,11 @@ def apply_stuck(tracked: list[dict], registry: dict, prev_busy: dict, now_ts: fl
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
 
 

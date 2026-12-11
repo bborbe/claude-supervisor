@@ -179,11 +179,11 @@ func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 		return Config{}, err
 	}
 	if c.HoldsPath, err = resolveDir(ctx, c.HoldsPath, "SWEEP_GATE_HOLDS",
-		".claude", "state", "session-holds.json"); err != nil {
+		".local", "state", "claude-supervisor", "session-holds.json"); err != nil {
 		return Config{}, err
 	}
 	if c.PredispatchDir, err = resolveDir(ctx, c.PredispatchDir, "SWEEP_GATE_PREDISPATCH_DIR",
-		".claude", "state", "manager-predispatch"); err != nil {
+		".local", "state", "claude-supervisor", "manager-predispatch"); err != nil {
 		return Config{}, err
 	}
 	if c.WorkerManagerDir, err = resolveDir(ctx, c.WorkerManagerDir,

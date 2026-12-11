@@ -140,7 +140,11 @@ def _liveness_json(*args):
 MANAGER_DIR = os.path.expanduser(os.environ.get(
     "SUPERVISOR_WORKER_MANAGER_DIR", "~/.claude/state/worker-manager"))
 VERDICTS_DIR = os.path.expanduser(os.environ.get(
-    "SUPERVISOR_PREDISPATCH_DIR", "~/.claude/state/manager-predispatch"))
+    "SUPERVISOR_PREDISPATCH_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "manager-predispatch",
+    ))
 CLAUSE7 = os.path.join(SCRIPTS, os.pardir, "agents", "goal-drive.md")
 CAP_RE = re.compile(r"recommend \*\*at most (\d+)\*\*")
 WIKI_RE = re.compile(r"\[\[([^\]|]+)")
