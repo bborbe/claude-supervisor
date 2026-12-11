@@ -975,6 +975,30 @@ def subject_defer_date(subject: str, vault: str, kind: str):
     return _defer_date.parse_defer_date(value)
 
 
+def subject_running(subject: str, vault: str, kind: str):
+    """`(running, present)` from the subject page's `running` field, or `(None, False)`.
+
+    Read through the same `page_path` seam as `subject_defer_date` — not through
+    `page_running`, which shells `vault-cli` and would put a subprocess on every
+    `--state` call and bypass the page seam the callers already stub.
+
+    An unparseable value reports "absent" so the marker decides, the same
+    fail-to-the-legacy-source rule the rest of this module keeps.
+    """
+    page = page_path(subject, vault, kind)
+    if page is None:
+        return None, False
+    raw = _close_worker.frontmatter(page).get("running")
+    if raw is None:
+        return None, False
+    low = str(raw).strip().lower()
+    if low in ("true", "yes", "1"):
+        return True, True
+    if low in ("false", "no", "0"):
+        return False, True
+    return None, False
+
+
 def state(subject: str, branch, vault: str, now: float) -> int:
     """`--state`: print `<STATE>\\t<slug>\\t<detail>` and exit 0, or refuse with EXIT_UNRESOLVED.
 
@@ -1010,7 +1034,9 @@ def state(subject: str, branch, vault: str, now: float) -> int:
             f"(a stand-down stays standing on a read error)",
             file=sys.stderr,
         )
-    st, detail = classify(s, now, defer_date=defer_instant)
+    st, detail = classify(
+        s, now, defer_date=defer_instant, running=subject_running(subject, vault, branch)
+    )
     if st == "UNARMED" and branch != "fleet":
         kinds = page_kinds(subject, vault)
         elsewhere = [b for b in record_branches(subject) if b != branch]
@@ -1940,7 +1966,7 @@ def registry_holds(session_id):
     return any((identity.get(k) or {}).get("alive") is not False for k in keys)
 
 
-def classify(s: str, now: float, defer_date=None) -> tuple:
+def classify(s: str, now: float, defer_date=None, running=None) -> tuple:
     """(state, detail) for one subject: OK, WORKING, LAPSED, IDLE, STALE, STOPPED, SLEEPING, UNARMED, INVALID, EXITED or WRONG-BRANCH.
 
     `OK` means a round ran inside the limit, and only that. Past the limit a moving
@@ -1960,6 +1986,17 @@ def classify(s: str, now: float, defer_date=None) -> tuple:
     """
     stopped_path, stopped_legacy = resolve(s, "stopped")
     stopped = os.path.exists(stopped_path)
+    # ⚠️ The page's `running` OUTRANKS the marker, exactly as it does in
+    # `is_subject_stopped`. An explicit true is a re-arm, and a marker the old writer
+    # left behind must not keep a re-armed subject stood down; an explicit false is a
+    # stop even with no marker (a topic stop wrote no marker of its own). ABSENT leaves
+    # the marker deciding, which is the pre-cutover behaviour. Measured 2026-12-10 on the
+    # deployed build: without this, `--state` reported STOPPED for a page saying
+    # `running: true`.
+    if running is not None:
+        running_value, running_present = running
+        if running_present:
+            stopped = not running_value
     # One epoch for the page gate, so every comparison below is float-vs-float and the
     # caller may hand in either shape.
     defer_epoch = None if defer_date is None else defer_date.timestamp()
