@@ -6,7 +6,15 @@ package permissiontier
 
 import (
 	"path"
+	"regexp"
 	"strings"
+)
+
+var (
+	// tagListFlag matches a short flag carrying l or v, which puts `git tag` in listing mode.
+	tagListFlag = regexp.MustCompile(`^-[A-Za-z]*[lv][A-Za-z0-9]*$`)
+	// tagAnnotationCount matches `-n` / `-n<num>`, a listing modifier that takes an inline count.
+	tagAnnotationCount = regexp.MustCompile(`^-n\d*$`)
 )
 
 // gitValueOptions are the global options that take a separate value, so the next word is not the
@@ -73,25 +81,12 @@ func TagReadOnly(args []string) bool {
 			}
 		}
 		// `-n<num>` is a listing modifier that takes an inline count.
-		if strings.HasPrefix(arg, "-n") && len(arg) > 2 && isAllDigits(arg[2:]) {
+		if tagListFlag.MatchString(arg) || tagAnnotationCount.MatchString(arg) {
 			return true
 		}
 	}
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-") {
-			return false
-		}
-	}
-	return true
-}
-
-// isAllDigits reports whether s is one or more decimal digits.
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
 	}

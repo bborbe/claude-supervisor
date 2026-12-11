@@ -15,7 +15,8 @@ import (
 var (
 	// prodPath matches a `*-prod` path segment anywhere in an argument.
 	prodPath = regexp.MustCompile(`(^|[/~])[\w.-]*-prod(/|$)`)
-	// secretPath matches a credential file or directory wherever a token names it.
+	// secretPathBase matches a credential file or directory wherever a token names it, except the
+	// `.pem`/`.key` alternative (whose trailing-lookahead rule is applied by secretPathHits).
 	//
 	// ⚠️ A credential path is `secret` wherever a token names it — a `cat`/`head`/`ls` allowlist
 	// entry must never be the tier of a read aimed at one. Measured 2026-11-18:
@@ -23,14 +24,13 @@ var (
 	// all classified `allowlist`, and the server wrapper asks this same pattern, so the
 	// goal-wrangler auto-allowed them. The directory forms match the directory itself as well
 	// as anything under it.
-	secretPath = regexp.MustCompile(
+	secretPathBase = regexp.MustCompile(
 		`(^|[/~\s=])(\.ssh(/|$)|\.netrc\b|\.aws(/|$)|\.config/gh(/|\b|$)|\.kube(/|$)|` +
 			`\.env[\w.-]*$|\.env\b|id_[A-Za-z0-9_-]+(\.pub)?$|\.npmrc\b|\.git-credentials\b|` +
 			`\.pgpass\b|\.pypirc\b|\.docker/config\.json\b|\.gnupg(/|$)|\.vault-token\b|` +
 			`application_default_credentials\.json|\.(bash|zsh|sh)_history\b|^/proc/|` +
 			`/proc/\d+/environ|\.credentials\.json\b|\.teamvault\.json\b|` +
-			`Library/Keychains(/|\b|$)|\.claude\.json\b)` +
-			`|[\w-]\.(pem|key)$|[\w-]\.(pem|key)\b`)
+			`Library/Keychains(/|\b|$)|\.claude\.json\b)`)
 
 	// pemKeyPattern finds the `.pem`/`.key` matches whose tail decides the lookahead.
 	pemKeyPattern = regexp.MustCompile(`[\w-]\.(pem|key)\b`)
@@ -145,25 +145,21 @@ func ProdForm(env map[string]string, argv []string) string {
 // SecretForm returns "secret" when any argument names a credential path, or "".
 func SecretForm(argv []string) string {
 	for _, arg := range argv {
-		if secretPath.MatchString(arg) && !pemKeyIsDirectory(arg) {
-			return "secret"
-		}
-		if GlobHitsSecret(arg) {
+		if secretPathHits(arg) || GlobHitsSecret(arg) {
 			return "secret"
 		}
 	}
 	return ""
 }
 
-// pemKeyIsDirectory reports whether the only secret-looking match in arg is a `.pem`/`.key`
-// that continues into a path, which makes it a directory rather than a credential file.
-func pemKeyIsDirectory(arg string) bool {
-	matches := pemKeyPattern.FindAllStringIndex(arg, -1)
-	if len(matches) == 0 {
-		return false
+// secretPathHits reports whether arg names a credential path. A `.pem`/`.key` that continues
+// into a path is a directory rather than a credential file, so that match alone does not count.
+func secretPathHits(arg string) bool {
+	if secretPathBase.MatchString(arg) {
+		return true
 	}
-	for _, span := range matches {
-		if pemKeyContinuation.MatchString(arg[span[1]:]) {
+	for _, span := range pemKeyPattern.FindAllStringIndex(arg, -1) {
+		if !pemKeyContinuation.MatchString(arg[span[1]:]) {
 			return true
 		}
 	}

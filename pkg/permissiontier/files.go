@@ -84,7 +84,7 @@ func FilesForm(argv []string) string {
 	}
 
 	for _, arg := range argv {
-		if secretPath.MatchString(arg) || GlobHitsSecret(arg) {
+		if secretPathHits(arg) || GlobHitsSecret(arg) {
 			return "secret"
 		}
 	}
