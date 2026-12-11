@@ -279,7 +279,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ## State folder ownership
 
-`~/.claude/state` is shared by several programs. Each folder below has exactly **one** writer whenever the attention controller is up; everyone else is a reader.
+`~/.claude/state` is shared by several programs. The table records, per folder, which program owns it and which only read it — **the target state is one writer per folder, and only `state/attention` and `state/command-approval` hold it today**. `state/worker-manager` still has two writers, both in this repo; see its row and the status note below.
 
 | Folder | Writer | Readers | Notes |
 |---|---|---|---|
@@ -287,7 +287,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 | `state/attention` | **`attention-controller`** (`pkg/attnlog/store.go`) | `claude-supervisor` (`pkg/roundreadings/readers.go`) | `scripts/attention-ask.py` POSTs to the controller's push handler instead of writing the files. **One exception:** when the controller is down or slower than 500 ms, a producer falls back to writing the file and appends a line to `state/attention-fallback.log` — a park is never dropped. |
 | `state/command-approval` | **`attention-controller`** (`cmd/approve-run`) | — | Single writer. |
 
-The claim is therefore **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch is the only second writer, and an empty `state/attention-fallback.log` is the evidence that it is not in use.
+For `state/attention` the claim is **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch is its only second writer, and an empty `state/attention-fallback.log` is the evidence that it is not in use. `state/worker-manager` makes no such claim yet — it has two writers, and converging them is open work.
 
 > **Status 2026-12-11 — converging.** The producer change described above is in flight. Until it lands, `scripts/attention-ask.py` and `~/.claude/hooks/attention-log.py` still write `state/attention` directly, so that folder currently has three writers. `state/worker-manager` likewise still has two. The table states the target state; this note is removed once the producer PRs merge and the two `worker-manager` writers converge on one.
 
