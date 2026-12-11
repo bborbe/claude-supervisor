@@ -38,8 +38,9 @@
 package driveledger
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,6 +49,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/bborbe/errors"
 )
 
 // Refused is the exit code for a ledger this command will not touch:
@@ -94,10 +97,6 @@ var UnverifiableObservations = []string{"", "observation"}
 // Nudges is the closed allowlist of nudge values.
 var Nudges = []string{"drafted", "none"}
 
-// ErrCorrupt reports a ledger that exists but cannot be parsed. It is never
-// treated as an empty ledger.
-var ErrCorrupt = errors.New("ledger exists but cannot be parsed")
-
 // LedgerPath resolves the ledger file: the `SUPERVISOR_DRIVE_LEDGER` override,
 // else the default path with `~` expanded.
 func LedgerPath() string {
@@ -124,6 +123,9 @@ func expandHome(path string) string {
 // It returns the process exit code: 0 on success, 2 on a refusal or a usage
 // error. `merge` reads this round's entries from stdin.
 func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
+	// The process boundary is the one legitimate home for a fresh context: every
+	// helper below threads it rather than reaching for context.Background itself.
+	ctx := context.Background()
 	if len(argv) < 1 {
 		fmt.Fprintln(errOut, "usage: drive-ledger {read,merge}")
 		return Refused
@@ -135,14 +137,14 @@ func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
 				strings.Join(argv[1:], " "))
 			return Refused
 		}
-		return cmdRead(out, errOut)
+		return cmdRead(ctx, out, errOut)
 	case "merge":
 		if len(argv) > 1 {
 			fmt.Fprintf(errOut, "drive-ledger: unrecognized arguments: %s\n",
 				strings.Join(argv[1:], " "))
 			return Refused
 		}
-		return cmdMerge(stdin, out, errOut)
+		return cmdMerge(ctx, stdin, out, errOut)
 	default:
 		fmt.Fprintf(errOut, "drive-ledger: invalid choice: %q (choose from 'read', 'merge')\n", argv[0])
 		return Refused
@@ -150,9 +152,9 @@ func Run(argv []string, stdin io.Reader, out, errOut io.Writer) int {
 }
 
 // cmdRead prints the ledger normalised to one canonical shape.
-func cmdRead(out, errOut io.Writer) int {
+func cmdRead(ctx context.Context, out, errOut io.Writer) int {
 	path := LedgerPath()
-	data, err := load(path)
+	data, err := load(ctx, path)
 	if err != nil {
 		return refuse(errOut, "%s exists but cannot be parsed (%s) -- refusing to read it "+
 			"as an empty ledger; an empty read is the regression this guard exists for",
@@ -172,7 +174,7 @@ func cmdRead(out, errOut io.Writer) int {
 // never the caller: the caller supplies only what THIS round saw, and every
 // prior entry it does not name is kept verbatim — so a round can never shrink
 // the file by omission.
-func cmdMerge(stdin io.Reader, out, errOut io.Writer) int {
+func cmdMerge(ctx context.Context, stdin io.Reader, out, errOut io.Writer) int {
 	path := LedgerPath()
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
@@ -192,13 +194,13 @@ func cmdMerge(stdin io.Reader, out, errOut io.Writer) int {
 		return refuse(errOut, "%s -- nothing written", reason)
 	}
 
-	lock, err := acquire(path + ".lock")
+	lock, err := acquire(ctx, path+".lock")
 	if err != nil {
 		return refuse(errOut, "lock %s: %s", path+".lock", err)
 	}
 	defer lock.release()
 
-	data, err := load(path)
+	data, err := load(ctx, path)
 	if err != nil {
 		return refuse(errOut, "%s exists but cannot be parsed (%s) -- refusing to overwrite "+
 			"it; the .bak is the forensic copy", path, err)
@@ -208,7 +210,7 @@ func cmdMerge(stdin io.Reader, out, errOut io.Writer) int {
 		merged[sid] = entry
 	}
 	hadBak := snapshot(path)
-	if err := writeLedger(path, map[string]any{
+	if err := writeLedger(ctx, path, map[string]any{
 		"round":   object["round"],
 		"entries": ordered(merged),
 	}); err != nil {
@@ -336,24 +338,24 @@ func ordered(entries map[string]map[string]any) []map[string]any {
 	return out
 }
 
-// load returns the ledger. A file that exists and cannot be read returns
-// ErrCorrupt; an absent file returns (nil, nil). The two must never be
-// conflated — that conflation is the 2026-09-23 regression.
-func load(path string) (map[string]any, error) {
+// load returns the ledger. A file that exists and cannot be read returns an
+// error; an absent file returns (nil, nil). The two must never be conflated —
+// that conflation is the 2026-09-23 regression.
+func load(ctx context.Context, path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if stderrors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
+		return nil, errors.Wrapf(ctx, err, "read ledger %s", path)
 	}
 	var data any
 	if err := decodeJSON(raw, &data); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
+		return nil, errors.Wrapf(ctx, err, "parse ledger %s", path)
 	}
 	object, ok := data.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%w: top level is %s, not an object", ErrCorrupt, pyTypeName(data))
+		return nil, errors.Errorf(ctx, "ledger %s: top level is %s, not an object", path, pyTypeName(data))
 	}
 	return object, nil
 }
@@ -361,19 +363,19 @@ func load(path string) (map[string]any, error) {
 // writeLedger persists the ledger atomically: makedirs, a pid-suffixed tmp in
 // the same directory, then rename, so no reader ever sees a partial write. The
 // tmp is unlinked on any failure.
-func writeLedger(path string, data map[string]any) error {
+func writeLedger(ctx context.Context, path string, data map[string]any) error {
 	if parent := filepath.Dir(path); parent != "" {
 		if err := os.MkdirAll(parent, 0o700); err != nil {
-			return err //nolint:wrapcheck // the caller reports it as a refusal
+			return errors.Wrapf(ctx, err, "create %s", parent)
 		}
 	}
 	tmp := path + ".tmp." + strconv.Itoa(os.Getpid())
 	if err := os.WriteFile(tmp, encodeLedger(data), 0o600); err != nil {
-		return err //nolint:wrapcheck // the caller reports it as a refusal
+		return errors.Wrapf(ctx, err, "write %s", tmp)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		return err //nolint:wrapcheck // the caller reports it as a refusal
+		return errors.Wrapf(ctx, err, "rename %s", path)
 	}
 	return nil
 }
@@ -486,22 +488,25 @@ func (l *fileLock) release() {
 
 // acquire opens the sidecar lock and takes an exclusive flock. Overlapping
 // rounds race here, which is why it is held for the whole read-modify-write.
-func acquire(path string) (*fileLock, error) {
+func acquire(ctx context.Context, path string) (*fileLock, error) {
 	if parent := filepath.Dir(path); parent != "" {
 		if err := os.MkdirAll(parent, 0o700); err != nil {
-			return nil, err //nolint:wrapcheck // the caller reports it as a refusal
+			return nil, errors.Wrapf(ctx, err, "create %s", parent)
 		}
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the caller reports it as a refusal
+		return nil, errors.Wrapf(ctx, err, "open %s", path)
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
 		_ = file.Close()
-		return nil, err //nolint:wrapcheck // the caller reports it as a refusal
+		return nil, errors.Wrapf(ctx, err, "lock %s", path)
 	}
 	return &fileLock{file: file}, nil
 }
+
+// errTrailingJSON reports data after the first JSON value.
+var errTrailingJSON = stderrors.New("trailing data after JSON value")
 
 // decodeJSON decodes one JSON value with numbers preserved, so an integer is
 // written back as an integer. Trailing data is an error, as Python's json.loads
@@ -513,7 +518,7 @@ func decodeJSON(raw []byte, into any) error {
 		return err //nolint:wrapcheck // the caller reports the decode error verbatim
 	}
 	if _, err := decoder.Token(); err == nil {
-		return errors.New("trailing data after JSON value")
+		return errTrailingJSON
 	}
 	return nil
 }
