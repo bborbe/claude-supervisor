@@ -127,7 +127,11 @@ def _env_float(name, default, minimum=0.0):
     return value
 
 
-_START_CACHE_DEFAULT = os.path.expanduser("~/.claude/state/session-liveness-starts.json")
+_START_CACHE_DEFAULT = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "session-liveness-starts.json",
+))
 # Seconds a cached start time is trusted. Bounded by the pid-reuse window — see above.
 _START_CACHE_TTL = _env_float("SUPERVISOR_START_CACHE_TTL", 60)
 # Seconds any single `ps` may run before it is killed. A single-pid `ps` measured 0.026 s, so
