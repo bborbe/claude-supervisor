@@ -289,6 +289,8 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 The claim is therefore **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch is the only second writer, and an empty `state/attention-fallback.log` is the evidence that it is not in use.
 
+> **Status 2026-12-11 — converging.** The producer change described above is in flight. Until it lands, `scripts/attention-ask.py` and `~/.claude/hooks/attention-log.py` still write `state/attention` directly, so that folder currently has three writers. The table states the target state; this note is removed once the producer PRs merge.
+
 ## Documentation
 
 - [Fleet surface](docs/fleet-surface.md) — the spawn shape and the table render spec (canonical)
