@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -184,6 +185,7 @@ func (d *weztermPaneDriver) raise(ctx context.Context, target PaneRecord) bool {
 	escape := "\033]1337;SetUserVar=" + raiseVarName + "=" + payload + "\007"
 
 	done := make(chan error, 1)
+	var cancelled atomic.Bool
 	go func() {
 		// #nosec G304 -- the path is the tty_name of a pane returned by the LIVE
 		// wezterm pane list, not request input: the pane id is resolved against that
@@ -194,6 +196,15 @@ func (d *weztermPaneDriver) raise(ctx context.Context, target PaneRecord) bool {
 			return
 		}
 		defer fh.Close()
+		// ⚠️ Do NOT write once the caller has given up. On a timeout Activate falls
+		// back to `wezterm cli activate-pane`, and a write landing after that fallback
+		// would raise the pane a second time, out of order, from an abandoned
+		// goroutine. The flag is checked immediately before the write, so the
+		// abandoned goroutine exits without touching the tty.
+		if cancelled.Load() {
+			done <- nil
+			return
+		}
 		_, err = fh.WriteString(escape)
 		done <- err
 	}()
@@ -207,6 +218,7 @@ func (d *weztermPaneDriver) raise(ctx context.Context, target PaneRecord) bool {
 		glog.V(2).Infof("raise pane %d: escape written", target.PaneID)
 		return true
 	case <-ctx.Done():
+		cancelled.Store(true)
 		glog.V(2).Infof("raise pane %d failed: tty write timed out", target.PaneID)
 		return false
 	}
@@ -240,6 +252,12 @@ func (d *weztermPaneDriver) raiseApp(ctx context.Context) {
 // ⚠️ --no-paste is load-bearing: without it WezTerm routes the text through the
 // paste path, which the TUI renders differently and which a bracketed-paste guard
 // can swallow.
+//
+// ⚠️ It acts on paneID directly and does NOT resolve it against the live listing
+// first — unlike Activate. The composer classifier reads the pane on every
+// keystroke of a delivery, so a listing call before each read would double the
+// subprocess cost on that hot path; a stale id therefore surfaces as the wezterm
+// CLI's own error (a 500), not the 404 ErrPaneNotFound maps for Activate.
 func (d *weztermPaneDriver) TypeText(ctx context.Context, paneID int, text string) error {
 	binary, err := resolveBinary(ctx, d.bin)
 	if err != nil {
@@ -262,6 +280,10 @@ func (d *weztermPaneDriver) TypeText(ctx context.Context, paneID int, text strin
 }
 
 // ReadText returns the pane's visible text.
+//
+// ⚠️ Like TypeText it acts on paneID directly without resolving it against the
+// live listing: it is called on the composer hot path (every keystroke), so an
+// extra listing per read is a cost the delivery loop cannot pay.
 func (d *weztermPaneDriver) ReadText(ctx context.Context, paneID int, escapes bool) (string, error) {
 	binary, err := resolveBinary(ctx, d.bin)
 	if err != nil {

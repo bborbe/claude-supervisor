@@ -24,16 +24,30 @@ case "$*" in
 esac
 `
 
+// failingWeztermScript lists panes but fails send-text and get-text, so the
+// driver's error paths are exercised against a real non-zero subprocess.
+const failingWeztermScript = `#!/bin/sh
+case "$*" in
+  *list*) echo '[{"pane_id":11,"title":"t","tty_name":"/dev/ttys008"}]' ;;
+  *) exit 1 ;;
+esac
+`
+
+// writeFakeBinary writes an executable fake wezterm and returns its path.
+func writeFakeBinary(script string) string {
+	dir, err := os.MkdirTemp("", "fake-wezterm")
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	ginkgo.DeferCleanup(func() { _ = os.RemoveAll(dir) })
+	bin := filepath.Join(dir, "wezterm")
+	gomega.Expect(os.WriteFile(bin, []byte(script), 0o755)).To(gomega.Succeed())
+	return bin
+}
+
 var _ = ginkgo.Describe("WeztermPaneDriver", func() {
 	var driver PaneDriver
 
 	ginkgo.BeforeEach(func() {
-		dir, err := os.MkdirTemp("", "fake-wezterm")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		ginkgo.DeferCleanup(func() { _ = os.RemoveAll(dir) })
-		bin := filepath.Join(dir, "wezterm")
-		gomega.Expect(os.WriteFile(bin, []byte(fakeWeztermScript), 0o755)).To(gomega.Succeed())
-		driver = NewWeztermPaneDriver(bin)
+		driver = NewWeztermPaneDriver(writeFakeBinary(fakeWeztermScript))
 	})
 
 	ginkgo.It("lists the panes the binary reports", func() {
@@ -52,6 +66,17 @@ var _ = ginkgo.Describe("WeztermPaneDriver", func() {
 
 	ginkgo.It("types text without error", func() {
 		gomega.Expect(driver.TypeText(context.Background(), 11, "answer")).To(gomega.Succeed())
+	})
+
+	ginkgo.It("surfaces a send-text failure as an error", func() {
+		failing := NewWeztermPaneDriver(writeFakeBinary(failingWeztermScript))
+		gomega.Expect(failing.TypeText(context.Background(), 11, "x")).NotTo(gomega.Succeed())
+	})
+
+	ginkgo.It("surfaces a get-text failure as an error", func() {
+		failing := NewWeztermPaneDriver(writeFakeBinary(failingWeztermScript))
+		_, err := failing.ReadText(context.Background(), 11, false)
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
 	ginkgo.It("refuses a pane id that is not in the live listing", func() {
