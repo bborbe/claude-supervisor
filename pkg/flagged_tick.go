@@ -496,7 +496,17 @@ type FlaggedTick struct {
 	TaskSessions TaskSessionProbe
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
+	//
+	// The TICK reads this one, and it reads it fresh: a spawn the guard misses
+	// reopens a row that is already running.
 	Ledger LedgerReader
+	// SnapshotLedger supplies the rows the read-only Openable endpoint serves.
+	//
+	// Separate from Ledger on purpose. Openable is read per board request, and
+	// decoding the whole ledger per request is the cost this field removes; the
+	// tick's own guard cannot take the same staleness, so it keeps the raw reader.
+	// Nil falls back to Ledger, which is what a test that predates this field gets.
+	SnapshotLedger LedgerReader
 	// SleepMarkers reads the sweep-gate `.sleeping` marker instant, so the tick
 	// holds a slept row exactly as the by-name open does. Nil disables the read,
 	// which is what a test that predates this field gets.
