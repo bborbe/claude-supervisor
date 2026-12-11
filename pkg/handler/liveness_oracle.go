@@ -140,13 +140,18 @@ func LivenessOracle(
 	})
 }
 
-// holderFunc closes over the request's process table.
+// holderFunc closes over the request's process table and ONE index built from
+// it.
 //
 // The table is captured by value and never written, so concurrent requests each
-// hold their own and no synchronisation is needed.
+// hold their own and no synchronisation is needed. The index is what keeps the
+// endpoint affordable: the oracle answers every id the store carries, and
+// re-parsing the process table per id was 14.45 % of an 8 s profile plus most of
+// its GC (2026-12-11).
 func holderFunc(table pkg.PsTable) func(string) (pkg.OracleHolderState, string) {
+	index := pkg.NewHolderIndex(table)
 	return func(sid string) (pkg.OracleHolderState, string) {
-		return pkg.HolderFromTable(table, sid)
+		return index.Lookup(table, sid)
 	}
 }
 
