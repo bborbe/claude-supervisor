@@ -45,6 +45,16 @@ type eventLogCache struct {
 	files map[string]*eventLogFile
 	// readDir lists the feed directory. A test counts listings through it.
 	readDir func(name string) ([]os.DirEntry, error)
+	// merged is every file's records concatenated in item-id order — the answer
+	// items returns. It is rebuilt only when some file's fold or the entry set
+	// changed, so the subjects of one pass materialise the fold once between them
+	// instead of once each.
+	//
+	// Callers must not mutate it: every subject of the pass reads the same one.
+	merged []FeedRecord
+	// dirty is set by any refresh that changed a fold, and by a log appearing or
+	// disappearing; the rebuild clears it.
+	dirty bool
 }
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
@@ -79,16 +89,19 @@ func newEventLogCache() *eventLogCache {
 
 // items returns every log's folded items, sorted by item id — the same answer
 // logItems gives — reading only what changed since the previous call.
+//
+// The returned slice is the cache's own: a caller must not write to it, and must
+// not keep it past its own tick, because the next call that finds a change
+// rebuilds into the same array.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
 	entries, err := c.readDir(feedDir)
 	if err != nil {
 		return []FeedRecord{}
 	}
 	seen := make(map[string]bool, len(entries))
-	out := make([]FeedRecord, 0)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			return out
+			return c.snapshot()
 		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".events.jsonl") {
 			continue
@@ -99,19 +112,48 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 			continue
 		}
 		seen[path] = true
-		file := c.refresh(path, info)
-		if file == nil {
-			continue
-		}
-		out = append(out, file.records...)
+		c.refresh(path, info)
 	}
 	for path := range c.files {
 		if !seen[path] {
 			delete(c.files, path)
+			c.dirty = true
 		}
 	}
+	if c.dirty || c.merged == nil {
+		c.rebuild()
+	}
+	return c.merged
+}
+
+// snapshot is the last complete answer, for a read abandoned part-way.
+func (c *eventLogCache) snapshot() []FeedRecord {
+	if c.merged == nil {
+		return []FeedRecord{}
+	}
+	return c.merged
+}
+
+// rebuild materialises every file's records into one slice in item-id order.
+//
+// It is the expensive step — on a 10,394-log feed it copies ~160 k records — so
+// it runs only when a fold or the entry set changed, never once per subject, and
+// it reuses the previous slice's capacity instead of allocating a fresh one. A
+// caller must therefore not keep the returned slice past the call that follows.
+func (c *eventLogCache) rebuild() {
+	total := 0
+	for _, file := range c.files {
+		total += len(file.records)
+	}
+	out := c.merged[:0]
+	if cap(out) < total {
+		out = make([]FeedRecord, 0, total)
+	}
+	for _, file := range c.files {
+		out = append(out, file.records...)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
-	return out
+	c.merged, c.dirty = out, false
 }
 
 // refresh brings one file's fold up to date with its current size and mtime.
@@ -124,16 +166,19 @@ func (c *eventLogCache) refresh(path string, info os.FileInfo) *eventLogFile {
 	if ok && size > file.size && file.appendable(path) {
 		if file.foldFrom(path, file.offset) {
 			file.size, file.modTime = size, modTime
+			c.dirty = true
 			return file
 		}
 	}
 	file = &eventLogFile{opened: map[string]FeedRecord{}, closed: map[string]bool{}}
 	if !file.foldFrom(path, 0) {
 		delete(c.files, path)
+		c.dirty = true
 		return nil
 	}
 	file.size, file.modTime = size, modTime
 	c.files[path] = file
+	c.dirty = true
 	return file
 }
 
