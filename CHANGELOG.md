@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `worker-question-router.py` keeps its own record outside `~/.claude/state` — its `worker-question-router` directory now resolves under `$XDG_STATE_HOME/claude-supervisor/` (default `~/.local/state/…`). Its `attention` marker writes are untouched: that folder belongs to the attention store. Change set: `scripts/worker-question-router.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: `task-claims.json` moves out of `~/.claude/state` — `task-claim.py` (writer) and `approved-not-started.py` (reader) now resolve it under `$XDG_STATE_HOME/claude-supervisor/task-claims.json` (default `~/.local/state/…`). Both keep the existing `SUPERVISOR_TASK_CLAIMS` override, so a caller pinning a path still works. Change set: `scripts/task-claim.py`, `scripts/approved-not-started.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: three further plugin scripts keep their state outside `~/.claude/state` — `notify-gate.py` (`gate-notifications-<layer>.json`), `closer-gate-lint.py` (`monitor-check`) and `incident-ledger.py` (`incidents/ledger.json`) now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`). Each folder is read only by the script that writes it, so no reader moves. Change set: `scripts/notify-gate.py`, `scripts/closer-gate-lint.py`, `scripts/incident-ledger.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F

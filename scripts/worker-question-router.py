@@ -129,8 +129,10 @@ _OWNERSHIP = None
 
 
 def state_dir():
-    return os.environ.get(STATE_ENV) or os.path.expanduser(
-        "~/.claude/state/worker-question-router"
+    return os.environ.get(STATE_ENV) or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        "claude-supervisor",
+        "worker-question-router",
     )
 
 
