@@ -1,0 +1,19 @@
+{"name": "valid-two-entries", "payload": "{\"123\": [1000, 1000.5], \"456\": [2000, 2000.25]}", "want": {"123": [1000, 1000.5], "456": [2000, 2000.25]}}
+{"name": "empty-object", "payload": "{}", "want": {}}
+{"name": "not-json", "payload": "this is not json", "want": {}}
+{"name": "array-top-level", "payload": "[1,2,3]", "want": {}}
+{"name": "string-top-level", "payload": "\"hello\"", "want": {}}
+{"name": "entry-not-list", "payload": "{\"123\": 5, \"456\": [2000, 2000.0]}", "want": {"456": [2000, 2000.0]}, "note": "the whole-map decode this replaces returned {} here, discarding 456"}
+{"name": "entry-wrong-length", "payload": "{\"123\": [1, 2, 3], \"456\": [2000, 2000.0]}", "want": {"456": [2000, 2000.0]}}
+{"name": "entry-non-numeric", "payload": "{\"123\": [\"x\", 1.0], \"456\": [2000, 2000.0]}", "want": {"456": [2000, 2000.0]}, "note": "the whole-map decode this replaces returned {} here, discarding 456"}
+{"name": "entry-infinity-start", "payload": "{\"123\": [Infinity, 1.0], \"456\": [2000, 2000.0]}", "want": {}, "divergence": "Infinity is a Python json extension, not valid JSON, so Go rejects the whole document and 456 is lost with it; the Python keeps 456. Costs a cache miss (one re-probe per pid), never a wrong answer"}
+{"name": "key-non-numeric", "payload": "{\"abc\": [1, 1.0], \"456\": [2000, 2000.0]}", "want": {"456": [2000, 2000.0]}}
+{"name": "key-padded", "payload": "{\" 123 \": [1000, 1000.0], \"456\": [2000, 2000.0]}", "want": {"123": [1000, 1000.0], "456": [2000, 2000.0]}, "note": "the Python's int() trims; Atoi without TrimSpace dropped this entry"}
+{"name": "start-fractional", "payload": "{\"123\": [1000.9, 1000.5]}", "want": {"123": [1000, 1000.5]}, "note": "int() truncates toward zero, matching Python"}
+{"name": "start-null", "payload": "{\"123\": [null, 1.0], \"456\": [2000, 2000.0]}", "want": {"456": [2000, 2000.0]}}
+{"name": "read-at-string", "payload": "{\"123\": [1000, \"1.5\"], \"456\": [2000, 2000.0]}", "want": {"123": [1000, 1.5], "456": [2000, 2000.0]}, "note": "the Python's float() accepts a quoted number"}
+{"name": "start-numeric-string", "payload": "{\"123\": [\"1000\", 1.0]}", "want": {"123": [1000, 1.0]}, "note": "the Python's int() accepts a quoted number"}
+{"name": "read-at-infinity", "payload": "{\"123\": [1000, Infinity]}", "want": {}, "divergence": "the Python keeps readAt=+Inf; refused here because now-Inf is -Inf, which compares false against any ttl, so the entry never goes stale and a recycled pid reads LIVE forever"}
+{"name": "read-at-nan", "payload": "{\"123\": [1000, NaN]}", "want": {}, "divergence": "the Python keeps readAt=NaN; refused here because now-NaN is NaN, which compares false against any ttl, so the entry never goes stale"}
+{"name": "read-at-1e400", "payload": "{\"123\": [1000, 1e400]}", "want": {}, "divergence": "1e400 is VALID JSON and Python parses it to +Inf, keeping an immortal entry; refused here by the non-finite guard, which is the only arm that can catch this shape"}
+{"name": "start-1e400", "payload": "{\"123\": [1e400, 1.0]}", "want": {}, "note": "ParseFloat returns +Inf with ErrRange, so the entry is dropped before the guard; the Python drops it too via OverflowError"}

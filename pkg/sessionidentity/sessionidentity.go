@@ -431,33 +431,95 @@ func loadStartCache() map[int]cacheEntry {
 		if err != nil {
 			return
 		}
-		var raw map[string][]json.Number
-		if err := json.Unmarshal(data, &raw); err != nil {
-			return
-		}
-		for key, val := range raw {
-			if len(val) != 2 {
-				continue
-			}
-			pid, err := strconv.Atoi(key)
-			if err != nil {
-				continue
-			}
-			startF, err := val[0].Float64()
-			if err != nil {
-				continue
-			}
-			readAt, err := val[1].Float64()
-			if err != nil {
-				continue
-			}
-			if math.IsNaN(startF) || math.IsInf(startF, 0) || math.IsNaN(readAt) || math.IsInf(readAt, 0) {
-				continue
-			}
-			startCache[pid] = cacheEntry{Start: int64(startF), ReadAt: readAt}
-		}
+		startCache = parseStartCache(data)
 	})
 	return startCache
+}
+
+// parseStartCache decodes the persisted store, skipping bad entries ONE AT A TIME.
+//
+// ⚠️ **Per entry, never all-or-nothing.** The obvious decode — straight into
+// map[string][]json.Number — lets one malformed entry discard every good one with it,
+// because encoding/json fails the whole unmarshal on the first value it cannot fit. The
+// Python loader this replaces skipped per entry, and the difference is not cosmetic: a
+// single stray entry would blank the cache, so every pid re-probes through `ps` on every
+// call, which is the concurrent-children load spike the cache exists to prevent.
+// Decoding through json.RawMessage keeps the decision per entry, as the Python did.
+//
+// ⚠️ **A non-finite value is REFUSED, and that is a deliberate divergence from the Python,
+// which keeps it.** `read_at` is compared as `now - read_at > ttl`; with +Inf that
+// difference is -Inf and with NaN it is NaN, and both compare false against any ttl, so
+// such an entry never goes stale. A cached start time that never expires is exactly the
+// recycled-pid-reads-LIVE failure this module exists to prevent, so keeping the Python's
+// behaviour here would port a defect rather than a feature.
+//
+// No explicit non-finite check is needed anywhere: a literal `Infinity`/`NaN` is a Python
+// json extension and not valid JSON, so Go rejects the whole document before an entry is
+// reached, and an out-of-range number like `1e400` is valid JSON whose ParseFloat returns
+// an ErrRange, which parseCacheNumber already refuses. A guard in this loop was tried and
+// deleted — it was unreachable, and every golden row still passed without it.
+func parseStartCache(data []byte) map[int]cacheEntry {
+	out := make(map[int]cacheEntry)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return out
+	}
+	for key, value := range raw {
+		var pair []json.RawMessage
+		if err := json.Unmarshal(value, &pair); err != nil || len(pair) != 2 {
+			continue
+		}
+		pid, ok := parseCachePID(key)
+		if !ok {
+			continue
+		}
+		start, ok := parseCacheNumber(pair[0])
+		if !ok {
+			continue
+		}
+		readAt, ok := parseCacheNumber(pair[1])
+		if !ok {
+			continue
+		}
+		out[pid] = cacheEntry{Start: int64(start), ReadAt: readAt}
+	}
+	return out
+}
+
+// parseCachePID reads a store key as a pid. Surrounding space is trimmed because the
+// Python loader's int() tolerates it, so a store written with a padded key must still
+// resolve here.
+func parseCachePID(key string) (int, bool) {
+	pid, err := strconv.Atoi(strings.TrimSpace(key))
+	if err != nil {
+		return 0, false
+	}
+	return pid, true
+}
+
+// parseCacheNumber reads one element of a store entry as a finite float.
+//
+// A quoted number is accepted (`"1.5"`) because the Python loader's float()/int() accept
+// it, so an entry written that way must not be dropped here.
+//
+// The refusal needs no explicit check: strconv.ParseFloat reports an ErrRange for a value
+// that overflows float64, so the `err != nil` arm above already drops it. Verified by
+// adding a NaN/Inf guard, deleting it, and watching every golden row still pass — a guard
+// there is unreachable, and unreachable code reads as protection without being any.
+func parseCacheNumber(raw json.RawMessage) (float64, bool) {
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		var quoted string
+		if err := json.Unmarshal(raw, &quoted); err != nil {
+			return 0, false
+		}
+		number = json.Number(quoted)
+	}
+	value, err := number.Float64()
+	if err != nil {
+		return 0, false
+	}
+	return value, true
 }
 
 // saveStartCache persists the cache atomically, swallowing a failed write.
