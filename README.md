@@ -279,7 +279,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ## State folder ownership
 
-`~/.claude/state` is shared by several programs. The table records, per folder, which program owns it and which only read it — **the target state is one writer per folder, and only `state/attention` and `state/command-approval` hold it today**. `state/worker-manager` still has two writers, both in this repo; see its row and the status note below.
+`~/.claude/state` is shared by several programs. The table records, per folder, which program owns it and which only read it. **The target state is one writer per folder; today only `state/command-approval` holds it.** `state/attention` currently has three writers and `state/worker-manager` has two, both in this repo — both are converging, and the table states where each should land, not where it already is.
 
 | Folder | Writer | Readers | Notes |
 |---|---|---|---|
