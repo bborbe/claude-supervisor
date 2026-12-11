@@ -26,6 +26,11 @@ import sys
 import tempfile
 import time
 
+# Importing the reference must not write `scripts/__pycache__/`, which the repo
+# tracks: a regenerated .pyc shows the worktree dirty after every capture run and
+# would land in the PR as noise.
+sys.dont_write_bytecode = True
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 REFERENCE = REPO / "scripts" / "who-needs-me.py"
