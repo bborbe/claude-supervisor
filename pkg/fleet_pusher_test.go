@@ -189,6 +189,16 @@ var _ = ginkgo.Describe("FleetPusher", func() {
 			gomega.Expect(row.Outcome).To(gomega.Equal(OutcomeSkipPusher))
 		})
 
+		ginkgo.It("refuses a Fleet Triage session, the name its command carries", func() {
+			pusher := pusherFor(
+				&fakeFleetRegistry{entries: []RegistryEntry{{SessionID: "s1", PID: 1, Name: "Fleet Triage"}}},
+				&fakeJoiner{panes: map[int]string{1: "11"}},
+				&fakeTabs{before: "❯ \n"}, &fakeCards{},
+			)
+			row := pusher.Tick(context.Background()).Rows[0]
+			gomega.Expect(row.Outcome).To(gomega.Equal(OutcomeSkipPusher))
+		})
+
 		ginkgo.It("refuses a scoped session the registry does not list as live", func() {
 			pusher := pusherFor(&fakeFleetRegistry{}, &fakeJoiner{}, &fakeTabs{}, &fakeCards{})
 			pusher.Sessions = []string{"s-ghost"}

@@ -364,7 +364,7 @@ NOT_LIVE_LIMIT = 10     #: dead-session pages printed before the remainder is co
 
 #: Sessions the operator opens and nothing else keeps (`docs/session-tiers.md` § The four
 #: tiers): the **Fleet Manager** and the **Fleet Pusher**. Neither holds a vault page.
-OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher"}
+OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher", "fleet triage", "Fleet Triage"}
 
 
 def _page_for(sid, by_session):

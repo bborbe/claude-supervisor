@@ -28,7 +28,8 @@ argument-hint: "[--dry-run]"
 Fleet triage — one pass over the whole fleet, ending with **nothing idle that could be moving**.
 
 ⚠️ **Run it in a dedicated Fleet Pusher session, never in the Fleet Manager.** Open a session
-named `Fleet Pusher` that does nothing but this command (`docs/session-tiers.md` § Command →
+named `Fleet Pusher` (or `Fleet Triage`, the command's own name — both are the same tier) that
+does nothing but this command (`docs/session-tiers.md` § Command →
 tier). The Fleet Manager is the wide-but-shallow layer. A fleet-wide pass with a pane read per
 idle row fills its context until it can no longer do its own job (measured 2026-11-08). The
 tier table bans it from the Fleet Manager. That ban is a rule, not a mechanism: nothing refuses
