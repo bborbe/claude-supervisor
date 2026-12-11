@@ -1,0 +1,116 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package permissiontier
+
+import (
+	"path"
+	"regexp"
+	"strings"
+)
+
+var (
+	// tradePattern matches the live-trade verbs and the write helper.
+	tradePattern = regexp.MustCompile(`\btrade-(create|close|modify)\b|trading-api-write`)
+)
+
+// tradeTargets are the make targets that ship something.
+var tradeTargets = map[string]bool{
+	"buca": true, "apply": true, "deploy": true, "upload": true, "release": true,
+}
+
+// serviceVerbs are the first arguments that act on a running service.
+var serviceVerbs = map[string]bool{
+	"kickstart": true, "load": true, "unload": true, "bootout": true, "bootstrap": true,
+	"restart": true, "stop": true, "start": true, "services": true,
+}
+
+// helmVerbs are the infra verbs that change a deployed system.
+var helmVerbs = map[string]bool{
+	"install": true, "upgrade": true, "uninstall": true, "delete": true,
+	"apply": true, "destroy": true, "import": true,
+}
+
+// attentionWatcherRestart is the one documented no-ask restart.
+const attentionWatcherRestart = "/com.bborbe.attention-watcher"
+
+// TradeForm returns "live-trade" when the command names a live trading action, or "".
+func TradeForm(argv []string) string {
+	if tradePattern.MatchString(strings.Join(argv, " ")) {
+		return "live-trade"
+	}
+	return ""
+}
+
+// DeployForm returns the form a deploy-shaped command takes, or "".
+func DeployForm(env map[string]string, argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	name := path.Base(argv[0])
+	args := argv[1:]
+
+	switch name {
+	case "make":
+		targets := make([]string, 0, len(args))
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") {
+				continue
+			}
+			targets = append(targets, arg)
+		}
+		ships := false
+		for _, target := range targets {
+			if tradeTargets[target] {
+				ships = true
+				break
+			}
+		}
+		if !ships {
+			return ""
+		}
+		branch := env["BRANCH"]
+		if branch == "" {
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "BRANCH=") {
+					branch = strings.SplitN(arg, "=", 2)[1]
+					break
+				}
+			}
+		}
+		if branch != "dev" && branch != "develop" {
+			// An unstated environment is prod.
+			return "prod"
+		}
+		return ""
+
+	case "launchctl", "systemctl", "brew":
+		if len(args) == 0 || !serviceVerbs[args[0]] {
+			return ""
+		}
+		if name == "launchctl" && args[0] == "kickstart" &&
+			strings.HasSuffix(args[len(args)-1], attentionWatcherRestart) {
+			// The one documented no-ask restart.
+			return ""
+		}
+		return "service-restart"
+
+	case "helm", "terraform", "tofu":
+		for _, arg := range args {
+			if helmVerbs[arg] {
+				// The verb may follow a global flag (`terraform -chdir=prod apply`).
+				return "prod"
+			}
+		}
+		return ""
+
+	case "sudo", "doas", "su":
+		return "privilege"
+
+	case "kill", "pkill", "killall":
+		// Stops a running process; a pattern can hit a sibling's.
+		return "service-restart"
+	}
+	return ""
+}
