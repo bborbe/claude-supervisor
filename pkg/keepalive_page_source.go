@@ -25,15 +25,24 @@ type KeepaliveFolderFor func(ctx context.Context, vault Vault) (string, error)
 // `result=error`, then continue); an unreadable directory skips it; an unparseable
 // page is skipped like a missing session id. None of these fail the whole
 // enumeration — a broken page must not blind the tick to the rest of the fleet.
+//
+// cache is the SAME instance the anchored-task resolver uses. Both walk the same
+// task pages every tick, and this source was the larger half of the cost: measured
+// 2026-12-11, `readFrontmatter`'s entire remaining 8.06 % of the daemon's CPU came
+// from here while the resolver's share was zero. A nil cache gets its own.
 func NewKeepalivePageSource(
 	vaults []Vault,
 	folderFor KeepaliveFolderFor,
 	logf func(line string),
+	cache *FrontmatterCache,
 ) KeepalivePageSource {
+	if cache == nil {
+		cache = NewFrontmatterCache(nil)
+	}
 	return func(ctx context.Context) ([]KeepalivePage, error) {
 		pages := make([]KeepalivePage, 0, len(vaults))
 		for _, vault := range vaults {
-			pages = append(pages, pagesForVault(ctx, vault, folderFor, logf)...)
+			pages = append(pages, pagesForVault(ctx, vault, folderFor, logf, cache)...)
 		}
 		return pages, nil
 	}
@@ -46,6 +55,7 @@ func pagesForVault(
 	vault Vault,
 	folderFor KeepaliveFolderFor,
 	logf func(line string),
+	cache *FrontmatterCache,
 ) []KeepalivePage {
 	dir, err := folderFor(ctx, vault)
 	if err != nil {
@@ -65,7 +75,7 @@ func pagesForVault(
 		logListerError(logf, vault, readErr)
 		return nil
 	}
-	return readPagesFromDir(ctx, vault, dir, entries)
+	return readPagesFromDir(ctx, vault, dir, entries, cache)
 }
 
 // readPagesFromDir reads the *.md entries directly in dir into pages. A directory
@@ -75,13 +85,14 @@ func readPagesFromDir(
 	vault Vault,
 	dir string,
 	entries []fs.DirEntry,
+	cache *FrontmatterCache,
 ) []KeepalivePage {
 	pages := make([]KeepalivePage, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
-		fields, fmErr := readFrontmatter(ctx, filepath.Join(dir, entry.Name()))
+		fields, fmErr := cache.fields(ctx, filepath.Join(dir, entry.Name()))
 		if fmErr != nil {
 			continue
 		}
