@@ -56,6 +56,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: split the global `-sweep-gate-topics` on commas, not semicolons — the family expansion received the whole list as one topic, so the daemon logged `configured=1` and five configured subjects were never ticked (their sweep routes answered 503)
+- chore: **`scripts/resolve-folders.py` and its test are deleted.** The Go port (`claude-wrapper resolve-folders`, #1454) is exercised on real input: against the operator's own vault it prints byte-identical output to the Python, and its producer flips `result=none` → `result=error` when `vault-cli` is off PATH. The four remaining `resolve-folders.py` mentions are a comment, the port's provenance docstring, the `usage` string kept for stdout parity, and the captured fixture. Change set: `scripts/resolve-folders.py` (deleted), `scripts/tests/test_resolve_folders.py` (deleted), `commands/steps/fleet-triage-state.md`, `pkg/keepalive_script.go`, `pkg/keepalive_page_source.go`, `CHANGELOG.md`. Task: 4f1c8a52-7d3e-4b19-9c6a-2e5b8d03f7a1
 
 ## v0.450.5
 
