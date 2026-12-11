@@ -170,7 +170,7 @@ func NewRunner(out, errOut io.Writer, opts ...RunnerOption) *Runner {
 		Getenv:    os.Getenv,
 		Reach:     NewHTTPReachEmitter(config.ScriptsDir, os.Getenv),
 		Registrar: NewFileFleetRegistrar(config.WorkerManagerDir),
-		Workers:   NewPythonLiveWorkers(config.ScriptsDir),
+		Workers:   NewNotWiredLiveWorkers(),
 		Registry:  NewIdentityRegistry(),
 	}
 	for _, opt := range opts {

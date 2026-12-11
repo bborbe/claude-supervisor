@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
@@ -32,6 +34,25 @@ func NewLiveWorkerLister(
 // dependencies so a test can drive it without a store.
 type liveWorkerLister struct {
 	read func(ctx context.Context, managerID string) ([]string, error)
+}
+
+// NewEnvLiveWorkerLister builds the lister from the process environment, for a
+// caller that has no ledger or verdicts source in scope.
+//
+// The ledger and the heartbeat store are both served by attention-controller, so
+// one base URL serves both. The verdicts are registry ∪ heartbeat — the same join
+// `live_session_ids` makes; the child table is NOT part of it, so an empty source
+// is faithful rather than a shortcut.
+func NewEnvLiveWorkerLister() managerliveness.LiveWorkerLister {
+	storeBase := SpawnLedgerEndpointBase("")
+	heartbeats := NewHeartbeatClient(storeBase, nil)
+	ledger := NewLedgerClient(storeBase, nil, libtime.NewCurrentDateTime())
+	verdicts := NewKeepaliveVerdicts(
+		NewSessionRegistry(""),
+		func(context.Context) ([]Session, error) { return nil, nil },
+		heartbeats.Rows,
+	)
+	return NewLiveWorkerLister(ledger, verdicts)
 }
 
 // LiveWorkers is `read_live_spawned_workers()` behind the runner's interface.
