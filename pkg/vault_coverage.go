@@ -122,6 +122,9 @@ func firstFlaggedPage(
 			)
 		}
 		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return "", errors.Wrap(ctx, err, "vault coverage scan cancelled")
+			}
 			if row.Vault != vault.Name || !row.Flag {
 				continue
 			}
