@@ -623,6 +623,7 @@ func newFlaggedTick(
 	caps pkg.SpawnCaps,
 	registry pkg.SessionRegistry,
 	ledger pkg.LedgerReader,
+	snapshot pkg.LedgerReader,
 	now libtime.CurrentDateTimeGetter,
 	parked pkg.ParkedHold,
 	ownVault pkg.DaemonVault,
@@ -657,6 +658,10 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
+		// The read-only Openable endpoint serves from the snapshot: it is read per
+		// board request and never nudges, so a five-second-old row costs it a stale
+		// verdict it already documents. The guard above keeps the raw reader.
+		SnapshotLedger: snapshot,
 		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.
