@@ -430,7 +430,7 @@ var _ = ginkgo.Describe("the fleet-keeper parity", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		stubs := map[string]string{
 			"attention-ask.py":    attentionStub,
-			"session-liveness.py": livenessStub,
+			"liveness-oracle.py":  livenessStub,
 			"manager-liveness.py": managerStub,
 		}
 		for name, body := range stubs {
