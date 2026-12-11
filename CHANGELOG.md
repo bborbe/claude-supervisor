@@ -8,11 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the ledger-verdict specs wait for the terminal write instead of budgeting 20 s for it.** `verdictTimeout` was a latency assertion on a real child round-trip whose last hop is unsynchronised: `applyResult` files the verdict on its own goroutine (`go c.fileTurnVerdict`) and the result reaches it through the 100 ms event-file poll, so a merely busy host could exceed the budget and fail `Expected "running" to equal "done"` — measured 2026-12-10 on three heads across two branches (#1337 `f876b0a9`, #1328 `0866ad31`, #1337 `6c47a7674`), each green on one re-run. `fakeLedger` now signals each recorded patch and `awaitVerdict` blocks on that signal, so a slow host delays the assertion rather than failing it; the 5-minute `verdictHangGuard` is a hang guard that separates "never filed" from "slow". A new spec holds the result 22 s — longer than the old budget — and is red against the pre-fix assertion, green after. Task: C1ADAC0C-B281-4D84-9DCE-79A74876889F
+
 ## v0.446.1
 
 - fix: **a sweep-gate pass no longer retains the whole vault's parsed task bodies, which had put GC at 75 % of the daemon's CPU.** `scanVaultTasks` now reads each page with `ReadTaskShallow` and keeps only its frontmatter plus the page path, and `tracked` reads a body only for the pages one subject admits — the shallow-then-full split `NewVaultSnapshotter` already makes per subject, and the one `ReadTaskShallow`'s own doc comment prescribes for a scan that only filters. Measured 2026-12-11 on pid `51667` (v0.445.0, 1,885 pages, 7 subjects): the shared snapshot held 225 MB of `sweepgate.ReadTask` in a 588 MB live heap, and `gcBgMarkWorker.func2` was 75.17 % of a 30 s CPU profile. `shared_scan_shallow_test.go` pins both halves — the snapshot carries no `ProgressHash`/`Met`, and a tracked page is still read in full. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6
-
-- fix: **the ledger-verdict specs wait for the terminal write instead of budgeting 20 s for it.** `verdictTimeout` was a latency assertion on a real child round-trip whose last hop is unsynchronised: `applyResult` files the verdict on its own goroutine (`go c.fileTurnVerdict`) and the result reaches it through the 100 ms event-file poll, so a merely busy host could exceed the budget and fail `Expected "running" to equal "done"` — measured 2026-12-10 on three heads across two branches (#1337 `f876b0a9`, #1328 `0866ad31`, #1337 `6c47a7674`), each green on one re-run. `fakeLedger` now signals each recorded patch and `awaitVerdict` blocks on that signal, so a slow host delays the assertion rather than failing it; the 5-minute `verdictHangGuard` is a hang guard that separates "never filed" from "slow". A new spec holds the result 22 s — longer than the old budget — and is red against the pre-fix assertion, green after. Task: C1ADAC0C-B281-4D84-9DCE-79A74876889F
 
 ## v0.446.0
 
