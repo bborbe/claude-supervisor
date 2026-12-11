@@ -25,22 +25,15 @@ var _ = ginkgo.Describe("a Bash standing grant is a command scope", func() {
 	const scope = "cd /repo/worktree && npx vitest run"
 
 	var (
-		ctx     context.Context
-		dir     string
-		scripts *fakeScriptRunner
-		guard   PermissionTierGuard
+		ctx   context.Context
+		dir   string
+		guard PermissionTierGuard
 	)
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		dir = ginkgo.GinkgoT().TempDir()
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			permissionTierTestScript: managerTierProbe(),
-		}}
-		guard = PermissionTierGuard{
-			Scripts:              scripts,
-			PermissionTierScript: permissionTierTestScript,
-		}
+		guard = PermissionTierGuard{}
 	})
 
 	writeGrant := func(input string, cardID string) {
@@ -281,7 +274,6 @@ var _ = ginkgo.Describe("a Bash standing grant is a command scope", func() {
 	// SC4: the shape matches and only the tier guard can refuse — so this spec
 	// fails if the release path stops consulting the guard.
 	ginkgo.It("refuses an operator-tier call whose shape matches the grant", func() {
-		scripts.results[permissionTierTestScript] = operatorTierProbe()
 		writeGrant("git push", "abc123")
 		gomega.Expect(release("git push --force")).To(gomega.BeFalse())
 	})
