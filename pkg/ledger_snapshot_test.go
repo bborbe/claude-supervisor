@@ -229,3 +229,53 @@ var _ = ginkgo.Describe("spawnCaps.readLedger", func() {
 		gomega.Expect(cen.rows[0].Role).To(gomega.Equal(RoleManager))
 	})
 })
+
+var _ = ginkgo.Describe("spawn-cap census wiring", func() {
+	var (
+		ctx   context.Context
+		clock libtime.CurrentDateTimeGetter
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		clock = libtime.NewCurrentDateTime()
+	})
+
+	ginkgo.It("takes the targeted decode through the production constructor", func() {
+		// NewSpawnCaps is the exact call main.go makes for the fleet-wide caps, so
+		// this pins the constructor rather than a hand-built struct: a census built
+		// the production way must reach IdentityRows.
+		inner := &countingIdentityLedger{
+			countingLedger: countingLedger{rows: []LedgerRow{{SessionID: "full"}}},
+			identities:     []LedgerIdentity{{SessionID: "narrow"}},
+		}
+		caps := NewSpawnCaps(inner, nil, nil, clock, "", nil)
+
+		cen := liveCensus{}
+		caps.(*spawnCaps).readLedger(ctx, &cen)
+
+		gomega.Expect(cen.ledgerOK).To(gomega.BeTrue())
+		gomega.Expect(inner.identity).To(gomega.Equal(1), "the census must take the targeted decode")
+		gomega.Expect(inner.reads).To(gomega.Equal(0), "and must not also pay the full read")
+		gomega.Expect(cen.rows[0].SessionID).To(gomega.Equal("narrow"))
+	})
+
+	ginkgo.It("cannot take the targeted decode from a snapshot", func() {
+		// The type-level half of the wiring guarantee. A snapshot is a LedgerReader
+		// but deliberately NOT a LedgerIdentityReader, so a census handed one would
+		// silently fall back to a cached FULL read — the stale-negative that
+		// authorises an over-spawn. Nothing should pass a snapshot to NewSpawnCaps;
+		// this asserts the mistake cannot also buy the targeted decode.
+		var inner LedgerReader = &countingLedger{}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+
+		_, snapshotServesIdentity := snapshot.(LedgerIdentityReader)
+		gomega.Expect(snapshotServesIdentity).To(gomega.BeFalse(),
+			"a snapshot must not serve the census's targeted decode")
+
+		var client LedgerReader = &ledgerClient{}
+		_, clientServesIdentity := client.(LedgerIdentityReader)
+		gomega.Expect(clientServesIdentity).To(gomega.BeTrue(),
+			"the raw client is the only reader that serves it")
+	})
+})
