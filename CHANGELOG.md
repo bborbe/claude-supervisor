@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.448.0
 
 - feat: serve `GET /api/1.0/sweep/verdict?subject=` — one subject's current digest and when the tick recorded it, so a consumer can tell whether the digest moved since it last looked without running a tick of its own. The value is the SAME digest `-sweep-gate-mode tick` compares to decide exit 10, read from the tick's state file, so the two paths cannot disagree about what "changed" means; freshness is bounded exactly as the rows route bounds it (503 past three intervals, never a stale verdict served as current). An unreadable state is a 503, never "unchanged": a consumer told "same digest" would suppress the change-wake the gate reports for the same subject. Change set: `pkg/handler/sweep.go`, `pkg/handler/sweep_test.go`, `main.go`, `CHANGELOG.md`.
 - test: pin that one subject's failure does not stop the pass — a pass over two fixture subjects with the second's snapshotter failing still writes rows for the first, and writes none for the failing one. The pass is fail-soft by contract and a single unreadable page blanking the whole table reads as "nothing is tracked", the direction that hides a fleet. Change set: `pkg/sweepgate/shared_pass_test.go`, `CHANGELOG.md`.
