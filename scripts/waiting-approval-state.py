@@ -16,7 +16,8 @@ question twice. Two consecutive rounds held the card.
 -------------------------------------------------------------------
 That script is the **under-target** branch's producer: its key carries an
 `under-target:<topic>:` prefix and its state file is
-`~/.claude/state/manager-under-target/<topic>.json`. Borrowing it for this card is what
+`$XDG_STATE_HOME/claude-supervisor/manager-under-target/<topic>.json` (default
+`~/.local/state/…`). Borrowing it for this card is what
 tick 92 measured — the leg returned `under-target:manager-layer:5850b257b5f5ecd2` over the
 round's 22 waiting-approval rows and described it as the fix exercised by hand. That key
 **round-trips cleanly**: the under-target producer recomputes it from those rows, so every
@@ -76,7 +77,14 @@ import re
 import sys
 from datetime import datetime, timezone
 
-STATE_DIR = os.path.expanduser("~/.claude/state/manager-waiting-approval")
+# This plugin's own caches live outside `~/.claude/state`: that tree belongs to the
+# claude-wrapper daemon, and a plugin script writing its own state there is the shared
+# state the fleet's ownership map removes. `XDG_STATE_HOME` matches the heartbeat store.
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "manager-waiting-approval",
+)
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 # The literal the drive leg handed over at ticks 90 and 91 (2026-10-03, topic
