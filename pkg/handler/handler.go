@@ -781,6 +781,8 @@ func statusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, pkg.ErrSessionNotIdle):
 		return http.StatusConflict
+	case errors.Is(err, pkg.ErrPaneNotFound):
+		return http.StatusNotFound
 	case errors.Is(err, pkg.ErrStreamGap):
 		// 409, not 200: a resume point that is no longer retained means the client
 		// has missed events, and serving it a different point would hand it a stream
