@@ -92,9 +92,11 @@ import re
 import sys
 import time
 
-DIGEST_DIR = os.path.expanduser(
-    os.environ.get("FLEET_DIGEST_DIR", "~/.claude/state/fleet-handback")
-)
+DIGEST_DIR = os.path.expanduser(os.environ.get("FLEET_DIGEST_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-handback",
+))
 STATE_DIR = os.path.expanduser(
     os.environ.get("FLEET_DIGEST_STATE_DIR", "~/.claude/state/fleet-digest")
 )

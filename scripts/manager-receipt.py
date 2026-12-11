@@ -136,9 +136,11 @@ STATE_DIR = os.path.expanduser(os.environ.get("MANAGER_RECEIPT_STATE_DIR") or os
 ))
 # Where a round's legs leave their payloads and the delegate leaves its hand-back.
 # The same directory the step files name; overridable so a test never touches the real one.
-HANDBACK_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_HANDBACK_STATE_DIR", "~/.claude/state/fleet-handback")
-)
+HANDBACK_DIR = os.path.expanduser(os.environ.get("MANAGER_HANDBACK_STATE_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-handback",
+))
 EXIT_SKIPPED = 11
 # The debt's own code, distinct from EXIT_SKIPPED so a leg chained `--debt && <leg>`
 # is stopped by a debt it owes rather than by a verdict it cannot act on.
