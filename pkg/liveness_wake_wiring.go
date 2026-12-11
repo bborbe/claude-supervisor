@@ -76,7 +76,8 @@ func NewWakeFunc(w WakeWiring) func(
 					// One source of truth: the in-process manager-liveness runner, not a
 					// second copy of its rules. `--state` prints `STATE\tslug\tdetail`.
 					var out, errOut bytes.Buffer
-					managerliveness.NewRunner(&out, &errOut).Run(ctx,
+					managerliveness.NewRunner(&out, &errOut,
+						managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx,
 						[]string{"--state", subject, "--branch", branch, "--vault", w.Vault})
 					line := strings.TrimSpace(out.String())
 					if line == "" {

@@ -1,0 +1,35 @@
+{
+  "args": [
+    "--dry-run",
+    "77777777-0000-0000-0000-00000000000c"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "77777777-0000-0000-0000-00000000000c",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/F Done Task.md": "---\nclaude_session_id: 77777777-0000-0000-0000-00000000000c\nstatus: completed\nphase: done\n---\n"
+    },
+    "projects": {
+      "proj1/77777777-0000-0000-0000-00000000000c.jsonl": "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"👤 You: pick — 1. deploy (recommended) · 2. wait\"}]}}\n"
+    }
+  },
+  "stdout_first_line": "gate-held",
+  "stdout_tokens": [
+    "gate-held"
+  ],
+  "exit_code": 1
+}
