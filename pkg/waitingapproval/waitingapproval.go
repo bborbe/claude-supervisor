@@ -1,0 +1,382 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package waitingapproval is the Go port of `scripts/waiting-approval-state.py`: the
+// waiting-approval card's dedup key and its state file, one owner.
+//
+// The key is over the row set's membership and the topic, never its order, and it is
+// prefixless on purpose — the under-target card carries `under-target:<topic>:<digest>`,
+// and dropping the prefix here is what keeps the two from being mistaken for one another
+// at the point of use. The topic still enters the digest: the store scopes suppression on
+// `dedup_key` within a live `producer_id`, and a producer id resolves to the asking
+// session, never to a topic, so two topics deriving the same rows-only key through one
+// session would have the store suppress the second card against the first.
+//
+// The state file exists because the posting rule is *poll before you post* and `poll`
+// takes an item id, not a key: `write` on post, `read` before posting.
+package waitingapproval
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Placeholder is the literal the drive leg handed over at ticks 90 and 91
+// (2026-10-03, topic `manager-layer`). It is a frozen historical input, kept because
+// `verify` must recognise it: a caller reproducing the old template from memory is
+// precisely the case the refusal exists for. Do not "re-sync" it with any live template.
+const Placeholder = "<the round's waiting-approval row set>"
+
+// Exit codes, the Python's own.
+const (
+	// ExitOK is a verb that did its work.
+	ExitOK = 0
+	// ExitRefused is malformed input with nothing written.
+	ExitRefused = 2
+	// ExitNoState is `read` finding no record for the topic.
+	ExitNoState = 3
+)
+
+// slugRe bounds a topic to a slug, so a topic can never build a path.
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// State is one recorded post. The field order is the file's own: the record is written
+// and re-read by this package, and `read --json` must render it in the order the Python
+// wrote it, which a map would not preserve.
+type State struct {
+	CardItemID string   `json:"card_item_id"`
+	Key        string   `json:"key"`
+	RowSet     []string `json:"row_set"`
+	PostedAt   string   `json:"posted_at"`
+}
+
+// Config is the environment a verb runs against. StateDir is a field rather than a
+// constant so a test points the package at a temp dir instead of the live store.
+type Config struct {
+	// StateDir holds one `<topic>.json` per recorded card.
+	StateDir string
+	// Now supplies the posted_at stamp when the caller gives none.
+	Now func() time.Time
+}
+
+// DefaultStateDir is the live store the Python wrote to.
+func DefaultStateDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "state", "manager-waiting-approval")
+}
+
+// CanonicalKey is the one derivation: membership and topic, so a re-ranking that names
+// the same rows is not a changed ask and must not move the key.
+func CanonicalKey(topic string, rows []string) string {
+	sorted := append([]string{}, rows...)
+	sort.Strings(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(append([]string{topic}, sorted...), "\n")))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// ValidateTopic returns an error string when the topic is not a slug, else "".
+func ValidateTopic(topic string) string {
+	if topic == "" || !slugRe.MatchString(topic) {
+		return fmt.Sprintf("topic %s is not a slug (want ^[a-z0-9][a-z0-9._-]*$)", pyRepr(topic))
+	}
+	return ""
+}
+
+// pyRepr renders a string the way the Python's `%r` did, so the refusal text is the one
+// callers already grep for: single quotes, switching to double only when the value itself
+// carries a single quote and no double one.
+func pyRepr(value string) string {
+	if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
+		return `"` + value + `"`
+	}
+	return "'" + value + "'"
+}
+
+// ValidateRows returns an error string when the row set cannot be keyed on, else "".
+func ValidateRows(rows []string) string {
+	if len(rows) == 0 {
+		return "no --row given; an empty row set has no membership to key on"
+	}
+	seen := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if strings.TrimSpace(row) == "" {
+			return "a --row is empty; the row set must name rows"
+		}
+		if _, dup := seen[row]; dup {
+			return "the row set repeats a row; membership is a set"
+		}
+		seen[row] = struct{}{}
+	}
+	return ""
+}
+
+// StatePath is where one topic's record lives.
+func StatePath(cfg Config, topic string) string {
+	return filepath.Join(cfg.StateDir, topic+".json")
+}
+
+// WriteState records a posted card atomically: a refused or interrupted write leaves the
+// previous state intact. An empty now means the caller gave none and the clock decides.
+func WriteState(cfg Config, topic, itemID string, rows []string, now string) (string, error) {
+	if err := os.MkdirAll(cfg.StateDir, 0o750); err != nil {
+		return "", fmt.Errorf("create state dir %q: %w", cfg.StateDir, err)
+	}
+	stamp := now
+	if stamp == "" {
+		clock := cfg.Now
+		if clock == nil {
+			clock = time.Now
+		}
+		stamp = clock().Format(time.RFC3339)
+	}
+	state := State{
+		CardItemID: itemID,
+		Key:        CanonicalKey(topic, rows),
+		RowSet:     rows,
+		PostedAt:   stamp,
+	}
+	path := StatePath(cfg, topic)
+	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
+	file, err := os.Create(tmp) // #nosec G304 -- the path is built from a validated slug.
+	if err != nil {
+		return "", fmt.Errorf("create %q: %w", tmp, err)
+	}
+	encoder := json.NewEncoder(file)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	if encodeErr := encoder.Encode(state); encodeErr != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("encode state: %w", encodeErr)
+	}
+	if closeErr := file.Close(); closeErr != nil {
+		return "", fmt.Errorf("close %q: %w", tmp, closeErr)
+	}
+	if renameErr := os.Rename(tmp, path); renameErr != nil {
+		return "", fmt.Errorf("rename %q to %q: %w", tmp, path, renameErr)
+	}
+	return path, nil
+}
+
+// ReadState loads one topic's record. A missing record is reported separately from an
+// unreadable one: the caller renders the first as "no state recorded" and the second as a
+// refusal, because "there is nothing" and "could not tell" are different answers.
+func ReadState(cfg Config, topic string) (State, bool, error) {
+	path := StatePath(cfg, topic)
+	data, err := os.ReadFile(path) // #nosec G304 -- the path is built from a validated slug.
+	if err != nil {
+		if os.IsNotExist(err) {
+			return State{}, false, nil
+		}
+		return State{}, false, fmt.Errorf("read %q: %w", path, err)
+	}
+	var state State
+	if unmarshalErr := json.Unmarshal(data, &state); unmarshalErr != nil {
+		return State{}, false, fmt.Errorf("unmarshal %q: %w", path, unmarshalErr)
+	}
+	return state, true, nil
+}
+
+// Run dispatches one verb. argv is the argument list after the subcommand name.
+func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
+	_ = ctx
+	if len(argv) == 0 {
+		_, _ = fmt.Fprintln(errOut, "usage: waiting-approval-state {key,verify,write,read,clear} ...")
+		return ExitRefused
+	}
+	verb, flags := argv[0], argv[1:]
+	switch verb {
+	case "key":
+		return cmdKey(flags, out, errOut)
+	case "verify":
+		return cmdVerify(flags, out, errOut)
+	case "write":
+		return cmdWrite(cfg, flags, out, errOut)
+	case "read":
+		return cmdRead(cfg, flags, out, errOut)
+	case "clear":
+		return cmdClear(cfg, flags, out, errOut)
+	default:
+		_, _ = fmt.Fprintf(errOut, "unknown verb %q\n", verb)
+		return ExitRefused
+	}
+}
+
+// refuse prints the Python's refusal shape: one `REFUSED:` line on stderr, exit 2.
+func refuse(errOut io.Writer, msg string) int {
+	_, _ = fmt.Fprintf(errOut, "REFUSED: %s\n", msg)
+	return ExitRefused
+}
+
+func cmdKey(argv []string, out, errOut io.Writer) int {
+	topic, rows, _ := parseFlags(argv)
+	if err := ValidateTopic(topic); err != "" {
+		return refuse(errOut, err)
+	}
+	if err := ValidateRows(rows); err != "" {
+		return refuse(errOut, err)
+	}
+	_, _ = fmt.Fprintln(out, CanonicalKey(topic, rows))
+	return ExitOK
+}
+
+func cmdVerify(argv []string, out, errOut io.Writer) int {
+	topic, rows, opts := parseFlags(argv)
+	if err := ValidateTopic(topic); err != "" {
+		return refuse(errOut, err)
+	}
+	if err := ValidateRows(rows); err != "" {
+		return refuse(errOut, err)
+	}
+	given := strings.TrimSpace(opts.dedupKey)
+	if given == "" {
+		return refuse(errOut, "--dedup-key is empty; derive it with "+
+			"`waiting-approval-state.py key --topic <topic> --row …`")
+	}
+	expected := CanonicalKey(topic, rows)
+	if given == Placeholder {
+		return refuse(errOut, "--dedup-key is the `Card (1)` template's placeholder, not a key — "+
+			"derive the real one: waiting-approval-state.py key --topic <topic> --row <row> …")
+	}
+	if given != expected {
+		return refuse(errOut, fmt.Sprintf("--dedup-key %s is not this row set's key (%s) — derive it: "+
+			"waiting-approval-state.py key --topic <topic> --row <row> …", pyRepr(given), expected))
+	}
+	_, _ = fmt.Fprintf(out, "OK: %s is this row set's key\n", expected)
+	return ExitOK
+}
+
+func cmdWrite(cfg Config, argv []string, out, errOut io.Writer) int {
+	topic, rows, opts := parseFlags(argv)
+	if err := ValidateTopic(topic); err != "" {
+		return refuse(errOut, err)
+	}
+	if err := ValidateRows(rows); err != "" {
+		return refuse(errOut, err)
+	}
+	if strings.TrimSpace(opts.itemID) == "" {
+		return refuse(errOut, "--item-id is empty; the state records which card was posted")
+	}
+	path, err := WriteState(cfg, topic, opts.itemID, rows, opts.now)
+	if err != nil {
+		return refuse(errOut, fmt.Sprintf("could not write the state: %v", err))
+	}
+	_, _ = fmt.Fprintf(out, "wrote %s\n", path)
+	return ExitOK
+}
+
+func cmdRead(cfg Config, argv []string, out, errOut io.Writer) int {
+	topic, _, opts := parseFlags(argv)
+	if err := ValidateTopic(topic); err != "" {
+		return refuse(errOut, err)
+	}
+	state, found, err := ReadState(cfg, topic)
+	if err != nil {
+		// An unparseable record is a refusal, not a crash: the contract is that this
+		// command never emits a value it cannot stand behind, and a crash reads as a
+		// broken tool rather than as a damaged store — the second is the actionable one.
+		return refuse(errOut, fmt.Sprintf(
+			"the recorded state for %s is unreadable (%v) — nothing printed; "+
+				"re-post the card to rewrite it", topic, err))
+	}
+	if !found {
+		_, _ = fmt.Fprintf(errOut, "no state recorded for %s\n", topic)
+		return ExitNoState
+	}
+	// Validate before EITHER render, --json included: a raw dump returns the record
+	// verbatim, so a check placed after it leaves the empty-set failure reachable
+	// through a flag — the same defect one branch over.
+	if err := ValidateRows(state.RowSet); err != "" {
+		return refuse(errOut, fmt.Sprintf(
+			"the recorded state for %s is unusable (%s) — nothing printed; "+
+				"re-post the card to rewrite it", topic, err))
+	}
+	if opts.json {
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(state); err != nil {
+			return refuse(errOut, fmt.Sprintf("could not render the state: %v", err))
+		}
+		return ExitOK
+	}
+	derived := CanonicalKey(topic, state.RowSet)
+	_, _ = fmt.Fprintf(out, "card_item_id: %s\n", state.CardItemID)
+	_, _ = fmt.Fprintf(out, "posted_at:    %s\n", state.PostedAt)
+	_, _ = fmt.Fprintf(out, "row_set:      %s\n", strings.Join(state.RowSet, " | "))
+	_, _ = fmt.Fprintf(out, "key (derived): %s\n", derived)
+	if state.Key != "" && state.Key != derived {
+		// A hand-edited record, or a derivation that moved under it. Say so rather than
+		// silently preferring one of the two.
+		_, _ = fmt.Fprintf(out, "⚠️ recorded key %s disagrees with the derived %s — the record was edited, "+
+			"or the derivation changed since it was written\n", state.Key, derived)
+	}
+	return ExitOK
+}
+
+func cmdClear(cfg Config, argv []string, out, errOut io.Writer) int {
+	topic, _, _ := parseFlags(argv)
+	if err := ValidateTopic(topic); err != "" {
+		return refuse(errOut, err)
+	}
+	path := StatePath(cfg, topic)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return refuse(errOut, fmt.Sprintf("could not clear the state: %v", err))
+	}
+	_, _ = fmt.Fprintf(out, "cleared %s\n", topic)
+	return ExitOK
+}
+
+// options carries the flags the verbs share.
+type options struct {
+	dedupKey string
+	itemID   string
+	now      string
+	json     bool
+}
+
+// parseFlags reads the Python's own flag set. `--row` repeats and accumulates; an empty
+// row set is a refusal with a reason, never a usage error, so nothing here requires it.
+func parseFlags(argv []string) (string, []string, options) {
+	var topic string
+	var rows []string
+	var opts options
+	for i := 0; i < len(argv); i++ {
+		name := argv[i]
+		if !strings.HasPrefix(name, "--") {
+			continue
+		}
+		value := ""
+		if eq := strings.Index(name, "="); eq >= 0 {
+			name, value = name[:eq], name[eq+1:]
+		} else if i+1 < len(argv) {
+			value = argv[i+1]
+			i++
+		}
+		switch name {
+		case "--topic":
+			topic = value
+		case "--row":
+			rows = append(rows, value)
+		case "--dedup-key":
+			opts.dedupKey = value
+		case "--item-id":
+			opts.itemID = value
+		case "--now":
+			opts.now = value
+		case "--json":
+			opts.json = true
+		}
+	}
+	return topic, rows, opts
+}
