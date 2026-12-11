@@ -92,7 +92,7 @@ reads; everything else is ignored.
 
 Presence comes from vault-api on both paths: a task's from its record endpoint's
 raw frontmatter, a goal's or topic's from the list projection's `running_set`
-(vault-api v0.58.0). `RunningSet` is what makes the hold safe — an absent
+(vault-api, the release carrying `running_set`). `RunningSet` is what makes the hold safe — an absent
 `running` key is not a stand-down, so a newly flagged row still opens.
 
 So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
