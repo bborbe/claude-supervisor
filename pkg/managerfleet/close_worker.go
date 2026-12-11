@@ -48,6 +48,11 @@ const (
 	// passed no anchor or liveness reader, so the guards that depend on them would
 	// silently not run.
 	TokenNotWired = "not-wired"
+	// TokenPaneCloseUnported means the target is pane-backed and the pane join is
+	// not ported, so no close was attempted.
+	TokenPaneCloseUnported = "pane-close-unported"
+	// TokenCloseFailed means the signal was sent and the pid survived it.
+	TokenCloseFailed = "close-failed"
 )
 
 // LiveWorkerLister reports the live workers a manager spawned.
@@ -269,8 +274,23 @@ func RunClose(
 		}
 	}
 
-	// ⚠️ The live-workers guard and the real close are NOT ported. The outcome
-	// below is the DRY-RUN shape only: nothing is signalled.
+	// A pane-backed session is closed through its pane, and the pane join is not
+	// ported. Refuse rather than report a close that did not happen.
+	if !dryRun && entry.Entrypoint != headlessEntrypoint {
+		return CloseVerdict{Token: TokenPaneCloseUnported,
+			Detail:   fmt.Sprintf("session %s is pane-backed (entrypoint %q) and the pane close is not ported; nothing was closed", sessionID, entry.Entrypoint),
+			ExitCode: 1}
+	}
+
+	// A headless session is closed by signalling its registry pid.
+	if !dryRun {
+		if !TerminateSession(ctx, entry.PID) {
+			return CloseVerdict{Token: TokenCloseFailed,
+				Detail:   fmt.Sprintf("session %s (pid %d) survived SIGTERM; it is still running", sessionID, entry.PID),
+				ExitCode: 1}
+		}
+	}
+
 	header := fmt.Sprintf("🧹 close-worker · session %s · pid %d · '%s'", sessionID, entry.PID, entry.Name)
 	var lines []string
 	if unanchored {
