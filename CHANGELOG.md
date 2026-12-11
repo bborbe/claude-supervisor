@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- fix: **manager rounds read a task/goal page's state in-process, not through an inline `awk`/`grep`/`sed` pipeline.** The classify and sweep step files now say a page's frontmatter fields, section headings, checkbox counts and section bodies come from `vault-cli task show`/`task get`/`Read`, and `Bash(awk:*)` is removed from the `topic-drive`/`goal-drive` grants so the round cannot reach for it. Inline `awk`+`grep`+`sed` measured **37.5% of a manager round's Bash** (56.4% of round cost) over 8 rounds on `05238d74`; file mtimes stay one batched call. Change set: `commands/topic-drive.md`, `commands/goal-drive.md`, `commands/steps/goal-classify.md`, `commands/steps/sweep.md`, `CHANGELOG.md`. Task: 23a9ec11-be10-4e70-adb6-e17986e02cea
+- fix: **manager rounds read a task/goal page's state in-process, not through an inline `awk`/`grep`/`sed` pipeline.** The classify and sweep step files now say a page's frontmatter fields, section headings, checkbox counts and section bodies come from `vault-cli task show`/`task get`/`Read`; file mtimes stay one batched call. Inline `awk`+`grep`+`sed` measured **37.5% of a manager round's Bash** (56.4% of round cost) over 8 rounds. The `Bash(awk:*)` grants stay — the resolve step needs awk for its own frontmatter read, and `check-subject-write-scope` enforces the grant. Change set: `commands/steps/goal-classify.md`, `commands/steps/sweep.md`, `CHANGELOG.md`. Task: 23a9ec11-be10-4e70-adb6-e17986e02cea
 
 ## v0.451.0
 
