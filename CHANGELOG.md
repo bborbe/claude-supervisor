@@ -8,6 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`session_bound_class` is ported to `pkg/closergatelint`.** The Stop hook's closer lint stays the live caller; the port exists because `closer-daily-reading` re-derives every historical record's class through this function — a detector fix must reach records already on disk — and that reader is now Go. The producer/watcher split is preserved word for word: a Monitor or a `mechanism:`/`observed by`/`via` clause is stripped before classification, while a sub-agent, a `run_in_background` shell, a `CronCreate` or a bare `(ScheduleWakeup …)` slot stays red. Pinned to the Python's own answer over every committed lint fixture (`scripts/tests/testdata/closer-gate-lint-session-bound/golden.jsonl`, 26 rows, all six classes) plus a producer-versus-watcher table. Change set: `pkg/closergatelint/`, `scripts/tests/testdata/closer-gate-lint-session-bound/`, `CHANGELOG.md`.
+
+## v0.447.1
+
 ## v0.450.1
 
 - fix: **`close-worker.py` answers `gone` for a session that already ended, instead of a refusal no verb could resolve.** A session with no registry entry and a stale transcript (older than `LIVE_WINDOW`) had no pane to kill and no work to lose, yet the verb returned `unknown-session-id` — the same token it uses for a session it genuinely cannot resolve — and the comment above it said so: *"No sanctioned verb reaches it yet … this needs an operator decision, not a restart."* The board rendered a Close button on such a card that could never succeed. It now prints `gone` and exits 0, naming what it found, so a caller can clear the stale session marker; `unregistered-live` (fresh transcript) and `unknown-session-id` (no transcript at all — a pod session, or one this host never ran) are unchanged. Change set: `scripts/close-worker.py`, `scripts/tests/test_close_worker.py`, `CHANGELOG.md`.
