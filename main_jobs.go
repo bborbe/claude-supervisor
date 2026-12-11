@@ -908,7 +908,7 @@ func newSessionCensusDailyTickWith(
 	tick := &sessioncensus.DailyTick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
-			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
 		Activity: sessioncensus.ActivityReader{
