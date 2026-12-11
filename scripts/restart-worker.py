@@ -657,7 +657,11 @@ TASK_FRESH_PROMPT_COMMAND = "/vault-cli:work-on-task"
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
 
 
