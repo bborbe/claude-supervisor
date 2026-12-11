@@ -107,6 +107,65 @@ func parsePsTable(out string) PsTable {
 //
 // ⚠️ sid is a PREFIX as well as a full id, because the caller accepts both. A
 // prefix matching two live holders is AMBIGUOUS rather than a guess.
+// HolderIndex answers "does a live process hold this id" from ONE parse of the
+// process table.
+//
+// ⚠️ It exists because HolderFromTable is O(ids × processes) with an allocation
+// per row: the oracle answers every id the store carries (1 478 on 2026-12-11),
+// and calling HolderFromTable per id re-parsed every command line 1 478 times —
+// 7.96 s of an 8 s profile (14.45 %) plus most of the 42.7 % GC it fed.
+type HolderIndex struct {
+	// byTarget maps a lower-cased resume target to the pids holding it, in
+	// table order. Only targets seen at least once appear.
+	byTarget map[string][]string
+}
+
+// NewHolderIndex parses the table once. A nil table yields an index that
+// reports every id as unreadable, matching HolderFromTable.
+func NewHolderIndex(table PsTable) *HolderIndex {
+	index := &HolderIndex{byTarget: make(map[string][]string, len(table))}
+	for _, row := range table {
+		for _, target := range resumeTargets(row[1]) {
+			low := strings.ToLower(target)
+			index.byTarget[low] = append(index.byTarget[low], row[0])
+		}
+	}
+	return index
+}
+
+// Lookup answers one id with HolderFromTable's semantics: exact match first,
+// then a prefix match, ambiguous when more than one target matches.
+func (h *HolderIndex) Lookup(table PsTable, sid string) (OracleHolderState, string) {
+	sid = strings.ToLower(strings.TrimSpace(sid))
+	if sid == "" {
+		return OracleHolderUnreadable, "no session id given"
+	}
+	if table == nil {
+		return OracleHolderUnreadable, "the process table could not be read"
+	}
+	if pids, ok := h.byTarget[sid]; ok {
+		return holderVerdictFor(pids)
+	}
+	// No exact target: fall back to the prefix match HolderFromTable performs.
+	var pids []string
+	for target, targetPids := range h.byTarget {
+		if strings.HasPrefix(target, sid) {
+			pids = append(pids, targetPids...)
+		}
+	}
+	return holderVerdictFor(pids)
+}
+
+func holderVerdictFor(pids []string) (OracleHolderState, string) {
+	if len(pids) == 0 {
+		return OracleHolderNone, "no live process holds it"
+	}
+	if len(pids) > 1 {
+		return OracleHolderAmbiguous, "several live processes hold ids matching it"
+	}
+	return OracleHolderHeld, "live process " + pids[0] + " holds the id"
+}
+
 func HolderFromTable(table PsTable, sid string) (OracleHolderState, string) {
 	sid = strings.ToLower(strings.TrimSpace(sid))
 	if sid == "" {
