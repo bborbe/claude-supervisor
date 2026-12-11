@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.455.1
 
 - test: **`sessionidentity.Read`'s last three pid rows are parity-asserted, closing SC1's per-def floor for `read_registry`.** **`PermissionError` counts as OCCUPIED**, not dead: a pid owned by another user gives EPERM — "exists but is not ours", which is life — so treating it as unoccupied would report another user's live process as absent. The row uses pid 1 and **skips when the test is root**, because `kill(1, 0)` succeeds there and the row would silently exercise the success path instead. **A dead pid is `false`, not `nil`:** the pid is gone, so identity is DECIDED; collapsing it into "cannot tell" would make a dead session indistinguishable from an unreadable one. The row reaps a child and re-probes its pid. **A `bool` pid is a RECORDED DIVERGENCE, not a behaviour to reproduce:** Python's `True` reaches `os.kill(True, 0)` as pid 1 so it comes back `null`, while Go's JSON `true` cannot become an int pid (`asInt` answers not-ok) so `alive` is `false`; the row asserts only what both agree on — the record survives and `alive` is never `true`. Control verified: dropping the `EPERM` arm from `Read` fails the permission row with `alive = false, want nil`. Whole package green under `TZ=UTC`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
