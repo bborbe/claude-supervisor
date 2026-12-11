@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **WezTerm pane routes so attention-controller stops driving panes.** Adds `GET /api/1.0/panes`, `POST /api/1.0/panes/{id}/activate` and `GET|POST /api/1.0/panes/{id}/text`, backed by `pkg.PaneDriver` (list; activate with the cross-window OSC 1337 user-var raise and `wezterm cli activate-pane` fallback; type-text without submit; read-text with `--escapes`). A stale pane id on `activate` maps to 404 via `ErrPaneNotFound`; type/read act on the id directly (a stale one surfaces as the CLI's own error), because the composer reads the pane on every keystroke. Change set: `pkg/pane_driver.go`, `pkg/pane_driver_test.go`, `pkg/handler/panes.go`, `pkg/handler/panes_test.go`, `pkg/handler/handler.go`, `pkg/errors.go`, `main.go`, `README.md` (the four pane rows drop their `(serving side pending)` suffix now that this side serves them), `CHANGELOG.md`. Task: 4ca7d9e6-cded-4e79-802d-357d3beb1bcc
+
 ## v0.450.5
 
 - fix: serve the newest sweep rows/state file instead of the flat path first, so per-family rows stop being shadowed by stale legacy files and `/api/1.0/sweep` no longer answers 503 for subjects the gates are writing; `?vault=<family>` scopes a read to one family and the two 503 reasons are distinguishable
