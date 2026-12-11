@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package gateanswercheck_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/gateanswercheck"
+)
+
+func TestGateAnswerCheck(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "gate-answer-check suite")
+}
+
+const sessionID = "11111111-1111-4111-8111-111111111111"
+
+// fakeDecider returns whatever the spec tells it to, so the CLI and ledger arms can be
+// exercised without the verdict the later slices own.
+type fakeDecider struct {
+	verdict map[string]any
+	calls   []string
+}
+
+func (f *fakeDecider) Decide(_ context.Context, itemID string, _ bool, _ string) (map[string]any, error) {
+	f.calls = append(f.calls, itemID)
+	return f.verdict, nil
+}
+
+var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
+	var (
+		dir     string
+		environ map[string]string
+		stdout  *bytes.Buffer
+		stderr  *bytes.Buffer
+	)
+
+	ginkgo.BeforeEach(func() {
+		dir = ginkgo.GinkgoT().TempDir()
+		environ = map[string]string{"CLAUDE_CODE_SESSION_ID": sessionID}
+		stdout = &bytes.Buffer{}
+		stderr = &bytes.Buffer{}
+	})
+
+	run := func(argv []string, decider gateanswercheck.Decider) int {
+		stdout.Reset()
+		stderr.Reset()
+		return gateanswercheck.Run(context.Background(), gateanswercheck.Config{
+			Environ:    environ,
+			LedgerRoot: dir,
+			Decider:    decider,
+		}, argv, stdout, stderr)
+	}
+
+	ginkgo.DescribeTable("refuses the identity it cannot prove",
+		func(argSelf string, tableEnviron map[string]string, wantRefusal string) {
+			environ = tableEnviron
+			code := run([]string{"--self", argSelf, "--item", "a", "--release"}, &fakeDecider{})
+			gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitRefused))
+			gomega.Expect(stdout.String()).To(gomega.Equal("REFUSED: " + wantRefusal + "\n"))
+		},
+		ginkgo.Entry("a missing session id", sessionID, map[string]string{},
+			"CLAUDE_CODE_SESSION_ID is unset, so this session cannot prove who it is"),
+		ginkgo.Entry("a session id that is not a UUID", sessionID,
+			map[string]string{"CLAUDE_CODE_SESSION_ID": "not-a-uuid"},
+			"CLAUDE_CODE_SESSION_ID is not a session id"),
+		ginkgo.Entry("a --self that does not match the environment", "22222222-2222-4222-8222-222222222222",
+			map[string]string{"CLAUDE_CODE_SESSION_ID": sessionID},
+			"--self does not match CLAUDE_CODE_SESSION_ID; ownership is never taken from an argument"),
+	)
+
+	ginkgo.DescribeTable("refuses a malformed invocation",
+		func(argv []string) {
+			gomega.Expect(run(argv, &fakeDecider{})).To(gomega.Equal(gateanswercheck.ExitRefused))
+			gomega.Expect(stderr.String()).To(gomega.HavePrefix("usage error: "))
+		},
+		ginkgo.Entry("a --by that is not the supervisor's", []string{"--self", sessionID, "--item", "a", "--by", "operator"}),
+		ginkgo.Entry("--release with two items", []string{"--self", sessionID, "--item", "a", "--item", "b", "--release"}),
+		ginkgo.Entry("no --item", []string{"--self", sessionID}),
+		ginkgo.Entry("--answer without --expect", []string{"--self", sessionID, "--item", "a", "--answer"}),
+	)
+
+	ginkgo.It("releases one item, stripping the feed's hst: prefix", func() {
+		code := run([]string{"--self", sessionID, "--item", "hst:abc123", "--release"}, &fakeDecider{})
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.Equal("{\"item_id\":\"abc123\",\"released\":true}\n"))
+	})
+
+	ginkgo.It("prints one verdict line per item and books the answerable ones", func() {
+		decider := &fakeDecider{verdict: map[string]any{
+			"verdict": gateanswercheck.Answerable, "expect": "deadbeef", "why": "",
+		}}
+		code := run([]string{"--self", sessionID, "--item", "one", "--item", "two"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(decider.calls).To(gomega.Equal([]string{"one", "two"}))
+		gomega.Expect(stdout.String()).To(gomega.Equal(
+			"{\"expect\":\"deadbeef\",\"verdict\":\"answerable\",\"why\":\"\"}\n" +
+				"{\"expect\":\"deadbeef\",\"verdict\":\"answerable\",\"why\":\"\"}\n"))
+	})
+
+	ginkgo.It("refuses to answer anything in slice (a)", func() {
+		// The answer arm belongs to a later slice; a port that answered here without the
+		// checks would release a park nothing verified.
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
+		gomega.Expect(stdout.String()).To(gomega.HaveSuffix("NOT_ANSWERED: the answer arm is not ported yet\n"))
+	})
+
+	ginkgo.It("keeps the ledger under the session id and drops it on release", func() {
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Escalate, "why": "not this manager's"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).To(gomega.Equal(gateanswercheck.ExitOK))
+		ledger := filepath.Join(dir, sessionID+".json")
+		data, err := os.ReadFile(ledger)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(string(data)).To(gomega.ContainSubstring(`"one"`))
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one", "--release"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		data, err = os.ReadFile(ledger)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(string(data)).To(gomega.Equal(`{"items":{}}`))
+	})
+
+	ginkgo.It("refuses a ledger key that is not a session id", func() {
+		_, err := gateanswercheck.LedgerPath("../../etc/passwd", dir)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+	})
+})
+
+var _ = ginkgo.Describe("the expect hashes", func() {
+	ginkgo.It("hashes a parked question the way the Python did", func() {
+		question := map[string]any{
+			"request_id": "req-1",
+			"tool_name":  "Bash",
+			"input":      map[string]any{"command": "git status"},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("21c6dd624e5e388ea99f28bc1c5df154704294ea0b7004d5a640ab8ca350a591"))
+	})
+
+	ginkgo.It("hashes a pick card the way the Python did", func() {
+		item := map[string]any{
+			"item_id": "item-1",
+			"payload": "pick — 1. a 2. b",
+			"options": []any{map[string]any{"label": "a"}, map[string]any{"label": "b"}},
+		}
+		gomega.Expect(gateanswercheck.PickHash(item)).
+			To(gomega.Equal("f70241f64869c091ccd1e24c891a881b223175d61c36dc3f60bc879afbac223b"))
+	})
+})
