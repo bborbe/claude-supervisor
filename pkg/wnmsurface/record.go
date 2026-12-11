@@ -32,6 +32,13 @@ type Record struct {
 	// Event names the writer. "Stop" marks a rendered closer panel rather than a
 	// parked gate; anything else is a real tool call waiting.
 	Event string `json:"event"`
+	// ItemID is the attention store's own identifier. An event-log row carries it
+	// so an `open` line and its `close` line can be folded into one record.
+	ItemID string `json:"item_id"`
+	// Replayed marks a row sourced from the event-log fallback rather than the
+	// store — the log is not liveness-filtered, so a consumer must not treat it as
+	// the store's own verdict.
+	Replayed bool `json:"replayed"`
 	// TS is the row's own timestamp, used only for ordering.
 	TS int64 `json:"ts"`
 }
