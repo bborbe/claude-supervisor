@@ -100,7 +100,8 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 	}
 	return Config{
 		StateDir:         pick("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"),
-		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR", "~/.claude/state/sweep-gate-loop"),
+		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR",
+			"~/Library/Application Support/attention-controller/sweep-gate-loop"),
 		ProjectsDir:      pick("MANAGER_TRANSCRIPT_PROJECTS_DIR", "~/.claude/projects"),
 		WorkerManagerDir: workerManager,
 		ScriptsDir: pick(

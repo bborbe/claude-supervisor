@@ -37,6 +37,12 @@ import subprocess
 import sys
 
 STATE = os.path.expanduser("~/.claude/state")
+#: The gate-loop tree belongs to attention-controller, whose notify job writes it, so it
+#: lives in that service's own state root rather than the shared `~/.claude/state`.
+GATE_LOOP_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_GATE_LOOP_STATE_DIR")
+    or "~/Library/Application Support/attention-controller/sweep-gate-loop"
+)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -145,7 +151,7 @@ def resolve_subject(args, sid, vcfg):
 # ---------------------------------------------------------------- 2. digest
 
 def reset_digest(subject, vault, dry):
-    path = os.path.join(STATE, "sweep-gate-loop", vault.lower(), f"{slug(subject)}.json")
+    path = os.path.join(GATE_LOOP_DIR, vault.lower(), f"{slug(subject)}.json")
     if not os.path.exists(path):
         return [f"  before   {path} absent", "  after    absent — next tick is a first-run full sweep"]
     data = read_json(path)

@@ -66,6 +66,11 @@ import argparse, json, os, plistlib, re, subprocess, sys, time
 from datetime import datetime
 
 STATE = os.path.expanduser(os.environ.get("STOP_PROBE_STATE_DIR", "~/.claude/state"))
+#: The gate-loop tree belongs to attention-controller, whose notify job writes it.
+GATE_LOOP_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_GATE_LOOP_STATE_DIR")
+    or "~/Library/Application Support/attention-controller/sweep-gate-loop"
+)
 INTERPRETERS = {"bash", "sh", "zsh", "dash", "python", "python3"}
 GATE_SCRIPTS = {"sweep-gate.py", "sweep-gate-ledger-loop.sh"}
 LAUNCHD_LABEL = "com.bborbe.sweep-gate-notify"
@@ -86,7 +91,7 @@ def gate_file(vault: str, subject: str, ext: str) -> str:
     """
     if not vault or not subject:
         return ""
-    return os.path.join(STATE, "sweep-gate-loop", vault.lower(), f"{slug(subject)}.{ext}")
+    return os.path.join(GATE_LOOP_DIR, vault.lower(), f"{slug(subject)}.{ext}")
 
 
 def read_json(path: str) -> dict:

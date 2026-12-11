@@ -282,7 +282,8 @@ EXIT_UNRESOLVED = 3
 # `topic-keepalive.py` restart a healthy manager. Scope is the `goal--` branch only:
 # the topic and fleet tiers still arm their own cadence.
 GATE_LOOP_STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_GATE_LOOP_STATE_DIR", "~/.claude/state/sweep-gate-loop")
+    os.environ.get("MANAGER_GATE_LOOP_STATE_DIR")
+    or "~/Library/Application Support/attention-controller/sweep-gate-loop"
 )
 GATE_ALIVE = 1800  # seconds: the loop is alive if ANY subject heartbeat is this fresh
 GATE_SUBJECT_FRESH = 7200  # seconds: a subject's own heartbeat this old is not being ticked

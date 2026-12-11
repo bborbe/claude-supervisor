@@ -103,12 +103,15 @@ class Digest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self._state = reset.STATE
+        self._gate_loop = reset.GATE_LOOP_DIR
         reset.STATE = self.tmp
-        os.makedirs(os.path.join(self.tmp, "sweep-gate-loop", "myvault"))
-        self.path = os.path.join(self.tmp, "sweep-gate-loop", "myvault", "my-topic.json")
+        reset.GATE_LOOP_DIR = os.path.join(self.tmp, "sweep-gate-loop")
+        os.makedirs(os.path.join(reset.GATE_LOOP_DIR, "myvault"))
+        self.path = os.path.join(reset.GATE_LOOP_DIR, "myvault", "my-topic.json")
 
     def tearDown(self):
         reset.STATE = self._state
+        reset.GATE_LOOP_DIR = self._gate_loop
 
     def test_rewrites_digest_keeps_busy_since(self):
         with open(self.path, "w") as fh:

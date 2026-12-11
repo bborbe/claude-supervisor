@@ -2401,7 +2401,8 @@ def loop_snapshot_path(vault: str, subject: str) -> str:
     the loop elsewhere is compared against the loop it actually runs.
     """
     base = os.path.expanduser(
-        os.environ.get("SWEEP_GATE_BASE", "~/.claude/state/sweep-gate-loop")
+        os.environ.get("SWEEP_GATE_BASE")
+        or "~/Library/Application Support/attention-controller/sweep-gate-loop"
     )
     vname = os.path.basename(os.path.normpath(vault)).lower()
     return os.path.join(base, vname, f"{slug(subject)}.snapshot.json")

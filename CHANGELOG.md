@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `sweep-gate-loop` is read from attention-controller's state root — `pkg/managerliveness`'s `GateLoopStateDir` default, `manager-liveness.py`, `manager-predispatch.py` (`SWEEP_GATE_BASE`), `reset.py` and `stop-probe.py` all resolve `~/Library/Application Support/attention-controller/sweep-gate-loop`, because that tree's writer is the controller's notify job. Every env override still wins (`MANAGER_GATE_LOOP_STATE_DIR`, `SWEEP_GATE_BASE`). The live `~/.claude/scripts/sweep-gate-adhoc.py` reads the new path with a fallback to the old one, so no window opens between the controller deploy and this plugin reload. Change set: `pkg/managerliveness/liveness.go`, `scripts/manager-liveness.py`, `scripts/manager-predispatch.py`, `scripts/reset.py`, `scripts/stop-probe.py`, `scripts/tests/test_reset.py`, `scripts/tests/test_stop_probe.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: split the global `-sweep-gate-topics` on commas, not semicolons — the family expansion received the whole list as one topic, so the daemon logged `configured=1` and five configured subjects were never ticked (their sweep routes answered 503)
 
 - fix: `keeper-census` moves out of `~/.claude/state` — `scripts/keeper-census.py`'s `STATE_DIR` now resolves `$XDG_STATE_HOME/claude-supervisor/keeper-census` (default `~/.local/state/…`); `KEEPER_CENSUS_DIR` still wins. Its importer `census-manager-mode.py` follows automatically because it loads the module rather than rebuilding the path, and the `pkg/fleetkeeper` hit is prose. Change set: `scripts/keeper-census.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F

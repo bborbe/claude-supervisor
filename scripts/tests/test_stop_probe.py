@@ -73,7 +73,7 @@ class GateFileTest(unittest.TestCase):
     def test_resolves_per_vault_heartbeat(self):
         self.assertEqual(
             probe.gate_file("myvault", "Manager Layer", "heartbeat"),
-            os.path.join(probe.STATE, "sweep-gate-loop", "myvault", "manager-layer.heartbeat"),
+            os.path.join(probe.GATE_LOOP_DIR, "myvault", "manager-layer.heartbeat"),
         )
 
     def test_lowercases_a_display_case_vault(self):
@@ -92,7 +92,7 @@ class GateFileTest(unittest.TestCase):
         )
 
     def test_tick_and_ledger_are_siblings_of_the_heartbeat(self):
-        base = os.path.join(probe.STATE, "sweep-gate-loop", "myvault")
+        base = os.path.join(probe.GATE_LOOP_DIR, "myvault")
         self.assertEqual(probe.gate_file("myvault", "Manager Layer", "tick.txt"),
                          os.path.join(base, "manager-layer.tick.txt"))
         self.assertEqual(probe.gate_file("myvault", "Manager Layer", "ledger.txt"),
@@ -168,12 +168,15 @@ class MainEndToEndTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self._state = probe.STATE
+        self._gate_loop = probe.GATE_LOOP_DIR
         probe.STATE = self.tmp
+        probe.GATE_LOOP_DIR = os.path.join(self.tmp, "sweep-gate-loop")
         os.makedirs(os.path.join(self.tmp, "worker-manager"))
         self.record({"subject": "Scratch Subject", "vault": "myvault", "branch": "topic"})
 
     def tearDown(self):
         probe.STATE = self._state
+        probe.GATE_LOOP_DIR = self._gate_loop
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def record(self, payload):
@@ -194,7 +197,7 @@ class MainEndToEndTest(unittest.TestCase):
 
     def test_absent_gate_reports_missing_and_names_the_path(self):
         text = self.run_probe()
-        want = os.path.join(self.tmp, "sweep-gate-loop", "myvault", "scratch-subject.heartbeat")
+        want = os.path.join(probe.GATE_LOOP_DIR, "myvault", "scratch-subject.heartbeat")
         self.assertIn(f"MISSING {want}", text)
         self.assertIn("ABSENT", text)
 
