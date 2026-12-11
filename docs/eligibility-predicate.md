@@ -109,10 +109,13 @@ this one's.)
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
 opened is not reopened after a Stop until the flag sets `running` again. The
-stop-marker, stand-down and clear-flag steps are gone, and so are the legacy
-`stopped`/`stop_date`/`.stopped` readers (this branch); only the files and page
-fields remain for [[Cutover Sets running on Every Open Session and Deletes the
-.stopped Files]] to delete.
+stop-marker, stand-down and clear-flag steps are gone from the Go path, and so
+are its legacy `stopped`/`stop_date`/`.stopped` readers (this branch). ⚠️ That
+is the **Go** stop path only: the Python readers named above — the task tier's
+`standdown-order.py` readers and `open-queue.py`'s `claude-wrapper
+manager-liveness --json` subject guard — still read the mark. Only the files and
+page fields remain for [[Cutover Sets running on Every Open Session and Deletes
+the .stopped Files]] to delete.
 The two mechanisms to keep a row down are a future `defer_date` and
 `status: hold`.
 
