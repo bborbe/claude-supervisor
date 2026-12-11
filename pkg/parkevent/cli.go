@@ -5,6 +5,7 @@
 package parkevent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -100,6 +101,20 @@ func runVaultCLI(ctx context.Context, args ...string) (string, string, int, erro
 		return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
 	}
 	return stdout.String(), stderr.String(), -1, err
+}
+
+// ScriptRunner adapts the Go implementation to the daemon's script-runner seam.
+//
+// `pkg.NewParkEventDue` and `pkg.NewParkEventRelease` take a
+// `func(ctx, args...) (stdout, exitCode, error)`; this closure satisfies it with
+// the in-process implementation, so those two constructors keep their shape and
+// the only thing that changes is what runs behind them.
+func ScriptRunner(deps *Deps) func(ctx context.Context, args ...string) (string, int, error) {
+	return func(ctx context.Context, args ...string) (string, int, error) {
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(ctx, deps, args, &stdout, &stderr)
+		return stdout.String(), code, nil
+	}
 }
 
 // RunCLI is the binary's entry point: argv without the program name.

@@ -33,6 +33,25 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "park-nudge.py"
+REPO_ROOT = HERE.parent.parent
+
+
+def setUpModule():
+    """Build the Go `park-event` binary once and point the shim at it.
+
+    The threshold, the watch list and the future check now come from
+    `cmd/park-event`, not from a Python module beside the script, so the suite
+    needs the binary rather than a source file. `PARK_EVENT_BIN` is the shim's
+    override; a caller that already set it keeps its own build.
+    """
+    if os.environ.get("PARK_EVENT_BIN"):
+        return
+    out = pathlib.Path(tempfile.mkdtemp(prefix="park-event-bin-")) / "park-event"
+    subprocess.run(
+        ["go", "build", "-o", str(out), "./cmd/park-event"],
+        cwd=str(REPO_ROOT), check=True,
+    )
+    os.environ["PARK_EVENT_BIN"] = str(out)
 FIXTURE = json.loads((HERE / "fixtures" / "park-nudge-activity.json").read_text())
 OVER = "aaaaaaaa-0000-4000-8000-000000000031"
 WITHIN = "bbbbbbbb-0000-4000-8000-000000000012"
@@ -208,8 +227,7 @@ class ParkNudgeTest(_NudgeBase):
         p = self.run_script(FIXTURE["threshold"],
                             extra_env={"VAULT_CLI_SCRIPTS": str(fake), "HOME": str(home)})
         msg = self.nudges(p)[0].split(" :: ", 1)[1]
-        park_event = home / ".claude/plugins/marketplaces/claude-supervisor/scripts/park-event.py"
-        self.assertIn(f"{park_event} register --task 'Task {OVER[:8]}'", msg)
+        self.assertIn(f"`park-event register --task 'Task {OVER[:8]}'", msg)
         self.assertIn("--recheck", msg)
         self.assertIn("`defer_date`", msg)
         self.assertIn("ISO-8601 with offset", msg)
@@ -249,14 +267,15 @@ class ParkNudgeTest(_NudgeBase):
             (d / script).write_text("")
         env = {"HOME": str(home), "VAULT_CLI_SCRIPTS": ""}
         msg = self.nudges(self.run_script(FIXTURE["threshold"], extra_env=env))[0].split(" :: ", 1)[1]
-        park_event = f"{home}/.claude/plugins/marketplaces/claude-supervisor/scripts/park-event.py"
         self_exit = f"{home}/.claude/plugins/marketplaces/vault-cli/scripts/session-self-exit.py"
-        self.assertTrue(pathlib.Path(park_event).is_file(), "the park-event path must resolve")
         self.assertTrue(pathlib.Path(self_exit).is_file(), "the self-exit path must resolve")
-        self.assertIn(f"`python3 {park_event} register", msg)
+        # park-event is a bare binary on PATH now, so it carries no path at all —
+        # the strongest form of "no version segment".
+        self.assertIn("`park-event register", msg)
+        self.assertNotIn("park-event.py", msg)
         self.assertIn(f"`python3 {self_exit}`", msg)
         handed = re.findall(r"python3 (\S+\.py)", msg)
-        self.assertEqual(sorted(handed), sorted([park_event, self_exit]), msg)
+        self.assertEqual(sorted(handed), [self_exit], msg)
         for path in handed:
             self.assertIsNone(re.search(r"/\d+\.\d+\.\d+/", path), path)
 
@@ -318,9 +337,16 @@ class ParkNudgeTest(_NudgeBase):
         self.assertIn("ledger unreadable", p.stdout)
 
     def test_threshold_is_read_from_park_event(self):
+        """The number has ONE home — `park-event threshold` — and is never restated
+        here. The script calls the shim; the shim calls the binary; the binary
+        holds the constant. A literal in either Python file is the defect."""
         src = SCRIPT.read_text()
-        self.assertIn("PARK_THRESHOLD_SECONDS", src)
+        self.assertIn("threshold_seconds()", src)
         self.assertNotIn("15 * 60", src)
+        self.assertNotIn("900", src)
+        api = (HERE.parent / "park_event_api.py").read_text()
+        self.assertIn('"threshold", "--seconds"', api)
+        self.assertNotIn("15 * 60", api)
 
 
 class ManagerTierTest(_NudgeBase):

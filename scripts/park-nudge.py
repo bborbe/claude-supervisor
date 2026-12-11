@@ -17,7 +17,7 @@ round's keep-alive leg runs beside the park-watch resume.
 
 WHAT IT SELECTS. A row is a candidate when its `watching_min` — the span from
 the first `🟡 WAITING` closer of its CURRENT watching episode, published by
-`session-activity.py` — exceeds `park-event.py`'s threshold. The comparison is
+`session-activity.py` — exceeds `park-event`'s threshold. The comparison is
 strict: 15 min is inside the allowance, 16 is not.
 
 ⚠️ THE DURATION IS THE GATE, NOT THE BUCKET. `session-activity.py` awards the
@@ -41,7 +41,7 @@ not reset on a re-arm. The emitted line keeps its `quiet <N>m` field name for
 compatibility with the round's parser, but N is the watching-state duration.
 
 ⚠️ THE MANAGER TIER IS NEVER A CANDIDATE, HOWEVER LONG IT HAS WAITED. The park this
-script asks for is a WORKER mechanism: `park-event.py register` binds an event key
+script asks for is a WORKER mechanism: `park-event register` binds an event key
 to an ANCHORED TASK and writes a `defer_date`, and a manager has no anchored task —
 so the request is inapplicable to it rather than merely unwise. The harm is
 specific and it is the pane: a goal manager's whole wake path is the detached
@@ -74,7 +74,7 @@ instead of a `"<your anchored task>"` placeholder. No anchor counts
 `<n> unanchored-skipped`; a FAILED search counts `<n> anchor-unknown` and nudges
 nothing, because a search that errored proves no absence.
 
-⚠️ A ROW WITH A REGISTERED FUTURE PARK EVENT IS NEVER A CANDIDATE. `park-event.py
+⚠️ A ROW WITH A REGISTERED FUTURE PARK EVENT IS NEVER A CANDIDATE. `park-event
 register` already bound the wait to an anchored task and wrote a `defer_date`, so the
 park this nudge exists to enforce is DONE — re-asking every round burns a turn for the
 whole wait. The row is excluded by its park event, and the skip is recorded as a
@@ -86,10 +86,11 @@ the nudge. ⚠️ An EXPIRED park event is NOT a park: the recheck has passed, t
 due, and it stays a candidate — a blanket `if the sid has any park_event: exclude`
 skips the due row too and is the defect this gate must not introduce.
 
-⚠️ HANDED-OVER PATHS ARE THE MARKETPLACE CLONES. `park-event.py` and
-`session-self-exit.py` are named by their unversioned marketplace paths, never by
-this process's cache dir (the SENDER's loaded version) or the newest installed
-cache version — both go stale for a recipient on another version.
+⚠️ A HANDED-OVER COMMAND NAMES NO VERSION. `park-event` is a bare binary on the
+recipient's `PATH` (`~/.local/bin/park-event`, installed by `make install-park-event`);
+`session-self-exit.py` is named by its unversioned marketplace path. Never this
+process's cache dir (the SENDER's loaded version) or the newest installed cache
+version — both go stale for a recipient on another version.
 
 SUPPRESSION: ONE NUDGE PER WATCHING EPISODE. Keyed on the session id AND the
 episode's first-closer timestamp (`watching_since`), never on the duration —
@@ -152,7 +153,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PARK_EVENT = HERE / "park-event.py"
+PARK_EVENT_API = HERE / "park_event_api.py"
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
 #: manager-tier read. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
@@ -198,27 +199,30 @@ EXIT_OK = 0
 EXIT_UNKNOWN = 2
 
 
-def threshold_seconds() -> int:
-    """The park threshold, read from its one home and never restated here."""
-    spec = importlib.util.spec_from_file_location("park_event", PARK_EVENT)
+def _park_event_api():
+    """The Go binary's three facts, loaded once per call from the shim beside us."""
+    spec = importlib.util.spec_from_file_location("park_event_api", PARK_EVENT_API)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return int(mod.PARK_THRESHOLD_SECONDS)
+    return mod
+
+
+def threshold_seconds() -> int:
+    """The park threshold, read from its one home and never restated here."""
+    return int(_park_event_api().threshold_seconds())
 
 
 def future_park_parks() -> dict:
     """`sid -> future recheck instant` for every row a LIVE park watch covers.
 
-    Reads `park-event.py`'s store through its own API — `all_watches` and
-    `is_future` — never a second copy of the path or the instant parse. A watch
+    Reads the park-event store through the Go binary's own `list --json` and
+    `is_future` — never a second copy of the path or the record shape. A watch
     whose `recheck_at` is in the PAST is not a park (the row is due), so it is
     omitted and the row stays a candidate. `all_watches` returns corrupt record
     names rather than raising, so a corrupt record is skipped, not allowed to
     unpark every session it named.
     """
-    spec = importlib.util.spec_from_file_location("park_event", PARK_EVENT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _park_event_api()
     parks = {}
     records, _corrupt = mod.all_watches()
     for record in records:
@@ -273,7 +277,7 @@ def manager_tier(row: dict, sessions: dict, slugs: set, now: float):
     """(is_manager, why) for one reading row. The tier test, then the `--state` guard.
 
     ⚠️ **The order is the fix, not a detail.** A manager-tier session has no anchored
-    task, so `park-event.py register` and `defer_date` have nothing to bind to — the
+    task, so `park-event register` and `defer_date` have nothing to bind to — the
     worker park mechanism is inapplicable to it at all, and no `--state` value can
     make it applicable. `OK` is the NORMAL state of a healthy armed manager, so a
     guard that skipped only `SLEEPING` / `STOPPED` would still have nudged the common
@@ -324,15 +328,15 @@ def _home() -> Path:
 
 
 def park_event_handover_path() -> str:
-    """The `park-event.py` path handed to the RECIPIENT — the marketplace clone.
+    """The command handed to the RECIPIENT.
 
-    ⚠️ **Never `PARK_EVENT`.** That is this process's own `HERE`, a cache dir pinned
-    to the version the SENDER loaded, so it is stale for every recipient on another
-    version — measured 2026-11-14, an order handed `…/0.308.1/…` while `0.309.2` was
-    installed. The marketplace clone carries no version segment and survives every
-    release, whatever version the recipient loads."""
-    return str(_home() / ".claude" / "plugins" / "marketplaces" / "claude-supervisor"
-               / "scripts" / "park-event.py")
+    ⚠️ **A bare binary name, resolved from the recipient's `PATH`.** It used to be
+    the marketplace clone's script path, pinned to the version the SENDER
+    loaded and stale for every recipient on another version — measured 2026-11-14,
+    an order handed `…/0.308.1/…` while `0.309.2` was installed. The Go binary is
+    installed once at `~/.local/bin/park-event` by `make install-park-event` and
+    carries no version segment to go stale."""
+    return "park-event"
 
 
 def self_exit_path() -> str:
@@ -384,7 +388,7 @@ def nudge_text(row: dict, minutes: int, limit_min: int, exit_script: str, task_n
     return (
         f"PARK NOW: you have sat `watching` {minutes} min (limit {limit_min} min) on: {waits}. "
         f"A machine wait over {limit_min} min parks and exits; it never holds a slot. "
-        f"(a) Register the wait: `python3 {park_event_handover_path()} register --task {task} "
+        f"(a) Register the wait: `{park_event_handover_path()} register --task {task} "
         f"--event \"<the event you wait on>\" --recheck \"<re-check TIME, ISO-8601 with offset, "
         f"e.g. 2026-11-04T23:45:00+01:00>\"`. "
         f"(b) Set `defer_date` to that re-check TIME with its offset: register writes it; confirm with "
@@ -516,7 +520,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
                 nxt[sid] = prev
             continue
         # ⚠️ THE PARK-EVENT GATE, before the unmeasured-`watching_min` skip. A row
-        # `park-event.py register` already parked has the wait bound to an anchored
+        # `park-event register` already parked has the wait bound to an anchored
         # task and a `defer_date` written; re-asking it to park is the defect. The
         # gate precedes the unmeasured skip so a row the instrument cannot measure
         # this round is still excluded by its park event rather than falling through.
@@ -620,7 +624,7 @@ def main(argv=None) -> int:
 
     state = Path(a.state).expanduser()
     try:
-        # The threshold's one home. A missing or unreadable park-event.py is a
+        # The threshold's one home. A missing or unreadable `park-event` binary is a
         # broken install, and a traceback would read as a crash rather than the
         # "could not decide" this line reports.
         limit_s = threshold_seconds()
