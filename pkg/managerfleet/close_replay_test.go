@@ -41,6 +41,9 @@ var replayableGuards = map[string]bool{
 	"gate-held":          true,
 	"self-close":         true,
 	"plain-close":        true,
+	"task-unresolved":    true,
+	"task-not-terminal":  true,
+	"unanchored-closed":  true,
 }
 
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
@@ -153,6 +156,7 @@ func materializeCloseFixture(root string, env map[string]any) managerfleet.Close
 		RegistryDir: registryDir,
 		ProjectsDir: filepath.Join(root, "projects"),
 		Store:       emptyStore,
+		Anchor:      buildFixtureAnchor(env),
 	}
 	if holds, ok := env["holds"]; ok {
 		blob, err := json.Marshal(holds)
@@ -197,4 +201,74 @@ func emptyStore(path string) (any, error) {
 		return []any{}, nil
 	}
 	return nil, nil
+}
+
+// fixtureAnchor answers the two anchor facts from a fixture's `env`.
+type fixtureAnchor struct {
+	carried  map[string]bool
+	open     map[string]bool
+	complete bool
+}
+
+func (f fixtureAnchor) Sessions(context.Context) (map[string]bool, bool) {
+	return f.carried, f.complete
+}
+
+func (f fixtureAnchor) Open(_ context.Context, sessionID string) bool {
+	return f.open[sessionID]
+}
+
+// buildFixtureAnchor derives the anchor facts from the fixture's vault config and
+// task files. A vault whose `tasks_dir` is null contributes nothing, which is the
+// unproven case — the search covered nothing.
+func buildFixtureAnchor(env map[string]any) managerfleet.AnchorReader {
+	config, _ := env["vault_config"].([]any)
+	complete := len(config) > 0
+	for _, raw := range config {
+		entry, _ := raw.(map[string]any)
+		if entry["tasks_dir"] == nil {
+			complete = false
+		}
+	}
+	carried := map[string]bool{}
+	open := map[string]bool{}
+	if vaults, ok := env["vaults"].(map[string]any); ok {
+		for _, content := range vaults {
+			text, _ := content.(string)
+			sessionID, status := frontmatterSessionStatus(text)
+			if sessionID == "" {
+				continue
+			}
+			carried[sessionID] = true
+			switch status {
+			case "completed", "aborted", "hold":
+				// Terminal: the task permits the close.
+			default:
+				open[sessionID] = true
+			}
+		}
+	}
+	return fixtureAnchor{carried: carried, open: open, complete: complete}
+}
+
+// frontmatterSessionStatus reads the two keys the guards need.
+func frontmatterSessionStatus(text string) (string, string) {
+	if !strings.HasPrefix(text, "---") {
+		return "", ""
+	}
+	end := strings.Index(text[3:], "\n---")
+	if end < 0 {
+		return "", ""
+	}
+	var sessionID, status string
+	for _, line := range strings.Split(text[3:3+end], "\n") {
+		line = strings.TrimSpace(line)
+		if value, ok := strings.CutPrefix(line, "claude_session_id:"); ok {
+			sessionID = strings.TrimSpace(value)
+		}
+		if value, ok := strings.CutPrefix(line, "status:"); ok {
+			status = strings.TrimSpace(value)
+		}
+	}
+	return sessionID, status
 }

@@ -28,7 +28,25 @@ const (
 	TokenDirtyWorktree    = "dirty-worktree"
 	TokenGateHeld         = "gate-held"
 	TokenGateUnanswerable = "gate-unanswerable"
+	TokenTaskUnresolved   = "task-unresolved"
+	TokenTaskNotTerminal  = "task-not-terminal"
+	TokenUnanchoredClosed = "unanchored-closed"
 )
+
+// AnchorReader answers the two facts the task guards need.
+//
+// They are SEPARATE because they are different questions: "does any page carry
+// this session" decides `unanchored-closed`, while "is that page non-terminal"
+// decides `task-not-terminal`. A completed task is anchored AND terminal — it
+// permits the close — so a reader that only reported non-terminal pages would
+// report every finished session as unanchored.
+type AnchorReader interface {
+	// Sessions returns every session id a page carries, whatever its status, and
+	// whether the search was complete. Incomplete is the unproven case.
+	Sessions(ctx context.Context) (carried map[string]bool, complete bool)
+	// Open reports whether that session's page is non-terminal.
+	Open(ctx context.Context, sessionID string) bool
+}
 
 // CloseDeps is what one close invocation reads. Every directory is explicit so a
 // test can point at a fabricated tree rather than the live fleet.
@@ -41,6 +59,10 @@ type CloseDeps struct {
 	ProjectsDir string
 	// Store reads the attention store.
 	Store StoreGetter
+	// Anchor reports the session ids carrying a non-terminal page. Nil skips the
+	// task guards — a caller that has not wired it must not be told a session is
+	// unanchored on no evidence.
+	Anchor AnchorReader
 	// SelfSessionID is the caller's own session id, from its environment.
 	SelfSessionID string
 	// Now is the clock, injected so a test never races the wall.
@@ -136,14 +158,42 @@ func RunClose(
 			Detail: fmt.Sprintf("session %s holds a gate no channel can release (%s)", sessionID, closer), ExitCode: 1}
 	}
 
-	// ⚠️ The live-workers guard and the task guards are NOT ported. The close
-	// outcome below is the DRY-RUN shape only: nothing is signalled, and a real
-	// close must not be wired to it.
+	// Task guards. The anchor reader filters terminal statuses out, so a hit means
+	// this session's task is still open; an ERROR means the search proved nothing,
+	// which is not the same as "nothing anchors it".
+	unanchored := false
+	if deps.Anchor != nil {
+		carried, complete := deps.Anchor.Sessions(ctx)
+		if !complete {
+			// Absent evidence is not evidence of a finished task — fail closed.
+			return CloseVerdict{Token: TokenTaskUnresolved,
+				Detail:   fmt.Sprintf("no page could be searched for session %s; absence is unproven", sessionID),
+				ExitCode: 1}
+		}
+		if carried[sessionID] {
+			if deps.Anchor.Open(ctx, sessionID) {
+				return CloseVerdict{Token: TokenTaskNotTerminal,
+					Detail:   fmt.Sprintf("session %s still holds a non-terminal task; a close needs a terminal status", sessionID),
+					ExitCode: 1}
+			}
+			// Anchored AND terminal: the task permits the close.
+		} else {
+			unanchored = true
+		}
+	}
+
+	// ⚠️ The live-workers guard and the real close are NOT ported. The outcome
+	// below is the DRY-RUN shape only: nothing is signalled.
 	header := fmt.Sprintf("🧹 close-worker · session %s · pid %d · '%s'", sessionID, entry.PID, entry.Name)
-	lines := []string{header}
+	var lines []string
+	if unanchored {
+		// The token precedes the header, so the caller's machine-parsed first line
+		// is the outcome, not the human line.
+		lines = append(lines, TokenUnanchoredClosed)
+	}
+	lines = append(lines, header)
 	// `self-close` prints AFTER the header — measured by running both shapes; the
-	// token set is what separates this outcome from a plain close, since the first
-	// line is identical.
+	// token set is what separates this outcome from a plain close.
 	if selfClose {
 		lines = append(lines, "self-close")
 	}
