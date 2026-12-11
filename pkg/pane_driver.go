@@ -1,0 +1,287 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strconv"
+	"time"
+
+	"github.com/bborbe/errors"
+	"github.com/golang/glog"
+)
+
+// PaneRecord is one WezTerm pane reduced to the fields a consumer reads.
+//
+// ⚠️ PaneID is a lease, not an identifier: WezTerm renumbers and reuses it across
+// tab moves and restarts, so a caller resolves it against the LIVE listing rather
+// than trusting a value it stored earlier. TTYName is read for one reason — the
+// OSC 1337 escape that activates a pane across OS windows must be written to the
+// pane's own tty — and it is a device path, never a credential and never a title.
+type PaneRecord struct {
+	PaneID  int    `json:"pane_id"`
+	Title   string `json:"title"`
+	TTYName string `json:"tty_name"`
+}
+
+// PaneDriver lists, activates, reads and types into WezTerm panes.
+//
+// It is the single owner of the WezTerm CLI in this process. attention-controller
+// holds no pane code of its own: it reaches every pane fact and action through the
+// routes built over this interface (see handler.Panes / handler.Pane), so exactly
+// one daemon moves a pane.
+//
+// Every failure is an error, never an empty result. "No panes" and "could not
+// ask" are different facts, and only the first licenses a claim about a pane: an
+// empty listing read successfully proves a recorded pane is gone, while a failed
+// read proves nothing.
+type PaneDriver interface {
+	// List returns the live panes in listing order.
+	List(ctx context.Context) ([]PaneRecord, error)
+	// Activate brings paneID forward, raising the OS window across windows.
+	// It resolves paneID against the live listing first, so a stale id activates
+	// nothing and says so.
+	Activate(ctx context.Context, paneID int) error
+	// TypeText writes text into the pane WITHOUT submitting it. The caller sends
+	// Enter separately, once the text is drawn: sent as one burst the TUI swallows
+	// the carriage return and leaves the answer unsubmitted.
+	TypeText(ctx context.Context, paneID int, text string) error
+	// ReadText returns the pane's visible text, with SGR/OSC escapes when escapes
+	// is set. The composer classifier needs the escapes to tell a faint suggestion
+	// from a human's draft.
+	ReadText(ctx context.Context, paneID int, escapes bool) (string, error)
+}
+
+const (
+	// paneListTimeout bounds one `wezterm cli list` subprocess. Without it the
+	// call inherits a caller context that is routinely deadline-free, and a wedged
+	// mux parks the request indefinitely.
+	paneListTimeout = 3 * time.Second
+	// paneCallTimeout bounds one `get-text` / `send-text` call.
+	paneCallTimeout = 2 * time.Second
+	// paneActivateTimeout bounds a whole activation, so no single jump outlives the
+	// request that asked for it.
+	paneActivateTimeout = 5 * time.Second
+	// raiseVarName is the WezTerm user-var whose change fires the hook in
+	// ~/.config/wezterm/wezterm.lua, which runs pane:activate() + window:focus()
+	// with the real window object in hand.
+	raiseVarName = "raise"
+)
+
+// weztermBinaryCandidates are where the WezTerm CLI is looked for, in order. PATH
+// first (portable); the macOS app bundle as the fallback, because it is not on the
+// launchd job's PATH and a PATH-only lookup fails in the deployed configuration
+// while succeeding in an interactive shell.
+var weztermBinaryCandidates = []string{
+	"wezterm",
+	"/Applications/WezTerm.app/Contents/MacOS/wezterm",
+}
+
+// NewWeztermPaneDriver creates the driver over the wezterm binary. bin defaults to
+// "wezterm" when empty.
+func NewWeztermPaneDriver(bin string) PaneDriver {
+	if bin == "" {
+		bin = "wezterm"
+	}
+	return &weztermPaneDriver{bin: bin}
+}
+
+type weztermPaneDriver struct {
+	bin string
+}
+
+// resolveBinary returns the first candidate that resolves to an executable.
+func resolveBinary(ctx context.Context, bin string) (string, error) {
+	candidates := []string{bin}
+	if bin == "wezterm" {
+		candidates = weztermBinaryCandidates
+	}
+	for _, candidate := range candidates {
+		if path, err := exec.LookPath(candidate); err == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New(ctx, "wezterm not found on PATH or in the macOS app bundle")
+}
+
+// List runs `wezterm cli --no-auto-start list --format json`.
+//
+// ⚠️ --no-auto-start: without it, a GUI whose socket file vanished makes every
+// listing spawn a stray wezterm-mux-server, which then answers as the pane source
+// and marks every recorded pane unroutable. Failing the listing instead renders
+// panes absent, which is true.
+func (d *weztermPaneDriver) List(ctx context.Context) ([]PaneRecord, error) {
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, paneListTimeout)
+	defer cancel()
+	// #nosec G204 -- binary is resolved from the fixed, compile-time candidate list
+	// via exec.LookPath, so neither a caller nor request input can reach it.
+	output, err := exec.CommandContext(
+		ctx, binary, "cli", "--no-auto-start", "list", "--format", "json",
+	).Output()
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "list wezterm panes failed")
+	}
+	var panes []PaneRecord
+	if err := json.Unmarshal(output, &panes); err != nil {
+		return nil, errors.Wrap(ctx, err, "parse wezterm pane listing failed")
+	}
+	return panes, nil
+}
+
+// Activate brings paneID forward.
+//
+// The raise happens INSIDE WezTerm rather than through `wezterm cli`: that CLI
+// cannot cross OS windows, and macOS Accessibility cannot focus WezTerm's windows
+// at all. Writing the OSC 1337 SetUserVar escape to the pane's own tty fires the
+// user-var hook in wezterm.lua, which has the real window object and can call
+// window:focus(). WezTerm's own `activate-pane` is the same-window fallback.
+func (d *weztermPaneDriver) Activate(ctx context.Context, paneID int) error {
+	ctx, cancel := context.WithTimeout(ctx, paneActivateTimeout)
+	defer cancel()
+	panes, err := d.List(ctx)
+	if err != nil {
+		return errors.Wrap(ctx, err, "list panes failed")
+	}
+	var target *PaneRecord
+	for i := range panes {
+		if panes[i].PaneID == paneID {
+			target = &panes[i]
+			break
+		}
+	}
+	if target == nil {
+		return errors.Wrapf(ctx, ErrPaneNotFound, "pane %d is not a live pane", paneID)
+	}
+	if !d.raise(ctx, *target) {
+		if err := d.activatePane(ctx, paneID); err != nil {
+			return err
+		}
+	}
+	// The app activation is best-effort and must NOT turn a written escape into a
+	// reported failure: the pane is already active inside WezTerm, and a failure
+	// here degrades to "focused inside WezTerm", never to "the jump failed".
+	d.raiseApp(ctx)
+	return nil
+}
+
+// raise writes the OSC 1337 SetUserVar escape to the pane's tty. Returns false
+// when the escape was not written; the caller falls back.
+func (d *weztermPaneDriver) raise(ctx context.Context, target PaneRecord) bool {
+	if target.TTYName == "" {
+		return false
+	}
+	payload := base64.StdEncoding.EncodeToString([]byte("1"))
+	escape := "\033]1337;SetUserVar=" + raiseVarName + "=" + payload + "\007"
+
+	done := make(chan error, 1)
+	go func() {
+		// #nosec G304 -- the path is the tty_name of a pane returned by the LIVE
+		// wezterm pane list, not request input: the pane id is resolved against that
+		// list before this runs.
+		fh, err := os.OpenFile(target.TTYName, os.O_WRONLY, 0)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer fh.Close()
+		_, err = fh.WriteString(escape)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			glog.V(2).Infof("raise pane %d failed: tty write error: %v", target.PaneID, err)
+			return false
+		}
+		glog.V(2).Infof("raise pane %d: escape written", target.PaneID)
+		return true
+	case <-ctx.Done():
+		glog.V(2).Infof("raise pane %d failed: tty write timed out", target.PaneID)
+		return false
+	}
+}
+
+// activatePane is the same-window fallback through WezTerm's own activation.
+func (d *weztermPaneDriver) activatePane(ctx context.Context, paneID int) error {
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return err
+	}
+	// #nosec G204 -- binary is the resolved wezterm CLI; paneID is an integer.
+	if err := exec.CommandContext(
+		ctx, binary, "cli", "--no-auto-start", "activate-pane", "--pane-id", strconv.Itoa(paneID),
+	).Run(); err != nil {
+		return errors.Wrapf(ctx, err, "activate pane %d failed", paneID)
+	}
+	return nil
+}
+
+// raiseApp makes WezTerm the frontmost macOS app. Bounded and best-effort.
+func (d *weztermPaneDriver) raiseApp(ctx context.Context) {
+	// #nosec G204 -- the command and every argument are compile-time literals.
+	if err := exec.CommandContext(ctx, "open", "-a", "WezTerm").Run(); err != nil {
+		glog.V(2).Infof("open -a WezTerm failed (best-effort): %v", err)
+	}
+}
+
+// TypeText writes text into the pane without submitting it.
+//
+// ⚠️ --no-paste is load-bearing: without it WezTerm routes the text through the
+// paste path, which the TUI renders differently and which a bracketed-paste guard
+// can swallow.
+func (d *weztermPaneDriver) TypeText(ctx context.Context, paneID int, text string) error {
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, paneCallTimeout)
+	defer cancel()
+	// #nosec G204 -- binary is the resolved wezterm CLI; paneID is an integer and
+	// text is passed as one argv word with --no-paste, so it is typed into the pty
+	// rather than interpreted by a shell.
+	cmd := exec.CommandContext(
+		ctx, binary, "cli", "--no-auto-start", "send-text", "--pane-id", strconv.Itoa(paneID),
+		"--no-paste", text,
+	)
+	cmd.WaitDelay = 500 * time.Millisecond
+	if err := cmd.Run(); err != nil {
+		return errors.Wrapf(ctx, err, "send-text into pane %d failed", paneID)
+	}
+	return nil
+}
+
+// ReadText returns the pane's visible text.
+func (d *weztermPaneDriver) ReadText(ctx context.Context, paneID int, escapes bool) (string, error) {
+	binary, err := resolveBinary(ctx, d.bin)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, paneCallTimeout)
+	defer cancel()
+	args := []string{"cli", "--no-auto-start", "get-text", "--pane-id", strconv.Itoa(paneID)}
+	if escapes {
+		args = append(args, "--escapes")
+	}
+	// #nosec G204 -- binary is the resolved wezterm CLI; paneID is an integer.
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.WaitDelay = 500 * time.Millisecond
+	raw, err := cmd.Output()
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "read pane %d failed", paneID)
+	}
+	return string(raw), nil
+}
+
+// Compile-time guard: the driver satisfies its own interface.
+var _ PaneDriver = (*weztermPaneDriver)(nil)
