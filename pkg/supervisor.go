@@ -34,6 +34,20 @@ type SpawnOptions struct {
 	Model            string `json:"model"`
 	PermissionMode   string `json:"permission_mode"`
 	PermissionPrompt string `json:"permission_prompt"`
+	// AllowedTools is the tool allowlist passed to the child as --allowedTools,
+	// joined with commas exactly as the CLI expects.
+	//
+	// It exists because the permission modes are not interchangeable for a
+	// restricted child. Under `dontAsk` a tool that is not pre-approved is
+	// REFUSED, so a spawn that names no tools runs a child that can do nothing;
+	// under the default (`bypassPermissions`) every tool is allowed, which
+	// silently widens a caller's posture. A caller migrating a `--allowedTools`
+	// + `dontAsk` child onto the wrapper needs both halves carried, or the
+	// migration either breaks the child or changes what it may do.
+	//
+	// Empty leaves the flag off, which is the existing behaviour for every spawn
+	// that does not ask for a restricted tool set.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 	// Env is merged OVER this process's environment, never substituted for it.
 	//
 	// A caller that resolved an environment for the child — a mode handover, a
@@ -1139,8 +1153,14 @@ func buildArgs(id string, options SpawnOptions, mcpConfig string) []string {
 	} else {
 		args = append(args, "--session-id", id)
 	}
+	args = append(args, "--permission-mode", mode)
+	// --allowedTools is the pre-approval half of a `dontAsk` child: without it
+	// dontAsk refuses every tool. It sits before --mcp-config because that flag
+	// is variadic and would otherwise swallow a non-flag value.
+	if len(options.AllowedTools) > 0 {
+		args = append(args, "--allowedTools", strings.Join(options.AllowedTools, ","))
+	}
 	args = append(args,
-		"--permission-mode", mode,
 		// --mcp-config is variadic, so the extra files belong immediately after
 		// the generated one and before the next flag.
 		"--mcp-config", mcpConfig,
@@ -1220,6 +1240,23 @@ func validateArgv(ctx context.Context, options SpawnOptions) error {
 	}
 	if options.Resume != "" && !uuidPattern.MatchString(options.Resume) {
 		return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "resume %q is not a UUID", options.Resume)
+	}
+	for _, tool := range options.AllowedTools {
+		if tool == "" {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "allowed_tools contains an empty entry")
+		}
+		// A comma inside an entry would be read as a separator, so the child would
+		// see two tools where the caller named one.
+		if strings.Contains(tool, ",") {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions,
+				"allowed tool %q contains a comma and would be split into two entries", tool)
+		}
+		// The value follows --allowedTools, so a leading '-' would be parsed as the
+		// next flag rather than as a tool name.
+		if strings.HasPrefix(tool, "-") {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions,
+				"allowed tool %q begins with '-' and would be parsed as a flag", tool)
+		}
 	}
 	return nil
 }
