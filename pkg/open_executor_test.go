@@ -182,7 +182,6 @@ func openProbeScripts() *fakeScriptRunner {
 	return &fakeScriptRunner{results: map[string]ScriptResult{
 		openAnswerPathScript:           {ExitCode: 0},
 		"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-		"/scripts/topic-spawn.py":      {Stdout: "open-ok: T\n"},
 	}}
 }
 
@@ -706,7 +705,6 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 			scripts:               scripts,
 			now:                   steppingClock(),
 			managerLauncherScript: "/scripts/manager-launcher.py",
-			topicSpawnScript:      "/scripts/topic-spawn.py",
 			exitRecord:            "/scripts/exit.py",
 			sleep:                 func(time.Duration) {},
 		}

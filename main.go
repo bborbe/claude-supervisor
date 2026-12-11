@@ -144,7 +144,6 @@ func registerFlaggedTickFlags() flaggedTickFlags {
 type openFlags struct {
 	answerPathCheckScript *string
 	managerLauncherScript *string
-	topicSpawnScript      *string
 }
 
 func registerOpenFlags() openFlags {
@@ -155,9 +154,6 @@ func registerOpenFlags() openFlags {
 		managerLauncherScript: flag.String("manager-launcher-script",
 			pkg.DefaultManagerLauncherScript,
 			"path to claude-supervisor's manager-launcher.py, which resolves a goal or topic manager's launcher"),
-		topicSpawnScript: flag.String("topic-spawn-script",
-			pkg.DefaultTopicSpawnScript,
-			"path to claude-supervisor's topic-spawn.py, the topic manager ceiling the open endpoint checks before a topic create"),
 	}
 }
 
@@ -165,7 +161,6 @@ func registerOpenFlags() openFlags {
 type openScriptPaths struct {
 	answerPath      string
 	managerLauncher string
-	topicSpawn      string
 }
 
 // openPathsFromFlags expands the flag values, since neither exec nor the shell
@@ -174,7 +169,6 @@ func openPathsFromFlags(flags openFlags) openScriptPaths {
 	return openScriptPaths{
 		answerPath:      expandHome(*flags.answerPathCheckScript),
 		managerLauncher: expandHome(*flags.managerLauncherScript),
-		topicSpawn:      expandHome(*flags.topicSpawnScript),
 	}
 }
 
@@ -253,6 +247,26 @@ func registerSessionCensusFlags() sessionCensusFlags {
 			"how often the session census runs; 0 disables it"),
 		pushgateway: flag.String("session-census-pushgateway", sessioncensus.DefaultPushgatewayURL,
 			"pushgateway base URL, for a probe against another group"),
+	}
+}
+
+// sessionCensusDailyFlags are the day-end census' flags, registered
+// together so main stays inside its length budget.
+type sessionCensusDailyFlags struct {
+	at   *string
+	once *bool
+	goal *string
+}
+
+func registerSessionCensusDailyFlags() sessionCensusDailyFlags {
+	return sessionCensusDailyFlags{
+		at: flag.String("session-census-daily-at", sessioncensus.DefaultDailyAt,
+			"local wall-clock time the day-end entry is written, HH:MM"),
+		once: flag.Bool("session-census-daily-once", false,
+			"render and write one day-end entry for the current local date and exit"),
+		goal: flag.String("session-census-daily-goal",
+			expandHome("~/Documents/Obsidian/private-personal/24 Goals/No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected.md"),
+			"the goal page the day-end entry is inserted into"),
 	}
 }
 
@@ -429,6 +443,8 @@ func main() {
 	maybeRunA2ALiveness(ctx)
 	// The sweep-buckets read is another one-shot: it reads, prints and exits.
 	maybeRunSweepBuckets(ctx)
+	// The day-end census one-shot renders and writes one entry, then exits.
+	maybeRunSessionCensusDailyOnce(ctx, f.sessionCensusDaily)
 
 	now := libtime.NewCurrentDateTime()
 	// One decider, shared: the policy path and the board path must write their
@@ -490,7 +506,7 @@ func main() {
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
 	)
 
-	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, families)
+	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
@@ -1319,7 +1335,7 @@ func mountOpenSurface(
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
 		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
-		paths.managerLauncher, paths.topicSpawn,
+		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
 		"",
