@@ -264,6 +264,55 @@ class CloserGateLintTest(unittest.TestCase):
                                  environ={} if environ is None else environ,
                                  card_probe=card_probe)
 
+    # --- the manager-owned `pick` check ---------------------------------------------
+    # A `pick —` closer whose RECOMMENDED option names a manager-owned action is suppressed
+    # by the mint guard (correctly) but SILENTLY; the lint refuses the turn so the session
+    # learns in its own turn. The verb set is the guard's own predicate, not a local list.
+
+    def test_manager_owned_pick_option_is_blocked_and_names_the_text(self):
+        code, text, record = self._closer(
+            'pick — 1. Flag "pr-review Claims Fail" so I can open it (recommended) · '
+            '2. leave it')
+        self.assertEqual(2, code)
+        self.assertEqual("manager-owned-pick", record["reason"])
+        self.assertIn('Flag "pr-review Claims Fail" so I can open it', text)
+        self.assertEqual('Flag "pr-review Claims Fail" so I can open it', record["phrase"])
+
+    def test_conformant_pick_is_not_blocked(self):
+        # The negative control: both options operator-only, no manager-owned action — the
+        # check must not fire on every `pick`.
+        code, _text, record = self._closer(
+            'pick — 1. keep the session open (recommended) · 2. leave it unchanged')
+        self.assertEqual(0, code)
+        self.assertNotEqual("manager-owned-pick", record["reason"])
+
+    def test_manager_owned_pick_covers_every_verb_in_the_guard_predicate(self):
+        # ⚠️ One case per verb the guard's OWN predicate names, read from the loaded module
+        # — so a copy of the verb list that drifts from the guard cannot pass this.
+        guard = self.mod._manager_guard()
+        self.assertIsNotNone(guard, "manager-menu-guard.py must load beside the lint")
+        self.assertTrue(guard.MANAGER_VERBS)
+        for verb in guard.MANAGER_VERBS:
+            with self.subTest(verb=verb):
+                label = f"{verb.capitalize()} the row"
+                self.assertTrue(
+                    guard.names_manager_owned_action(label),
+                    f"the guard predicate must classify {label!r} as manager-owned")
+                code, text, record = self._closer(
+                    f"pick — 1. {label} (recommended) · 2. leave it")
+                self.assertEqual(2, code)
+                self.assertEqual("manager-owned-pick", record["reason"])
+                self.assertEqual(label, record["phrase"])
+                self.assertIn(label, text)
+
+    def test_manager_owned_pick_check_fails_open_without_the_guard_module(self):
+        # Fail-open: a missing guard module must skip the check, never block a turn.
+        self.mod._guard_module = None
+        self.mod._guard_loaded = True
+        code, _text, _record = self._closer(
+            'pick — 1. Flag "x" so I can open it (recommended) · 2. leave it')
+        self.assertEqual(0, code)
+
     def test_truncated_card_handle_is_refused_under_review(self):
         code, text, record = self._closer("review: dismiss card `7e55adaf` — reply `ok`")
         self.assertEqual(2, code)
