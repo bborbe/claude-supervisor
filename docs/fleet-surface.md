@@ -79,8 +79,8 @@ The peer's framing, verbatim: *"a worker may not spawn; a manager may not verify
 
 **`stop` is not a close.** Both tiers now clear the page's `running` field, but **who reads it is not uniform** — check the path before relying on it:
 
-- **Goal/topic readers that consult the page prefer `running`**: `manager-liveness.py --state`'s `classify()`, and `is_subject_stopped()` (used by `adopt-orphans.py` and `close-worker.py`). The tick's goal/topic `.stopped` fallback was deleted in v0.448.0 (`dae6e32c7`).
-- ⚠️ **`open-queue.py`'s subject guard does NOT consult `running`.** It shells `claude-wrapper manager-liveness --json`, whose `stopped` field is computed from the marker file alone (`pkg/managerliveness/json.go`), so on that path the `.stopped` marker is the **sole** source, not a fallback.
+- **The one Python reader that consults the page is `manager-liveness.py --state`'s `classify()`** (and the Go wake guard in `pkg/subject_state.go`): both read the page's `running` first. The tick's goal/topic `.stopped` fallback was deleted in v0.448.0 (`dae6e32c7`).
+- ⚠️ **Every Python subject-stand-down reader goes through the marker-only Go view.** `open-queue.py`, `adopt-orphans.py` and `close-worker.py` all shell `claude-wrapper manager-liveness --json`, whose `stopped` field is computed from the marker file alone (`pkg/managerliveness/json.go`). On those paths the `.stopped` marker is the **sole** source, not a fallback.
 - ⚠️ **The task tier is NOT converted.** `open-queue.py`'s `is_stopped()`, `worker-keepalive.py`'s `is_stopped()` and `close-worker.py`'s `page_stopped()` read the legacy `stopped`/`stop_date` pair through `scripts/standdown-order.py` (ordering included: an operator re-flag newer than the stop reopens the row), so that pair is **load-bearing on the task tier**.
 - ⚠️ **The Python stop path still writes the `.stopped` marker.** Measured on the deployed v0.448.0 with a real stop cycle on a throwaway goal: `running: false` landed **and** a `.stopped` file was written (count 1). Removing it is [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]]'s job and is not done here.
 
