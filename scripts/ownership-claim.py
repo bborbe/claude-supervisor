@@ -49,9 +49,11 @@ import json
 import os
 import sys
 
-CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/ownership-claims.json"
-)
+CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "ownership-claims.json",
+))
 LOCK = CLAIMS + ".lock"
 REGISTRY = os.path.expanduser("~/.claude/sessions")
 HELD = 3  # exit code: another live manager already holds this session

@@ -63,11 +63,7 @@ func defaultOwnershipClaimsPath() string {
 	if path := os.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS"); path != "" {
 		return path
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "state", "ownership-claims.json")
+	return filepath.Join(defaultStateRoot(), "ownership-claims.json")
 }
 
 // Holder returns the manager that holds worker, or "" when it is unclaimed.
