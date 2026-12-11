@@ -68,6 +68,15 @@ CASES = [
         "args": ["--task", "<TASK>"],
     },
     {
+        # Python opens the file in TEXT mode, so universal newlines turn `\r\n` into
+        # `\n` before the regex ever sees it. A Go read of the raw bytes would not, and
+        # would report "no frontmatter" for a page whose ids are right there.
+        "name": "crlf frontmatter",
+        "text": "---\r\nclaude_session_id: %s\r\n---\r\n" % A,
+        "args": ["--task", "<TASK>"],
+        "raw_newlines": True,
+    },
+    {
         "name": "no ids at all",
         "text": "---\ntitle: nothing here\n---\n",
         "args": ["--task", "<TASK>"],
@@ -130,13 +139,15 @@ CASES = [
 def run_case(script, case, tmp):
     path = os.path.join(tmp, "task.md")
     if case["text"] is not None:
-        with open(path, "w", encoding="utf-8") as fh:
+        # `newline=""` keeps the literal CRLF this case carries; the default would
+        # translate it and the case would silently stop testing anything.
+        with open(path, "w", encoding="utf-8", newline="") as fh:
             fh.write(case["text"])
     elif os.path.exists(path):
         os.remove(path)
     args = [a.replace("<TASK>", path) for a in case["args"]]
     proc = subprocess.run(
-        [sys.executable, script] + args,
+        [sys.executable, "-I", script] + args,
         capture_output=True,
         text=True,
         cwd=tmp,
@@ -158,6 +169,11 @@ def main():
     # Absolute: each case runs with `cwd=tmp`, so a relative script path would
     # resolve against the temp directory and the Python would never be found.
     script = os.path.join(os.path.abspath(repo), "scripts", "session-ids.py")
+    # The oracle must still exist. Once it is deleted a re-capture would write 16
+    # "can't open file" cases over a good fixture, silently.
+    if not os.path.exists(script):
+        print("capture refused: oracle missing at %s" % script, file=sys.stderr)
+        return 1
     cases = []
     with tempfile.TemporaryDirectory() as tmp:
         for case in CASES:

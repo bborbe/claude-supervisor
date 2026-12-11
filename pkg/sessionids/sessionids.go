@@ -137,7 +137,7 @@ func ReadIDs(path string) (ids []string, refusal string, err error) {
 	if readErr != nil {
 		return nil, "", readErr
 	}
-	frontmatter, found := SplitFrontmatter(string(body))
+	frontmatter, found := SplitFrontmatter(normaliseNewlines(string(body)))
 	if !found {
 		return nil, "", errNoFrontmatter{path: path}
 	}
@@ -148,17 +148,22 @@ func ReadIDs(path string) (ids []string, refusal string, err error) {
 	return ids, "", nil
 }
 
+// normaliseNewlines mirrors Python's universal-newline TEXT read, where `\r\n` and a
+// lone `\r` both arrive as `\n`. Without it a CRLF task page — which the vault can
+// hold — reads as "no frontmatter", and that is the direction that reports an empty id
+// set for a page whose ids are right there.
+func normaliseNewlines(text string) string {
+	if !strings.ContainsRune(text, '\r') {
+		return text
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
 // errNoFrontmatter is its own error so the caller can word it as the Python did.
 type errNoFrontmatter struct{ path string }
 
 func (e errNoFrontmatter) Error() string {
 	return "no frontmatter in " + e.path + " — cannot read an id set from it"
-}
-
-// IsNoFrontmatter reports whether err is the missing-frontmatter case.
-func IsNoFrontmatter(err error) bool {
-	_, ok := err.(errNoFrontmatter)
-	return ok
 }
 
 // contains reports whether values already holds value.

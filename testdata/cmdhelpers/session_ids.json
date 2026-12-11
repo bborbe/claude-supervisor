@@ -50,6 +50,16 @@
     "exit": 0
   },
   {
+    "name": "crlf frontmatter",
+    "args": [
+      "--task",
+      "<TASK>"
+    ],
+    "stdout": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
     "name": "no ids at all",
     "args": [
       "--task",

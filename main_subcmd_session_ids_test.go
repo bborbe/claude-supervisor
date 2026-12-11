@@ -61,9 +61,12 @@ func sessionIDFixtureText() map[string]string {
 			"  - session_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n" +
 			"  - session_id: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n---\n",
 		"quoted id is unquoted": "---\nclaude_session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'\n---\n",
-		"no ids at all":         "---\ntitle: nothing here\n---\n",
-		"no frontmatter":        "just prose, no frontmatter\n",
-		"shape is refused":      "---\nclaude_session_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n---\n",
+		// Python opens in TEXT mode, so universal newlines make a CRLF page read
+		// exactly like an LF one. A raw Go read would not, so this case pins it.
+		"crlf frontmatter": "---\r\nclaude_session_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\r\n---\r\n",
+		"no ids at all":    "---\ntitle: nothing here\n---\n",
+		"no frontmatter":   "just prose, no frontmatter\n",
+		"shape is refused": "---\nclaude_session_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n---\n",
 		"phantom id is refused": "---\nclaude_session_id: dddddddd-dddd-4ddd-8ddd-dddddddddddd\n" +
 			"task_identifier: dddddddd-dddd-4ddd-8ddd-dddddddddddd\n---\n",
 		"owns matches":               "---\nclaude_session_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n---\n",
