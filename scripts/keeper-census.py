@@ -149,7 +149,7 @@ def page_dirs(vault):
 
 def session_ids(fm):
     """Every session id the page records — `claude_session_id` plus `metrics_sessions[].session_id`
-    (the field set `scripts/session-ids.py` owns). 26 task pages on `private-personal` record
+    (the field set `claude-wrapper session-ids` owns). 26 task pages on `private-personal` record
     only the latter, one of them live — reading one field reported it as a false red.
 
     ⚠️ This is the JOIN (which live session is this page?), never an ownership read: ownership
