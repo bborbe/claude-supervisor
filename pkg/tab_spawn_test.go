@@ -127,6 +127,15 @@ type fakeLedger struct {
 	patches  []ledgerPatchRecord
 	patchErr error
 	mu       sync.Mutex
+	// signal, when non-nil, receives a token after every recorded patch.
+	//
+	// It exists so a spec can WAIT for a ledger write instead of polling a
+	// wall-clock budget for it. A verdict is filed from the child's own goroutine,
+	// so the write is the only event that makes the row terminal; on a host slow
+	// enough to delay that goroutine, waiting on the write delays the assertion
+	// instead of failing it. Buffered so the send never blocks the writer — a spec
+	// that has not reached its select yet must not stall the goroutine it waits on.
+	signal chan struct{}
 }
 
 // ledgerPatchRecord is one Patch call: the row it named and the fields it carried.
@@ -149,11 +158,21 @@ func (f *fakeLedger) Post(_ context.Context, _ string, row LedgerRow) error {
 // sets one.
 func (f *fakeLedger) Patch(_ context.Context, sessionID string, patch LedgerPatch) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.patchErr != nil {
+		f.mu.Unlock()
 		return f.patchErr
 	}
 	f.patches = append(f.patches, ledgerPatchRecord{sessionID: sessionID, patch: patch})
+	signal := f.signal
+	f.mu.Unlock()
+	// Signalled OUTSIDE the lock: a receiver re-reads patchRecords on wake, and
+	// holding mu across the send would deadlock it against itself.
+	if signal != nil {
+		select {
+		case signal <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
