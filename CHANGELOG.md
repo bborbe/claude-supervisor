@@ -8,11 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.450.0
+## Unreleased
 
 - fix: three more plugin scripts keep their state outside `~/.claude/state` — `attention-card-census.py` (`attention-census`), `resource-lock.py` (`resource-locks`) and `propose-managers.py` (`manager-propose`) now resolve under `$XDG_STATE_HOME/claude-supervisor/<folder>` (default `~/.local/state/…`). No reader moves: each folder is read only by the script that writes it. Change set: `scripts/attention-card-census.py`, `scripts/resource-lock.py`, `scripts/propose-managers.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: `under-target-state.py` and `waiting-approval-state.py` keep their state outside `~/.claude/state` — both resolved under the shared tree, which belongs to the claude-wrapper daemon; they now resolve under `$XDG_STATE_HOME/claude-supervisor/<folder>` (default `~/.local/state/…`), the same root the heartbeat store already uses. The key derivation is unchanged; the first run after the move starts with no state file, so a currently-open card can be posted once more before its record exists again — the store's open-scoped suppression is what still holds that. Change set: `scripts/under-target-state.py`, `scripts/waiting-approval-state.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
+## v0.450.0
 
 - feat: **two fleet-board readers run as Go.** `fleet-colours.py` → `pkg/fleetcolours` (the session-colour census, with the panes-read unknown kept distinct from a measured zero) and `live-workers.py` → `pkg/liveworkers` (the headless-worker heartbeat store, with the three-state live/unknown verdict and the cluster reachability marker). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 
