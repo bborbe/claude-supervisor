@@ -252,6 +252,11 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 		return nil, err
 	}
 	files := r.files()
+	// Stamp the directory BEFORE listing it. A create or delete landing between
+	// the two would otherwise record a stamp newer than the listing it
+	// describes, and syncListing would then read "unchanged" and pin the stale
+	// listing until the next change.
+	dirInfo, dirStatErr := files.Stat(dir)
 	names, err := files.ReadDir(dir)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "read registry dir %q failed", dir)
@@ -259,10 +264,16 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cache := r.ensureCache()
-	if info, statErr := files.Stat(dir); statErr == nil {
-		cache.dirMod = info.ModTime()
-		cache.dirSize = info.Size()
+	if dirStatErr == nil {
+		cache.dirMod = dirInfo.ModTime()
+		cache.dirSize = dirInfo.Size()
 	}
+	// Rebuild the index from scratch on every pass, first-listed wins. Patching
+	// it incrementally leaves an id mapped to a file that was rewritten under a
+	// different id — the registry is pid-keyed, so a recycled pid does exactly
+	// that. First-wins also matches Cwd/Location/Status, which return the first
+	// listed match.
+	cache.byID = make(map[string]string, len(names))
 	result := make([]registryFile, 0, len(names))
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
@@ -274,7 +285,7 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 		if info, statErr := name.Info(); statErr == nil {
 			if cached, ok := cache.files[path]; ok && cached.stamp.sameAs(info) {
 				result = append(result, cached.entry)
-				cache.byID[cached.entry.SessionID] = path
+				indexBySession(cache.byID, cached.entry.SessionID, path)
 				continue
 			}
 			entry, ok := r.readEntry(files, path)
@@ -286,7 +297,7 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 				stamp: registryStamp{modTime: info.ModTime(), size: info.Size()},
 				entry: entry,
 			}
-			cache.byID[entry.SessionID] = path
+			indexBySession(cache.byID, entry.SessionID, path)
 			result = append(result, entry)
 			continue
 		}
@@ -297,12 +308,19 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 			delete(cache.files, path)
 		}
 	}
-	for id, path := range cache.byID {
-		if _, ok := seen[path]; !ok {
-			delete(cache.byID, id)
-		}
-	}
 	return result, nil
+}
+
+// indexBySession records the first file claiming a session id, matching the
+// first-listed-wins order Cwd, Location and Status already use.
+func indexBySession(byID map[string]string, sessionID, path string) {
+	if sessionID == "" {
+		return
+	}
+	if _, taken := byID[sessionID]; taken {
+		return
+	}
+	byID[sessionID] = path
 }
 
 // readEntry parses one registry file, reporting whether it was usable.
@@ -548,7 +566,11 @@ func (r *sessionRegistry) Resolve(ctx context.Context, sessionID string) (*strin
 		return nil, "", nil
 	}
 	entry, ok := r.refreshEntry(files, path)
-	if !ok {
+	if !ok || entry.SessionID != sessionID {
+		// The index can name a file whose content now carries a different id: the
+		// registry is pid-keyed, so a recycled pid rewrites an existing file. Serving
+		// it would answer with another session's cwd and location, which is worse
+		// than the 404 an unlisted session is supposed to get.
 		return nil, "", nil
 	}
 	cwd := entry.Cwd

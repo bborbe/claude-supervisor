@@ -139,6 +139,36 @@ var _ = ginkgo.Describe("SessionRegistry cache", func() {
 		gomega.Expect(location).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("does not serve another session's cwd when a pid-keyed file is reused", func() {
+		// The registry is pid-keyed, so a recycled pid rewrites an existing file
+		// under a new session id. The index still names that path for the old id,
+		// and answering with the new session's cwd would be worse than a 404.
+		dir := ginkgo.GinkgoT().TempDir()
+		path := writeRegistryEntryNamed(dir, "pid-1", registryFile{
+			PID: os.Getpid(), SessionID: "old-session", Cwd: "/old",
+		})
+		registry := NewSessionRegistry(dir)
+
+		_, _, err := resolverOf(registry).Resolve(ctx, "old-session")
+		gomega.Expect(err).To(gomega.BeNil())
+
+		writeRegistryEntryNamed(dir, "pid-1", registryFile{
+			PID: os.Getpid(), SessionID: "new-session", Cwd: "/new",
+		})
+		later := time.Now().Add(2 * time.Second)
+		gomega.Expect(os.Chtimes(path, later, later)).To(gomega.Succeed())
+
+		cwd, location, err := resolverOf(registry).Resolve(ctx, "old-session")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(cwd).To(gomega.BeNil())
+		gomega.Expect(location).To(gomega.BeEmpty())
+
+		cwd, _, err = resolverOf(registry).Resolve(ctx, "new-session")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(cwd).NotTo(gomega.BeNil())
+		gomega.Expect(*cwd).To(gomega.Equal("/new"))
+	})
+
 	ginkgo.It("does not cache an unparseable file as an absence", func() {
 		// A half-written file is skipped, but the next read must try again: a
 		// cached absence would hide the session for as long as the process lives.
@@ -147,11 +177,13 @@ var _ = ginkgo.Describe("SessionRegistry cache", func() {
 			PID: os.Getpid(), SessionID: "partial", Cwd: "/tmp",
 		})
 		gomega.Expect(os.WriteFile(path, []byte("{not json"), 0o600)).To(gomega.Succeed())
-		registry := NewSessionRegistry(dir)
+		counter := &registryCountingReader{inner: osDirReader{}}
+		registry := NewSessionRegistryWithReader(dir, counter)
 
 		cwd, _, err := resolverOf(registry).Resolve(ctx, "partial")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(cwd).To(gomega.BeNil())
+		readsAfterMiss := counter.read
 
 		writeRegistryEntryNamed(dir, "a", registryFile{
 			PID: os.Getpid(), SessionID: "partial", Cwd: "/recovered",
@@ -163,6 +195,10 @@ var _ = ginkgo.Describe("SessionRegistry cache", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(cwd).NotTo(gomega.BeNil())
 		gomega.Expect(*cwd).To(gomega.Equal("/recovered"))
+		// The recovery must come from a fresh read, not from a cached absence: an
+		// implementation that remembered the failure would pass the assertion
+		// above without ever touching the file again.
+		gomega.Expect(counter.read).To(gomega.BeNumerically(">", readsAfterMiss))
 	})
 
 	ginkgo.It("returns nil cwd and an empty location for an unlisted session", func() {
