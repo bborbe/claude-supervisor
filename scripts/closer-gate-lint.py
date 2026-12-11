@@ -364,7 +364,7 @@ WHEN = {
 ENDS_MARKER = "⏰ Ends:"
 
 # The five session-bound classes. ⚠️ `Monitor` is case-sensitive and must stand alone: a
-# lowercase `monitor` inside a path (`~/.claude/state/monitor-check/…`) is a file, which is
+# lowercase `monitor` inside a path (`$XDG_STATE_HOME/claude-supervisor/monitor-check/…`) is a file, which is
 # the opposite of what this class names. A Kubernetes CronJob is external, so the cron
 # class is the `CronCreate` tool only.
 SESSION_BOUND = (
@@ -660,7 +660,11 @@ def pr_without_number(line):
 def state_dir():
     """The record's directory, read at call time so a test can redirect it."""
     return (os.environ.get(STATE_DIR_ENV)
-            or os.path.expanduser(os.path.join("~/.claude/state", STATE_SUBDIR)))
+            or os.path.join(
+                os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                "claude-supervisor",
+                STATE_SUBDIR,
+            ))
 
 
 def record_path(session_id, directory=None):
