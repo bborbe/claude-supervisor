@@ -1,7 +1,7 @@
 # `closer-gate-lint.py` reasons — which ones mean "session-bound observable"
 
 The canonical classification behind the daily SC4 reading
-(`scripts/closer-daily-reading.py`). SC4 reads *"no worker closer's `⏰ Ends:`
+(`claude-wrapper closer-daily-reading`). SC4 reads *"no worker closer's `⏰ Ends:`
 observable is a session-bound mechanism (background sub-agent, `Monitor`,
 `run_in_background` shell, `ScheduleWakeup`, `CronCreate`) over a 7-day
 window"*, so the reading has to know exactly which record values answer that
@@ -64,7 +64,7 @@ so a closer that waits on the Monitor itself stays red.
 Measured 2026-11-25 on session `de5e925c`: before this discrimination the
 closer above was recorded `class: monitor` and red the day, because the
 classifier read the whole body and the git tag matched no `DURABLE` arm
-(`external-probe` requires `tag v<N>`). `scripts/closer-daily-reading.py`
+(`external-probe` requires `tag v<N>`). `claude-wrapper closer-daily-reading`
 re-derives each record's class from its stored `ends` with this same function,
 so the fix applies to records already on disk; a record with no `ends` (every
 record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
@@ -98,6 +98,6 @@ record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
 not itself find the observable. Counting records therefore reports a session
 twice: on 2026-11-24 there were **3** records with a non-null `class` across
 **2** sessions (`monitor` ×2 in one session, `background-sub-agent` ×1 in
-another). `scripts/closer-daily-reading.py` reports `session-bound=2`, which is
+another). `claude-wrapper closer-daily-reading` reports `session-bound=2`, which is
 the number the criterion is about — sessions that ended on a session-bound
 observable.
