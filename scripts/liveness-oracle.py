@@ -38,6 +38,17 @@ import urllib.request
 #: test points at a fixture server rather than the live daemon.
 ORACLE_URL_DEFAULT = "http://127.0.0.1:18090/api/1.0/liveness/oracle"
 
+#: The wrapper's BINARY liveness route, which `--list` reads instead of the oracle.
+#:
+#: ⚠️ **`--list` cannot come from the oracle, and that is not a shortcut.** Consumers of
+#: `--list --json` read `alive` and `name` off each row — `owner.py` resolves a subject's
+#: manager by NAME and skips any row whose `alive` is falsy. The oracle payload carries
+#: `{session_id, state, source, message}` and has neither field: `name` lives only on the
+#: registry, which the binary route reports. Serving the oracle's shape here silently
+#: emptied every name resolution, which the Go/Python parity fixture caught as
+#: `the Go decider and topic-keepalive.py disagree`.
+BINARY_URL_DEFAULT = "http://127.0.0.1:18090/api/1.0/liveness"
+
 #: Bound on one endpoint read. The wrapper answers from its own child table, the
 #: registry and one `ps` read, so a slow answer means the daemon is wedged.
 ORACLE_TIMEOUT = 15
@@ -61,6 +72,7 @@ EXIT_BY_STATE = {
 #: `read` distinguishes "not read yet" from "read, and it was None" — the latter must
 #: stay cached so a dead endpoint is not retried once per session.
 _cache = {"read": False, "rows": None}
+_binary_cache = {"read": False, "rows": None}
 _lock = threading.Lock()
 
 
@@ -131,18 +143,52 @@ def check(session_id):
     return code, row.get("message") or row.get("session_id") or sid
 
 
-def live_rows():
-    """Every session the oracle calls `live`, in a stable order — `--list`'s answer.
+def binary_url():
+    return os.environ.get("WRAPPER_LIVENESS_URL") or BINARY_URL_DEFAULT
 
-    ⚠️ `--list` and `--check` answer from the SAME read. A `--list` built from a
-    second endpoint call could disagree with the `--check` beside it, and the
-    disagreement would be invisible: both are "the wrapper's answer".
+
+def read_binary_rows():
+    """The binary route's rows, reshaped into the legacy `--list` record, or `None`.
+
+    ⚠️ The OUTPUT SHAPE is the old one — `{alive, name, formerNames}` — because that is
+    what every `--list --json` consumer parses. `alive` is `liveness == "live"`, and
+    `name` is the tab title the registry lists, empty when the registry does not know it.
+    Returning the oracle's own shape here would be a silent behaviour change: no error,
+    just an empty name resolution.
     """
-    rows = read_verdicts()
-    if rows is None:
-        return None
-    live = [row for row in rows.values() if row.get("state") == "live"]
-    return sorted(live, key=lambda row: row.get("session_id", ""))
+    with _lock:
+        if _binary_cache["read"]:
+            return _binary_cache["rows"]
+        rows = None
+        try:
+            with urllib.request.urlopen(binary_url(), timeout=ORACLE_TIMEOUT) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(payload, list):
+                        rows = [
+                            {
+                                "alive": row.get("liveness") == "live",
+                                "name": row.get("name") or "",
+                                "formerNames": [],
+                            }
+                            for row in payload
+                            if isinstance(row, dict)
+                        ]
+        except (urllib.error.URLError, OSError, ValueError):
+            rows = None
+        _binary_cache["read"] = True
+        _binary_cache["rows"] = rows
+        return rows
+
+
+def live_rows():
+    """Every session the binary route calls `live`, in a stable order — `--list`'s answer.
+
+    ⚠️ `--list` refuses on an unreadable route rather than printing an empty list: an
+    empty list is a positive claim that nothing is live anywhere, and a daemon outage is
+    not that claim.
+    """
+    return read_binary_rows()
 
 
 def main(argv=None):
@@ -161,7 +207,7 @@ def main(argv=None):
             # ⚠️ `--list` refuses on an unreadable oracle rather than printing an
             # empty list. An empty list is a positive claim that nothing is live
             # anywhere, and a daemon outage is not that claim.
-            print("UNKNOWN — the liveness oracle at %s could not be read" % oracle_url(),
+            print("UNKNOWN — the wrapper liveness route at %s could not be read" % binary_url(),
                   file=sys.stderr)
             return UNKNOWN
         if args.json:
@@ -169,12 +215,9 @@ def main(argv=None):
             sys.stdout.write("\n")
             return LIVE
         for row in rows:
-            print("%s  %s  %s  [%s]" % (
-                row.get("session_id", ""),
-                row.get("source", ""),
-                row.get("message", ""),
-                row.get("state", ""),
-            ))
+            if not row.get("alive"):
+                continue
+            print("%s  %s" % (row.get("name", ""), "live"))
         return LIVE
     if not args.check:
         parser.error("one of --check or --list is required")

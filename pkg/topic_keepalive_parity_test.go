@@ -130,7 +130,7 @@ var _ = ginkgo.Describe("the topic keep-alive parity", func() {
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(os.WriteFile(filepath.Join(dir, name), raw, 0o700)).To(gomega.Succeed())
 		}
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "session-liveness.py"), []byte(`#!/usr/bin/env python3
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "liveness-oracle.py"), []byte(`#!/usr/bin/env python3
 import json, os, sys
 if "--list" in sys.argv:
     if os.environ.get("FIXTURE_ROSTER_UNREADABLE") == "1":
