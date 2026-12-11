@@ -17,15 +17,17 @@ import (
 // name the session it routes back to. Registered through the shared dispatcher in
 // `main_subcommands.go`.
 //
-// Slice (a) carries `next` and `dismiss`. `answer` and `attempt` stay on
-// `scripts/attention-answer.py` until their own slices land, so a caller that names this
-// binary for those two verbs gets the usage line rather than a half-implemented port.
+// Every verb is ported: `next`, `answer` (mirror, message, permission and `--answer-text`),
+// `attempt` and `dismiss`. The allowlist the permission branch classifies against is the same
+// file `claude-wrapper permission-tier` reads.
 
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("attention-answer", func(argv []string) int {
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
-		return attentionanswer.Run(ctx, attentionanswer.NewConfig(), argv, os.Stdout, os.Stderr)
+		cfg := attentionanswer.NewConfig()
+		cfg.Allowlist = loadPermissionTierAllowlist()
+		return attentionanswer.Run(ctx, cfg, argv, os.Stdout, os.Stderr)
 	})
 }

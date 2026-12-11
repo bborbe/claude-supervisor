@@ -10,8 +10,8 @@
 // SendMessage, which only a Claude session can send, so the caller does it from the TARGET
 // line printed here.
 //
-// `answer` and `attempt` stay in the Python until their own slices land: they carry the
-// Stop-hook mirror branch and the permission-delivery wait, which are not part of this one.
+// `answer` carries the Stop-hook mirror branch, the permission branch and the
+// `--answer-text` content branch; `attempt` records a delivery observation.
 package attentionanswer
 
 import (
@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 const (
@@ -54,6 +56,19 @@ type Config struct {
 	StateDir string
 	// Client is the HTTP client; nil means a client with Timeout.
 	Client *http.Client
+	// Allowlist is the manager allowlist the permission-tier classifier matches. Empty is the
+	// fail-closed reading — nothing is `allowlist` — and the classifier's own `operator`
+	// verdicts still refuse.
+	Allowlist []permissiontier.AllowlistEntry
+	// PicksEnabled is `gate-answer-check.py`'s `PICK_ANSWERING_ENABLED` kill switch, carried
+	// as config because the Python reads it from a sibling module the Go port cannot import.
+	PicksEnabled bool
+	// Sleep waits between claim polls. Injectable so a test does not spend the real budget.
+	Sleep func(time.Duration)
+	// ClaimWait bounds the wait for a hook's claim to land before the answer is reported failed.
+	ClaimWait time.Duration
+	// ClaimPoll is the interval between claim reads.
+	ClaimPoll time.Duration
 }
 
 // NewConfig reads the environment the way the Python did.
@@ -67,10 +82,14 @@ func NewConfig() Config {
 	}
 	home, _ := os.UserHomeDir()
 	return Config{
-		StoreURL:    store,
-		Timeout:     timeout,
-		SessionsDir: envOr("CLAUDE_SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
-		StateDir:    envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
+		StoreURL:     store,
+		Timeout:      timeout,
+		SessionsDir:  envOr("CLAUDE_SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
+		StateDir:     envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
+		PicksEnabled: true,
+		Sleep:        time.Sleep,
+		ClaimWait:    6 * time.Second,
+		ClaimPoll:    500 * time.Millisecond,
 	}
 }
 
@@ -93,6 +112,11 @@ type Item struct {
 	ProducerID      string `json:"producer_id"`
 	// Options are the labels a pick offers, in the card's own order.
 	Options []Option `json:"options"`
+	// CanRelease says the store holds a live claim this arm may release by naming its
+	// invocation; the claim can register between the read and the POST.
+	CanRelease bool `json:"can_release"`
+	// InvocationID names that claim. Only the `invocation:<id>` resolver releases the hook.
+	InvocationID string `json:"invocation_id"`
 }
 
 // Option is one selectable label on a card.
@@ -121,6 +145,14 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 			return 2
 		}
 		return CmdDismiss(ctx, cfg, itemID, by, out)
+	case "answer":
+		itemID, by, ok := parseItemAndArm(argv[1:], errOut)
+		if !ok {
+			return 2
+		}
+		return CmdAnswer(ctx, cfg, LoadRegistry(cfg.SessionsDir), itemID, by, "",
+			flagValue(argv[1:], "--decision"), flagValue(argv[1:], "--answer-text"),
+			flagValue(argv[1:], "--answerer"), out)
 	case "attempt":
 		// `--by` is the CARRIER on this verb: it names the arm that attempted the delivery.
 		itemID, carrier, ok := parseItemAndArm(argv[1:], errOut)
@@ -145,6 +177,8 @@ func parseItemAndArm(argv []string, errOut io.Writer) (string, string, bool) {
 			i++
 		case strings.HasPrefix(argv[i], "--by="):
 			by = strings.TrimPrefix(argv[i], "--by=")
+		case flagTakesValue(argv[i]) && i+1 < len(argv):
+			i++ // this flag's value is not the item id
 		case itemID == "" && !strings.HasPrefix(argv[i], "-"):
 			itemID = argv[i]
 		}
@@ -158,15 +192,29 @@ func parseItemAndArm(argv []string, errOut io.Writer) (string, string, bool) {
 
 // parseOutcome reads `--outcome <delivered|failed>` from argv, or "" when absent.
 func parseOutcome(argv []string) string {
+	return flagValue(argv, "--outcome")
+}
+
+// flagValue reads `--name value` or `--name=value` from argv, or "" when absent.
+func flagValue(argv []string, name string) string {
 	for i := 0; i < len(argv); i++ {
-		if argv[i] == "--outcome" && i+1 < len(argv) {
+		if argv[i] == name && i+1 < len(argv) {
 			return argv[i+1]
 		}
-		if strings.HasPrefix(argv[i], "--outcome=") {
-			return strings.TrimPrefix(argv[i], "--outcome=")
+		if strings.HasPrefix(argv[i], name+"=") {
+			return strings.TrimPrefix(argv[i], name+"=")
 		}
 	}
 	return ""
+}
+
+// flagTakesValue reports a flag whose next token is its value, not an operand.
+func flagTakesValue(flag string) bool {
+	switch flag {
+	case "--decision", "--answer-text", "--answerer", "--outcome":
+		return true
+	}
+	return false
 }
 
 // LoadRegistry returns every readable registry entry. An unreadable file is skipped, not fatal.

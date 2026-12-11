@@ -47,7 +47,7 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		var out bytes.Buffer
 		code := CmdAnswer(context.Background(),
 			Config{StoreURL: store, Timeout: 3 * time.Second, StateDir: stateDir},
-			registry, "i1", by, "sess-runner", decision, &out)
+			registry, "i1", by, "sess-runner", decision, "", "", &out)
 		return code, out.String()
 	}
 
@@ -106,12 +106,24 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		gomega.Expect(out).To(gomega.Equal("UNDELIVERABLE: session exited\n"))
 	})
 
-	ginkgo.It("refuses a permission card it does not port", func() {
+	ginkgo.It("refuses a permission card with no verdict", func() {
 		store := itemStore(map[string]any{"item_id": "i1", "answer_mechanism": "permission"})
 		defer store.Close()
 		code, out := run(store.URL, "", nil, "operator", "")
-		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(out).To(gomega.ContainSubstring("does not port that branch"))
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(out).To(gomega.ContainSubstring("needs --decision"))
+	})
+
+	ginkgo.It("records a permission verdict and reports the unconfirmed delivery", func() {
+		gomega.Expect(os.Setenv("ATTENTION_DELIVERY_WAIT", "0.05")).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("ATTENTION_DELIVERY_WAIT") }()
+		store := itemStore(map[string]any{"item_id": "i1", "answer_mechanism": "permission"})
+		defer store.Close()
+		code, out := run(store.URL, "", nil, "operator", "allow")
+		gomega.Expect(code).To(gomega.Equal(ExitNotDelivered))
+		gomega.Expect(out).To(gomega.ContainSubstring("RECORDED: i1 at 2026-12-11T00:00:00Z by operator"))
+		gomega.Expect(out).To(gomega.ContainSubstring("DECISION: allow"))
+		gomega.Expect(out).To(gomega.ContainSubstring("UNCONFIRMED"))
 	})
 
 	ginkgo.It("refuses a card class that asks nothing", func() {

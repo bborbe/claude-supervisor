@@ -19,16 +19,13 @@ func FetchItem(ctx context.Context, cfg Config, itemID string) (Item, error) {
 }
 
 // CmdAnswer answers one card: the mirror branch for a Stop-hook card the store never held,
-// and the message branch for a store item.
-//
-// The permission branch and the `--answer-text` content branch are NOT ported yet, so this
-// verb stays unregistered — wiring it now would answer a permission card with a message-
-// branch reply, which is a behaviour change rather than a port.
+// the permission branch for a permission-class item, and the message branch (a bare settle or
+// an `--answer-text` content answer) for a message-class item.
 func CmdAnswer(
 	ctx context.Context,
 	cfg Config,
 	registry []RegistryEntry,
-	itemID, answeredBy, resolvedBy, decision string,
+	itemID, answeredBy, resolvedBy, decision, answerText, answerer string,
 	out io.Writer,
 ) int {
 	item, err := FetchItem(ctx, cfg, itemID)
@@ -47,11 +44,7 @@ func CmdAnswer(
 
 	switch item.AnswerMechanism {
 	case "permission":
-		// Not ported in this slice. The Python routes this to `cmd_answer_permission`, which
-		// the spawning server polls; answering it here would be a message-branch reply.
-		_, _ = fmt.Fprintf(out,
-			"FAILED: %s is a permission card and this build does not port that branch\n", itemID)
-		return 1
+		return CmdAnswerPermission(ctx, cfg, item, answeredBy, resolvedBy, decision, answerText, out)
 	case "message":
 		// fall through to the message branch below
 	default:
@@ -67,6 +60,10 @@ func CmdAnswer(
 	if refusal := OperatorReservedPayloadRefusal(item, answeredBy); refusal != "" {
 		_, _ = fmt.Fprintf(out, "REFUSED: %s: %s\n", itemID, refusal)
 		return 2
+	}
+
+	if answerText != "" {
+		return CmdAnswerContent(ctx, cfg, item, answeredBy, resolvedBy, answerText, answerer, out)
 	}
 
 	fields, refusal := MessageAnswerFields(item, decision)

@@ -180,6 +180,13 @@ type Answer struct {
 	AnsweredBy string `json:"answered_by"`
 }
 
+// AnswerOptions carries the fields only the permission branch sends.
+type AnswerOptions struct {
+	// InvocationID names the live claim this answer releases. The store derives
+	// `resolved_by = "invocation:" + id` from it — the only value the waiting hook releases on.
+	InvocationID string
+}
+
 // PostAnswer writes one answer.
 //
 // `resolved_by` is omitted rather than sent empty: downstream, "" is a set value, not an
@@ -191,6 +198,7 @@ func PostAnswer(
 	cfg Config,
 	itemID, answeredBy, resolvedBy, decision string,
 	answer map[string]any,
+	options ...AnswerOptions,
 ) (Answer, error) {
 	body := map[string]any{"answered_by": answeredBy}
 	if resolvedBy != "" {
@@ -201,6 +209,9 @@ func PostAnswer(
 	}
 	if answer != nil {
 		body["answer"] = answer
+	}
+	if len(options) > 0 && options[0].InvocationID != "" {
+		body["invocation_id"] = options[0].InvocationID
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
