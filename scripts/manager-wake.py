@@ -62,11 +62,15 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "pane-wake-guard.py")
-LIVENESS = os.path.join(HERE, "manager-liveness.py")
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 # The three state paths below are Claude Code's per-user state, expanded per user at run
 # time — the same location on every install, not a path on one author's machine.
 MANAGER_STATE = os.path.expanduser("~/.claude/state/worker-manager")
-# The `.session` markers `manager-liveness.py --arm` writes — same env override as that
+# The `.session` markers `manager-liveness --arm` writes — same env override as that
 # script's STATE_DIR, so a test or drill isolating one isolates both.
 SESSION_MARKER_DIR = os.path.expanduser(
     os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
@@ -139,7 +143,7 @@ def _newer(a, b):
 
 
 def _base_slug(subject):
-    """`manager-liveness.py`'s `base_slug`, so the marker path is the one `--arm` wrote."""
+    """`manager-liveness`'s `base_slug`, so the marker path is the one `--arm` wrote."""
     return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
 
 
@@ -149,7 +153,7 @@ def registered_candidates(subject, tier):
     1. `~/.claude/state/worker-manager/<sid>.json` — written when a session resolves its
        subject (`docs/subject-resolution.md` § Recording); `ts` is its `resolved_at`.
     2. `~/.claude/state/sweep-gate/<branch>--<slug>.session` — written by
-       `manager-liveness.py --arm` on every arm, from inside the manager's own session;
+       `manager-liveness --arm` on every arm, from inside the manager's own session;
        `ts` is the file's mtime, i.e. the last arm.
 
     ⚠️ **Neither registry is complete on its own, so the union is the reading.** Measured
@@ -395,7 +399,7 @@ def resolve_pane(session_id):
 
 
 def read_state(subject, branch):
-    """`manager-liveness.py --state`'s first field, or the fail-closed sentinel.
+    """`manager-liveness --state`'s first field, or the fail-closed sentinel.
 
     This caller always knows its subject, so a failed read is `STATE_UNREADABLE`, never
     `None` — the guard refuses the wake on it. A missed wake re-arms the manager through
@@ -404,7 +408,7 @@ def read_state(subject, branch):
     fabricated `SLEEPING` must not suppress every wake.
     """
     try:
-        r = subprocess.run([sys.executable, LIVENESS, "--state",
+        r = subprocess.run([CLAUDE_WRAPPER, "manager-liveness", "--state",
                             "--subject", subject, "--branch", branch],
                            capture_output=True, text=True, timeout=20)
     except Exception:  # noqa: BLE001 — any failure is unreadable, never a state

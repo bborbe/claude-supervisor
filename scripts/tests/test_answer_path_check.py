@@ -46,12 +46,16 @@ def load(manager_dir):
 
 
 def fake_liveness(tmp, body, exit_code=0):
-    """A stand-in for manager-liveness.py that prints `body` and exits `exit_code`."""
-    path = os.path.join(tmp, "fake-liveness.py")
+    """A stand-in for the `claude-wrapper manager-liveness` subcommand: prints `body`
+    and exits `exit_code`, ignoring argv. Executable so it can stand in as
+    `CLAUDE_WRAPPER` and receive `manager-liveness --state …` as its arguments."""
+    path = os.path.join(tmp, "fake-liveness")
     with open(path, "w", encoding="utf-8") as fh:
+        fh.write("#!/usr/bin/env python3\n")
         fh.write("import sys\n")
         fh.write(f"sys.stdout.write({body!r})\n")
         fh.write(f"sys.exit({exit_code})\n")
+    os.chmod(path, 0o755)
     return path
 
 
@@ -162,7 +166,8 @@ class AnswerPathCheckTest(unittest.TestCase):
             # The second fact, since stage 2: an armed loop plus a fresh wrapper reach.
             self.write_fresh_wrapper_reach("fleet-session")
             subprocess.run(
-                [sys.executable, self.mod.LIVENESS, "--arm", "--subject", "Fleet Manager",
+                [os.environ.get("CLAUDE_WRAPPER_BIN") or self.mod.CLAUDE_WRAPPER,
+                 "manager-liveness", "--arm", "--subject", "Fleet Manager",
                  "--branch", "fleet", "--interval", "900"],
                 check=True, capture_output=True,
             )
@@ -192,7 +197,7 @@ class AnswerPathCheckTest(unittest.TestCase):
         # fact, and this test now asserts the pair rather than the state by itself.
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
         self.write_fresh_wrapper_reach("good")
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         ok, subject, branch, detail = self.mod.check("good")
         self.assertTrue(ok)
         self.assertEqual((subject, branch), ("A Goal", "goal"))
@@ -200,7 +205,7 @@ class AnswerPathCheckTest(unittest.TestCase):
 
     def test_any_state_but_ok_refuses(self):
         self.write_registration("stale", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "STALE\tgoal--a-goal\tage=4328s\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "STALE\tgoal--a-goal\tage=4328s\n")
         ok, _, _, detail = self.mod.check("stale")
         self.assertFalse(ok)
         self.assertIn("STALE", detail)
@@ -208,24 +213,24 @@ class AnswerPathCheckTest(unittest.TestCase):
 
     def test_a_non_zero_state_exit_refuses(self):
         self.write_registration("broken", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "", exit_code=3)
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "", exit_code=3)
         ok, _, _, detail = self.mod.check("broken")
         self.assertFalse(ok)
         self.assertIn("exited 3", detail)
 
     def test_a_missing_liveness_script_refuses(self):
         self.write_registration("gone", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = os.path.join(self.tmp, "does-not-exist.py")
+        self.mod.CLAUDE_WRAPPER = os.path.join(self.tmp, "does-not-exist.py")
         ok, _, _, detail = self.mod.check("gone")
         self.assertFalse(ok)
-        # A missing script does not raise: python itself exits 2 with the path on stderr, so
-        # the refusal arrives through the non-zero-exit branch rather than the OSError one.
-        # Either way the reason names the failed call, which is what the caller quotes.
-        self.assertIn("manager-liveness.py --state", detail)
+        # A missing binary raises OSError on exec, so the refusal arrives through the
+        # could-not-run branch; either way the reason names the failed call, which is
+        # what the caller quotes.
+        self.assertIn("manager-liveness", detail)
 
     def test_empty_state_output_refuses(self):
         self.write_registration("quiet", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "\n")
         ok, _, _, detail = self.mod.check("quiet")
         self.assertFalse(ok)
         self.assertIn("printed nothing", detail)
@@ -264,7 +269,7 @@ class AnswerPathCheckTest(unittest.TestCase):
     def test_ok_branch_exits_zero_with_json(self):
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
         self.write_fresh_wrapper_reach("good")
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         code, out = self.run_main(["--session-id", "good", "--json"])
         self.assertEqual(code, 0)
         payload = json.loads(out)
@@ -322,7 +327,7 @@ class AnswerPathCheckTest(unittest.TestCase):
 
     def test_ok_without_a_wrapper_reach_refuses(self):
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         ok, _, _, detail = self.mod.check("good")
         self.assertFalse(ok)
         self.assertIn("no wrapper reach record", detail)
@@ -331,7 +336,7 @@ class AnswerPathCheckTest(unittest.TestCase):
 
     def test_an_expired_wrapper_reach_refuses_and_names_its_age(self):
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         # One minute past the window for period=976: 2*976+180 = 2132s.
         self.write_reach("good", "wrapper", {
             "session_id": "good", "leg": "wrapper",
@@ -345,7 +350,7 @@ class AnswerPathCheckTest(unittest.TestCase):
         # ⚠️ The operator's decision, pinned. A manager that answers parks fine on the wrapper
         # route is not the failure this refuses, so an absent mcp leg must not refuse it.
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         self.write_fresh_wrapper_reach("good")
         ok, _, _, detail = self.mod.check("good")
         self.assertTrue(ok, detail)
@@ -355,7 +360,7 @@ class AnswerPathCheckTest(unittest.TestCase):
     def test_ok_detail_carries_the_reach_report(self):
         self.write_registration("good", {"subject": "A Goal", "branch": "goal"})
         self.write_fresh_wrapper_reach("good")
-        self.mod.LIVENESS = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
+        self.mod.CLAUDE_WRAPPER = fake_liveness(self.tmp, "OK\tgoal--a-goal\tage=11s period=976s(observed)\n")
         ok, _, _, detail = self.mod.check("good")
         self.assertTrue(ok)
         self.assertIn("reach: mcp=", detail)

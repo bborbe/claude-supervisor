@@ -40,7 +40,7 @@
 // certified. That is the right direction, but it is why the two legs are reported separately
 // in the probe's `detail` — a reader has to be able to see which one is missing.
 //
-// ⚠️ **This is not a second counter of the loop's liveness.** `manager-liveness.py` answers
+// ⚠️ **This is not a second counter of the loop's liveness.** `manager-liveness` answers
 // "is this subject's manager loop alive?" from the marker it writes at every re-arm. This
 // answers a different question — "did an answer command reach a route?" — and the probe
 // requires BOTH, additively: a session whose loop reads STOPPED, STALE or UNARMED is refused

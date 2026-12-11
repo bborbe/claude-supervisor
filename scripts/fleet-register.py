@@ -3,7 +3,7 @@
 
 ⚠️ **The registration, not the cadence, is what `scripts/answer-path-check.py` reads.** That
 check resolves a session's `subject` and `branch` from `~/.claude/state/worker-manager/
-<session-id>.json` and refuses at that gate before it ever asks `manager-liveness.py` anything.
+<session-id>.json` and refuses at that gate before it ever asks `manager-liveness` anything.
 Arming a `fleet--fleet-manager` cadence alone therefore changes nothing: the probe still says
 `no manager registration`, and every headless spawn the Fleet Manager makes is still refused
 (measured 2026-10-23 — this file exists because the cadence-only version of that fix did not
@@ -57,7 +57,7 @@ def write_registration(session_id, vault, directory=None, now=None):
         "resolved_at": (now or datetime.datetime.now(datetime.timezone.utc)).isoformat(),
     }
     path = os.path.join(target_dir, f"{session_id}.json")
-    # ⚠️ Temp file + `os.replace`, matching `manager-liveness.py`'s `write_atomic` and every
+    # ⚠️ Temp file + `os.replace`, matching `manager-liveness`'s `write_atomic` and every
     # sibling state writer here. This is the one file whose whole purpose is to be read by
     # another process (`answer-path-check.py`, once per headless spawn), and a plain
     # `open(path, "w")` truncates before the dump fills it. It cannot fail OPEN — the probe

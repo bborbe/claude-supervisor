@@ -204,7 +204,7 @@ Once every page in the set has been examined, and **only** if the SUBJECT itself
 exited 0 on it):
 
 - **Goal branch** — report the verdict, record the stand-down with
-  `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py" --stop --subject "<subject>" --branch goal`,
+  `claude-wrapper manager-liveness --stop --subject "<subject>" --branch goal`,
   and end the tick without re-arming. A loop that keeps arming on a completed subject reports
   work where there is none.
 - **Topic branch** — report the verdict and **hand off to the tail**: do not stop here, because
@@ -249,7 +249,7 @@ Its first five lines are always `report-to:` (`topic`, `fleet` or `cannot-tell`)
 `subject:`, `finished:` and `action:` (`report`, `stand-down` or `refused`), in that order.
 On `action: report` (exit 0), **send that one-line finish report to the session id it prints**
 (`SendMessage`), then re-run the same command with `--apply` to write the goal's own stand-down
-marker (`manager-liveness.py --stop --branch goal`), and close the session through
+marker (`manager-liveness --stop --branch goal`), and close the session through
 `/supervisor:close`.
 
 ⚠️ **The report goes UP the same chain the takeover comes DOWN.** The target is the nearest live
@@ -265,7 +265,7 @@ page would not open — the script prints `report-to: cannot-tell`, `session: -`
 and do not stand down: an undecidable manager is neither a live one to report to nor a gone one
 to report past, and standing down would close the only session that knows the goal finished.
 Report the refusal line verbatim and run the command again next round.
-⚠️ **Exit 2 on `--apply` is a stand-down that did not happen** — `manager-liveness.py --stop`
+⚠️ **Exit 2 on `--apply` is a stand-down that did not happen** — `manager-liveness --stop`
 refused (it does so while this session still has live spawned workers) or failed. The script
 prints `action: refused` with the verb's own reason; the session is NOT stood down, so do not
 close it.
