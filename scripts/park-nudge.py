@@ -124,7 +124,7 @@ its `quiet_min` key carries the same watching-state duration the text line label
 `quiet`. An unreadable reading prints `park-nudge: unknown — <why>` and exits 2: a
 reading that could not be taken is never reported as zero.
 
-⚠️ A `manager-liveness.py` that cannot be imported prints
+⚠️ A `manager-liveness` that cannot be imported prints
 `park-nudge: unknown — manager-tier gate unreadable (…)` and exits 2. It is the
 same rule as the threshold's: the two scripts ship in one directory, so a broken
 import is a broken install, and running WITHOUT the gate is the one outcome that
@@ -143,7 +143,9 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
@@ -151,7 +153,45 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PARK_EVENT = HERE / "park-event.py"
-MANAGER_LIVENESS = HERE / "manager-liveness.py"
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+#: manager-tier read. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+_BRANCHES = ("goal", "topic", "fleet", "task")
+_LIVENESS_STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+
+
+def _base_slug(subject: str) -> str:
+    """The state slug's base transform — the same one the Go reader applies."""
+    return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
+
+
+def _slug(subject: str, branch: str) -> str:
+    return f"{branch}--{_base_slug(subject)}"
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _manager_sessions() -> dict:
+    """{session id -> slug} for every armed manager — `--json --sessions`."""
+    view = _liveness_json("--sessions")
+    return (view or {}).get("sessions", {})
 DEFAULT_STATE = Path.home() / ".claude" / "state" / "park-nudge" / "ledger.json"
 
 EXIT_OK = 0
@@ -191,22 +231,7 @@ def future_park_parks() -> dict:
     return parks
 
 
-def liveness_module():
-    """Import `manager-liveness.py` — the ONE manager-tier reader, never a copy.
-
-    Two of its facts are read here and neither may be reimplemented: which session
-    ids are managers (`manager_sessions`) and what a manager subject's `--state`
-    reads (`classify`). A second copy of either would drift from the writer, and the
-    drift is silent in the worst direction — a manager drafted for a park whose only
-    wake path is its pane.
-    """
-    spec = importlib.util.spec_from_file_location("manager_liveness", MANAGER_LIVENESS)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def candidate_slugs(liveness, name: str) -> list:
+def candidate_slugs(name: str) -> list:
     """Every manager slug this session NAME could belong to.
 
     A goal manager's session name is `<subject> Goal Manager` (and `<subject> Manager`
@@ -235,16 +260,16 @@ def candidate_slugs(liveness, name: str) -> list:
     for base in bases:
         # A name that slugifies to nothing (`!!!`) names no subject; without this
         # guard it would produce `goal--`, a slug no record can carry.
-        if not base or not liveness.base_slug(base):
+        if not base or not _base_slug(base):
             continue
-        for branch in liveness.BRANCHES:
-            s = liveness.slug(base, branch)
+        for branch in _BRANCHES:
+            s = _slug(base, branch)
             if s not in out:
                 out.append(s)
     return out
 
 
-def manager_tier(liveness, row: dict, sessions: dict, slugs: set, now: float):
+def manager_tier(row: dict, sessions: dict, slugs: set, now: float):
     """(is_manager, why) for one reading row. The tier test, then the `--state` guard.
 
     ⚠️ **The order is the fix, not a detail.** A manager-tier session has no anchored
@@ -277,15 +302,16 @@ def manager_tier(liveness, row: dict, sessions: dict, slugs: set, now: float):
     slug = sessions.get(sid)
     if slug:
         return True, f"armed as {slug}"
-    candidates = candidate_slugs(liveness, row.get("name"))
+    candidates = candidate_slugs(row.get("name"))
     for cand in candidates:
         if cand in slugs:
             return True, f"manager subject {cand}"
     for cand in candidates:
-        try:
-            verdict, detail = liveness.classify(cand, now)
-        except Exception:  # an unreadable record is not an OK reading
+        view = _liveness_json("--slug", cand)
+        if not view:  # an unreadable record is not an OK reading
             continue
+        verdict = view.get("state")
+        detail = view.get("detail", "")
         # `WORKING` and `IDLE` are managers too: the exit a park nudge demands would close
         # the pane that is their only wake path.
         if verdict in ("OK", "WORKING", "IDLE"):
@@ -431,7 +457,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
     nudged again. A row the status or anchor gate withheld IS still in that
     population, so its entry is carried rather than dropped — see the gates below.
 
-    `tier` is `(liveness, sessions_by_sid, known_slugs, now)` — the manager-tier
+    `tier` is `(sessions_by_sid, known_slugs, now)` — the manager-tier
     test. `None` disables it, which is only correct for a caller that has already
     proved it is not looking at a manager; the CLI always passes one.
 
@@ -525,7 +551,7 @@ def evaluate(sessions: list, ledger: dict, limit_s: int, exit_script: str,
         # closes the pane, which is a goal manager's entire wake path. A manager
         # that is already asleep cannot decline the nudge, so this has to be here.
         if tier is not None:
-            is_manager, why = manager_tier(tier[0], row, tier[1], tier[2], tier[3])
+            is_manager, why = manager_tier(row, tier[0], tier[1], tier[2])
             if is_manager:
                 stats["manager"] += 1
                 # Carried so the round can say WHY a manager was skipped, not only
@@ -616,14 +642,14 @@ def main(argv=None) -> int:
     # cannot be told from a worker's. Skipping the leg is visible; nudging a
     # manager is not. Same rule as the threshold above.
     try:
-        liveness = liveness_module()
+        manager_sessions = _manager_sessions()
         try:
             known_slugs = {n[: -len(".cadence")]
-                           for n in os.listdir(liveness.STATE_DIR)
+                           for n in os.listdir(_LIVENESS_STATE_DIR)
                            if n.endswith(".cadence")}
         except OSError:
             known_slugs = set()
-        tier = (liveness, liveness.manager_sessions(), known_slugs, time.time())
+        tier = (manager_sessions, known_slugs, time.time())
     except Exception as e:
         print(f"park-nudge: unknown — manager-tier gate unreadable ({type(e).__name__}: {e})")
         return EXIT_UNKNOWN

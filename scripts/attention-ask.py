@@ -114,6 +114,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 
 def _load(name, filename):
@@ -965,9 +970,17 @@ def _keeper(goals, vault):
 
 def _fleet_state():
     """The fleet rung's state, or None when unreadable (which is unknown)."""
-    out = _run_script("manager-liveness.py",
-                      ["--state", "--subject", FLEET_SUBJECT, "--branch", FLEET_BRANCH])
-    if not out:
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness",
+             "--state", "--subject", FLEET_SUBJECT, "--branch", FLEET_BRANCH],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout or ""
+    if not out.strip():
         return None
     return out.split("\t")[0].strip() or None
 

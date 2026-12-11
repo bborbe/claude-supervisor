@@ -223,7 +223,7 @@ def main() -> int:
     if not subject:
         print(
             "         ⚠️ no registration for this session — the caller passes the subject "
-            "this session manages to `manager-liveness.py --stop --topic` and never skips "
+            "this session manages to `manager-liveness --stop --topic` and never skips "
             "the marker (commands/stop.md step 2b)"
         )
 

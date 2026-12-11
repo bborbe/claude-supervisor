@@ -56,7 +56,7 @@ manager wrote under `~/.claude/state/sweep-gate/<branch>--<base>.*`, then its
 registry name matching a topic or goal title (case-insensitively; a `<X> Manager`
 suffix allowed). ⚠️ Never from the session's `claude_session_id` stamp — measured
 2026-09-24, `Sample Agent`'s stamp points at an unrelated task. ⚠️ The two
-sources are not independent: `manager-liveness.py`'s slug is
+sources are not independent: `manager-liveness`'s slug is
 `f"{branch}--" + re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")`, a lossy
 transform that carries no session id, so source 1 narrows the SUBJECT and the
 session still comes
@@ -110,7 +110,7 @@ TASK_SUBDIRS = ("25 Tasks", "24 Tasks", "tasks")
 # bytes is not frontmatter.
 TASK_HEAD = 2048
 
-# `manager-liveness.py`'s own namespace and slug, read not re-derived: the state
+# `manager-liveness`'s own namespace and slug, read not re-derived: the state
 # dir is overridable there, so honouring the same override keeps the two readers
 # of one directory from disagreeing.
 SWEEP_GATE_DIR = os.path.expanduser(
@@ -163,12 +163,12 @@ def manager_name_candidates(name):
 
 
 def slug(text):
-    """The BASE slug — `manager-liveness.py`'s own transform, one definition, two readers."""
+    """The BASE slug — `manager-liveness`'s own transform, one definition, two readers."""
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
 
 def subject_slug(text, branch):
-    """`manager-liveness.py`'s state slug, verbatim: `goal--<base>` / `topic--<base>`.
+    """`manager-liveness`'s state slug, verbatim: `goal--<base>` / `topic--<base>`.
 
     ⚠️ The branch prefix is what keeps a topic and a goal that share a name from
     colliding in one flat state directory. Reading the unprefixed form here would

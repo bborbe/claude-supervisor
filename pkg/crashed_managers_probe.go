@@ -20,7 +20,7 @@ import (
 // script adapters for this iteration.
 //
 // ⚠️ **Exec'd, not re-derived.** `session-liveness.py` answers whether a session
-// still exists, `manager-liveness.py --state` answers a loop's arm record, and
+// still exists, `claude-wrapper manager-liveness --state` answers a loop's arm record, and
 // `attention-ask.py` owns the store's dedup and card schema. Re-deriving any of
 // them in Go would put two definitions of one judgement in the fleet, and they
 // would disagree. Their own ports are separate tasks under the same goal.
@@ -32,7 +32,6 @@ const (
 	crashedPostTimeout = 60 * time.Second
 
 	crashedSessionLivenessScript   = SupervisorScriptsDir + "/session-liveness.py"
-	crashedManagerLivenessScript   = SupervisorScriptsDir + "/manager-liveness.py"
 	crashedAttentionAskScript      = SupervisorScriptsDir + "/attention-ask.py"
 	crashedStateDirEnv             = "MANAGER_LIVENESS_STATE_DIR"
 	crashedAttentionPostRefusedFmt = "attention-ask.py refused: %s"
@@ -59,12 +58,14 @@ func crashedDefaultProbes(vault, stateDir string) CrashedManagersProbes {
 	}
 }
 
-// crashedCadenceState answers `manager-liveness.py --state` for one subject, and
-// its detail (`age=…s limit=…s`).
+// crashedCadenceState answers `claude-wrapper manager-liveness --state` for one
+// subject, and its detail (`age=…s limit=…s`).
 //
-// The state dir is passed through MANAGER_LIVENESS_STATE_DIR so the probe reads
-// the same store the scan enumerated — without it a caller running a custom
-// `--state-dir` would classify every subject from the DEFAULT store.
+// The subcommand is this same binary, so `os.Executable()` runs the Go port
+// directly — no interpreter, no script. The state dir is passed through
+// MANAGER_LIVENESS_STATE_DIR so the probe reads the same store the scan
+// enumerated — without it a caller running a custom `--state-dir` would classify
+// every subject from the DEFAULT store.
 func crashedCadenceState(
 	ctx context.Context,
 	name, branch, vault, stateDir string,
@@ -75,9 +76,13 @@ func crashedCadenceState(
 	if vault != "" {
 		args = append(args, "--vault", vault)
 	}
+	wrapper, err := os.Executable()
+	if err != nil {
+		return CrashedProbeFailed, ""
+	}
 	env := append(os.Environ(), crashedStateDirEnv+"="+stateDir)
 	out, _, code, err := crashedRunEnv(
-		probeCtx, env, PythonBin, append([]string{expandedDir(crashedManagerLivenessScript)}, args...)...,
+		probeCtx, env, wrapper, append([]string{"manager-liveness"}, args...)...,
 	)
 	if err != nil || code != 0 {
 		return CrashedProbeFailed, ""
