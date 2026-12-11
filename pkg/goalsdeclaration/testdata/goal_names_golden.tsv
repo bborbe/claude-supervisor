@@ -1,0 +1,10 @@
+{"name": "a block list of wikilinks", "frontmatter": "goals:\n    - '[[X]]'\n    - '[[Y]]'", "want": ["X", "Y"]}
+{"name": "a block list of bare items", "frontmatter": "goals:\n    - X\n    - Y", "want": ["X", "Y"]}
+{"name": "a nested list-of-list", "frontmatter": "goals:\n    - - X", "want": ["X"]}
+{"name": "a nested list-of-list of wikilinks", "frontmatter": "goals:\n    - - '[[X]]'", "want": ["X"]}
+{"name": "an inline scalar", "frontmatter": "goals: X", "want": ["X"]}
+{"name": "an inline flow list", "frontmatter": "goals: ['[[X]]', 'Y']", "want": ["X", "Y"]}
+{"name": "an inline nested list holding one link", "frontmatter": "goals: [[X]]", "want": ["X"]}
+{"name": "two inline links side by side", "frontmatter": "goals: [[A]] [[B]]", "want": ["A", "B"]}
+{"name": "no goals key", "frontmatter": "title: X", "want": []}
+{"name": "an empty goals value", "frontmatter": "goals:", "want": []}

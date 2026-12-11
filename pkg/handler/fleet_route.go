@@ -60,3 +60,47 @@ func prepareFleetRequest(
 	}
 	return raw, true
 }
+
+// serveFleetResult is the whole body of a fleet route: the shared gate, the
+// caller's work, and the reply written as JSON.
+//
+// route names the endpoint in the not-wired message, so an unwired route still
+// says which one it is. serve is the caller's work; a nil one is "not wired",
+// answered after the gate so a malformed request is still refused for its own
+// reason rather than reading as a configuration fault. invalid is the sentinel a
+// malformed request wraps, so it answers 400 with the token rather than a 500
+// that hides the cause behind "daemon returned 500".
+//
+// Every fleet route has this shape; keeping it in one place is what stops a new
+// route from quietly getting a different gate or a different error mapping.
+func serveFleetResult(
+	ctx context.Context,
+	resp http.ResponseWriter,
+	req *http.Request,
+	route string,
+	serve func(ctx context.Context, body []byte) ([]byte, error),
+	invalid error,
+) {
+	body, ok := prepareFleetRequest(ctx, resp, req)
+	if !ok {
+		return
+	}
+	if serve == nil {
+		writeError(resp, http.StatusInternalServerError,
+			errors.Errorf(ctx, "%s is not wired", route))
+		return
+	}
+	out, err := serve(ctx, body)
+	if err != nil {
+		if errors.Is(err, invalid) {
+			writeError(resp, http.StatusBadRequest, err)
+			return
+		}
+		writeError(resp, http.StatusInternalServerError, err)
+		return
+	}
+	resp.Header().Set("Content-Type", "application/json")
+	resp.WriteHeader(http.StatusOK)
+	//nolint:gosec // G705: out is JSON from the route's own server and this helper declares application/json, never markup
+	_, _ = resp.Write(out)
+}

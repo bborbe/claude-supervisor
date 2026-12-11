@@ -230,7 +230,7 @@ locations), never looked up on `PATH` alone: the keeper runs under launchd with 
 `PATH`, where a bare `wezterm` is not found.
 
 It sources what the registry used to carry from the manager registration
-(`~/.claude/state/worker-manager/<sid>.json`, written by `fleet-register.py`), which outlives
+(`~/.claude/state/worker-manager/<sid>.json`, written by `claude-wrapper fleet-register`), which outlives
 death: the vault gives the `cwd`, and the launcher is resolved with an explicit
 `(branch, subject)` manager subject, so a fleet manager takes the vault's `manager_launcher`.
 ⚠️ Not `manager_subject()`: it knows only topic and goal, so a fleet manager resolved through
@@ -238,7 +238,7 @@ it falls to the **worker** launcher rule — still the case on the normal path, 
 known gap.
 
 **The registration's `vault` value is resolved, never matched exactly.** Three writers produce
-it and none validates against the configured names: `fleet-register.py` defaults `--vault` to
+it and none validates against the configured names: `claude-wrapper fleet-register` defaults `--vault` to
 the cwd's basename, `docs/subject-resolution.md` § Recording lowercases whatever it is handed,
 and records written before 2026-09-23 may carry a display-case name. Measured 2026-11-18: **42
 of 198 live registrations** carried a value that was not a configured name — 6 paths and 36
