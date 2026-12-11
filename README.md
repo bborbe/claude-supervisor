@@ -279,7 +279,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ## State folder ownership
 
-`~/.claude/state` is shared by several programs. The table records, per folder, which program owns it and which only read it. **The target state is one writer per folder; today only `state/command-approval` holds it.** `state/attention` currently has three writers and `state/worker-manager` has two, both in this repo — both are converging, and the table states where each should land, not where it already is.
+`~/.claude/state` is shared by several programs. The table records, per folder, which program owns it and which only read it. **The target state is one writer per folder; today only `state/command-approval` holds it.** `state/attention` has several writers, not yet fully enumerated, and `state/worker-manager` has two, both in this repo — both are converging, and the table states where each should land, not where it already is.
 
 | Folder | Writer | Readers | Notes |
 |---|---|---|---|
@@ -287,7 +287,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 | `state/attention` | **`attention-controller`** (`pkg/attnlog/store.go`) — target | `claude-supervisor` (`pkg/roundreadings/readers.go`) | **Current:** multiple writers across three languages — the controller's Go store, plus Python and Node producers in this repo (`scripts/attention-ask.py` writes `.posted.json` and `.answer.json`, `server/answer-marker.mjs` writes answer markers, and the `attention-log.py` hook lives in `bborbe/claude`). **The exact set is not settled here** — an incomplete grep has already understated it twice, so enumerating every writer is a deliverable of the migration, not a claim in this table. **Target:** one writer, the controller's store; producers POST to its push handler with a fallback branch that writes the file and logs to `state/attention-fallback.log` when the controller is down or slower than 500 ms. |
 | `state/command-approval` | **`attention-controller`** (`cmd/approve-run`) | — | Single writer. |
 
-For `state/attention` the claim is **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch is its only second writer, and an empty `state/attention-fallback.log` is the evidence that it is not in use. `state/worker-manager` makes no such claim yet — it has two writers, and converging them is open work.
+Once the migration lands, `state/attention`'s claim becomes **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch will be its only second writer, and an empty `state/attention-fallback.log` will be the evidence that it is not in use. **Neither the branch nor the log exists yet** — there is nothing to read today. `state/worker-manager` makes no such claim — it has two writers, and converging them is open work.
 
 > **Status 2026-12-11 — this table is the target state, not the current one.** Only `state/command-approval` has a single writer today. `state/attention` has several, spread across Go, Python and Node, and `state/worker-manager` has two, both in this repo. Enumerating the `state/attention` writers completely is part of the migration; this note and the per-row **Current/Target** split are removed once they land.
 
