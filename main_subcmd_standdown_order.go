@@ -5,11 +5,13 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -41,9 +43,13 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	file := fs.String("file", "", "page whose frontmatter block is read")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
+	batch := fs.Bool("batch", false, "read newline-delimited JSON requests from stdin")
 
 	if err := fs.Parse(argv); err != nil {
 		return 2
+	}
+	if *batch {
+		return runStanddownOrderBatch(os.Stdin, out, errOut)
 	}
 	if *file == "" {
 		fmt.Fprintln(errOut, "usage: claude-wrapper standdown-order --file <path> [--json]")
@@ -61,5 +67,41 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 	}
 
 	fmt.Fprintf(out, "skip=%t\n", result.Skip)
+	return 0
+}
+
+// standdownOrderRequest is one line of a `--batch` stream.
+type standdownOrderRequest struct {
+	Block string `json:"block"`
+}
+
+// runStanddownOrderBatch evaluates every request on stdin and writes one result
+// per line, preserving order — one process per row would cost more than the
+// interpreter start this port removes.
+func runStanddownOrderBatch(in io.Reader, out, errOut io.Writer) int {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	encoder := json.NewEncoder(out)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var request standdownOrderRequest
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			fmt.Fprintf(errOut, "standdown-order: %v\n", err)
+			return 1
+		}
+		block := request.Block
+		if err := encoder.Encode(standdownOrderResult{Skip: pkg.IsStopped(&block)}); err != nil {
+			fmt.Fprintf(errOut, "standdown-order: %v\n", err)
+			return 1
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "standdown-order: %v\n", err)
+		return 1
+	}
 	return 0
 }

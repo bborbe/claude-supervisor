@@ -5,11 +5,13 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -48,9 +50,13 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 	file := fs.String("file", "", "page whose frontmatter block is read")
 	kind := fs.String("kind", "task", "row kind: task, goal or topic")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
+	batch := fs.Bool("batch", false, "read newline-delimited JSON requests from stdin")
 
 	if err := fs.Parse(argv); err != nil {
 		return 2
+	}
+	if *batch {
+		return runFlagProvenanceBatch(os.Stdin, out, errOut)
 	}
 	if *file == "" {
 		fmt.Fprintln(errOut,
@@ -81,6 +87,62 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 
 	fmt.Fprintf(out, "flag_set=%t admits=%t approved=%t\n",
 		result.FlagSet, result.Admits, result.Approved)
+	return 0
+}
+
+// flagProvenanceRequest is one line of a `--batch` stream: a frontmatter block
+// already read by the caller, and the row kind it is being judged as.
+type flagProvenanceRequest struct {
+	Block string `json:"block"`
+	Kind  string `json:"kind"`
+}
+
+// runFlagProvenanceBatch evaluates every request on stdin and writes one result
+// per line, preserving order.
+//
+// It exists because the Python callers evaluate this predicate once per row. A
+// process start per row would cost more than the interpreter start the port
+// removes, which is the opposite of what the switchover is for.
+func runFlagProvenanceBatch(in io.Reader, out, errOut io.Writer) int {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	encoder := json.NewEncoder(out)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var request flagProvenanceRequest
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
+			return 1
+		}
+		kind := request.Kind
+		if kind == "" {
+			kind = "task"
+		}
+		block := request.Block
+		result := flagProvenanceResult{
+			FlagSet:  pkg.FlagSet(block, kind),
+			Admits:   pkg.FlagAdmits(block, kind),
+			Approved: pkg.IsApproved(&block, kind),
+		}
+		if refusal := pkg.FlagRefusal(&block, kind); refusal != nil {
+			result.Refusal = *refusal
+		}
+		if instant := pkg.ApprovalInstant(&block, kind); instant != nil {
+			result.ApprovalInstant = *instant
+		}
+		if err := encoder.Encode(result); err != nil {
+			fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
+			return 1
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

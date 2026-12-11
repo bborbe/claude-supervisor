@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -48,6 +49,7 @@ func runDeferDate(argv []string, out, errOut io.Writer) int {
 	fs.SetOutput(errOut)
 	nowFlag := fs.String("now", "", "reference instant; defaults to the current time")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
+	batch := fs.Bool("batch", false, "read newline-delimited JSON requests from stdin")
 
 	// `flag` stops at the first non-flag token, so `defer-date 2026-10-28 --json`
 	// would leave `--json` unparsed and report a usage error. Callers write the
@@ -55,6 +57,9 @@ func runDeferDate(argv []string, out, errOut io.Writer) int {
 	// the flags are hoisted in front of it before parsing.
 	if err := fs.Parse(flagsFirst(argv, "--now")); err != nil {
 		return 2
+	}
+	if *batch {
+		return runDeferDateBatch(os.Stdin, out, errOut)
 	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(errOut, "usage: claude-wrapper defer-date <value> [--now <instant>] [--json]")
@@ -87,6 +92,58 @@ func runDeferDate(argv []string, out, errOut io.Writer) int {
 	}
 
 	fmt.Fprintln(out, result.State)
+	return 0
+}
+
+// deferDateRequest is one line of a `--batch` stream. An empty `now` means the
+// current time, resolved once per request so a stream spanning midnight still
+// answers each row against its own clock reading.
+type deferDateRequest struct {
+	Value string `json:"value"`
+	Now   string `json:"now"`
+}
+
+// runDeferDateBatch evaluates every request on stdin and writes one result per
+// line, preserving order.
+func runDeferDateBatch(in io.Reader, out, errOut io.Writer) int {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	encoder := json.NewEncoder(out)
+	ctx := context.Background()
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var request deferDateRequest
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			fmt.Fprintf(errOut, "defer-date: %v\n", err)
+			return 1
+		}
+		now, err := resolveDeferNow(ctx, request.Now)
+		if err != nil {
+			fmt.Fprintf(errOut, "defer-date: %v\n", err)
+			return 2
+		}
+		state, instant, stateErr := pkg.DeferState(ctx, request.Value, now)
+		result := deferDateResult{State: string(state)}
+		switch {
+		case stateErr != nil:
+			result.Error = stateErr.Error()
+		case !instant.IsZero():
+			result.Instant = instant.Format(time.RFC3339)
+			result.Display = pkg.Display(ctx, request.Value)
+		}
+		if err := encoder.Encode(result); err != nil {
+			fmt.Fprintf(errOut, "defer-date: %v\n", err)
+			return 1
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "defer-date: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
