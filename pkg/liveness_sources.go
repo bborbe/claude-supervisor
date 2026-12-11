@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -201,8 +202,36 @@ func (s *clusterSource) Reachable(_ context.Context) *bool {
 }
 
 // OracleTranscriptSource answers how long a session's transcript has been idle.
+//
+// ⚠️ It hands out a SNAPSHOT, read once per request, rather than answering per
+// session id. The per-id form ran one `filepath.Glob(<projects>/*/<sid>*.jsonl)`
+// for every id the oracle was asked about, and `Glob` reads and sorts every
+// project directory on every call — N full walks of a 66 665-file tree per
+// request, which held 194 oracle handlers in `readdir` at once and kept the
+// endpoint from answering at all (measured 2026-12-11).
 type OracleTranscriptSource interface {
-	Idle(ctx context.Context, sid string) *time.Duration
+	Snapshot(ctx context.Context) OracleTranscriptSnapshot
+}
+
+// OracleTranscriptSnapshot answers idle durations from one listing of the
+// transcript tree, so every id in a request is resolved without touching the
+// directory tree again.
+type OracleTranscriptSnapshot interface {
+	Idle(sid string) *time.Duration
+}
+
+// TranscriptFile is one `<projects>/<dir>/<name>.jsonl` entry.
+type TranscriptFile struct {
+	Name string
+	Path string
+}
+
+// TranscriptLister lists every `.jsonl` file one level under projectsDir.
+//
+// It is a seam so a test can count listings and hold one open until the
+// request is cancelled.
+type TranscriptLister interface {
+	List(ctx context.Context, projectsDir string) ([]TranscriptFile, error)
 }
 
 // NewTranscriptSource creates an OracleTranscriptSource over `<projects>/*`.
@@ -210,12 +239,42 @@ func NewTranscriptSource(
 	projectsDir string,
 	now libtime.CurrentDateTimeGetter,
 ) OracleTranscriptSource {
-	return &transcriptSource{projectsDir: projectsDir, now: now}
+	return NewTranscriptSourceWithLister(projectsDir, NewTranscriptLister(), now)
+}
+
+// NewTranscriptSourceWithLister creates an OracleTranscriptSource that lists
+// the transcript tree through lister.
+func NewTranscriptSourceWithLister(
+	projectsDir string,
+	lister TranscriptLister,
+	now libtime.CurrentDateTimeGetter,
+) OracleTranscriptSource {
+	return &transcriptSource{projectsDir: projectsDir, lister: lister, now: now}
 }
 
 type transcriptSource struct {
 	projectsDir string
+	lister      TranscriptLister
 	now         libtime.CurrentDateTimeGetter
+}
+
+// Snapshot lists the transcript tree once.
+//
+// ⚠️ A failed or cancelled listing yields an EMPTY snapshot, whose every answer
+// is nil — the oracle reports a missing transcript as `unknown`, never as
+// not-live, so an unreadable tree cannot authorise a resume.
+func (s *transcriptSource) Snapshot(ctx context.Context) OracleTranscriptSnapshot {
+	files, err := s.lister.List(ctx, s.projectsDir)
+	if err != nil {
+		files = nil
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return &transcriptSnapshot{files: files, now: s.now}
+}
+
+type transcriptSnapshot struct {
+	files []TranscriptFile // sorted by Name
+	now   libtime.CurrentDateTimeGetter
 }
 
 // Idle returns the time since the newest `<projects>/*/<sid>*.jsonl` was
@@ -223,23 +282,22 @@ type transcriptSource struct {
 //
 // ⚠️ sid may be a PREFIX, so it is matched as a file-name prefix — and glob
 // metacharacters and path separators in it are refused, so a hostile id cannot
-// widen the match into another session's transcript.
+// widen the match into another session's transcript. The refusal is kept
+// although the match is no longer a glob: the accepted id shape is part of the
+// oracle's contract, not an artefact of how it was implemented.
 //
 // ⚠️ Several matches (one id resumed from two cwds, or a prefix shared by two
 // sessions) use the NEWEST mtime: any recent write is a live writer, so the
 // ambiguity can only keep the answer non-licensing.
-func (s *transcriptSource) Idle(_ context.Context, sid string) *time.Duration {
+func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 	if sid == "" || strings.ContainsAny(sid, `*?[]/\`) {
 		return nil
 	}
-	matches, err := filepath.Glob(filepath.Join(s.projectsDir, "*", sid+"*.jsonl"))
-	if err != nil {
-		return nil
-	}
+	start := sort.Search(len(s.files), func(i int) bool { return s.files[i].Name >= sid })
 	var newest time.Time
 	found := false
-	for _, path := range matches {
-		info, statErr := os.Stat(path)
+	for i := start; i < len(s.files) && strings.HasPrefix(s.files[i].Name, sid); i++ {
+		info, statErr := os.Stat(s.files[i].Path)
 		if statErr != nil {
 			continue
 		}
@@ -256,6 +314,49 @@ func (s *transcriptSource) Idle(_ context.Context, sid string) *time.Duration {
 		idle = 0
 	}
 	return &idle
+}
+
+// NewTranscriptLister lists the transcript tree from the filesystem.
+func NewTranscriptLister() TranscriptLister {
+	return &dirTranscriptLister{}
+}
+
+type dirTranscriptLister struct{}
+
+// List reads projectsDir and each directory under it once, keeping `.jsonl`
+// names. Only names are read — a file is stat'ed only when an id matches it.
+//
+// ⚠️ The context is checked between project directories, so a request whose
+// client has gone stops listing within one directory read instead of walking
+// the whole tree for nobody. An entry that is not a readable directory is
+// skipped, as `filepath.Glob` skipped it.
+func (l *dirTranscriptLister) List(
+	ctx context.Context,
+	projectsDir string,
+) ([]TranscriptFile, error) {
+	projects, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read projects dir %s", projectsDir)
+	}
+	var out []TranscriptFile
+	for _, project := range projects {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "list transcripts under %s", projectsDir)
+		}
+		dir := filepath.Join(projectsDir, project.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			out = append(out, TranscriptFile{Name: name, Path: filepath.Join(dir, name)})
+		}
+	}
+	return out, nil
 }
 
 // OraclePsTimeout bounds one process-table read. It is the Python's

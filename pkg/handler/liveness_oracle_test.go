@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -43,11 +45,37 @@ type stubTranscript struct {
 	idle map[string]time.Duration
 }
 
-func (s *stubTranscript) Idle(_ context.Context, sid string) *time.Duration {
+// Snapshot returns the stub itself: its answers are fixed, so one snapshot per
+// request is the same as the stub.
+func (s *stubTranscript) Snapshot(context.Context) pkg.OracleTranscriptSnapshot { return s }
+
+func (s *stubTranscript) Idle(sid string) *time.Duration {
 	if idle, ok := s.idle[sid]; ok {
 		return &idle
 	}
 	return nil
+}
+
+// countingLister counts listings and lists nothing.
+type countingLister struct {
+	calls atomic.Int32
+}
+
+func (l *countingLister) List(context.Context, string) ([]pkg.TranscriptFile, error) {
+	l.calls.Add(1)
+	return nil, nil
+}
+
+// blockingLister holds its listing open until the request is cancelled, then
+// returns no listing — the shape of a walk the client has abandoned.
+type blockingLister struct {
+	started chan struct{}
+}
+
+func (l *blockingLister) List(ctx context.Context, _ string) ([]pkg.TranscriptFile, error) {
+	close(l.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // serveOracle runs one request through the oracle handler.
@@ -118,6 +146,46 @@ var _ = Describe("LivenessOracle", func() {
 			liveErr: errors.Errorf(context.Background(), "registry down"),
 		}, &fakeSupervisor{}, &stubHeartbeats{}, &stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusInternalServerError))
+	})
+
+	It("lists the transcript tree once per request, not once per session id", func() {
+		var rows []pkg.HeartbeatRow
+		for _, sid := range []string{"s1", "s2", "s3", "s4", "s5", "s6"} {
+			rows = append(rows, pkg.HeartbeatRow{SessionID: sid, Live: false, Source: "mcp-timer"})
+		}
+		lister := &countingLister{}
+		source := pkg.NewTranscriptSourceWithLister(GinkgoT().TempDir(), lister, libtime.NewCurrentDateTime())
+
+		rec := serveOracle(http.MethodGet, &stubRegistry{}, &fakeSupervisor{},
+			&stubHeartbeats{rows: rows}, &stubPs{}, &stubCluster{}, source)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(decodeOracle(rec)).To(HaveLen(6))
+		Expect(lister.calls.Load()).To(Equal(int32(1)))
+	})
+
+	It("stops a request whose client has gone instead of listing on for nobody", func() {
+		lister := &blockingLister{started: make(chan struct{})}
+		source := pkg.NewTranscriptSourceWithLister(GinkgoT().TempDir(), lister, libtime.NewCurrentDateTime())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		req := httptest.NewRequest(http.MethodGet, "/api/1.0/liveness/oracle", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			handler.LivenessOracle(&stubRegistry{}, &fakeSupervisor{}, &stubHeartbeats{
+				rows: []pkg.HeartbeatRow{{SessionID: "s1", Source: "mcp-timer"}},
+			}, &stubPs{}, &stubCluster{}, source).ServeHTTP(rec, req)
+		}()
+
+		Eventually(lister.started).Should(BeClosed())
+		cancel()
+
+		// The handler returns within 100 ms of the cancel and writes no answer:
+		// the listing gave up, and nobody is left to read a verdict.
+		Eventually(done, 100*time.Millisecond).Should(BeClosed())
+		Expect(rec.Body.Len()).To(BeZero())
 	})
 
 	It("rejects a non-GET method", func() {
