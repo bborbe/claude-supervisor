@@ -1,0 +1,3 @@
+{"name": "unset", "env": null, "want": "/Users/bborbe/.claude/state/session-liveness-starts.json"}
+{"name": "override", "env": "/tmp/custom-starts.json", "want": "/tmp/custom-starts.json"}
+{"name": "empty", "env": "", "want": "/Users/bborbe/.claude/state/session-liveness-starts.json"}
