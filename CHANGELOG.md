@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.449.0
+## Unreleased
 
 - docs: **who reads `running` depends on the path, and the `.stopped` marker is still the sole source on `open-queue.py`'s subject guard.** `docs/fleet-surface.md` Â§ *`stop` is not a close* is now an explicit per-path list: goal/topic readers that consult the page prefer `running` (`classify`, `is_subject_stopped`), `open-queue.py`'s subject guard reads only the marker (`claude-wrapper manager-liveness --json`, `pkg/managerliveness/json.go`), the task tier reads the legacy `stopped`/`stop_date` pair via `standdown-order.py`, and the Python stop path still writes the marker. `docs/eligibility-predicate.md` scopes âholds nothingâ to the tick and points at the readers that still honour the mark. `docs/stop-endpoint.md` and `docs/sweep-gate.md` already matched what shipped.
+
+## v0.449.0
 
 - feat: **two more fleet-board readers run as Go.** `exit-record-coverage.py` → `pkg/exitrecord` (the pane coverage check, with the session-id fallback that keeps the keeper's watch set non-empty, and the keeper heartbeat) and `owner.py` → `pkg/goalssection` (the `## Goals` region walk and the list-entry declaration test). Task: cc599657-dbf3-4887-8d8f-db26369c0482
 
