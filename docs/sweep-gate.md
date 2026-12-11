@@ -120,13 +120,34 @@ drops out at the next pass; reopening it stays with the flagged tick.
 
 ## State files
 
+A consolidated daemon (`-family` more than once) gives each family its own output
+root: `<StateDir>/vaults/<family>/`, and every per-subject file below lives there
+instead of directly under `<StateDir>`. The directory name is
+`sweepgate.GateOutputDirName` (non-safe characters become `-`, plus a short digest
+suffix), and it is the same rule the reader uses for `?vault=<family>`.
+
 | Purpose | Path | Notes |
 |---|---|---|
-| digest state | `<StateDir>/<slug>.json` | `topic`, `digest`, `members`, `busy_since`, `recorded_at` |
-| tick file | `<StateDir>/<slug>.tick.txt` | the operator-facing table; link-free; mode 0600 |
-| card payload | `<StateDir>/<slug>.card.json` | written by `--tick` too, not only `--invariant` |
+| digest state | `<OutputDir>/<slug>.json` | `topic`, `digest`, `members`, `busy_since`, `recorded_at` |
+| rows (data) | `<OutputDir>/<slug>.rows.json` | the same classification as the tick file, as JSON |
+| tick file | `<OutputDir>/<slug>.tick.txt` | the operator-facing table; link-free; mode 0600 |
+| card payload | `<OutputDir>/<slug>.card.json` | written by `--tick` too, not only `--invariant` |
 | cadence arm | `<StateDir>/<branch>--<slug>.cadence` | the branch prefix keeps a topic and a goal with one name from colliding |
 | settled ask | `<SettledDir>/<slug>.json` | a separate directory, `<SettledDir>` |
+
+`<OutputDir>` is `<StateDir>` on a single-family daemon and
+`<StateDir>/vaults/<family>` otherwise. The arm markers and the cadence files stay
+in the shared `<StateDir>`: they are machine-global, and each gate must read every
+marker so it can withhold the arms belonging to another vault.
+
+**Readers resolve the newest candidate**, not the flat path first:
+`RowsPathForRead` and `StatePathForRead` compare the flat primary against every
+`vaults/*/` match and serve whichever was written last. The old primary-first
+order was a real outage (2026-12-11): the flat files stopped being written when the
+per-family split landed, yet they shadowed every fresh per-family file, so
+`/api/1.0/sweep` answered 503 with a four-day-old age while a fresh copy sat one
+directory away. A reader that names `?vault=<family>` reads only that family's
+file, so a slug two vaults both track cannot cross-serve.
 
 The slug transform is part of the contract, not an implementation detail:
 

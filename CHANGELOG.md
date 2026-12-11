@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: serve the newest sweep rows/state file instead of the flat path first, so per-family rows stop being shadowed by stale legacy files and `/api/1.0/sweep` no longer answers 503 for subjects the gates are writing; `?vault=<family>` scopes a read to one family and the two 503 reasons are distinguishable
+
 ## v0.450.2
 
 - test: **the interaction table carries the four pane routes, and a row whose serving side is not merged is marked rather than asserted.** attention-controller master calls `GET /api/1.0/panes`, `POST /api/1.0/panes/{paneID}/activate` and `GET|POST /api/1.0/panes/{paneID}/text`; claude-supervisor master does not serve them yet, so each row carries a `(serving side pending)` suffix — the caller side is documented, and the served-side check skips the row until the serving PR lands. The caller-side matcher now accepts that suffix. Task: dfccb9ae-ebce-4ad4-a0ee-ef1124dec24a

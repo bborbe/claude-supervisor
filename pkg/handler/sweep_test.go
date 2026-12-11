@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -108,6 +109,76 @@ var _ = Describe("Sweep", func() {
 
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(Equal(body))
+	})
+
+	// The live defect of 2026-12-11: every fresh row lived under vaults/<family>/
+	// while a stale flat file shadowed it, so the route answered 503 with a
+	// four-day-old age. SC1's probe.
+	It("serves per-vault rows and names the family that served them", func() {
+		dir := GinkgoT().TempDir()
+		cfg := sweepgate.Config{StateDir: dir, Interval: time.Minute}
+		cfg.Subject = "S"
+		flat, err := sweepgate.RowsPath(context.Background(), cfg, "S")
+		Expect(err).To(BeNil())
+		Expect(os.MkdirAll(filepath.Dir(flat), 0o700)).To(Succeed())
+		Expect(os.WriteFile(flat, []byte("[]"), 0o600)).To(Succeed())
+		old := time.Now().Add(-96 * time.Hour)
+		Expect(os.Chtimes(flat, old, old)).To(Succeed())
+		perVault := filepath.Join(dir, "vaults", "private-personal")
+		Expect(os.MkdirAll(perVault, 0o700)).To(Succeed())
+		const body = `[{"name":"B","bucket":"open"}]`
+		Expect(os.WriteFile(filepath.Join(perVault, "s.rows.json"), []byte(body), 0o600)).To(Succeed())
+
+		rec := serveSweep(http.MethodGet, "/api/1.0/sweep?subject=S", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(Equal(body))
+		Expect(rec.Header().Get("X-Sweep-Vault")).To(Equal("private-personal"))
+	})
+
+	// SC3: a slug two families both track must not cross-serve when the caller
+	// names its family.
+	It("serves the family named by ?vault= when both hold the slug", func() {
+		dir := GinkgoT().TempDir()
+		cfg := sweepgate.Config{StateDir: dir, Interval: time.Minute}
+		cfg.Subject = "S"
+		for family, body := range map[string]string{
+			"private-personal":    `[{"name":"private","bucket":"open"}]`,
+			"seibert-brogrammers": `[{"name":"seibert","bucket":"done"}]`,
+		} {
+			perVault := filepath.Join(dir, "vaults", family)
+			Expect(os.MkdirAll(perVault, 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(perVault, "s.rows.json"), []byte(body), 0o600)).To(Succeed())
+		}
+
+		rec := serveSweep(http.MethodGet, "/api/1.0/sweep?subject=S&vault=seibert-brogrammers", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(ContainSubstring("seibert"))
+		Expect(rec.Header().Get("X-Sweep-Vault")).To(Equal("seibert-brogrammers"))
+	})
+
+	// SC2's second probe: the two 503 reasons stay distinguishable. An untracked
+	// subject names the miss; a stale one names the age. A collapsed single
+	// message fails this.
+	It("names the miss, not the age, when no rows file exists at all", func() {
+		rec := serveSweep(http.MethodGet, "/api/1.0/sweep?subject=S", sweepgate.Config{
+			StateDir: GinkgoT().TempDir(),
+			Interval: time.Minute,
+		})
+
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(rec.Body.String()).To(ContainSubstring("no rows file exists"))
+		Expect(rec.Body.String()).NotTo(ContainSubstring("past the"))
+	})
+
+	It("answers 400 for a family name that would traverse a path", func() {
+		rec := serveSweep(http.MethodGet, "/api/1.0/sweep?subject=S&vault=../x", sweepgate.Config{
+			StateDir: GinkgoT().TempDir(),
+			Interval: time.Minute,
+		})
+
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 })
 

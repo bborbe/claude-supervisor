@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -141,5 +142,87 @@ var _ = ginkgo.Describe("rejects a traversal subject", func() {
 
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.Equal(ownFile))
+	})
+
+	// The live defect of 2026-12-11: the flat directory stopped being written when
+	// the per-family split landed, but its stale files shadowed every fresh
+	// per-family file, so the route answered 503 with a four-day-old age while a
+	// fresh copy sat one directory away.
+	ginkgo.It("prefers a fresh per-vault rows file over an older flat one", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		flat := filepath.Join(stateDir, "parity-topic.rows.json")
+		gomega.Expect(os.WriteFile(flat, []byte("[]"), 0o600)).To(gomega.Succeed())
+		perVault := filepath.Join(stateDir, "vaults", "private-personal")
+		gomega.Expect(os.MkdirAll(perVault, 0o700)).To(gomega.Succeed())
+		fresh := filepath.Join(perVault, "parity-topic.rows.json")
+		gomega.Expect(os.WriteFile(fresh, []byte("[]"), 0o600)).To(gomega.Succeed())
+		// The flat file is made OLDER than the per-vault one, which is the shape
+		// every legacy slug has on disk.
+		old := time.Now().Add(-96 * time.Hour)
+		gomega.Expect(os.Chtimes(flat, old, old)).To(gomega.Succeed())
+
+		found, err := RowsPathForRead(ctx, Config{StateDir: stateDir}, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(fresh))
+	})
+
+	ginkgo.It("prefers a fresh per-vault state file over an older flat one", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		flat := filepath.Join(stateDir, "parity-topic.json")
+		gomega.Expect(os.WriteFile(flat, []byte(`{"digest":"old"}`), 0o600)).To(gomega.Succeed())
+		perVault := filepath.Join(stateDir, "vaults", "private-personal")
+		gomega.Expect(os.MkdirAll(perVault, 0o700)).To(gomega.Succeed())
+		fresh := filepath.Join(perVault, "parity-topic.json")
+		gomega.Expect(os.WriteFile(fresh, []byte(`{"digest":"new"}`), 0o600)).To(gomega.Succeed())
+		old := time.Now().Add(-96 * time.Hour)
+		gomega.Expect(os.Chtimes(flat, old, old)).To(gomega.Succeed())
+
+		found, err := StatePathForRead(ctx, Config{StateDir: stateDir}, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(fresh))
+	})
+
+	// SC3: a slug two families both track must not cross-serve once the caller
+	// names its family.
+	ginkgo.It("serves only the named family when the reader is scoped", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		for _, family := range []string{"private-personal", "seibert-brogrammers"} {
+			dir := filepath.Join(stateDir, "vaults", family)
+			gomega.Expect(os.MkdirAll(dir, 0o700)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(filepath.Join(dir, "parity-topic.rows.json"), []byte("[]"), 0o600)).
+				To(gomega.Succeed())
+		}
+
+		scoped, err := WithFamilyOutput(ctx, Config{StateDir: stateDir}, "seibert-brogrammers")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		found, err := RowsPathForRead(ctx, scoped, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(
+			filepath.Join(stateDir, "vaults", "seibert-brogrammers", "parity-topic.rows.json")))
+		gomega.Expect(FamilyFromPath(scoped, found)).To(gomega.Equal("seibert-brogrammers"))
+	})
+
+	ginkgo.DescribeTable("refuses a family name that would escape the vaults root",
+		func(family string) {
+			_, err := WithFamilyOutput(ctx, Config{StateDir: "/state"}, family)
+			gomega.Expect(err).To(gomega.HaveOccurred())
+		},
+		ginkgo.Entry("parent reference", "../private-personal"),
+		ginkgo.Entry("separator", "a/b"),
+		ginkgo.Entry("empty", ""),
+	)
+
+	// The flat primary is returned when nothing exists, so the caller's own stat
+	// fails and its "nothing has written this" reason survives.
+	ginkgo.It("returns the flat primary when no candidate exists", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+
+		found, err := RowsPathForRead(ctx, Config{StateDir: stateDir}, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(filepath.Join(stateDir, "parity-topic.rows.json")))
 	})
 })
