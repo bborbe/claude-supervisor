@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `keeper-census` moves out of `~/.claude/state` — `scripts/keeper-census.py`'s `STATE_DIR` now resolves `$XDG_STATE_HOME/claude-supervisor/keeper-census` (default `~/.local/state/…`); `KEEPER_CENSUS_DIR` still wins. Its importer `census-manager-mode.py` follows automatically because it loads the module rather than rebuilding the path, and the `pkg/fleetkeeper` hit is prose. Change set: `scripts/keeper-census.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: `fleet-digest` is read from attention-controller's own state root — `pkg/fleetkeepalive.DefaultLedger` and `scripts/fleet-digest.py`'s `STATE_DIR` now resolve `~/Library/Application Support/attention-controller/fleet-digest`, because the folder's writer is the controller's notify job, not this service. `FLEET_DIGEST_STATE_DIR` still wins. The controller's side of the move is in `bborbe/attention-controller` on the same task, so no reader points at the old folder. Change set: `pkg/fleetkeepalive/fleet_keepalive.go`, `scripts/fleet-digest.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: `manager-resumes` and `manager-flagged` move out of `~/.claude/state` in **both languages** — `pkg/topic_keepalive_store.go`'s two defaults became functions on `defaultStateRoot()`, and `scripts/topic-keepalive.py` resolves both roots under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`). `MANAGER_RESUMES_STATE_DIR` and `MANAGER_FLAGGED_STATE_DIR` still win on the Python side, and the Go side keeps its own env overrides. Change set: `pkg/topic_keepalive_store.go`, `scripts/topic-keepalive.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
