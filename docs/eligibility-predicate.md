@@ -98,8 +98,9 @@ raw frontmatter, a goal's or topic's from the list projection's `running_set`
 So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
 nothing on any kind** — the mark is inert. Deleting the marker files and page
 fields is [[Cutover Sets running on Every Open Session and Deletes the .stopped
-Files]]'s job. (The keep-alive's own wake guard in `pkg/subject_state.go` also
-stats a `.stopped` marker; that reader is the Cutover row's, not this one's.)
+Files]]'s job. (The keep-alive's own wake guard in `pkg/subject_state.go` reads the page's
+`running` first and falls back to a `.stopped` marker; removing that fallback is
+the Cutover row's, not this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
