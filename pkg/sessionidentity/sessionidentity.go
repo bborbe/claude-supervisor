@@ -378,15 +378,34 @@ func psStarts(pids []int, refresh bool, deadline time.Time) map[int]int64 {
 // The timeout kills the child AND waits for it, so a `ps` is reaped rather than
 // reparented to launchd still running — which is exactly how the ~134 orphans the
 // per-pid form exists to remove were produced.
-func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+// psRunner runs `ps -o pid=,lstart= -p <pid>` and returns its raw stdout.
+//
+// It is a package-level var rather than a direct call so a test can feed captured `ps`
+// output without spawning a process — the four refresh re-prove rows need a live pid whose
+// start time the test controls, and there is no other seam that keeps `exec.Command` at
+// ONE site (`transport-read-check.py` derives transport sites from `subprocess` calls and
+// fails on a site outside its SITE_LIST, so a second `exec.Command` would break it).
+//
+// The signature returns RAW TEXT rather than a parsed epoch deliberately: a seam returning
+// `(int64, bool)` would let a test fake an epoch but not `ps` text, leaving the parse
+// untested and making a mismatching start impossible to construct.
+var psRunner = func(pid int, timeout time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "pid=,lstart=", "-p", strconv.Itoa(pid))
 	stdout, err := cmd.Output()
 	if err != nil {
+		return "", false
+	}
+	return string(stdout), true
+}
+
+func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+	stdout, ok := psRunner(pid, timeout)
+	if !ok {
 		return 0, false
 	}
-	return parsePSStart(string(stdout))
+	return parsePSStart(stdout)
 }
 
 // parsePSStart reads `ps -o pid=,lstart=` output and returns the first usable start time.
