@@ -23,12 +23,30 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
+REPO = SCRIPTS.parent
 SCRIPT = SCRIPTS / "drive-unverifiable.py"
-LEDGER = SCRIPTS / "drive-ledger.py"
+
+
+def build_claude_wrapper():
+    """Build `claude-wrapper` once and return its path.
+
+    The ledger's one writer is the Go subcommand (`claude-wrapper drive-ledger`) that
+    replaced `scripts/drive-ledger.py` on 2026-12-11, so this replay drives the real
+    binary rather than a Python re-implementation of its merge. CI runs the Go suite in
+    the same job (`make go-test`), so the toolchain and module cache are warm.
+    """
+    target = pathlib.Path(tempfile.mkdtemp(prefix="drive-unverifiable-bin-"))
+    binary = target / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(binary), "."], cwd=str(REPO), check=True)
+    return binary
+
 
 _spec = importlib.util.spec_from_file_location("drive_unverifiable", SCRIPT)
 drive_unverifiable = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(drive_unverifiable)
+
+CLAUDE_WRAPPER = build_claude_wrapper()
+drive_unverifiable.CLAUDE_WRAPPER = str(CLAUDE_WRAPPER)
 
 #: The fixture pane for the 2-round session. Deliberately holds TWO closer lines, so
 #: "last" is a real choice rather than the only match, and a status bar below them, so a
@@ -95,7 +113,7 @@ class Replay(unittest.TestCase):
 
     def merge(self, payload):
         out = subprocess.run(
-            [sys.executable, str(LEDGER), "merge"],
+            [str(CLAUDE_WRAPPER), "drive-ledger", "merge"],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -426,7 +444,7 @@ class TestLedgerFields(unittest.TestCase):
             "entries": [dict(entry("aaaaaaaa", "unverifiable"), unverifiable_streak="two")],
         }
         out = subprocess.run(
-            [sys.executable, str(LEDGER), "merge"],
+            [str(CLAUDE_WRAPPER), "drive-ledger", "merge"],
             input=json.dumps(payload),
             capture_output=True,
             text=True,
@@ -766,7 +784,7 @@ class TestFixtureRound(unittest.TestCase):
         with open(self.entries, encoding="utf-8") as handle:
             patched = json.load(handle)
         merged = subprocess.run(
-            [sys.executable, str(LEDGER), "merge"],
+            [str(CLAUDE_WRAPPER), "drive-ledger", "merge"],
             input=json.dumps(patched),
             capture_output=True,
             text=True,

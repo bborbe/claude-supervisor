@@ -45,8 +45,16 @@ RETAINED = ("blocked", "unverifiable")
 NEEDS_STEP_4 = "needs-step-4"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEDGER_SCRIPT = os.path.join(HERE, "drive-ledger.py")
 LIVENESS_SCRIPT = os.path.join(HERE, "session-liveness.py")
+
+#: The ledger's one writer is the Go subcommand that replaced `drive-ledger.py` on
+#: 2026-12-11 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run round has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare
+#: `claude-wrapper` does not resolve and every ledger read would fail closed.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 #: The command a `RETAINED` line names as the probe that produced its result.
 #: A constant, not the invoking argv: the rendered line must stay stable when the
@@ -56,18 +64,21 @@ PROBE_COMMAND = "python3 scripts/drive-retained.py reprobe"
 
 
 def read_ledger(script=None):
-    """(ledger, None) or (None, reason). Never treats a refusal as an empty ledger."""
-    out = subprocess.run(
-        [sys.executable, str(script or LEDGER_SCRIPT), "read"],
-        capture_output=True,
-        text=True,
+    """(ledger, None) or (None, reason). Never treats a refusal as an empty ledger.
+
+    `script` is the test seam: a path to a Python stub keeps the module unit-testable
+    without a built binary. Production always takes the Go subcommand.
+    """
+    command = (
+        [sys.executable, str(script)] if script else [CLAUDE_WRAPPER, "drive-ledger"]
     )
+    out = subprocess.run(command + ["read"], capture_output=True, text=True)
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "drive-ledger.py read refused"
+        return None, (out.stderr or "").strip() or "drive-ledger read refused"
     try:
         return json.loads(out.stdout), None
     except ValueError as exc:
-        return None, "drive-ledger.py read emitted unparseable JSON: %s" % exc
+        return None, "drive-ledger read emitted unparseable JSON: %s" % exc
 
 
 def read_task(path):
@@ -365,7 +376,7 @@ def main(argv=None):
     reprobe.add_argument(
         "--ledger-script",
         default=None,
-        help="path to drive-ledger.py (default: the sibling copy)",
+        help="path to a Python stub for tests (default: claude-wrapper drive-ledger)",
     )
     render = sub.add_parser(
         "render", help="print the payload's RETAINED and PARKED blocks, one line per row"
@@ -373,7 +384,7 @@ def main(argv=None):
     render.add_argument(
         "--ledger-script",
         default=None,
-        help="path to drive-ledger.py (default: the sibling copy)",
+        help="path to a Python stub for tests (default: claude-wrapper drive-ledger)",
     )
     render.add_argument(
         "--json-out",

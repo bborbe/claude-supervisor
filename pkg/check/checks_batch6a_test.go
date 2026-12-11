@@ -68,23 +68,25 @@ var _ = ginkgo.Describe("drive-ledger-writes", func() {
 	ginkgo.BeforeEach(func() {
 		root = ginkgo.GinkgoT().TempDir()
 		writeFixture(root, "agents/fleet-drive.md",
-			"Step 7 runs `python3 $P/drive-ledger.py merge`, and `drive-ledger.py` owns the merge.\n"+
+			"Step 7 runs `claude-wrapper drive-ledger merge`, and `claude-wrapper drive-ledger` "+
+				"owns the merge.\n"+
 				"LEDGER  ~/.claude/state/fleet-drive/ledger.json\n")
 		writeFixture(root, "commands/open.md", "no ledger here\n")
-		writeFixture(root, "scripts/drive-ledger.py", "# the merge\n")
+		writeFixture(root, "pkg/driveledger/driveledger.go", "package driveledger\n")
 	})
 
-	ginkgo.It("passes on a tree whose one writer is the script", func() {
+	ginkgo.It("passes on a tree whose one writer is the subcommand", func() {
 		stdout, stderr, code := runCheck(runDriveLedgerWrites, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.Equal(
-			"drive-ledger-writes ok: scripts/drive-ledger.py exists, agents/fleet-drive.md names " +
-				"it 2 time(s), `ledger.json` appears once (the report line), and no ledger line " +
+			"drive-ledger-writes ok: pkg/driveledger/driveledger.go exists, " +
+				"agents/fleet-drive.md names `claude-wrapper drive-ledger` 2 time(s), " +
+				"`ledger.json` appears once (the report line), and no ledger line " +
 				"reaches an inline interpreter across 2 file(s)\n"))
 	})
 
 	ginkgo.It("fails when the callee is missing", func() {
-		gomega.Expect(os.Remove(filepath.Join(root, "scripts/drive-ledger.py"))).To(gomega.Succeed())
+		gomega.Expect(os.Remove(filepath.Join(root, "pkg/driveledger/driveledger.go"))).To(gomega.Succeed())
 		_, stderr, code := runCheck(runDriveLedgerWrites, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("does not exist -- the drive leg would run a command"))
@@ -99,7 +101,8 @@ var _ = ginkgo.Describe("drive-ledger-writes", func() {
 
 	ginkgo.It("fails a ledger line that writes through jq", func() {
 		writeFixture(root, "agents/fleet-drive.md",
-			"Step 7 runs `python3 $P/drive-ledger.py merge`, and `drive-ledger.py` owns the merge.\n"+
+			"Step 7 runs `claude-wrapper drive-ledger merge`, and `claude-wrapper drive-ledger` "+
+				"owns the merge.\n"+
 				"LEDGER  ~/.claude/state/fleet-drive/ledger.json\n"+
 				"jq '.entries' ledger.json > ledger.json\n")
 		_, stderr, code := runCheck(runDriveLedgerWrites, root)
@@ -129,7 +132,8 @@ var _ = ginkgo.Describe("batch-6a checks on the shipped tree", func() {
 		stdout, stderr, code := runCheck(runDriveLedgerWrites, root)
 		gomega.Expect(code).To(gomega.Equal(0), stderr)
 		gomega.Expect(stdout).To(gomega.ContainSubstring(
-			"drive-ledger-writes ok: scripts/drive-ledger.py exists, agents/fleet-drive.md names it 2 time(s)"))
+			"drive-ledger-writes ok: pkg/driveledger/driveledger.go exists, " +
+				"agents/fleet-drive.md names `claude-wrapper drive-ledger` 2 time(s)"))
 		gomega.Expect(strings.TrimSpace(stdout)).To(gomega.HaveSuffix("file(s)"))
 	})
 })

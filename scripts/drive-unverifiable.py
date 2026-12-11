@@ -100,8 +100,16 @@ THRESHOLD = 2
 MAX_ACTIONS = 3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEDGER_SCRIPT = os.path.join(HERE, "drive-ledger.py")
 LINK_SCRIPT = os.path.join(HERE, "jump-link.py")
+
+#: The ledger's one writer is the Go subcommand that replaced `drive-ledger.py` on
+#: 2026-12-11 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run round has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare
+#: `claude-wrapper` does not resolve and every ledger read would fail closed.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 #: A closer line begins the line it renders on. Matched with `startswith` after stripping
 #: leading indentation -- never by containment, because a pane discussing a closer (a task
@@ -154,21 +162,24 @@ PANE_COMMAND = "wezterm cli get-text --pane-id"
 def read_ledger(script=None):
     """(ledger, None) or (None, reason). Never treats a refusal as an empty ledger.
 
-    `drive-ledger.py read` normalises every entry through `canonical()`, so a value read
-    back from here is already a clean non-negative int and this file needs no second
-    coercion rule -- the ledger owns the storage and the normalisation together.
+    `claude-wrapper drive-ledger read` normalises every entry through the ported
+    `canonical()`, so a value read back from here is already a clean non-negative int and
+    this file needs no second coercion rule -- the ledger owns the storage and the
+    normalisation together.
+
+    `script` is the test seam: a path to a Python stub keeps the module unit-testable
+    without a built binary. Production always takes the Go subcommand.
     """
-    out = subprocess.run(
-        [sys.executable, str(script or LEDGER_SCRIPT), "read"],
-        capture_output=True,
-        text=True,
+    command = (
+        [sys.executable, str(script)] if script else [CLAUDE_WRAPPER, "drive-ledger"]
     )
+    out = subprocess.run(command + ["read"], capture_output=True, text=True)
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "drive-ledger.py read refused"
+        return None, (out.stderr or "").strip() or "drive-ledger read refused"
     try:
         return json.loads(out.stdout), None
     except ValueError as exc:
-        return None, "drive-ledger.py read emitted unparseable JSON: %s" % exc
+        return None, "drive-ledger read emitted unparseable JSON: %s" % exc
 
 
 def resolve_pane(sid, script=None, endpoint=None, timeout=15):
@@ -748,7 +759,7 @@ def main(argv=None):
         help="also write the entries back here, with the streak fields this round set",
     )
     handle.add_argument(
-        "--ledger-script", default=None, help="path to drive-ledger.py (default: the sibling)"
+        "--ledger-script", default=None, help="path to a Python stub for tests (default: claude-wrapper drive-ledger)"
     )
     handle.add_argument(
         "--digest",
