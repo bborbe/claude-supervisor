@@ -165,7 +165,7 @@ TASK_HEAD_BYTES = 1200
 #: be dropped to a manager that has just died**, so it is kept near the filter's own poll
 #: period rather than near the arm's length; the price is one resolution per distinct goal
 #: list per minute instead of per arm (two probes per rung — measured 2026-11-28 at ~0.2 s for
-#: `session-liveness.py --check` and ~0.1 s for `manager-liveness.py --state`).
+#: `session-liveness.py --check` and ~0.1 s for `manager-liveness --state`).
 KEEPER_TTL_SECONDS = 60.0
 
 

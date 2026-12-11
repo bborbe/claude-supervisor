@@ -14,7 +14,7 @@ takeover comes down. So this leg answers two questions and nothing else:
 
 ⚠️ **This leg does not decide the report's content and it does not send it.** The goal manager
 sends its own one-line report to the session id this prints, then runs `--apply` to write its
-own stand-down marker (`manager-liveness.py --stop --branch goal`, which is the marker
+own stand-down marker (`manager-liveness --stop --branch goal`, which is the marker
 `owner.py` maps to `STOPPED`). ⚠️ **The stand-down is the goal manager's own act** — no other
 tier writes it, exactly as no other tier opens a goal manager.
 
@@ -54,6 +54,11 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 #: Seconds the stand-down verb may take. It writes two small files; a hang is a failed
 #: stand-down to report, not a reason to wedge the goal manager's last act.
@@ -144,7 +149,7 @@ def report_target(vault: str, goal: str, topics_dir: str) -> tuple:
 
 
 def stand_down(goal: str) -> tuple:
-    """`(exit code, message)` from `manager-liveness.py --stop --branch goal`.
+    """`(exit code, message)` from `manager-liveness --stop --branch goal`.
 
     ⚠️ **The verb's output is captured, never inherited.** It prints `stopped <slug>` on its
     own stdout, and a child writes straight to the descriptor while this script's lines sit in
@@ -152,10 +157,10 @@ def stand_down(goal: str) -> tuple:
     reading line 1 as the target read `stopped goal--…` instead. The message is the verb's
     last line (its refusal, when it refuses), carried into this script's own reason line.
     """
-    script = os.path.join(HERE, "manager-liveness.py")
+    script = CLAUDE_WRAPPER
     try:
         done = subprocess.run(
-            [sys.executable, script, "--stop", "--subject", goal, "--branch", "goal"],
+            [script, "manager-liveness", "--stop", "--subject", goal, "--branch", "goal"],
             check=False, capture_output=True, text=True, timeout=STOP_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as err:
         return 1, f"the stand-down verb could not run ({err})"
@@ -212,7 +217,7 @@ def main(argv: list[str]) -> int:
     rc, message = stand_down(a.goal)
     if rc != 0:
         print("action: refused")
-        print(f"manager-liveness.py --stop exited {rc} ({message}); "
+        print(f"manager-liveness --stop exited {rc} ({message}); "
               "no stand-down was written")
         return 2
     print("action: stand-down")

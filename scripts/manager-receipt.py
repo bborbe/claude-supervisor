@@ -3,8 +3,8 @@
 
 `commands/goal-drive.md` is a router map — it names the steps and the condition
 under which each is read, and carries no mechanical check that any of them ran. A
-round can therefore arm its wakeup, run `manager-liveness.py --arm`, count the
-task-file boxes and render exactly like a full one: `manager-liveness.py --check`
+round can therefore arm its wakeup, run `manager-liveness --arm`, count the
+task-file boxes and render exactly like a full one: `manager-liveness --check`
 proves only that the WAKEUP was armed, never that the round did its work.
 
 Measured 2026-10-17 (goal manager session 956f6f82): from 18:01 to 21:50 local the
@@ -21,7 +21,7 @@ to an artifact produced THIS round.
 Three verbs, one receipt per subject. `--subject` is an alias for `--topic` (the fleet
 tier's name for it), and `--branch` selects the tier: `""` (the default) is the goal or
 topic round, `fleet` is the fleet round, whose slug carries the branch exactly as
-`manager-liveness.py` writes it (`fleet--fleet-manager`).
+`manager-liveness` writes it (`fleet--fleet-manager`).
 
   --start  --topic T            begin a round: writes `round_started_at` and clears
                                 every field, so a receipt can only ever describe the
@@ -39,7 +39,7 @@ topic round, `fleet` is the fleet round, whose slug carries the branch exactly a
                                 `scripts/round-readings.py` writes).
                                 The **fleet tier** (`--branch fleet`) owes a different
                                 pair instead: `re-arm` (the `fleet--<subject>.arms` ring
-                                `manager-liveness.py --arm` appends to) and `digest` (the
+                                `manager-liveness --arm` appends to) and `digest` (the
                                 sweep reader's rendered payload under
                                 `~/.claude/state/fleet-handback/`).
   --check  --topic T            validate against the round window. Prints
@@ -110,7 +110,7 @@ a fabricated receipt from a real one — only raise what fabrication costs. What
 check does guarantee is that a round cannot skip a step *silently*: omitting it is
 now a visible act rather than an invisible one.
 
-Staleness is `manager-liveness.py`'s rule, applied to this round: the SAME
+Staleness is `manager-liveness`'s rule, applied to this round: the SAME
 `observed_period()` and the SAME `SLACK`, IMPORTED from that file rather than
 restated here. The limit is `period + SLACK` — 1x the observed period plus 180 s —
 falling back to `interval + 180` when there is too little history.
@@ -127,7 +127,7 @@ the defect: a manager liveness had already called stale could still have its rou
 fields judged current. The receipt now imports the rule, so agreement holds by
 construction rather than by assertion.
 """
-import argparse, datetime, glob, importlib.util, json, math, os, re, sys, time
+import argparse, datetime, glob, importlib.util, json, math, os, re, subprocess, sys, time
 
 STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
@@ -216,13 +216,13 @@ ALL_STEPS = STEPS + FLEET_STEPS
 TIERS = ("goal", "topic")
 
 # The branches this receipt knows: `""` (the goal/topic tier, which carries no prefix) and
-# `fleet`. `manager-liveness.py:110-112` validates its own set before building the same
+# `fleet`. `manager-liveness:110-112` validates its own set before building the same
 # slug, and this module mirrors the validation so an unknown branch cannot interpolate into
 # the state path.
 #
 # ⚠️ The two sets are deliberately NOT identical, and the asymmetry has a consequence worth
 # stating rather than discovering: a goal or topic round passes no branch here, so its
-# receipt is keyed on the bare `<base>`, while `manager-liveness.py` writes
+# receipt is keyed on the bare `<base>`, while `manager-liveness` writes
 # `goal--<base>` / `topic--<base>`. `liveness_slug()` bridges that by resolving the record
 # from an existing prefixed twin, so the observed period DOES engage for those tiers and the
 # reported interval is the fallback only. (Until 2026-10-21 it did not, and every goal and
@@ -435,37 +435,61 @@ def keepalive_skips(d: dict, started: float, now: float) -> list:
 # zero-width — so they must never decide a shape question either way.
 OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 
-_LIVENESS = None
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand is the ONE
+#: definition of the staleness rule. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper")
+_LIVENESS_STATE_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+_LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
 
 
-def liveness():
-    """`manager-liveness.py`, imported — the ONE definition of the staleness rule.
+def _liveness_json(*args, state_dir=None):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure.
 
-    ⚠️ **Imported, never restated.** This file used to carry its own copy of the
-    period arithmetic and claimed the two agreed; they did not (see the module
-    docstring). Delegating makes the receipt's limit literally the liveness limit —
-    `observed_period()`, `SLACK`, the branch-prefixed record names and the
-    pre-split fallback all come from the module that also writes them, so there is
-    nothing left to drift.
-
-    Hyphenated filename, so this goes through importlib — the same shape
-    `check-spawn-ledger.py` and `attention-ask.py` use for their sibling scripts.
+    `state_dir` overrides `MANAGER_LIVENESS_STATE_DIR` for this call — the re-arm
+    check parses a ring at an artifact path that may sit outside the default store.
     """
-    global _LIVENESS
-    if _LIVENESS is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "manager-liveness.py")
-        spec = importlib.util.spec_from_file_location("manager_liveness", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _LIVENESS = mod
-    return _LIVENESS
+    env = None
+    if state_dir is not None:
+        env = dict(os.environ)
+        env["MANAGER_LIVENESS_STATE_DIR"] = state_dir
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _liveness_path(name: str, ext: str) -> str:
+    return os.path.join(_LIVENESS_STATE_DIR, f"{name}.{ext}")
+
+
+def _liveness_resolve(name: str, ext: str) -> str:
+    """The prefixed record, else its pre-split twin, else the prefixed path."""
+    prefixed = _liveness_path(name, ext)
+    if os.path.exists(prefixed):
+        return prefixed
+    base = name.split("--", 1)[1] if "--" in name else None
+    if base:
+        legacy = _liveness_path(base, ext)
+        if os.path.exists(legacy):
+            return legacy
+    return prefixed
 
 
 def liveness_slug(s: str) -> str:
     """The liveness record's name for this receipt's slug.
 
     ⚠️ **A goal or topic receipt slug is the bare base; the record is not.** Since the
-    goal/topic split `manager-liveness.py` writes `goal--<base>` / `topic--<base>`, while
+    goal/topic split `manager-liveness` writes `goal--<base>` / `topic--<base>`, while
     a goal or topic round passes no `--branch` here and so keys its receipt on the bare
     base. Reading the bare base therefore found no history at all for every subject whose
     record had been prefixed — measured 2026-10-21: **4 of the 9** live receipts, each
@@ -486,28 +510,28 @@ def liveness_slug(s: str) -> str:
     probe walks `ml.BRANCHES` in order and takes the first record that exists, so a
     subject present under both prefixes gets `goal--<base>` on the topic tier as well.
     The arm side uses the same order (`detect_branch`), so the two agree with each
-    other — which is the property this file needs — but `manager-liveness.py --check`
+    other — which is the property this file needs — but `manager-liveness --check`
     classifies both records, so "the receipt's limit is the liveness limit" holds per
     record, not per subject. Named rather than left to be discovered; it is the same
     slug ambiguity the branch prefix exists to narrow, and it is not introduced here.
     """
-    ml = liveness()
-    if any(s.startswith(f"{b}--") for b in ml.BRANCHES if b):
+    if any(s.startswith(f"{b}--") for b in _LIVENESS_BRANCHES if b):
         return s
-    for branch in ml.BRANCHES:
+    for branch in _LIVENESS_BRANCHES:
         name = f"{branch}--{s}"
-        if os.path.exists(ml.path(name, "cadence")) or os.path.exists(ml.path(name, "arms")):
+        if os.path.exists(_liveness_path(name, "cadence")) or os.path.exists(
+                _liveness_path(name, "arms")):
             return name
     return s
 
 
 def base_slug(subject: str) -> str:
-    # Same base transform as sweep-gate.py, stop-probe.py and manager-liveness.py.
+    # Same base transform as sweep-gate.py, stop-probe.py and manager-liveness.
     return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
 
 
 def slug(subject: str, branch: str = "") -> str:
-    """The state slug, carrying the BRANCH exactly as `manager-liveness.py:101` does.
+    """The state slug, carrying the BRANCH exactly as `manager-liveness:101` does.
 
     A fleet round writes its liveness under `fleet--fleet-manager`, so a receipt keyed
     on the bare `fleet-manager` reads a file the arm step never wrote and reports
@@ -694,7 +718,7 @@ def budget(topic: str, branch: str = "") -> int:
     is already running — nothing can — but it is what stops the SECOND wait, and the second
     wait is what made the round long.
 
-    The limit is `window()`'s, imported from `manager-liveness.py`: the same
+    The limit is `window()`'s, imported from `manager-liveness`: the same
     `observed_period + SLACK` the manager's `--check` uses, so a delegate and its manager
     cannot disagree about how long the round is allowed to take.
     """
@@ -723,10 +747,9 @@ def rearm_seconds(s: str) -> int:
     in progress, while the re-arm is the cadence itself. The fallback is the declared
     15-minute default, the same one `window()` falls back to.
     """
-    ml = liveness()
     live = liveness_slug(s)
     try:
-        with open(ml.resolve(live, "cadence")[0], encoding="utf-8") as fh:
+        with open(_liveness_resolve(live, "cadence"), encoding="utf-8") as fh:
             return int(fh.read().strip())
     except (OSError, ValueError):
         return 900
@@ -1566,7 +1589,7 @@ def record_outcome(topic: str, goal: str, outcome: str, verdict: str = "") -> in
 def window(s: str, now: float) -> tuple:
     """(started_at, limit, basis) for the round in progress.
 
-    The limit is `manager-liveness.py`'s own, computed by its own function: the
+    The limit is `manager-liveness`'s own, computed by its own function: the
     observed period plus its SLACK, or the declared interval plus the same SLACK
     when there is too little history. Nothing here re-derives a statistic or a
     multiple — the basis string NAMES the rule that ran (`1x+180`) so the printed
@@ -1579,17 +1602,18 @@ def window(s: str, now: float) -> tuple:
     started = d.get("round_started_at")
     if not started:
         return None, None, "no receipt"
-    ml = liveness()
     live = liveness_slug(s)
-    period = ml.observed_period(live)
+    view = _liveness_json("--slug", live) or {}
+    slack = view.get("slack", 180)
+    period = view.get("period", 0) if view.get("period_ok") else 0
     if period:
-        return started, period + ml.SLACK, f"period={int(period)}s(observed,1x+{ml.SLACK})"
+        return started, period + slack, f"period={int(period)}s(observed,1x+{slack})"
     try:
-        with open(ml.resolve(live, "cadence")[0], encoding="utf-8") as fh:
+        with open(_liveness_resolve(live, "cadence"), encoding="utf-8") as fh:
             interval = int(fh.read().strip())
     except (OSError, ValueError):
         interval = 900
-    return started, interval + ml.SLACK, f"period={interval}s(reported,1x+{ml.SLACK})"
+    return started, interval + slack, f"period={interval}s(reported,1x+{slack})"
 
 
 def in_window(mtime: float, started: float, now: float, limit: float,
@@ -1777,7 +1801,7 @@ def drive_shape(text: str) -> bool:
 def _tail_epochs_beside(artifact: str) -> set:
     """The `<slug>.tail` store beside a `<slug>.arms` ring, as epoch keys.
 
-    `manager-liveness.py`'s `arm()` writes the ring as TWO columns and keeps the tail
+    `manager-liveness`'s `arm()` writes the ring as TWO columns and keeps the tail
     marker in this sibling store — a session still running a pre-upgrade copy rebuilds
     the ring from two-tuples and would erase a third-column marker on every arm it
     takes. `parse_arm_lines` still recognises the retired column, so a reader that
@@ -1796,9 +1820,9 @@ def _tail_epochs_beside(artifact: str) -> set:
 def rearm_shape(artifact: str, started: float, now: float) -> bool:
     """An arm epoch INSIDE the round window — the step, not the file's existence.
 
-    `manager-liveness.py --arm` appends an epoch to `<slug>.arms`, so the ring is the
+    `manager-liveness --arm` appends an epoch to `<slug>.arms`, so the ring is the
     arm step's own record. But a ring inherited from an earlier round, or one emptied by
-    `manager-liveness.py:345` at the first arm after a stand-down, would pass an
+    `manager-liveness:345` at the first arm after a stand-down, would pass an
     existence test and prove nothing about THIS round. The newest epoch must fall inside
     it — the same rule `watcher_shape` applies to its own log.
 
@@ -1817,11 +1841,13 @@ def rearm_shape(artifact: str, started: float, now: float) -> bool:
     step later. That is the precise false green this predicate exists to prevent, and it
     is why the tail marker has to be honoured here rather than only in `observed_period`.
     """
-    try:
-        with open(artifact, encoding="utf-8") as fh:
-            pairs = liveness().parse_arm_lines(fh.read())
-    except OSError:
+    slug_name = os.path.basename(artifact)[: -len(".arms")] if artifact.endswith(".arms") else ""
+    view = _liveness_json(
+        "--slug", slug_name, state_dir=os.path.dirname(artifact) or "."
+    ) if slug_name else None
+    if not view:
         return False
+    pairs = [(a[0], a[1], a[2]) for a in view.get("arms", [])]
     # Both marker shapes have to be honoured. The store is the one this build writes;
     # the third column survives only as read-only legacy on rings from before the move.
     # Checking the column alone is a no-op against every current ring.
@@ -2072,7 +2098,7 @@ def abandon(topic: str, branch: str, step: str) -> int:
     """Pay ONE skipped step: drop it from the debt, record when it was paid.
 
     This is the task's single recovery verb. It is deliberately not a way to silence
-    the arm: blocking the arm is what makes `fleet-keeper.py` (launchd, 60 s) see a
+    the arm: blocking the arm is what makes `fleet-keeper` (launchd, 60 s) see a
     false lapse and resurrect the round, so the recovery has to be an explicit,
     recorded statement that this step will not be done — never a refusal to re-arm.
     """

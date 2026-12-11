@@ -497,7 +497,7 @@ func mountManagerDrive(
 	))
 
 	// The one-shot restart route: the same verb the restart_session MCP tool serves,
-	// so `scripts/fleet-keeper.py` can reach the guards and the ledger write without
+	// so `fleet-keeper` can reach the guards and the ledger write without
 	// a session header.
 	mux.Handle("/api/1.0/restart", handler.Restart(rosterServer))
 	// Once at start: a park the previous daemon died in the middle of left a subject
@@ -644,7 +644,7 @@ func newFlaggedTick(
 		// owner and branch enrichment stays here — vault-api answers "which rows are
 		// eligible", not "may this row open now".
 		Source: pkg.VaultAPIFlaggedRowsSource{
-			Client:     pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
 			Heartbeats: heartbeats,
 			Registry:   registry,
@@ -666,10 +666,7 @@ func newFlaggedTick(
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.
 		SleepMarkers: pkg.NewSweepGateSleepMarkerReader("", now),
-		// ⚠️ TRANSITIONAL FALLBACK — goals and topics only, until vault-api serves a
-		// `running` presence bit for them. Tasks are held by `running: false`.
-		StopMarkers: pkg.NewSweepGateStopMarkerReader("", now),
-		Running:     pkg.VaultCLIRunningSetter{},
+		Running:      pkg.VaultCLIRunningSetter{},
 		// The same Stopper the Stop endpoint serves, so a held or beyond-floor
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
@@ -732,7 +729,7 @@ const adoptSelf = "claude-wrapper"
 // gates have one owner. Ported from `adopt-orphans.py` (fleet-round row 4).
 //
 // ⚠️ The stores are the SCRIPT's own: `ownership-claim.py`'s file and lock, and
-// `manager-liveness.py`'s stand-down markers. A second format or a second marker
+// `manager-liveness`'s stand-down markers. A second format or a second marker
 // derivation would drift from those writers silently, which is the defect the
 // whole port exists to avoid.
 func startAdoptTick(
@@ -908,7 +905,7 @@ func newSessionCensusDailyTickWith(
 	tick := &sessioncensus.DailyTick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
-			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
 		Activity: sessioncensus.ActivityReader{
@@ -983,7 +980,7 @@ func newSessionCensusTickWith(
 	tick := &sessioncensus.Tick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
-			Index:    pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
 		Tokens: sessioncensus.TokenCounter{Now: now},

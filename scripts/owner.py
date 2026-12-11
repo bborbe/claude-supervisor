@@ -16,7 +16,7 @@ four scripts each answered "who owns this" from their own combination of a page'
 | Site | What it called an owner (read 2026-11-08) |
 |---|---|
 | the worker keep-alive's `goal_manager_live()` (then Python, now `pkg/worker_keepalive_decider.go`) | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
-| `topic-keepalive.py` | session liveness **and** `manager-liveness.py --state` cadence, combined inline |
+| `topic-keepalive.py` | session liveness **and** `manager-liveness --state` cadence, combined inline |
 | `gate-owner-filter.py` § GOAL SCOPE | the goal page's `claude_session_id` plus task-page stamps, from the vault |
 | `session-scope.py` | a page's `claude_session_id` stamp taken as ownership, loop liveness never read |
 
@@ -37,7 +37,7 @@ no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowe
 hand the subject to another keeper — the fleet leg resuming a worker, a manager being resumed or
 started. Answering `not-owner` on a failed read therefore licenses a **second writer** on a
 subject whose first is merely unmeasurable, which is the failure every probe in this repo is
-written to avoid (`topic-keepalive.py`'s `UNKNOWN` is never death; `fleet-keeper.py` reports a
+written to avoid (`topic-keepalive.py`'s `UNKNOWN` is never death; `fleet-keeper` reports a
 failed probe and never treats it as fine).
 
 ## The table, in priority order
@@ -75,7 +75,7 @@ read, which is `loop-unread`: `cannot-tell`, never `not-owner`.
 
 ## Cost
 
-One `session-liveness.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
+One `session-liveness.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness
 --state` (files only) per resolution. That is why `gate-owner-filter.py` asks once per arm about
 its own `--self` and never per poll — a caller on a hot path must cache, not re-resolve.
 
@@ -104,6 +104,12 @@ import sys
 from dataclasses import dataclass
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the seam a test or a host with a
+#: non-standard install overrides.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 OWNER = "owner"
 NOT_OWNER = "not-owner"
@@ -126,7 +132,7 @@ UNDECIDABLE_SESSION = ("UNKNOWN", "AMBIGUOUS", "MALFORMED")
 #: mention do not count.
 _ABSENT_WORD = re.compile(r"ABSENT\b")
 
-#: `manager-liveness.py --state`'s vocabulary, plus this module's own word for "the probe could
+#: `manager-liveness --state`'s vocabulary, plus this module's own word for "the probe could
 #: not answer at all". ⚠️ `UNREADABLE` is NOT one of the five: it is a fact about the instrument,
 #: not about the subject, and folding it into `INVALID` (a record that exists and cannot be
 #: read) would report a crashed probe as a broken record.
@@ -145,7 +151,7 @@ LOOP_STATES = ("OK", "WORKING", "LAPSED", "IDLE", "STALE", "STOPPED", "SLEEPING"
                "INVALID", "WRONG-BRANCH", "EXITED")
 PROBE_FAILED = "UNREADABLE"
 
-#: `manager-liveness.py`'s tiers. A loop record carries its branch in the slug
+#: `manager-liveness`'s tiers. A loop record carries its branch in the slug
 #: (`goal--<base>`), because a topic and a goal may share a name.
 BRANCHES = ("goal", "topic", "fleet", "task")
 
@@ -353,7 +359,7 @@ def loop_state(subject: str, branch: str = "goal", vault: str = "") -> tuple:
     """`(state, detail)` for one subject's loop, or `(PROBE_FAILED, "")` when it could not answer.
 
     ⚠️ **Bounded and guarded, because a keep-alive tick runs this for every subject it holds.**
-    Without the timeout a stuck `manager-liveness.py` blocks the tick forever — worse than the
+    Without the timeout a stuck `manager-liveness` blocks the tick forever — worse than the
     abort the guard prevents, because no verdict is ever printed at all.
 
     ⚠️ **The detail is returned, not dropped.** `--state` prints `<STATE>\\t<slug>\\t<detail>` and
@@ -362,7 +368,7 @@ def loop_state(subject: str, branch: str = "goal", vault: str = "") -> tuple:
     """
     if not subject or branch not in BRANCHES:
         return NONE, ""
-    argv = [sys.executable, os.path.join(SCRIPTS, "manager-liveness.py"),
+    argv = [CLAUDE_WRAPPER, "manager-liveness",
             "--state", "--subject", subject, "--branch", branch]
     # ⚠️ `--vault` is passed when the caller has one: `--state` answers `UNARMED` only once the
     # subject's page resolves under it, so without the vault a never-armed goal whose page lives

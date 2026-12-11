@@ -45,7 +45,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 - **Never touch a terminal or held item.** `completed` / `aborted` goals and tasks are skipped and counted, not re-deferred. A `status: hold` row is **skipped on input too** — `vault-cli task defer` promotes a held row to `in_progress` (`HOLD_WITH_DEFER_DATE`), so deferring one flips an operator-only status; skip it and count it.
 - **Children before parents** — tasks, then goals, then the topic — so a failure part-way leaves the parent runnable rather than a parked parent over live children.
 - **`defer_date` keeps an item `in_progress`.** This command never sets `hold`; a parked item is still in progress, just not due.
-- **A defer is always date-gated, so the marker is a SLEEP, never a STOP.** Every run writes a future `defer_date`, so `manager-liveness.py --sleep --until` is the stand-down: it writes `.sleeping`, `--state` reads SLEEPING, and the subject returns on its own. `--stop` writes `.stopped`, which reads STOPPED and needs a human to reopen — the wrong record for a subject that has a date. Never `/supervisor:stop` here.
+- **A defer is always date-gated, so the marker is a SLEEP, never a STOP.** Every run writes a future `defer_date`, so `manager-liveness --sleep --until` is the stand-down: it writes `.sleeping`, `--state` reads SLEEPING, and the subject returns on its own. `--stop` writes `.stopped`, which reads STOPPED and needs a human to reopen — the wrong record for a subject that has a date. Never `/supervisor:stop` here.
 - **Never stamp a deferred task `stopped: true`.** `task-standdown.py`'s marker outranks `defer_date` in the worker keep-alive (`pkg/worker_keepalive_decider.go`) and `open-queue.py`, so a task stamped that way never resurfaces on its date. The task tier's `defer_date` is the park; `task-standdown.py` is the exhausted-case stamp this command never takes.
 - **Idempotent.** Re-running writes the same dates and reports the same counts.
 - **`--dry-run` writes nothing and closes nothing** — no page, no `.sleeping` marker, no park watch, no session closed (every close runs `close-worker.py --dry-run`). Every target page's mtime is unchanged after it.
@@ -150,7 +150,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
+   claude-wrapper manager-liveness \
      --sleep --subject "<name>" --branch "<branch>" --until "$INSTANT"
    ```
 
