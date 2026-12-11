@@ -496,6 +496,39 @@ func (r *sessionRegistry) Entries(ctx context.Context) ([]RegistryEntry, error) 
 	return entries, nil
 }
 
+// freshRegistry is the optional half of a session registry that can read it
+// without the listing TTL.
+//
+// The restart safety gates prove absence and idleness. A listing up to one
+// second old can show a session that has just become busy as idle, which would
+// let a mid-turn kill through — so those gates must never read the TTL cache.
+type freshRegistry interface {
+	EntriesFresh(ctx context.Context) ([]RegistryEntry, error)
+}
+
+// freshEntries reads the registry without the listing TTL when the registry
+// offers it, and falls back to the plain read otherwise.
+func freshEntries(ctx context.Context, registry SessionRegistry) ([]RegistryEntry, error) {
+	if fresh, ok := registry.(freshRegistry); ok {
+		return fresh.EntriesFresh(ctx)
+	}
+	return registry.Entries(ctx)
+}
+
+// EntriesFresh returns every entry, rebuilding the listing rather than serving
+// the TTL-cached one.
+func (r *sessionRegistry) EntriesFresh(ctx context.Context) ([]RegistryEntry, error) {
+	all, err := r.rebuild(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]RegistryEntry, len(all))
+	for i, entry := range all {
+		entries[i] = registryEntryOf(entry)
+	}
+	return entries, nil
+}
+
 // registryEntryOf copies the exported fields of a registryFile onto a
 // RegistryEntry. A direct conversion would fail now that registryFile also
 // carries the file path, which is an internal detail the public type omits.

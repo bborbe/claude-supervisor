@@ -76,23 +76,27 @@ var _ = ginkgo.Describe("SessionRegistry listing cache", func() {
 		gomega.Expect(live).To(gomega.HaveLen(2))
 	})
 
-	ginkgo.It("still resolves a session through Resolve inside the TTL", func() {
+	ginkgo.It("resolves a session through Resolve without listing the directory again", func() {
 		// Resolve must not depend on the listing TTL: it stats its own file, which
-		// is what keeps the hot route fresh while the list route is cheap.
+		// is what keeps the hot route fresh while the list route is cheap. Counting
+		// ReadDir across both calls is the property — asserting only the returned
+		// cwd would pass for any implementation that re-listed.
 		dir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntryNamed(dir, "a", registryFile{
 			PID: os.Getpid(), SessionID: "moving", Cwd: "/before",
 		})
 		clock := time.Unix(1_800_000_000, 0)
+		counter := &registryCountingReader{inner: osDirReader{}}
 		registry := &sessionRegistry{
 			dir:    dir,
-			reader: osDirReader{},
+			reader: counter,
 			now:    func() time.Time { return clock },
 		}
 
 		cwd, _, err := registry.Resolve(ctx, "moving")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(*cwd).To(gomega.Equal("/before"))
+		afterFirst := counter.readDir
 
 		writeRegistryEntryNamed(dir, "a", registryFile{
 			PID: os.Getpid(), SessionID: "moving", Cwd: "/after",
@@ -104,5 +108,7 @@ var _ = ginkgo.Describe("SessionRegistry listing cache", func() {
 		cwd, _, err = registry.Resolve(ctx, "moving")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(*cwd).To(gomega.Equal("/after"))
+		gomega.Expect(counter.readDir).To(gomega.Equal(afterFirst),
+			"Resolve must re-read the file, not re-list the directory")
 	})
 })
