@@ -713,11 +713,15 @@ var _ = ginkgo.Describe("running presence", func() {
 		ginkgo.Entry("absent is not present", map[string]any{}, false),
 	)
 
-	ginkgo.It("a goal reports presence only when the projection says running true", func() {
+	// SC2: a goal's presence comes from the projection's `running_set`, so an
+	// explicit `running: false` — a deliberate stand-down — is distinguishable from
+	// a page with no `running` key. Before vault-api served the field, both
+	// reported `RunningSet == false` and a stopped goal had to be held by a marker.
+	ginkgo.It("a goal's presence comes from the projection's running_set", func() {
 		client := fakeVaultAPI{
 			eligible: map[string][]VaultAPIRow{"goal": {
-				{ID: "g1", Title: "Running Goal", Status: "in_progress", Flag: true,
-					Vault: "v", FlagSetBy: "operator", Running: true},
+				{ID: "g1", Title: "Stopped Goal", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
 				{ID: "g2", Title: "Unmarked Goal", Status: "in_progress", Flag: true,
 					Vault: "v", FlagSetBy: "operator"},
 			}},
@@ -728,7 +732,28 @@ var _ = ginkgo.Describe("running presence", func() {
 		for _, row := range rows {
 			byName[row.Name] = row
 		}
-		gomega.Expect(byName["Running Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Goal"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Goal"].Running).To(gomega.BeFalse())
 		gomega.Expect(byName["Unmarked Goal"].RunningSet).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("a topic's presence comes from the projection's running_set", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"topic": {
+				{ID: "t1", Title: "Stopped Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator", Running: false, RunningSet: true},
+				{ID: "t2", Title: "Unmarked Topic", Status: "in_progress", Flag: true,
+					Vault: "v", FlagSetBy: "operator"},
+			}},
+		}
+		rows, err := src(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		byName := map[string]FlaggedRow{}
+		for _, row := range rows {
+			byName[row.Name] = row
+		}
+		gomega.Expect(byName["Stopped Topic"].RunningSet).To(gomega.BeTrue())
+		gomega.Expect(byName["Stopped Topic"].Running).To(gomega.BeFalse())
+		gomega.Expect(byName["Unmarked Topic"].RunningSet).To(gomega.BeFalse())
 	})
 })

@@ -87,6 +87,13 @@ type VaultAPIRow struct {
 	// answers `unknown_filter`), so the source reads it off the unfiltered list and
 	// unions those rows into the eligible set.
 	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all. vault-api
+	// serves it on the goal and topic projections, so an explicit `running: false`
+	// — the operator's stand-down — is distinguishable from a page never marked
+	// running. Before it existed, every goal and topic row reported
+	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
+	// fallback after the task path dropped one.
+	RunningSet bool `json:"running_set"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
