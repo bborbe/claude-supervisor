@@ -100,11 +100,18 @@ class RoundLivenessStep(unittest.TestCase):
             .replace("<vault-root>", self.vault)
             .replace("<clamped-seconds>", "900")
         )
-        # Intercept the arm only: `--state` runs the real script, so the STATE the block
-        # reads is the one a real round would read.
+        # Intercept the arm only: `--state` runs the real Go binary, so the STATE the
+        # block reads is the one a real round would read. The block calls the bare
+        # `claude-wrapper` (as every shipped command does), so the shim is a bash
+        # function of that name backed by the built binary.
+        wrapper = os.environ.get("CLAUDE_WRAPPER_BIN")
+        self.assertTrue(
+            wrapper,
+            "CLAUDE_WRAPPER_BIN must point at the built binary (make test exports it)",
+        )
         prelude = (
-            f'python3() {{ case " $* " in *" --arm "*) echo {ARMED} ;; '
-            f'*) command "{sys.executable}" "$@" ;; esac; }}\n'
+            f'claude-wrapper() {{ case " $* " in *" --arm "*) echo {ARMED} ;; '
+            f'*) "{wrapper}" "$@" ;; esac; }}\n'
         )
         env = {**self.env(), "CLAUDE_PLUGIN_ROOT": self.plugin}
         done = subprocess.run(["bash", "-c", prelude + block], env=env,
