@@ -65,7 +65,7 @@ STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(
 #: The producer identity every card carries. `attention-ask.py` defaults the producer to
 #: `$CLAUDE_CODE_SESSION_ID` and REFUSES when it is unset — and this script runs inside a
 #: fleet round whose session id is the caller's, not this process's. Naming it explicitly
-#: is what keeps a card postable from a context with no session (the `fleet-keeper.py`
+#: is what keeps a card postable from a context with no session (the `fleet-keeper`
 #: rule, same reason).
 PRODUCER_ID = "drive-escalate"
 PRODUCER_KIND = "cron"

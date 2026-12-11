@@ -22,9 +22,6 @@ var _ = ginkgo.Describe("open surface defaults", func() {
 		gomega.Expect(DefaultManagerLauncherScript).To(gomega.Equal(
 			"~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py",
 		))
-		gomega.Expect(DefaultTopicSpawnScript).To(gomega.Equal(
-			"~/.claude/plugins/marketplaces/claude-supervisor/scripts/topic-spawn.py",
-		))
 	})
 
 	ginkgo.It("caps the body at the MCP faces' 1 MiB", func() {

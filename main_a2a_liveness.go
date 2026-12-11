@@ -25,7 +25,7 @@ var (
 	a2aLivenessEndpoint = flag.String("a2a-liveness-endpoint", "",
 		"attention store base URL (default: $ATTENTION_STORE_URL or http://localhost:18080)")
 	a2aLivenessScriptsDir = flag.String("a2a-liveness-scripts-dir", "",
-		"directory holding session-ids.py and session-liveness.py (default: the deployed marketplace clone)")
+		"directory holding session-liveness.py (default: the deployed marketplace clone)")
 )
 
 // maybeRunA2ALiveness runs the one-shot resolution and exits when its task flag is set.

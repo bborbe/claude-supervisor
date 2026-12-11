@@ -101,6 +101,7 @@ var _ = ginkgo.Describe("the topic keep-alive parity", func() {
 	// outside a node, which Ginkgo refuses.
 	var pythonHarnessPath string
 	var pythonHarnessBin string
+	var pythonHarnessWrapper string
 	var pythonHarnessBuilt bool
 	pythonHarness := func() string {
 		if pythonHarnessBuilt {
@@ -150,8 +151,16 @@ sys.exit(codes.get(verdict, 2))
 import os, sys
 sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.environ.get("FIXTURE_LOOP_DETAIL", "") + "\n")
 `), 0o700)).To(gomega.Succeed())
+		// The copied `owner.py` reads the loop through the Go `claude-wrapper
+		// manager-liveness` subcommand, so the harness supplies a fake binary that
+		// prints the fixture's loop state in the `--state` shape.
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "claude-wrapper"), []byte(`#!/usr/bin/env python3
+import os, sys
+sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.environ.get("FIXTURE_LOOP_DETAIL", "") + "\n")
+`), 0o755)).To(gomega.Succeed())
 		pythonHarnessBin = pythonBin
 		pythonHarnessPath = filepath.Join(dir, "topic-keepalive.py")
+		pythonHarnessWrapper = filepath.Join(dir, "claude-wrapper")
 		return pythonHarnessPath
 	}
 
@@ -238,6 +247,7 @@ sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.envir
 				rosterUnreadable = "1"
 			}
 			cmd.Env = append(os.Environ(),
+				"CLAUDE_WRAPPER_BIN="+pythonHarnessWrapper,
 				"FIXTURE_SESSION="+fixture.Session,
 				"FIXTURE_LOOP="+fixture.Loop,
 				"FIXTURE_LOOP_DETAIL="+fixture.LoopDetail,

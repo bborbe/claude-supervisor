@@ -35,59 +35,6 @@ func (erroringSleepMarkerReader) SleepUntil(
 	return nil, stderrors.New("state dir unreadable")
 }
 
-// fixedStopMarkerReader reports one `.stopped` marker for every row.
-type fixedStopMarkerReader struct{ at *time.Time }
-
-func (r fixedStopMarkerReader) Stop(context.Context, string, string) (StopMarker, bool, error) {
-	if r.at == nil {
-		return StopMarker{}, false, nil
-	}
-	return StopMarker{File: "goal--some-goal.stopped", Instant: r.at.Format(time.RFC3339)}, true, nil
-}
-
-// The goal/topic fallback: with no `running` presence bit for those kinds, the
-// legacy marker is still their hold — and a task must never read it.
-var _ = ginkgo.Describe("the goal/topic stop fallback", func() {
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	at := time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)
-
-	tick := func() *FlaggedTick {
-		return &FlaggedTick{
-			OwnVault:    DaemonVault{Name: "private-personal"},
-			StopMarkers: fixedStopMarkerReader{at: &at},
-			Logf:        func(string, ...any) {},
-		}
-	}
-
-	ginkgo.It("holds a goal on the legacy marker", func() {
-		reason, action, _ := tick().classify(
-			context.Background(),
-			FlaggedRow{Vault: "private-personal", Kind: "goal", Name: "stopped-goal", Liveness: "ABSENT"},
-			nil, nil, nil, nil, now, false, taskSessionLiveness{},
-		)
-		gomega.Expect(action).To(gomega.Equal(rowSkipped))
-		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
-	})
-
-	ginkgo.It("holds a topic on the legacy marker", func() {
-		reason, action, _ := tick().classify(
-			context.Background(),
-			FlaggedRow{Vault: "private-personal", Kind: "topic", Name: "stopped-topic", Liveness: "ABSENT"},
-			nil, nil, nil, nil, now, false, taskSessionLiveness{},
-		)
-		gomega.Expect(action).To(gomega.Equal(rowSkipped))
-		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
-	})
-
-	ginkgo.It("a task never reads the legacy marker", func() {
-		reason, action, _ := tick().classify(
-			context.Background(),
-			FlaggedRow{Vault: "private-personal", Kind: "task", Name: "some-task", Liveness: "ABSENT"},
-			nil, nil, nil, nil, now, false, taskSessionLiveness{},
-		)
-		gomega.Expect(action).NotTo(gomega.Equal(rowSkipped), reason)
-	})
-})
 var _ = ginkgo.Describe("the tick reads the sleep marker and holds when it cannot", func() {
 	now := time.Date(2026, 11, 24, 20, 0, 0, 0, time.UTC)
 
