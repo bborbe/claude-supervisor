@@ -362,11 +362,21 @@ def capture_quiet_session_ids(wnm):
             ),
         }
         for name, (records, live_ids) in cases.items():
+            # Record the transcript ages too: the verdict depends on them, so a
+            # golden without them cannot be replayed by a port that injects the age
+            # probe rather than touching the filesystem.
+            ages = {}
+            for rec in records:
+                sid = rec["session_id"]
+                path = wnm.transcript_path(sid)
+                ages[sid] = None if path is None else int(time.time() - os.path.getmtime(path))
             write(
                 f"quiet_session_ids/{name}",
                 {
                     "records": records,
                     "live_ids": None if live_ids is None else sorted(live_ids),
+                    "ages_seconds": ages,
+                    "live_window_seconds": 300,
                 },
                 sorted(wnm.quiet_session_ids(records, live_ids)),
             )

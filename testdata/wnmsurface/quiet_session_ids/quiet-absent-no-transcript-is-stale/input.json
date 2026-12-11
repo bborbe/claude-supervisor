@@ -1,5 +1,9 @@
 {
+  "ages_seconds": {
+    "q3": null
+  },
   "live_ids": [],
+  "live_window_seconds": 300,
   "records": [
     {
       "session_id": "q3"
