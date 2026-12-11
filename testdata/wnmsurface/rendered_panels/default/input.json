@@ -1,0 +1,42 @@
+{
+  "busy_ids": [],
+  "records": [
+    {
+      "detail": "\ud83d\udc64 You: approve: second",
+      "event": "Stop",
+      "kind": "question",
+      "pane": "1",
+      "session_id": "p1",
+      "state": "open",
+      "ts": 20
+    },
+    {
+      "detail": "\ud83d\udc64 You: approve: first",
+      "event": "Stop",
+      "kind": "question",
+      "pane": "2",
+      "session_id": "p2",
+      "state": "open",
+      "ts": 10
+    },
+    {
+      "detail": "\ud83d\udc64 You: approve: answered",
+      "event": "Stop",
+      "kind": "question",
+      "pane": "3",
+      "session_id": "p3",
+      "state": "answered",
+      "ts": 30
+    },
+    {
+      "detail": "approve: x",
+      "event": "Notification",
+      "kind": "permission",
+      "pane": "4",
+      "session_id": "p4",
+      "state": "open",
+      "ts": 40
+    }
+  ],
+  "resumed_ids": []
+}

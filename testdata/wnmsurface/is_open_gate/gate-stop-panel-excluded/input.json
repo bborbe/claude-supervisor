@@ -1,0 +1,13 @@
+{
+  "include_panels": false,
+  "open_panes": [],
+  "rec": {
+    "detail": "\ud83d\udc64 You: approve: deploy",
+    "event": "Stop",
+    "kind": "question",
+    "pane": "134",
+    "session_id": "g0",
+    "state": "open",
+    "ts": 1
+  }
+}
