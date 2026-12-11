@@ -39,6 +39,7 @@ import os
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,10 +63,10 @@ EXIT_BY_STATE = {
     "malformed": MALFORMED,
 }
 
-#: One read per process run, shared across every `--check` in that run. `read`
-#: distinguishes "not read yet" from "read, and it was None" so a dead endpoint is
-#: not retried once per session.
-_cache = {"read": False, "rows": None}
+#: One read per (id set, process run), shared across every `--check` in that run.
+#: `read` distinguishes "not read yet" from "read, and it was None" so a dead
+#: endpoint is not retried once per session.
+_cache = {"read": False, "key": (), "rows": None}
 _lock = threading.Lock()
 
 
@@ -73,25 +74,51 @@ def oracle_url():
     return os.environ.get("WRAPPER_LIVENESS_ORACLE_URL") or ORACLE_URL_DEFAULT
 
 
-def read_verdicts():
+def _fetch(url):
     """`{session_id: row}`, or `None` when the read could not run."""
+    try:
+        with urllib.request.urlopen(url, timeout=ORACLE_TIMEOUT) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8"))
+                if isinstance(payload, list):
+                    return {
+                        row["session_id"]: row
+                        for row in payload
+                        if isinstance(row, dict) and isinstance(row.get("session_id"), str)
+                    }
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    return None
+
+
+def read_verdicts(session_ids=()):
+    """`{session_id: row}`, or `None` when the read could not run.
+
+    With ids, the request asks the oracle for exactly those sessions. Without
+    them it reads the whole list.
+
+    ⚠️ **The whole-list read stays the fallback.** A filtered read that fails —
+    a transport error, a non-200, an older daemon that ignores the parameter and
+    answers nothing — must not turn every verdict UNKNOWN, which is the direction
+    that hides a live session. The fallback costs one extra request only on the
+    failure path.
+    """
+    # ⚠️ Only a full id is worth filtering on. `--check` accepts an 8-character
+    # prefix, and the endpoint's filter is an exact match, so a prefix sent as
+    # `?session=` would come back with no rows and read as a malformed verdict.
+    # A short id therefore reads the whole list, exactly as it did before.
+    key = tuple(sorted({sid for sid in session_ids if sid and len(sid) >= 32}))
     with _lock:
-        if _cache["read"]:
+        if _cache["read"] and _cache["key"] == key:
             return _cache["rows"]
         rows = None
-        try:
-            with urllib.request.urlopen(oracle_url(), timeout=ORACLE_TIMEOUT) as resp:
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                    if isinstance(payload, list):
-                        rows = {
-                            row["session_id"]: row
-                            for row in payload
-                            if isinstance(row, dict) and isinstance(row.get("session_id"), str)
-                        }
-        except (urllib.error.URLError, OSError, ValueError):
-            rows = None
+        if key:
+            query = urllib.parse.urlencode([("session", sid) for sid in key])
+            rows = _fetch("%s?%s" % (oracle_url(), query))
+        if rows is None:
+            rows = _fetch(oracle_url())
         _cache["read"] = True
+        _cache["key"] = key
         _cache["rows"] = rows
         return rows
 
@@ -101,7 +128,7 @@ def oracle_verdict(session_id):
     sid = (session_id or "").strip().lower()
     if not sid:
         return UNKNOWN, "no session id given"
-    rows = read_verdicts()
+    rows = read_verdicts([sid])
     if rows is None:
         return UNKNOWN, "the liveness oracle at %s could not be read" % oracle_url()
 
@@ -162,8 +189,8 @@ def main(argv=None):
         # consumers read as a failed probe (UNKNOWN) rather than as a crash. The
         # signature has to mirror the original's, not just accept keywords.
         code, message = oracle_verdict(session_id)
-        rows = read_verdicts()
         sid = (session_id or "").strip().lower()
+        rows = read_verdicts([sid])
         known = rows is not None and any(
             key.lower() == sid or key.lower().startswith(sid) for key in rows
         )
