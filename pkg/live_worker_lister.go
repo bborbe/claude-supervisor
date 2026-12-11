@@ -13,7 +13,8 @@ import (
 )
 
 // NewLiveWorkerLister adapts the Go live-workers join to the interface the
-// manager-liveness runner takes, so `NewPythonLiveWorkers` can be retired.
+// manager-liveness runner takes. It replaced the Python exec that used to count
+// these through close-worker.py.
 //
 // It lives here, not in `managerliveness`, because of the import direction: `pkg`
 // imports `managerliveness`, never the reverse, so the join (which needs this
