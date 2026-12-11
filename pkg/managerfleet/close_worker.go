@@ -31,7 +31,18 @@ const (
 	TokenTaskUnresolved   = "task-unresolved"
 	TokenTaskNotTerminal  = "task-not-terminal"
 	TokenUnanchoredClosed = "unanchored-closed"
+	TokenLiveWorkers      = "live-workers"
+	TokenLivenessUnknown  = "liveness-unknown"
 )
+
+// LiveWorkerLister reports the live workers a manager spawned.
+//
+// Structurally identical to `managerliveness.LiveWorkerLister`, declared here so
+// this package does not import that one and so any adapter satisfying the shape
+// can be passed. `known` false is "could not count", never "none live".
+type LiveWorkerLister interface {
+	LiveWorkers(ctx context.Context, managerSessionID string) (workers []string, known bool)
+}
 
 // AnchorReader answers the two facts the task guards need.
 //
@@ -63,6 +74,9 @@ type CloseDeps struct {
 	// task guards — a caller that has not wired it must not be told a session is
 	// unanchored on no evidence.
 	Anchor AnchorReader
+	// Lister counts the session's live spawned workers. Nil skips the liveness
+	// guards, for the same reason.
+	Lister LiveWorkerLister
 	// SelfSessionID is the caller's own session id, from its environment.
 	SelfSessionID string
 	// Now is the clock, injected so a test never races the wall.
@@ -156,6 +170,27 @@ func RunClose(
 	case CloseGateUnanswerable:
 		return CloseVerdict{Token: TokenGateUnanswerable,
 			Detail: fmt.Sprintf("session %s holds a gate no channel can release (%s)", sessionID, closer), ExitCode: 1}
+	}
+
+	// A manager must not close while it still has live workers: a headless
+	// worker's permission prompts park with the session that spawned it, and only
+	// that session can release them. Closing it leaves the worker with no answer
+	// path and its gates time out.
+	if deps.Lister != nil {
+		children, known := deps.Lister.LiveWorkers(ctx, sessionID)
+		if !known {
+			// An unreadable ledger is not an empty one — refusing is the only
+			// honest answer to "I could not count".
+			return CloseVerdict{Token: TokenLivenessUnknown,
+				Detail:   fmt.Sprintf("%s's live workers could not be counted; refusing to close a session that may still be a manager on no evidence", sessionID),
+				ExitCode: 1}
+		}
+		if len(children) > 0 {
+			return CloseVerdict{Token: TokenLiveWorkers,
+				Detail: fmt.Sprintf("session %s still has %d live worker(s); closing it would leave them without an answer path",
+					sessionID, len(children)),
+				ExitCode: 1}
+		}
 	}
 
 	// Task guards. The anchor reader filters terminal statuses out, so a hit means

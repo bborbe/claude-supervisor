@@ -44,6 +44,8 @@ var replayableGuards = map[string]bool{
 	"task-unresolved":    true,
 	"task-not-terminal":  true,
 	"unanchored-closed":  true,
+	"live-workers":       true,
+	"liveness-unknown":   true,
 }
 
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
@@ -72,6 +74,7 @@ var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
 				args[i] = strings.ReplaceAll(arg, "{root}", root)
 			}
 			sessionID, dryRun, self := parseReplayArgs(args)
+			deps.Lister = buildFixtureLister(fixture.Env, sessionID)
 			verdict := managerfleet.RunClose(context.Background(), deps, sessionID, dryRun, self)
 
 			gomega.Expect(verdict.ExitCode).To(gomega.Equal(fixture.ExitCode),
@@ -193,6 +196,38 @@ func makeDirtyRepo(dir string) {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "git %v: %s", args, out)
 	}
 	gomega.Expect(os.WriteFile(path, []byte("tracked\nchanged\n"), 0o600)).To(gomega.Succeed())
+}
+
+// fixtureLister answers the liveness guard from a fixture's env.
+type fixtureLister struct {
+	workers []string
+	known   bool
+}
+
+func (f fixtureLister) LiveWorkers(context.Context, string) ([]string, bool) {
+	return f.workers, f.known
+}
+
+// buildFixtureLister derives the live-worker answer from the fixture: an
+// unreachable store is `known=false`, and a ledger row whose spawn edge names
+// this session is one live worker.
+func buildFixtureLister(env map[string]any, sessionID string) managerfleet.LiveWorkerLister {
+	if _, unreachable := env["store_url"]; unreachable {
+		return fixtureLister{known: false}
+	}
+	store, _ := env["store"].(map[string]any)
+	rows, _ := store["/api/1.0/session-ledger"].([]any)
+	var workers []string
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["spawner_session_id"] != sessionID {
+			continue
+		}
+		if child, ok := row["session_id"].(string); ok {
+			workers = append(workers, child)
+		}
+	}
+	return fixtureLister{workers: workers, known: true}
 }
 
 // emptyStore is a store with no open cards, so a headless gate is unanswerable.
