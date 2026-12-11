@@ -57,7 +57,7 @@ type flaggedTickFlags struct {
 // flagged predicate. It is a package-level flag because the tick's wiring is
 // several call frames below where the flags are parsed; a tick with no reachable
 // index skips rather than falling back to reading pages.
-var flaggedTickVaultAPIURL = flag.String("vault-api-url", "http://localhost:9091/api/v1",
+var flaggedTickVaultAPIURL = flag.String("vault-api-url", pkg.DefaultVaultAPIURL,
 	"base URL of the local vault-api the flagged tick reads its rows from")
 
 // daemonVaultFlag names the vault(s) this daemon serves, so a spawn or open into
@@ -98,15 +98,11 @@ func init() {
 var managerDriveLineFlag = flag.String("manager-drive-line", managerfleet.DefaultDriveLine,
 	"line POST /api/1.0/managers/drive types into a waiting manager's pane")
 
-// closeWorkerScriptFlag and attentionAskScriptFlag are the two claude-supervisor
-// scripts the manager park runs, resolved like the open endpoint's: a flag whose
-// default is the deployed marketplace clone, tilde-expanded at wiring.
-var (
-	closeWorkerScriptFlag = flag.String("close-worker-script", pkg.DefaultCloseWorkerScript,
-		"path to claude-supervisor's close-worker.py, which the manager park runs to close a parked manager's session")
-	attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
-		"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
-)
+// attentionAskScriptFlag is the claude-supervisor script the manager park runs,
+// resolved like the open endpoint's: a flag whose default is the deployed
+// marketplace clone, tilde-expanded at wiring.
+var attentionAskScriptFlag = flag.String("attention-ask-script", pkg.DefaultAttentionAskScript,
+	"path to claude-supervisor's attention-ask.py, which posts the manager park's repeated-park card")
 
 // vaultCoverageCheckFlag runs the vault-coverage check and exits, so the check
 // runs beside the live daemons without binding a listener.
@@ -457,7 +453,7 @@ func main() {
 	families, familiesErr := pkg.BuildFamilyConfigs(
 		ctx, familyFlags,
 		*daemonVaultFlag, *f.sweepGate.vault,
-		*f.stateDir, *f.flagged.interval, pkg.SplitTopics(*f.sweepGate.topics),
+		*f.stateDir, *f.flagged.interval, splitSessions(*f.sweepGate.topics),
 		*f.fleetPusher.interval > 0,
 	)
 	if familiesErr != nil {

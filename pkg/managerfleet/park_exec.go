@@ -6,7 +6,6 @@ package managerfleet
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -15,11 +14,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
-
-// CloseWorkerTimeout bounds one close-worker.py run. Its guards read a worktree,
-// a transcript and every vault's task directory, and it then waits for the pid to
-// leave, so the script runner's 30 s default is too short for it.
-const CloseWorkerTimeout = 3 * time.Minute
 
 // NewVaultCLIDeferrer writes, reads and restores the subject's defer_date through
 // vault-cli, the one writer of vault frontmatter — the choice
@@ -110,74 +104,6 @@ const CloseErrorToken = "close-worker-error"
 // rather than a refusal.
 const closeOutcomeUnanchored = "unanchored-closed"
 
-// NewScriptCloser closes a session with claude-supervisor's close-worker.py,
-// unchanged: `<python> <script> <session-id>`.
-//
-// The EXIT CODE is the authority, never the text:
-//
-//	exit 0                       closed, whatever it printed. `unanchored-closed`
-//	                             printed before the header is a close outcome.
-//	exit != 0, bare first line   refused: that line is the script's stable reason
-//	                             token, returned verbatim, the rest is the sentence.
-//	exit != 0, anything else     refused: CloseErrorToken, the output is the detail
-//	                             (an operational or usage error prints a sentence).
-//
-// A non-zero exit whose first line is a CLOSE token (`unanchored-closed`) is still
-// a refusal, reported under that token verbatim, and the detail says the exit code
-// contradicted it: the session must be treated as open.
-func NewScriptCloser(scripts pkg.ScriptRunner, python, script string) SessionCloser {
-	return &scriptCloser{scripts: scripts, python: python, script: script}
-}
-
-type scriptCloser struct {
-	scripts pkg.ScriptRunner
-	python  string
-	script  string
-}
-
-func (c *scriptCloser) Close(ctx context.Context, sessionID string) (string, string, error) {
-	if c.scripts == nil || strings.TrimSpace(c.script) == "" {
-		return "", "", errors.Errorf(ctx, "close-worker.py is not configured")
-	}
-	result, err := c.scripts.RunScript(ctx, c.python, c.script, sessionID)
-	if err != nil {
-		return "", "", errors.Wrapf(ctx, err, "run close-worker.py for %s", sessionID)
-	}
-	output := strings.TrimSpace(result.Stdout)
-	if result.ExitCode == 0 {
-		return "", output, nil
-	}
-	if output == "" {
-		output = strings.TrimSpace(result.Stderr)
-	}
-	first, rest, _ := strings.Cut(output, "\n")
-	first = strings.TrimSpace(first)
-	if !closeToken.MatchString(first) {
-		if output == "" {
-			output = "close-worker.py exited without a reason"
-		}
-		return CloseErrorToken, output, nil
-	}
-	sentence := strings.TrimSpace(rest)
-	if sentence == "" {
-		sentence = first
-	}
-	if first == closeOutcomeUnanchored {
-		sentence = fmt.Sprintf(
-			"close-worker.py printed the close outcome %q and then exited %d; "+
-				"the exit code decides, so the session is treated as NOT closed: %s",
-			first, result.ExitCode, sentence)
-	}
-	return first, sentence, nil
-}
-
-// NewScriptCardPoster posts a card with claude-supervisor's attention-ask.py:
-// `<python> <script> post --dedup-key … --payload … --mechanism ack --producer-id
-// <session> --producer-kind manager`.
-//
-// The mechanism is `ack`: the card reports a condition and asks nothing, so it
-// needs no session alive to poll an answer back — the manager it is about has just
-// been closed.
 func NewScriptCardPoster(scripts pkg.ScriptRunner, python, script string) CardPoster {
 	return &scriptCardPoster{scripts: scripts, python: python, script: script}
 }

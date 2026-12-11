@@ -26,6 +26,9 @@ func NewInProcessFleetCheck(restart fleetkeeper.Restarter) FleetCheck {
 	return newFleetCheck(func(ctx context.Context) (string, int) {
 		keeper := fleetkeeper.New()
 		keeper.Restart = restart
+		// The Go lister is injected here because fleetkeeper cannot import pkg:
+		// pkg imports fleetkeeper, so the reverse would be a cycle.
+		keeper.Workers = NewEnvLiveWorkerLister()
 		return keeper.Run(ctx, nil)
 	})
 }
