@@ -1463,7 +1463,7 @@ func newFleetPusher(
 		Cards:    pkg.NewBoardOpenCards(store),
 		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
-			Client: pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},
 		Now:         now,
 		SelfSession: os.Getenv("CLAUDE_CODE_SESSION_ID"),
