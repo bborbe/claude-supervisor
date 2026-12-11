@@ -221,7 +221,11 @@ func SweepVerdict(base sweepgate.Config) http.Handler {
 					subject, age.Round(time.Second), limit))
 			return
 		}
-		statePath, err := sweepgate.StatePath(ctx, cfg, subject)
+		// ⚠️ StatePathForRead, never StatePath: a consolidated daemon writes each
+		// gate's state under its own `<StateDir>/vaults/<vault>` root, and this
+		// route is built from the flags alone, so the primary path alone answers
+		// 503 for every subject on the live fleet.
+		statePath, err := sweepgate.StatePathForRead(ctx, cfg, subject)
 		if err != nil {
 			writeError(resp, http.StatusInternalServerError, err)
 			return
@@ -235,6 +239,16 @@ func SweepVerdict(base sweepgate.Config) http.Handler {
 				errors.Errorf(ctx, "stored digest for %q is unusable: %s", subject, failReason))
 			return
 		}
+		// ⚠️ The state's OWN recorded_at, never the rows mtime: the rows file is
+		// written earlier in the tick, so a failed state save would stamp an old
+		// digest with a fresh time — a stale verdict presented as current, which is
+		// the mislabelling this route must not repeat. The mtime is the fallback
+		// only for a state that predates the field.
+		state, _ := sweepgate.LoadState(ctx, statePath)
+		recorded := recordedAt.UTC().Format(time.RFC3339)
+		if state.RecordedAt != "" {
+			recorded = state.RecordedAt
+		}
 		body, err := json.Marshal(struct {
 			Subject    string `json:"subject"`
 			Digest     string `json:"digest"`
@@ -242,7 +256,7 @@ func SweepVerdict(base sweepgate.Config) http.Handler {
 		}{
 			Subject:    subject,
 			Digest:     digest,
-			RecordedAt: recordedAt.UTC().Format(time.RFC3339),
+			RecordedAt: recorded,
 		})
 		if err != nil {
 			writeError(resp, http.StatusInternalServerError, err)
