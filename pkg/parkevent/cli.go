@@ -184,18 +184,25 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 		return errors.New(ctx, "no session id — pass --session or set $CLAUDE_CODE_SESSION_ID; a watch "+
 			"with no member can never be released and names no resume owner")
 	}
-	var record *Watch
-	var moved []string
+	var result *registerResult
 	lockErr := deps.Store.WithLock(ctx, key, func() error {
 		var registerErr error
-		record, moved, registerErr = registerLocked(ctx, deps, key, recheck, session, *task, *vault, *action, *repark)
+		result, registerErr = registerLocked(ctx, deps, key, recheck, session, *task, *vault, *action, *repark)
 		return registerErr
 	})
 	if lockErr != nil {
 		return lockErr
 	}
-	printRegistered(ctx, deps, stdout, key, record, moved)
+	printRegistered(deps, stdout, key, result)
 	return nil
+}
+
+// registerResult is what `register` reports: the record, whether this call
+// created it, and the peers a re-park moved.
+type registerResult struct {
+	record  *Watch
+	created bool
+	moved   []string
 }
 
 func registerLocked(
@@ -208,14 +215,14 @@ func registerLocked(
 	vault string,
 	action string,
 	repark bool,
-) (*Watch, []string, error) {
+) (*registerResult, error) {
 	record, err := deps.Store.Read(ctx, key)
 	var missing WatchMissing
 	if err != nil && !errors.As(err, &missing) {
 		// An UNREADABLE record is not an absent one: it may hold live
 		// memberships, and replacing it would silently unpark every session it
 		// carried.
-		return nil, nil, err
+		return nil, err
 	}
 	created := record == nil
 	if created {
@@ -249,43 +256,38 @@ func registerLocked(
 		record.ReparkCount++
 	}
 	if _, err := deps.Store.Write(ctx, key, record); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if task != "" {
 		if err := writeTaskKey(ctx, deps.VaultCLI, task, key, record.RecheckAt, vault, action, deps.Now()); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
+	result := &registerResult{record: record, created: created}
 	if repark {
 		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, record.RecheckAt, vault, task, action, deps.Now())
 		if moveErr != nil {
-			return nil, moved, moveErr
+			result.moved = moved
+			return result, moveErr
 		}
-		return record, moved, nil
+		result.moved = moved
 	}
-	return record, nil, nil
+	return result, nil
 }
 
-func printRegistered(ctx context.Context, deps *Deps, stdout io.Writer, key string, record *Watch, moved []string) {
+func printRegistered(deps *Deps, stdout io.Writer, key string, result *registerResult) {
+	record := result.record
 	state := "joined"
-	if record.CreatedAt == Iso(deps.Now()) {
+	if result.created {
 		state = "created"
 	}
 	path, _ := deps.Store.Path(key)
-	short := make([]string, 0, len(record.Sessions))
-	for _, member := range record.Sessions {
-		short = append(short, truncate(member, 8))
-	}
-	members := strings.Join(short, ", ")
-	if members == "" {
-		members = "none"
-	}
 	fmt.Fprintln(stdout, state+" "+record.Slug)
 	fmt.Fprintln(stdout, "watch: "+path)
 	fmt.Fprintln(stdout, "recheck: "+record.RecheckAt)
-	fmt.Fprintf(stdout, "sessions: %d (%s)\n", len(record.Sessions), members)
-	if len(moved) > 0 {
-		fmt.Fprintln(stdout, "advanced: "+strings.Join(moved, ", "))
+	fmt.Fprintf(stdout, "sessions: %d (%s)\n", len(record.Sessions), shortMembers(record.Sessions))
+	if len(result.moved) > 0 {
+		fmt.Fprintln(stdout, "advanced: "+strings.Join(result.moved, ", "))
 	}
 }
 
@@ -299,7 +301,7 @@ func cmdList(ctx context.Context, deps *Deps, argv []string, stdout io.Writer) e
 	records, corrupt := deps.Store.All()
 	reportCorrupt(stdout, corrupt)
 	if *asJSON {
-		encoded, err := json.MarshalIndent(records, "", "  ")
+		encoded, err := encodeJSON(watchMaps(records))
 		if err != nil {
 			return errors.Wrap(ctx, err, "encode watches")
 		}
@@ -329,8 +331,7 @@ func cmdDue(ctx context.Context, deps *Deps, argv []string, stdout io.Writer) er
 	state, reason := deps.Store.State()
 	if state == StoreUnreadable {
 		if *asJSON {
-			payload := DueStore{Store: state, Reason: reason, Due: []*DueWatch{}}
-			encoded, _ := json.MarshalIndent(payload, "", "  ")
+			encoded, _ := encodeJSON(map[string]any{"store": state, "reason": reason, "due": []any{}})
 			fmt.Fprintln(stdout, string(encoded))
 		} else {
 			fmt.Fprintf(stdout, "UNREADABLE store=%s reason=%s — the store is there but could not be "+
@@ -343,8 +344,7 @@ func cmdDue(ctx context.Context, deps *Deps, argv []string, stdout io.Writer) er
 	reportCorrupt(stdout, corrupt)
 	due := dueWatches(ctx, deps, records, clockNow)
 	if *asJSON {
-		payload := DueStore{Store: state, Reason: reason, Due: due}
-		encoded, err := json.MarshalIndent(payload, "", "  ")
+		encoded, err := encodeJSON(map[string]any{"store": state, "reason": reason, "due": dueMaps(due)})
 		if err != nil {
 			return errors.Wrap(ctx, err, "encode due watches")
 		}
@@ -530,3 +530,51 @@ func truncate(value string, size int) string {
 }
 
 func itoa(n int) string { return fmt.Sprintf("%d", n) }
+
+// encodeJSON renders a payload the way the Python's
+// `json.dumps(..., indent=2, sort_keys=True)` does.
+//
+// ⚠️ Maps, not structs: Go marshals a struct in declaration order and a map in
+// key order, and only the map order matches the oracle. The parity fixtures
+// compare bytes, so the ordering is load-bearing rather than cosmetic.
+func encodeJSON(payload any) ([]byte, error) {
+	return json.MarshalIndent(payload, "", "  ")
+}
+
+func watchMaps(records []*Watch) []map[string]any {
+	encoded := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		encoded = append(encoded, watchMap(record))
+	}
+	return encoded
+}
+
+func dueMaps(due []*DueWatch) []map[string]any {
+	encoded := make([]map[string]any, 0, len(due))
+	for _, watch := range due {
+		payload := watchMap(&watch.Watch)
+		payload["live"] = watch.Live
+		encoded = append(encoded, payload)
+	}
+	return encoded
+}
+
+func watchMap(record *Watch) map[string]any {
+	sessions := record.Sessions
+	if sessions == nil {
+		sessions = []string{}
+	}
+	tasks := record.Tasks
+	if tasks == nil {
+		tasks = map[string]string{}
+	}
+	return map[string]any{
+		"event":        record.Event,
+		"slug":         record.Slug,
+		"recheck_at":   record.RecheckAt,
+		"created_at":   record.CreatedAt,
+		"sessions":     sessions,
+		"tasks":        tasks,
+		"repark_count": record.ReparkCount,
+	}
+}
