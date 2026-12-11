@@ -618,7 +618,7 @@ var _ = ginkgo.Describe("the runner ticks an armed goal no list configures", fun
 		cfg.Logf = collector.logf
 		runner := &TickRunner{Logf: collector.logf}
 
-		runner.tickSubject(context.Background(), cfg)
+		runner.tickSubject(context.Background(), cfg, nil)
 
 		gomega.Expect(collector.count("WAKE ok")).To(gomega.Equal(1))
 		gomega.Expect(collector.count("WAKE skipped")).To(gomega.Equal(0))

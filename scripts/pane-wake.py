@@ -16,12 +16,13 @@ Per session, in order (the first refusal wins, and every refusal is reported):
 
   skip:self              the session running this script, or its own pane
   skip:fleet-manager     the session registered as `Fleet Manager`
-  skip:pusher            another session registered as `Fleet Pusher…` (idle between rounds by design)
+  skip:pusher            another session registered as `Fleet Pusher…` or `Fleet Triage…`
+                         (runs a fleet command; idle between rounds by design)
   skip:not-live          the session is not in `session-liveness.py --list` as alive
   skip:no-pane           no pane joins to its pid (headless, or the join failed)
   skip:open-card         an open attention card names it — it is waiting on the operator
   <guard verdict>        any `skip:*` / `error:*` from `pane-wake-guard.py`, including
-                         `skip:sleeping` for a subject `manager-liveness.py --state`
+                         `skip:sleeping` for a subject `manager-liveness --state`
                          reports date-gated asleep
 
 With `--send`, a session whose guard verdict is `wake` / `wake:suggestion`:
@@ -48,6 +49,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention")
 # ⚠️ `SUPERVISOR_WORKER_MANAGER_DIR` FIRST — it is the repo's established override for this
@@ -60,7 +66,7 @@ WORKER_MANAGER_DIR = os.path.expanduser(
     or "~/.claude/state/worker-manager"
 )
 FLEET_MANAGER_NAME = "Fleet Manager"
-PUSHER_NAME = "Fleet Pusher"
+PUSHER_NAMES = ("Fleet Pusher", "Fleet Triage")
 DEFAULT_MESSAGE = (
     "Fleet wake: you are idle at the prompt with open work. Take the next unchecked subtask "
     "on your anchored task. Nothing was authorised on your behalf and this is not a green "
@@ -140,7 +146,7 @@ def subject_of(session_id, state_dir=WORKER_MANAGER_DIR):
     ⚠️ **`vault` is written by BOTH registration paths** — the subject-resolution block
     (`docs/subject-resolution.md` § Recording) and `scripts/fleet-register.py` — and this
     function dropped it. Every `--vault` consumer downstream therefore fell back to its
-    own `"."` default, so `manager-liveness.py`'s page test and the row classification
+    own `"."` default, so `manager-liveness`'s page test and the row classification
     below read the **cwd's** tree rather than the subject's. Measured 2026-11-26 on three
     live records: every one carried `vault`.
     """
@@ -162,7 +168,7 @@ def vault_root(vault, root=None):
     `os.path.basename(os.getcwd())` and the subject-resolution block writes `$VAULT`, so
     a live record reads `vault: private-personal`. Both `--vault` consumers want an
     absolute path: `manager-quiet.py` refuses a bare name outright ("a relative path (a
-    vault NAME included) resolves against the caller's cwd"), and `manager-liveness.py`
+    vault NAME included) resolves against the caller's cwd"), and `manager-liveness`
     would resolve it against the cwd. Passing the name through unchanged would therefore
     make every read fail and every wake refuse — the fail-closed direction, but wrong.
     Resolved under `~/Documents/Obsidian`, the convention `manager-menu-guard.py` and
@@ -198,7 +204,7 @@ def read_subject_state(session_id, *, subject_of=subject_of, run=subprocess.run)
     if pair is None:
         return None
     subject, branch, vault = pair
-    argv = [sys.executable, os.path.join(HERE, "manager-liveness.py"),
+    argv = [CLAUDE_WRAPPER, "manager-liveness",
             "--state", "--subject", subject, "--branch", branch]
     root = vault_root(vault)
     if root:
@@ -322,9 +328,9 @@ def plan(session_ids, *, records, panes, pid_ttys, read, card, state, reason=Non
             row["verdict"] = "skip:self"
         elif rec is not None and (rec.get("name") or "").strip() == FLEET_MANAGER_NAME:
             row["verdict"] = "skip:fleet-manager"
-        elif rec is not None and (rec.get("name") or "").strip().startswith(PUSHER_NAME):
-            # Another pusher is idle between its own rounds by design; waking it starts a round
-            # nobody scheduled, and two pushers waking each other is a loop.
+        elif rec is not None and (rec.get("name") or "").strip().startswith(PUSHER_NAMES):
+            # A fleet-command session is idle between its own rounds by design; waking it
+            # starts a round nobody scheduled, and two of them waking each other is a loop.
             row["verdict"] = "skip:pusher"
         elif rec is None or not rec.get("alive"):
             row["verdict"] = "skip:not-live"
@@ -362,7 +368,7 @@ def send(pane_id, message, *, run=subprocess.run, read=read_pane, sleep=time.sle
 
     `subject_state` is the plan's reading, reused rather than re-read: the guard's
     re-check exists to catch a MODAL that opened since the plan, and a second
-    `manager-liveness.py` subprocess per wake would double the read for a value that
+    `manager-liveness` subprocess per wake would double the read for a value that
     cannot change between two keystrokes.
 
     The guard is re-run immediately before the keystrokes: the plan's read can be seconds
