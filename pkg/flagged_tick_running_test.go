@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("the tick's stand-down rung", func() {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	decide := func(row FlaggedRow) (string, bool) {
-		reason, refused, skipped := decision(row, nil, livenessAbsent, now, false, false, false, false, nil)
+		reason, refused, skipped := decision(row, nil, livenessAbsent, now, false, false, false, nil)
 		gomega.Expect(refused).To(gomega.BeFalse())
 		return reason, skipped
 	}
@@ -104,6 +104,35 @@ var _ = ginkgo.Describe("the tick's stand-down rung", func() {
 			Running: false, RunningSet: false,
 		})
 		gomega.Expect(skipped).To(gomega.BeFalse(), reason)
+	})
+
+	// SC3: goals and topics take the same rung. Before the presence bit they read
+	// `RunningSet == false` always and fell through to a marker read; now a goal
+	// carrying `running: false` is held here and a goal with no key opens.
+	ginkgo.It("holds an explicit running: false on a goal", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "goal", Name: "stopped-goal", Liveness: "ABSENT",
+			Running: false, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
+	})
+
+	ginkgo.It("opens a goal with NO running key at all", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "goal", Name: "fresh-goal", Liveness: "ABSENT",
+			Running: false, RunningSet: false,
+		})
+		gomega.Expect(skipped).To(gomega.BeFalse(), reason)
+	})
+
+	ginkgo.It("holds an explicit running: false on a topic", func() {
+		reason, skipped := decide(FlaggedRow{
+			Kind: "topic", Name: "stopped-topic", Liveness: "ABSENT",
+			Running: false, RunningSet: true,
+		})
+		gomega.Expect(skipped).To(gomega.BeTrue())
+		gomega.Expect(reason).To(gomega.Equal(reasonStopped))
 	})
 
 	ginkgo.It("ensureRunning leaves an explicit running: false alone", func() {
