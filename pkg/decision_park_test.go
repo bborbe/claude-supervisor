@@ -20,8 +20,7 @@ import (
 // (testdata/decisionpark/cases.json) through the Go decider and assert identical
 // records. The oracle is the Python's own output, captured before the script was
 // deleted — not the Go's own output, which could only ever agree with itself.
-//
-// Regenerating: `python3 testdata/decisionpark/capture.py` with the Python present.
+// `cases.json` records the capture SHA; the capture harness lives in a follow-up PR.
 
 // decisionParkCase is one captured case: its inputs and the Python's expected output.
 type decisionParkCase struct {
