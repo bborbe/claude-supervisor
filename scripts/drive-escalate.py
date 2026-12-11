@@ -58,9 +58,12 @@ LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: `~/.claude/state/fleet-drive/waits.json`, beside the drive ledger but never written
 #: by it. The env override is what lets the tests exercise a tmp store.
-STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(
-    "~/.claude/state/fleet-drive/waits.json"
-)
+STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-drive",
+    "waits.json",
+))
 
 #: The producer identity every card carries. `attention-ask.py` defaults the producer to
 #: `$CLAUDE_CODE_SESSION_ID` and REFUSES when it is unset — and this script runs inside a

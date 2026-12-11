@@ -977,7 +977,12 @@ def cmd_stall(args):
     required = stall_rounds()
     drive_ledger = args.drive_ledger or os.environ.get(
         "SUPERVISOR_DRIVE_LEDGER"
-    ) or os.path.expanduser("~/.claude/state/fleet-drive/ledger.json")
+    ) or os.path.expanduser(os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "fleet-drive",
+        "ledger.json",
+    ))
     observed = read_drive_ledger(drive_ledger)
     if not observed:
         # A fresh install or an empty ledger has nothing to filter, so the probe's
