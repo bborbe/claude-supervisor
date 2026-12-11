@@ -581,6 +581,48 @@ STORE_CODE_MANAGER_TIER_ANSWER_GRACE = "MANAGER_TIER_ANSWER_GRACE"
 
 CLAIM_MISMATCH_REASON = "answer resolver does not match the live claim"
 
+# How long to wait for the hook's claim to land after a claim-mismatch refusal,
+# and how often to re-read while waiting.
+#
+# ⚠️ ONE re-read is not enough, and the measurement is why. The claim is written
+# by `permission-answer-hook` AFTER another component has already pushed the card
+# (`attention-controller` `cmd/permission-answer-hook/main.go` claims only once
+# `resolveItem` has found an item someone else pushed, and `pkg/claim.go` states
+# the ordering outright: "the hook claims AFTER the card's push has already woken
+# the stream"). `can_release` is therefore false for a short window that a fast
+# arm can answer inside, and a single re-read only samples that window instead of
+# waiting it out.
+#
+# Measured 2026-12-09: with the single-re-read retry shipped in v0.422.0, two
+# sessions already on that release were still refused 69 times between them
+# (`6647bade…` pid 75485, `2884b296…` pid 42474), every one `answer_mechanism:
+# permission` and every one naming the caller's session rather than an
+# invocation -- i.e. both reads still fell inside the window. Waiting a bounded
+# few seconds turns that race into a delay instead of a refusal.
+CLAIM_WAIT_SECONDS = 6.0
+CLAIM_POLL_SECONDS = 0.5
+
+
+def _await_claim(item_id, deadline=CLAIM_WAIT_SECONDS, interval=CLAIM_POLL_SECONDS):
+    """The item once the hook's claim has landed, or None when the budget expires.
+
+    Bounded on purpose: a hook that never claims must still be reported rather
+    than waited on forever, so the caller fails exactly as it did before once the
+    deadline passes. Returns the fresh item only when it carries the claim.
+    """
+    waited = 0.0
+    while True:
+        try:
+            fresh = fetch_item(item_id)
+        except Exception:
+            fresh = None
+        if fresh and fresh.get("can_release"):
+            return fresh
+        if waited >= deadline:
+            return None
+        _sleep(interval)
+        waited += interval
+
 
 def _claim_mismatch(err):
     """True when this 409 is the store's claim-mismatch refusal.
@@ -1091,11 +1133,12 @@ def cmd_answer_permission(item, answered_by, resolved_by, decision, out=sys.stdo
         # never to `VALIDATION_ERROR` at large -- see `_claim_mismatch`.
         if err.code != 409 or not _claim_mismatch(err):
             return _failed(err)
-        try:
-            fresh = fetch_item(item_id)
-        except Exception:
-            fresh = None
-        if not fresh or not fresh.get("can_release"):
+        # Bounded WAIT, not a single re-read: the claim lands asynchronously
+        # after the card is pushed, so one read only samples the window -- see
+        # `_await_claim`. The budget is finite, so a hook that never claims is
+        # still reported rather than waited on.
+        fresh = _await_claim(item_id)
+        if not fresh:
             return _failed(err)
         try:
             answered = _post(fresh)

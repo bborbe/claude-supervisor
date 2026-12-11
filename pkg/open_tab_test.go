@@ -53,12 +53,24 @@ func (f *fakeScriptRunner) RunScriptWithStdin(
 	return f.RunScript(context.Background(), name, args...)
 }
 
-// openScripts answers manager-launcher and topic-spawn successfully.
+// openScripts answers manager-launcher successfully. The topic ceiling is Go
+// now, so no script answers it.
 func openScripts() *fakeScriptRunner {
 	return &fakeScriptRunner{results: map[string]ScriptResult{
 		"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-		"/scripts/topic-spawn.py":      {Stdout: "open-ok: T\n"},
 	}}
+}
+
+// writeTopicPage creates a temp vault holding one topic page with the given
+// frontmatter, and returns the vault root.
+func writeTopicPage(subject, frontmatter string) string {
+	dir := ginkgo.GinkgoT().TempDir()
+	topics := filepath.Join(dir, topicCeilingTopicsDir)
+	gomega.Expect(os.MkdirAll(topics, 0o755)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(
+		filepath.Join(topics, subject+".md"), []byte(frontmatter), 0o644,
+	)).To(gomega.Succeed())
+	return dir
 }
 
 func newOpenTabTestOpener(
@@ -78,7 +90,6 @@ func newOpenTabTestOpener(
 		scripts:               scripts,
 		now:                   now,
 		managerLauncherScript: "/scripts/manager-launcher.py",
-		topicSpawnScript:      "/scripts/topic-spawn.py",
 		exitRecord:            "/scripts/session-exit-record.py",
 		sleep:                 func(time.Duration) {},
 	}
@@ -172,30 +183,30 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(ledger.posts[0].ResumedFrom).To(gomega.Equal(id))
 	})
 
-	ginkgo.It("AC7 runs the topic ceiling on create and sends only the goal loop", func() {
+	ginkgo.It("AC7 passes the topic page gate in Go and sends only the goal loop", func() {
 		tabs := &fakeTabClient{}
 		registry := &fakeRegistry{names: map[string][]string{}}
 		tabs.onSpawn = func() { registry.names["T Manager"] = []string{"sess-t"} }
 		scripts := openScripts()
 		opener := newOpenTabTestOpener(steppingClock(), tabs, registry, nil, &fakeLedger{}, scripts)
+		vaultDir := writeTopicPage("T", "---\npage_type: topic\n---\n")
 
 		_, err := opener.Open(ctx, OpenTabRequest{
 			Kind:     OpenKindTopic,
 			Role:     RoleManager,
 			Subject:  "T",
-			PagePath: "/vault/23 Topics/T.md",
+			PagePath: filepath.Join(vaultDir, topicCeilingTopicsDir, "T.md"),
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: vaultDir, ManagerLauncher: "/scripts/mgr",
 			},
 			WindowID: 14,
 			Chip:     "orange",
 		})
 
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(scripts.calls).To(gomega.ContainElement([]string{
-			"python3", "/scripts/topic-spawn.py",
-			"--vault", "/vault", "--topic", "T", "--topic-open", "--hand-run",
-		}))
+		// Only manager-launcher runs: the ceiling is in-process now, so no second
+		// script call exists to assert on.
+		gomega.Expect(scripts.calls).To(gomega.HaveLen(1))
 		gomega.Expect(tabs.texts).To(gomega.Equal([]string{`/supervisor:goal-loop "T"`}))
 	})
 
@@ -393,28 +404,47 @@ var _ = ginkgo.Describe("openTabOpener", func() {
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("AC19 passes a refusing topic-spawn.py second line through and spawns nothing", func() {
+	ginkgo.It("AC19 refuses a topic page that declares no page_type and spawns nothing", func() {
 		tabs := &fakeTabClient{}
-		scripts := &fakeScriptRunner{results: map[string]ScriptResult{
-			"/scripts/manager-launcher.py": {Stdout: "/scripts/cc-mgr\tmanager-default\n"},
-			"/scripts/topic-spawn.py":      {ExitCode: 1, Stdout: "topic-unflagged\nT is not flagged.\n"},
-		}}
 		opener := newOpenTabTestOpener(
 			steppingClock(), tabs, &fakeRegistry{names: map[string][]string{}}, nil,
-			&fakeLedger{}, scripts,
+			&fakeLedger{}, openScripts(),
 		)
+		vaultDir := writeTopicPage("T", "---\nflag: true\n---\n")
 
 		_, err := opener.Open(ctx, OpenTabRequest{
 			Kind:    OpenKindTopic,
 			Role:    RoleManager,
 			Subject: "T",
 			Vault: Vault{
-				Name: "private-personal", Path: "/vault", ManagerLauncher: "/scripts/mgr",
+				Name: "private-personal", Path: vaultDir, ManagerLauncher: "/scripts/mgr",
 			},
 		})
 
 		gomega.Expect(err).NotTo(gomega.BeNil())
-		gomega.Expect(err.Error()).To(gomega.Equal("T is not flagged."))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("does not declare `page_type: topic`"))
+		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("AC19 refuses a topic with no page at all and spawns nothing", func() {
+		tabs := &fakeTabClient{}
+		opener := newOpenTabTestOpener(
+			steppingClock(), tabs, &fakeRegistry{names: map[string][]string{}}, nil,
+			&fakeLedger{}, openScripts(),
+		)
+		vaultDir := writeTopicPage("Other", "---\npage_type: topic\n---\n")
+
+		_, err := opener.Open(ctx, OpenTabRequest{
+			Kind:    OpenKindTopic,
+			Role:    RoleManager,
+			Subject: "T",
+			Vault: Vault{
+				Name: "private-personal", Path: vaultDir, ManagerLauncher: "/scripts/mgr",
+			},
+		})
+
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no page at"))
 		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 

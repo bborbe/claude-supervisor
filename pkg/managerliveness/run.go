@@ -12,15 +12,15 @@ import (
 )
 
 const usageLine = "usage: manager-liveness (--arm | --stop | --clear-standdown | --check | " +
-	"--stood-down-past MINUTES | --sleep | --state | --delivered SLUG | --failed SLUG) " +
-	"[--error TEXT] [--pid PID] [--row-ts TS] [--subject T] [--topic T] " +
+	"--stood-down-past MINUTES | --sleep | --state | --delivered SLUG | --failed SLUG | " +
+	"--json) [--error TEXT] [--pid PID] [--row-ts TS] [--subject T] [--topic T] " +
 	"[--branch {goal,topic,fleet,task}] [--vault PATH] [--resume] [--beat {head,tail}] " +
-	"[--interval S] [--until ISO]"
+	"[--interval S] [--until ISO] [--slug SLUG] [--sessions] [--now EPOCH]"
 
 // modeFlags are the mutually exclusive verbs, in the reference's group order.
 var modeFlags = []string{
 	"--arm", "--stop", "--clear-standdown", "--check", "--stood-down-past",
-	"--sleep", "--state", "--delivered", "--failed",
+	"--sleep", "--state", "--delivered", "--failed", "--json",
 }
 
 type options struct {
@@ -42,6 +42,10 @@ type options struct {
 	interval         int
 	hasInterval      bool
 	until            string
+	slug             string
+	sessions         bool
+	now              float64
+	hasNow           bool
 }
 
 // usageError is argparse's `parser.error`: usage plus the message on stderr,
@@ -69,10 +73,12 @@ func parseArgs(args []string) (*options, error) {
 		}
 		takesValue := true
 		switch name {
-		case "--arm", "--stop", "--clear-standdown", "--check", "--sleep", "--state", "--resume":
+		case "--arm", "--stop", "--clear-standdown", "--check", "--sleep", "--state",
+			"--resume", "--json", "--sessions":
 			takesValue = false
 		case "--stood-down-past", "--delivered", "--failed", "--error", "--pid", "--row-ts",
-			"--subject", "--topic", "--branch", "--vault", "--beat", "--interval", "--until":
+			"--subject", "--topic", "--branch", "--vault", "--beat", "--interval", "--until",
+			"--slug", "--now":
 		default:
 			unrecognized = append(unrecognized, args[index])
 			continue
@@ -84,6 +90,10 @@ func parseArgs(args []string) (*options, error) {
 			}
 			if name == "--resume" {
 				opts.resume = true
+				continue
+			}
+			if name == "--sessions" {
+				opts.sessions = true
 				continue
 			}
 			for _, mode := range opts.modes {
@@ -124,6 +134,14 @@ func parseArgs(args []string) (*options, error) {
 			opts.pid = value
 		case "--row-ts":
 			opts.rowTS = value
+		case "--slug":
+			opts.slug = value
+		case "--now":
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
+				return nil, &usageError{fmt.Sprintf("argument --now: invalid float value: %s", pyRepr(value))}
+			}
+			opts.now, opts.hasNow = parsed, true
 		case "--subject":
 			opts.subject = value
 		case "--topic":
@@ -216,6 +234,13 @@ func (r *Runner) dispatch(ctx context.Context, opts *options) (int, error) {
 			return r.usageFail("--state requires --subject (or the deprecated --topic)"), nil
 		}
 		return r.state(ctx, subject, opts.branch, opts.vault, r.epoch()), nil
+	}
+	if opts.has("--json") {
+		now := r.epoch()
+		if opts.hasNow {
+			now = opts.now
+		}
+		return r.jsonState(ctx, opts, now), nil
 	}
 	if subject == "" {
 		return r.usageFail("--subject (or the deprecated --topic) is required with " +

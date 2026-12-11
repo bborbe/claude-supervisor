@@ -19,7 +19,7 @@ Exit **12** means a step is still owed: print the `debt:` lines, **skip this leg
 
 ⚠️ **`--debt` judges the round IN PROGRESS, not the previous round's verdict.** It re-reads the receipt and the `.arms` ring, so a round that has already swept its digest (row 2) is not blocked by a debt it has paid, and a round that skipped the sweep *is* blocked — which is the prevention this gate exists for. A file-only read would invert both: it would gate the round after the skip and never the round that skipped.
 
-⚠️ **The exit code is the gate, never the printed line:** `--debt` prints `debt: <step>` while open and nothing when clear, so a leg that reads only the text is satisfied by an empty read. ⚠️ **This is not a brake on the arm.** The re-arm still runs first and unconditionally — `fleet-keeper.py` reads the digest ledger and would resurrect a round that refused to arm, turning one skipped step into a crash loop.
+⚠️ **The exit code is the gate, never the printed line:** `--debt` prints `debt: <step>` while open and nothing when clear, so a leg that reads only the text is satisfied by an empty read. ⚠️ **This is not a brake on the arm.** The re-arm still runs first and unconditionally — `fleet-keeper` reads the digest ledger and would resurrect a round that refused to arm, turning one skipped step into a crash loop.
 
 ## Step 3b — Drive: dispatch the drive leg
 

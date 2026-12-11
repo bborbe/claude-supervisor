@@ -37,7 +37,7 @@ var retiredVaults = map[string]string{
 // healthy. Measured 2026-11-28: six configured subjects, while a goal manager
 // armed outside them (its `.session` marker naming a live session) got no tick.
 //
-// The walk starts from the arm markers `manager-liveness.py --arm` writes
+// The walk starts from the arm markers `manager-liveness --arm` writes
 // (claude-supervisor) and a subject is armed when ALL of these hold:
 //
 //   - `<StateDir>/<branch>--<slug>.session` exists for branch `goal` or `topic`
@@ -339,7 +339,7 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 
 // stoodDown reports whether a stand-down marker stands for the subject.
 //
-// Two spellings count, as they do for `manager-liveness.py`: the branch-keyed
+// Two spellings count, as they do for `manager-liveness`: the branch-keyed
 // `<branch>--<slug>.stopped`, and the legacy `<slug>.stopped` written before
 // records carried their branch. A legacy marker left unmigrated is still a
 // decision to stop; reading only the new name would tick, and wake, a manager

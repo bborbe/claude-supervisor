@@ -185,6 +185,41 @@ import time
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+_BRANCHES = ("goal", "topic", "fleet", "task")
+
+
+def _base_slug(subject):
+    """The state slug's base transform — one definition, shared with the Go reader."""
+    return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")
+
+
+def _slug(subject, branch):
+    """The branch-prefixed state slug, raising on an unknown branch like the port."""
+    if branch not in _BRANCHES:
+        raise ValueError(f"branch must be one of {_BRANCHES}, got {branch!r}")
+    return f"{branch}--{_base_slug(subject)}"
+
+
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
 REPO = os.path.dirname(HERE)
 
 # The operator's threshold for this card, in one place. `1` would make every approved row
@@ -286,29 +321,6 @@ def _board():
     return module
 
 
-_LIVENESS = None
-
-
-def _liveness():
-    """`scripts/manager-liveness.py` as a module — the fleet's own liveness verdict, imported.
-
-    ⚠️ **Imported, not copied**, the same rule as `_board()` and for the same reason:
-    `classify` is the single definition of what `OK` / `STALE` / `STOPPED` / `UNARMED` /
-    `INVALID` mean, and a second state machine here would drift from the one the operator's
-    fleet surface reads. Imported lazily and cached, because the import cost belongs to the
-    runs that actually hold registrations.
-    """
-    global _LIVENESS
-    if _LIVENESS is None:
-        spec = importlib.util.spec_from_file_location(
-            "manager_liveness", os.path.join(HERE, "manager-liveness.py")
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _LIVENESS = module
-    return _LIVENESS
-
-
 def _registration(session_id):
     """`(subject, branch, vault)` from this session's registration, or None.
 
@@ -356,8 +368,12 @@ def _liveness_ok(subject, branch, module=None):
     Failing to suppress posts a card the operator can decline.
     """
     try:
-        module = module or _liveness()
-        return module.classify(module.slug(subject, branch), time.time())[0] in (
+        if module is not None:
+            # The test seam: a caller may inject a module double.
+            return module.classify(module.slug(subject, branch), time.time())[0] in (
+                "OK", "WORKING", "IDLE", "SLEEPING")
+        view = _liveness_json("--slug", _slug(subject, branch))
+        return bool(view) and view.get("state") in (
             "OK", "WORKING", "IDLE", "SLEEPING")
     except (AttributeError, OSError, ValueError):
         return False
