@@ -3,21 +3,21 @@
 
 The load-bearing properties, in the order the criteria grade them:
 
-1. **An unrelated task-file text edit does not move the digest** — the whole point of
-   excluding `progress_hash`/`mtime`. Without this the gate fires on every write and the
-   readings block is never skipped.
-2. **Each classification input moves it** — status, phase, `defer_date`, `blocked_by`,
-   membership, and the attention store. One assertion per field, never a single
-   "something changed" test: a digest that hashes the whole file passes that and fails
-   property 1.
-3. **Liveness is DEATH only, never churn** — a `live` <-> `parked` flip hashes
-   identically while an owner going absent moves the digest. Positive without negative
-   is a probe that cannot fail, so both are asserted.
-4. **Fail-open** — a missing or unreadable state file reports `CHANGE`, never `NOCHANGE`.
-5. **The frozen-file threshold rides beside the digest** — `--frozen-crossing` forces
+1. **An unrelated write does not move the digest** — a `# Progress` append, a
+   `metrics_sessions` timestamp, a `progress_hash` bump. Without this the gate fires on
+   every write and the readings block is never skipped.
+2. **Every reading's input moves it** — one assertion per source in the gate's coverage
+   table: task fields, the approval age bucket, goal/topic/objective pages, plan pages,
+   manager records, dismissals, plugin state, live membership, entrypoints, service
+   state, the alert firing set, capacity and the calendar day. One assertion per source,
+   never a single "something changed" test: a digest that hashed the whole tree passes
+   that and fails property 1.
+3. **Fail-open** — a missing, unreadable or non-object state file reports `CHANGE`; an
+   unreadable tasks dir is a failure with nothing on stdout.
+4. **The frozen-file threshold rides beside the digest** — `--frozen-crossing` forces
    `CHANGE` on an otherwise unchanged tree.
 
-Run: python3 -m unittest discover -s scripts/tests -v
+Run: python3 -m unittest scripts.tests.test_fleet_readings_gate -v
 """
 
 import importlib.util
@@ -29,6 +29,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "fleet-readings-gate.py")
@@ -37,14 +38,15 @@ TASK_TEMPLATE = """---
 status: {status}
 phase: {phase}
 claude_session_id: "{session}"
-defer_date: {defer}
-blocked_by: {blocked}
----
+approved_at: {approved}
+{extra}---
 Tags: [[Task]]
 
 ---
 {body}
 """
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 
 
 def load_module():
@@ -61,8 +63,8 @@ def write_task(directory, name, **overrides):
         "status": "in_progress",
         "phase": "execution",
         "session": "",
-        "defer": "",
-        "blocked": "[]",
+        "approved": "",
+        "extra": "",
         "body": "Body text.",
     }
     values.update(overrides)
@@ -72,201 +74,353 @@ def write_task(directory, name, **overrides):
     return path
 
 
-def row(name="A Row", **overrides):
-    base = {
-        "name": name,
-        "status": "in_progress",
-        "phase": "execution",
-        "session": "",
-        "sessions": [],
-        "defer": "none",
-        "blocked_by": "",
-        "terminal": False,
-        "liveness": "none",
-    }
-    base.update(overrides)
-    return base
+class Fixture:
+    """A temp vault + the state stores the gate reads, with its module constants patched."""
 
-
-class DigestInputTests(unittest.TestCase):
-    """`digest_of` is a pure function — one assertion per classification input."""
-
-    def setUp(self):
-        self.mod = load_module()
-
-    def digest(self, rows, attention=None):
-        return self.mod.digest_of(rows, attention or {})
-
-    def test_unrelated_text_edit_leaves_it_unchanged(self):
-        before = self.digest([row()])
-        after = self.digest([row()])
-        self.assertEqual(before, after)
-
-    def test_status_moves(self):
-        self.assertNotEqual(
-            self.digest([row(status="in_progress")]),
-            self.digest([row(status="completed")]),
-        )
-
-    def test_phase_moves(self):
-        self.assertNotEqual(
-            self.digest([row(phase="execution")]),
-            self.digest([row(phase="planning")]),
-        )
-
-    def test_defer_moves(self):
-        self.assertNotEqual(
-            self.digest([row(defer="none")]),
-            self.digest([row(defer="2026-12-20")]),
-        )
-
-    def test_defer_expired_differs_from_future(self):
-        self.assertNotEqual(
-            self.digest([row(defer="expired")]),
-            self.digest([row(defer="2026-12-20")]),
-        )
-
-    def test_blocked_by_moves(self):
-        self.assertNotEqual(
-            self.digest([row(blocked_by="")]),
-            self.digest([row(blocked_by="[[Some Blocker]]")]),
-        )
-
-    def test_name_moves(self):
-        """The row's identity is hashed in its own right, not only via membership.
-
-        One row renamed is the case `test_membership_moves` cannot isolate — that
-        test changes the member COUNT, so a digest that hashed only the member set
-        would still pass it.
-        """
-        self.assertNotEqual(
-            self.digest([row(name="A Row")]),
-            self.digest([row(name="B Row")]),
-        )
-
-    def test_membership_moves(self):
-        self.assertNotEqual(
-            self.digest([row(name="A Row")]),
-            self.digest([row(name="A Row"), row(name="B Row")]),
-        )
-
-    def test_attention_moves(self):
-        self.assertNotEqual(
-            self.digest([row()], {"sid": "abc:none"}),
-            self.digest([row()], {"sid": "abc:open"}),
-        )
-
-    def test_liveness_churn_alone_does_not_move(self):
-        self.assertEqual(
-            self.digest([row(liveness="live")]),
-            self.digest([row(liveness="parked")]),
-        )
-
-    def test_death_moves(self):
-        self.assertNotEqual(
-            self.digest([row(liveness="live")]),
-            self.digest([row(liveness="none")]),
-        )
-
-
-class CollectTests(unittest.TestCase):
-    """`collect` reads real files — the text-stability property end to end."""
-
-    def setUp(self):
-        self.mod = load_module()
+    def __init__(self, mod):
+        self.mod = mod
         self.tmp = tempfile.TemporaryDirectory()
-        self.tasks = os.path.join(self.tmp.name, "25 Tasks")
-        self.attention = os.path.join(self.tmp.name, "attention")
-        os.makedirs(self.tasks)
-        os.makedirs(self.attention)
+        root = self.tmp.name
+        self.vault = os.path.join(root, "vault")
+        self.tasks = os.path.join(self.vault, "25 Tasks")
+        self.goals = os.path.join(self.vault, "24 Goals")
+        self.topics = os.path.join(self.vault, "23 Topics")
+        self.objectives = os.path.join(self.vault, "22 Objectives")
+        self.plans = os.path.join(self.vault, "60 Periodic Notes")
+        self.manager = os.path.join(root, "sweep-gate")
+        self.dismissed = os.path.join(root, "dismissed")
+        self.sessions = os.path.join(root, "sessions")
+        self.cache = os.path.join(root, "cache")
+        self.installed = os.path.join(root, "installed_plugins.json")
+        for d in (self.tasks, self.goals, self.topics, self.objectives,
+                  self.manager, self.dismissed, self.sessions):
+            os.makedirs(d)
+        self._saved = {}
+        for attr, value in (
+            ("MANAGER_STATE", self.manager),
+            ("DISMISSED_DIR", self.dismissed),
+            ("SESSIONS_DIR", self.sessions),
+            ("DEFAULT_CACHE", self.cache),
+            ("DEFAULT_INSTALLED", self.installed),
+        ):
+            self._saved[attr] = getattr(mod, attr)
+            setattr(mod, attr, value)
+        self.write_installed("0.442.1")
 
-    def tearDown(self):
+    def write_installed(self, version):
+        with open(self.installed, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"plugins": {"supervisor@claude-supervisor": [
+                    {"installPath": f"/x/cache/claude-supervisor/supervisor/{version}"}
+                ]}},
+                fh,
+            )
+
+    def marker(self, pid, version):
+        d = os.path.join(self.cache, "claude-supervisor", "supervisor", version, ".in_use")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, str(pid)), "w").close()
+
+    def write_page(self, directory, name, fm="status: in_progress\n", body="body\n"):
+        path = os.path.join(directory, f"{name}.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(f"---\n{fm}---\n\n{body}")
+
+    def write_plan(self, period, key, text="plan\n"):
+        d = os.path.join(self.plans, period)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"{key}.md"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def terms(self, registry=None, entrypoints=None, **probes):
+        probes.setdefault("service_probe", lambda: ["service|none"])
+        probes.setdefault("alerts_probe", lambda: "alerts|clear|abc")
+        probes.setdefault("capacity_probe", lambda: "capacity|target=6|below=0")
+        return self.mod.collect_inputs(
+            self.tasks,
+            self.vault,
+            NOW,
+            registry={} if registry is None else registry,
+            entrypoints={} if entrypoints is None else entrypoints,
+            **probes,
+        )
+
+    def digest(self, **kwargs):
+        return self.mod.digest_of(self.terms(**kwargs))
+
+    def close(self):
+        for attr, value in self._saved.items():
+            setattr(self.mod, attr, value)
         self.tmp.cleanup()
 
-    def collect(self):
-        return self.mod.collect(self.tasks, self.attention, "2026-12-09", registry={}, feed={})
 
-    def digest(self):
-        rows, attention = self.collect()
-        return self.mod.digest_of(rows, attention)
+class DigestPureTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module()
 
-    def test_unrelated_body_edit_leaves_the_digest_unchanged(self):
-        write_task(self.tasks, "A Row")
-        before = self.digest()
-        write_task(self.tasks, "A Row", body="A worker appended progress text.")
-        self.assertEqual(before, self.digest())
+    def test_order_independent_and_stable(self):
+        self.assertEqual(self.mod.digest_of(["a", "b"]), self.mod.digest_of(["b", "a"]))
 
-    def test_status_change_moves_the_digest(self):
-        write_task(self.tasks, "A Row")
-        before = self.digest()
-        write_task(self.tasks, "A Row", status="completed")
-        self.assertNotEqual(before, self.digest())
+    def test_any_term_moves(self):
+        self.assertNotEqual(self.mod.digest_of(["a"]), self.mod.digest_of(["a", "b"]))
 
-    def test_membership_change_moves_the_digest(self):
-        write_task(self.tasks, "A Row")
-        before = self.digest()
-        write_task(self.tasks, "B Row")
-        self.assertNotEqual(before, self.digest())
+    def test_strip_churn_drops_the_metrics_block(self):
+        fm = "status: in_progress\nmetrics_sessions:\n    - session_id: abc\n      started_at: x\nphase: execution"
+        self.assertEqual(self.mod._strip_churn(fm), "status: in_progress\nphase: execution")
 
-    def test_a_new_open_card_moves_the_digest(self):
-        write_task(self.tasks, "A Row", session="11111111-1111-1111-1111-111111111111")
-        before = self.digest()
-        open(os.path.join(self.attention, "11111111-1111-1111-1111-111111111111.open.json"), "w").close()
-        self.assertNotEqual(before, self.digest())
+    def test_strip_churn_keeps_other_keys(self):
+        fm = "status: in_progress\nprogress_hash: abc\napproved_at: 2026-01-01"
+        self.assertEqual(self.mod._strip_churn(fm), "status: in_progress\napproved_at: 2026-01-01")
 
-    def test_a_cleared_card_moves_the_digest(self):
-        """The inverse of the open-card test — a cleared card must move it too.
+    def test_section_reads_to_next_heading(self):
+        text = "## Goals\n[[A]]\n[[B]]\n## Other\nx\n"
+        self.assertEqual(self.mod._section(text, "Goals"), "[[A]]\n[[B]]")
 
-        A digest that only hashed "is a card open" as a boolean would pass the open
-        test and miss the clear; both directions are asserted so the attention term
-        cannot be one-sided.
+    def test_parse_dt_offsetless_is_utc(self):
+        """An offset-less timestamp must not stay naive — subtracting it from `now`
+        raises TypeError and the gate refuses every round."""
+        dt = self.mod._parse_dt("2026-12-10T21:57:14.244091")
+        self.assertIsNotNone(dt)
+        self.assertEqual(dt.tzinfo, timezone.utc)
+        self.assertIsInstance((NOW - dt).total_seconds(), float)
+
+
+class InputTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module()
+        self.fx = Fixture(self.mod)
+
+    def tearDown(self):
+        self.fx.close()
+
+    # --- stability -------------------------------------------------------
+
+    def test_body_edit_does_not_move(self):
+        write_task(self.fx.tasks, "A Row")
+        before = self.fx.digest()
+        write_task(self.fx.tasks, "A Row", body="a worker appended progress text")
+        self.assertEqual(before, self.fx.digest())
+
+    def test_a_metrics_timestamp_does_not_move(self):
+        write_task(self.fx.tasks, "A Row", session="sid")
+        before = self.fx.digest()
+        write_task(
+            self.fx.tasks, "A Row", session="sid",
+            extra="metrics_sessions:\n    - session_id: sid\n      started_at: \"2026-12-10\"\n",
+        )
+        self.assertEqual(before, self.fx.digest())
+
+    def test_an_unchanged_fixture_is_stable(self):
+        write_task(self.fx.tasks, "A Row")
+        self.assertEqual(self.fx.digest(), self.fx.digest())
+
+    # --- one per input source -------------------------------------------
+
+    def test_task_status_moves(self):
+        write_task(self.fx.tasks, "A Row", status="in_progress")
+        before = self.fx.digest()
+        write_task(self.fx.tasks, "A Row", status="completed")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_task_membership_moves(self):
+        write_task(self.fx.tasks, "A Row")
+        before = self.fx.digest()
+        write_task(self.fx.tasks, "B Row")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_session_id_set_moves(self):
+        write_task(self.fx.tasks, "A Row", session="one")
+        before = self.fx.digest()
+        write_task(self.fx.tasks, "A Row", session="two")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_approval_bucket_crossing_moves(self):
+        write_task(self.fx.tasks, "A Row", approved="2026-12-10T11:50:00Z")  # 10 min old
+        early = self.fx.digest()
+        # Re-evaluate 40 minutes later: the row crossed the 30-min tick.
+        later = self.mod.digest_of(
+            self.mod.collect_inputs(
+                self.fx.tasks, self.fx.vault,
+                datetime(2026, 12, 10, 12, 40, tzinfo=timezone.utc),
+                registry={}, entrypoints={},
+                service_probe=lambda: ["service|none"],
+                alerts_probe=lambda: "alerts|clear|abc",
+                capacity_probe=lambda: "capacity|target=6|below=0",
+            )
+        )
+        self.assertNotEqual(early, later)
+
+    def test_an_unapproved_row_does_not_bucket(self):
+        """A `created_date` alone is not an approval — it must not mint a bucket.
+
+        `approved-not-started` counts only `flag_provenance.is_approved` rows; a digest
+        that bucketed every dated row would fire on the 30-min tick of rows the reading
+        never lists.
         """
-        sid = "44444444-4444-4444-4444-444444444444"
-        write_task(self.tasks, "A Row", session=sid)
-        card = os.path.join(self.attention, f"{sid}.open.json")
-        with open(card, "w", encoding="utf-8"):
-            pass
-        before = self.digest()
-        os.unlink(card)
-        self.assertNotEqual(before, self.digest())
+        write_task(
+            self.fx.tasks, "A Row",
+            extra="created_date: 2026-12-10T11:50:00Z\n",
+        )
+        early = self.fx.digest()
+        later = self.mod.digest_of(
+            self.mod.collect_inputs(
+                self.fx.tasks, self.fx.vault,
+                datetime(2026, 12, 10, 12, 40, tzinfo=timezone.utc),
+                registry={}, entrypoints={},
+                service_probe=lambda: ["service|none"],
+                alerts_probe=lambda: "alerts|clear|abc",
+                capacity_probe=lambda: "capacity|target=6|below=0",
+            )
+        )
+        self.assertEqual(early, later)
 
-    def test_a_new_ends_event_moves_the_digest(self):
-        """An `⏰ Ends:` declaration is an external-wait input, not incidental text."""
-        sid = "22222222-2222-2222-2222-222222222222"
-        write_task(self.tasks, "A Row", session=sid)
-        before = self.digest()
-        with open(os.path.join(self.attention, f"{sid}.events.jsonl"), "w", encoding="utf-8") as fh:
-            fh.write('{"kind":"ends","value":"2026-12-10T00:00:00Z"}\n')
-        self.assertNotEqual(before, self.digest())
+    def test_goal_page_moves(self):
+        self.fx.write_page(self.fx.goals, "G", fm="status: in_progress\n")
+        before = self.fx.digest()
+        self.fx.write_page(self.fx.goals, "G", fm="status: completed\n")
+        self.assertNotEqual(before, self.fx.digest())
 
-    def test_a_terminal_row_contributes_no_attention_term(self):
-        sid = "33333333-3333-3333-3333-333333333333"
-        write_task(self.tasks, "A Row", status="completed", session=sid)
-        _rows, attention = self.collect()
-        self.assertEqual(attention, {})
+    def test_topic_goals_section_moves(self):
+        self.fx.write_page(self.fx.topics, "T", body="## Goals\n[[G]]\n")
+        before = self.fx.digest()
+        self.fx.write_page(self.fx.topics, "T", body="## Goals\n[[G]]\n[[H]]\n")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_plan_page_moves(self):
+        self.fx.write_plan("Weekly", "2026-W50", "## Plan\nA\n")
+        before = self.fx.digest()
+        self.fx.write_plan("Weekly", "2026-W50", "## Plan\nB\n")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_manager_record_moves(self):
+        """The manager term must move on the RECORD, not on the registry.
+
+        Holding the registry fixed and adding a `.stopped` marker isolates the manager
+        term: a digest that only reacted to registry membership would pass a
+        registry-only test and miss a manager stand-down entirely.
+        """
+        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
+            fh.write("sid\n1700000000\n")
+        registry = {"sid": {"pid": 1, "alive": True}}
+        before = self.fx.digest(registry=registry)
+        with open(os.path.join(self.fx.manager, "goal--g.stopped"), "w") as fh:
+            fh.write("")
+        self.assertNotEqual(before, self.fx.digest(registry=registry))
+
+    def test_manager_sleeping_moves(self):
+        """`.sleeping` is a hold `manager-liveness --state` classifies, so it must move."""
+        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
+            fh.write("sid\n1700000000\n")
+        registry = {"sid": {"pid": 1, "alive": True}}
+        before = self.fx.digest(registry=registry)
+        with open(os.path.join(self.fx.manager, "goal--g.sleeping"), "w") as fh:
+            fh.write("")
+        self.assertNotEqual(before, self.fx.digest(registry=registry))
+
+    def test_dismissal_moves(self):
+        before = self.fx.digest()
+        with open(os.path.join(self.fx.dismissed, "x.json"), "w") as fh:
+            fh.write("{}")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_plugin_installed_moves(self):
+        before = self.fx.digest()
+        self.fx.write_installed("0.500.0")
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_plugin_loaded_version_moves(self):
+        self.fx.marker(pid=99, version="0.442.1")
+        registry = {"sid": {"pid": 99, "alive": True}}
+        before = self.fx.digest(registry=registry)
+        self.fx.marker(pid=99, version="0.441.0")  # newest by mtime -> stale
+        self.assertNotEqual(before, self.fx.digest(registry=registry))
+
+    def test_membership_moves(self):
+        before = self.fx.digest(registry={"a": {"pid": 1, "alive": True}})
+        after = self.fx.digest(
+            registry={"a": {"pid": 1, "alive": True}, "b": {"pid": 2, "alive": True}}
+        )
+        self.assertNotEqual(before, after)
+
+    def test_entrypoint_moves(self):
+        registry = {"a": {"pid": 1, "alive": True}}
+        before = self.fx.digest(registry=registry, entrypoints={"a": "cli"})
+        after = self.fx.digest(registry=registry, entrypoints={"a": "sdk-cli"})
+        self.assertNotEqual(before, after)
+
+    def test_service_state_moves(self):
+        before = self.fx.digest(service_probe=lambda: ["service|svc|OK"])
+        after = self.fx.digest(service_probe=lambda: ["service|svc|BREACH"])
+        self.assertNotEqual(before, after)
+
+    def test_alert_firing_set_moves(self):
+        before = self.fx.digest(alerts_probe=lambda: "alerts|clear|abc")
+        after = self.fx.digest(alerts_probe=lambda: "alerts|firing|def")
+        self.assertNotEqual(before, after)
+
+    def test_capacity_below_moves(self):
+        before = self.fx.digest(capacity_probe=lambda: "capacity|target=6|below=0")
+        after = self.fx.digest(capacity_probe=lambda: "capacity|target=6|below=1")
+        self.assertNotEqual(before, after)
+
+    def test_day_moves(self):
+        terms_today = self.fx.terms()
+        terms_tomorrow = self.mod.collect_inputs(
+            self.fx.tasks, self.fx.vault,
+            datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
+            registry={}, entrypoints={},
+            service_probe=lambda: ["service|none"],
+            alerts_probe=lambda: "alerts|clear|abc",
+            capacity_probe=lambda: "capacity|target=6|below=0",
+        )
+        self.assertNotEqual(self.mod.digest_of(terms_today), self.mod.digest_of(terms_tomorrow))
 
 
 class CliTests(unittest.TestCase):
-    """Exit codes and the fail-open direction, through the real CLI."""
+    """Exit codes and the fail-open direction, through the real CLI.
+
+    The machine's real registry, manager state and live probes are replaced with empty
+    temp stores and constant probes so the verdicts are deterministic: a CLI test that
+    read the live fleet would pass or fail by what happens to be running.
+    """
 
     def setUp(self):
         self.mod = load_module()
         self.tmp = tempfile.TemporaryDirectory()
         self.tasks = os.path.join(self.tmp.name, "25 Tasks")
-        self.attention = os.path.join(self.tmp.name, "attention")
         self.state = os.path.join(self.tmp.name, "state.json")
         os.makedirs(self.tasks)
-        os.makedirs(self.attention)
         write_task(self.tasks, "A Row")
 
+        self._saved = {}
+        for attr, value in (
+            ("MANAGER_STATE", os.path.join(self.tmp.name, "sweep-gate")),
+            ("DISMISSED_DIR", os.path.join(self.tmp.name, "dismissed")),
+            ("SESSIONS_DIR", os.path.join(self.tmp.name, "sessions")),
+            ("DEFAULT_CACHE", os.path.join(self.tmp.name, "cache")),
+            ("DEFAULT_INSTALLED", os.path.join(self.tmp.name, "installed.json")),
+            ("_service_terms", lambda: ["service|none"]),
+            ("_alerts_term", lambda vault, script: "alerts|clear|abc"),
+            ("_capacity_term", lambda root: "capacity|target=6|below=0"),
+        ):
+            self._saved[attr] = getattr(self.mod, attr)
+            setattr(self.mod, attr, value)
+
+        mp = self.mod._predispatch()
+        mp.read_registry = lambda: {}
+        self._saved["_predispatch"] = self.mod._predispatch
+        self.mod._predispatch = lambda: mp
+
     def tearDown(self):
+        for attr, value in self._saved.items():
+            setattr(self.mod, attr, value)
         self.tmp.cleanup()
 
     def run_gate(self, *extra):
         argv = [
             "--tasks-dir", self.tasks,
+            "--vault", self.tmp.name,
             "--state", self.state,
-            "--attention-dir", self.attention,
             *extra,
         ]
         out, err = io.StringIO(), io.StringIO()
@@ -286,8 +440,31 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rc, self.mod.EXIT_NOCHANGE)
         self.assertEqual(out.strip(), "NOCHANGE")
 
+    def test_check_then_save_records_the_check_digest(self):
+        """A `--save` that re-derived would mark an input that moved mid-round as seen.
+
+        The check authorises the readings against state A; a task then moves to state B
+        before the save. The save must record A, so the next check sees B ≠ A and fires.
+        """
+        self.run_gate()  # check -> CHANGE, writes pending = digest(state A)
+        write_task(self.tasks, "A Row", status="completed")  # state B, between check and save
+        self.run_gate("--save")  # must promote A, not re-derive B
+        rc, _out, _err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_CHANGE)
+
+    def test_a_refused_probe_is_a_failure(self):
+        def boom():
+            raise RuntimeError("probe refused")
+
+        self.mod._service_terms = boom
+        rc, out, err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertEqual(out, "")
+        self.assertIn("refused", err)
+
     def test_missing_state_reports_change(self):
-        os.unlink(self.state) if os.path.exists(self.state) else None
+        if os.path.exists(self.state):
+            os.unlink(self.state)
         rc, out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_CHANGE)
         self.assertIn("no readable stored digest", out)
@@ -295,15 +472,10 @@ class CliTests(unittest.TestCase):
     def test_unreadable_state_reports_change(self):
         with open(self.state, "w", encoding="utf-8") as fh:
             fh.write("{not json")
-        rc, out, _err = self.run_gate()
+        rc, _out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_CHANGE)
 
     def test_valid_json_that_is_not_an_object_reports_change(self):
-        """`[]` / `"text"` / `42` parse cleanly and then have no `.get`.
-
-        Without the isinstance guard this raises AttributeError out of the CLI
-        instead of the documented fail-open CHANGE.
-        """
         for payload in ("[]", '"text"', "42", "null"):
             with self.subTest(payload=payload):
                 with open(self.state, "w", encoding="utf-8") as fh:
@@ -322,7 +494,6 @@ class CliTests(unittest.TestCase):
         argv = [
             "--tasks-dir", os.path.join(self.tmp.name, "missing"),
             "--state", self.state,
-            "--attention-dir", self.attention,
         ]
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -332,12 +503,6 @@ class CliTests(unittest.TestCase):
         self.assertIn("not a directory", err.getvalue())
 
     def test_the_store_is_keyed_by_session(self):
-        """Two fleet managers must never share one digest store.
-
-        A shared `fleet.json` lets the second manager compare its classification
-        against the first's, read NOCHANGE, and skip readings on a round whose
-        inputs it never saw.
-        """
         a = self.mod._default_state_path("aaaa")
         b = self.mod._default_state_path("bbbb")
         self.assertNotEqual(a, b)
@@ -348,41 +513,26 @@ class CliTests(unittest.TestCase):
         self.assertTrue(self.mod._default_state_path("").endswith("fleet-unkeyed.json"))
 
     def test_script_runs_as_a_subprocess(self):
+        """The file is executable as a script, not only importable.
+
+        Its probes read the real machine, so the verdict is either `CHANGE` (a first
+        run) or `EXIT_FAILED` (a probe that could not complete — still fail-open); the
+        assertion is that it exits on the contract, never on a traceback.
+        """
         result = subprocess.run(
             [
                 sys.executable, _SCRIPT,
                 "--tasks-dir", self.tasks,
+                "--vault", self.tmp.name,
                 "--state", self.state,
-                "--attention-dir", self.attention,
+                "--alerts-script", os.path.join(self.tmp.name, "missing-alerts.sh"),
             ],
             capture_output=True,
             text=True,
             check=False,
         )
-        self.assertEqual(result.returncode, self.mod.EXIT_CHANGE)
-        self.assertTrue(result.stdout.startswith("CHANGE "))
-
-
-class DeferTermTests(unittest.TestCase):
-    def setUp(self):
-        self.mod = load_module()
-
-    def test_empty_is_none(self):
-        self.assertEqual(self.mod._defer_term("", "2026-12-09"), "none")
-
-    def test_past_date_is_expired(self):
-        self.assertEqual(self.mod._defer_term("2026-12-01", "2026-12-09"), "expired")
-
-    def test_future_date_is_itself(self):
-        self.assertEqual(self.mod._defer_term("2026-12-20", "2026-12-09"), "2026-12-20")
-
-    def test_unparseable_is_named_not_dropped(self):
-        self.assertEqual(self.mod._defer_term("soon", "2026-12-09"), "raw:soon")
-
-    def test_rfc3339_is_read_by_its_date(self):
-        self.assertEqual(
-            self.mod._defer_term("2026-12-20T00:00:00Z", "2026-12-09"), "2026-12-20"
-        )
+        self.assertIn(result.returncode, (self.mod.EXIT_CHANGE, self.mod.EXIT_FAILED))
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
