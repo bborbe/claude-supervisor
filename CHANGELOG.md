@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.445.1
 
 - fix: **`--state` prefers the page's `running` over a `.stopped` marker.** `classify()` decided STOPPED from the marker alone, so the lapse detector reported a re-armed subject as stood down — measured on the deployed build: a goal with `running: true` and a stale marker read `STOPPED`. `state()` now reads the page through the same `page_path` seam `defer_date` uses and passes `(value, present)` into `classify`, where an explicit true outranks the marker, an explicit false stops, and an absent value leaves the marker deciding.
 
