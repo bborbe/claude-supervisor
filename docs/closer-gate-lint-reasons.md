@@ -85,6 +85,7 @@ record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
 | `unqualified-pr-reference` | 838 | a `PR #N` with no repository, so it can never be re-probed |
 | `pr-reference-without-number` | 851 | a PR reference with no number |
 | `paneless-pane-only-ask` | 862 | a headless session asked a pane-only question |
+| `manager-owned-pick` | 1044 | a `pick —` closer's RECOMMENDED option names a manager-owned action. ⚠️ The mint guard suppresses such a card (correctly), so without this the suppression is silent and the session believes it asked. `phrase` carries the offending option's full text. The verb set is `manager-menu-guard.py`'s `names_manager_owned_action`, not a local list; fails open when that module is unimportable |
 | `unpollable-handle` | 869 | **not session-bound.** `unpollable_handles()` (line 163) keeps card handles whose length ≠ `STORE_ITEM_ID_LEN` (32) — a card id `poll` cannot address. Nothing here reads a session |
 | `absent-card` | 884 | a 32-hex id the store does not hold |
 | `ownerless-blocked` | 890 | a `🔴 BLOCKED` closer naming no owner |
