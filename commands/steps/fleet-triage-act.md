@@ -274,9 +274,10 @@ session failing any limb is some other state and belongs to its own branch.
      `delivered` (composer cleared **and** the pane shows a spinner) is the only success.
      `unverified` and `failed:*` are reported as such, never as a nudge.
    - **What it refuses by itself:** this session's own pane, the `Fleet Manager`, any
-     `Fleet Pusher…` session, a session with an open gate, and every pane the guard does not
-     clear (spinner, selection modal, `❯ 1.` option row, a `👤 You:` ask, typed text, a machine
-     wait, an unclassifiable read). Never work around a refusal with a raw `wezterm cli send-text`.
+     `Fleet Pusher…` or `Fleet Triage…` session, a session with an open gate, and every pane the
+     guard does not clear (spinner, selection modal, `❯ 1.` option row, a `👤 You:` ask, typed
+     text, a machine wait, an unclassifiable read). Never work around a refusal with a raw
+     `wezterm cli send-text`.
 4. **Owning manager loop `STOPPED` / `UNARMED`** → this is a fleet finding, not a nudge.
    `STOPPED` is a deliberate marker, so **do not re-arm it unilaterally** — raise it as an
    OPERATOR row ("loop stopped deliberately; re-arm?"). `UNARMED` with a live session and an
