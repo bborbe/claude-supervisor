@@ -378,15 +378,54 @@ func psStarts(pids []int, refresh bool, deadline time.Time) map[int]int64 {
 // The timeout kills the child AND waits for it, so a `ps` is reaped rather than
 // reparented to launchd still running — which is exactly how the ~134 orphans the
 // per-pid form exists to remove were produced.
-func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+// psRunner runs `ps -o pid=,lstart= -p <pid>` and returns its raw stdout.
+//
+// It is a package-level var rather than a direct call so a test can feed captured `ps`
+// output without spawning a process — the four refresh re-prove rows need a live pid whose
+// start time the test controls, and there is no other seam that keeps `exec.Command` at
+// ONE site (`transport-read-check.py` derives transport sites from `subprocess` calls and
+// fails on a site outside its SITE_LIST, so a second `exec.Command` would break it).
+//
+// The signature returns RAW TEXT rather than a parsed epoch deliberately: a seam returning
+// `(int64, bool)` would let a test fake an epoch but not `ps` text, leaving the parse
+// untested and making a mismatching start impossible to construct.
+var psRunner = func(pid int, timeout time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "pid=,lstart=", "-p", strconv.Itoa(pid))
 	stdout, err := cmd.Output()
 	if err != nil {
+		return "", false
+	}
+	return string(stdout), true
+}
+
+func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+	stdout, ok := psRunner(pid, timeout)
+	if !ok {
 		return 0, false
 	}
-	for _, line := range strings.Split(string(stdout), "\n") {
+	return parsePSStart(stdout)
+}
+
+// parsePSStart reads `ps -o pid=,lstart=` output and returns the first usable start time.
+//
+// Split out of readPIDStart so it can be parity-asserted against the Python's own parse
+// without spawning `ps`: the fixture is captured `ps` output, which is the only input this
+// function has.
+//
+// Two refusals carry the weight. A line whose first field is not all digits is skipped
+// rather than parsed, because `ps` prints a header and an error message on some paths and
+// neither is a pid. A line whose remainder is not a ctime is skipped too — and a skipped
+// line is the safe direction here, because the caller reads "no answer" as UNKNOWN, while
+// inventing a start time would let a caller resume onto a live session.
+//
+// ⚠️ **`time.Local`, not `time.UTC`.** `ps` prints in the host's zone, so this side of the
+// comparison must read it the same way. The other side — a registry record's `procStart` —
+// is UTC, and `RecordStartEpoch` tags it as such; the two are never string-comparable, and
+// that asymmetry is the whole reason both functions exist.
+func parsePSStart(stdout string) (int64, bool) {
+	for _, line := range strings.Split(stdout, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -394,8 +433,6 @@ func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
 		if !allDigits(fields[0]) {
 			continue
 		}
-		// `ps` prints in the host's LOCAL zone; ParseInLocation reads it as local,
-		// which is exactly what is wanted on this side of the comparison.
 		startStr := strings.Join(fields[1:], " ")
 		parsed, parseErr := time.ParseInLocation(ctimeLayout, startStr, time.Local)
 		if parseErr != nil {

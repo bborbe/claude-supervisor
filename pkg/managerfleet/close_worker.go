@@ -1,0 +1,480 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerfleet
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+)
+
+// liveWindow is `who-needs-me.py`'s LIVE_WINDOW: a transcript written inside it
+// means the session is live even though the registry does not list it.
+//
+// The seconds-to-Duration conversion is load-bearing — `roundreadings.LiveWindow`
+// is the bare number 300, and comparing a Duration to it directly would compare
+// against 300 NANOSECONDS.
+const liveWindow = time.Duration(roundreadings.LiveWindow) * time.Second
+
+// Refusal tokens. The string IS the contract: it is the first line of stdout and
+// the thing every caller branches on.
+const (
+	TokenUnknownSessionID = "unknown-session-id"
+	TokenAmbiguousPID     = "ambiguous-pid"
+	TokenHeldSession      = "held-session"
+	TokenNotSelf          = "not-self"
+	TokenBusyTarget       = "busy-target"
+	TokenDirtyWorktree    = "dirty-worktree"
+	TokenGateHeld         = "gate-held"
+	TokenGateUnanswerable = "gate-unanswerable"
+	TokenTaskUnresolved   = "task-unresolved"
+	TokenTaskNotTerminal  = "task-not-terminal"
+	TokenGateUncarded     = "gate-uncarded"
+	TokenUnanchoredClosed = "unanchored-closed"
+	TokenLiveWorkers      = "live-workers"
+	TokenLivenessUnknown  = "liveness-unknown"
+	TokenUnregisteredLive = "unregistered-live"
+	// TokenNotWired is a WIRING failure, not a verdict about a session: the caller
+	// passed no anchor or liveness reader, so the guards that depend on them would
+	// silently not run.
+	TokenNotWired = "not-wired"
+	// TokenPaneCloseUnported means the target is pane-backed and the pane join is
+	// not ported, so no close was attempted.
+	TokenPaneCloseUnported = "pane-close-unported"
+	// TokenCloseFailed means the signal was sent and the pid survived it.
+	TokenCloseFailed = "close-failed"
+)
+
+// PaneResolver resolves a session's pid to the pane it runs in.
+//
+// Narrower than the fleet's Pane interface on purpose: the close path resolves and
+// kills, and has no business reading a screen or typing into one.
+type PaneResolver interface {
+	PaneFor(ctx context.Context, pid int) (paneID string, err error)
+}
+
+// LiveWorkerLister reports the live workers a manager spawned.
+//
+// Structurally identical to `managerliveness.LiveWorkerLister`, declared here so
+// this package does not import that one and so any adapter satisfying the shape
+// can be passed. `known` false is "could not count", never "none live".
+type LiveWorkerLister interface {
+	LiveWorkers(ctx context.Context, managerSessionID string) (workers []string, known bool)
+}
+
+// AnchorReader answers the two facts the task guards need.
+//
+// They are SEPARATE because they are different questions: "does any page carry
+// this session" decides `unanchored-closed`, while "is that page non-terminal"
+// decides `task-not-terminal`. A completed task is anchored AND terminal — it
+// permits the close — so a reader that only reported non-terminal pages would
+// report every finished session as unanchored.
+type AnchorReader interface {
+	// Sessions returns every session id a page carries, whatever its status, and
+	// whether the search was complete. Incomplete is the unproven case.
+	Sessions(ctx context.Context) (carried map[string]bool, complete bool)
+	// Open reports whether that session's page is non-terminal.
+	Open(ctx context.Context, sessionID string) bool
+	// GateUncarded reports whether that session's page declares a
+	// production-touching or operator gate with NO attention card recorded.
+	//
+	// It is `uncarded_gate()`: a worker that stopped at a gate and posted no card
+	// left a row that looks finished and is not. The refusal names the card, so a
+	// worker reading it posts one rather than finishing or deferring work it
+	// deliberately stopped.
+	GateUncarded(ctx context.Context, sessionID string) bool
+}
+
+// CloseDeps is what one close invocation reads. Every directory is explicit so a
+// test can point at a fabricated tree rather than the live fleet.
+type CloseDeps struct {
+	// RegistryDir is the session registry.
+	RegistryDir string
+	// HoldStore is the operator's session-holds JSON.
+	HoldStore string
+	// ProjectsDir holds the session transcripts.
+	ProjectsDir string
+	// Store reads the attention store.
+	Store StoreGetter
+	// Anchor reports the session ids carrying a non-terminal page. Nil skips the
+	// task guards — a caller that has not wired it must not be told a session is
+	// unanchored on no evidence.
+	Anchor AnchorReader
+	// Lister counts the session's live spawned workers. Nil skips the liveness
+	// guards, for the same reason.
+	Lister LiveWorkerLister
+	// Pane resolves a session's pid to the pane it runs in. Nil refuses a
+	// pane-backed close rather than reporting one that did not happen.
+	Pane PaneResolver
+	// Marker writes the deliberate-end stand-down marker for a closed MANAGER. Nil
+	// skips it — and skipping is only honest where nothing will read it, because a
+	// manager closed without a marker is later indistinguishable from one that
+	// crashed.
+	Marker StanddownMarker
+	// WorkerManagerDir holds the per-session manager registrations the marker is
+	// keyed from. Empty means no registration can be read, so no marker is written.
+	WorkerManagerDir string
+	// SelfSessionID is the caller's own session id, from its environment.
+	SelfSessionID string
+	// Now is the clock, injected so a test never races the wall.
+	Now time.Time
+}
+
+// StanddownMarker writes the deliberate-end marker for one manager.
+type StanddownMarker interface {
+	// WriteStanddown writes the marker and returns its slug.
+	WriteStanddown(ctx context.Context, subject, branch string) (string, error)
+}
+
+// CloseVerdict is one invocation's answer.
+type CloseVerdict struct {
+	// Token is the first stdout line when it is a refusal token. Empty when the
+	// invocation reached the close outcome, whose first line is the header.
+	Token string
+	// Detail is the sentence after the token.
+	Detail string
+	// Lines is the full stdout the invocation produces, in order. For a refusal
+	// it is the token then the sentence; for a close outcome it is the header,
+	// then `self-close` when the caller was closing itself.
+	Lines []string
+	// ExitCode is 0 closed, 1 refusal/error, 2 usage.
+	ExitCode int
+}
+
+// RunClose is the close path's guard sequence.
+//
+// ⚠️ PARTIAL: guards 1-6 of `close-worker.py`'s order — registry resolve, held,
+// not-self, busy, worktree, classify. The live-workers / liveness-unknown guards,
+// the task guards and the close itself are NOT here, so a session that passes
+// every guard returns ExitCode 0 with no close having happened. Callers must not
+// wire this in as the close yet.
+//
+// The ORDER is the contract: a held session refuses before busy, and busy refuses
+// before the worktree, because each later guard assumes the earlier ones passed.
+func RunClose(
+	ctx context.Context,
+	deps CloseDeps,
+	sessionID string,
+	dryRun, self bool,
+) CloseVerdict {
+	// A missing seam is a WIRING failure and must refuse, never skip. Skipping
+	// would run the close with its task and liveness guards disabled — a close
+	// that looks guarded and is not, which is the worst failure this path can have.
+	if deps.Anchor == nil || deps.Lister == nil {
+		return CloseVerdict{Token: TokenNotWired,
+			Detail:   "the close path needs an anchor and a liveness reader; refusing rather than running with those guards disabled",
+			ExitCode: 1}
+	}
+	entries, err := pkg.NewSessionRegistry(deps.RegistryDir).Entries(ctx)
+	if err != nil {
+		return CloseVerdict{Token: TokenUnknownSessionID,
+			Detail: fmt.Sprintf("the registry at %s could not be read", deps.RegistryDir), ExitCode: 1}
+	}
+
+	entry, refusal := pkg.ResolveRestartTarget(sessionID, entries)
+	switch refusal {
+	case pkg.RestartRefusalUnknownSessionID:
+		// A live session with NO registry entry is unaddressable, not unknown: its
+		// transcript proves it is running while the registry cannot name a pid to
+		// close. Reporting `unknown-session-id` there would tell a caller the id is
+		// wrong when it is merely unregistered.
+		now := deps.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if age, ok := TranscriptAge(now, sessionID, deps.ProjectsDir); ok && age <= liveWindow {
+			return CloseVerdict{Token: TokenUnregisteredLive,
+				Detail: fmt.Sprintf("no registry entry carries session id %s, but its transcript was written %s ago — a live session this verb cannot close",
+					sessionID, age.Truncate(time.Second)),
+				ExitCode: 1}
+		}
+		return CloseVerdict{Token: TokenUnknownSessionID,
+			Detail: fmt.Sprintf("no registry entry carries session id %s", sessionID), ExitCode: 1}
+	case pkg.RestartRefusalAmbiguousPID:
+		return CloseVerdict{Token: TokenAmbiguousPID,
+			Detail: fmt.Sprintf("registry entries claim session %s and none owns it", sessionID), ExitCode: 1}
+	}
+
+	// Held outranks every other consideration: busy says the moment is wrong, a
+	// hold says the session is not yours to touch at all.
+	if reason, held := heldReason(deps.HoldStore, sessionID); held {
+		return CloseVerdict{Token: TokenHeldSession,
+			Detail: fmt.Sprintf("session %s carries an operator hold (%s); only the operator releases it",
+				sessionID, reason), ExitCode: 1}
+	}
+
+	selfClose := false
+	if self {
+		if deps.SelfSessionID == "" || deps.SelfSessionID != sessionID {
+			return CloseVerdict{Token: TokenNotSelf,
+				Detail: fmt.Sprintf("--self target %s is not this session's own registry id (%s)",
+					sessionID, orUnresolved(deps.SelfSessionID)), ExitCode: 1}
+		}
+		selfClose = true
+	}
+
+	if status := strings.ToLower(strings.TrimSpace(entry.Status)); status != "idle" && !selfClose {
+		return CloseVerdict{Token: TokenBusyTarget,
+			Detail: fmt.Sprintf("session %s is %s, not idle; a close loses the in-flight work",
+				sessionID, orUnknown(status)), ExitCode: 1}
+	}
+
+	verdict, tracked, _ := WorktreeProbe(ctx, entry.Cwd)
+	if verdict == WorktreeDirty && OtherOccupants(toOccupantMap(entries), entry.Cwd, sessionID) == 0 {
+		return CloseVerdict{Token: TokenDirtyWorktree,
+			Detail: fmt.Sprintf("session %s is the only live session in %s and that worktree has %d tracked change(s)",
+				sessionID, entry.Cwd, len(tracked)), ExitCode: 1}
+	}
+
+	transcriptPath := resolveTranscriptPath(deps.ProjectsDir, sessionID)
+	branch, closer := Classify(transcriptPath, entry.Entrypoint, sessionID, deps.Store)
+	switch branch {
+	case CloseGateHeld:
+		return CloseVerdict{Token: TokenGateHeld,
+			Detail: fmt.Sprintf("session %s holds an unanswered operator gate (%s)", sessionID, closer), ExitCode: 1}
+	case CloseGateUnanswerable:
+		return CloseVerdict{Token: TokenGateUnanswerable,
+			Detail: fmt.Sprintf("session %s holds a gate no channel can release (%s)", sessionID, closer), ExitCode: 1}
+	}
+
+	// A manager must not close while it still has live workers: a headless
+	// worker's permission prompts park with the session that spawned it, and only
+	// that session can release them. Closing it leaves the worker with no answer
+	// path and its gates time out.
+	if deps.Lister != nil {
+		children, known := deps.Lister.LiveWorkers(ctx, sessionID)
+		if !known {
+			// An unreadable ledger is not an empty one — refusing is the only
+			// honest answer to "I could not count".
+			return CloseVerdict{Token: TokenLivenessUnknown,
+				Detail:   fmt.Sprintf("%s's live workers could not be counted; refusing to close a session that may still be a manager on no evidence", sessionID),
+				ExitCode: 1}
+		}
+		if len(children) > 0 {
+			return CloseVerdict{Token: TokenLiveWorkers,
+				Detail: fmt.Sprintf("session %s still has %d live worker(s); closing it would leave them without an answer path",
+					sessionID, len(children)),
+				ExitCode: 1}
+		}
+	}
+
+	// Task guards. The anchor reader filters terminal statuses out, so a hit means
+	// this session's task is still open; an ERROR means the search proved nothing,
+	// which is not the same as "nothing anchors it".
+	unanchored := false
+	if deps.Anchor != nil {
+		carried, complete := deps.Anchor.Sessions(ctx)
+		if !complete {
+			// Absent evidence is not evidence of a finished task — fail closed.
+			return CloseVerdict{Token: TokenTaskUnresolved,
+				Detail:   fmt.Sprintf("no page could be searched for session %s; absence is unproven", sessionID),
+				ExitCode: 1}
+		}
+		if carried[sessionID] {
+			if deps.Anchor.Open(ctx, sessionID) {
+				// The more specific refusal wins over the generic one: a task parked
+				// on an operator gate needs a CARD, not a terminal status.
+				if deps.Anchor.GateUncarded(ctx, sessionID) {
+					return CloseVerdict{Token: TokenGateUncarded,
+						Detail:   fmt.Sprintf("session %s sits on a production-touching gate with no attention card recorded; a close needs a card id or a future defer_date", sessionID),
+						ExitCode: 1}
+				}
+				return CloseVerdict{Token: TokenTaskNotTerminal,
+					Detail:   fmt.Sprintf("session %s still holds a non-terminal task; a close needs a terminal status", sessionID),
+					ExitCode: 1}
+			}
+			// Anchored AND terminal: the task permits the close.
+		} else {
+			unanchored = true
+		}
+	}
+
+	// ⚠️ A `--self` close kills THIS process, so its marker must be written BEFORE
+	// the signal — nothing after it runs. It goes here, after every guard has passed,
+	// so a refusal returns before a false stand-down is recorded.
+	var markerLines []string
+	if !dryRun && selfClose {
+		markerLines = deliberateEndMarker(ctx, deps, sessionID)
+	}
+
+	// A pane-backed session is closed through its pane.
+	if !dryRun && entry.Entrypoint != headlessEntrypoint {
+		if deps.Pane == nil {
+			return CloseVerdict{Token: TokenPaneCloseUnported,
+				Detail:   fmt.Sprintf("session %s is pane-backed (entrypoint %q) and no pane resolver is wired; nothing was closed", sessionID, entry.Entrypoint),
+				ExitCode: 1}
+		}
+		paneID, paneErr := deps.Pane.PaneFor(ctx, entry.PID)
+		if paneErr != nil || paneID == "" {
+			return CloseVerdict{Token: TokenPaneCloseUnported,
+				Detail:   fmt.Sprintf("session %s is pane-backed but its pane could not be resolved; nothing was closed", sessionID),
+				ExitCode: 1}
+		}
+		// `kill-pane` refuses a DEAD pane, so an error here is a report, not a
+		// silent no-op.
+		if err := KillPane(ctx, paneID); err != nil {
+			return CloseVerdict{Token: TokenCloseFailed,
+				Detail:   err.Error(),
+				ExitCode: 1}
+		}
+	}
+
+	// A headless session is closed by signalling its registry pid.
+	if !dryRun {
+		if !TerminateSession(ctx, entry.PID) {
+			return CloseVerdict{Token: TokenCloseFailed,
+				Detail:   fmt.Sprintf("session %s (pid %d) survived SIGTERM; it is still running", sessionID, entry.PID),
+				ExitCode: 1}
+		}
+	}
+
+	// A foreign-target close writes its marker only once the close has LANDED, so a
+	// failed close never reads as a deliberate end — no marker means "no deliberate
+	// end recorded", which keeps the crashed case recoverable.
+	if !dryRun && !selfClose {
+		markerLines = deliberateEndMarker(ctx, deps, sessionID)
+	}
+
+	header := fmt.Sprintf("🧹 close-worker · session %s · pid %d · '%s'", sessionID, entry.PID, entry.Name)
+	var lines []string
+	if unanchored {
+		// The token precedes the header, so the caller's machine-parsed first line
+		// is the outcome, not the human line.
+		lines = append(lines, TokenUnanchoredClosed)
+	}
+	lines = append(lines, header)
+	// `self-close` prints AFTER the header — measured by running both shapes; the
+	// token set is what separates this outcome from a plain close.
+	if selfClose {
+		lines = append(lines, "self-close")
+	}
+	lines = append(lines, markerLines...)
+	return CloseVerdict{Lines: lines, ExitCode: 0}
+}
+
+// deliberateEndMarker is `write_deliberate_end_marker()`: the stand-down marker for
+// a session that has a manager REGISTRATION, and nothing for a worker.
+//
+// A worker owns no loop to stand down, so a fabricated marker would suppress a
+// legitimate restart of the task it was working. A failed lookup or an unreadable
+// registration writes nothing for the same reason — no marker is "no deliberate end
+// recorded", which keeps the crashed case recoverable.
+//
+// The registration is the source the manager tier itself resolved at arm time, so
+// the marker is keyed exactly as the resolver reads it, never re-derived from a page
+// name.
+func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) []string {
+	if deps.Marker == nil || strings.TrimSpace(deps.WorkerManagerDir) == "" {
+		return nil
+	}
+	record, found, err := sweepgate.ReadRegistration(ctx, deps.WorkerManagerDir, sessionID)
+	if err != nil || !found || record.Subject == "" || record.Branch == "" {
+		return nil
+	}
+	slug, err := deps.Marker.WriteStanddown(ctx, record.Subject, record.Branch)
+	if err != nil {
+		// The close already happened; a marker failure is REPORTED and never undoes it.
+		return []string{fmt.Sprintf("   ⚠️ deliberate-end marker not written for %q (%s): %v",
+			record.Subject, record.Branch, err)}
+	}
+	return []string{"   🛑 deliberate-end marker: " + slug}
+}
+
+// inProcessCloser runs the Go close path in-process.
+type inProcessCloser struct {
+	deps CloseDeps
+}
+
+// NewInProcessCloser is the Go replacement for NewScriptCloser: the same
+// SessionCloser contract, run in-process instead of shelling out to
+// close-worker.py.
+//
+// The refusal is the verdict's token and sentence, which is what the script
+// closer returned too — so a caller cannot tell the two apart by their contract,
+// only by their speed and by the absence of a Python process.
+func NewInProcessCloser(deps CloseDeps) SessionCloser {
+	return &inProcessCloser{deps: deps}
+}
+
+// Close runs the guard sequence and reports the refusal, if any.
+func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, string, error) {
+	verdict := RunClose(ctx, c.deps, sessionID, false, false)
+	if verdict.ExitCode == 0 {
+		return "", "", nil
+	}
+	return verdict.Token, verdict.Detail, nil
+}
+
+// heldReason is `held_reason()`: the hold's reason, and whether one exists.
+//
+// A missing or corrupt store reads as "nothing held" — the safe direction here,
+// because inventing a hold would refuse a close the operator asked for.
+func heldReason(store, sessionID string) (string, bool) {
+	if sessionID == "" || store == "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(store) //nolint:gosec // the operator's own hold store
+	if err != nil {
+		return "", false
+	}
+	var doc struct {
+		Holds map[string]map[string]any `json:"holds"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return "", false
+	}
+	entry, ok := doc.Holds[sessionID]
+	if !ok {
+		return "", false
+	}
+	if reason, isStr := entry["reason"].(string); isStr && reason != "" {
+		return reason, true
+	}
+	return "held", true
+}
+
+// resolveTranscriptPath finds the session's transcript, or "" when absent.
+func resolveTranscriptPath(projectsDir, sessionID string) string {
+	if projectsDir == "" || sessionID == "" {
+		return ""
+	}
+	matches, err := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
+}
+
+// toOccupantMap adapts the registry slice to OtherOccupants' map shape.
+func toOccupantMap(entries []pkg.RegistryEntry) map[string]sessionidentity.Entry {
+	out := make(map[string]sessionidentity.Entry, len(entries))
+	for _, entry := range entries {
+		out[entry.SessionID] = sessionidentity.Entry{CWD: entry.Cwd, PID: entry.PID}
+	}
+	return out
+}
+
+func orUnresolved(value string) string {
+	if value == "" {
+		return "unresolved"
+	}
+	return value
+}
+
+func orUnknown(value string) string {
+	if value == "" {
+		return "in an unknown state"
+	}
+	return value
+}

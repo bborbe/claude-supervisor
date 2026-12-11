@@ -57,6 +57,12 @@ type Keeper struct {
 	Keepalive Keepalive
 	// StandDown answers `manager-liveness --state`; nil runs it in-process.
 	StandDown Liveness
+	// Workers is the live-worker lister the in-process runner uses. Nil leaves the
+	// runner's own default, which is the Python exec.
+	//
+	// It is injected rather than built here because `pkg` imports this package, so
+	// this one cannot import `pkg` to reach the Go lister without a cycle.
+	Workers managerliveness.LiveWorkerLister
 	// Exec runs attention-ask.py and session-liveness.py.
 	Exec Exec
 	// Restart runs the answer-gated restart: the claude-wrapper argv after the
@@ -94,7 +100,8 @@ func (k *Keeper) standDownRun(ctx context.Context, args ...string) (string, stri
 		return k.StandDown(ctx, args...)
 	}
 	var out, errOut bytes.Buffer
-	code := managerliveness.NewRunner(&out, &errOut).Run(ctx, args)
+	code := managerliveness.NewRunner(&out, &errOut,
+		managerliveness.WithWorkers(k.Workers)).Run(ctx, args)
 	return out.String(), errOut.String(), code, nil
 }
 

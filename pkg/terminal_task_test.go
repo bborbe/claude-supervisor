@@ -126,7 +126,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 	ginkgo.It("matches an unquoted session id in frontmatter", func() {
 		write("a.md", "---\nstatus: completed\ndefer_date: 2026-11-14\nclaude_session_id: "+sid+"\n---\nbody\n")
 		write("b.md", "---\nstatus: in_progress\nclaude_session_id: other\n---\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(1))
 		gomega.Expect(result.Status).To(gomega.Equal("completed"))
@@ -136,7 +136,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 
 	ginkgo.It("matches quoted values", func() {
 		write("a.md", "---\nstatus: \"aborted\"\nclaude_session_id: '"+sid+"'\n---\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(1))
 		gomega.Expect(result.Status).To(gomega.Equal("aborted"))
@@ -144,14 +144,14 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 
 	ginkgo.It("ignores the id in the body", func() {
 		write("a.md", "---\nstatus: completed\n---\nclaude_session_id: "+sid+"\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(0))
 	})
 
 	ginkgo.It("ignores non-md files", func() {
 		write("a.txt", "---\nclaude_session_id: "+sid+"\n---\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(0))
 	})
@@ -165,7 +165,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 	ginkgo.It("ignores a task file in a subdirectory", func() {
 		gomega.Expect(os.Mkdir(filepath.Join(dir, "sub"), 0o700)).To(gomega.Succeed())
 		write("sub/a.md", "---\nstatus: completed\nclaude_session_id: "+sid+"\n---\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(0))
 	})
@@ -175,7 +175,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 		write("a.md", "---\nclaude_session_id: "+sid+"\n---\n")
 		gomega.Expect(os.WriteFile(filepath.Join(other, "b.md"),
 			[]byte("---\nclaude_session_id: "+sid+"\n---\n"), 0o600)).To(gomega.Succeed())
-		result, err := NewDirAnchoredTaskResolver([]string{dir, other}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir, other}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(2))
 	})
@@ -192,7 +192,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 		write("a.md", "---\nstatus: completed\nclaude_session_id: other\n---\n")
 		gomega.Expect(os.WriteFile(filepath.Join(unconfigured, "b.md"),
 			[]byte("---\nstatus: completed\nclaude_session_id: "+sid+"\n---\n"), 0o600)).To(gomega.Succeed())
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(0))
 	})
@@ -207,7 +207,7 @@ var _ = ginkgo.Describe("DirAnchoredTaskResolver", func() {
 	ginkgo.It("parses a frontmatter line longer than the scanner's starting buffer", func() {
 		long := strings.Repeat("x", 8*1024)
 		write("a.md", "---\nstatus: completed\nsummary: "+long+"\nclaude_session_id: "+sid+"\n---\n")
-		result, err := NewDirAnchoredTaskResolver([]string{dir}).Resolve(ctx, sid)
+		result, err := NewDirAnchoredTaskResolver([]string{dir}, nil).Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.Matches).To(gomega.Equal(1))
 		gomega.Expect(result.Status).To(gomega.Equal("completed"))

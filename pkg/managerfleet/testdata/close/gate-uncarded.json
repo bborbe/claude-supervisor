@@ -1,0 +1,32 @@
+{
+  "args": [
+    "--dry-run",
+    "44444444-0000-0000-0000-000000000009"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "44444444-0000-0000-0000-000000000009",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/D Gated Task.md": "---\nclaude_session_id: 44444444-0000-0000-0000-000000000009\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] ⚠️ production-touching — restart the daemon\n"
+    }
+  },
+  "stdout_first_line": "gate-uncarded",
+  "stdout_tokens": [
+    "gate-uncarded"
+  ],
+  "exit_code": 1
+}

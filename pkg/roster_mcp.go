@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 )
 
 // SessionHeader is the header a calling session identifies itself with.
@@ -200,12 +201,11 @@ type RosterToolServer struct {
 	// refuses a headless spawn for the same reason Scripts nil does: the guard
 	// never fails open.
 	AnswerPathScript string
-	// PermissionTierScript is claude-supervisor's permission-tier.py
-	// (DefaultPermissionTierScript). answer_permission refuses an operator-tier
-	// park rather than settling it, so a manager cannot breach the SC3 placement
-	// control. Empty refuses the same way AnswerPathScript does: the guard never
-	// fails open.
-	PermissionTierScript string
+	// PermissionTierEntries is the manager allowlist the classifier matches. answer_permission
+	// refuses an operator-tier park rather than settling it, so a manager cannot breach the
+	// SC3 placement control. Empty is the fail-closed reading — nothing is `allowlist` — and
+	// the classifier's own `operator` verdicts still refuse.
+	PermissionTierEntries []permissiontier.AllowlistEntry
 	// TierRefusalRecorder persists an operator-tier refusal against the park it
 	// refused, so the timeout denial can name its cause instead of returning the
 	// same sentence for a refused park and one that reached nobody. Nil records

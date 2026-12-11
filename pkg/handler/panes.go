@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+)
+
+// Panes serves GET /api/1.0/panes — the live WezTerm pane listing.
+//
+// It is the read half of the pane surface attention-controller reaches through
+// this daemon instead of shelling out to `wezterm cli` itself. The response is
+// `{"panes": [{"pane_id", "title", "tty_name"}, ...]}`.
+//
+// A failure is a 500, never an empty list: "no panes" and "could not ask" are
+// different facts, and a consumer that read a failed probe as an empty fleet would
+// mark every recorded pane unroutable on a question it never got answered.
+func Panes(driver pkg.PaneDriver) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		if req.Method != http.MethodGet {
+			writeError(resp, http.StatusMethodNotAllowed,
+				errors.Errorf(ctx, "method %q not allowed", req.Method))
+			return
+		}
+		panes, err := driver.List(ctx)
+		if err != nil {
+			writeError(resp, statusFor(err), err)
+			return
+		}
+		if panes == nil {
+			panes = []pkg.PaneRecord{}
+		}
+		writeJSON(resp, http.StatusOK, map[string]any{"panes": panes})
+	})
+}
+
+// Pane serves /api/1.0/panes/{pane_id}/{action} — the write and read-text half.
+//
+// Actions:
+//
+//	POST …/{id}/activate  — bring the pane forward (cross-window raise)
+//	GET  …/{id}/text       — read the pane's visible text (?escapes=1 keeps SGR/OSC)
+//	POST …/{id}/text       — type text into the pane WITHOUT submitting it
+//
+// `text` is deliberately not `send`: the delivery path types the answer, then
+// sends Enter separately once the text is drawn, because one burst lets the TUI
+// swallow the carriage return.
+func Pane(driver pkg.PaneDriver) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		rest := strings.TrimPrefix(req.URL.Path, "/api/1.0/panes/")
+		parts := strings.Split(strings.Trim(rest, "/"), "/")
+		if len(parts) == 0 || parts[0] == "" {
+			writeError(resp, http.StatusBadRequest, errors.Errorf(ctx, "pane id missing"))
+			return
+		}
+		paneID, err := strconv.Atoi(parts[0])
+		if err != nil {
+			writeError(resp, http.StatusBadRequest,
+				errors.Errorf(ctx, "pane id %q is not an integer", parts[0]))
+			return
+		}
+		action := ""
+		if len(parts) > 1 {
+			action = parts[1]
+		}
+		switch action {
+		case "activate":
+			handlePaneActivate(ctx, resp, req, driver, paneID)
+		case "text":
+			handlePaneText(ctx, resp, req, driver, paneID)
+		default:
+			writeError(resp, http.StatusNotFound,
+				errors.Errorf(ctx, "unknown pane action %q", action))
+		}
+	})
+}
+
+func handlePaneActivate(
+	ctx context.Context,
+	resp http.ResponseWriter,
+	req *http.Request,
+	driver pkg.PaneDriver,
+	paneID int,
+) {
+	if req.Method != http.MethodPost {
+		writeError(resp, http.StatusMethodNotAllowed,
+			errors.Errorf(ctx, "method %q not allowed", req.Method))
+		return
+	}
+	if err := driver.Activate(ctx, paneID); err != nil {
+		writeError(resp, statusFor(err), err)
+		return
+	}
+	writeJSON(resp, http.StatusOK, map[string]string{"status": "activated"})
+}
+
+func handlePaneText(
+	ctx context.Context,
+	resp http.ResponseWriter,
+	req *http.Request,
+	driver pkg.PaneDriver,
+	paneID int,
+) {
+	switch req.Method {
+	case http.MethodGet:
+		escapes := req.URL.Query().Get("escapes") == "1"
+		text, err := driver.ReadText(ctx, paneID, escapes)
+		if err != nil {
+			writeError(resp, statusFor(err), err)
+			return
+		}
+		writeJSON(resp, http.StatusOK, map[string]string{"text": text})
+	case http.MethodPost:
+		var body struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			writeError(resp, http.StatusBadRequest,
+				errors.Wrapf(ctx, err, "decode body failed"))
+			return
+		}
+		if err := driver.TypeText(ctx, paneID, body.Text); err != nil {
+			writeError(resp, statusFor(err), err)
+			return
+		}
+		writeJSON(resp, http.StatusOK, map[string]string{"status": "typed"})
+	default:
+		writeError(resp, http.StatusMethodNotAllowed,
+			errors.Errorf(ctx, "method %q not allowed", req.Method))
+	}
+}
