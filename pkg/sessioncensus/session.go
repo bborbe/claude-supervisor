@@ -10,6 +10,14 @@ type Anchor struct {
 	PageType string
 	Role     string
 	Mode     string
+	// Title is the page's title, which the parked reason names so a reader
+	// can open the page the entry points at.
+	Title string
+	// Status is the page's `status`. A `hold` page parks its session.
+	Status string
+	// DeferDate is the page's `defer_date` as served (a bare ISO date or the
+	// RFC3339 form vault-cli normalises to). Only its date part is compared.
+	DeferDate string
 }
 
 // Input is one live session as the readers found it.
