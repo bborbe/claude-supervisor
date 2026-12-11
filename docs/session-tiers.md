@@ -222,7 +222,7 @@ subject — two sessions on one subject are a double writer.
 | Level | Opened by | Kept alive by | Mechanism | Guard |
 |---|---|---|---|---|
 | **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
-| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | `scripts/topic-keepalive.py --branch topic`, for every topic page `scripts/topic-candidates.py` selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
+| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | `scripts/topic-keepalive.py --branch topic`, for every topic page `claude-wrapper topic-candidates` selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
 | **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
 | **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `scripts/worker-keepalive.py` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
@@ -314,7 +314,7 @@ session is live, are never handed on — the first is the second-writer guard, t
 tick's own `open-manager` condition.
 
 ⚠️ **The handover no longer strands the page — the `STOPPED` rule is what keeps the chain
-open.** § 1 selects on `scripts/owner.py`'s verdict through `scripts/topic-candidates.py` and
+open.** § 1 selects on `scripts/owner.py`'s verdict through `claude-wrapper topic-candidates` and
 refuses only `loop-stopped`, so a page this leg has handed over **stays in the population**
 unless it still carries its `.stopped` marker, and a re-manageable topic gets a replacement
 manager. A `STOPPED` topic is still never re-opened,
