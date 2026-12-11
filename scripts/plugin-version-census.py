@@ -59,7 +59,7 @@ DEFAULT_CACHE = os.path.expanduser("~/.claude/plugins/cache")
 DEFAULT_INSTALLED = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
 DEFAULT_MARKETPLACE = "claude-supervisor"
 DEFAULT_PLUGIN = "supervisor"
-LIVENESS = os.path.join(HERE, "session-liveness.py")
+LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 # Mirrors server/tab.mjs: readiness is the composer glyph, not a fixed sleep.
 COMPOSER = "❯"  # ❯

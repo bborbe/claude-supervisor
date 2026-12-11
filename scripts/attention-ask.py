@@ -1344,10 +1344,10 @@ def names_reload_route(options, payload):
 
 
 def _liveness_rows(script_dir=None, timeout=20):
-    """The `session-liveness.py --list --json` rows, or `None` when unreadable."""
+    """The `liveness-oracle.py --list --json` rows, or `None` when unreadable."""
     path = os.path.join(
         script_dir or os.path.dirname(os.path.abspath(__file__)),
-        "session-liveness.py")
+        "liveness-oracle.py")
     if not os.path.exists(path):
         return None
     try:

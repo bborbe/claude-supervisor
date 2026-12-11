@@ -50,7 +50,7 @@ class ParkEventTest(unittest.TestCase):
     @staticmethod
     def _write_liveness_stub(directory, body):
         directory.mkdir(parents=True, exist_ok=True)
-        stub = directory / "session-liveness.py"
+        stub = directory / "liveness-oracle.py"
         stub.write_text(body)
         stub.chmod(0o755)
         return str(stub)
@@ -363,7 +363,7 @@ class ParkEventTest(unittest.TestCase):
         bin_dir = pathlib.Path(self._tmp.name) / "liveness"
         bin_dir.mkdir(exist_ok=True)
         calls = pathlib.Path(self._tmp.name) / "liveness-calls.txt"
-        stub = bin_dir / "session-liveness.py"
+        stub = bin_dir / "liveness-oracle.py"
         stub.write_text(
             "#!/usr/bin/env python3\n"
             "import json, os, sys\n"
