@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **`goalsdeclaration` is parity-asserted against `scripts/goals-declaration.py`.** `pkg/goalsdeclaration/parity_test.go` reads `testdata/goal_names_golden.tsv`, captured from the Python's `goal_names` over ten shapes (block list, bare items, nested list, inline scalar, flow list, side-by-side links, absent key, empty value), and asserts the Go port returns the same names. The two empty shapes differ only in the slice header — the Python returns `[]`, `GoalNames` returns nil by design — so emptiness is asserted there, never identity. No behaviour change.
+
 ## v0.443.1
 
 - fix: **the sweep reader's tick marker now says how many of its `ready-to-start` rows are parked.** The `🚀` count carries a parked split — `1 🚀 (1 parked)` — counting the rows inside `ready-to-start` whose Status cell already reads `⏸️ deferred`, so a manager reading the tally cannot mistake a deliberately deferred row for startable work. `<m>` is derived from the cells the reader already rendered, never from a second `defer_date` parse, so the overlay stays the single date authority; and `<m> ≤ <n>` always holds, because deferred rows sit in other buckets too — five of the six measured on 2026-12-10 were `orphaned`, so a tally counting every deferred row in the frame would print a number larger than its own bucket and still read as correct. Render-only: the classification is untouched, so a parked row stays in `ready-to-start` and stays in the tally, exactly as the overlay's contract requires. The token is never `(0 parked)` — a zero annotation on every line trains the reader to skip the one line where it is not zero. Change set: `docs/sweep-output.md`, `agents/goal-sweep-reader.md`, `CHANGELOG.md`. Task: e34cc62f-2481-493e-9ef1-b7207e5132a4
