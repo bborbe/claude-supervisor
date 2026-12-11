@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -201,8 +203,52 @@ func (s *clusterSource) Reachable(_ context.Context) *bool {
 }
 
 // OracleTranscriptSource answers how long a session's transcript has been idle.
+//
+// ⚠️ It hands out a SNAPSHOT, read once per request, rather than answering per
+// session id. The per-id form ran one `filepath.Glob(<projects>/*/<sid>*.jsonl)`
+// for every id the oracle was asked about, and `Glob` reads and sorts every
+// project directory on every call — N full walks of a 66 665-file tree per
+// request, which held 194 oracle handlers in `readdir` at once and kept the
+// endpoint from answering at all (measured 2026-12-11).
 type OracleTranscriptSource interface {
-	Idle(ctx context.Context, sid string) *time.Duration
+	Snapshot(ctx context.Context) OracleTranscriptSnapshot
+}
+
+// OracleTranscriptSnapshot answers idle durations from one listing of the
+// transcript tree, so every id in a request is resolved without touching the
+// directory tree again.
+type OracleTranscriptSnapshot interface {
+	Idle(sid string) *time.Duration
+}
+
+// TranscriptFile is one `<projects>/<dir>/<name>.jsonl` entry.
+type TranscriptFile struct {
+	Name string
+	Path string
+}
+
+// TranscriptDir is one project directory and its modification time. A
+// directory's mtime moves when a file inside it is created or deleted — which
+// is exactly when a transcript appears — so it is what lets the source re-read
+// only the directories that changed.
+type TranscriptDir struct {
+	Name    string
+	Path    string
+	ModTime time.Time
+}
+
+// TranscriptLister lists the transcript tree one directory at a time.
+//
+// It is a seam so a test can count per-directory reads and hold one open until
+// the request is cancelled. ⚠️ It is deliberately NOT a whole-tree `List`: the
+// projects dir holds one directory with ~7 600 entries that takes 4-8 s to read
+// on this machine (measured 2026-12-11), so the tree cannot be walked per
+// request, and a cache can only skip the walks it can name individually.
+type TranscriptLister interface {
+	// Dirs lists the project directories under projectsDir, with their mtimes.
+	Dirs(ctx context.Context, projectsDir string) ([]TranscriptDir, error)
+	// Files lists the `.jsonl` files in one project directory.
+	Files(ctx context.Context, dir string) ([]TranscriptFile, error)
 }
 
 // NewTranscriptSource creates an OracleTranscriptSource over `<projects>/*`.
@@ -210,12 +256,99 @@ func NewTranscriptSource(
 	projectsDir string,
 	now libtime.CurrentDateTimeGetter,
 ) OracleTranscriptSource {
-	return &transcriptSource{projectsDir: projectsDir, now: now}
+	return NewTranscriptSourceWithLister(projectsDir, NewTranscriptLister(), now)
+}
+
+// NewTranscriptSourceWithLister creates an OracleTranscriptSource that lists
+// the transcript tree through lister.
+func NewTranscriptSourceWithLister(
+	projectsDir string,
+	lister TranscriptLister,
+	now libtime.CurrentDateTimeGetter,
+) OracleTranscriptSource {
+	return &transcriptSource{projectsDir: projectsDir, lister: lister, now: now}
 }
 
 type transcriptSource struct {
 	projectsDir string
+	lister      TranscriptLister
 	now         libtime.CurrentDateTimeGetter
+
+	// byDir holds each project directory's last listing, keyed by path, with
+	// the directory mtime it was read at. It is the whole reason a request is
+	// cheap: a directory that has not changed is not read again.
+	mu    sync.Mutex
+	byDir map[string]dirListing
+}
+
+type dirListing struct {
+	modTime time.Time
+	files   []TranscriptFile
+}
+
+// Snapshot answers from the cached listing, reading only the directories whose
+// mtime moved since they were last read.
+//
+// ⚠️ A failed or cancelled read yields no files for that directory, so the
+// affected ids answer nil — the oracle reports a missing transcript as
+// `unknown`, never as not-live, so an unreadable tree cannot authorise a resume.
+// A directory that was readable before keeps its previous listing rather than
+// losing it to one bad read.
+func (s *transcriptSource) Snapshot(ctx context.Context) OracleTranscriptSnapshot {
+	files := s.listChanged(ctx)
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return &transcriptSnapshot{files: files, now: s.now}
+}
+
+// listChanged reads the project directory list (one cheap read plus a stat per
+// directory) and then reads only the directories whose mtime differs from the
+// cached one.
+//
+// ⚠️ The mutex is held across the reads on purpose. A concurrent request that
+// arrives during a slow first read waits and then finds the cache warm, so the
+// tree is read once rather than once per in-flight request — the stampede the
+// 2026-12-11 outage was made of.
+func (s *transcriptSource) listChanged(ctx context.Context) []TranscriptFile {
+	dirs, err := s.lister.Dirs(ctx, s.projectsDir)
+	if err != nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byDir == nil {
+		s.byDir = make(map[string]dirListing, len(dirs))
+	}
+
+	seen := make(map[string]struct{}, len(dirs))
+	var out []TranscriptFile
+	for _, dir := range dirs {
+		seen[dir.Path] = struct{}{}
+		if cached, ok := s.byDir[dir.Path]; ok && cached.modTime.Equal(dir.ModTime) {
+			out = append(out, cached.files...)
+			continue
+		}
+		files, readErr := s.lister.Files(ctx, dir.Path)
+		if readErr != nil {
+			if cached, ok := s.byDir[dir.Path]; ok {
+				out = append(out, cached.files...)
+			}
+			continue
+		}
+		s.byDir[dir.Path] = dirListing{modTime: dir.ModTime, files: files}
+		out = append(out, files...)
+	}
+	for path := range s.byDir {
+		if _, ok := seen[path]; !ok {
+			delete(s.byDir, path)
+		}
+	}
+	return out
+}
+
+type transcriptSnapshot struct {
+	files []TranscriptFile // sorted by Name
+	now   libtime.CurrentDateTimeGetter
 }
 
 // Idle returns the time since the newest `<projects>/*/<sid>*.jsonl` was
@@ -223,23 +356,22 @@ type transcriptSource struct {
 //
 // ⚠️ sid may be a PREFIX, so it is matched as a file-name prefix — and glob
 // metacharacters and path separators in it are refused, so a hostile id cannot
-// widen the match into another session's transcript.
+// widen the match into another session's transcript. The refusal is kept
+// although the match is no longer a glob: the accepted id shape is part of the
+// oracle's contract, not an artefact of how it was implemented.
 //
 // ⚠️ Several matches (one id resumed from two cwds, or a prefix shared by two
 // sessions) use the NEWEST mtime: any recent write is a live writer, so the
 // ambiguity can only keep the answer non-licensing.
-func (s *transcriptSource) Idle(_ context.Context, sid string) *time.Duration {
+func (s *transcriptSnapshot) Idle(sid string) *time.Duration {
 	if sid == "" || strings.ContainsAny(sid, `*?[]/\`) {
 		return nil
 	}
-	matches, err := filepath.Glob(filepath.Join(s.projectsDir, "*", sid+"*.jsonl"))
-	if err != nil {
-		return nil
-	}
+	start := sort.Search(len(s.files), func(i int) bool { return s.files[i].Name >= sid })
 	var newest time.Time
 	found := false
-	for _, path := range matches {
-		info, statErr := os.Stat(path)
+	for i := start; i < len(s.files) && strings.HasPrefix(s.files[i].Name, sid); i++ {
+		info, statErr := os.Stat(s.files[i].Path)
 		if statErr != nil {
 			continue
 		}
@@ -256,6 +388,68 @@ func (s *transcriptSource) Idle(_ context.Context, sid string) *time.Duration {
 		idle = 0
 	}
 	return &idle
+}
+
+// NewTranscriptLister lists the transcript tree from the filesystem.
+func NewTranscriptLister() TranscriptLister {
+	return &dirTranscriptLister{}
+}
+
+type dirTranscriptLister struct{}
+
+// Dirs lists projectsDir and stats each entry, keeping the directories.
+//
+// ⚠️ The context is checked per entry, so a request whose client has gone stops
+// here instead of carrying on. An entry that is not a readable directory is
+// skipped, as `filepath.Glob` skipped it.
+func (l *dirTranscriptLister) Dirs(
+	ctx context.Context,
+	projectsDir string,
+) ([]TranscriptDir, error) {
+	projects, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read projects dir %s", projectsDir)
+	}
+	out := make([]TranscriptDir, 0, len(projects))
+	for _, project := range projects {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "list transcripts under %s", projectsDir)
+		}
+		path := filepath.Join(projectsDir, project.Name())
+		info, statErr := os.Stat(path)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		out = append(out, TranscriptDir{Name: project.Name(), Path: path, ModTime: info.ModTime()})
+	}
+	return out, nil
+}
+
+// Files reads one project directory, keeping `.jsonl` names. Only names are
+// read — a file is stat'ed only when an id matches it.
+//
+// ⚠️ The context is checked per entry: this one directory can hold thousands of
+// transcripts, and a client that has gone should stop the read where it stands.
+func (l *dirTranscriptLister) Files(
+	ctx context.Context,
+	dir string,
+) ([]TranscriptFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read transcripts in %s", dir)
+	}
+	var out []TranscriptFile
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "list transcripts in %s", dir)
+		}
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		out = append(out, TranscriptFile{Name: name, Path: filepath.Join(dir, name)})
+	}
+	return out, nil
 }
 
 // OraclePsTimeout bounds one process-table read. It is the Python's
