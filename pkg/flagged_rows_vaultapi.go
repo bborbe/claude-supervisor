@@ -99,12 +99,89 @@ type subjectIndex struct {
 	DeferDateOf map[string]string
 }
 
+// FlaggedRowSnapshot is one tick's complete read of the index: every consumer's
+// row set derived from ONE unfiltered list per kind.
+//
+// It exists because the readers used to list every kind independently — Rows,
+// ClosableRows and DeferredRows each ran their own ListAll per kind, so a single
+// tick downloaded the whole vault nine times and `HTTPVaultAPIClient.ListAll` was
+// the daemon's largest allocator (3 426 MB cumulative, 20.75 % of alloc_space over
+// a 150 s window, measured 2026-12-11).
+type FlaggedRowSnapshot struct {
+	// Rows is the eligible set, exactly what Rows() returns.
+	Rows []FlaggedRow
+	// ClosableRows is the auto-close candidate set, and ClosableRead reports
+	// whether this snapshot actually produced it. A snapshot that did not — a set
+	// restored from disk, or a source with no close pass — leaves it false and the
+	// tick falls back to ClosableRowSource exactly as before.
+	ClosableRows []ClosableRow
+	ClosableRead bool
+	// ClosableErr is the close pass's read failure. It is carried rather than
+	// returned because it must NOT fail the eligible read: a liveness-store outage
+	// disables the close pass, it does not blind the tick.
+	ClosableErr error
+	// DeferredRows is the count-only deferred set, and DeferredRead reports whether
+	// this snapshot produced it. DeferredErr is its read failure, carried for the
+	// same reason as ClosableErr.
+	DeferredRows []FlaggedRow
+	DeferredRead bool
+	DeferredErr  error
+}
+
+// FlaggedRowSnapshotter is a source that can answer every per-tick read from one
+// snapshot. A source that does not implement it is read per consumer, exactly as
+// before — which is what the pre-snapshot fixtures get.
+type FlaggedRowSnapshotter interface {
+	Snapshot(ctx context.Context) (FlaggedRowSnapshot, error)
+}
+
+// Snapshot reads every kind once and derives all three consumer sets from it.
+//
+// This is the per-tick read: one ListAll per kind, shared by the eligible rows,
+// the close pass and the deferred count, so the three cannot disagree about what
+// the vault contained and the tick stops paying for the same download three times.
+func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnapshot, error) {
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return FlaggedRowSnapshot{}, err
+	}
+	rows, err := s.rowsFrom(ctx, allByKind)
+	if err != nil {
+		return FlaggedRowSnapshot{}, err
+	}
+	snap := FlaggedRowSnapshot{
+		Rows:         rows,
+		DeferredRows: deferredRowsFrom(allByKind),
+		DeferredRead: true,
+	}
+	// A close-pass read failure is recorded, never returned: the eligible read is
+	// the tick's primary answer and a liveness-store outage must not blind it. The
+	// tick logs the error and skips the close pass, exactly as it did when it called
+	// ClosableRows directly.
+	closable, closableErr := s.closableRowsFrom(ctx, allByKind)
+	snap.ClosableRead, snap.ClosableErr = true, closableErr
+	if closableErr == nil {
+		snap.ClosableRows = closable
+	}
+	return snap, nil
+}
+
 // Rows asks vault-api which rows are eligible and enriches each answer.
 //
 // A vault-api outage returns ErrVaultAPIUnavailable, never an empty slice. The two
 // are opposite answers — "nothing to do" versus "I do not know" — and a tick that
 // read an outage as an empty set would silently drop every row the operator
 // flagged. The caller decides: skip the tick, or serve the last good set.
+func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.rowsFrom(ctx, allByKind)
+}
+
+// rowsFrom is Rows against a list already read, so the tick's snapshot and the
+// openable route cannot disagree about which rows are eligible.
 // liveVerdictIndex reads the child table, heartbeats and registry once and
 // returns the two liveness indexes.
 //
@@ -130,7 +207,9 @@ func (s VaultAPIFlaggedRowsSource) liveVerdictIndex(ctx context.Context) (
 	return liveByID, liveByName, verdictErr, nil
 }
 
-func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
+func (s VaultAPIFlaggedRowsSource) rowsFrom(
+	ctx context.Context, allByKind map[string][]VaultAPIRow,
+) ([]FlaggedRow, error) {
 	liveByID, liveByName, verdictErr, err := s.liveVerdictIndex(ctx)
 	if err != nil {
 		return nil, err
@@ -140,13 +219,6 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 	// / `degraded`). Failing the whole scan would turn a probe outage into "no
 	// rows", the direction that silently drops work.
 
-	// One unfiltered read per kind serves all three consumers — the subject index,
-	// the blocker statuses and the `running` union. Reading them per consumer cost
-	// five extra list requests per tick.
-	allByKind, err := s.allRows(ctx)
-	if err != nil {
-		return nil, err
-	}
 	index := subjectIndexFrom(allByKind)
 	// The blocker statuses come from the same read: the old scan resolved each
 	// blocker by reading its file, and a completed blocker must still be dropped or
@@ -226,13 +298,19 @@ func (s VaultAPIFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, erro
 // session and the defer flag. No cwd is available: the vault-api list projection
 // serves none for any kind, so these rows cannot be liveness-checked.
 func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedRow, error) {
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return deferredRowsFrom(allByKind), nil
+}
+
+// deferredRowsFrom is DeferredRows against a list already read, so the tick's
+// snapshot and a single-shot caller cannot disagree about the deferred set.
+func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
-		all, err := s.Client.ListAll(ctx, kind.Kind)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range all {
+		for _, item := range allByKind[kind.Kind] {
 			if !item.Flag || item.Status != "in_progress" {
 				continue
 			}
@@ -252,7 +330,7 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 			})
 		}
 	}
-	return rows, nil
+	return rows
 }
 
 // ClosableRows lists every task, goal or topic row whose page says its session
@@ -270,6 +348,19 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 // exactly as rowForItem reads it. One unreadable task page is skipped, never
 // fatal: the close pass fails closed by not closing what it could not read.
 func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]ClosableRow, error) {
+	allByKind, err := s.allRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.closableRowsFrom(ctx, allByKind)
+}
+
+// closableRowsFrom is ClosableRows against a list already read, so the tick's
+// snapshot pays for the download once and the close pass still fails closed on an
+// unreadable liveness store.
+func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
+	ctx context.Context, allByKind map[string][]VaultAPIRow,
+) ([]ClosableRow, error) {
 	liveByID, _, verdictErr, err := s.liveVerdictIndex(ctx)
 	if err != nil {
 		return nil, err
@@ -278,10 +369,6 @@ func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]Closable
 		// An unreadable liveness source is not evidence of a live session. Closing
 		// on no evidence is the one thing the guards exist to prevent.
 		return nil, errors.Wrap(ctx, verdictErr, "liveness verdicts")
-	}
-	allByKind, err := s.allRows(ctx)
-	if err != nil {
-		return nil, err
 	}
 	index := subjectIndexFrom(allByKind)
 	rows := make([]ClosableRow, 0)
