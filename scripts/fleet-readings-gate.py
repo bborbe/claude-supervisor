@@ -230,8 +230,9 @@ def _approval_bucket(fm: str, mp, fp, now_dt: datetime, alive: set[str]) -> str:
     A row crossing the 30-min tick moves `0 -> 1`, which is exactly when
     `approved-not-started` starts listing it. Approval is `flag_provenance`'s predicate —
     the same one the reading uses — so a `created_date` on an unapproved row cannot mint
-    a bucket. An mtime-only legacy row is `-`: the mtime churns on every write, and
-    hashing it is the defect the parent row removed.
+    a bucket. A row whose only instant is the file mtime (no `approved_at`, `flag_set_at`
+    or `created_date`) is `-`: the mtime churns on every write, and hashing it is the
+    defect the parent row removed.
     """
     if not fp.is_approved(fm, "task"):
         return "-"
@@ -269,7 +270,14 @@ def _task_terms(tasks_dir: str, mp, now_dt: datetime, registry: dict) -> list[st
 
 
 def _page_terms(vault: str, mp) -> list[str]:
-    """Goal / topic / objective pages — frontmatter, plus a topic's `## Goals` body."""
+    """Goal / topic / objective pages — frontmatter, the session-id set, and a topic's
+    `## Goals` body.
+
+    The session-id set is hashed separately from the frontmatter because
+    `metrics_sessions` is stripped from the frontmatter as churn (its timestamps change
+    on every `work-on`), yet `keeper-census` reads those ids as its join — so a new id
+    must move the digest even though the raw block must not.
+    """
     terms: list[str] = []
     for dirname in GOAL_DIRS + TOPIC_DIRS + OBJECTIVE_DIRS:
         directory = os.path.join(vault, dirname)
@@ -281,9 +289,10 @@ def _page_terms(vault: str, mp) -> list[str]:
                 continue
             text = _read(os.path.join(directory, entry))
             fm = mp.split_frontmatter(text) or ""
+            ids = ",".join(sorted(mp.session_id_set(fm)))
             extra = _sha(_section(text, "Goals")) if dirname in TOPIC_DIRS else ""
             terms.append(
-                f"page|{dirname}|{entry[:-3]}|{_sha(_strip_churn(fm))}|{extra}"
+                f"page|{dirname}|{entry[:-3]}|{_sha(_strip_churn(fm))}|{ids}|{extra}"
             )
     return terms
 
@@ -529,6 +538,41 @@ def _save(path: str, digest: str, basis: str) -> None:
     os.replace(tmp, path)
 
 
+def _pending_path(state: str) -> str:
+    return f"{state}.pending"
+
+
+def _write_pending(state: str, digest: str) -> None:
+    """Record the digest THIS `--check` computed, for the later `--save` to promote.
+
+    ⚠️ **The saved baseline must be the digest the readings were AUTHORISED against,
+    never one re-derived after they ran.** A `--save` that re-collects would record an
+    input that moved during the readings as already-seen, and the next round would then
+    read `NOCHANGE` and skip the state those readings never rendered — the exact
+    stale-skip class the widened digest exists to prevent. The `--check` invocation is
+    the one that decided; its digest is the baseline.
+    """
+    os.makedirs(os.path.dirname(state), exist_ok=True)
+    with open(_pending_path(state), "w", encoding="utf-8") as fh:
+        fh.write(digest)
+
+
+def _pending_digest(state: str) -> str | None:
+    try:
+        with open(_pending_path(state), encoding="utf-8") as fh:
+            value = fh.read().strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def _clear_pending(state: str) -> None:
+    try:
+        os.remove(_pending_path(state))
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------------------ CLI
 
 
@@ -573,6 +617,34 @@ def main(argv: list[str]) -> int:
         print(f"fleet-readings-gate: bad --now: {args.now}", file=sys.stderr)
         return EXIT_FAILED
 
+    if args.save:
+        # Promote the digest the `--check` invocation computed. A hand-run `--save` with
+        # no pending check re-collects, but the step's check→save pair always uses the
+        # check-time digest so an input that moved during the readings is not marked seen.
+        digest = _pending_digest(state)
+        basis = "check-time digest"
+        if digest is None:
+            try:
+                terms = collect_inputs(
+                    args.tasks_dir,
+                    vault,
+                    now_dt,
+                    plugin_root=args.plugin_root,
+                    alerts_script=args.alerts_script,
+                )
+            except Exception as exc:  # noqa: BLE001 - a refusal, never a skip
+                print(
+                    f"fleet-readings-gate: refused: {type(exc).__name__}: {exc}",
+                    file=sys.stderr,
+                )
+                return EXIT_FAILED
+            digest = digest_of(terms)
+            basis = f"{len(terms)} terms"
+        _save(state, digest, basis)
+        _clear_pending(state)
+        print("saved")
+        return EXIT_NOCHANGE
+
     try:
         terms = collect_inputs(
             args.tasks_dir,
@@ -587,6 +659,7 @@ def main(argv: list[str]) -> int:
 
     digest = digest_of(terms)
     basis = f"{len(terms)} terms"
+    _write_pending(state, digest)
     stored = _stored_digest(state)
 
     if stored is None:
@@ -603,9 +676,6 @@ def main(argv: list[str]) -> int:
     else:
         print("NOCHANGE")
     print(f"park: {basis}", file=sys.stderr)
-
-    if args.save:
-        _save(state, digest, basis)
     return EXIT_CHANGE if verdict == "CHANGE" else EXIT_NOCHANGE
 
 

@@ -6,9 +6,11 @@ user-invocable: false
 
 # Readings
 
-When: every tick — the gate decides; on NOCHANGE skip every reading below
+When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
-⚠️ **The gate runs FIRST and it ENFORCES the skip.** Run its `--check` (no `--save`) at the top of this step. Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)` and **take none of the readings below**; that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
+⚠️ **The gate runs FIRST and it ENFORCES the skip — of every reading whose only product is its render.** Run its `--check` (no `--save`) at the top of this step. Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)`, skip every reading below **except the next-focus consume and its block** (see below), and that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
+
+⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `next-focus-answer.py --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
 
 ⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `scripts/fleet-readings-gate.py`'s docstring.
 
@@ -209,7 +211,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
 gate_rc=$?
 ```
 
-- `gate_rc=0` → print `readings: skipped (digest unchanged)` and **stop — take none of the readings above.** This is the skip; it is what the block's cost is measured against.
+- `gate_rc=0` → print `readings: skipped (digest unchanged)`, **take none of the skippable readings above, and still run the next-focus consume + block** (see the header — it is never omitted). This is the skip; it is what the block's cost is measured against.
 - any other `gate_rc` (`10`, `2`, or unexpected) → take every reading above, then go to step 2. Every non-zero code fails **open**: a `CHANGE`, a refusal and a gate that crashed all leave the readings taken, and only a clean `NOCHANGE` skips.
 
 **2. Save — after the readings have rendered:**
@@ -222,4 +224,4 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
 
 ⚠️ **Pass `--frozen-crossing` on BOTH invocations when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
 
-⚠️ **`--save` writes the baseline only in step 2, after the readings.** Saving it in step 1 would record a round as seen before its readings ran, so a failed render would be followed by a skipped round.
+⚠️ **`--save` promotes the digest the `--check` computed, not a re-derived one.** Saving a digest re-collected after the readings would record an input that moved during the round as already-seen, and the next round would then skip the state those readings never rendered. The gate writes the check-time digest to `<state>.pending` and `--save` promotes it.

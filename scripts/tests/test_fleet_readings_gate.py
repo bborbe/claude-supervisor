@@ -285,12 +285,19 @@ class InputTests(unittest.TestCase):
         self.assertNotEqual(before, self.fx.digest())
 
     def test_manager_record_moves(self):
+        """The manager term must move on the RECORD, not on the registry.
+
+        Holding the registry fixed and adding a `.stopped` marker isolates the manager
+        term: a digest that only reacted to registry membership would pass a
+        registry-only test and miss a manager stand-down entirely.
+        """
         with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
             fh.write("sid\n1700000000\n")
         registry = {"sid": {"pid": 1, "alive": True}}
-        armed = self.fx.digest(registry=registry)
-        dead = self.fx.digest(registry={})
-        self.assertNotEqual(armed, dead)
+        before = self.fx.digest(registry=registry)
+        with open(os.path.join(self.fx.manager, "goal--g.stopped"), "w") as fh:
+            fh.write("")
+        self.assertNotEqual(before, self.fx.digest(registry=registry))
 
     def test_dismissal_moves(self):
         before = self.fx.digest()
@@ -414,6 +421,28 @@ class CliTests(unittest.TestCase):
         rc, out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_NOCHANGE)
         self.assertEqual(out.strip(), "NOCHANGE")
+
+    def test_check_then_save_records_the_check_digest(self):
+        """A `--save` that re-derived would mark an input that moved mid-round as seen.
+
+        The check authorises the readings against state A; a task then moves to state B
+        before the save. The save must record A, so the next check sees B ≠ A and fires.
+        """
+        self.run_gate()  # check -> CHANGE, writes pending = digest(state A)
+        write_task(self.tasks, "A Row", status="completed")  # state B, between check and save
+        self.run_gate("--save")  # must promote A, not re-derive B
+        rc, _out, _err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_CHANGE)
+
+    def test_a_refused_probe_is_a_failure(self):
+        def boom():
+            raise RuntimeError("probe refused")
+
+        self.mod._service_terms = boom
+        rc, out, err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertEqual(out, "")
+        self.assertIn("refused", err)
 
     def test_missing_state_reports_change(self):
         if os.path.exists(self.state):
