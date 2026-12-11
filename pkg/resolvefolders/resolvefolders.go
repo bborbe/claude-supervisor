@@ -496,6 +496,12 @@ func jsonType(value any) string {
 }
 
 // execRun is the real child-process runner.
+//
+// ⚠️ **It logs nothing, on purpose.** The Python's `subprocess.run` logged nothing
+// either, and this package's contract is identical stdout — a log line per child
+// would be a behaviour change. The outcome is not lost: every failure becomes the
+// `UNKNOWN <reason>` line the caller prints, and `Probe` turns it into
+// `action=resolve-folders result=error`.
 func execRun(
 	ctx context.Context, name string, args ...string,
 ) (string, string, int, error) {
