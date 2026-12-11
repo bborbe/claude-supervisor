@@ -148,10 +148,13 @@ var _ = ginkgo.Describe("AgesRow", func() {
 		gomega.Expect(reader.AgesRow("*").Verdict).To(gomega.Equal("ambiguous"))
 	})
 
-	ginkgo.It("renders an absent transcript as no transcript", func() {
+	ginkgo.It("renders an absent transcript as no transcript, and quiet", func() {
 		reader := transcriptage.New(transcriptage.Config{ProjectsDir: ginkgo.GinkgoT().TempDir()})
 		row := reader.AgesRow("aaaa1111-0000-0000-0000-000000000001")
 		gomega.Expect(row.Seconds).To(gomega.Equal("inf"))
 		gomega.Expect(row.Human).To(gomega.Equal("no transcript"))
+		// The reference derives the verdict from the age, and +Inf >= the stall bound,
+		// so nothing written for a session reads as stale — never as active.
+		gomega.Expect(row.Verdict).To(gomega.Equal("quiet"))
 	})
 })

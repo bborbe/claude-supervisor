@@ -155,7 +155,11 @@ func (r *Reader) AgesRow(sid string) AgesRow {
 			Verdict:   verdict,
 		}
 	}
-	return AgesRow{SessionID: short, Seconds: "inf", Human: "no transcript", Verdict: "active"}
+	// ⚠️ An absent transcript is `quiet`, not `active`. The reference computes its
+	// verdict from the age, and `+Inf >= StallSeconds` holds — so nothing written for a
+	// session is the stale direction, which is the whole reason the absent case returns
+	// `inf` rather than a failure. Rendering it `active` here inverted that.
+	return AgesRow{SessionID: short, Seconds: "inf", Human: "no transcript", Verdict: "quiet"}
 }
 
 // ResolveSessionID returns the full session id, and whether a prefix matched more than
