@@ -963,10 +963,10 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
 
 
 def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
-    """`attention-answer.py` argv for an `answerable` verdict, or None for anything else."""
+    """`claude-wrapper attention-answer` argv for an `answerable` verdict, or None otherwise."""
     if verdict.get("verdict") != ANSWERABLE:
         return None
-    base = [sys.executable, os.path.join(_HERE, "attention-answer.py"), "answer",
+    base = ["claude-wrapper", "attention-answer", "answer",
             verdict["item_id"], "--by", by]
     if verdict.get("kind") == "permission":
         return base + ["--decision", "allow"]
