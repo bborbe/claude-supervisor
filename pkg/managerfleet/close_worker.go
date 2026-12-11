@@ -49,10 +49,15 @@ type CloseDeps struct {
 
 // CloseVerdict is one invocation's answer.
 type CloseVerdict struct {
-	// Token is the first stdout line. Empty when no refusal token applies.
+	// Token is the first stdout line when it is a refusal token. Empty when the
+	// invocation reached the close outcome, whose first line is the header.
 	Token string
 	// Detail is the sentence after the token.
 	Detail string
+	// Lines is the full stdout the invocation produces, in order. For a refusal
+	// it is the token then the sentence; for a close outcome it is the header,
+	// then `self-close` when the caller was closing itself.
+	Lines []string
 	// ExitCode is 0 closed, 1 refusal/error, 2 usage.
 	ExitCode int
 }
@@ -131,9 +136,18 @@ func RunClose(
 			Detail: fmt.Sprintf("session %s holds a gate no channel can release (%s)", sessionID, closer), ExitCode: 1}
 	}
 
-	// ⚠️ The live-workers guard, the task guards and the close are NOT ported.
-	// A passing session reaches here and reports success without closing anything.
-	return CloseVerdict{ExitCode: 0}
+	// ⚠️ The live-workers guard and the task guards are NOT ported. The close
+	// outcome below is the DRY-RUN shape only: nothing is signalled, and a real
+	// close must not be wired to it.
+	header := fmt.Sprintf("🧹 close-worker · session %s · pid %d · '%s'", sessionID, entry.PID, entry.Name)
+	lines := []string{header}
+	// `self-close` prints AFTER the header — measured by running both shapes; the
+	// token set is what separates this outcome from a plain close, since the first
+	// line is identical.
+	if selfClose {
+		lines = append(lines, "self-close")
+	}
+	return CloseVerdict{Lines: lines, ExitCode: 0}
 }
 
 // heldReason is `held_reason()`: the hold's reason, and whether one exists.

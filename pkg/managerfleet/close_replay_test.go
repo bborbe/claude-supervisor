@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -38,6 +39,8 @@ var replayableGuards = map[string]bool{
 	"not-self":           true,
 	"dirty-worktree":     true,
 	"gate-held":          true,
+	"self-close":         true,
+	"plain-close":        true,
 }
 
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
@@ -70,13 +73,31 @@ var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
 
 			gomega.Expect(verdict.ExitCode).To(gomega.Equal(fixture.ExitCode),
 				"exit code for %s", name)
-			if len(fixture.StdoutTokens) > 0 {
-				gomega.Expect(verdict.Token).To(gomega.Equal(fixture.StdoutTokens[0]),
-					"first token for %s", name)
+
+			lines := verdict.Lines
+			if len(lines) == 0 && verdict.Token != "" {
+				lines = []string{verdict.Token}
+			}
+			gomega.Expect(lines).NotTo(gomega.BeEmpty(), "stdout for %s", name)
+			// The header embeds a live pid, so it is normalized on both sides — a
+			// byte-exact compare of a header line can never pass twice.
+			gomega.Expect(normalizePID(lines[0])).To(gomega.Equal(fixture.StdoutFirstLine),
+				"first line for %s", name)
+			for _, token := range fixture.StdoutTokens {
+				gomega.Expect(lines).To(gomega.ContainElement(token),
+					"token %q for %s", token, name)
 			}
 		})
 	}
 })
+
+// pidPattern is the environment-dependent pid in the close header.
+var pidPattern = regexp.MustCompile(`pid \d+`)
+
+// normalizePID replaces the live pid with the fixture's placeholder.
+func normalizePID(line string) string {
+	return pidPattern.ReplaceAllString(line, "pid <pid>")
+}
 
 // parseReplayArgs mirrors closeworker.ParseArgs for the subset the fixtures use.
 func parseReplayArgs(args []string) (sessionID string, dryRun, self bool) {
