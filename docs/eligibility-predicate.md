@@ -96,11 +96,15 @@ raw frontmatter, a goal's or topic's from the list projection's `running_set`
 `running` key is not a stand-down, so a newly flagged row still opens.
 
 So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
-nothing on any kind** — the mark is inert. Deleting the marker files and page
-fields is [[Cutover Sets running on Every Open Session and Deletes the .stopped
-Files]]'s job. (The keep-alive's own wake guard in `pkg/subject_state.go` reads the page's
-`running` first and falls back to a `.stopped` marker; removing that fallback is
-the Cutover row's, not this one's.)
+nothing for the tick on any kind** — the mark is inert *here*. It is NOT inert
+everywhere: the task tier's Python readers still honour the page pair (see
+`docs/fleet-surface.md` § *`stop` is not a close*), and `open-queue.py`'s subject
+guard still reads the `.stopped` marker through `claude-wrapper manager-liveness
+--json`. Deleting the marker files and page fields is [[Cutover Sets running on
+Every Open Session and Deletes the .stopped Files]]'s job. (The keep-alive's own
+wake guard in `pkg/subject_state.go` reads the page's `running` first and falls
+back to a `.stopped` marker; removing that fallback is the Cutover row's, not
+this one's.)
 
 **The Stop path clears `running` now.** `managerfleet/stop.go` clears the page's
 `running` field and closes its session (the flag is untouched), so a row the tick
