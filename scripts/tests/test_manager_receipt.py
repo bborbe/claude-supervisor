@@ -2157,12 +2157,20 @@ class SpendReadout(unittest.TestCase):
             sys.argv = old
         return rc, out.getvalue()
 
-    def open_round(self):
-        """The receipt for a round whose PREVIOUS round is the measured window."""
+    def open_round(self, gap=0):
+        """The receipt for a round whose PREVIOUS round is the measured window.
+
+        `gap` is idle time between the previous round's end and this round's head. The
+        measured window must stop at `previous_round_ended_at`, so a record inside the
+        gap is outside it however long the gap is.
+        """
         p = os.path.join(self.tmp.name, self.slug + ".json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"topic": self.topic, "round_started_at": self.ended,
-                       "previous_round_started_at": self.started, "fields": {}}, fh)
+            json.dump({"topic": self.topic,
+                       "round_started_at": self.ended + gap,
+                       "previous_round_started_at": self.started,
+                       "previous_round_ended_at": self.ended,
+                       "fields": {}}, fh)
         return p
 
     def first_tick(self):
@@ -2254,6 +2262,35 @@ class SpendReadout(unittest.TestCase):
         rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
         self.assertEqual(rc, 0)
         self.assertEqual(out.strip(), "42")
+
+    def test_tokens_excludes_the_inter_round_gap(self):
+        # The defect this window closes: `previous_round_started_at → round_started_at`
+        # spans the idle gap between rounds, so on a manager woken every couple of
+        # hours a 33 s round was reported as a 118 min figure — and then compared
+        # against a per-round baseline. A record written while the manager idled must
+        # not count towards the round's spend.
+        self.open_round(gap=7000)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60),
+                         self.rec("msg_idle_gap", 100000, self.ended + 3500)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), "42")
+
+    def test_tokens_without_a_previous_round_end_refuses(self):
+        # No `previous_round_ended_at` means the receipt cannot express a round's end.
+        # Refuse rather than silently fall back to the head: a proxy here is the same
+        # defect one layer down — a number reported as a round's spend that no round
+        # produced.
+        p = os.path.join(self.tmp.name, self.slug + ".json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": self.ended,
+                       "previous_round_started_at": self.started, "fields": {}}, fh)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
 
     def test_tokens_first_tick_is_baseline(self):
         # No previous round: `n/a (baseline)`, never `0`.
