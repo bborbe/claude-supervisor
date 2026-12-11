@@ -8,7 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.450.4
+
+- fix: **the liveness oracle stops walking the transcript tree per session id, and stops when its client has gone.** `GET /api/1.0/liveness/oracle` ran one `filepath.Glob(<projects>/*/<sid>*.jsonl)` per id, and `Glob` reads and sorts every project directory on each call. On 2026-12-11 that held 194 handlers in `readdir` at once, the daemon at 551 % CPU, and a 20 s request got zero bytes, so every consumer fell back to `unknown`. `transcriptSource` now hands out a per-request snapshot (`OracleTranscriptSource.Snapshot`) that answers each id by prefix from a listing it re-reads **only for the directories whose mtime moved** — a new transcript changes its directory's mtime, so a steady-state request reads no directory at all. That distinction matters because `~/.claude/projects` holds one directory of ~7 600 entries that takes 4–8 s to read on this machine: measured on the live tree, a cold snapshot is 7.3 s and a warm one 131–290 ms. The lister checks the request context per directory and per entry, and the handler writes nothing for a cancelled request. Verdicts are unchanged: a fixture through all five states yields the same `(session, state, source)` triples as the per-id glob it replaced.
+
+## v0.450.3
 
 - test: **the interaction table carries the four pane routes, and a row whose serving side is not merged is marked rather than asserted.** attention-controller master calls `GET /api/1.0/panes`, `POST /api/1.0/panes/{paneID}/activate` and `GET|POST /api/1.0/panes/{paneID}/text`; claude-supervisor master does not serve them yet, so each row carries a `(serving side pending)` suffix — the caller side is documented, and the served-side check skips the row until the serving PR lands. The caller-side matcher now accepts that suffix. Task: dfccb9ae-ebce-4ad4-a0ee-ef1124dec24a
 
