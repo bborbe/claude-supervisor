@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.443.2
 
 - test: **`goalsdeclaration` is parity-asserted against `scripts/goals-declaration.py`.** `pkg/goalsdeclaration/parity_test.go` reads `testdata/goal_names_golden.tsv`, captured from the Python's `goal_names` over ten shapes (block list, bare items, nested list, inline scalar, flow list, side-by-side links, absent key, empty value), and asserts the Go port returns the same names. The two empty shapes differ only in the slice header — the Python returns `[]`, `GoalNames` returns nil by design — so emptiness is asserted there, never identity. No behaviour change.
 
