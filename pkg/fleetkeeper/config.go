@@ -85,6 +85,16 @@ func (c Config) keeperLog() string { return filepath.Join(c.StateDir, "keeper.lo
 func (c Config) lapse() string     { return filepath.Join(c.StateDir, "lapse.json") }
 func (c Config) episodes() string  { return filepath.Join(c.StateDir, "episodes.json") }
 
+// defaultFleetKeeperDir is this service's own state root — outside `~/.claude/state`,
+// which belongs to the claude-wrapper daemon — and honours `XDG_STATE_HOME` exactly as
+// `scripts/fleet-keeper.py` does, so the daemon and the script never split the store.
+func defaultFleetKeeperDir(lookup func(string) (string, bool)) string {
+	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
+		return filepath.Join(base, "claude-supervisor", "fleet-keeper")
+	}
+	return "~/.local/state/claude-supervisor/fleet-keeper"
+}
+
 // ConfigFromEnv reads the Python module's environment overrides. Like Python's
 // `os.environ.get(X) or default`, an empty value falls through to the default.
 func ConfigFromEnv(lookup func(string) (string, bool)) Config {
@@ -97,7 +107,8 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		return expandUser(fallback)
 	}
 	return Config{
-		StateDir:    pick([]string{"SUPERVISOR_FLEET_KEEPER_DIR"}, "~/.claude/state/fleet-keeper"),
+		StateDir: pick([]string{"SUPERVISOR_FLEET_KEEPER_DIR"},
+			defaultFleetKeeperDir(lookup)),
 		RegisterDir: pick([]string{"SUPERVISOR_WORKER_MANAGER_DIR", "WORKER_MANAGER_STATE_DIR"}, "~/.claude/state/worker-manager"),
 		SessionsDir: pick([]string{"SUPERVISOR_SESSIONS_DIR"}, "~/.claude/sessions"),
 		ProjectsDir: pick([]string{"SUPERVISOR_PROJECTS_DIR"}, "~/.claude/projects"),
