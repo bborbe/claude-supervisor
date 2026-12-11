@@ -12,7 +12,7 @@ import (
 // Restarter serves one restart_session call over the HTTP route.
 //
 // It exists so the daemon's own callers — the one-shot CLI and
-// `scripts/fleet-keeper.py` — reach the same guards, the same ledger write and
+// `fleet-keeper` — reach the same guards, the same ledger write and
 // the same caps the MCP tool does, instead of the shell path this verb replaces.
 type Restarter interface {
 	// RestartSession runs one restart and returns the reply the MCP tool serves.

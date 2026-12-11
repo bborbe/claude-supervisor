@@ -17,7 +17,7 @@ import (
 //
 // ⚠️ **Exec'd, not re-derived.** `session-liveness.py` answers liveness from the
 // attention store's heartbeat endpoint with three on-disk fallbacks, and
-// `manager-liveness.py --state` answers a loop's arm record against a work
+// `manager-liveness --state` answers a loop's arm record against a work
 // signal. Re-deriving either in Go would put two definitions of one judgement in
 // the fleet, and they would disagree — the same reason the flagged tick execs
 // `flagged-rows.py`. Their own ports are separate tasks under the same goal.
@@ -75,7 +75,7 @@ func NewSessionLivenessProbe(script string) SessionLivenessProbe {
 	}
 }
 
-// NewLoopStateProbe answers `manager-liveness.py --state --subject <s> --branch <b>`.
+// NewLoopStateProbe answers `manager-liveness --state --subject <s> --branch <b>`.
 //
 // `--vault` is passed when the caller has one: `--state` answers UNARMED only once
 // the subject's page resolves under it, so without the vault a never-armed goal

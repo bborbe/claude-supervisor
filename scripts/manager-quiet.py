@@ -14,7 +14,7 @@ subject has gone quiet, and the count lives on disk because ticks outlive the pr
 ⚠️ **A tick is identified by `<slug>.cadence`'s mtime, never by the call** — the count
 records which tick it belongs to, so a second read of the same tick is inert:
 `<slug>.quiet` in the liveness state dir, beside the `<slug>.cadence` / `<slug>.arms` /
-`<slug>.stopped` files `manager-liveness.py` already owns. Same namespace, same
+`<slug>.stopped` files `manager-liveness` already owns. Same namespace, same
 `slug()` — deliberately, so the two readers cannot disagree about which subject a file
 describes.
 
@@ -192,12 +192,12 @@ def load_predispatch():
 
 
 def slug(subject: str) -> str:
-    """Same slug as `manager-liveness.py`, `sweep-gate.py` and `stop-probe.py`.
+    """Same slug as `manager-liveness`, `sweep-gate.py` and `stop-probe.py`.
 
     ⚠️ **Duplicated on purpose, and pinned by a test.** The four files must agree or a
     stand-down would be recorded against a slug nothing else reads; they live in
     different plugins' namespaces, so a shared import is not available. The test
-    asserts this function and `manager-liveness.py`'s produce the same value for the
+    asserts this function and `manager-liveness`'s produce the same value for the
     same input.
     """
     return re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")

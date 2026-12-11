@@ -4,7 +4,7 @@
 Why this exists
 ---------------
 Nothing arms a goal manager when a session anchors on a goal, and nothing reported the
-resulting state. `manager-liveness.py --state` answered `INVALID — unreadable cadence
+resulting state. `manager-liveness --state` answered `INVALID — unreadable cadence
 file` for such a goal, which is a *probe failure*; a never-armed goal and an unreadable
 one were the same answer, and both were indistinguishable from "no manager". Measured
 2026-10-20: every goal named by the six idle sessions of the 2026-10-19 census read
@@ -24,7 +24,7 @@ honest in both directions:
   * A goal with no live session is **never** reported. There are 318 goals in the primary
     vault and only a handful carry live sessions; reporting the rest would bury the signal.
   * A goal with a record is never reported, even a lapsed or stood-down one. Those are
-    `manager-liveness.py`'s `STALE` / `STOPPED` classes, owned by `docs/sweep-output.md`;
+    `manager-liveness`'s `STALE` / `STOPPED` classes, owned by `docs/sweep-output.md`;
     conflating them with "never armed" is the defect this script exists to end.
 
 `--registry-dir` / `--heartbeat-dir` exist so the population can be *perturbed* in a test
@@ -51,7 +51,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
-MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
@@ -148,7 +152,7 @@ def read_live(registry_dir=None, heartbeat_dir=None):
 
 
 def manager_state(subject, vault):
-    """`manager-liveness.py --state`'s verdict for one goal, or None when unreadable.
+    """`manager-liveness --state`'s verdict for one goal, or None when unreadable.
 
     ⚠️ **`--vault` is passed, and it is what makes `UNARMED` mean what this report says.**
     `--state` answers `UNARMED` only once the subject's page resolves under `--vault`; a name
@@ -158,7 +162,7 @@ def manager_state(subject, vault):
     """
     try:
         proc = subprocess.run(
-            [sys.executable, MANAGER_LIVENESS, "--state", "--branch", "goal",
+            [CLAUDE_WRAPPER, "manager-liveness", "--state", "--branch", "goal",
              "--subject", subject, "--vault", vault],
             capture_output=True, text=True,
         )

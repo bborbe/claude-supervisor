@@ -23,8 +23,8 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
 
 <constraints>
 - **Run the script, never a substitute.** Every verdict comes from `claude-wrapper round-readings`, which
-  reuses `session-ids.py`, `session-liveness.py`, `who-needs-me.py` and
-  `gate-owner-filter.py` rather than re-deriving them. A reading you assembled another way is
+  reuses the id-set, liveness, registry and gate-owner readers rather than
+  re-deriving them. A reading you assembled another way is
   not this leg's answer.
 - **Never act.** No spawning, no resuming, no messaging, no nudging, no TTS, no compaction.
   You report; the caller acts.
