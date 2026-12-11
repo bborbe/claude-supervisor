@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **two more fleet-board readers run as Go.** `exit-record-coverage.py` → `pkg/exitrecord` (the pane coverage check, with the session-id fallback that keeps the keeper's watch set non-empty, and the keeper heartbeat) and `owner.py` → `pkg/goalssection` (the `## Goals` region walk and the list-entry declaration test). Task: cc599657-dbf3-4887-8d8f-db26369c0482
+
 ## v0.448.2
 
 - fix: **the fleet wake skips a `Fleet Triage` session as it skips the pusher, so a session that runs a fleet command is never woken to take a subtask it does not have.** The guard was one prefix in four places — `PusherNamePrefix` in `pkg/fleet_pusher.go`, `PUSHER_NAME` in `scripts/pane-wake.py`, `OPERATOR_KEPT_NAMES` in `scripts/keeper-census.py`, and the `fleet-pusher` tier rule — and `Fleet Triage` matched none of them, so every tick typed the wake into a session whose premise was false (`role: unmanaged · task_title: null`, no task file carrying its session id). Each guard is now a set of both names, and the four governing docs that mandated the single name (`commands/fleet-triage.md`, `docs/session-tiers.md`, the `scripts/pane-wake.py` skip prose, `commands/steps/fleet-triage-act.md`) name either, so the docs cannot recreate the defect. Each guard's new case is red against the pre-fix prefix and green after. Change set: `pkg/fleet_pusher.go`, `pkg/fleet_pusher_test.go`, `scripts/pane-wake.py`, `scripts/keeper-census.py`, `scripts/tests/test_pane_wake.py`, `commands/fleet-triage.md`, `commands/steps/fleet-triage-act.md`, `commands/steps/fleet-triage-tier.md`, `docs/session-tiers.md`, `CHANGELOG.md`. Task: 63A7F676-A395-40C8-A03D-8F16EBA89D7F
