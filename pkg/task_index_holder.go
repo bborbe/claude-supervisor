@@ -19,6 +19,44 @@ import "sync/atomic"
 // observes a half-built map: an atomic pointer swap is the publish.
 type TaskIndexHolder struct {
 	index atomic.Pointer[taskIndexValue]
+	// hits and fallbacks count what the lookup path did, so a measurement can
+	// tell "the index answered" from "the scan ran" without a profiler. A pprof
+	// symbol count cannot: a working index hit allocates almost nothing, so it
+	// reads zero samples exactly when the fix works.
+	hits      atomic.Int64
+	fallbacks atomic.Int64
+}
+
+// TaskIndexStats is one reading of the lookup counters.
+type TaskIndexStats struct {
+	// Hits is the number of lookups the index answered.
+	Hits int64
+	// Fallbacks is the number of lookups that reached the full scan.
+	Fallbacks int64
+}
+
+// RecordHit notes that the index answered a lookup.
+func (h *TaskIndexHolder) RecordHit() {
+	if h == nil {
+		return
+	}
+	h.hits.Add(1)
+}
+
+// RecordFallback notes that a lookup reached the scan.
+func (h *TaskIndexHolder) RecordFallback() {
+	if h == nil {
+		return
+	}
+	h.fallbacks.Add(1)
+}
+
+// Stats returns the counters as one reading.
+func (h *TaskIndexHolder) Stats() TaskIndexStats {
+	if h == nil {
+		return TaskIndexStats{}
+	}
+	return TaskIndexStats{Hits: h.hits.Load(), Fallbacks: h.fallbacks.Load()}
 }
 
 // taskIndexValue is the boxed form of an index, so a nil TaskIndex can still be

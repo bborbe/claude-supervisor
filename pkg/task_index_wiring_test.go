@@ -102,3 +102,32 @@ var _ = ginkgo.Describe("the restart caller's task resolution", func() {
 		gomega.Expect(prompt).To(gomega.ContainSubstring(`"Anchored"`))
 	})
 })
+
+var _ = ginkgo.Describe("the task-index counters", func() {
+	ginkgo.It("counts a hit and a fallback apart", func() {
+		holder := &TaskIndexHolder{}
+		holder.Set(NewTaskIndexFromRows([]VaultAPIRow{
+			{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
+		}))
+		root := ginkgo.GinkgoT().TempDir()
+		writeTaskPage(root, "Anchored", "s-1", "in_progress")
+		vaults := []Vault{{Name: "v1", Path: root}}
+
+		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{}))
+
+		// An index hit.
+		TaskBySessionIDWithIndex(context.Background(), vaults, holder, "s-1")
+		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{Hits: 1}))
+
+		// An id the index does not hold reaches the scan.
+		TaskBySessionIDWithIndex(context.Background(), vaults, holder, "s-unknown")
+		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{Hits: 1, Fallbacks: 1}))
+	})
+
+	ginkgo.It("counts nothing on a nil holder", func() {
+		var holder *TaskIndexHolder
+		holder.RecordHit()
+		holder.RecordFallback()
+		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{}))
+	})
+})
