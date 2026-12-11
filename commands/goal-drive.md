@@ -10,7 +10,6 @@ allowed-tools:
   - Bash(grep:*)
   - Bash(ls:*)
   - Bash(cat:*)
-  - Bash(awk:*)
   - Bash(mkdir:*)
   - Bash(vault-cli:*)
   - Bash(pgrep:*)

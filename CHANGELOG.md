@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **manager rounds read a task/goal page's state in-process, not through an inline `awk`/`grep`/`sed` pipeline.** The classify and sweep step files now say a page's frontmatter fields, section headings, checkbox counts and section bodies come from `vault-cli task show`/`task get`/`Read`, and `Bash(awk:*)` is removed from the `topic-drive`/`goal-drive` grants so the round cannot reach for it. Inline `awk`+`grep`+`sed` measured **37.5% of a manager round's Bash** (56.4% of round cost) over 8 rounds on `05238d74`; file mtimes stay one batched call. Change set: `commands/topic-drive.md`, `commands/goal-drive.md`, `commands/steps/goal-classify.md`, `commands/steps/sweep.md`, `CHANGELOG.md`. Task: 23a9ec11-be10-4e70-adb6-e17986e02cea
+
 ## v0.451.0
 
 - refactor: **the answer-path tier guard calls `pkg/permissiontier` directly, so the last Go reader of `permission-tier.py` is gone.** `PermissionTierGuard` now takes the manager allowlist (`Entries`) and classifies the park's own `ToolName`/`Input` in-process; the `Scripts`/`PermissionTierScript` probe, `tierProbeInput` and `DefaultPermissionTierScript` are deleted, and `main.go` loads the allowlist once for the roster server and the park site. `RosterToolServer.PermissionTierScript` becomes `PermissionTierEntries`. Tests now exercise the real classifier (an operator `kubectl apply`, a manager `git status`, a secret `cat ~/.netrc`), and the obsolete "probe not wired / cannot run / garbage" cases are replaced by the classifier's own `operator` verdicts. `go test ./pkg/... .` green. Change set: `pkg/answer_tier_guard.go`, `pkg/roster_mcp.go`, `pkg/open_surface.go`, `main.go`, `pkg/{answer_tier_guard,answer_tier_enforce,a2a_gate_poll,park_cause,roster_manager_latency,standing_grant,standing_grant_scope,standing_grant_park}_test.go`, `pkg/handler/answer_tier_guard_test.go`, `CHANGELOG.md`. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
