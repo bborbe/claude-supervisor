@@ -10,9 +10,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-
-## Unreleased
-
 - feat: **`of_caller` ported from `scripts/owner.py` into `pkg/ownership`.** `OfCaller` is the caller-anchored answer: a session owns a subject iff the page records that session, and it is deliberately the only identity comparison in the package — the session-anchored answer passes a live foreign worker, so it cannot gate a stand-down. Three outcomes, and the middle one is load-bearing: an unreadable page or a page recording no session is `cannot-tell`, never `not-owner`, because `not-owner` licenses a second writer. A 6+ char prefix resolves (a caller may pass `sid8` or a roster `[ref]`); anything shorter is not an identity claim. Tested against a temp vault (`caller_test.go`). No caller re-pointed; `owner.py` stays until its last loader moves.
 
 ## v0.447.1
