@@ -108,10 +108,13 @@ tier down. The sweep is the product; everything else is delegated.
      Act on its exit code, never on its prose:
 
      - **exit 0 (`FROZEN`)** — the goal's classification digest is unchanged since the last
-       `--save`, so this round's table would render identically. **Skip the whole block
-       below** — tracked set, readings, sweep dispatch, save — and report the goal in
-       `Sweep` as `gated`. Count it as swept for the budget check (`--swept` includes it):
-       a gated goal consumed no wall clock, so it cannot exhaust the bound.
+       `--save`, so this round's table would render identically **and there is nothing to
+       drive**: a worker that finished, died, got stuck, a hold landing, a row joining or
+       leaving the set, or a `defer_date` crossing `now` all move the live digest. **Skip
+       every bullet below for this goal** — tracked set, readings, sweep dispatch, save
+       **and the goal-drive dispatch** — and report the goal in `Sweep` as `gated`. Count
+       it as swept for the budget check (`--swept` includes it): a gated goal consumed no
+       wall clock, so it cannot exhaust the bound.
      - **exit 1 (`NOT-FROZEN`)** — run the block as written.
      - **any other exit, an unreadable verdict, or the script missing** — **dispatch anyway**
        and say so in the report. An unresolved gate is never permission to skip a sweep:
