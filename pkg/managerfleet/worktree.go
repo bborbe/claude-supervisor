@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
 // WorktreeVerdict is the worktree probe's answer for one session's cwd.
@@ -79,4 +81,30 @@ func WorktreeProbe(ctx context.Context, cwd string) (WorktreeVerdict, []string, 
 		return WorktreeDirty, tracked, untracked
 	}
 	return WorktreeClean, tracked, untracked
+}
+
+// OtherOccupants is `other_occupants()`: how many OTHER live sessions share this
+// worktree.
+//
+// The number decides whether a dirty worktree is evidence about the target at
+// all. Measured 2026-09-25 against the live fleet: 19 of 25 interactive sessions
+// sat in a dirty worktree, and all 17 primary-vault sessions were dirty by the
+// SAME three tracked files — mine and two siblings', not the target's own work.
+// A refusal on that reading would have blocked 76% of the fleet on dirt that
+// provably belonged to somebody else. Sharing is the discriminator, so it is
+// measured rather than assumed.
+func OtherOccupants(entries map[string]sessionidentity.Entry, cwd, sid string) int {
+	if cwd == "" {
+		return 0
+	}
+	others := 0
+	for id, entry := range entries {
+		if entry.CWD != cwd || id == sid {
+			continue
+		}
+		if processAlive(entry.PID) {
+			others++
+		}
+	}
+	return others
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
 // gitIn runs one git command in dir and fails the spec on error.
@@ -88,5 +89,49 @@ var _ = ginkgo.Describe("the worktree probe", func() {
 		gomega.Expect(verdict).To(gomega.Equal(managerfleet.WorktreeClean))
 		gomega.Expect(tracked).To(gomega.BeEmpty())
 		gomega.Expect(untracked).To(gomega.Equal(1))
+	})
+})
+
+var _ = ginkgo.Describe("counting other occupants of a worktree", func() {
+	var self int
+
+	ginkgo.BeforeEach(func() { self = os.Getpid() })
+
+	ginkgo.It("is zero when there is no cwd", func() {
+		entries := map[string]sessionidentity.Entry{
+			"other": {CWD: "/w", PID: self},
+		}
+		gomega.Expect(managerfleet.OtherOccupants(entries, "", "target")).To(gomega.Equal(0))
+	})
+
+	// The target is never its own occupant: counting it would make every dirty
+	// worktree look shared and suppress the refusal it should earn.
+	ginkgo.It("excludes the target itself", func() {
+		entries := map[string]sessionidentity.Entry{
+			"target": {CWD: "/w", PID: self},
+		}
+		gomega.Expect(managerfleet.OtherOccupants(entries, "/w", "target")).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("counts a live session sharing the cwd", func() {
+		entries := map[string]sessionidentity.Entry{
+			"target": {CWD: "/w", PID: self},
+			"other":  {CWD: "/w", PID: self},
+		}
+		gomega.Expect(managerfleet.OtherOccupants(entries, "/w", "target")).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("does not count a dead session", func() {
+		entries := map[string]sessionidentity.Entry{
+			"other": {CWD: "/w", PID: 999999},
+		}
+		gomega.Expect(managerfleet.OtherOccupants(entries, "/w", "target")).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("does not count a session in a different cwd", func() {
+		entries := map[string]sessionidentity.Entry{
+			"other": {CWD: "/elsewhere", PID: self},
+		}
+		gomega.Expect(managerfleet.OtherOccupants(entries, "/w", "target")).To(gomega.Equal(0))
 	})
 })
