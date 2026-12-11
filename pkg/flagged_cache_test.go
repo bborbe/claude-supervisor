@@ -122,6 +122,21 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
+		ginkgo.It("refuses the version written before goals and topics read running_set", func() {
+			// Version 4 sources `RunningSet` for goals and topics from vault-api's
+			// projection. A v3 file carries `RunningSet=false` for every such row —
+			// the only value those kinds could have before the field existed — so
+			// serving it would hold nothing and the first tick after deploy would
+			// reopen every stopped goal. The gate must refuse it.
+			dir := ginkgo.GinkgoT().TempDir()
+			old := `{"version":3,"read_at":"2026-12-10T13:12:14Z","rows":[]}`
+			gomega.Expect(os.WriteFile(flaggedCachePath(dir), []byte(old), 0o600)).
+				To(gomega.Succeed())
+
+			_, _, ok := loadFlaggedCache(dir)
+			gomega.Expect(ok).To(gomega.BeFalse())
+		})
+
 		ginkgo.It("accepts a cache at the current version", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			readAt := time.Date(2026, 11, 30, 13, 12, 14, 0, time.UTC)
