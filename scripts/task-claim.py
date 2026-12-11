@@ -32,7 +32,8 @@ by a different live manager all refuse (exit 2) and write nothing. An unreadable
 fleet is UNKNOWN, never "no manager" -- a claim on an unknown fleet would move an
 assignee onto a manager that may not exist.
 
-Storage: `~/.claude/state/task-claims.json` (override `SUPERVISOR_TASK_CLAIMS`),
+Storage: `$XDG_STATE_HOME/claude-supervisor/task-claims.json` (default `~/.local/state/…`;
+override `SUPERVISOR_TASK_CLAIMS`),
 written only through this script (flock on a sidecar, then atomic tmp+rename).
 Never hand-edit the file.
 
@@ -55,8 +56,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MANAGER_FOR = os.path.join(HERE, "manager-for.py")
 VAULT_CLI = os.environ.get("SUPERVISOR_VAULT_CLI") or "vault-cli"
 
-LEDGER = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/task-claims.json"
+LEDGER = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "task-claims.json",
 )
 LOCK = LEDGER + ".lock"
 REFUSED = 2  # exit: refused / unreadable -- never read as "claimed"

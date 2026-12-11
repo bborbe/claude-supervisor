@@ -97,8 +97,10 @@ SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 # The task-claim ledger, written only by `scripts/task-claim.py`. An absent file is the
 # empty ledger; one that exists and will not parse is UNKNOWN, never "no claims".
-TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/task-claims.json"
+TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "task-claims.json",
 )
 
 

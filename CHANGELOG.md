@@ -10,6 +10,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: `task-claims.json` moves out of `~/.claude/state` — `task-claim.py` (writer) and `approved-not-started.py` (reader) now resolve it under `$XDG_STATE_HOME/claude-supervisor/task-claims.json` (default `~/.local/state/…`). Both keep the existing `SUPERVISOR_TASK_CLAIMS` override, so a caller pinning a path still works. Change set: `scripts/task-claim.py`, `scripts/approved-not-started.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 - fix: three further plugin scripts keep their state outside `~/.claude/state` — `notify-gate.py` (`gate-notifications-<layer>.json`), `closer-gate-lint.py` (`monitor-check`) and `incident-ledger.py` (`incidents/ledger.json`) now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`). Each folder is read only by the script that writes it, so no reader moves. Change set: `scripts/notify-gate.py`, `scripts/closer-gate-lint.py`, `scripts/incident-ledger.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
 
 - fix: three more plugin scripts keep their state outside `~/.claude/state` — `attention-card-census.py` (`attention-census`), `resource-lock.py` (`resource-locks`) and `propose-managers.py` (`manager-propose`) now resolve under `$XDG_STATE_HOME/claude-supervisor/<folder>` (default `~/.local/state/…`). No reader moves: each folder is read only by the script that writes it. Change set: `scripts/attention-card-census.py`, `scripts/resource-lock.py`, `scripts/propose-managers.py`, `CHANGELOG.md`. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
