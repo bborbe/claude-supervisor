@@ -70,6 +70,23 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
 	})
 
+	ginkgo.It("materialises the fold once while nothing changed", func() {
+		appendTo(path, openI1+"\n"+openI2+"\n", &tick)
+		first := cache.items(ctx, dir)
+		gomega.Expect(first).NotTo(gomega.BeEmpty())
+
+		// A second read with no file change must hand back the same slice, not
+		// rebuild ~160 k records for the next subject.
+		second := cache.items(ctx, dir)
+		gomega.Expect(second).To(gomega.Equal(first))
+		gomega.Expect(&second[0]).To(gomega.BeIdenticalTo(&first[0]))
+
+		// A change must rebuild it, so the saving never outlives the data.
+		appendTo(path, closeI1+"\n", &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(
+			gomega.Equal(map[string]string{"i1": "answered", "i2": "open"}))
+	})
+
 	ginkgo.It("folds an appended close line on top, so the item is answered", func() {
 		appendTo(path, openI1+"\n", &tick)
 		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
