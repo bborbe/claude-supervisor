@@ -76,7 +76,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 | 16 | Flagged batch card | every tick — after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-batch-card.md` |
 | 16b | Flagged drive | every tick — after the flagged batch card | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-drive.md` |
 | 17 | Voice + notification | every tick — run the `{"gates": []}` prune on every round, and publish only the gates the operator must decide (§ Gate triage classes C, D, E) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/voice-notify.md` |
-| 18 | Persist | this round's `.digest` marker is missing — run: `python3 $P/fleet-snapshot.py --digest-path <this round's payload path>` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/persist.md` |
+| 18 | Persist | this round's `.digest` marker is missing — run: `claude-wrapper fleet-snapshot --digest-path <this round's payload path>` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/persist.md` |
 | 19 | Round tail | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-round-tail.md` |
 | 20 | Render the output shape | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/output-shape.md` |
 
