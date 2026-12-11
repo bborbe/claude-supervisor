@@ -21,7 +21,8 @@ func resolveDirectory(pythonBin, scriptsDir, vault, explicit string) (string, st
 	if explicit != "" {
 		return explicit, ""
 	}
-	out := run(pythonBin, scriptsDir, "resolve-folders.py", "--vault", vault, "--require", "topics_dir")
+	out := strings.TrimSpace(
+		run(pythonBin, scriptsDir, "resolve-folders.py", "--vault", vault, "--require", "topics_dir"))
 	switch {
 	case out == "":
 		return "", "resolve-folders.py printed nothing"
@@ -75,9 +76,12 @@ func headOf(out string) string {
 	return head
 }
 
-// run execs one sibling script and returns its stdout, trimmed. A script that
-// cannot start, or that exits non-zero, answers with what it printed — the callers
-// above each decide what an empty answer means.
+// run execs one sibling script and returns its stdout EXACTLY as printed.
+//
+// ⚠️ The trailing newline is load-bearing: `headOf` keeps a third field only when the
+// ladder's output ends in one, so trimming here silently dropped the trailing tab from
+// every rendered row — a divergence the injected-ladder test and the empty `resolvable`
+// golden both hid. A caller that wants a trimmed answer trims it itself.
 func run(pythonBin, scriptsDir, script string, args ...string) string {
 	// ⚠️ The scripts directory is `pkg.SupervisorScriptsDir`, a literal
 	// `~/.claude/plugins/marketplaces/claude-supervisor/scripts`, and neither
@@ -94,7 +98,7 @@ func run(pythonBin, scriptsDir, script string, args ...string) string {
 	if err != nil && len(out) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return string(out)
 }
 
 // expandDir resolves a leading `~` in a directory path, leaving anything else alone.

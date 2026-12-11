@@ -67,3 +67,19 @@ func TestExpandDir(t *testing.T) {
 		t.Fatalf("expandDir(pkg.SupervisorScriptsDir) = %q, want an absolute path", expanded)
 	}
 }
+
+// TestRunKeepsTheLadderTrailingNewline pins the composition the output contract depends
+// on: a ladder that prints three lines ends in a newline, `headOf` keeps it, and the
+// rendered row therefore carries the trailing tab. Trimming inside `run` dropped it, and
+// neither the injected-ladder test nor the empty `resolvable` golden could see it.
+func TestRunKeepsTheLadderTrailingNewline(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "stub.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'one\\ntwo\\nthree\\n'\n"), 0o700); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+	got := headOf(run("/bin/sh", dir, "stub.sh"))
+	if got != "one\ntwo\n" {
+		t.Fatalf("headOf(run(...)) = %q, want %q (the trailing newline renders as a tab)", got, "one\ntwo\n")
+	}
+}
