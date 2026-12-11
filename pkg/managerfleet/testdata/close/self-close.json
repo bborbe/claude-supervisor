@@ -5,11 +5,26 @@
     "22222222-0000-0000-0000-000000000007"
   ],
   "env": {
-    "sessions_dir": "one entry",
-    "vault_config": "/tmp/cw-fixtures/vault-config.json",
-    "vaults_root": "/tmp/cw-fixtures/vaults",
-    "CLAUDE_CODE_SESSION_ID": "22222222-0000-0000-0000-000000000007",
-    "task": "status completed"
+    "registry": {
+      "a.json": {
+        "sessionId": "22222222-0000-0000-0000-000000000007",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/B Done Task.md": "---\nclaude_session_id: 22222222-0000-0000-0000-000000000007\nstatus: completed\nphase: done\n---\n"
+    },
+    "own_session_id": "22222222-0000-0000-0000-000000000007"
   },
   "stdout_first_line": "🧹 close-worker · session 22222222-0000-0000-0000-000000000007 · pid <pid> · 'w1'",
   "stdout_tokens": [

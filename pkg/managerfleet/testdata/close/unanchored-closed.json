@@ -4,10 +4,23 @@
     "eeeeeeee-0000-0000-0000-000000000004"
   ],
   "env": {
-    "sessions_dir": "one entry, entrypoint sdk-cli, pid live",
-    "vault_config": "/tmp/cw-fixtures/vault-config.json",
-    "vaults_root": "/tmp/cw-fixtures/vaults",
-    "note": "every configured vault searched, no page carries the session id"
+    "registry": {
+      "a.json": {
+        "sessionId": "eeeeeeee-0000-0000-0000-000000000004",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {}
   },
   "stdout_first_line": "unanchored-closed",
   "stdout_tokens": [

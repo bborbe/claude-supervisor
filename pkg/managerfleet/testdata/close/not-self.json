@@ -5,8 +5,17 @@
     "cccccccc-0000-0000-0000-000000000003"
   ],
   "env": {
-    "sessions_dir": "one entry",
-    "CLAUDE_CODE_SESSION_ID": "dddddddd-0000-0000-0000-000000000099"
+    "registry": {
+      "a.json": {
+        "sessionId": "cccccccc-0000-0000-0000-000000000003",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "cli",
+        "status": "working",
+        "name": "w1"
+      }
+    },
+    "own_session_id": "dddddddd-0000-0000-0000-000000000099"
   },
   "stdout_first_line": "not-self",
   "stdout_tokens": [

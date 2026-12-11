@@ -4,11 +4,27 @@
     "66666666-0000-0000-0000-00000000000b"
   ],
   "env": {
-    "sessions_dir": "one entry whose `cwd` is a git repo with 1 tracked change",
-    "note": "the worktree probe reads cwd from the REGISTRY record, not the transcript",
-    "vault_config": "/tmp/cw-fixtures/vault-config.json",
-    "vaults_root": "/tmp/cw-fixtures/vaults",
-    "task": "status completed"
+    "registry": {
+      "a.json": {
+        "sessionId": "66666666-0000-0000-0000-00000000000b",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1",
+        "cwd": "{root}/dirtyrepo"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/E Done Task.md": "---\nclaude_session_id: 66666666-0000-0000-0000-00000000000b\nstatus: completed\nphase: done\n---\n"
+    },
+    "dirty_repo": true
   },
   "stdout_first_line": "dirty-worktree",
   "stdout_tokens": [

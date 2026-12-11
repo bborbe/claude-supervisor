@@ -4,11 +4,26 @@
     "88888888-0000-0000-0000-00000000000d"
   ],
   "env": {
-    "sessions_dir": "one entry",
-    "ATTENTION_STORE_URL": "http://127.0.0.1:1 (connection refused)",
-    "vault_config": "/tmp/cw-fixtures/vault-config.json",
-    "vaults_root": "/tmp/cw-fixtures/vaults",
-    "task": "status completed"
+    "registry": {
+      "a.json": {
+        "sessionId": "88888888-0000-0000-0000-00000000000d",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/G Done Task.md": "---\nclaude_session_id: 88888888-0000-0000-0000-00000000000d\nstatus: completed\nphase: done\n---\n"
+    },
+    "store_url": "http://127.0.0.1:1"
   },
   "stdout_first_line": "liveness-unknown",
   "stdout_tokens": [

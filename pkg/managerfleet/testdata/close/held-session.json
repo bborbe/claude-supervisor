@@ -4,8 +4,23 @@
     "bbbbbbbb-0000-0000-0000-000000000002"
   ],
   "env": {
-    "sessions_dir": "one entry, pid dead",
-    "SUPERVISOR_SESSION_HOLDS": "{\"holds\":{\"bbbbbbbb-0000-0000-0000-000000000002\":{\"reason\":\"operator park\"}}}"
+    "registry": {
+      "a.json": {
+        "sessionId": "bbbbbbbb-0000-0000-0000-000000000002",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "holds": {
+      "holds": {
+        "bbbbbbbb-0000-0000-0000-000000000002": {
+          "reason": "operator park"
+        }
+      }
+    }
   },
   "stdout_first_line": "held-session",
   "stdout_tokens": [

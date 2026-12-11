@@ -4,9 +4,10 @@
     "55555555-0000-0000-0000-00000000000a"
   ],
   "env": {
-    "sessions_dir": "empty registry",
-    "PROJECTS_DIR": "a <sid>.jsonl written 0s ago",
-    "note": "no registry entry, but the transcript is fresh"
+    "registry": {},
+    "projects": {
+      "proj1/55555555-0000-0000-0000-00000000000a.jsonl": "{\"type\":\"user\",\"sessionId\":\"55555555-0000-0000-0000-00000000000a\"}\n"
+    }
   },
   "stdout_first_line": "unregistered-live",
   "stdout_tokens": [
