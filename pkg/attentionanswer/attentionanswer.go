@@ -133,7 +133,7 @@ type RegistryEntry struct {
 // Run dispatches one verb. argv is the argument list after the subcommand name.
 func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
 	if len(argv) == 0 {
-		_, _ = fmt.Fprintln(errOut, "usage: attention-answer <next|dismiss> ...")
+		_, _ = fmt.Fprintln(errOut, "usage: attention-answer {next,answer,attempt,dismiss} ...")
 		return 2
 	}
 	switch argv[0] {
