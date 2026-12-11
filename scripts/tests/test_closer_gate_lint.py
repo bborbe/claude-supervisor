@@ -286,6 +286,40 @@ class CloserGateLintTest(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertNotEqual("manager-owned-pick", record["reason"])
 
+    def test_only_the_first_recommended_marker_is_judged(self):
+        # ⚠️ Mirrors `answer_options`: on a SINGLE-pick menu only the FIRST `(recommended)`
+        # is kept, so the guard never sees the second marker — and neither must the lint.
+        # Here option 1 is operator-only (recommended) and option 2 is manager-owned but
+        # stripped, so the guard mints the card and the lint must allow the turn.
+        code, _text, record = self._closer(
+            'pick — 1. keep the session open (recommended) · 2. Open the row')
+        self.assertEqual(0, code)
+        self.assertNotEqual("manager-owned-pick", record["reason"])
+
+    def test_pick_any_manager_owned_recommended_is_blocked(self):
+        # A MULTIPLE (`pick any —`) menu keeps every marker, so a manager-owned recommended
+        # option is judged — including the `(recommended — why)` suffix form.
+        code, text, record = self._closer(
+            'pick any — 1. Resume the row (recommended — it is approved) · '
+            '2. nothing — close')
+        self.assertEqual(2, code)
+        self.assertEqual("manager-owned-pick", record["reason"])
+        self.assertEqual("Resume the row", record["phrase"])
+        self.assertIn("Resume the row", text)
+
+    def test_pick_parsing_branches_fail_open(self):
+        # Each of these is not a well-formed single `pick` menu, so the check skips — never
+        # blocks. A regression here would refuse turns the guard would mint.
+        for body in (
+            'pick — 1. Open the row (recommended) · leave it',   # part not numbered
+            'pick — 1. Open the row (recommended)',              # single option
+            'approve: Open the row — reply go',                  # not a pick
+        ):
+            with self.subTest(body=body):
+                code, _text, record = self._closer(body)
+                self.assertEqual(0, code)
+                self.assertNotEqual("manager-owned-pick", record["reason"])
+
     def test_manager_owned_pick_covers_every_verb_in_the_guard_predicate(self):
         # ⚠️ One case per verb the guard's OWN predicate names, read from the loaded module
         # — so a copy of the verb list that drifts from the guard cannot pass this.

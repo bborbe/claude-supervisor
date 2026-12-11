@@ -294,23 +294,39 @@ def manager_owned_pick_option(body):
     """The full text of a `pick —` closer's RECOMMENDED option when it names a manager-owned
     action, else `None`.
 
+    ⚠️ Mirrors `attention-log.py`'s `answer_options` on which marker counts: a SINGLE-pick
+    menu keeps only its FIRST `(recommended)` (later ones are stripped before the guard sees
+    them), so only that one is judged; a `pick any —` (MULTIPLE) menu keeps every marker and
+    all are judged. Judging a stripped marker would block a turn the guard would mint.
+
     Fail-open at every step: no guard module, a non-menu, a malformed item, or no
     `(recommended)` marker all return `None` and skip the check.
     """
     guard = _manager_guard()
     if guard is None:
         return None
-    lead = _PICK_ANY_LEAD.match(body) or _PICK_LEAD.match(body)
+    any_lead = _PICK_ANY_LEAD.match(body)
+    lead = any_lead or _PICK_LEAD.match(body)
     if not lead:
         return None
     parts = [p.strip() for p in body[lead.end():].split(_PICK_SEP)]
     if len(parts) < 2:
         return None
+    # ⚠️ All-or-nothing, as `attention-log.py`'s `pick_options`: if ANY part is not a
+    # numbered item the whole line is not a menu, so nothing is judged — a partial parse
+    # would block a turn whose closer the guard reads as free text.
+    items = []
     for part in parts:
         item = _PICK_ITEM.match(part)
         if not item:
             return None
-        text = item.group(2).strip()
+        items.append(item.group(2).strip())
+    # ⚠️ Mirror `answer_options`: a SINGLE-pick menu keeps only the FIRST `(recommended)`
+    # marker (later ones are stripped), so the guard judges only that one — this must too,
+    # or it would block a turn whose card the guard would mint. A `pick any —` menu is
+    # MULTIPLE, where every marker survives, so all are judged.
+    single = any_lead is None
+    for text in items:
         rec = _PICK_REC.match(text)
         if not rec:
             continue
@@ -319,6 +335,10 @@ def manager_owned_pick_option(body):
             return None
         if guard.names_manager_owned_action(label):
             return label
+        if single:
+            # The first marker is operator-only; a later marker is stripped by
+            # `answer_options` and never reaches the guard.
+            return None
     return None
 
 
