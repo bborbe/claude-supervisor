@@ -185,15 +185,37 @@ type registryCache struct {
 	dirSize int64
 	files   map[string]cachedRegistryFile
 	byID    map[string]string
+
+	// listing is the last built result, served for registryListingTTL so the
+	// sessions-list route stops paying a ReadDir plus one Info per file on every
+	// poll. Content changes inside an existing file do not move the directory
+	// mtime, so this is a time bound rather than a stamp: staleness is capped at
+	// registryListingTTL and no longer.
+	listing   []registryFile
+	listingAt time.Time
 }
+
+// registryListingTTL bounds how stale a served listing may be.
+const registryListingTTL = time.Second
 
 type sessionRegistry struct {
 	dir    string
 	reader DirReader
 
+	// now is the clock the listing TTL reads; nil means time.Now.
+	now func() time.Time
+
 	// mu guards cache: one registry is shared by every concurrent HTTP request.
 	mu    sync.Mutex
 	cache *registryCache
+}
+
+// nowTime reports the clock the listing TTL uses.
+func (r *sessionRegistry) nowTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 func (r *sessionRegistry) files() DirReader {
@@ -240,13 +262,30 @@ func (r *sessionRegistry) directory(ctx context.Context) (string, error) {
 
 // entries reads every parseable entry, live or not.
 //
+// A listing built within registryListingTTL is served as-is, so a poller pays a
+// ReadDir plus one Info per file at most once per second rather than once per
+// request. The returned slice is shared and must be treated as read-only.
+func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
+	r.mu.Lock()
+	cache := r.ensureCache()
+	if cache.listing != nil && r.nowTime().Sub(cache.listingAt) < registryListingTTL {
+		listing := cache.listing
+		r.mu.Unlock()
+		return listing, nil
+	}
+	r.mu.Unlock()
+	return r.rebuild(ctx)
+}
+
+// rebuild reads every parseable entry, live or not.
+//
 // A foreign or half-written file is skipped rather than raised: it is not ours
 // to fail on, and one bad file must not take every other session's liveness
 // down with it.
 //
 // A file whose (mtime, size) is unchanged is not re-decoded. Only a successful
 // parse is cached — a transient read error must never become a cached absence.
-func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
+func (r *sessionRegistry) rebuild(ctx context.Context) ([]registryFile, error) {
 	dir, err := r.directory(ctx)
 	if err != nil {
 		return nil, err
@@ -308,6 +347,8 @@ func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
 			delete(cache.files, path)
 		}
 	}
+	cache.listing = result
+	cache.listingAt = r.nowTime()
 	return result, nil
 }
 
@@ -349,7 +390,7 @@ func (r *sessionRegistry) readEntry(files DirReader, path string) (registryFile,
 func (r *sessionRegistry) syncListing(ctx context.Context, dir string, files DirReader) error {
 	info, err := files.Stat(dir)
 	if err != nil {
-		_, listErr := r.entries(ctx)
+		_, listErr := r.rebuild(ctx)
 		return listErr
 	}
 	r.mu.Lock()
@@ -359,7 +400,9 @@ func (r *sessionRegistry) syncListing(ctx context.Context, dir string, files Dir
 	if unchanged {
 		return nil
 	}
-	_, listErr := r.entries(ctx)
+	// A directory that moved must be rebuilt now, not served from the listing
+	// TTL: syncListing exists to notice exactly this change.
+	_, listErr := r.rebuild(ctx)
 	return listErr
 }
 
@@ -555,7 +598,7 @@ func (r *sessionRegistry) Resolve(ctx context.Context, sessionID string) (*strin
 		// that became parseable — is invisible to the warm index. A miss
 		// therefore costs one full listing, which is exactly what the old code
 		// paid on every request.
-		if _, listErr := r.entries(ctx); listErr != nil {
+		if _, listErr := r.rebuild(ctx); listErr != nil {
 			return nil, "", listErr
 		}
 		r.mu.Lock()
