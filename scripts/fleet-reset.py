@@ -82,13 +82,17 @@ _IDENTITY_MEMO = {}
 class Stores(object):
     """The five stores, under one root so a drill can point the whole verb at a fixture."""
 
-    def __init__(self, root):
+    def __init__(self, root, service_root=None):
         self.root = os.path.expanduser(root)
         self.sessions = os.path.join(self.root, "sessions")
         self.state = os.path.join(self.root, "state")
         self.worker_manager = os.path.join(self.state, "worker-manager")
-        self.open_items = os.path.join(self.state, "open-items")
-        self.holds = os.path.join(self.state, "session-holds.json")
+        #: open-items and session-holds moved to this service's own state root. A drill
+        #: that points `root` at a fixture keeps them under the fixture; the CLI passes
+        #: the real root, so the verb clears the files the fleet actually writes.
+        self.service_state = os.path.expanduser(service_root) if service_root else self.state
+        self.open_items = os.path.join(self.service_state, "open-items")
+        self.holds = os.path.join(self.service_state, "session-holds.json")
         self.snapshot = os.path.join(self.state, "fleet-snapshot.json")
         self.lock = os.path.join(self.state, "fleet-reset.lock")
 
@@ -120,6 +124,14 @@ class Locked(object):
 
 
 # ---------------------------------------------------------------- readers
+
+def service_state_default():
+    """This service's own state root, honouring `XDG_STATE_HOME` as the writers do."""
+    return os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        "claude-supervisor",
+    )
+
 
 def read_json(path):
     try:
@@ -702,7 +714,14 @@ def main(argv=None):
                     help="seconds to wait after SIGTERM before SIGKILL (default: 10)")
     args = ap.parse_args(argv)
 
-    stores = Stores(args.root)
+    # A fixture root keeps every store under it; the real root is the only case where the
+    # two moved files live in the service's own state tree.
+    _service_root = (
+        service_state_default()
+        if os.path.expanduser(args.root) == os.path.expanduser("~/.claude")
+        else None
+    )
+    stores = Stores(args.root, service_root=_service_root)
     if not args.dry_run and args.confirm != CONFIRM_TOKEN:
         print(
             f"❌ fleet-reset: refusing to act without --confirm {CONFIRM_TOKEN}. "

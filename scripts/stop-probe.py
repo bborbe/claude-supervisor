@@ -7,12 +7,12 @@ Four reads and nothing else. No writes, no signals, no state mutation:
   gate       `ps` + basename match                              the model-free loop,
                                                                 which stop must leave
                                                                 running untouched
-  tick       ~/.claude/state/sweep-gate-loop/<vault>/<subject>.tick.txt
+  tick       ~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/<subject>.tick.txt
                                                                 its freshness — the
                                                                 load-bearing evidence
-  gateledger ~/.claude/state/sweep-gate-loop/<vault>/<subject>.ledger.txt
+  gateledger ~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/<subject>.ledger.txt
                                                                 the host's own trail
-  ledger     ~/.claude/state/open-items/<session-id>.json       what must survive
+  ledger     ~/.local/state/claude-supervisor/open-items/<session-id>.json       what must survive
 
 **Every gate path is per-vault, and the vault comes from the session record** —
 lowercased, because the vault-cli config name is lowercase (`private-personal`) while records

@@ -91,7 +91,7 @@ func NewEnvCloseDeps(
 	storeBase := pkg.SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 	return CloseDeps{
 		RegistryDir:   os.Getenv("SUPERVISOR_SESSIONS_DIR"),
-		HoldStore:     envPath("SUPERVISOR_SESSION_HOLDS", ".local/state/claude-supervisor/session-holds.json"),
+		HoldStore:     envPathDefault("SUPERVISOR_SESSION_HOLDS", holdStorePath()),
 		ProjectsDir:   envPath("PROJECTS_DIR", ".claude/projects"),
 		SelfSessionID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Store:         NewHTTPStoreGetter(storeBase, nil),
@@ -112,6 +112,28 @@ func NewEnvCloseDeps(
 // store, not "nothing is held". A closer that read an empty path would skip the
 // `held-session` guard entirely, which is the fail-open direction on the one
 // refusal that exists to protect the operator's own park.
+// holdStorePath is the hold store's default, honouring `XDG_STATE_HOME` exactly as the
+// writer (`pkg/sessionholds`) does — a divergence here fails the closer's held-session
+// guard open, and this is the only closer left.
+func holdStorePath() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", "session-holds.json")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join("~", ".local", "state", "claude-supervisor", "session-holds.json")
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")
+}
+
+// envPathDefault is envPath with an already-resolved default.
+func envPathDefault(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
 func envPath(name, homeRelative string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
