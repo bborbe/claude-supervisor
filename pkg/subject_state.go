@@ -21,7 +21,7 @@ import (
 // SubjectStateReader answers the one subject question the wake guard consumes:
 // has this session's manager been retired — stood down, or date-gated asleep?
 //
-// It is a NARROW port of `manager-liveness.py --state`, not the whole classifier:
+// It is a NARROW port of `manager-liveness --state`, not the whole classifier:
 // the guard acts only on `STOPPED` (a deliberate retirement), `SLEEPING` (refuse
 // the wake) and `UNREADABLE` (fail closed), so those are the three states this
 // reader can produce. Every other manager state — OK, STALE, UNARMED — is reported
@@ -301,7 +301,7 @@ func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
 // when none exists.
 //
 // It probes ONE tier — the subject's own branch — then its pre-split twin, exactly
-// as `manager-liveness.py`'s `resolve()` does. ⚠️ Probing every tier would be the
+// as `manager-liveness`'s `resolve()` does. ⚠️ Probing every tier would be the
 // same defect this fix removes, mirrored: a topic and a goal may share a name, so a
 // `goal--foo.stopped` marker would then skip the live `topic--foo` manager that the
 // keeper, asked `--branch topic`, correctly considers armed. Over-skipping is cheap
@@ -356,7 +356,7 @@ func readSleepMarker(ctx context.Context, stateDir, slug string) (time.Time, boo
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// baseSlug mirrors `manager-liveness.py` `base_slug`.
+// baseSlug mirrors `manager-liveness` `base_slug`.
 func baseSlug(subject string) string {
 	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(subject), "-"), "-")
 }

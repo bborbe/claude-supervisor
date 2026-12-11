@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package fleetkeeper is the in-process port of `scripts/fleet-keeper.py`: the
+// Package fleetkeeper is the in-process port of `fleet-keeper`: the
 // fleet tier's keeper, which REPORTS a lapsed fleet round to the operator and acts
 // only on their answer.
 //

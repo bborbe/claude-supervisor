@@ -12,6 +12,7 @@ Every firing, no-change ticks included. **Every tick also prints a one-line live
 
 ```
 19:55 ✓ Billing — 4 tasks · 2 ⌛ · 1 🔄 · 1 ✅ · no change
+19:55 ✓ Billing — 5 tasks · 2 ⌛ · 1 🔄 · 1 🚀 (1 parked) · 1 ✅
 ```
 
 Silence is ambiguous: a quiet loop and a dead loop look identical from the outside, and the wakeup is session-scoped so it can genuinely stop — the marker answers *alive or stuck?* at a glance down the transcript. For one on-demand table without a loop, run `/supervisor:goal-status`.
@@ -19,6 +20,13 @@ Silence is ambiguous: a quiet loop and a dead loop look identical from the outsi
 **The marker leads, and the box hangs two spaces under it.** The marker line is what a glance down a long transcript catches — it says *this is a tick*, not prose — and the two-space indent nests the table beneath its own header so the two read as one block. Both are part of the frame, not decoration: a tick that drops either one stops matching every other tick in the transcript. `/supervisor:goal-status` carries **no** marker (it is a one-shot snapshot, not a tick) but indents its box the same two spaces under its own `Tracked (N):` line, so the two commands still render one table one way.
 
 ⚠️ **Do not type a leading glyph.** An earlier revision of this rule specified a literal `⏺ ` prefix; the harness already bullets assistant output with `⏺`, so a literal copy renders as `⏺ ⏺`, doubled. The marker's distinctiveness comes from its **shape** (timestamp + `✓` + topic + counts), not from a glyph the terminal supplies.
+
+⚠️ **The `🚀` count carries the parked split, and it is the only count that does.** The token is `<n> 🚀 (<m> parked)` — `1 🚀 (1 parked)` — where `<m>` counts the rows **inside `ready-to-start`** whose Status cell reads `⏸️ deferred`. Two rules make that a reconciliation rather than a second opinion:
+
+- **`<m>` is derived from the cell, never from a fresh `defer_date` read.** The `deferred` overlay is the single date authority (`agents/goal-sweep-reader.md` § step 4 *deferred*); a second parse would let the annotation and the cell disagree about the same row, which is precisely the divergence the overlay exists to prevent.
+- **`<m> ≤ <n>`, always.** Deferred rows sit in other buckets too — five of the six measured on 2026-12-10 were `orphaned` — so a tally counting every deferred row in the frame would print a number larger than its own bucket and still read as correct. A `🚀` count with no parked row prints bare, `1 🚀`; never `1 🚀 (0 parked)`, because a zero annotation on every line trains the reader to skip the one line where it is not zero.
+
+⚠️ **This is a render-only change and the classification is untouched.** A parked row stays in `ready-to-start` and stays in the tally — the overlay "changes the cell and the offer, never the classification" — so the annotation reports how many counted rows are parked; it moves nothing out of the bucket.
 
 ## The frame
 

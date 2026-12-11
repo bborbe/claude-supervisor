@@ -388,13 +388,13 @@ it as `'\''`, and treat a name needing that as unreadable.
 
 Exit 0 is safe; **exit 1 means do not run the query** — report the name as unreadable and
 continue with the next manager. Same gate and quoting as `commands/steps/goal-closure.md:98-101`. ⚠️ **This is the only place the gate runs for a
-subject**, because Step 4 no longer arms anything itself: `manager-liveness.py --arm` is the
+subject**, because Step 4 no longer arms anything itself: `manager-liveness --arm` is the
 manager's own verb, and running it from here would fake an arm on a loop that never ticked
 (`commands/steps/fleet-triage-act.md` § STUCK item 4). **Only once this exits 0** is the
 double-quoted `--state` call below safe — it is the sink this gate exists to protect.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py" \
+claude-wrapper manager-liveness \
   --state --subject "<subject>" --branch <fleet|goal|topic> --vault "<vault-root>"
 ```
 
@@ -433,8 +433,8 @@ else:
 
 ⚠️ **`goals_dir` is read with `.get("goals_dir") or ""`, never indexed.** A registered vault that
 carries no `goals_dir` raises `KeyError` on a bare index and aborts the whole subject→vault loop
-before a later matching vault is reached — `scripts/resolve-task-file.py:111`,
-`scripts/session-scope.py:258` and `agents/fleet-keepalive-actor.md` all guard it the same way,
+before a later matching vault is reached — `scripts/resolve-task-file.py:111` and
+`scripts/session-scope.py:258` both guard it the same way,
 and `scripts/tests/test_resolve_folders.py` treats the missing key as a real shape. An empty
 value is "not this vault", so the loop continues and an unmatched subject still prints
 `UNRESOLVED` rather than a traceback.
@@ -467,7 +467,7 @@ verdict**: report the manager as unread and leave the loop alone.
 | `MISS` (`claude-wrapper wake-misses`) | last gate wake reached no manager | **yes — `NO-LOOP`** (`steps/wake-misses.md`) |
 
 ⚠️ **`STALE` is arithmetic, not a death verdict.** The constant has one home —
-`scripts/manager-liveness.py:90` (`SLACK = 180`) — and is not restated here, and a
+`scripts/manager-liveness:90` (`SLACK = 180`) — and is not restated here, and a
 round that dispatches a sweep reader, a drive leg and coverage sub-agents costs 10–12 minutes.
 A manager whose round exceeds its declared interval flaps `STALE` between arms with nothing
 wrong. Measured 2026-11-04: a manager was reported lapsed twice in one hour; it had a pending

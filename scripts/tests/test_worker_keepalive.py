@@ -392,7 +392,7 @@ class WorkerKeepAliveTest(unittest.TestCase):
         `not-owner` is exactly what licenses the resume — but the reason must reach the
         output, or a broken link is indistinguishable from a row that declares no goal.
 
-        ⚠️ **`out[:2]`, not `out`.** `agents/fleet-keepalive-actor.md` slices `lines[:2]` into
+        ⚠️ **`out[:2]`, not `out`.** `the wrapper's keep-alive tick` slices `lines[:2]` into
         one TSV row, so a note printed on line 3 is discarded before the operator sees it —
         the first draft of this change passed a whole-output assertion while being invisible
         in the leg's own report. Asserting the two-line shape is what pins the fix.

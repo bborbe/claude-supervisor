@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
@@ -22,13 +24,46 @@ import (
 // The child is a real shell process speaking the same JSONL protocol, because
 // what is under test is the point in the event stream where the verdict is
 // derived — a mock child would pin the mock, not the stream.
-// verdictTimeout is generous on purpose. The child is a real shell process and CI
-// runs this package alongside every other one (-p=18), so a 5 s budget is a
-// latency assertion the specs never mean to make. Measured 2026-12-09: four CI
-// runs failed across three specs in this file (`:123`, `:261`, `:148`), each
-// passing in isolation. Every spec here asserts ordering and terminal state, so a
-// longer budget costs nothing on the passing path.
+//
+// verdictTimeout bounds only the STATE polls (`snapshot().State`). Every
+// LEDGER-VERDICT assertion goes through awaitVerdict instead, which waits on the
+// write itself — see verdictHangGuard for why. Measured 2026-12-09: four CI runs
+// failed across three specs in this file (`:123`, `:261`, `:148`), each passing in
+// isolation, which is what a wall-clock budget around a real child process costs
+// under CI's package parallelism.
 const verdictTimeout = "20s"
+
+// verdictHangGuard bounds how long a spec will wait for a verdict write.
+//
+// ⚠️ **It is a hang guard, not a latency budget, and that distinction IS the fix.**
+// The assertion it replaces gave the write 20 s and reported a slow host as a
+// failure: the verdict is filed from the child's own goroutine, so under CI's
+// package parallelism (18 test binaries competing for a couple of cores) that
+// goroutine can be scheduled long after the row was re-opened to `running`, and
+// the poll then times out on a machine that is merely busy. Waiting on the write
+// itself removes the latency claim entirely; what remains here only distinguishes
+// "still running" from "never filed", which is a bug and worth waiting to tell
+// apart from a slow box.
+const verdictHangGuard = 5 * time.Minute
+
+// verdictStaleSeconds is how long the late-result spec holds its verdict back.
+//
+// It is chosen against the budget the OLD assertion used, not against a latency
+// anyone measured: 22 s is longer than the 20 s that assertion gave the write, so
+// on the pre-fix code this spec is red by construction, and on the waiting
+// assertion it is green because there is no budget to miss. That is the whole
+// point of the number — a delay that the old poll tolerated would prove nothing.
+const verdictStaleSeconds = 22
+
+// newFakeLedger builds a fakeLedger wired for awaitVerdict.
+//
+// A bare `&fakeLedger{}` has no signal channel, so awaitVerdict would have nothing
+// to wake on and would sit until the hang guard expired — a spec that fails five
+// minutes later for a construction reason. Every spec in this file that waits for
+// a verdict builds its ledger here instead.
+func newFakeLedger() *fakeLedger {
+	return &fakeLedger{signal: make(chan struct{}, 1)}
+}
 
 var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	var (
@@ -63,6 +98,24 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		return path
 	}
 
+	// delayedChild is answeringChild with the result held back by `seconds`, so a
+	// spec can prove the assertion WAITS for the verdict instead of budgeting for
+	// it. It still emits its assistant message first, for the zero-turn reason
+	// above — otherwise the retry would re-open the row and the spec would measure
+	// the retry.
+	delayedChild := func(result string, seconds int) string {
+		path := filepath.Join(dir, "delayed-child.sh")
+		script := "#!/bin/sh\n" +
+			"printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m\",\"permissionMode\":\"auto\"}'\n" +
+			"while IFS= read -r line; do\n" +
+			"  printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"model\":\"m\"}}'\n" +
+			"  sleep " + strconv.Itoa(seconds) + "\n" +
+			"  printf '%s\\n' '" + result + "'\n" +
+			"done\n"
+		gomega.Expect(os.WriteFile(path, []byte(script), 0o700)).To(gomega.Succeed())
+		return path
+	}
+
 	// silentChild announces itself and then reads its stdin forever without
 	// answering, which is what a worker parked inside a long tool call looks like
 	// from this side. Killing it leaves the turn open.
@@ -90,17 +143,6 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		}
 	}
 
-	// patchFor returns the last recorded patch for sessionID, or nil.
-	patchFor := func(ledger *fakeLedger, sessionID string) LedgerPatch {
-		var found LedgerPatch
-		for _, record := range ledger.patchRecords() {
-			if record.sessionID == sessionID {
-				found = record.patch
-			}
-		}
-		return found
-	}
-
 	// patchStatusOf decodes a patch's status field the way the store reads it.
 	patchStatusOf := func(patch LedgerPatch) string {
 		if patch == nil {
@@ -115,8 +157,71 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		return status
 	}
 
+	// verdictStatuses returns every status recorded for sessionID, in write order.
+	// It is the failure message's evidence: which writes DID land is what separates
+	// a missing verdict from a wrong one.
+	verdictStatuses := func(ledger *fakeLedger, sessionID string) []string {
+		statuses := []string{}
+		for _, record := range ledger.patchRecords() {
+			if record.sessionID == sessionID {
+				statuses = append(statuses, patchStatusOf(record.patch))
+			}
+		}
+		return statuses
+	}
+
+	// verdictPatch returns the most recent patch for sessionID whose status is want.
+	//
+	// Deliberately NOT "the last patch": a deferred re-open or a superseded write
+	// can be the final record without saying anything about the verdict, and
+	// reading the last record is what made the old assertion order-sensitive to a
+	// goroutine the spec does not control.
+	verdictPatch := func(ledger *fakeLedger, sessionID, want string) (LedgerPatch, bool) {
+		var found LedgerPatch
+		var ok bool
+		for _, record := range ledger.patchRecords() {
+			if record.sessionID == sessionID && patchStatusOf(record.patch) == want {
+				found, ok = record.patch, true
+			}
+		}
+		return found, ok
+	}
+
+	// awaitVerdict blocks until a patch for sessionID reports want, and returns it.
+	//
+	// ⚠️ It waits on the ledger's own write signal, never on a poll interval. The
+	// write is the event that makes the row terminal, so this assertion holds on a
+	// host of any speed: a machine slow enough to delay the verdict goroutine
+	// delays this call by exactly as much and then passes. `ledger.signal` must be
+	// buffered or the writer could block; the check-before-block loop is what makes
+	// a dropped token harmless, since every wake re-reads the recorded patches.
+	awaitVerdict := func(ledger *fakeLedger, sessionID, want string) LedgerPatch {
+		gomega.Expect(ledger.signal).NotTo(gomega.BeNil(),
+			"awaitVerdict needs a signalling ledger — build it with newFakeLedger()")
+		// A stopped timer, not time.After: this suite runs thousands of specs, and a
+		// five-minute time.After stays on the runtime timer heap until it fires even
+		// after the wait it bounds has returned.
+		hangGuard := time.NewTimer(verdictHangGuard)
+		defer hangGuard.Stop()
+		for {
+			if patch, ok := verdictPatch(ledger, sessionID, want); ok {
+				return patch
+			}
+			select {
+			case <-ledger.signal:
+			case <-hangGuard.C:
+				gomega.Expect(verdictStatuses(ledger, sessionID)).To(
+					gomega.ContainElement(want),
+					"no %q verdict was filed for session %s within %s — the writes that landed were %v",
+					want, sessionID, verdictHangGuard, verdictStatuses(ledger, sessionID),
+				)
+				return nil
+			}
+		}
+	}
+
 	ginkgo.It("files a done verdict carrying the child's own result event", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		sup := newSupervisor(
 			answeringChild(`{"type":"result","subtype":"success","is_error":false}`),
 			ledger,
@@ -126,11 +231,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		gomega.Expect(sup.Send(ctx, session.ID, "do the thing")).To(gomega.Succeed())
 		defer func() { _ = sup.Stop(context.Background(), session.ID) }()
 
-		gomega.Eventually(func() string {
-			return patchStatusOf(patchFor(ledger, session.ID))
-		}, verdictTimeout).Should(gomega.Equal("done"))
-
-		patch := patchFor(ledger, session.ID)
+		patch := awaitVerdict(ledger, session.ID, "done")
 		var result map[string]any
 		gomega.Expect(json.Unmarshal(patch["result"], &result)).To(gomega.Succeed())
 		gomega.Expect(result["subtype"]).To(gomega.Equal("success"))
@@ -141,7 +242,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	})
 
 	ginkgo.It("files an error verdict when the child's result says it failed", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		sup := newSupervisor(
 			answeringChild(`{"type":"result","subtype":"error_max_turns","is_error":true}`),
 			ledger,
@@ -151,13 +252,11 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		gomega.Expect(sup.Send(ctx, session.ID, "do the thing")).To(gomega.Succeed())
 		defer func() { _ = sup.Stop(context.Background(), session.ID) }()
 
-		gomega.Eventually(func() string {
-			return patchStatusOf(patchFor(ledger, session.ID))
-		}, verdictTimeout).Should(gomega.Equal("error"))
+		awaitVerdict(ledger, session.ID, "error")
 	})
 
 	ginkgo.It("re-opens the row before writing the turn, so a fast result is the later write", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		sup := newSupervisor(
 			answeringChild(`{"type":"result","subtype":"success","is_error":false}`),
 			ledger,
@@ -171,14 +270,9 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		// `records[len-1]` after "at least two writes" can read the row before the
 		// done verdict lands, which is a race in the test, not in the ordering it
 		// pins. Measured 2026-12-09 — this spec failed three runs in a row on CI
-		// under parallel load while passing in isolation.
-		gomega.Eventually(func() string {
-			records := ledger.patchRecords()
-			if len(records) == 0 {
-				return ""
-			}
-			return patchStatusOf(records[len(records)-1].patch)
-		}, verdictTimeout).Should(gomega.Equal("done"))
+		// under parallel load while passing in isolation, which is why this now
+		// waits on the write rather than on a 20 s budget.
+		awaitVerdict(ledger, session.ID, "done")
 
 		// The FIRST write for this session must be the re-open. If the child's
 		// result could overtake it, a finished turn would be left reading
@@ -188,11 +282,50 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		gomega.Expect(patchStatusOf(records[0].patch)).To(gomega.Equal("running"))
 		gomega.Expect(string(records[0].patch["ended_at"])).To(gomega.Equal("null"))
 		gomega.Expect(string(records[0].patch["result"])).To(gomega.Equal("null"))
-		gomega.Expect(patchStatusOf(records[len(records)-1].patch)).To(gomega.Equal("done"))
+		// The verdict is a LATER write than the re-open, which is the ordering claim
+		// this spec exists for. Asserting "the last record is done" instead would
+		// also forbid a deferred or superseded write landing afterwards — a
+		// different, stronger claim than the one the code makes.
+		verdictIndex := -1
+		for i, record := range records {
+			if patchStatusOf(record.patch) == "done" {
+				verdictIndex = i
+			}
+		}
+		gomega.Expect(verdictIndex).To(gomega.BeNumerically(">", 0))
+	})
+
+	// The case the 20 s poll could not survive: a result that arrives late.
+	//
+	// The child holds its result for verdictStaleSeconds — longer than the budget
+	// the old assertion gave the write — so on the pre-fix code this spec is red by
+	// construction. Waiting on the write itself makes the delay irrelevant: the
+	// assertion passes on a host slow enough to delay the verdict goroutine by the
+	// same amount, which is exactly the machine CI gives us.
+	//
+	// It is the falsification for the whole change: without it, "no longer
+	// wall-clock bound" is an unproven claim, because every other spec in this file
+	// finishes well inside the old budget on a quiet host.
+	ginkgo.It("waits for a late result instead of timing out on it", func() {
+		ledger := newFakeLedger()
+		sup := newSupervisor(
+			delayedChild(`{"type":"result","subtype":"success","is_error":false}`, verdictStaleSeconds),
+			ledger,
+		)
+		session, err := sup.Spawn(ctx, SpawnOptions{Cwd: dir})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(sup.Send(ctx, session.ID, "do the thing")).To(gomega.Succeed())
+		defer func() { _ = sup.Stop(context.Background(), session.ID) }()
+
+		// No budget is named here on purpose — that absence IS the fix. The only
+		// bound is the hang guard inside awaitVerdict, which exists to tell a lost
+		// verdict apart from a slow one.
+		patch := awaitVerdict(ledger, session.ID, "done")
+		gomega.Expect(patchStatusOf(patch)).To(gomega.Equal("done"))
 	})
 
 	ginkgo.It("files an error verdict for a turn the child left open", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		sup := newSupervisor(silentChild(), ledger)
 		session, err := sup.Spawn(ctx, SpawnOptions{Cwd: dir})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -202,13 +335,10 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		// which is the ported `catch` half of the node's terminal patch.
 		gomega.Expect(sup.Stop(ctx, session.ID)).To(gomega.Succeed())
 
-		gomega.Eventually(func() string {
-			return patchStatusOf(patchFor(ledger, session.ID))
-		}, verdictTimeout).Should(gomega.Equal("error"))
+		patch := awaitVerdict(ledger, session.ID, "error")
 
 		var result map[string]any
-		gomega.Expect(json.Unmarshal(patchFor(ledger, session.ID)["result"], &result)).
-			To(gomega.Succeed())
+		gomega.Expect(json.Unmarshal(patch["result"], &result)).To(gomega.Succeed())
 		gomega.Expect(result["is_error"]).To(gomega.Equal(true))
 		// The store has no `error` column and refuses a patch naming one, so the
 		// cause rides inside `result` — an error verdict that names nothing is the
@@ -258,7 +388,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	// fresh ended_at on a turn that ended hours ago — and flip a live mid-turn
 	// `running` row to `done`.
 	ginkgo.It("files no verdict for a result it merely replays on adoption", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		sup := newSupervisor(
 			answeringChild(`{"type":"result","subtype":"success","is_error":false}`),
 			ledger,
@@ -273,13 +403,11 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		gomega.Expect(sup.Send(ctx, session.ID, "do the thing")).To(gomega.Succeed())
 		defer func() { _ = sup.Stop(context.Background(), session.ID) }()
 
-		gomega.Eventually(func() string {
-			return patchStatusOf(patchFor(ledger, session.ID))
-		}, verdictTimeout).Should(gomega.Equal("done"))
+		awaitVerdict(ledger, session.ID, "done")
 
 		// A successor daemon over the same store adopts the surviving child and
 		// replays its event file, which contains that turn's result.
-		successorLedger := &fakeLedger{}
+		successorLedger := newFakeLedger()
 		successor := newSupervisor(
 			answeringChild(`{"type":"result","subtype":"success","is_error":false}`),
 			successorLedger,
@@ -300,7 +428,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	// the next turn re-opens the row. The store has no compare-and-set, so the
 	// guard lives here: a write for a superseded turn is dropped.
 	ginkgo.It("drops a verdict whose turn has already been superseded", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		c := &child{id: "s1", now: libtime.NewCurrentDateTime(), ledger: ledger, ctx: ctx}
 		c.patchVerdict(2, false, ctx, NewTurnStartedLedgerPatch())
 		c.patchVerdict(
@@ -318,7 +446,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	// land, or a child that died between the counter increment and the re-open
 	// leaves a dead turn reading `running`.
 	ginkgo.It("never re-opens a turn that already has a terminal verdict", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		c := &child{id: "s1", now: libtime.NewCurrentDateTime(), ledger: ledger, ctx: ctx}
 		c.patchVerdict(
 			3, true, ctx,
@@ -336,7 +464,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 	// poster stamping a live worker. So the write is deferred, and lands once the
 	// in-flight one releases the lock.
 	ginkgo.It("defers the re-open rather than stalling the turn", func() {
-		ledger := &fakeLedger{}
+		ledger := newFakeLedger()
 		c := &child{id: "s1", now: libtime.NewCurrentDateTime(), ledger: ledger, ctx: ctx}
 		c.ledgerMu.Lock()
 		c.tryPatchVerdict(1, false, ctx, NewTurnStartedLedgerPatch())
@@ -388,7 +516,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 			"done\n"
 		gomega.Expect(os.WriteFile(path, []byte(script), 0o700)).To(gomega.Succeed())
 
-		ledger := &ctxHonouringLedger{fake: &fakeLedger{}}
+		ledger := &ctxHonouringLedger{fake: newFakeLedger()}
 		sup := newSupervisor(path, ledger)
 		// The child inherits the supervisor's ctx; cancel it to stand in for the
 		// SIGTERM that starts a drain.
@@ -412,9 +540,7 @@ var _ = ginkgo.Describe("terminal ledger verdicts", func() {
 		cancel() // the SIGTERM that cancels the process context before the drain
 		gomega.Expect(os.WriteFile(release, nil, 0o600)).To(gomega.Succeed())
 
-		gomega.Eventually(func() string {
-			return patchStatusOf(patchFor(ledger.fake, session.ID))
-		}, verdictTimeout).Should(gomega.Equal("done"))
+		awaitVerdict(ledger.fake, session.ID, "done")
 	})
 })
 

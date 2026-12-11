@@ -171,6 +171,25 @@ func DenialStillBlocks(
 	return !success
 }
 
+// TranscriptAgeFunc answers one session's transcript age in seconds.
+//
+// `+Inf` is the "no transcript" the rest of the package reads, never a
+// measurement: it is what `FreshestTranscriptAge` skips, so an unreadable session
+// cannot drag a row's age to zero and make a dead session look fresh.
+func TranscriptAgeFunc(projectsDir string, now float64) func(string) float64 {
+	return func(sessionID string) float64 {
+		path, found := newestTranscript(projectsDir, sessionID)
+		if !found {
+			return math.Inf(1)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return math.Inf(1)
+		}
+		return now - float64(info.ModTime().UnixNano())/1e9
+	}
+}
+
 // FreshestTranscriptAge returns the smallest transcript age across a row's
 // sessions. The second return is false when none is readable.
 //

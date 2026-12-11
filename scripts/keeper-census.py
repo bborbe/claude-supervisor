@@ -51,7 +51,7 @@ OWNER = _load("owner", "owner.py")
 #: "this worker has no goal", which the census reports green.
 GOALS = _load("goals_declaration", "goals-declaration.py")
 
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 
 #: Where a keeper leg is declared: every `commands/steps/keepalive*.md`. Globbing is the point —
@@ -80,11 +80,28 @@ STATE_DIR = os.path.expanduser(
 EPISODES = os.path.join(STATE_DIR, "episodes.json")
 
 #: Not `$CLAUDE_CODE_SESSION_ID`: unset by hand and in a sub-agent, where `attention-ask.py`
-#: REFUSES the post (the trap `fleet-keeper.py` documents).
+#: REFUSES the post (the trap `fleet-keeper` documents).
 PRODUCER_ID = "keeper-census"
 
-#: `fleet-keeper.py` — the one home for the fleet manager's registration read.
-FLEET_KEEPER = _load("fleet_keeper", "fleet-keeper.py")
+#: The `claude-wrapper` binary — the Go `fleet-keeper` subcommand is the one home for
+#: the fleet manager's registration read. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper")
+
+
+def _fleet_session():
+    """The newest registered fleet manager's session id, or None — `fleet-keeper
+    --fleet-session`."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "fleet-keeper", "--fleet-session"],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    sid = (proc.stdout or "").strip()
+    return sid or None
 
 #: The wrapper's flagged tick decides what it opens with these two, and this module asks the
 #: same two rather than restating either: `flagged-rows.py`'s `eligible()` (the consumer's
@@ -149,7 +166,7 @@ def page_dirs(vault):
 
 def session_ids(fm):
     """Every session id the page records — `claude_session_id` plus `metrics_sessions[].session_id`
-    (the field set `scripts/session-ids.py` owns). 26 task pages on `private-personal` record
+    (the field set `claude-wrapper session-ids` owns). 26 task pages on `private-personal` record
     only the latter, one of them live — reading one field reported it as a false red.
 
     ⚠️ This is the JOIN (which live session is this page?), never an ownership read: ownership
@@ -275,13 +292,13 @@ def legs(leg_file=None):
 
 
 def fleet_session():
-    """The newest registered fleet manager's session id — `fleet-keeper.py`'s own read.
+    """The newest registered fleet manager's session id — `fleet-keeper`'s own read.
 
     The fleet manager is the one row in `docs/session-tiers.md` § Keep-alive kept by the
     **operator**, and it holds no vault page, so this registration is the only way to know
     which live session it is. The reader has one home; this is a call, not a second copy.
     """
-    return FLEET_KEEPER.fleet_session()
+    return _fleet_session()
 
 
 def notify(dedup_key, payload, options, context=""):
@@ -314,7 +331,7 @@ def owner(kind, name, world):
     ([[Every Keeper Resolves Ownership Through One Resolver]]).
 
     The facts come from the census's own single reads rather than from `owner.of_page`, whose
-    every call costs an HTTP `session-liveness.py --check`: the registry is already read once
+    every call costs an HTTP `liveness-oracle.py --check`: the registry is already read once
     (`read_live`), so the session word is derived from it, and only the loop is probed — via
     `world["cadence"]`, the seam the tests inject.
 
@@ -363,8 +380,9 @@ CARD_ROW_LIMIT = 8      #: red rows listed on the card before the remainder is c
 NOT_LIVE_LIMIT = 10     #: dead-session pages printed before the remainder is counted
 
 #: Sessions the operator opens and nothing else keeps (`docs/session-tiers.md` § The four
-#: tiers): the **Fleet Manager** and the **Fleet Pusher**. Neither holds a vault page.
-OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher"}
+#: tiers): the **Fleet Manager**, the **Fleet Pusher** and the **Fleet Triage** pass. None
+#: holds a vault page.
+OPERATOR_KEPT_NAMES = {"Fleet Manager", "fleet pusher", "Fleet Pusher", "Fleet Triage"}
 
 
 def _page_for(sid, by_session):
@@ -658,7 +676,7 @@ def _load_episodes():
 
 def _save_episodes(record):
     """Persist the record — or delete it when empty, so a green fleet leaves no stale file
-    (`fleet-keeper.py` § `end_episodes` ends an episode the same way)."""
+    (`fleet-keeper` § `end_episodes` ends an episode the same way)."""
     if not record:
         try:
             os.remove(EPISODES)
@@ -694,7 +712,7 @@ def card_payload(rows):
 def raise_card(rows, now):
     """Post ONE card for a red census, once per episode-day. Returns its item id or `None`.
 
-    ⚠️ The key carries the episode's start time and day (`fleet-keeper.py` § `raise_once` has
+    ⚠️ The key carries the episode's start time and day (`fleet-keeper` § `raise_once` has
     the measurements): a constant key lets an ANSWERED card swallow every later episode, and a
     card expires after 24 h, so a fleet still red a day later must be asked again.
     """

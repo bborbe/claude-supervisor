@@ -633,9 +633,9 @@ type taskFields struct {
 	blockedBy                             []string
 	progressHash, progressTail            string
 	met, phase, block                     string
-	// runningSet reports whether the page carries a `running` key at all. Only the
-	// record endpoint's raw frontmatter can tell `running: false` from an absent
-	// field; the list projection serves a bool for both.
+	// runningSet reports whether the page carries a `running` key at all. A task's
+	// list projection (`TaskItem`) serves only `running`, so the record endpoint's
+	// raw frontmatter is still the only place a task's presence can be read.
 	runningSet bool
 }
 
@@ -701,7 +701,8 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		item.Role, item.Mode, item.FlagSetBy, item.DeferDate, item.BlockedBy
 	var cwd, block string
 	var progressHash, progressTail, met, phase string
-	runningSet := item.Running
+	// Every kind's list projection now carries `running_set` (see VaultAPIRow).
+	runningSet := item.RunningSet
 	if kind == "task" {
 		enriched, err := s.taskFields(ctx, item)
 		if err != nil {

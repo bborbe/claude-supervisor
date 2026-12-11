@@ -129,3 +129,8 @@ deliberately — never to make a failing Go test pass.
   string and the same invocation exits 2 with the field's own `REFUSED: … is empty`
   line. Exit code and the refusal direction are identical; the fixtures pin empty
   values (which behave the same in both) rather than absent flags.
+- **`session-ids`'s unreadable-file message keeps the Python's shape, not its text.** The
+  Python wrote `UNREADABLE: cannot read <path>: [Errno 2] No such file or directory:
+  '<path>'`; `[Errno N]` is the interpreter's own formatting and is not reproducible from
+  Go, so the port emits `UNREADABLE: cannot read <path>: <os error>`. Exit code (2) and the
+  message's prefix are pinned by the fixture; the OS text is not.

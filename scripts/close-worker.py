@@ -243,6 +243,12 @@ ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention"
 )
 
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
+#: stand-down marker read/write. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
 #: How recent an open tool marker must be to mean "mid-call right now". The same window
 #: `round-readings.py` applies: past it, an open marker is the stuck path's shape — a session
 #: that is not working — and treating it as in-flight would refuse every close forever.
@@ -292,11 +298,10 @@ def load_sibling(filename):
 #: `defer_date` is an instant, not a date — see `defer-date.py`.
 defer_date = load_sibling("defer-date.py")
 
-# `owner.py` and `manager-liveness.py` are loaded LAZILY, inside the marker write below.
-# `manager-liveness.py` loads THIS file at module level (it reuses `read_live_spawned_workers`
+# `owner.py` and `manager-liveness` are loaded LAZILY, inside the marker write below.
+# `manager-liveness` loads THIS file at module level (it reuses `read_live_spawned_workers`
 # for its own stand-down guard), so importing it here at module level would close the cycle.
 _OWNER = None
-_MANAGER_LIVENESS = None
 
 
 def _owner():
@@ -306,11 +311,41 @@ def _owner():
     return _OWNER
 
 
-def _manager_liveness():
-    global _MANAGER_LIVENESS
-    if _MANAGER_LIVENESS is None:
-        _MANAGER_LIVENESS = load_sibling("manager-liveness.py")
-    return _MANAGER_LIVENESS
+def _liveness_json(*args):
+    """`claude-wrapper manager-liveness --json` as a dict, or None on failure."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--json", *args],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def _stopped(subject, branch):
+    """Is this subject stood down? `--json`'s `stopped`, the one marker read."""
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return bool(view and view.get("stopped"))
+
+
+def _stop(subject, branch):
+    """Write the stand-down marker via the Go `--stop`; return the slug, or None."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "manager-liveness", "--stop",
+             "--subject", subject, "--branch", branch],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    view = _liveness_json("--subject", subject, "--branch", branch)
+    return view.get("slug") if view else None
 
 
 _STANDDOWN_ORDER = None
@@ -349,7 +384,7 @@ def subject_stopped(kind, path, fm):
     if page_stopped(fm):
         return True
     name = os.path.splitext(os.path.basename(path))[0]
-    return _manager_liveness().is_subject_stopped(name, kind)
+    return _stopped(name, kind)
 
 
 def write_deliberate_end_marker(sid):
@@ -381,7 +416,7 @@ def write_deliberate_end_marker(sid):
     if not subject or not branch:
         return None
     try:
-        return _manager_liveness().write_standdown_marker(subject, branch)
+        return _stop(subject, branch)
     except Exception as error:  # noqa: BLE001 — the close already happened; never undo it
         print(f"   ⚠️ deliberate-end marker write failed for {subject!r} ({branch}): {error}",
               file=sys.stderr)
@@ -1322,6 +1357,20 @@ def main():
                 "decision, not a restart." % (sid, int(age))
             )
             return 1
+        # A stale transcript with no registry entry is proof the session already
+        # ended: there is no pane to kill and no work to lose, so the answer is a
+        # settled `gone` the caller can act on (clear the stale session marker),
+        # never a refusal nobody can resolve. `unknown-session-id` stays for the
+        # case this verb genuinely cannot answer — no transcript at all, which is
+        # a pod session or one this host never ran.
+        if age is not None and age != float("inf"):
+            print("gone")
+            print(
+                "✅ gone: no registry entry carries session id %s and its transcript "
+                "was last written %ds ago — the session already ended; nothing was "
+                "closed because nothing is running." % (sid, int(age))
+            )
+            return 0
         return refuse("unknown-session-id", f"no registry entry carries session id {sid}")
 
     # A hold outranks every other consideration: `busy` says the moment is wrong, a hold

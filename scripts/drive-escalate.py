@@ -54,7 +54,7 @@ DEFAULT_THRESHOLD_SECONDS = 24 * 60 * 60
 HERE = os.path.dirname(os.path.abspath(__file__))
 DECLARED_WAIT = os.path.join(HERE, "declared-wait.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
-LIVENESS_SCRIPT = os.path.join(HERE, "session-liveness.py")
+LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
 #: `~/.claude/state/fleet-drive/waits.json`, beside the drive ledger but never written
 #: by it. The env override is what lets the tests exercise a tmp store.
@@ -65,7 +65,7 @@ STORE = os.environ.get("SUPERVISOR_WAIT_ESCALATE_STORE") or os.path.expanduser(
 #: The producer identity every card carries. `attention-ask.py` defaults the producer to
 #: `$CLAUDE_CODE_SESSION_ID` and REFUSES when it is unset — and this script runs inside a
 #: fleet round whose session id is the caller's, not this process's. Naming it explicitly
-#: is what keeps a card postable from a context with no session (the `fleet-keeper.py`
+#: is what keeps a card postable from a context with no session (the `fleet-keeper`
 #: rule, same reason).
 PRODUCER_ID = "drive-escalate"
 PRODUCER_KIND = "cron"
@@ -203,9 +203,9 @@ def live_sessions(script=None):
             timeout=PROBE_TIMEOUT * 4,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return None, "session-liveness.py --list failed: %s" % exc
+        return None, "liveness-oracle.py --list failed: %s" % exc
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "session-liveness.py --list refused"
+        return None, (out.stderr or "").strip() or "liveness-oracle.py --list refused"
     ids = set()
     for line in (out.stdout or "").splitlines():
         token = line.split()[0] if line.split() else ""

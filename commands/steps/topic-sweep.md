@@ -30,7 +30,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
 2. **Take the cadence verdicts the same way, and before the dispatch for the same reason.**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-liveness.py \
+   claude-wrapper manager-liveness \
      --state --subject "<topic>" --branch topic --vault "<vault-root>"
    ```
 

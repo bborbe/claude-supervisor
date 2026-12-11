@@ -146,6 +146,10 @@ var (
 	// JSON, an unknown kind, an empty or unsafe vault or name. Nothing has been
 	// written when it is returned.
 	ErrInvalidStopRequest = stderrors.New("invalid stop request")
+	// ErrInvalidTerminateRequest is returned when a terminate request is
+	// malformed: not JSON, or naming neither a session id nor a name. Nothing has
+	// been signalled when it is returned.
+	ErrInvalidTerminateRequest = stderrors.New("invalid terminate request")
 	// ErrRestartRefused is the sentinel a restart_session refusal wraps, so the HTTP
 	// route answers 400 with the refusal token in the body instead of a 500 that
 	// hides the cause behind "daemon returned 500".

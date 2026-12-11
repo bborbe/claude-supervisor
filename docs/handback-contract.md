@@ -8,7 +8,7 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
 
 - **Verdict lines and counts, in `key=value` form.** One line per verdict: the key names the verdict, the value carries its count or its short state. The key names are each leg's own and are defined in that leg's agent file — this contract fixes the **form**, never the vocabulary.
 - **≤ 1 KB**, measured as the byte length of the text the leg returns — **one sanctioned exception, stated at the end of this section.**
-- **The hand-back stops at its last required line.** No heading, preamble, table, trailing note or explanation after it: what the leg returns is its counts and any row its own `<output_format>` mandates, and nothing else. Measured 2026-11-21 on a live Fleet Manager's round legs — `fleet-keepalive-actor` **10 of 20** hand-backs over the cap (1 235–2 563 B), `fleet-sweep-reader` **8 of 20**, `fleet-drive` **9 of 20**, `round-readings-reader` **1 of 1** — every one because it appended a prose `Notes:` block after its counts, while `fleet-round`, whose agent file already stated this rule, complied **8 of 8** at 511–514 B. A rule each leg restates differently drifts; it is stated once, here.
+- **The hand-back stops at its last required line.** No heading, preamble, table, trailing note or explanation after it: what the leg returns is its counts and any row its own `<output_format>` mandates, and nothing else. Measured 2026-11-21 on a live Fleet Manager's round legs — the keep-alive leg, now `the wrapper's keep-alive tick`, **10 of 20** hand-backs over the cap (1 235–2 563 B), `fleet-sweep-reader` **8 of 20**, `fleet-drive` **9 of 20**, `round-readings-reader` **1 of 1** — every one because it appended a prose `Notes:` block after its counts, while `fleet-round`, whose agent file already stated this rule, complied **8 of 8** at 511–514 B. A rule each leg restates differently drifts; it is stated once, here.
 - **Non-empty, and carrying that leg's required set.** An empty hand-back is trivially ≤ 1 KB and satisfies nothing here. The required set is the verdict the caller cannot reconstruct for itself:
   - the **sweep reader** returns the **bucket counts** — every bucket name the runbook declares, with its count, including the ones at zero;
   - the **drive leg** returns the **drive verdicts** — one per row it decided, with the decision.
@@ -56,7 +56,7 @@ A hand-back is a message: it dies with the session that read it. So every readin
 | Reading (fleet keep-alive leg) | Persisted in | Written by |
 |---|---|---|
 | `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `fleet-legs.py --leg <key> --count` |
-| `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `decision-park-resume.py --persist-beside <digest>` |
+| `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `pkg.PersistDecisionPark` (the Go decision-park leg) |
 | the full `crash-loop:` / `cannot-tell:` lists, when truncated | the round's `.keepalive` | the leg's own atomic write |
 
 The `.decision` file carries `round=`, `written_at=`, `status=` (`ok` / `unread`) and the four readings on one line. ⚠️ **`status=` is not decoration:** a round whose tasks dir could not be read writes zeros, and a healthy round with nothing parked writes zeros too — the status is what tells a later reader which one it is holding, and `decision-unread=1` is the sentinel a failed read carries.
@@ -75,7 +75,7 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 | `manager-predispatch.py --save` | `~/.claude/state/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
 | the caller | `~/.claude/state/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
 | the caller, from the drive leg's `Audit` block | `~/.claude/state/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
-| `scripts/round-readings.py` | `~/.claude/state/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
+| `claude-wrapper round-readings` | `~/.claude/state/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
 | `agents/goal-spawn-reader.md` | `~/.claude/state/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
 | `manager-receipt.py --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `~/.claude/state/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
 | the round delegate, from router row 20 | `~/.claude/state/fleet-handback/<round>.render` | **the round's rendered output shape** — what the operator's main view shows, written by the delegate and printed verbatim by the manager **after** its row 19 tail |

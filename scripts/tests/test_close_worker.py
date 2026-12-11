@@ -760,6 +760,24 @@ class TestCliRefusals(unittest.TestCase):
         self.assertEqual(done.stdout.splitlines()[0], "unregistered-live")
         self.assertIn("No sanctioned verb reaches it yet", done.stdout)
 
+    def test_a_stale_unregistered_transcript_reports_gone(self):
+        """No registry entry and a stale transcript means the session already ended.
+
+        The answer is a settled `gone` the caller can act on (clear the stale
+        session marker), not `unknown-session-id`, which no verb could resolve.
+        """
+        project = os.path.join(self.projects, "-some-project")
+        os.makedirs(project, exist_ok=True)
+        path = os.path.join(project, "%s.jsonl" % SID)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{}\n")
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        done = self._run()
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout.splitlines()[0], "gone")
+        self.assertIn("nothing was closed because nothing is running", done.stdout)
+
     def test_ambiguous_pid(self):
         """Two registry entries claiming one session id are refused, never guessed at."""
         self._registry(pid=4242)
@@ -1367,13 +1385,9 @@ class TestPageVerdict(unittest.TestCase):
 
     def _with_marker(self, stopped_subjects):
         """Stub the manager tier's `.stopped` marker read for (name, branch) pairs."""
-        class FakeLiveness:
-            @staticmethod
-            def is_subject_stopped(name, branch):
-                return (name, branch) in stopped_subjects
-        original = cw._manager_liveness
-        cw._manager_liveness = lambda: FakeLiveness
-        self.addCleanup(setattr, cw, "_manager_liveness", original)
+        original = cw._stopped
+        cw._stopped = lambda name, branch: (name, branch) in stopped_subjects
+        self.addCleanup(setattr, cw, "_stopped", original)
 
     def test_stopped_goal_marker_passes(self):
         """A goal stood down by `/supervisor:stop` (the `.stopped` marker) is closable."""

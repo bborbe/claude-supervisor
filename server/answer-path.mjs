@@ -9,7 +9,7 @@
 //
 // ⚠️ **ONE PROBE, AND IT IS NOT NEW.** `scripts/answer-path-check.py` resolves this
 // session's own subject and branch from `~/.claude/state/worker-manager/<session-id>.json`
-// and asks `scripts/manager-liveness.py --state` — the instrument the fleet already runs at
+// and asks `manager-liveness --state` — the instrument the fleet already runs at
 // every manager re-arm. A second lock file written here would be the two-counters defect
 // this repo refuses everywhere else: the day one writer changes, the two disagree with no
 // error on either. So this module owns the CALL, never a second observable.
@@ -23,7 +23,7 @@
 // shape recurs.** A session with no `worker-manager` registration reads as having no answer
 // path and is refused — the correct verdict for this probe, and the wrong one for any tier
 // that answers prompts but files no record. That was the Fleet Manager until
-// `scripts/fleet-register.py` plus `commands/steps/re-arm.md` gave it one (v0.209.0). The
+// `claude-wrapper fleet-register` plus `commands/steps/re-arm.md` gave it one (v0.209.0). The
 // lesson is the rule: **a tier that answers parks must write its registration**, and the fix
 // is always the record, never a bypass at the spawn site — a bypass here would remove the
 // check for every session at once.
@@ -116,9 +116,9 @@ export function runProbe(sessionId, { path = PROBE_PATH, exec = spawnSync } = {}
 export function answerPathRefusal({ opensInteractive, sessionId, probe = runProbe }) {
   if (opensInteractive) return null
   if (!sessionId) {
-    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: scripts/answer-path-check.py (manager-liveness.py --state). ${ANSWER_PATH_REMEDY_AGENT}.`
+    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: scripts/answer-path-check.py (manager-liveness --state). ${ANSWER_PATH_REMEDY_AGENT}.`
   }
   const { ok, detail } = probe(sessionId)
   if (ok) return null
-  return `refusing a headless spawn: ${detail}. Probe: scripts/answer-path-check.py (manager-liveness.py --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
+  return `refusing a headless spawn: ${detail}. Probe: scripts/answer-path-check.py (manager-liveness --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
 }
