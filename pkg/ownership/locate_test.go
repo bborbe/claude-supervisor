@@ -83,6 +83,17 @@ var _ = ginkgo.Describe("Locate and PagePath", func() {
 		gomega.Expect(reason).To(gomega.ContainSubstring("unreadable"))
 	})
 
+	ginkgo.It("uses an absolute directory override as-is", func() {
+		outside := ginkgo.GinkgoT().TempDir()
+		want := filepath.Join(outside, "Overridden.md")
+		gomega.Expect(os.WriteFile(want, []byte("---\n---\n"), 0o644)).To(gomega.Succeed())
+
+		got, reason := ownership.Locate(vault, "Overridden", "goal", outside)
+		gomega.Expect(reason).To(gomega.BeEmpty())
+		gomega.Expect(got).To(gomega.Equal(want),
+			"filepath.Join would nest the absolute override under the vault, unlike os.path.join")
+	})
+
 	ginkgo.It("PagePath drops the reason", func() {
 		want := writePage("25 Tasks", "A Task.md")
 		gomega.Expect(ownership.PagePath(vault, "A Task", "task", "")).To(gomega.Equal(want))

@@ -42,7 +42,13 @@ func Locate(vault string, subject string, branch string, directory string) (stri
 	}
 	wanted := strings.ToLower(subject) + ".md"
 	for _, root := range roots {
-		base := filepath.Join(vault, root)
+		// An absolute `directory` override is used as-is: filepath.Join would nest it under the
+		// vault, whereas os.path.join (the Python this ports) returns the absolute path, so the
+		// two would disagree about which directory a page is looked up in.
+		base := root
+		if !filepath.IsAbs(root) {
+			base = filepath.Join(vault, root)
+		}
 		entries, err := os.ReadDir(base)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
