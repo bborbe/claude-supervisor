@@ -56,7 +56,7 @@ A hand-back is a message: it dies with the session that read it. So every readin
 | Reading (fleet keep-alive leg) | Persisted in | Written by |
 |---|---|---|
 | `lapsed-managers`, `topicless-goal-managers`, `dead-workers` | the round's `.digest`, `LEGS` section | `fleet-legs.py --leg <key> --count` |
-| `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `decision-park-resume.py --persist-beside <digest>` |
+| `decision-candidates`, `decision-resumed-a`, `decision-resumed-d`, `decision-unread` | the round's `.decision` | `pkg.PersistDecisionPark` (the Go decision-park leg) |
 | the full `crash-loop:` / `cannot-tell:` lists, when truncated | the round's `.keepalive` | the leg's own atomic write |
 
 The `.decision` file carries `round=`, `written_at=`, `status=` (`ok` / `unread`) and the four readings on one line. ⚠️ **`status=` is not decoration:** a round whose tasks dir could not be read writes zeros, and a healthy round with nothing parked writes zeros too — the status is what tells a later reader which one it is holding, and `decision-unread=1` is the sentinel a failed read carries.

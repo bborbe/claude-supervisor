@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the decision-park leg decides in Go, and the tick no longer execs `decision-park-resume.py`.** The approval-cleared (kind a) and `blocked_by`-cleared (kind d) waits, the per-task resume cap (`crash-loop`) and the round's four readings are now `pkg.DecisionParkDecider`, `pkg.RecordDecisionPark` and `pkg.PersistDecisionPark`; the two exec sites that ran `decision-park-resume.py` in `main_keepalive.go` are gone, `pkg.ParseDecisionParkRows` and the script plus its test are deleted. The decider's `tasks_dir` is resolved through `resolve-folders.py` to an absolute path (the config stores a bare folder name, which `os.ReadDir` would resolve against the daemon's cwd). This also fixes two live defects the shell-out carried: the decide call passed no `--tasks-dir` and the record call no `--vault`, so both exited 2 and the leg was a silent no-op. Parity is pinned by `pkg/decision_park_test.go` replaying 15 cases captured from the Python (`testdata/decisionpark/cases.json`) — including a control limb where a preserved-but-never-reapproved approval correctly does not resume, and the fixture is red when the ordering predicate is broken. Task: 2715aa28-f465-4989-8f7e-eed8690c0bd1
+
 ## v0.444.0
 
 - feat: **the first `scripts/owner.py` helpers are ported to Go.** `pkg/ownership` now carries `Frontmatter`, `Scalar` and `PageSessionID`, asserted against the Python's own output (`testdata/owner_pure_golden.jsonl`, captured from `owner.py` before deletion) by `pure_test.go`. The tab-only pattern guard is preserved: a whitespace class matching the newline would read the NEXT key's line as an empty value. `PageSessionID` keeps the empty-spelling fold (`""`, `[]`, `null`, `~`) that licenses a resume, and keeps it out of `Scalar`, so `defer_date: null` still parks a row. No caller re-pointed yet — `owner.py` stays until its last loader moves.
