@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the first `scripts/owner.py` helpers are ported to Go.** `pkg/ownership` now carries `Frontmatter`, `Scalar` and `PageSessionID`, asserted against the Python's own output (`testdata/owner_pure_golden.jsonl`, captured from `owner.py` before deletion) by `pure_test.go`. The tab-only pattern guard is preserved: a whitespace class matching the newline would read the NEXT key's line as an empty value. `PageSessionID` keeps the empty-spelling fold (`""`, `[]`, `null`, `~`) that licenses a resume, and keeps it out of `Scalar`, so `defer_date: null` still parks a row. No caller re-pointed yet — `owner.py` stays until its last loader moves.
+
 ## v0.443.2
 
 - test: **`goalsdeclaration` is parity-asserted against `scripts/goals-declaration.py`.** `pkg/goalsdeclaration/parity_test.go` reads `testdata/goal_names_golden.tsv`, captured from the Python's `goal_names` over ten shapes (block list, bare items, nested list, inline scalar, flow list, side-by-side links, absent key, empty value), and asserts the Go port returns the same names. The two empty shapes differ only in the slice header — the Python returns `[]`, `GoalNames` returns nil by design — so emptiness is asserted there, never identity. No behaviour change.
