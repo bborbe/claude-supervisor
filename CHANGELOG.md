@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.447.0
 
 - feat: **every non-Go caller of `manager-liveness` and `fleet-keeper` is re-pointed to the Go subcommands.** `claude-wrapper manager-liveness --json` is new — one machine-readable object (state, detail, period, stopped, marker, arms, sessions, slug) that lets the Python importers delegate `is_subject_stopped`, `classify`, `observed_period`, `parse_arm_lines` and `manager_sessions` instead of re-implementing them; `claude-wrapper fleet-keeper --fleet-session` exposes the newest fleet-manager registration. The markdown, agents, server strings, launchd plists and the subprocess callers now name `claude-wrapper manager-liveness|fleet-keeper`, and `make test` builds a binary and exports `CLAUDE_WRAPPER_BIN` so the Python suite exercises the real port. `grep -rn 'manager-liveness\.py\|fleet-keeper\.py' scripts commands agents skills pkg main*.go server launchd` is empty. Task: 65f0a579-37b8-4c8e-a56a-b79c9d4af5f7
 
