@@ -277,6 +277,18 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ⚠️ **Unmeasured:** `forkSession` and `resumeSessionAt`. Supported by the SDK; their interaction with `resume` has not been tested, and no run has yet produced a `continued: false`.
 
+## State folder ownership
+
+`~/.claude/state` is shared by several programs. Each folder below has exactly **one** writer whenever the attention controller is up; everyone else is a reader.
+
+| Folder | Writer | Readers | Notes |
+|---|---|---|---|
+| `state/worker-manager` | **`claude-supervisor`** (`scripts/fleet-register.py`) | `claude-supervisor` (`main_jobs.go`, `pkg/liveness_wake_resolve.go`, `pkg/fleetkeeper/config.go`, `pkg/managerliveness/liveness.go`), `attention-controller` (`pkg/fleet-manager-registry.go`) | The only writer. The Go daemon reads it and never writes it. |
+| `state/attention` | **`attention-controller`** (`pkg/attnlog/store.go`) | `claude-supervisor` (`pkg/roundreadings/readers.go`) | `scripts/attention-ask.py` POSTs to the controller's push handler instead of writing the files. **One exception:** when the controller is down or slower than 500 ms, a producer falls back to writing the file and appends a line to `state/attention-fallback.log` — a park is never dropped. |
+| `state/command-approval` | **`attention-controller`** (`cmd/approve-run`) | — | Single writer. |
+
+The claim is therefore **"one writer whenever the controller is up"**, not an unconditional one: the fallback branch is the only second writer, and an empty `state/attention-fallback.log` is the evidence that it is not in use.
+
 ## Documentation
 
 - [Fleet surface](docs/fleet-surface.md) — the spawn shape and the table render spec (canonical)
