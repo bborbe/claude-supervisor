@@ -209,7 +209,7 @@ def is_live(session_id):
     running, and skipping it as idle would close the manager above it."""
     try:
         res = subprocess.run(
-            [sys.executable, os.path.join(HERE, "session-liveness.py"), "--check", session_id],
+            [sys.executable, os.path.join(HERE, "liveness-oracle.py"), "--check", session_id],
             capture_output=True, text=True, timeout=40,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -218,7 +218,7 @@ def is_live(session_id):
 
 
 def liveness_word(stdout, stderr):
-    """Read `session-liveness.py --check`'s verdict. ⚠️ Only `LIVE` goes to stdout;
+    """Read `liveness-oracle.py --check`'s verdict. ⚠️ Only `LIVE` goes to stdout;
     `ABSENT`, `AMBIGUOUS` and `UNKNOWN` go to STDERR — reading stdout alone turns every
     dead session into `unknown` and blocks the whole tree."""
     text = ((stdout or "").strip() or (stderr or "").strip())
@@ -270,7 +270,7 @@ def teardown(rows, live, caller, dry_run, closer=close_one):
             any_up = True
             continue
         if live.get(sid) is None:
-            verdict, detail = "liveness-unknown", "session-liveness could not answer — not closed"
+            verdict, detail = "liveness-unknown", "the liveness oracle could not answer — not closed"
         else:
             verdict, detail = closer(sid, dry_run)
         results.append((sid, tier, page, verdict, detail))

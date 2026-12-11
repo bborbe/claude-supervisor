@@ -2396,7 +2396,7 @@ def one_line(text, limit):
 
 
 LIVENESS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               "session-liveness.py")
+                               "liveness-oracle.py")
 
 
 def liveness_rows():
