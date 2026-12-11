@@ -105,7 +105,7 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 	}
 	issues, err := pkg.CheckVaultCoverage(
 		ctx,
-		pkg.HTTPVaultAPIClient{BaseURL: *flaggedTickVaultAPIURL},
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		vaults,
 		served,
 	)
