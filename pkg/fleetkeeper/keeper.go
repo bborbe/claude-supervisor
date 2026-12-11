@@ -149,8 +149,13 @@ type run struct {
 func (k *Keeper) Run(ctx context.Context, args []string) (string, int) {
 	ledger := ""
 	var nowArg *float64
+	fleetSessionOnly := false
 	for index := 0; index < len(args); index++ {
 		name, value, hasValue := strings.Cut(args[index], "=")
+		if name == "--fleet-session" {
+			fleetSessionOnly = true
+			continue
+		}
 		if name != "--ledger" && name != "--now" {
 			return k.usageFail(fmt.Sprintf("unrecognized arguments: %s", args[index]))
 		}
@@ -182,13 +187,23 @@ func (k *Keeper) Run(ctx context.Context, args []string) (string, int) {
 		now = float64(clock.Now().Time().UnixNano()) / 1e9
 	}
 	state := &run{k: k, ctx: ctx, cfg: k.Config, now: now}
+	if fleetSessionOnly {
+		// `--fleet-session`: the newest registered fleet manager's session id, or a
+		// non-zero exit when none is registered. The read keeper-census.py used to
+		// import from the Python module.
+		sid := state.fleetSession()
+		if sid == "" {
+			return "", 1
+		}
+		return sid + "\n", 0
+	}
 	code := state.main(ledger, now)
 	return state.out.String(), code
 }
 
 func (k *Keeper) usageFail(message string) (string, int) {
 	if k.Err != nil {
-		fmt.Fprintln(k.Err, "usage: fleet-keeper [-h] [--ledger LEDGER] [--now NOW]")
+		fmt.Fprintln(k.Err, "usage: fleet-keeper [-h] [--ledger LEDGER] [--now NOW] [--fleet-session]")
 		fmt.Fprintf(k.Err, "fleet-keeper: error: %s\n", message)
 	}
 	return "", 2

@@ -50,7 +50,7 @@ const (
 
 // LapseCheck runs the checker and reports its output and exit code.
 //
-// The predicate stays in `manager-liveness.py` for this iteration, the same way
+// The predicate stays in `manager-liveness` for this iteration, the same way
 // the flagged tick execs `flagged-rows.py`: re-deriving a 1000-line liveness
 // rule in Go would put two implementations of "is this loop dead" in the fleet,
 // and they would disagree.

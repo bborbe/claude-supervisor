@@ -12,7 +12,7 @@ import (
 )
 
 // init registers the `claude-wrapper manager-liveness` subcommand — the model-free
-// liveness layer for manager loops, ported from `scripts/manager-liveness.py`
+// liveness layer for manager loops, ported from `manager-liveness`
 // with the same arguments, stdout, stderr wording and exit codes. The daemon's
 // Go callers run the port in-process; the Python script remains only for non-Go
 // callers until a follow-up re-points them.

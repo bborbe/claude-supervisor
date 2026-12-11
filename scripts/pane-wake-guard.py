@@ -21,7 +21,7 @@ Verdicts (one line on stdout):
   skip:composer-not-empty  the input box holds typed (non-dim) text — possibly the operator's own
   skip:no-composer         no `❯` prompt on screen, so idleness is unproven
   skip:machine-wait        the last turn declared a machine wait (`🟡 WAITING` / `⏰ Ends:`)
-  skip:sleeping            the subject is date-gated asleep (`manager-liveness.py --state`)
+  skip:sleeping            the subject is date-gated asleep (`manager-liveness --state`)
   skip:blocked             the subject's every open row is date-deferred, or it was stood down / self-closing
   skip:state-unreadable    a subject resolved but its state could not be read — fail closed
   error:<reason>           the pane could not be read
@@ -100,7 +100,7 @@ def verdict(text, allow_machine_wait=False, subject_state=None, blocked_reason=N
     wake the sessions it exists to wake. An operator ask still blocks — that check
     runs after this one, so a pane that is both stays refused.
 
-    `subject_state` is `manager-liveness.py --state`'s first field, read by the
+    `subject_state` is `manager-liveness --state`'s first field, read by the
     caller and passed in (this function stays pure). A `SLEEPING` subject is idle by
     definition — the sleep exists to produce exactly that state — so it is refused
     before the screen is even considered. A sleeping pane shows an empty composer and
@@ -217,7 +217,7 @@ def main(argv=None):
                     help="a sweep-gate wake may pass a declared machine wait "
                          "(an operator ask still blocks)")
     ap.add_argument("--subject-state", default=None,
-                    help="`manager-liveness.py --state`'s first field for the subject; "
+                    help="`manager-liveness --state`'s first field for the subject; "
                          "`SLEEPING` refuses the wake")
     ap.add_argument("--blocked-reason", default=None,
                     help="the subject's own blocked reason (`future-date:<instant>`, "
