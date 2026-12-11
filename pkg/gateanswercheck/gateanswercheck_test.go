@@ -7,6 +7,7 @@ package gateanswercheck_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,6 +106,18 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 			"--answer takes exactly one --item and its --expect hash"),
 	)
 
+	ginkgo.It("skips an item this manager already booked", func() {
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		decider.calls = nil
+		stdout.Reset()
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(decider.calls).To(gomega.BeEmpty(), "a booked card must not be judged twice")
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"skip"`))
+	})
+
 	ginkgo.It("releases one item, stripping the feed's hst: prefix", func() {
 		code := run([]string{"--self", sessionID, "--item", "hst:abc123", "--release"}, &fakeDecider{})
 		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitOK))
@@ -161,6 +174,23 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 		}
 		gomega.Expect(gateanswercheck.QuestionHash(question)).
 			To(gomega.Equal("21c6dd624e5e388ea99f28bc1c5df154704294ea0b7004d5a640ab8ca350a591"))
+	})
+
+	ginkgo.It("hashes HTML characters and integers the way the Python did", func() {
+		// Two classes the review caught: Go's encoder escapes `<`, `>` and `&` (Python does
+		// not), and every JSON number decodes to float64, which prints `5` where Python's
+		// integer prints `5` and its float prints `5.0`. Both silently break `--expect`.
+		question := map[string]any{
+			"request_id": "req-2",
+			"tool_name":  "Bash",
+			"input": map[string]any{
+				"command": "grep -E 'a<b>&c' f",
+				"n":       json.Number("5"),
+				"f":       5.0,
+			},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("bbfd5c08fd92572bf2178b5987ea0138b71b1963478b78552789fed040d99717"))
 	})
 
 	ginkgo.It("hashes a pick card the way the Python did", func() {

@@ -126,16 +126,28 @@ func pythonDumps(value any) string {
 		return "null"
 	case string:
 		encoded, _ := json.Marshal(typed)
-		// `json.dumps` escapes non-ASCII by default (`ensure_ascii=True`), and the hash is
-		// over those exact bytes — an em dash in a card payload is `\u2014`, not itself.
-		return ensureASCII(string(encoded))
+		// Go's encoder escapes `<`, `>` and `&` for HTML safety; `json.dumps` does not, and
+		// the hash is over those exact bytes. Undo the three, then apply the one escape
+		// Python does make: non-ASCII as `\uXXXX` (`ensure_ascii=True`).
+		text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(encoded))
+		return ensureASCII(text)
+	case json.Number:
+		// Decoded with UseNumber, so an integer stays an integer: `json.dumps(5)` is `5`,
+		// while a float64 would print `5` here and `5.0` in Python.
+		return string(typed)
 	case bool:
 		if typed {
 			return "true"
 		}
 		return "false"
 	case float64:
-		return strconv.FormatFloat(typed, 'g', -1, 64)
+		// Python's repr of a float always carries a decimal point or an exponent: `5.0`,
+		// never `5`. Go's shortest form drops it, and the hash is over Python's bytes.
+		text := strconv.FormatFloat(typed, 'g', -1, 64)
+		if !strings.ContainsAny(text, ".eE") {
+			text += ".0"
+		}
+		return text
 	case int:
 		return strconv.Itoa(typed)
 	case map[string]any:
@@ -316,13 +328,16 @@ func (l *Ledger) Save() error {
 	return nil
 }
 
-// Close saves and releases the lock.
+// Close saves and releases the lock. It is idempotent, so a caller may close explicitly to
+// report a save failure and still leave the deferred close as a safety net.
 func (l *Ledger) Close() error {
-	saveErr := l.Save()
-	if l.lock != nil {
-		_ = flockUnlock(l.lock)
-		_ = l.lock.Close()
+	if l.lock == nil {
+		return nil
 	}
+	saveErr := l.Save()
+	_ = flockUnlock(l.lock)
+	_ = l.lock.Close()
+	l.lock = nil
 	return saveErr
 }
 
@@ -388,6 +403,15 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 
 	for _, raw := range opts.items {
 		itemID := stripHST(raw)
+		// The dedup ledger is consulted BEFORE the verdict: a booked card is `skip` for this
+		// manager's lifetime, which is what stops two answerers settling one park.
+		if entry, booked := ledger.Items[itemID]; booked && !opts.answer {
+			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
+				"item_id": itemID, "verdict": Skip, "why": "already checked by this manager",
+				"state": entry.State,
+			}))
+			continue
+		}
 		verdict, decideErr := cfg.Decider.Decide(ctx, itemID, opts.answer, opts.expect)
 		if decideErr != nil {
 			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", decideErr)
@@ -411,6 +435,12 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 				ledger.Record(itemID, Entry{State: "checked", Verdict: state, Expect: expect, Why: why})
 			}
 		}
+	}
+	// Reported, not swallowed: a ledger that could not be written re-opens the double-answer
+	// the lock exists to prevent, so the run is refused rather than read as success.
+	if err := ledger.Close(); err != nil {
+		_, _ = fmt.Fprintf(out, "REFUSED: %v\n", err)
+		return ExitRefused
 	}
 	return ExitOK
 }
