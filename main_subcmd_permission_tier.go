@@ -168,9 +168,9 @@ func pythonJSONString(value string) string {
 					// Python emits a surrogate pair for a non-BMP rune.
 					high := 0xd800 + ((ch - 0x10000) >> 10)
 					low := 0xdc00 + ((ch - 0x10000) & 0x3ff)
-					builder.WriteString(fmt.Sprintf(`\u%04x\u%04x`, high, low))
+					fmt.Fprintf(&builder, `\u%04x\u%04x`, high, low)
 				} else {
-					builder.WriteString(fmt.Sprintf(`\u%04x`, ch))
+					fmt.Fprintf(&builder, `\u%04x`, ch)
 				}
 			default:
 				builder.WriteRune(ch)
