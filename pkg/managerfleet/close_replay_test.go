@@ -47,6 +47,7 @@ var replayableGuards = map[string]bool{
 	"live-workers":       true,
 	"liveness-unknown":   true,
 	"unregistered-live":  true,
+	"gate-uncarded":      true,
 }
 
 var _ = ginkgo.Describe("replaying the captured close fixtures", func() {
@@ -239,10 +240,11 @@ func emptyStore(path string) (any, error) {
 	return nil, nil
 }
 
-// fixtureAnchor answers the two anchor facts from a fixture's `env`.
+// fixtureAnchor answers the anchor facts from a fixture's `env`.
 type fixtureAnchor struct {
 	carried  map[string]bool
 	open     map[string]bool
+	uncarded map[string]bool
 	complete bool
 }
 
@@ -252,6 +254,10 @@ func (f fixtureAnchor) Sessions(context.Context) (map[string]bool, bool) {
 
 func (f fixtureAnchor) Open(_ context.Context, sessionID string) bool {
 	return f.open[sessionID]
+}
+
+func (f fixtureAnchor) GateUncarded(_ context.Context, sessionID string) bool {
+	return f.uncarded[sessionID]
 }
 
 // buildFixtureAnchor derives the anchor facts from the fixture's vault config and
@@ -268,6 +274,7 @@ func buildFixtureAnchor(env map[string]any) managerfleet.AnchorReader {
 	}
 	carried := map[string]bool{}
 	open := map[string]bool{}
+	uncarded := map[string]bool{}
 	if vaults, ok := env["vaults"].(map[string]any); ok {
 		for _, content := range vaults {
 			text, _ := content.(string)
@@ -281,10 +288,31 @@ func buildFixtureAnchor(env map[string]any) managerfleet.AnchorReader {
 				// Terminal: the task permits the close.
 			default:
 				open[sessionID] = true
+				uncarded[sessionID] = gateDeclared(text) && !cardRecorded(text)
 			}
 		}
 	}
-	return fixtureAnchor{carried: carried, open: open, complete: complete}
+	return fixtureAnchor{carried: carried, open: open, uncarded: uncarded, complete: complete}
+}
+
+// gateDeclared is `gate_declared()`: a task checkbox naming a
+// production-touching step.
+func gateDeclared(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- [ ] ") && strings.Contains(trimmed, "⚠️ production-touching") {
+			return true
+		}
+	}
+	return false
+}
+
+// cardIDPattern is the 32-hex attention card id.
+var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
+
+// cardRecorded is `card_recorded()`: a card id in the page, by either convention.
+func cardRecorded(text string) bool {
+	return cardIDPattern.MatchString(text)
 }
 
 // frontmatterSessionStatus reads the two keys the guards need.

@@ -39,6 +39,7 @@ const (
 	TokenGateUnanswerable = "gate-unanswerable"
 	TokenTaskUnresolved   = "task-unresolved"
 	TokenTaskNotTerminal  = "task-not-terminal"
+	TokenGateUncarded     = "gate-uncarded"
 	TokenUnanchoredClosed = "unanchored-closed"
 	TokenLiveWorkers      = "live-workers"
 	TokenLivenessUnknown  = "liveness-unknown"
@@ -67,6 +68,14 @@ type AnchorReader interface {
 	Sessions(ctx context.Context) (carried map[string]bool, complete bool)
 	// Open reports whether that session's page is non-terminal.
 	Open(ctx context.Context, sessionID string) bool
+	// GateUncarded reports whether that session's page declares a
+	// production-touching or operator gate with NO attention card recorded.
+	//
+	// It is `uncarded_gate()`: a worker that stopped at a gate and posted no card
+	// left a row that looks finished and is not. The refusal names the card, so a
+	// worker reading it posts one rather than finishing or deferring work it
+	// deliberately stopped.
+	GateUncarded(ctx context.Context, sessionID string) bool
 }
 
 // CloseDeps is what one close invocation reads. Every directory is explicit so a
@@ -231,6 +240,13 @@ func RunClose(
 		}
 		if carried[sessionID] {
 			if deps.Anchor.Open(ctx, sessionID) {
+				// The more specific refusal wins over the generic one: a task parked
+				// on an operator gate needs a CARD, not a terminal status.
+				if deps.Anchor.GateUncarded(ctx, sessionID) {
+					return CloseVerdict{Token: TokenGateUncarded,
+						Detail:   fmt.Sprintf("session %s sits on a production-touching gate with no attention card recorded; a close needs a card id or a future defer_date", sessionID),
+						ExitCode: 1}
+				}
 				return CloseVerdict{Token: TokenTaskNotTerminal,
 					Detail:   fmt.Sprintf("session %s still holds a non-terminal task; a close needs a terminal status", sessionID),
 					ExitCode: 1}
