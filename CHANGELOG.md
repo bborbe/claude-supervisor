@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.449.2
 
 - docs: **the daemon-boundary interaction table and its contract test.** `README.md` now carries one table of every HTTP route between claude-supervisor and attention-controller, each row naming its direction, plus a non-HTTP block listing the `~/.claude/state` folders with their owners. `interaction_table_test.go` parses that table and fails when this repo holds a cross-daemon path it does not list, when it registers a route no row covers, or when a row names a call it never makes. Verified falsifiable both ways: a stub `"/api/1.0/sessions/stub-probe/xyz"` literal turns it red and removing it turns it green, and a phantom `/api/1.0/phantom-probe/xyz` row turns it red in both repos. Known limit, recorded in the file: a new SUFFIX on an already-listed path prefix is not caught, a new prefix is. Task: dfccb9ae-ebce-4ad4-a0ee-ef1124dec24a
 
