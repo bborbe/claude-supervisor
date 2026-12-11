@@ -43,15 +43,18 @@ const (
 	WakeMissesDefaultMaxAgeHours = 48.0
 )
 
-// WakeMissesDefaultStateDir is the sweep-gate loop state directory under the
-// user's home. The `SWEEP_GATE_LOOP_STATE_DIR` override belongs to the CLI, not to
-// this package: a library that reads the environment cannot be tested or reused.
+// WakeMissesDefaultStateDir is the sweep-gate loop state directory under the user's
+// home. It lives under attention-controller's Application Support root because that
+// service's notify job is the folder's writer — reading `~/.claude/state` here would
+// scan a tree nothing writes any more and report every wake as a miss. The
+// `SWEEP_GATE_LOOP_STATE_DIR` override belongs to the CLI, not to this package: a
+// library that reads the environment cannot be tested or reused.
 func WakeMissesDefaultStateDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(".claude", "state", "sweep-gate-loop")
+		return filepath.Join("Library", "Application Support", "attention-controller", "sweep-gate-loop")
 	}
-	return filepath.Join(home, ".claude", "state", "sweep-gate-loop")
+	return filepath.Join(home, "Library", "Application Support", "attention-controller", "sweep-gate-loop")
 }
 
 // WakeMissesConfig is one scan's input.

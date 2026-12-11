@@ -70,7 +70,9 @@ type Config struct {
 	// default `~/.claude/state/sweep-gate`). Deliberately flat.
 	StateDir string
 	// GateLoopStateDir holds the detached gate's per-subject heartbeats
-	// (`MANAGER_GATE_LOOP_STATE_DIR`, default `~/.claude/state/sweep-gate-loop`).
+	// (`MANAGER_GATE_LOOP_STATE_DIR`, default
+	// `~/Library/Application Support/attention-controller/sweep-gate-loop`, the
+	// controller's own root because its notify job is the folder's writer).
 	GateLoopStateDir string
 	// ProjectsDir holds the session transcripts the WORK SIGNAL reads
 	// (`MANAGER_TRANSCRIPT_PROJECTS_DIR`, default `~/.claude/projects`).

@@ -716,9 +716,15 @@ def main(argv=None):
 
     # A fixture root keeps every store under it; the real root is the only case where the
     # two moved files live in the service's own state tree.
+    #
+    # Compared normalised, not as raw strings: `--root ~/.claude/` (a trailing slash, a
+    # doubled separator, or a `..` segment) names the same tree, and a raw compare sent
+    # that spelling down the fixture branch — where the moved stores were cleared from
+    # under the fixture root instead, so `--confirm` printed `0 → 0` and changed nothing.
+    _real_claude = os.path.normpath(os.path.expanduser("~/.claude"))
     _service_root = (
         service_state_default()
-        if os.path.expanduser(args.root) == os.path.expanduser("~/.claude")
+        if os.path.normpath(os.path.expanduser(args.root)) == _real_claude
         else None
     )
     stores = Stores(args.root, service_root=_service_root)
