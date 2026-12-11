@@ -349,6 +349,12 @@ func (l *dirTranscriptLister) List(
 			continue
 		}
 		for _, entry := range entries {
+			// Checked per entry, not only per directory: one project directory can
+			// hold hundreds of transcripts, and a client that has gone should stop
+			// the walk where it stands.
+			if err := ctx.Err(); err != nil {
+				return nil, errors.Wrapf(ctx, err, "list transcripts under %s", projectsDir)
+			}
 			name := entry.Name()
 			if !strings.HasSuffix(name, ".jsonl") {
 				continue
