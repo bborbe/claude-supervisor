@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **every non-Go caller of `manager-liveness` and `fleet-keeper` is re-pointed to the Go subcommands.** `claude-wrapper manager-liveness --json` is new — one machine-readable object (state, detail, period, stopped, marker, arms, sessions, slug) that lets the Python importers delegate `is_subject_stopped`, `classify`, `observed_period`, `parse_arm_lines` and `manager_sessions` instead of re-implementing them; `claude-wrapper fleet-keeper --fleet-session` exposes the newest fleet-manager registration. The markdown, agents, server strings, launchd plists and the subprocess callers now name `claude-wrapper manager-liveness|fleet-keeper`, and `make test` builds a binary and exports `CLAUDE_WRAPPER_BIN` so the Python suite exercises the real port. `grep -rn 'manager-liveness\.py\|fleet-keeper\.py' scripts commands agents skills pkg main*.go server launchd` is empty. Task: 65f0a579-37b8-4c8e-a56a-b79c9d4af5f7
+
 ## v0.446.1
 
 - fix: **a sweep-gate pass no longer retains the whole vault's parsed task bodies, which had put GC at 75 % of the daemon's CPU.** `scanVaultTasks` now reads each page with `ReadTaskShallow` and keeps only its frontmatter plus the page path, and `tracked` reads a body only for the pages one subject admits — the shallow-then-full split `NewVaultSnapshotter` already makes per subject, and the one `ReadTaskShallow`'s own doc comment prescribes for a scan that only filters. Measured 2026-12-11 on pid `51667` (v0.445.0, 1,885 pages, 7 subjects): the shared snapshot held 225 MB of `sweepgate.ReadTask` in a 588 MB live heap, and `gcBgMarkWorker.func2` was 75.17 % of a 30 s CPU profile. `shared_scan_shallow_test.go` pins both halves — the snapshot carries no `ProgressHash`/`Met`, and a tracked page is still read in full. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6

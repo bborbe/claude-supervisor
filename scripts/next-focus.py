@@ -87,7 +87,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: a launchd job runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, where a bare
 #: `claude-wrapper` does not resolve and the reading would fail closed every tick.
 #: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
-#: overrides — the same convention `fleet-keeper.py` and `stalled-tab-restart.py` use.
+#: overrides — the same convention `fleet-keeper` and `stalled-tab-restart.py` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "~/.local/bin/claude-wrapper"
 )

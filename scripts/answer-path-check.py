@@ -7,7 +7,7 @@ A spawner that cannot answer must not open one, because the prompt outlives the 
 and dies on the 15-minute deny.
 
 ⚠️ **This adds no new counter — it asks the instrument the fleet already runs.**
-`scripts/manager-liveness.py --state` already answers "is this subject's manager loop
+`manager-liveness --state` already answers "is this subject's manager loop
 alive?" from evidence the manager leaves on disk at every re-arm. A second lock file
 written by a second writer would be exactly the two-counters defect this repo refuses
 everywhere else: the day one writer changes, the two disagree with no error on either.
@@ -31,7 +31,7 @@ session is. A session with no registration is not a manager, so it has no answer
 of its own to offer.
 
 ⚠️ **EVERY branch refuses.** No registration, an unreadable registration, a missing or
-broken `manager-liveness.py`, and any state that is not `OK` all refuse. A check that
+broken `manager-liveness`, and any state that is not `OK` all refuse. A check that
 failed open would open a headless worker whose every gate dies unanswered, which is the
 2026-09-20 stranding this rule exists to prevent.
 
@@ -58,7 +58,11 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIVENESS = os.path.join(HERE, "manager-liveness.py")
+#: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
+#: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 # ⚠️ `SUPERVISOR_WORKER_MANAGER_DIR` FIRST — it is the repo's established override for this
 # directory (`scripts/adopt-orphans.py:70`, `scripts/inbox.py:119`), and a reader that honours
 # a different name than the writer is how a relocated tree reads as "no registration" and
@@ -140,26 +144,26 @@ def liveness_state(subject, branch):
     """The subject's manager-liveness state word, or (None, reason)."""
     try:
         done = subprocess.run(
-            [sys.executable, LIVENESS, "--state", "--subject", subject, "--branch", branch],
+            [CLAUDE_WRAPPER, "manager-liveness", "--state", "--subject", subject, "--branch", branch],
             capture_output=True,
             text=True,
             timeout=20,
         )
     except (OSError, subprocess.SubprocessError) as err:
-        return None, f"manager-liveness.py could not run ({err})", None
+        return None, f"manager-liveness could not run ({err})", None
     # `--state` exits 0 whatever the state: the state IS the answer.
     if done.returncode != 0:
         return None, (
-            f"manager-liveness.py --state exited {done.returncode}: "
+            f"manager-liveness --state exited {done.returncode}: "
             f"{(done.stderr or done.stdout).strip()[:200]}"
         ), None
     first = (done.stdout or "").strip().split("\n")[0]
     if not first:
-        return None, "manager-liveness.py --state printed nothing", None
+        return None, "manager-liveness --state printed nothing", None
     state = first.split("\t")[0].strip()
     # ⚠️ The period comes from the SAME line, never from a second read of the cadence file.
     # Re-deriving the slug and path here would be a second implementation of a fact
-    # `manager-liveness.py` already owns, and the two would drift — the two-counters defect
+    # `manager-liveness` already owns, and the two would drift — the two-counters defect
     # this repo refuses everywhere else.
     return state, None, liveness_period(first)
 
