@@ -117,12 +117,15 @@ var _ = ginkgo.Describe("ParseStalledTabRows", func() {
 	})
 })
 
-// ⚠️ The two safety properties of this leg, asserted against its own wiring source.
+// ⚠️ The safety properties of this leg, asserted against its own wiring source.
 // `--allow-busy-lapse` is the operator's own judgement (ruled 2026-11-12) and the
-// tick must never carry it; `--dry-run` is mandatory because without it the script
-// acts on any row reading `idle` at call time.
+// tick must never carry it. `--dry-run` must not appear either: the Python script
+// never accepted it, so the tick's old argument made argparse exit 2 on every
+// stalled row and the leg reported `cannot-tell` for its whole population. The
+// unattended dry run is the leg's own first step now, and the tick reaches it
+// through `stalledtabs.NewRunner` rather than through a script path.
 var _ = ginkgo.Describe("the stalled-tabs wiring", func() {
-	ginkgo.It("never passes --allow-busy-lapse and always passes --dry-run", func() {
+	ginkgo.It("never passes --allow-busy-lapse, and drives the in-process leg", func() {
 		source, err := os.ReadFile(filepath.Join("..", "main_keepalive.go"))
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		// ⚠️ Comments are stripped first: this file's own comments NAME the
@@ -135,8 +138,12 @@ var _ = ginkgo.Describe("the stalled-tabs wiring", func() {
 			"the tick must never pass --allow-busy-lapse: that flag is the operator's own judgement",
 		)
 		gomega.Expect(strings.Contains(text, `"--dry-run"`)).To(
+			gomega.BeFalse(),
+			"the tick must not pass --dry-run: the script never accepted it, and the port's unattended path is a dry run by construction",
+		)
+		gomega.Expect(strings.Contains(text, "stalledtabs.NewRunner(")).To(
 			gomega.BeTrue(),
-			"the tick must always pass --dry-run, or the unattended restart becomes reachable",
+			"the tick must drive the in-process leg, not exec a deleted script",
 		)
 	})
 })

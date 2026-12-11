@@ -1,0 +1,1244 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package stalledtabs reports a stalled TAB worker's refusal and hands the
+// restart to the operator through ONE card — ported from
+// `scripts/stalled-tab-restart.py` with identical arguments, stdout and exit
+// codes.
+//
+// The fleet sweep already classifies a tab worker `stalled`. `restart-worker.py`
+// is the act, but it refuses `busy-target` — and a stalled session is
+// `busy`/`shell` BY DEFINITION, so the default invocation can never restart one.
+// The only lift is `--allow-busy-lapse`, and the operator ruled on 2026-11-12 that
+// an unattended round may not pass it: separating a lapse from a slow round is
+// their judgement, and a wrong call kills in-flight work.
+//
+// So this leg does two things and never a third:
+//
+//  1. REPORTS the refusal — it invokes `restart-worker.py --dry-run` and prints
+//     the token that invocation actually returned. `--dry-run` is load-bearing
+//     rather than cautious: without `--allow-busy-lapse` the leg still acts on a
+//     row that flipped to `idle` between the sweep and the call, so a live
+//     invocation would reintroduce the unattended restart the ruling forbids,
+//     through a timing window.
+//  2. HANDS THE RESTART OVER — when the refusal is `busy-target`, it posts ONE
+//     card (dedup `stuck-tab:<slug>:<generation>`) and, on the operator's
+//     `ANSWERED: restart it`, runs the real restart exactly once. Nothing else
+//     reaches `--restart-allow-busy`; there is no timer and no autonomous branch
+//     that does.
+//
+// Verdicts (first line of stdout), one token:
+//
+//	restart      the operator answered this session's card; the restart ran and was reported
+//	carded       the card was posted or is already open and unanswered
+//	capped       this task has been restarted twice with no progress; one escalation
+//	             card was posted and no third restart will run
+//	held         the session carries an operator hold; no act, and no card
+//	skipped      the refusal token was something other than `busy-target`; the token
+//	             is on the second line
+//	cannot-tell  a probe could not decide; report it and never act
+package stalledtabs
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	"golang.org/x/sys/unix"
+)
+
+// The six verdicts, spelled exactly as the Python's are.
+const (
+	// VerdictRestart — the operator answered; the restart ran and was reported.
+	VerdictRestart = "restart"
+	// VerdictCarded — the card was posted or is already open and unanswered.
+	VerdictCarded = "carded"
+	// VerdictCapped — the restart cap is spent and one escalation was posted.
+	VerdictCapped = "capped"
+	// VerdictHeld — the session carries an operator hold.
+	VerdictHeld = "held"
+	// VerdictSkipped — the row is not this leg's to act on this round.
+	VerdictSkipped = "skipped"
+	// VerdictCannotTell — a probe could not decide.
+	VerdictCannotTell = "cannot-tell"
+)
+
+// The card's two options, as literals because the answer is compared against
+// them. The operator's `ANSWERED:` carries the chosen content, and only
+// `restart it` may kill.
+const (
+	// OptionRestart is the only answer that may run the restart.
+	OptionRestart = "restart it"
+	// OptionLeave is the answer that must leave the worker alone.
+	OptionLeave = "leave it"
+)
+
+// RestartCap is two restarts with no progress — deliberately below
+// `worker-keepalive.py`'s RESUME_CAP of 3, because a stalled tab is LIVE where a
+// resume target is dead.
+const RestartCap = 2
+
+// Exit codes, identical to the Python's.
+const (
+	// ExitOK — the leg reached a verdict.
+	ExitOK = 0
+	// ExitRestartRefused — the answered restart was refused by the executor.
+	ExitRestartRefused = 1
+	// ExitUsage — the invocation could not be parsed.
+	ExitUsage = 2
+)
+
+// ActionName is the `action=` value this row writes in the daemon log. It is the
+// tick procedure's own name, not the script's filename, so the producer's line
+// and the tick's line are the same line.
+const ActionName = "stalled-tabs"
+
+// Deps is everything this package reads from outside itself. Zero values resolve
+// to the Python's own defaults, so a production caller passes DefaultDeps() and a
+// test passes its own seams.
+type Deps struct {
+	// StateDir is the per-task state root (`SUPERVISOR_STALLED_TAB_STATE`).
+	StateDir string
+	// RestartPath is `restart-worker.py`, used for the unattended dry-run probe.
+	RestartPath string
+	// AskPath is `attention-ask.py`, the card store's CLI.
+	AskPath string
+	// Wrapper is the absolute `claude-wrapper` binary that performs the real restart.
+	Wrapper string
+	// HoldsCmd is the hold probe, a list so a test can point it at a fake.
+	HoldsCmd []string
+	// PythonBin is the interpreter both Python helpers are run with.
+	PythonBin string
+	// SnapshotPath is the fleet snapshot the row source reads.
+	SnapshotPath string
+	// Now is the clock; nil means time.Now.
+	Now func() time.Time
+	// Run executes one child process. nil means the real exec.
+	Run func(ctx context.Context, name string, args ...string) (stdout, stderr string, code int, err error)
+}
+
+// DefaultDeps resolves every path from the environment and the home directory,
+// exactly as the Python does at import time.
+//
+// ⚠️ **`os.Getenv` here is the port's contract, not config drift.** These are the
+// Python's own environment overrides (`CLAUDE_WRAPPER_BIN`,
+// `SUPERVISOR_STALLED_TAB_STATE`, `FLEET_SNAPSHOT_PATH`), read at construction
+// time so a test can point the leg at a fake; the same shape ships as
+// `sessionholds.DefaultDeps`. This is not a k8s binary and binds no argument
+// struct.
+func DefaultDeps() Deps {
+	scripts := filepath.Join(homeDir(), ".claude", "plugins", "marketplaces",
+		"claude-supervisor", "scripts")
+	wrapper := os.Getenv("CLAUDE_WRAPPER_BIN")
+	if wrapper == "" {
+		wrapper = filepath.Join(homeDir(), ".local", "bin", "claude-wrapper")
+	}
+	state := os.Getenv("SUPERVISOR_STALLED_TAB_STATE")
+	if state == "" {
+		state = filepath.Join(homeDir(), ".claude", "state", "stalled-tab")
+	}
+	snapshot := os.Getenv("FLEET_SNAPSHOT_PATH")
+	if snapshot == "" {
+		snapshot = filepath.Join(homeDir(), ".claude", "state", "fleet-snapshot.json")
+	}
+	return Deps{
+		StateDir:     state,
+		RestartPath:  filepath.Join(scripts, "restart-worker.py"),
+		AskPath:      filepath.Join(scripts, "attention-ask.py"),
+		Wrapper:      wrapper,
+		HoldsCmd:     []string{wrapper, "session-holds"},
+		PythonBin:    "/opt/homebrew/bin/python3",
+		SnapshotPath: snapshot,
+		Now:          time.Now,
+	}
+}
+
+// homeDir is the operator's home, or "." when it cannot be resolved.
+func homeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return home
+}
+
+// resolved fills the zero-valued seams with their production implementations.
+func (d Deps) resolved() Deps {
+	defaults := DefaultDeps()
+	if d.StateDir == "" {
+		d.StateDir = defaults.StateDir
+	}
+	if d.RestartPath == "" {
+		d.RestartPath = defaults.RestartPath
+	}
+	if d.AskPath == "" {
+		d.AskPath = defaults.AskPath
+	}
+	if d.Wrapper == "" {
+		d.Wrapper = defaults.Wrapper
+	}
+	if len(d.HoldsCmd) == 0 {
+		d.HoldsCmd = []string{d.Wrapper, "session-holds"}
+	}
+	if d.PythonBin == "" {
+		d.PythonBin = defaults.PythonBin
+	}
+	if d.SnapshotPath == "" {
+		d.SnapshotPath = defaults.SnapshotPath
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Run == nil {
+		d.Run = execRun
+	}
+	return d
+}
+
+// Options is one invocation, exactly the Python's argparse surface.
+type Options struct {
+	// Vault is the vault root (`--vault`, required).
+	Vault string
+	// Task is the task page's stem (`--task`, required).
+	Task string
+	// Dir is the vault's tasks directory (`--dir`, default "25 Tasks").
+	Dir string
+	// SessionID is the stalled session (`--session-id`, required).
+	SessionID string
+	// StallCount is the sweep's reading; the row is only acted on at >= 2.
+	StallCount int
+}
+
+// RunCLI dispatches one invocation and returns its exit code. argv excludes the
+// program name. `probe` is not one of the Python's verbs: it is the producer SC2
+// requires — a Go command that emits this row's own `action=stalled-tabs result=…`
+// line, so the port is observable from outside the daemon.
+func RunCLI(ctx context.Context, deps Deps, argv []string, out, errOut io.Writer) int {
+	if len(argv) > 0 && argv[0] == "probe" {
+		err := Probe(ctx, deps)
+		fmt.Fprintln(out, ActionLine(err))
+		if err != nil {
+			return ExitUsage
+		}
+		return ExitOK
+	}
+	return Run(ctx, deps, argv, out, errOut)
+}
+
+// ActionLine renders the row's own producer line.
+//
+// `result=none` means the fleet snapshot read and parsed; `result=error` means it
+// did not, which is the flip the row's verification drives by breaking the Go
+// predicate.
+func ActionLine(err error) string {
+	if err == nil {
+		return fmt.Sprintf("action=%s result=none", ActionName)
+	}
+	return fmt.Sprintf("action=%s result=error reason=%s", ActionName, err.Error())
+}
+
+// Probe reports whether the leg's own input — the fleet snapshot — is readable
+// and parseable.
+//
+// ⚠️ **It is the predicate the row's verification breaks.** The tick reads this
+// same snapshot before it can classify a single row, so an unreadable snapshot is
+// exactly the state in which the leg is dead while a quiet `result=none` would
+// hide it.
+func Probe(ctx context.Context, deps Deps) error {
+	deps = deps.resolved()
+	raw, err := os.ReadFile(deps.SnapshotPath)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "read fleet snapshot %s failed", deps.SnapshotPath)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return errors.Wrapf(ctx, err, "parse fleet snapshot %s failed", deps.SnapshotPath)
+	}
+	if sessions, present := document["sessions"]; present {
+		if _, ok := sessions.(map[string]any); !ok {
+			return errors.Errorf(ctx, "fleet snapshot %s carries a non-object `sessions`",
+				deps.SnapshotPath)
+		}
+	}
+	return nil
+}
+
+// Run parses argv and runs one leg, returning its exit code.
+func Run(ctx context.Context, deps Deps, argv []string, out, errOut io.Writer) int {
+	deps = deps.resolved()
+	options, ok := parseArgs(argv)
+	if !ok {
+		fmt.Fprint(errOut, usage)
+		return ExitUsage
+	}
+	return Leg(ctx, deps, options, out)
+}
+
+// Leg runs one leg with already-parsed options.
+func Leg(ctx context.Context, deps Deps, options Options, out io.Writer) int {
+	deps = deps.resolved()
+	if options.StallCount < 2 {
+		// Not this leg's row. Printing a verdict rather than nothing keeps "the leg
+		// ran and found nothing" distinguishable from "the leg never ran".
+		fmt.Fprintln(out, VerdictSkipped)
+		fmt.Fprintf(out, "stall_count %d < 2\n", options.StallCount)
+		return ExitOK
+	}
+	if held, reason := isHeld(ctx, deps, options.SessionID); held {
+		fmt.Fprintln(out, VerdictHeld)
+		fmt.Fprintln(out, reason)
+		return ExitOK
+	}
+	return withLock(ctx, deps, options, out)
+}
+
+const usage = `usage: stalled-tab-restart [-h] --vault VAULT --task TASK [--dir DIR]
+                             --session-id SESSION_ID
+                             [--stall-count STALL_COUNT]
+
+Report a stalled tab worker's refusal and hand its restart to the operator
+through one card.
+
+options:
+  -h, --help            show this help message and exit
+  --vault VAULT
+  --task TASK           the task name (the page's stem)
+  --dir DIR             the vault's tasks directory
+  --session-id SESSION_ID
+  --stall-count STALL_COUNT
+                        the sweep's ` + "`stall_count`" + `; the row is only acted on at
+                        >= 2
+`
+
+// parseArgs reads the five flags, honouring both `--flag value` and `--flag=value`
+// exactly as argparse does.
+func parseArgs(argv []string) (Options, bool) {
+	options := Options{Dir: "25 Tasks"}
+	have := map[string]bool{}
+	for index := 0; index < len(argv); index++ {
+		arg := argv[index]
+		if arg == "-h" || arg == "--help" {
+			return options, false
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		if !strings.HasPrefix(name, "--") {
+			return Options{}, false
+		}
+		if !inline {
+			if index+1 >= len(argv) {
+				return Options{}, false
+			}
+			value = argv[index+1]
+			index++
+		}
+		switch name {
+		case "--vault":
+			options.Vault = value
+			have["vault"] = true
+		case "--task":
+			options.Task = value
+			have["task"] = true
+		case "--dir":
+			options.Dir = value
+		case "--session-id":
+			options.SessionID = value
+			have["session-id"] = true
+		case "--stall-count":
+			parsed, err := strconv.Atoi(value)
+			if err != nil {
+				return Options{}, false
+			}
+			options.StallCount = parsed
+		default:
+			// ⚠️ An unknown flag is a usage error, never silently ignored: the tick
+			// used to pass `--dry-run`, which this surface does not define, and
+			// argparse's refusal is what kept the leg honest about it.
+			return Options{}, false
+		}
+	}
+	if !have["vault"] || !have["task"] || !have["session-id"] {
+		return Options{}, false
+	}
+	return options, true
+}
+
+// state is one task's store entry.
+type state struct {
+	Restarts   int
+	ProgressAt *float64
+	Consumed   []string
+	Declined   bool
+	DeclinedAt *float64
+	Escalated  *int
+	CardItem   *string
+}
+
+// freshState is a task this leg has never seen.
+func freshState() state {
+	return state{Consumed: []string{}}
+}
+
+// answerValue strips the store's `{kind}: ` prefix.
+//
+// ⚠️ **The store does not print the bare label.** `attention-ask.py` renders an
+// answer through `describe_one`, whose shape is `{kind}: {value}` — so an option
+// click arrives as `option: restart it`. Comparing the raw content against
+// `restart it` never matches, and because the mismatch falls into the leave-it
+// branch, every operator approval is recorded as a decline and no restart ever
+// runs. The kind prefix is stripped here, once.
+func answerValue(content string) string {
+	content = strings.TrimSpace(content)
+	for _, kind := range []string{"option: ", "values: ", "text: "} {
+		if strings.HasPrefix(content, kind) {
+			return strings.TrimSpace(content[len(kind):])
+		}
+	}
+	return content
+}
+
+// slugFor is a filesystem-safe key for a task name, stable across rounds.
+func slugFor(task string) string {
+	var builder strings.Builder
+	for _, char := range strings.ToLower(task) {
+		switch {
+		case char >= 'a' && char <= 'z', char >= '0' && char <= '9',
+			char == '-', char == '_':
+			builder.WriteRune(char)
+		default:
+			builder.WriteRune('-')
+		}
+	}
+	cleaned := strings.Trim(builder.String(), "-")
+	if len(cleaned) > 60 {
+		cleaned = cleaned[:60]
+	}
+	if cleaned == "" {
+		return sha1Hex(task)[:12]
+	}
+	return cleaned
+}
+
+// sha1Hex is the Python's `hashlib.sha1(...).hexdigest()`.
+//
+// ⚠️ **SHA-1 here is a PATH KEY, not a cryptographic primitive** — it names the
+// per-vault state directory and the empty-slug fallback, and it must keep
+// producing the Python's exact bytes: the state path is derived from
+// `sha1(abspath(vault))[:10]`, so any other digest would orphan every existing
+// task's restart count and decline record on the first tick after this lands.
+// Nothing is authenticated or protected by it.
+func sha1Hex(value string) string {
+	sum := sha1.Sum([]byte(value))
+	return hex.EncodeToString(sum[:])
+}
+
+// statePath is this (vault, task) pair's store file.
+func statePath(deps Deps, options Options) string {
+	key := sha1Hex(absPath(options.Vault))[:10]
+	return filepath.Join(deps.StateDir, key, slugFor(options.Task)+".json")
+}
+
+// absPath is Python's `os.path.abspath`.
+func absPath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return absolute
+}
+
+// readState returns the store and "", or a zero state and the reason it could not
+// be read.
+//
+// ⚠️ **A present-but-unreadable store is NOT a fresh one.** Treating it as
+// `restarts: 0` would reset the cap on any corrupt write, which is the fail-open
+// direction: the cap exists to stop a restart loop, and a loop is exactly what a
+// silently-reset counter permits. Absence is genuinely fresh.
+func readState(deps Deps, options Options) (state, string) {
+	raw, err := os.ReadFile(statePath(deps, options))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return freshState(), ""
+		}
+		return state{}, fmt.Sprintf("state unreadable: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return state{}, fmt.Sprintf("state unreadable: %v", err)
+	}
+	restarts, ok := intField(document["restarts"], 0)
+	if !ok {
+		return state{}, fmt.Sprintf("state restarts is %s, not int", typeName(document["restarts"]))
+	}
+	consumed, ok := stringListField(document["consumed"])
+	if !ok {
+		return state{}, "state consumed is not a list of strings"
+	}
+	// ⚠️ `progress_at` is compared with `>` against a float mtime. A JSON-valid
+	// string (or list, or dict) raises there — an unhandled crash, not the
+	// fail-closed `cannot-tell` this store discipline requires. It is validated
+	// with the rest.
+	progressAt, ok := optionalFloatField(document["progress_at"])
+	if !ok {
+		return state{}, fmt.Sprintf("state progress_at is %s, not a number",
+			typeName(document["progress_at"]))
+	}
+	return state{
+		Restarts:   restarts,
+		ProgressAt: progressAt,
+		Consumed:   consumed,
+		Declined:   truthy(document["declined"]),
+		DeclinedAt: mustOptionalFloat(document["declined_at"]),
+		CardItem:   optionalStringField(document["card_item"]),
+		Escalated:  mustOptionalInt(document["escalated"]),
+	}, ""
+}
+
+// writeState stores one task's entry atomically, reporting whether it landed.
+//
+// **A failed write must stop the act, not be swallowed.** The consumed marker is
+// written BEFORE the restart precisely so one answer cannot become a loop.
+func writeState(deps Deps, options Options, entry state) bool {
+	path := statePath(deps, options)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return false
+	}
+	document := map[string]any{
+		"restarts":    entry.Restarts,
+		"progress_at": floatOrNil(entry.ProgressAt),
+		"consumed":    entry.Consumed,
+		"declined":    entry.Declined,
+		"declined_at": floatOrNil(entry.DeclinedAt),
+		"escalated":   intOrNil(entry.Escalated),
+		"card_item":   stringOrNil(entry.CardItem),
+	}
+	payload, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return false
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
+		return false
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return false
+	}
+	return true
+}
+
+// taskProgressStamp is the task page's mtime — the reset signal.
+func taskProgressStamp(options Options) *float64 {
+	directory := filepath.Join(options.Vault, options.Dir)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil
+	}
+	want := strings.ToLower(options.Task) + ".md"
+	for _, entry := range entries {
+		if strings.ToLower(entry.Name()) != want {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		seconds := float64(info.ModTime().UnixNano()) / 1e9
+		return &seconds
+	}
+	return nil
+}
+
+// The Python's own subprocess timeouts, per call site. A hung helper must read as
+// `cannot-tell`, never as a hung tick.
+const (
+	// HoldsTimeout is `is_held`'s 30 s.
+	HoldsTimeout = 30 * time.Second
+	// RefusalTimeout is `refusal`'s 120 s.
+	RefusalTimeout = 120 * time.Second
+	// CardTimeout is `post_card`, `poll_card` and `escalate`'s 60 s.
+	CardTimeout = 60 * time.Second
+)
+
+// runChild executes one child process under the Python's own timeout.
+func runChild(
+	ctx context.Context, deps Deps, timeout time.Duration, name string, args ...string,
+) (string, string, int, error) {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return deps.Run(callCtx, name, args...)
+}
+
+// isHeld answers `(held, reason)`. A probe that cannot decide reads as held —
+// never as clear.
+//
+// ⚠️ **A missing hold probe is unknown, not clear.** Posting a restart offer for
+// a session the operator has held is the act the hold exists to prevent, and the
+// card would sit there inviting it.
+func isHeld(ctx context.Context, deps Deps, sessionID string) (bool, string) {
+	if len(deps.HoldsCmd) == 0 || !fileExists(deps.HoldsCmd[0]) {
+		return true, "hold probe absent"
+	}
+	args := append(append([]string{}, deps.HoldsCmd[1:]...), "is-held", sessionID)
+	stdout, _, code, err := runChild(ctx, deps, HoldsTimeout, deps.HoldsCmd[0], args...)
+	if err != nil {
+		return true, "hold probe failed"
+	}
+	if code == 1 {
+		return false, ""
+	}
+	if reason := strings.TrimSpace(stdout); reason != "" {
+		return true, reason
+	}
+	return true, "held"
+}
+
+// refusal is `(exit_code, token, detail)` from the restart executor.
+//
+// Two mutually exclusive shapes, and the split IS the operator's 2026-11-12
+// ruling:
+//
+//   - unattended — `--reason lapse --dry-run`. The token is what the round
+//     reports; nothing is signalled, so a row that flipped to `idle` between the
+//     sweep and this call cannot be restarted by a round that was only trying to
+//     report a refusal.
+//   - answered — `--restart-allow-busy`. This is the ONE call site that may pass
+//     the lift, reached only from the operator's `ANSWERED:` on this session's
+//     own card.
+//
+// The token is read from the executor's OWN output, never composed here.
+func refusal(
+	ctx context.Context, deps Deps, sessionID string, dryRun, lift bool,
+) (code *int, token, detail string) {
+	var stdout, stderr string
+	var exit int
+	var err error
+	if dryRun {
+		// ⚠️ The DRY RUN still goes to the guard library, which keeps a `--dry-run`
+		// entry point for exactly this: it reports the token and signals nothing.
+		stdout, stderr, exit, err = runChild(ctx, deps, RefusalTimeout, deps.PythonBin,
+			deps.RestartPath, sessionID, "--reason", "lapse", "--dry-run")
+	} else {
+		args := []string{"--restart-session", sessionID, "--restart-reason", "lapse"}
+		if lift {
+			args = append(args, "--restart-allow-busy")
+		}
+		stdout, stderr, exit, err = runChild(ctx, deps, RefusalTimeout, deps.Wrapper, args...)
+	}
+	if err != nil {
+		return nil, VerdictCannotTell, err.Error()
+	}
+	if exit == 0 {
+		body := strings.TrimSpace(stdout)
+		if dryRun {
+			return &exit, "would-restart", body
+		}
+		// The `✅` line is what happened; the header above it names the session that
+		// DIED. A JSON reply has no such line and is reported verbatim.
+		lines := strings.Split(body, "\n")
+		for index := len(lines) - 1; index >= 0; index-- {
+			if line := strings.TrimSpace(lines[index]); strings.HasPrefix(line, "✅") {
+				return &exit, "ok", line
+			}
+		}
+		return &exit, "ok", body
+	}
+	if dryRun {
+		lines := strings.Split(strings.TrimSpace(stdout), "\n")
+		first := VerdictCannotTell
+		if len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
+			first = strings.TrimSpace(lines[0])
+		}
+		second := ""
+		if len(lines) > 1 {
+			second = strings.TrimSpace(lines[1])
+		}
+		return &exit, first, second
+	}
+	// A refusal answers `restart: daemon returned 400: {"error": {… "message":
+	// "<token>: <detail>"}}`, so the token is the first word of the message. An
+	// unparseable body keeps the raw text.
+	blob := stdout + stderr
+	token, detail = "restart-refused", strings.TrimSpace(blob)
+	if start := strings.Index(blob, "{"); start >= 0 {
+		var payload struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(blob[start:]), &payload) == nil && payload.Error.Message != "" {
+			detail = payload.Error.Message
+			token = strings.TrimSpace(strings.SplitN(detail, ":", 2)[0])
+			if token == "" {
+				token = "restart-refused"
+			}
+		}
+	}
+	return &exit, token, detail
+}
+
+// cardKey is the dedup key, carrying a generation so a repeat stall is re-asked.
+//
+// ⚠️ **A bare `stuck-tab:<slug>` would ask the operator once, ever.** The store
+// dedups on producer + key, so after the first card is answered and consumed, a
+// later stall of the same task would resolve to that same item and the operator
+// would never be asked again.
+//
+// ⚠️ **The generation is the RESTART count only — never the consumed count.**
+// Answering `leave it` consumes the card, which would change the key and mint a
+// fresh card on the very next round.
+func cardKey(task string, entry state) string {
+	return fmt.Sprintf("stuck-tab:%s:%d", slugFor(task), entry.Restarts)
+}
+
+// postCard posts ONE card for this session. Returns its item id, or "".
+func postCard(
+	ctx context.Context, deps Deps, options Options, tokenDetail string, entry state,
+) string {
+	if !fileExists(deps.AskPath) {
+		return ""
+	}
+	stdout, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+		"--dedup-key", cardKey(options.Task, entry),
+		// A stable producer id: the poster is not always the session that polls.
+		"--producer-id", "stalled-tab:"+slugFor(options.Task),
+		"--payload", fmt.Sprintf(
+			"STALLED TAB WORKER: %s (%s) has made no progress for 2+ sweeps. %s "+
+				"Restart it now? This starts a FRESH session bound to this task.",
+			options.Task, truncate(options.SessionID, 8), tokenDetail),
+		"--option", OptionRestart, "--option", OptionLeave,
+		"--recommend", OptionRestart, "--interrupt-class", "pick",
+	)
+	if err != nil || code != 0 {
+		return ""
+	}
+	// ⚠️ The id is on the `ITEM_ID:` line, and `post` prints a SECOND line (`POLL:
+	// python3 attention-ask.py poll <id>`) after it. Reading the last line yields
+	// that command, `poll` then answers `cannot-tell` forever, and the leg reports
+	// `carded` every round while never restarting anything.
+	for _, line := range strings.Split(stdout, "\n") {
+		if strings.HasPrefix(line, "ITEM_ID:") {
+			return strings.TrimSpace(line[len("ITEM_ID:"):])
+		}
+	}
+	return ""
+}
+
+// pollCard is `(verdict, content)` for this item.
+//
+// Only `ANSWERED` releases the gate. A declined or hidden card is NOT an answer,
+// and neither is a probe that failed.
+//
+// ⚠️ **`ANSWERED` alone is not permission to kill.** The caller compares
+// `content`.
+func pollCard(ctx context.Context, deps Deps, itemID string) (string, string) {
+	if itemID == "" || !fileExists(deps.AskPath) {
+		return VerdictCannotTell, ""
+	}
+	stdout, _, _, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "poll", itemID)
+	if err != nil {
+		return VerdictCannotTell, ""
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	head := ""
+	if len(lines) > 0 {
+		head = strings.TrimSpace(lines[0])
+	}
+	for _, word := range []string{"ANSWERED", "DECLINED", "HIDDEN", "OPEN"} {
+		if !strings.HasPrefix(head, word) {
+			continue
+		}
+		if word != "ANSWERED" {
+			return word, ""
+		}
+		if strings.HasPrefix(head, "ANSWERED:") {
+			return word, strings.TrimSpace(head[len("ANSWERED:"):])
+		}
+		return word, ""
+	}
+	return VerdictCannotTell, ""
+}
+
+// escalate posts one escalation card once the cap is spent.
+func escalate(ctx context.Context, deps Deps, options Options, restarts int) bool {
+	if !fileExists(deps.AskPath) {
+		return false
+	}
+	// The generation is the restart count, exactly as cardKey's is: after a
+	// progress reset the cap can be spent again, and a bare slug would resolve to
+	// the already-consumed escalation and never re-alert.
+	_, _, code, err := runChild(ctx, deps, CardTimeout, deps.PythonBin, deps.AskPath, "post",
+		"--dedup-key", fmt.Sprintf("stuck-tab-capped:%s:%d", slugFor(options.Task), restarts),
+		"--payload", fmt.Sprintf(
+			"STALLED TAB WORKER CAP: %s (%s) has been restarted %d times with no "+
+				"progress. No further restart will run automatically. This needs a person.",
+			options.Task, truncate(options.SessionID, 8), restarts),
+		"--option", "acknowledge", "--recommend", "acknowledge",
+		"--interrupt-class", "ack",
+	)
+	return err == nil && code == 0
+}
+
+// withLock serialises two rounds on one task before acting.
+//
+// ⚠️ **The store is a read-modify-write across a subprocess boundary.** Between
+// the read and the write this leg spawns the card store and the restart executor,
+// which takes seconds; two rounds overlapping on the same task would both read
+// `restarts: 0` and both restart the worker — the cap bypassed by timing rather
+// than by logic. A non-blocking lock makes the loser report `cannot-tell` and try
+// again next round.
+func withLock(ctx context.Context, deps Deps, options Options, out io.Writer) int {
+	lockPath := statePath(deps, options) + ".lock"
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o750); err != nil {
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintf(out, "the task lock could not be opened: %v\n", err)
+		return ExitOK
+	}
+	handle, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintf(out, "the task lock could not be opened: %v\n", err)
+		return ExitOK
+	}
+	defer handle.Close()
+	if err := unix.Flock(int(handle.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintln(out, "another round holds this task's lock")
+		return ExitOK
+	}
+	defer func() { _ = unix.Flock(int(handle.Fd()), unix.LOCK_UN) }()
+	return act(ctx, deps, options, out)
+}
+
+// act is one leg's whole decision, run under the task lock.
+func act(ctx context.Context, deps Deps, options Options, out io.Writer) int {
+	entry, stateError := readState(deps, options)
+	if stateError != "" {
+		// Fail closed: a corrupt store could hide a spent cap or a consumed card,
+		// and both of those exist to stop a restart.
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintln(out, stateError)
+		return ExitOK
+	}
+
+	stamp := taskProgressStamp(options)
+	if stamp != nil && entry.ProgressAt != nil && *stamp > *entry.ProgressAt {
+		// Progress since the last restart resets the cap — the same reset condition
+		// `worker-keepalive.py` uses.
+		entry.Restarts = 0
+		// ⚠️ A stale decline must not survive the generation change. Left in place,
+		// a `leave it` recorded at generation N silences every later episode that
+		// reaches N again — the leg goes permanently quiet on the one row it exists
+		// for.
+		entry.Declined = false
+		entry.DeclinedAt = nil
+		entry.Escalated = nil
+		// ⚠️ **Advance `progress_at` too, or this branch fires EVERY round.** The
+		// reset condition is `stamp > progress_at`; leaving it where it was keeps
+		// that true on the next round, so the reset re-runs, clears the decline
+		// again, and the card is re-posted forever after any progress following a
+		// restart.
+		entry.ProgressAt = stamp
+		if !writeState(deps, options, entry) {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintln(out, "the cap reset could not be recorded")
+			return ExitOK
+		}
+	}
+
+	code, token, detail := refusal(ctx, deps, options.SessionID, true, false)
+	if code == nil {
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintln(out, detail)
+		return ExitOK
+	}
+
+	if *code == 0 {
+		// A dry run that passes means the row is no longer busy — the stall cleared
+		// between the sweep and this call. Leave it.
+		fmt.Fprintln(out, VerdictSkipped)
+		fmt.Fprintln(out, "not-busy (the dry run would have restarted it)")
+		return ExitOK
+	}
+
+	if token != "busy-target" {
+		// Every other refusal is the row's answer for this round. The token is
+		// quoted from the invocation, never composed here.
+		fmt.Fprintln(out, VerdictSkipped)
+		fmt.Fprintln(out, token)
+		return ExitOK
+	}
+
+	if entry.Restarts >= RestartCap {
+		// ⚠️ **The escalation is remembered in OUR store, for the same reason a
+		// decline is:** the attention store's suppression is open-scoped, so once
+		// `acknowledge` is answered the fixed key mints a NEW card on the next round
+		// and the operator is re-alerted every tick. One escalation per spent cap.
+		if entry.Escalated != nil && *entry.Escalated == entry.Restarts {
+			fmt.Fprintln(out, VerdictCapped)
+			fmt.Fprintf(out, "%d restarts with no progress (already escalated)\n", entry.Restarts)
+			return ExitOK
+		}
+		// A failed escalation post must not print `capped` as though the operator had
+		// been told.
+		if !escalate(ctx, deps, options, entry.Restarts) {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintf(out, "%d restarts with no progress, and the escalation card "+
+				"could not be posted\n", entry.Restarts)
+			return ExitOK
+		}
+		restarts := entry.Restarts
+		entry.Escalated = &restarts
+		_ = writeState(deps, options, entry)
+		fmt.Fprintln(out, VerdictCapped)
+		fmt.Fprintf(out, "%d restarts with no progress\n", entry.Restarts)
+		return ExitOK
+	}
+
+	// ⚠️ The store's suppression is OPEN-scoped, so a `leave it` must live in our
+	// own store — otherwise the operator is re-asked every round. ⚠️ Anchored on
+	// the task page's mtime, not the restart generation. ⚠️ The flag and the mtime
+	// are BOTH needed: `declined_at` alone loses the decline when the page cannot be
+	// resolved.
+	if entry.Declined {
+		if entry.DeclinedAt == nil || stamp == nil || *stamp <= *entry.DeclinedAt {
+			fmt.Fprintln(out, VerdictCarded)
+			fmt.Fprintln(out, "the operator declined this episode and the task has not moved since")
+			return ExitOK
+		}
+	}
+
+	// ⚠️ Poll the card a PREVIOUS round posted, never the one this round just made:
+	// posting and polling in the same round can only read `OPEN`, and open-scoped
+	// dedup then mints a NEW item next round, so `ANSWERED` is unreachable.
+	item := ""
+	if entry.CardItem != nil {
+		item = *entry.CardItem
+	}
+	if item == "" || contains(entry.Consumed, item) {
+		item = postCard(ctx, deps, options, detail, entry)
+		if item == "" {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintln(out, "the card could not be posted")
+			return ExitOK
+		}
+		posted := item
+		entry.CardItem = &posted
+		if !writeState(deps, options, entry) {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintln(out, "the card id could not be recorded, so its answer could never be read")
+			return ExitOK
+		}
+		fmt.Fprintln(out, VerdictCarded)
+		fmt.Fprintf(out, "card %s posted; its answer is read next round\n", item)
+		return ExitOK
+	}
+
+	verdict, answer := pollCard(ctx, deps, item)
+	if verdict == "DECLINED" || verdict == "HIDDEN" {
+		// ⚠️ A terminal card must be SPENT, not re-polled: leaving `card_item` set
+		// makes every later round poll this dead item and never post or restart.
+		entry.Declined = true
+		entry.DeclinedAt = stamp
+		entry.CardItem = nil
+		if !writeState(deps, options, entry) {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintln(out, "the closed card could not be recorded")
+			return ExitOK
+		}
+		fmt.Fprintln(out, VerdictCarded)
+		fmt.Fprintf(out, "card %s closed as %s; not re-asked this episode\n", item, verdict)
+		return ExitOK
+	}
+	if verdict != "ANSWERED" {
+		fmt.Fprintln(out, VerdictCarded)
+		fmt.Fprintf(out, "card %s is %s\n", item, verdict)
+		return ExitOK
+	}
+
+	if contains(entry.Consumed, item) {
+		// Once per card, marked before the act: an answer must never become a loop.
+		fmt.Fprintln(out, VerdictCarded)
+		fmt.Fprintf(out, "card %s was already consumed\n", item)
+		return ExitOK
+	}
+
+	if answerValue(answer) != OptionRestart {
+		// `ANSWERED` alone is not permission to kill — the operator chose LEAVE.
+		entry.Consumed = append(entry.Consumed, item)
+		// Remembered in OUR store: the attention store drops the suppression once
+		// the card is answered.
+		entry.Declined = true
+		entry.DeclinedAt = stamp
+		// The card is spent, so the next episode posts a fresh one.
+		entry.CardItem = nil
+		if !writeState(deps, options, entry) {
+			fmt.Fprintln(out, VerdictCannotTell)
+			fmt.Fprintln(out, "the answer could not be recorded")
+			return ExitOK
+		}
+		fmt.Fprintln(out, VerdictCarded)
+		fmt.Fprintf(out, "card %s answered '%s' — not restarting\n", item, answer)
+		return ExitOK
+	}
+
+	entry.Consumed = append(entry.Consumed, item)
+	if !writeState(deps, options, entry) {
+		// ⚠️ The marker is written BEFORE the act. If it cannot be written, the act
+		// must not run: the card still reads `ANSWERED`, so a restart here would
+		// repeat every round.
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintln(out, "the restart could not be recorded, so nothing was restarted")
+		return ExitOK
+	}
+
+	// The real restart: the operator's answer IS the judgement the ruling requires,
+	// so this is the only call site that passes the lift.
+	code, token, detail = refusal(ctx, deps, options.SessionID, false, true)
+	if code == nil || *code != 0 {
+		// ⚠️ The cap is charged AFTER the restart, never before. A refused restart
+		// that still spent the cap would silently reduce how many attempts the
+		// operator gets for a failure they never caused.
+		fmt.Fprintln(out, VerdictCannotTell)
+		fmt.Fprintln(out, strings.TrimSpace(fmt.Sprintf("restart refused: %s %s", token, detail)))
+		return ExitRestartRefused
+	}
+
+	entry.Restarts++
+	entry.ProgressAt = stamp
+	// The generation advanced, so the previous episode's decline and escalation are
+	// spent, and its card is spent with them.
+	entry.Declined = false
+	entry.DeclinedAt = nil
+	entry.CardItem = nil
+	entry.Escalated = nil
+	if !writeState(deps, options, entry) {
+		// The consumed marker already landed, so this cannot become a loop; what is
+		// lost is the cap charge. Reported rather than swallowed.
+		fmt.Fprintln(out, VerdictRestart)
+		fmt.Fprintln(out, detail)
+		fmt.Fprintln(out,
+			"⚠️ the cap charge could not be recorded — the next round may allow one more")
+		return ExitOK
+	}
+	fmt.Fprintln(out, VerdictRestart)
+	fmt.Fprintln(out, detail)
+	return ExitOK
+}
+
+// execRun is the real child-process runner.
+//
+// ⚠️ **It logs nothing, on purpose.** The Python's `subprocess.run` calls logged
+// nothing either, and this package's contract is identical stdout — a log line
+// per child would be a behaviour change. The outcome is not lost: every verdict
+// this leg prints is derived from these calls, and the tick writes it as
+// `action=stalled-tabs result=…`.
+func execRun(
+	ctx context.Context, name string, args ...string,
+) (string, string, int, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	var stdout strings.Builder
+	var stderr strings.Builder
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	if err == nil {
+		return stdout.String(), stderr.String(), 0, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return stdout.String(), stderr.String(), -1,
+				errors.Wrapf(ctx, ctxErr, "run %s cancelled", name)
+		}
+		return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
+	}
+	return stdout.String(), stderr.String(), -1,
+		errors.Wrapf(ctx, err, "run %s failed: %s", name, strings.TrimSpace(stderr.String()))
+}
+
+// NewRunner builds the in-process `KeepaliveScriptRunner` the tick uses, so the
+// daemon calls this package instead of execing the script.
+//
+// It keeps the runner's `(stdout, code, err)` shape, so the row source is
+// unchanged apart from the constructor.
+func NewRunner(deps Deps) func(ctx context.Context, args ...string) (string, int, error) {
+	return func(ctx context.Context, args ...string) (string, int, error) {
+		var out strings.Builder
+		var errOut strings.Builder
+		code := Run(ctx, deps, args, &out, &errOut)
+		return out.String(), code, nil
+	}
+}
+
+// contains reports whether values holds want.
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+// truncate keeps the first n characters of value.
+func truncate(value string, n int) string {
+	if len(value) <= n {
+		return value
+	}
+	return value[:n]
+}
+
+// fileExists reports whether path is present.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// typeName names a JSON value's type the way the Python's error text does.
+func typeName(value any) string {
+	switch value.(type) {
+	case nil:
+		return "NoneType"
+	case string:
+		return "str"
+	case bool:
+		return "bool"
+	case float64:
+		return "float"
+	case []any:
+		return "list"
+	case map[string]any:
+		return "dict"
+	default:
+		return fmt.Sprintf("%T", value)
+	}
+}
+
+// intField reads a JSON integer, or fallback when the key is absent.
+func intField(value any, fallback int) (int, bool) {
+	if value == nil {
+		return fallback, true
+	}
+	number, ok := value.(float64)
+	if !ok {
+		return 0, false
+	}
+	if number != float64(int(number)) {
+		return 0, false
+	}
+	return int(number), true
+}
+
+// stringListField reads a JSON list of strings.
+func stringListField(value any) ([]string, bool) {
+	if value == nil {
+		return []string{}, true
+	}
+	items, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		text, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		values = append(values, text)
+	}
+	return values, true
+}
+
+// optionalFloatField reads a JSON number or null.
+func optionalFloatField(value any) (*float64, bool) {
+	if value == nil {
+		return nil, true
+	}
+	number, ok := value.(float64)
+	if !ok {
+		return nil, false
+	}
+	return &number, true
+}
+
+// mustOptionalFloat is optionalFloatField for a field the Python does not validate.
+func mustOptionalFloat(value any) *float64 {
+	number, ok := optionalFloatField(value)
+	if !ok {
+		return nil
+	}
+	return number
+}
+
+// optionalStringField reads a JSON string or null.
+func optionalStringField(value any) *string {
+	text, ok := value.(string)
+	if !ok {
+		return nil
+	}
+	return &text
+}
+
+// mustOptionalInt is intField for a field the Python does not validate.
+func mustOptionalInt(value any) *int {
+	number, ok := intField(value, 0)
+	if !ok {
+		return nil
+	}
+	return &number
+}
+
+// truthy is Python's truthiness for the `declined` flag.
+func truthy(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return typed
+	case string:
+		return typed != ""
+	case float64:
+		return typed != 0
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
+}
+
+// floatOrNil renders a pointer for the JSON document.
+func floatOrNil(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+// intOrNil renders a pointer for the JSON document.
+func intOrNil(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+// stringOrNil renders a pointer for the JSON document.
+func stringOrNil(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
