@@ -981,8 +981,8 @@ func newSessionCensusTickWith(
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Now:      now,
 		},
-		Tokens: sessioncensus.TokenCounter{Now: now},
-		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Tokens: &sessioncensus.TokenCounter{Now: now},
+		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
 		Kills: func() *int {
 			return sessioncensus.StartupKills(
 				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
