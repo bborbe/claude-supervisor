@@ -102,9 +102,11 @@ STORE_TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "3"))
 # for — `session_name`, `mode`, `owner`, `topic`, `task` — keyed by producer_id.
 # The store carries exactly the schema's fourteen fields, so the name a manager
 # reads off a row is joined from here, not fetched from the store.
-WATCHER_DIR = os.environ.get("ATTENTION_WATCHER_DIR") or os.path.expanduser(
-    "~/.claude/state/attention-watcher"
-)
+WATCHER_DIR = os.environ.get("ATTENTION_WATCHER_DIR") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "attention-watcher",
+))
 ENRICHED = os.path.join(WATCHER_DIR, "enriched")
 
 # The store's `answer_mechanism` enum is {message, permission, ack}; this
@@ -1780,9 +1782,11 @@ CAUSE_CLASSES = (CAUSE_OPERATOR, CAUSE_TASK, CAUSE_CLOCK, CAUSE_CAP, CAUSE_UNKNO
 FLAG_CARD_MISSING = "board-card-missing"
 FLAG_CARD_EXPIRED = "board-card-expired"
 
-CAUSE_STATE_DIR = os.environ.get("WHO_NEEDS_ME_STATE_DIR") or os.path.expanduser(
-    "~/.claude/state/who-needs-me"
-)
+CAUSE_STATE_DIR = os.environ.get("WHO_NEEDS_ME_STATE_DIR") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "who-needs-me",
+))
 CAUSE_STATE_PATH = os.path.join(CAUSE_STATE_DIR, "causes.json")
 
 # Distinct DAYS a class must recur before "no owning task" is worth raising. One
