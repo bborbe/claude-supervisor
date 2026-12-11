@@ -902,7 +902,11 @@ def resolve_tracked(vault: str, members: list[str]) -> list[dict]:
 # silently: a missing ledger is a legitimate empty answer, so nothing distinguishes it.
 # The ledger's home is `open-items.py`'s: `~/.claude/state/open-items`.
 OPEN_ITEMS_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR", "~/.claude/state/open-items")
+    os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "open-items",
+    )
 )
 CADENCE_INTERVAL_SECONDS = 15 * 60
 FROZEN_INTERVALS = 2

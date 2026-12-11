@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Per-session ledger of operator asks (manager loops: fleet-loop / manager-loop).
 
-Storage: ~/.claude/state/open-items/<session-id>.json — never hand-written, same
+Storage: $XDG_STATE_HOME/claude-supervisor/open-items/<session-id>.json (default
+`~/.local/state/…`) — never hand-written, same
 write discipline as fleet-snapshot.py (atomic tmp+rename, timestamps stamped here).
 
 Kinds:
@@ -101,7 +102,11 @@ import uuid
 
 KINDS = ("asked-of-me", "asked-of-you", "pushed")
 STATES = ("open", "closed")
-ROOT = os.path.expanduser("~/.claude/state/open-items")
+ROOT = os.path.expanduser(os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "open-items",
+))
 
 # A manager-loop tick summary filed as a `pushed` entry. Such a log is the manager's own
 # record, not a task filed on the operator's behalf, and it names no task — so `pushed`'s
