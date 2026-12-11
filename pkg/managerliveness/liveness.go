@@ -11,7 +11,7 @@
 // healthy one between ticks, so the manager leaves evidence on disk itself.
 // This package writes that evidence and checks it.
 //
-// Ported from `scripts/manager-liveness.py` with identical arguments, stdout,
+// Ported from `manager-liveness` with identical arguments, stdout,
 // stderr wording, exit codes and on-disk state (`<slug>.cadence` mtime,
 // `.arms`, `.tail`, `.session`, `.stopped`, `.reset`, `.sleeping`, `.hwm`,
 // `liveness-pending.json`, `liveness-notified.json`). The long rationale for

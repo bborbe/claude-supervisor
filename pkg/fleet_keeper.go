@@ -40,7 +40,7 @@ const (
 )
 
 // FleetKeeperVerdict is one word the keeper prints on its own FIRST output line
-// via `report()` in `fleet-keeper.py`.
+// via `report()` in `fleet-keeper`.
 //
 // ⚠️ The exit code is NOT the contract. The keeper exits `1` for three different
 // verdicts — `reported` (a card was raised), `cannot-tell` (it could not decide
@@ -103,7 +103,7 @@ func (v FleetKeeperVerdict) String() string {
 
 // FleetCheck runs the keepalive and reports its output and exit code.
 //
-// The predicate stays in `fleet-keeper.py` for this iteration: the 18/38/51 min
+// The predicate stays in `fleet-keeper` for this iteration: the 18/38/51 min
 // settle measurement above is encoded there, and a second implementation of
 // "how stale is too stale" would drift from the one the operator's ruling was
 // made against.

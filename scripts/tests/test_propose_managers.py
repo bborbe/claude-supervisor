@@ -263,12 +263,14 @@ class LivenessOkTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.module = pm._liveness()
-        self.original = self.module.STATE_DIR
-        self.module.STATE_DIR = self.tmp.name
+        self._saved = os.environ.get("MANAGER_LIVENESS_STATE_DIR")
+        os.environ["MANAGER_LIVENESS_STATE_DIR"] = self.tmp.name
 
     def tearDown(self):
-        self.module.STATE_DIR = self.original
+        if self._saved is None:
+            os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
+        else:
+            os.environ["MANAGER_LIVENESS_STATE_DIR"] = self._saved
         self.tmp.cleanup()
 
     def write(self, name, ext, body):
@@ -278,21 +280,21 @@ class LivenessOkTest(unittest.TestCase):
         return path
 
     def test_a_fresh_cadence_reads_ok_and_suppresses(self):
-        self.write(self.module.slug("A Goal", "goal"), "cadence", "300")
+        self.write(pm._slug("A Goal", "goal"), "cadence", "300")
         self.assertTrue(pm._liveness_ok("A Goal", "goal"))
 
     def test_no_record_reads_unarmed_and_does_not_suppress(self):
         self.assertFalse(pm._liveness_ok("A Goal", "goal"))
 
     def test_an_old_record_reads_stale_and_does_not_suppress(self):
-        path = self.write(self.module.slug("A Goal", "goal"), "cadence", "300")
+        path = self.write(pm._slug("A Goal", "goal"), "cadence", "300")
         old = 1_000_000
         os.utime(path, (old, old))
         self.assertFalse(pm._liveness_ok("A Goal", "goal"))
 
     def test_a_stopped_marker_does_not_suppress(self):
-        self.write(self.module.slug("A Goal", "goal"), "cadence", "300")
-        self.write(self.module.slug("A Goal", "goal"), "stopped", "")
+        self.write(pm._slug("A Goal", "goal"), "cadence", "300")
+        self.write(pm._slug("A Goal", "goal"), "stopped", "")
         self.assertFalse(pm._liveness_ok("A Goal", "goal"))
 
     def test_an_unknown_branch_is_a_refusal_not_a_traceback(self):

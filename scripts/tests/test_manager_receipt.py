@@ -702,8 +702,8 @@ class Receipt(unittest.TestCase):
 
         # The claim this task repairs, asserted rather than written in prose: the
         # receipt's limit IS the liveness limit for the same subject.
-        ml = self.m.liveness()
-        self.assertEqual(limit, ml.observed_period("goal--recurring-operator-gates") + ml.SLACK)
+        view = self.m._liveness_json("--slug", "goal--recurring-operator-gates")
+        self.assertEqual(limit, view["period"] + view["slack"])
 
     def test_an_already_prefixed_slug_is_not_prefixed_again(self):
         """A fleet round puts its own branch on the receipt slug, so the period must come

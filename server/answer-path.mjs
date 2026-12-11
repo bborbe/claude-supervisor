@@ -9,7 +9,7 @@
 //
 // ⚠️ **ONE PROBE, AND IT IS NOT NEW.** `scripts/answer-path-check.py` resolves this
 // session's own subject and branch from `~/.claude/state/worker-manager/<session-id>.json`
-// and asks `scripts/manager-liveness.py --state` — the instrument the fleet already runs at
+// and asks `manager-liveness --state` — the instrument the fleet already runs at
 // every manager re-arm. A second lock file written here would be the two-counters defect
 // this repo refuses everywhere else: the day one writer changes, the two disagree with no
 // error on either. So this module owns the CALL, never a second observable.
@@ -116,9 +116,9 @@ export function runProbe(sessionId, { path = PROBE_PATH, exec = spawnSync } = {}
 export function answerPathRefusal({ opensInteractive, sessionId, probe = runProbe }) {
   if (opensInteractive) return null
   if (!sessionId) {
-    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: scripts/answer-path-check.py (manager-liveness.py --state). ${ANSWER_PATH_REMEDY_AGENT}.`
+    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: scripts/answer-path-check.py (manager-liveness --state). ${ANSWER_PATH_REMEDY_AGENT}.`
   }
   const { ok, detail } = probe(sessionId)
   if (ok) return null
-  return `refusing a headless spawn: ${detail}. Probe: scripts/answer-path-check.py (manager-liveness.py --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
+  return `refusing a headless spawn: ${detail}. Probe: scripts/answer-path-check.py (manager-liveness --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
 }

@@ -23,9 +23,9 @@
   Reload after an upgrade:
     launchctl kickstart -k gui/$UID/com.bborbe.fleet-keeper
 
-  The script path is the marketplace clone, not a version-pinned cache dir, for the same
-  reason `fleet-digest-notify-tick.sh` uses it: a cache path would pin the agent to one
-  release and silently run stale code after every upgrade.
+  The entry point is the `claude-wrapper` cask symlink (`/opt/homebrew/bin/claude-wrapper`),
+  which the `fleet-keeper` subcommand runs as one tick. It moves with the cask upgrade, so
+  the agent never pins to one release and never runs stale code after an upgrade.
 -->
 <plist version="1.0">
 <dict>
@@ -34,8 +34,8 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/python3</string>
-        <string>/Users/bborbe/.claude/plugins/marketplaces/claude-supervisor/scripts/fleet-keeper.py</string>
+        <string>/opt/homebrew/bin/claude-wrapper</string>
+        <string>fleet-keeper</string>
     </array>
 
     <!--
