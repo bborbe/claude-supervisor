@@ -982,7 +982,7 @@ func newSessionCensusTickWith(
 			Now:      now,
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
-		Fleet:  sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
+		Fleet:  &sessioncensus.FleetReader{Now: now, Runner: sessioncensus.ExecCommandRunner{}},
 		Kills: func() *int {
 			return sessioncensus.StartupKills(
 				expandHome("~/Library/Logs/claude-wrapper/stderr.log"), now.Now().Time(),
