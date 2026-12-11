@@ -8,11 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.447.1
+## Unreleased
 
 - fix: **`claude-wrapper` sends `X-Gateway-Secret` on its vault-api reads, so a gate-enabled vault-api stops answering 401 and the flagged tick reads rows again.** `HTTPVaultAPIClient` gained a `GatewaySecret` field, read once from `GATEWAY_SECRET` at construction (`VaultAPIClientFromEnv`) and set as the header in `get()` only when non-empty — an unset value leaves the header off, so a secret-free vault-api keeps answering. Measured 2026-12-10: with vault-api's gate on 21:34–22:10 every read answered 401, `rows_age` grew 10m32s → 40m31s, and no `auto-close … kind=topic` line appeared, so the whole held/deferred auto-close was blind. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main.go`, `main_jobs.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: ee9fa1e6-2c6a-433f-8a13-186e8dac4f1d
 
-## v0.447.0
+## v0.447.1
 
 - fix: **a sweep-gate pass reads the open cards once, not once per subject.** `OpenCards` rebuilds a map over the whole event log and filters it, and every subject's card build asked for the same list: measured 2026-12-11 on pid `74020`, it was **595 MB cum of a 122 MB/s `alloc_space` rate — 24 % of the daemon's allocation**, the largest single term, while `sweepgate.Tick`'s own share of CPU was 1.78 %. `TickRunner.tickOnce` now creates one `cardsMemo` per pass and sets it on every subject's config, so `OpenCards` answers the pass's first read for the rest of the pass; a one-shot caller passes no memo and reads as before. `cards_memo_test.go` pins all three: the memo is served without touching the feed, the first call fills it and the second answers the same list, and a nil memo still reads per call. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6
 
