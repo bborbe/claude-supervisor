@@ -47,8 +47,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat-state.py", "busy"],
+            "command": "claude-wrapper",
+            "args": ["heartbeat-state", "busy"],
             "timeout": 5
           }
         ]
@@ -59,8 +59,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat-state.py", "idle"],
+            "command": "claude-wrapper",
+            "args": ["heartbeat-state", "idle"],
             "timeout": 5
           }
         ]
@@ -91,8 +91,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat-state.py", "waiting-on-operator"],
+            "command": "claude-wrapper",
+            "args": ["heartbeat-state", "waiting-on-operator"],
             "timeout": 5
           }
         ]
@@ -103,8 +103,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/heartbeat-state.py", "clear"],
+            "command": "claude-wrapper",
+            "args": ["heartbeat-state", "clear"],
             "timeout": 5
           }
         ]
