@@ -1861,6 +1861,15 @@ func parkToolDefinitions() []any {
 						"selection, and the child's schema rejects `answers: null`.",
 					"additionalProperties": map[string]any{"type": "string"},
 				},
+				"message": stringProp(
+					"Text the deny delivers to the worker. On a question-kind park this is " +
+						"the only field that reaches it — a deny takes the message arm, so " +
+						"`answers` is dropped and an empty message arrives as the bare " +
+						"`denied by claude-wrapper`. Prefix it with the voice that answered: " +
+						"`Manager answer, via supervisor: <option>` for your own decision. " +
+						"When `answers` is given and this is omitted, the chosen label is " +
+						"folded into a `Manager answer, via supervisor: <label>` message.",
+				),
 			},
 			"agent_id", "request_id", "behavior"),
 		toolDef(ToolAwaitPermission,
