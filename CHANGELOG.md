@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.445.1
+## Unreleased
 
 - fix: **`claude-wrapper` sends `X-Gateway-Secret` on its vault-api reads, so a gate-enabled vault-api stops answering 401 and the flagged tick reads rows again.** `HTTPVaultAPIClient` gained a `GatewaySecret` field, read once from `GATEWAY_SECRET` at construction (`VaultAPIClientFromEnv`) and set as the header in `get()` only when non-empty — an unset value leaves the header off, so a secret-free vault-api keeps answering. Measured 2026-12-10: with vault-api's gate on 21:34–22:10 every read answered 401, `rows_age` grew 10m32s → 40m31s, and no `auto-close … kind=topic` line appeared, so the whole held/deferred auto-close was blind. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main.go`, `main_jobs.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: ee9fa1e6-2c6a-433f-8a13-186e8dac4f1d
+
+## v0.445.1
+
 - fix: **`--state` prefers the page's `running` over a `.stopped` marker.** `classify()` decided STOPPED from the marker alone, so the lapse detector reported a re-armed subject as stood down — measured on the deployed build: a goal with `running: true` and a stale marker read `STOPPED`. `state()` now reads the page through the same `page_path` seam `defer_date` uses and passes `(value, present)` into `classify`, where an explicit true outranks the marker, an explicit false stops, and an absent value leaves the marker deciding.
 
 ## v0.445.0
