@@ -215,6 +215,26 @@ var _ = ginkgo.Describe("rejects a traversal subject", func() {
 		ginkgo.Entry("empty", ""),
 	)
 
+	// The flat primary's directory is the PARENT of <StateDir>/vaults, so a naive
+	// Rel answers "..". Reporting that as a family name would name a family that
+	// does not exist — and scoping a second read by it resolves the flat directory
+	// again, which is how the verdict route paired one vault's rows with another's
+	// digest.
+	ginkgo.It("names no family for a flat primary path", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		flat := filepath.Join(stateDir, "parity-topic.rows.json")
+
+		gomega.Expect(FamilyFromPath(Config{StateDir: stateDir}, flat)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("names the family of a per-vault path", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		perVault := filepath.Join(stateDir, "vaults", "private-personal", "parity-topic.rows.json")
+
+		gomega.Expect(FamilyFromPath(Config{StateDir: stateDir}, perVault)).
+			To(gomega.Equal("private-personal"))
+	})
+
 	// The flat primary is returned when nothing exists, so the caller's own stat
 	// fails and its "nothing has written this" reason survives.
 	ginkgo.It("returns the flat primary when no candidate exists", func() {

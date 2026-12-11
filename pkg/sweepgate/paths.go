@@ -215,14 +215,17 @@ func WithFamilyOutput(ctx context.Context, cfg Config, family string) (Config, e
 // FamilyFromPath names the family a resolved reader path belongs to, or "" when
 // the path is the flat primary.
 //
-// The handler answers with this so a caller that did not pin `?vault=` can still
-// tell which family served it — the "newest wins" rule is deterministic, but a
-// reader must not have to infer the winner from a path it never sees.
+// The flat primary is `<StateDir>/<slug>.<suffix>`, whose directory is the PARENT
+// of `<StateDir>/vaults`, so `filepath.Rel` answers `..` for it. That is not a
+// family name and must not be reported as one: a caller echoing the answer would
+// name a family that does not exist, and a caller scoping a second read by it
+// would resolve `<StateDir>/vaults/..`, i.e. the flat directory again.
 func FamilyFromPath(cfg Config, path string) string {
-	dir := filepath.Dir(path)
-	parent := filepath.Join(cfg.StateDir, "vaults")
-	rel, err := filepath.Rel(parent, dir)
-	if err != nil || rel == "." || strings.ContainsRune(rel, filepath.Separator) {
+	rel, err := filepath.Rel(filepath.Join(cfg.StateDir, "vaults"), filepath.Dir(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	if strings.ContainsRune(rel, filepath.Separator) {
 		return ""
 	}
 	return rel

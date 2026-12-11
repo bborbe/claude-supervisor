@@ -245,6 +245,32 @@ var _ = Describe("SweepVerdict", func() {
 		Expect(rec.Body.String()).To(ContainSubstring(`"recorded_at":`))
 	})
 
+	// Rows and state must resolve in the SAME family: resolved independently, each
+	// picks its own newest file, and the answer pairs one vault's classification
+	// with another vault's digest — a verdict about neither. Here the rows are
+	// fresh in family A and the only state sits in family B, so the correct answer
+	// is a refusal, never B's digest.
+	It("never pairs one family's rows with another family's digest", func() {
+		dir := GinkgoT().TempDir()
+		cfg := sweepgate.Config{StateDir: dir, Interval: time.Minute}
+		cfg.Subject = "S"
+		ctx := context.Background()
+		rowsDir := filepath.Join(dir, "vaults", "private-personal")
+		Expect(os.MkdirAll(rowsDir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(rowsDir, "s.rows.json"), []byte("[]"), 0o600)).To(Succeed())
+		stateDir := filepath.Join(dir, "vaults", "seibert-brogrammers")
+		Expect(os.MkdirAll(stateDir, 0o700)).To(Succeed())
+		Expect(sweepgate.SaveStored(ctx, filepath.Join(stateDir, "s.json"), sweepgate.State{
+			Topic:  "S",
+			Digest: "digest-from-b",
+		})).To(Succeed())
+
+		rec := serveSweepVerdict(http.MethodGet, "/api/1.0/sweep/verdict?subject=S", cfg)
+
+		Expect(rec.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(rec.Body.String()).NotTo(ContainSubstring("digest-from-b"))
+	})
+
 	// A stale verdict served as current is the mislabelling the rows route
 	// already refuses; this route must not reintroduce it.
 	It("answers 503 when the cached rows are past the bound", func() {

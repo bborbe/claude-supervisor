@@ -263,6 +263,20 @@ func SweepVerdict(base sweepgate.Config) http.Handler {
 		// gate's state under its own `<StateDir>/vaults/<vault>` root, and this
 		// route is built from the flags alone, so the primary path alone answers
 		// 503 for every subject on the live fleet.
+		//
+		// ⚠️ Scope the state read to the family the ROWS came from. Resolving the
+		// two independently lets the rows land on one family and the state on
+		// another — each picks its own newest file — and the answer then pairs one
+		// vault's classification with another vault's digest. That is a verdict
+		// about neither.
+		if family := sweepgate.FamilyFromPath(cfg, rowsPath); family != "" {
+			scoped, scopeErr := sweepgate.WithFamilyOutput(ctx, cfg, family)
+			if scopeErr != nil {
+				writeError(resp, http.StatusInternalServerError, scopeErr)
+				return
+			}
+			cfg = scoped
+		}
 		statePath, err := sweepgate.StatePathForRead(ctx, cfg, subject)
 		if err != nil {
 			writeError(resp, http.StatusInternalServerError, err)
