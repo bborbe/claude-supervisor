@@ -36,15 +36,23 @@ const sandboxProfile = `(version 1)
 
 var pidPattern = regexp.MustCompile(`pid \d+`)
 
-// TestEveryFixtureUnderSandbox runs the BUILT cmd/close-worker binary against every
-// captured fixture with Python made unreachable.
-func TestEveryFixtureUnderSandbox(t *testing.T) {
+// TestEveryFixtureThroughTheBuiltBinary runs the BUILT cmd/close-worker binary
+// against every captured fixture.
+//
+// Where `sandbox-exec` exists (macOS) the run is wrapped in a profile that denies
+// Python exec, so a surviving shell-out fails rather than passes. It is NOT
+// required: the Go close path names no interpreter at all, and a Linux CI runner
+// has no sandbox-exec — a hard requirement there failed the whole suite for a
+// property this test does not need to prove twice.
+func TestEveryFixtureThroughTheBuiltBinary(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "close-worker")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		t.Fatalf("build cmd/close-worker: %v", err)
 	}
+
+	prefix := sandboxPrefix(t)
 
 	paths, err := filepath.Glob("../../pkg/managerfleet/testdata/close/*.json")
 	if err != nil || len(paths) == 0 {
@@ -55,13 +63,28 @@ func TestEveryFixtureUnderSandbox(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(path), ".json")
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runFixtureUnderSandbox(t, bin, path, name)
+			runFixture(t, prefix, bin, path, name)
 		})
 	}
 }
 
-// TestSandboxDeniesPython proves the profile is not a no-op: without this, the
-// fixture run above would pass under a sandbox that allows everything, and the
+// sandboxPrefix is the command prefix that runs a binary under the denying profile,
+// or nil where sandbox-exec is absent.
+func sandboxPrefix(t *testing.T) []string {
+	t.Helper()
+	if _, err := exec.LookPath("sandbox-exec"); err != nil {
+		return nil
+	}
+	profile := filepath.Join(t.TempDir(), "close.sb")
+	if err := os.WriteFile(profile, []byte(sandboxProfile), 0o600); err != nil {
+		t.Fatalf("write sandbox profile: %v", err)
+	}
+	// `-f` is the profile FILE; `-p` takes the profile text inline.
+	return []string{"sandbox-exec", "-f", profile}
+}
+
+// TestSandboxDeniesPython proves the profile is not a no-op: without this, a
+// sandboxed run would pass under a profile that allows everything, and the
 // "Python unreachable" claim would be decoration.
 func TestSandboxDeniesPython(t *testing.T) {
 	python, err := exec.LookPath("python3")
@@ -73,13 +96,16 @@ func TestSandboxDeniesPython(t *testing.T) {
 		t.Fatalf("write sandbox profile: %v", err)
 	}
 	cmd := exec.Command("sandbox-exec", "-f", profile, python, "-c", "print(1)")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
+	out, runErr := cmd.CombinedOutput()
+	if _, lookErr := exec.LookPath("sandbox-exec"); lookErr != nil {
+		t.Skip("no sandbox-exec on this host")
+	}
+	if runErr == nil {
 		t.Fatalf("sandbox allowed python to run:\n%s", out)
 	}
 }
 
-func runFixtureUnderSandbox(t *testing.T, bin, path, name string) {
+func runFixture(t *testing.T, prefix []string, bin, path, name string) {
 	t.Helper()
 
 	raw, err := os.ReadFile(path)
@@ -105,19 +131,15 @@ func runFixtureUnderSandbox(t *testing.T, bin, path, name string) {
 	vault := newFakeVaultAPI(t, fixture.Env)
 	storeURL := newFakeStore(t, fixture.Env)
 
-	profile := filepath.Join(t.TempDir(), "close.sb")
-	if err := os.WriteFile(profile, []byte(sandboxProfile), 0o600); err != nil {
-		t.Fatalf("write sandbox profile: %v", err)
-	}
-
-	args := make([]string, 0, len(fixture.Args)+2)
-	// `-f` is the profile FILE; `-p` takes the profile text inline.
-	args = append(args, "-f", profile, bin)
+	args := make([]string, 0, len(prefix)+len(fixture.Args)+1)
+	args = append(args, prefix...)
+	args = append(args, bin)
 	for _, arg := range fixture.Args {
 		args = append(args, strings.ReplaceAll(arg, "{root}", root))
 	}
 
-	cmd := exec.Command("sandbox-exec", args...)
+	// The prefix is empty where sandbox-exec is absent, so args[0] is the binary.
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = []string{
 		"HOME=" + t.TempDir(),
 		"PATH=/usr/bin:/bin",
