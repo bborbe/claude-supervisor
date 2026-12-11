@@ -952,12 +952,19 @@ is the script's own `--record` counter (three per 30 minutes), because `worker-k
 verdict returns `jump` for exactly these rows and never reaches its `crash-loop` branch.
 
 
-## The session roster — `fleet-sessions.py`
+## The session roster — `claude-wrapper fleet-sessions`
 
-`scripts/fleet-sessions.py` prints one row per session transcript on the machine, newest
+`claude-wrapper fleet-sessions` prints one row per session transcript on the machine, newest
 first. It is an **input** to the sweep table above, not the sweep table itself: the manager
 commands join it to `ListAgents` on the session id and re-render. The roster is always every
 project, with no scope to pass.
+
+⚠️ **The Go subcommand is the caller's entry point; `scripts/fleet-sessions.py` stays in the
+tree until its last library loader moves.** Six Python scripts import it as a module
+(`answer-tier.py`, `escalation-manager.py`, `fleet-board.py`, `gate-answer-check.py`,
+`who-needs-me.py`, `orphan-candidates.py`), so the file cannot be deleted while they remain —
+but no caller should invoke it. The port is parity-asserted against
+`testdata/cmdhelpers/fleet_sessions.json`, captured from the Python before any deletion.
 
 ```
 LAST-ACTIVE  PROJECT      LIVE SESSION    WORKING ON                              SPAWN MODE  ATTRIBUTION
