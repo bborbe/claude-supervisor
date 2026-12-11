@@ -56,6 +56,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: split the global `-sweep-gate-topics` on commas, not semicolons — the family expansion received the whole list as one topic, so the daemon logged `configured=1` and five configured subjects were never ticked (their sweep routes answered 503)
+- fix: **a fleet-fallback park wake no longer claims "a worker you spawned", and the record now says why it fell back.** `ParkWakeMessageText` hard-coded that phrase for every recipient, so a fleet manager woken because the roster yielded no live spawner was told it had spawned a worker its own `own-park-check` refuses — measured 2026-12-11, 4 delivered wakes to one fleet session, every one refused. The text is now recipient-aware: `ParkWakeMessageText(worker, gate)` keeps the claim for the spawner, and the new `ParkWakeSpawnerlessMessageText` names the worker, the gate and the fallback reason without it. `noParentAnswer` also stopped discarding the reason token when a fleet session exists — it returns it alongside the fallback, and `WakeRecord` carries it in a new `reason` field, so a `delivered` fallback is distinguishable from a `delivered` spawner wake. That indistinguishability is what made the originating row read as a routing-filter defect. Routing itself is unchanged: `resolveManager` already returned the roster's recorded spawner when live and fell back to fleet only when it was not. Change set: `pkg/park_wake.go`, `pkg/park_wake_test.go`, `CHANGELOG.md`. Task: 9737e75e-aba5-49b5-8cab-85edaba6345f
 
 ## v0.450.5
 
