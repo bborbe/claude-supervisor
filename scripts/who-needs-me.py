@@ -2323,12 +2323,10 @@ def provenance_of(rec):
     return f"{host}:{cwd} · {tool}"
 
 
-# The reader and the answering arm ship in the same plugin, so the handover resolves the
-# script exactly as a command does: `CLAUDE_PLUGIN_ROOT` when set, the marketplace clone
-# otherwise. Measured 2026-09-25 — the variable is EMPTY in a command's Bash, so the
-# fallback is the branch that actually fires.
-ANSWER_SCRIPT = ("${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/"
-                 "claude-supervisor}/scripts/attention-answer.py")
+# The answering arm is the Go subcommand (`claude-wrapper attention-answer`), so the
+# handover names the binary and not a script path: the reader and the answerer ship in
+# the same release, and the wrapper is on PATH wherever the reader runs.
+ANSWER_SCRIPT = "claude-wrapper attention-answer"
 
 
 def answer_handover(rec):
@@ -2369,7 +2367,7 @@ def answer_handover(rec):
         return ""
     item = rec.get("store_item_id")
     if item:
-        cmd = f"answer: python3 {ANSWER_SCRIPT} answer {item}"
+        cmd = f"answer: {ANSWER_SCRIPT} answer {item}"
         return cmd + " --decision allow|deny" if kind == "permission" else cmd
     log_id = rec.get("item_id")
     if not log_id:
@@ -2378,7 +2376,7 @@ def answer_handover(rec):
         return ("answer_permission: no store record for this card — take the request id "
                 "from pending_permissions / GET /api/1.0/sessions (question.request_id), "
                 "never from this feed")
-    return f"answer (relay-only): python3 {ANSWER_SCRIPT} answer {log_id}"
+    return f"answer (relay-only): {ANSWER_SCRIPT} answer {log_id}"
 
 
 def one_line(text, limit):

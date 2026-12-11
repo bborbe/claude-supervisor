@@ -23,7 +23,7 @@ Only cards whose `target` is `operator` appear here. A card the controller addre
 
 A row ends with the `wezterm cli activate-pane --pane-id N` line **when that pane is provably the session's own**. When it is not, the row is one of two shapes, and the pane column tells them apart:
 
-- **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `attention-answer.py answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
+- **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `claude-wrapper attention-answer answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
 - **`[   ?]`** — a row with no pane *and* nothing to answer (a replayed log row, or one kept because the pane list was unreadable). It reads `unroutable — no pane recorded for this item` and carries no handover: it may be an exited session, and the feed does not claim otherwise.
 
 A row carrying a pane that does not resolve to its session reads `unroutable — pane N does not resolve to this session`; pane ids are recycled, so that id may now belong to another session entirely. If the user says "jump N" / "go to N", run `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py --jump N`.
