@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.449.2
+## Unreleased
 
 - docs: **the daemon-boundary interaction table and its contract test.** `README.md` now carries one table of every HTTP route between claude-supervisor and attention-controller, each row naming its direction, plus a non-HTTP block listing the `~/.claude/state` folders with their owners. `interaction_table_test.go` parses that table and fails when this repo holds a cross-daemon path it does not list, when it registers a route no row covers, or when a row names a call it never makes. Verified falsifiable both ways: a stub `"/api/1.0/sessions/stub-probe/xyz"` literal turns it red and removing it turns it green, and a phantom `/api/1.0/phantom-probe/xyz` row turns it red in both repos. Known limit, recorded in the file: a new SUFFIX on an already-listed path prefix is not caught, a new prefix is. Task: dfccb9ae-ebce-4ad4-a0ee-ef1124dec24a
+
+## v0.449.2
 
 - test: **`sessionidentity.RecordStartEpoch` is parity-asserted against `scripts/session-identity.py`.** `testdata/record_start_epoch_golden.jsonl` carries 13 rows captured from the Python's `_record_start_epoch`: six well-formed shapes (two-digit day, single-digit day, zero-padded day, surrounding whitespace, a double internal space, a lowercase weekday) and seven refusals (empty, whitespace-only, garbage, bad month, `Feb 30`, `Sep 32`, missing year). The refusals are the point: this function decides whether a registry record still describes the process holding its pid, and returning an epoch for an unparseable `procStart` makes a recycled pid read as a DIFFERENT process, so a live session is declared dead — while returning "absent" only yields `cannot-tell`, the direction that licenses no second writer. ⚠️ **The UTC tag is what the fixture pins:** `procStart` is UTC while `ps -o lstart=` is LOCAL, so on a non-UTC host every live entry differs by the offset and a raw compare reports the whole registry as false deaths; the epochs are absolute, so the test is host-timezone-independent. Verified falsifiable — swapping `time.UTC` for `time.Local` fails all six well-formed rows by exactly the host offset. One Python arm has no Go counterpart and is not a gap: `not isinstance(proc_start, str)` is enforced by the signature. No behaviour change; `session-identity.py` stays until its last loader moves. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
