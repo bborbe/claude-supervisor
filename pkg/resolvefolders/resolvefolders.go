@@ -128,7 +128,15 @@ func ActionLine(err error) string {
 	return fmt.Sprintf("action=%s result=error reason=%s", ActionName, err.Error())
 }
 
-// Probe reports whether `vault-cli config list` answers with a JSON list.
+// Probe reports whether `vault-cli config list` answers with a JSON list that
+// names at least one vault with a path.
+//
+// ⚠️ **The "at least one vault with a path" clause is part of the predicate, not
+// a stricter reading of it.** An empty list, or one whose every entry carries a
+// blank path, is a config the resolver cannot answer from — every resolution
+// returns `UNKNOWN vault-cli config list names no vault with a path` — so
+// reporting `result=none` for it would advertise a working resolver that can only
+// fail.
 //
 // ⚠️ **It is the predicate the row's verification breaks.** Every folder this
 // package resolves comes from that one call, so a `vault-cli` that is missing,
@@ -516,6 +524,16 @@ func execRun(
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
+		// ⚠️ **The cancellation check must come BEFORE the exit-code return, or the
+		// documented timeout diagnostic is unreachable.** A cancelled context
+		// SIGKILLs the child, and `ExitCode()` reports -1 for a signal-terminated
+		// process — so returning `(…, -1, nil)` here made `configuredVaults` report
+		// `vault-cli config list exited -1` instead of the timeout line its own
+		// docstring promises. Surfacing the cancellation keeps that branch live.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return stdout.String(), stderr.String(), -1,
+				errors.Wrapf(ctx, ctxErr, "run %s cancelled", name)
+		}
 		return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
 	}
 	return stdout.String(), stderr.String(), -1,

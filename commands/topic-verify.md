@@ -40,7 +40,7 @@ The eleven checks read three folders, each **declared per vault, never fixed**. 
 all three, for the vault owning the session's cwd **or its nearest ancestor**:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/resolve-folders.py
+claude-wrapper resolve-folders
 ```
 
 It prints **absolute** `TOPICS_DIR|GOALS_DIR|TASKS_DIR|VAULT_NAME` and exits 0, or `UNKNOWN

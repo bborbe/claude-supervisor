@@ -77,12 +77,14 @@ def resolve_directory(vault, explicit):
     """The topics directory — the vault's own config, never an assumed `23 Topics`."""
     if explicit:
         return explicit, ""
+    # ⚠️ The resolver is the Go subcommand, not the deleted script: this was the
+    # last live `python3 …/resolve-folders.py` invocation in the tree.
     out = subprocess.run(
-        [sys.executable or "python3", os.path.join(HERE, "resolve-folders.py"),
+        ["claude-wrapper", "resolve-folders",
          "--vault", vault, "--require", "topics_dir"],
         stdout=subprocess.PIPE, text=True).stdout.strip()
     if not out or out.startswith("UNKNOWN"):
-        return "", out or "resolve-folders.py printed nothing"
+        return "", out or "resolve-folders printed nothing"
     return out.split("|")[0], ""
 
 
