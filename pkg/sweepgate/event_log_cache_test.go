@@ -144,6 +144,46 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
 		gomega.Expect(logItems(dir)).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("returns a full fold's item set after the file is rewritten shorter", func() {
+		appendTo(path, openI1+"\n"+openI2+"\n"+closeI1+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+
+		rewrite(path, openI2+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i2": "open"}))
+	})
+
+	ginkgo.It("returns a full fold's item set after the file is pruned", func() {
+		appendTo(path, openI1+"\n"+openI2+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+
+		gomega.Expect(os.Remove(path)).To(gomega.Succeed())
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("drops Detail for a record no consumer renders, and keeps it for a gate", func() {
+		// i1 is a permission gate (rendered) and stays open; i3 is a notification
+		// that is answered — no consumer reads its Detail.
+		appendTo(path, openI1+"\n"+
+			`{"type":"open","item_id":"i3","session_id":"s2","kind":"notification","detail":"a long payload no consumer renders","ts":1700000300}`+"\n"+
+			`{"type":"close","item_id":"i3","session_id":"s2","ts":1700000400}`+"\n", &tick)
+		byID := map[string]FeedRecord{}
+		for _, rec := range cache.items(ctx, dir) {
+			byID[rec.ItemID] = rec
+		}
+		gomega.Expect(byID["i1"].Detail).To(gomega.Equal("Allow?"))
+		gomega.Expect(byID["i3"].State).To(gomega.Equal("answered"))
+		gomega.Expect(byID["i3"].Detail).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps a Stop record's Detail so IsExternalWait still reads it", func() {
+		appendTo(path, `{"type":"open","item_id":"s1","session_id":"s1","kind":"status","event":"Stop","detail":"⏰ Ends: CI","ts":1700000500}`+"\n", &tick)
+		recs := cache.items(ctx, dir)
+		gomega.Expect(recs).To(gomega.HaveLen(1))
+		gomega.Expect(IsExternalWait(recs[0])).To(gomega.BeTrue())
+	})
 })
 
 var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {

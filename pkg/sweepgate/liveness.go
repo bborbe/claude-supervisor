@@ -265,7 +265,7 @@ func foldEventLog(path string) []FeedRecord {
 	}
 	cut := bytes.LastIndexByte(raw, '\n')
 	if cut < 0 {
-		return nil
+		return []FeedRecord{}
 	}
 	opened := map[string]FeedRecord{}
 	closed := map[string]bool{}
