@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`session_bound_class` is ported to `pkg/closergatelint`.** The Stop hook's closer lint stays the live caller; the port exists because `closer-daily-reading` re-derives every historical record's class through this function — a detector fix must reach records already on disk — and that reader is now Go. The producer/watcher split is preserved word for word: a Monitor or a `mechanism:`/`observed by`/`via` clause is stripped before classification, while a sub-agent, a `run_in_background` shell, a `CronCreate` or a bare `(ScheduleWakeup …)` slot stays red. Pinned to the Python's own answer over every committed lint fixture (`scripts/tests/testdata/closer-gate-lint-session-bound/golden.jsonl`, 26 rows, all six classes) plus a producer-versus-watcher table. Change set: `pkg/closergatelint/`, `scripts/tests/testdata/closer-gate-lint-session-bound/`, `CHANGELOG.md`.
+
 ## v0.447.1
 
 - fix: **`claude-wrapper` sends `X-Gateway-Secret` on its vault-api reads, so a gate-enabled vault-api stops answering 401 and the flagged tick reads rows again.** `HTTPVaultAPIClient` gained a `GatewaySecret` field, read once from `GATEWAY_SECRET` at construction (`VaultAPIClientFromEnv`) and set as the header in `get()` only when non-empty — an unset value leaves the header off, so a secret-free vault-api keeps answering. Measured 2026-12-10: with vault-api's gate on 21:34–22:10 every read answered 401, `rows_age` grew 10m32s → 40m31s, and no `auto-close … kind=topic` line appeared, so the whole held/deferred auto-close was blind. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_client_test.go`, `main.go`, `main_jobs.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: ee9fa1e6-2c6a-433f-8a13-186e8dac4f1d
