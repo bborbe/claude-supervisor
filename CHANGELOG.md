@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.446.1
 
 - fix: **a sweep-gate pass no longer retains the whole vault's parsed task bodies, which had put GC at 75 % of the daemon's CPU.** `scanVaultTasks` now reads each page with `ReadTaskShallow` and keeps only its frontmatter plus the page path, and `tracked` reads a body only for the pages one subject admits — the shallow-then-full split `NewVaultSnapshotter` already makes per subject, and the one `ReadTaskShallow`'s own doc comment prescribes for a scan that only filters. Measured 2026-12-11 on pid `51667` (v0.445.0, 1,885 pages, 7 subjects): the shared snapshot held 225 MB of `sweepgate.ReadTask` in a 588 MB live heap, and `gcBgMarkWorker.func2` was 75.17 % of a 30 s CPU profile. `shared_scan_shallow_test.go` pins both halves — the snapshot carries no `ProgressHash`/`Met`, and a tracked page is still read in full. Task: 82B850EC-625B-44CE-8414-D0F4639F7EB6
 
