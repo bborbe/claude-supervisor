@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.450.4
+## Unreleased
 
 - fix: serve the newest sweep rows/state file instead of the flat path first, so per-family rows stop being shadowed by stale legacy files and `/api/1.0/sweep` no longer answers 503 for subjects the gates are writing; `?vault=<family>` scopes a read to one family and the two 503 reasons are distinguishable
+
+## v0.450.4
+
 - fix: **the liveness oracle stops walking the transcript tree per session id, and stops when its client has gone.** `GET /api/1.0/liveness/oracle` ran one `filepath.Glob(<projects>/*/<sid>*.jsonl)` per id, and `Glob` reads and sorts every project directory on each call. On 2026-12-11 that held 194 handlers in `readdir` at once, the daemon at 551 % CPU, and a 20 s request got zero bytes, so every consumer fell back to `unknown`. `transcriptSource` now hands out a per-request snapshot (`OracleTranscriptSource.Snapshot`) that answers each id by prefix from a listing it re-reads **only for the directories whose mtime moved** — a new transcript changes its directory's mtime, so a steady-state request reads no directory at all. That distinction matters because `~/.claude/projects` holds one directory of ~7 600 entries that takes 4–8 s to read on this machine: measured on the live tree, a cold snapshot is 7.3 s and a warm one 131–290 ms. The lister checks the request context per directory and per entry, and the handler writes nothing for a cancelled request. Verdicts are unchanged: a fixture through all five states yields the same `(session, state, source)` triples as the per-id glob it replaced.
 
 ## v0.450.3
