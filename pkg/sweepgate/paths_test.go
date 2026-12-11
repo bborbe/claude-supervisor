@@ -110,6 +110,22 @@ var _ = ginkgo.Describe("rejects a traversal subject", func() {
 		gomega.Expect(found).To(gomega.Equal(written))
 	})
 
+	// The verdict route has the same reader/writer split as the rows route, and
+	// without this fallback it answered 503 for every subject on a consolidated
+	// daemon — caught in review before it shipped, which is why the test exists.
+	ginkgo.It("finds a per-vault state file when the reader holds no OutputDir", func() {
+		stateDir := ginkgo.GinkgoT().TempDir()
+		perVault := filepath.Join(stateDir, "vaults", "private-personal")
+		gomega.Expect(os.MkdirAll(perVault, 0o700)).To(gomega.Succeed())
+		written := filepath.Join(perVault, "parity-topic.json")
+		gomega.Expect(os.WriteFile(written, []byte(`{"digest":"d1"}`), 0o600)).To(gomega.Succeed())
+
+		found, err := StatePathForRead(ctx, Config{StateDir: stateDir}, "Parity Topic")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.Equal(written))
+	})
+
 	ginkgo.It("prefers its own rows file when the reader does hold an OutputDir", func() {
 		stateDir := ginkgo.GinkgoT().TempDir()
 		own := filepath.Join(stateDir, "vaults", "a")
