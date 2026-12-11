@@ -970,6 +970,10 @@ func newMux(
 	// guessing names or deriving the classification itself. Registered on the
 	// longer path, so the per-subject route above keeps answering `/api/1.0/sweep`.
 	mux.Handle("/api/1.0/sweep/subjects", handler.SweepSubjects(sweepCfg))
+	// The verdict route answers the digest the tick compares to decide a
+	// change-wake, so a consumer can tell "changed since I last looked" without
+	// running a tick of its own.
+	mux.Handle("/api/1.0/sweep/verdict", handler.SweepVerdict(sweepCfg))
 	// Every live goal and topic manager with exactly one lifecycle bucket each;
 	// contract: docs/manager-census.md. Read-only.
 	mux.Handle("/api/1.0/managers", handler.Managers(newManagerCensus(registry)))
