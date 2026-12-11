@@ -8,6 +8,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -90,6 +91,15 @@ func LivenessOracle(
 			ids = append(ids, child.ID)
 		}
 
+		// A caller that names its ids is answered for those ids only. The three
+		// reads above still run — they are per-request anyway — but the verdict
+		// computation and the serialisation become proportional to the request
+		// rather than to the store's history. Measured 2026-12-11: one response
+		// was 288 KB and 1 480 verdicts to answer a question about one session.
+		if requested := sessionFilter(req); len(requested) > 0 {
+			ids = requested
+		}
+
 		var reachable *bool
 		if cluster != nil {
 			reachable = cluster.Reachable(ctx)
@@ -138,6 +148,38 @@ func LivenessOracle(
 		})
 		writeJSON(resp, http.StatusOK, verdicts)
 	})
+}
+
+// sessionFilter returns the session ids a caller asked about, or nil when it
+// asked about none.
+//
+// ⚠️ Empty values are ignored rather than treated as ids: `?session=` alone is
+// an unfiltered request, not a request for a session named "". Duplicates
+// collapse, because a caller that repeats an id must not have that repeat
+// counted as a second session.
+//
+// ⚠️ An unfiltered request is unchanged on purpose. The oracle is a sibling of
+// `/api/1.0/liveness` and existing consumers read the full list; narrowing it
+// would answer them a shorter set with no way to tell that from "not live".
+func sessionFilter(req *http.Request) []string {
+	values := req.URL.Query()["session"]
+	if len(values) == 0 {
+		return nil
+	}
+	filtered := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		sid := strings.TrimSpace(value)
+		if sid == "" {
+			continue
+		}
+		if _, ok := seen[sid]; ok {
+			continue
+		}
+		seen[sid] = struct{}{}
+		filtered = append(filtered, sid)
+	}
+	return filtered
 }
 
 // holderFunc closes over the request's process table and ONE index built from
