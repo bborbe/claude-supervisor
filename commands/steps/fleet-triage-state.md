@@ -142,7 +142,7 @@ just policy.** Two reasons, both measured 2026-10-29 by the manager that owns th
 - `answer_permission` is **server-scoped**: it answers only a park this server holds, and a
   park raised by another manager's server is refused with a message naming the worker and its
   owner. A "fleet may answer routine gates" path here would be **dead code**.
-- `attention-answer.py answer <item_id> --decision allow` is **store-side and unscoped** — it
+- `claude-wrapper attention-answer answer <item_id> --decision allow` is **store-side and unscoped** — it
   would actually run. **Do not use it.** It strips the owning manager of the signal it is
   waiting on, and only that manager holds the task context needed to judge "within policy" for
   that specific worker. The tool exists and looks available; that is exactly the trap.
