@@ -69,6 +69,12 @@ func (i *transcriptIndex) refresh(ctx context.Context, projectsDir string) {
 	defer i.mu.Unlock()
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
+		// A cancelled tick stops here rather than reading up to 90 directories
+		// it will not be able to report on. The index keeps each unread
+		// directory's previous listing, so the next tick is not left blind.
+		if ctx.Err() != nil {
+			return
+		}
 		seen[dir.Path] = struct{}{}
 		if cached, ok := i.byDir[dir.Path]; ok && cached.modTime.Equal(dir.ModTime) {
 			continue
