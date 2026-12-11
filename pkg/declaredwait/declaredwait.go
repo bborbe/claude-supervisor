@@ -396,7 +396,13 @@ func latestClock(text string) (float64, bool) {
 			parsed = day.Add(24 * time.Hour)
 		} else {
 			location, layout := clockLocation(zone)
-			value, err := time.ParseInLocation(layout, date+"T"+hourMinute, location)
+			// ⚠️ The offset must be part of the VALUE, not only of the layout. A layout
+			// carrying `-07:00` against an input without it parses as an error, which
+			// used to fall through to `continue` — so every declaration naming an
+			// offset datetime (`… 2027-01-01T10:00+02:00`, the shape the Python's own
+			// test pins as `declared`) read as naming no clock at all and flipped a live
+			// wait to `expired`.
+			value, err := time.ParseInLocation(layout, date+"T"+hourMinute+clockZoneSuffix(zone), location)
 			if err != nil {
 				continue
 			}
@@ -411,13 +417,30 @@ func latestClock(text string) (float64, bool) {
 	return best, found
 }
 
+// clockZoneSuffix is the zone token as it must appear in a datetime VALUE: `+0200`
+// becomes `+02:00`, and `Z` stays `Z`.
+func clockZoneSuffix(zone string) string {
+	if zone == "" {
+		return ""
+	}
+	if zone == "Z" {
+		return "Z"
+	}
+	if len(zone) == 5 {
+		return zone[:3] + ":" + zone[3:]
+	}
+	return zone
+}
+
 // clockLocation maps a zone token to the location and layout its datetime parses in.
 func clockLocation(zone string) (*time.Location, string) {
 	switch {
 	case zone == "":
 		return time.Local, "2006-01-02T15:04"
 	case zone == "Z":
-		return time.UTC, "2006-01-02T15:04"
+		// `Z07:00` accepts both a literal `Z` and a numeric offset, so the appended
+		// suffix parses either way.
+		return time.UTC, "2006-01-02T15:04Z07:00"
 	default:
 		normalized := zone
 		if len(zone) == 5 {

@@ -94,6 +94,24 @@ var _ = ginkgo.Describe("WaitRecord", func() {
 		gomega.Expect(record.Verdict).To(gomega.Equal(declaredwait.VerdictDeclared))
 	})
 
+	ginkgo.It("keeps a stale declaration alive when its clock carries a numeric offset", func() {
+		// The Python's own test pins this shape as `declared`: an offset datetime names a
+		// real future clock, so it must not expire.
+		writeLog(dir, "llll2222", stopRecord(float64(now.Unix())-7200, "⏰ Ends: 2027-01-01T10:00+02:00"))
+
+		record, ok := declaredwait.WaitRecord(config(), "llll2222")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Verdict).To(gomega.Equal(declaredwait.VerdictDeclared))
+	})
+
+	ginkgo.It("keeps a stale declaration alive when its clock is a UTC Z datetime", func() {
+		writeLog(dir, "mmmm3333", stopRecord(float64(now.Unix())-7200, "⏰ Ends: 2027-01-01T10:00Z"))
+
+		record, ok := declaredwait.WaitRecord(config(), "mmmm3333")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(record.Verdict).To(gomega.Equal(declaredwait.VerdictDeclared))
+	})
+
 	ginkgo.It("keeps a stale card wait alive because its clock is a re-check time", func() {
 		writeLog(dir, "eeee5555", stopRecord(float64(now.Unix())-7200, "⏰ Ends: card 3f2a9c1d answered"))
 
