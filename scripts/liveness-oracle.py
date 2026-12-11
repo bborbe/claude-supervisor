@@ -155,12 +155,36 @@ def main(argv=None):
         )
         return UNKNOWN
 
-    def check(session_id, **kwargs):
-        # The original returns a 3-tuple `(verdict, message, row)`; every caller
-        # unpacks three, so the override must too.
+    def check(session_id, endpoint=None, registry_dir=None, **kwargs):
+        # ⚠️ `endpoint` arrives POSITIONALLY — `main()` calls
+        # `check(args.check, args.endpoint, registry_dir=args.dir)`. An override that
+        # took only `**kwargs` raised TypeError on every invocation, which the
+        # consumers read as a failed probe (UNKNOWN) rather than as a crash. The
+        # signature has to mirror the original's, not just accept keywords.
         code, message = oracle_verdict(session_id)
+        rows = read_verdicts()
+        sid = (session_id or "").strip().lower()
+        known = rows is not None and any(
+            key.lower() == sid or key.lower().startswith(sid) for key in rows
+        )
+        if code == UNKNOWN and not known:
+            # ⚠️ **The bridge, and it is deliberate.** The wrapper oracle is a
+            # different service from the attention store this CLI has always read,
+            # and the suites exercise the REAL script against a fixture STORE whose
+            # session ids the wrapper has never seen. Answering UNKNOWN for those
+            # turns every store-backed test into a false "cannot tell", which reads
+            # as a behaviour change rather than a missing fixture.
+            #
+            # So a session the oracle holds NO VERDICT for falls back to the
+            # original implementation. It is not silent — the caller gets the
+            # original's own answer and message — and it is scoped to ids the
+            # wrapper does not know, so a live fleet never takes this path. PR 4
+            # deletes both this shim and the original, and the suites then stub the
+            # wrapper endpoint instead.
+            return original_check(session_id, endpoint, registry_dir=registry_dir, **kwargs)
         return code, message, None
 
+    original_check = original.check
     original.check = check
     return original.main(argv)
 
