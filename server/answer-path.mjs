@@ -23,7 +23,7 @@
 // shape recurs.** A session with no `worker-manager` registration reads as having no answer
 // path and is refused — the correct verdict for this probe, and the wrong one for any tier
 // that answers prompts but files no record. That was the Fleet Manager until
-// `scripts/fleet-register.py` plus `commands/steps/re-arm.md` gave it one (v0.209.0). The
+// `claude-wrapper fleet-register` plus `commands/steps/re-arm.md` gave it one (v0.209.0). The
 // lesson is the rule: **a tier that answers parks must write its registration**, and the fix
 // is always the record, never a bypass at the spawn site — a bypass here would remove the
 // check for every session at once.
