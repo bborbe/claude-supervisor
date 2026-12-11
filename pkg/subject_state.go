@@ -207,7 +207,7 @@ func (r *subjectStateReader) stateDirectory(ctx context.Context) (string, error)
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resolve home dir failed")
 	}
-	return filepath.Join(home, ".claude", "state", "sweep-gate"), nil
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "sweep-gate"), nil
 }
 
 // pageRunning reads the subject's page and returns its stand-down state.

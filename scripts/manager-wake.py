@@ -73,7 +73,11 @@ MANAGER_STATE = os.path.expanduser("~/.claude/state/worker-manager")
 # The `.session` markers `manager-liveness --arm` writes — same env override as that
 # script's STATE_DIR, so a test or drill isolating one isolates both.
 SESSION_MARKER_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    )
 )
 # Claude Code's session registry — `<pid>.json` per running session.
 SESSIONS_DIR = os.path.expanduser(

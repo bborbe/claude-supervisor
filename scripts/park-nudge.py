@@ -160,7 +160,11 @@ CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
 )
 _BRANCHES = ("goal", "topic", "fleet", "task")
 _LIVENESS_STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    ))
 
 
 def _base_slug(subject: str) -> str:

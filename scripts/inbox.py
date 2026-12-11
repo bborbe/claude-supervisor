@@ -349,7 +349,11 @@ def live_slugs(now=None):
     Go binary reads its own clock.
     """
     state_dir = os.path.expanduser(
-        os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+        os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    ))
     try:
         cadences = [f[:-len(".cadence")] for f in os.listdir(state_dir)
                     if f.endswith(".cadence")]

@@ -167,7 +167,7 @@ func (c Config) Validate(ctx context.Context) error {
 func (c Config) WithDefaults(ctx context.Context) (Config, error) {
 	var err error
 	if c.StateDir, err = resolveDir(ctx, c.StateDir, "SWEEP_GATE_STATE_DIR",
-		".claude", "state", "sweep-gate"); err != nil {
+		".local", "state", "claude-supervisor", "sweep-gate"); err != nil {
 		return Config{}, err
 	}
 	if c.SettledDir, err = resolveDir(ctx, c.SettledDir, "SWEEP_GATE_SETTLED_DIR",

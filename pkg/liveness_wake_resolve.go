@@ -33,7 +33,7 @@ const (
 	// ManagerStateDirEnv overrides it.
 	ManagerStateDirEnv = "WORKER_MANAGER_STATE_DIR"
 	// DefaultSessionMarkerDir holds the per-subject arm markers.
-	DefaultSessionMarkerDir = "~/.claude/state/sweep-gate"
+	DefaultSessionMarkerDir = "~/.local/state/claude-supervisor/sweep-gate"
 	// SessionMarkerDirEnv overrides it.
 	SessionMarkerDirEnv = "MANAGER_LIVENESS_STATE_DIR"
 )

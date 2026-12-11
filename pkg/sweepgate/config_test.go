@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("fills configuration defaults", func() {
 		cfg, err := Config{Vault: "/v", Subject: "s"}.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cfg.StateDir).
-			To(gomega.Equal(filepath.Join(home, ".claude", "state", "sweep-gate")))
+			To(gomega.Equal(filepath.Join(home, ".local", "state", "claude-supervisor", "sweep-gate")))
 		gomega.Expect(cfg.SettledDir).
 			To(gomega.Equal(filepath.Join(home, ".claude", "state", "sweep-gate-settled")))
 		gomega.Expect(cfg.FeedDir).
