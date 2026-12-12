@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -33,6 +34,16 @@ func (l *countingLedger) Rows(context.Context) ([]LedgerRow, error) {
 func (l *countingLedger) Post(context.Context, string, LedgerRow) error { return nil }
 
 func (l *countingLedger) Patch(context.Context, string, LedgerPatch) error { return nil }
+
+// jsonString renders a patch value the way LedgerPatch carries it — a raw JSON
+// document, not a Go string.
+func jsonString(value string) json.RawMessage {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
 
 // countingIdentityLedger serves the narrow shape and records both read kinds, so
 // a test can prove the census took the cheap one.
@@ -143,17 +154,71 @@ var _ = ginkgo.Describe("ledgerSnapshot", func() {
 		gomega.Expect(inner.reads).To(gomega.Equal(2))
 	})
 
-	ginkgo.It("invalidates the snapshot when a patch lands", func() {
-		// The writer is the process best placed to know the cached copy is wrong.
+	ginkgo.It("applies a patch to the cached row without re-decoding", func() {
+		// The heartbeat poster patches every live session on its own cadence. When
+		// each patch dropped the snapshot, the TTL never survived and every read in
+		// between re-decoded the whole array — 1285 MB of one 150 s window on
+		// v0.465.0. Merging keeps the patched row fresh at no decode cost.
+		inner.rows = []LedgerRow{{SessionID: "a1", Status: "running"}, {SessionID: "b2"}}
 		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
 		_, err := snapshot.Rows(ctx)
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(inner.reads).To(gomega.Equal(1))
 
-		gomega.Expect(snapshot.Patch(ctx, "a1", LedgerPatch{"status": nil})).To(gomega.Succeed())
+		gomega.Expect(snapshot.Patch(ctx, "a1", LedgerPatch{"status": jsonString("done")})).
+			To(gomega.Succeed())
+		rows, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(inner.reads).To(gomega.Equal(1))
+		gomega.Expect(rows).To(gomega.HaveLen(2))
+		gomega.Expect(rows[0].SessionID).To(gomega.Equal("a1"))
+		gomega.Expect(rows[0].Status).To(gomega.Equal("done"))
+		gomega.Expect(rows[1].SessionID).To(gomega.Equal("b2"))
+	})
+
+	ginkgo.It("clears a field a null patch value names", func() {
+		// NewTurnStartedLedgerPatch writes ended_at:null to mean "this turn has no
+		// verdict yet". Decoding the merge into the OLD row would treat null as a
+		// no-op and leave the stale instant standing.
+		ended := "2026-12-11T11:00:00Z"
+		inner.rows = []LedgerRow{{SessionID: "a1", Status: "done", EndedAt: &ended}}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+		_, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+
+		gomega.Expect(snapshot.Patch(ctx, "a1", NewTurnStartedLedgerPatch())).To(gomega.Succeed())
+		rows, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(rows[0].Status).To(gomega.Equal("running"))
+		gomega.Expect(rows[0].EndedAt).To(gomega.BeNil())
+	})
+
+	ginkgo.It("does not mutate the slice it already handed a caller", func() {
+		// The cache hands out its own slice. Merging into it in place would be a
+		// data race against a caller still ranging over the previous result.
+		inner.rows = []LedgerRow{{SessionID: "a1", Status: "running"}, {SessionID: "b2"}}
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+		before, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+
+		gomega.Expect(snapshot.Patch(ctx, "a1", LedgerPatch{"status": jsonString("done")})).
+			To(gomega.Succeed())
+		gomega.Expect(before[0].Status).To(gomega.Equal("running"))
+	})
+
+	ginkgo.It("leaves the snapshot alone for a session it is not holding", func() {
+		// Patch cannot create a row, so a session absent from the snapshot changes
+		// nothing a reader can see and costs no decode.
+		snapshot := NewLedgerSnapshot(inner, DefaultLedgerSnapshotTTL, clock)
+		_, err := snapshot.Rows(ctx)
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(inner.reads).To(gomega.Equal(1))
+
+		gomega.Expect(snapshot.Patch(ctx, "not-in-the-snapshot", LedgerPatch{"status": nil})).
+			To(gomega.Succeed())
 		_, err = snapshot.Rows(ctx)
 		gomega.Expect(err).To(gomega.Succeed())
-		gomega.Expect(inner.reads).To(gomega.Equal(2))
+		gomega.Expect(inner.reads).To(gomega.Equal(1))
 	})
 
 	ginkgo.It("decodes every call when the TTL is disabled", func() {

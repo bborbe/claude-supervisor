@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -114,22 +115,92 @@ func (s *ledgerSnapshot) Post(
 	return s.inner.Post(ctx, spawnerSessionID, row)
 }
 
-// Patch delegates and invalidates the snapshot on success.
+// Patch delegates and applies the write to the snapshot's own copy of the row.
 //
-// A patch changes a row this cache is serving, and the process writing it is the
-// one best placed to know the cached copy is now wrong. Dropping the whole
-// snapshot rather than patching it in place keeps one rule: what Rows returns is
-// always what a read at that instant returned.
+// It used to DROP the snapshot, on the rule that what Rows returns is always what
+// a read at that instant returned. That rule cost a full ledger decode per patch,
+// and the heartbeat poster patches every live session on its own cadence: measured
+// on v0.465.0, 425 patches in one 150 s window across 124 sessions, so the 5 s TTL
+// never survived and every Rows call in between re-decoded the whole array. That
+// miss path was 1285.18 MB of the 1553.75 MB the window attributed to
+// `(*ledgerClient).Rows`.
+//
+// Merging the patch into the cached row keeps the freshness the drop was for — the
+// patched row reflects the write immediately — without discarding the rows the
+// patch did not touch. A patch carries the authoritative new value for every field
+// it names, so the merged row is what a re-read would have returned for those
+// fields; the untouched rows stay at the TTL's staleness bound, which is what they
+// would have been anyway.
+//
+// A session the snapshot is not holding is left alone: Patch cannot create a row
+// (the store answers ErrLedgerRowAbsent), so nothing a reader can see has changed.
+// A patch that cannot be merged drops the snapshot instead — a cache that cannot
+// represent a write it acknowledged is worse than no cache.
 func (s *ledgerSnapshot) Patch(
 	ctx context.Context,
 	sessionID string,
 	patch LedgerPatch,
 ) error {
 	err := s.inner.Patch(ctx, sessionID, patch)
-	if err == nil {
-		s.mu.Lock()
-		s.loaded = false
-		s.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	return err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.loaded {
+		return nil
+	}
+	for index := range s.rows {
+		if s.rows[index].SessionID != sessionID {
+			continue
+		}
+		merged, ok := applyLedgerPatch(s.rows[index], patch)
+		if !ok {
+			s.loaded = false
+			return nil
+		}
+		// Copy before mutating: earlier callers hold the slice this cache last
+		// returned, and mutating it in place would be a data race.
+		next := make([]LedgerRow, len(s.rows))
+		copy(next, s.rows)
+		next[index] = merged
+		s.rows = next
+		return nil
+	}
+	return nil
+}
+
+// applyLedgerPatch returns row with patch's fields applied, and whether the merge
+// succeeded.
+//
+// The merge runs through JSON rather than a hand-written field switch because
+// LedgerPatch is already keyed by the WIRE field names — the same names the row's
+// tags carry — so the two spellings cannot drift apart.
+//
+// The merged document is decoded into a FRESH row, not into a copy of the cached
+// one. That is what lets a `null` patch value clear a field: `json.Unmarshal`
+// treats null as a no-op against a string, so decoding into the old value would
+// leave `ended_at` standing while the store had cleared it — the exact "this turn
+// has no verdict yet" state NewTurnStartedLedgerPatch writes.
+func applyLedgerPatch(row LedgerRow, patch LedgerPatch) (LedgerRow, bool) {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		return row, false
+	}
+	var merged map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &merged); err != nil {
+		return row, false
+	}
+	for key, value := range patch {
+		merged[key] = value
+	}
+	encoded, err = json.Marshal(merged)
+	if err != nil {
+		return row, false
+	}
+	var out LedgerRow
+	if err := json.Unmarshal(encoded, &out); err != nil {
+		return row, false
+	}
+	return out, true
 }
