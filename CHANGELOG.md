@@ -8,13 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.460.1
 
 - fix: **the park-watch keepalive downloads the vault once per kind per run instead of three times per due task.** `DueParkWatchProcedure` answered each due row through two readers that each listed the vault: the status reader did `ListAll(task)`, the blocker reader did `ListAll(task)` + `ListAll(goal)` — so a run with ~20 due watches issued ~60 whole-vault downloads and allocated 2 579 MB, the daemon's largest single chain in a 60 s window (measured 2026-12-12, 52.73 % of total, feeding a 79.9 % GC share of 366.9 % CPU). The two readers are replaced by `DueParkIndex`: `LoadDueParkIndex` reads each kind once per run, and `TaskStatus`/`Blockers` answer every due row from the loaded rows with the same rules the per-row readers applied (a non-terminal same-titled row still answers its own status; an unknown row still answers no blockers). `HTTPVaultAPIClient` gains a per-instance transport counter incremented inside `ListAll` and the procedure logs one line per run (`due=N vault-api ListAll calls=M counted=true`), so the count is measured at the call rather than inferred from a helper. `keepalive_blocked.go` and `keepalive_vault_api_task_status.go` are deleted; their cases live on in `keepalive_due_park_index_test.go`. Change set: `main_keepalive.go`, `pkg/keepalive_due_park_watch.go`, `pkg/keepalive_due_park_watch_test.go`, `pkg/keepalive_due_park_index.go`, `pkg/keepalive_due_park_index_test.go`, `pkg/flagged_snapshot_test.go`, `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: cd1272d7-9adb-4b94-a678-aa96327de803
 
 ## v0.460.1
 
 - fix: **the liveness shim's store fallback was dead, so every store-backed check read UNKNOWN and master's suite was red.** The bridge keyed on `code == UNKNOWN and not known`, assuming the oracle listed only sessions it had measured; the Go port answers a verdict for EVERY id it is asked about — deliberately, so a reader cannot confuse "not live" with "not measured" — so a row exists for every id, `known` is always True, and the fallback never ran. Six cases in `scripts/tests/test_subject_reap.py` failed with `liveness: UNKNOWN` where their fixture store says live, taking `make precommit` red on master for every branch. Keying on the verdict alone restores the intent: the wrapper's decided verdicts are returned as-is, and only "cannot tell" asks the store. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
+- feat: port `owner.py`'s `registration`, `of_session` and `of_page` to `pkg`, parity-pinned against 22 rows captured from the Python (8 registration, 8 of_session, 6 of_page); `Ownership`, `OwnershipProbes`, `ManagerRegistration` and the two resolutions reuse the existing `VerdictOf` table and liveness probes
 
 ## v0.460.0
 
