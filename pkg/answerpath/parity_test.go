@@ -44,6 +44,14 @@ type goldenRow struct {
 	LivenessPeriod *int              `json:"liveness_period"`
 	ReachFiles     map[string]string `json:"reach_files"`
 	WantDetail     *string           `json:"want_detail"`
+	Args           []string          `json:"args"`
+	EnvSession     string            `json:"env_session"`
+	WantStdout     string            `json:"want_stdout"`
+	WantRC         int               `json:"want_rc"`
+	CheckOK        *bool             `json:"check_ok"`
+	CheckSubject   *string           `json:"check_subject"`
+	CheckBranch    *string           `json:"check_branch"`
+	CheckDetail    *string           `json:"check_detail"`
 }
 
 func readGolden(t *testing.T) []goldenRow {
@@ -265,13 +273,45 @@ func TestAnswerPathParity(t *testing.T) {
 				if got != *r.WantDetail {
 					t.Fatalf("detail = %q, want %q", got, *r.WantDetail)
 				}
+			case "main":
+				t.Setenv("CLAUDE_CODE_SESSION_ID", r.EnvSession)
+				orig := checkFn
+				if r.CheckOK != nil {
+					checkFn = func(sid string) (bool, string, string, string) {
+						subj, br, det := "", "", ""
+						if r.CheckSubject != nil {
+							subj = *r.CheckSubject
+						}
+						if r.CheckBranch != nil {
+							br = *r.CheckBranch
+						}
+						if r.CheckDetail != nil {
+							det = *r.CheckDetail
+						}
+						return *r.CheckOK, subj, br, det
+					}
+				} else {
+					checkFn = func(sid string) (bool, string, string, string) {
+						t.Fatalf("check called for a row that must refuse before it")
+						return false, "", "", ""
+					}
+				}
+				defer func() { checkFn = orig }()
+				var buf strings.Builder
+				rc := Main(&buf, r.Args)
+				if rc != r.WantRC {
+					t.Fatalf("rc = %d, want %d (stdout %q)", rc, r.WantRC, buf.String())
+				}
+				if buf.String() != r.WantStdout {
+					t.Fatalf("stdout = %q, want %q", buf.String(), r.WantStdout)
+				}
 			default:
 				t.Fatalf("unknown fn %q", r.Fn)
 			}
 		})
 	}
 	for _, fn := range []string{"registration", "liveness_period", "reach_age_seconds",
-		"reach_allowed_age", "liveness_state", "reach_report", "reach_verdict", "check"} {
+		"reach_allowed_age", "liveness_state", "reach_report", "reach_verdict", "check", "main"} {
 		if !seen[fn] {
 			t.Fatalf("no fixture row exercises %q", fn)
 		}
