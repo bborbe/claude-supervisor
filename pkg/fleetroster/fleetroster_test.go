@@ -45,8 +45,13 @@ type fixture struct {
 	Env        map[string]string        `json:"env"`
 	LedgerPath string                   `json:"ledger_path"`
 	LedgerBody []map[string]interface{} `json:"ledger_body"`
-	Tree       map[string]string        `json:"tree"`
-	Runs       map[string]fixtureRun    `json:"runs"`
+	// PSStdout is the captured `ps -axww -o args=` output. It is injected through
+	// Config.PS rather than through a PATH shim: under a full-suite parallel run a
+	// shell-script `ps` is starved past its timeout and empties the `--resume` set,
+	// failing the parity spec for a reason unrelated to the port.
+	PSStdout string                `json:"ps_stdout"`
+	Tree     map[string]string     `json:"tree"`
+	Runs     map[string]fixtureRun `json:"runs"`
 }
 
 // loadFixture reads the captured oracle.
@@ -119,6 +124,9 @@ func render(fx fixture, dir string, server *httptest.Server) string {
 	out := Render(context.Background(), Config{
 		Now:   time.Unix(fx.FixedEpoch, 0),
 		Local: location,
+		PS: func(context.Context) (string, error) {
+			return fx.PSStdout, nil
+		},
 	})
 	return strings.ReplaceAll(strings.ReplaceAll(out, dir, "<DIR>"), server.URL, "<STORE>")
 }

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -57,7 +58,19 @@ var _ = ginkgo.Describe("fleet-sessions subcommand", func() {
 		gomega.Expect(runFleetSessions(
 			[]string{"--all", "--minutes", "5", "--vault", "X"}, retiredOut, errOut,
 		)).To(gomega.Equal(0))
-		gomega.Expect(retiredOut.String()).To(gomega.Equal(bare))
+		retired := retiredOut.String()
+
+		// ⚠️ Not a byte comparison between the two runs. Two renders taken at
+		// different instants differ legitimately — the LAST-ACTIVE column ticks in
+		// whole seconds and the `ps` probe is a second read — so equality would be
+		// a racy assertion that fails on a loaded machine for no reason. Byte
+		// identity of the roster is the parity fixture's job (`pkg/fleetroster`,
+		// against a frozen clock); this spec owns the argv surface, and what it
+		// claims is that the retired flags parse and change nothing about which
+		// rows render.
+		gomega.Expect(retired).To(gomega.ContainSubstring("LAST-ACTIVE"))
+		gomega.Expect(rosterSessionIDs(retired)).To(gomega.Equal(rosterSessionIDs(bare)))
+		gomega.Expect(errOut.String()).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("returns the early return when the projects root is absent", func() {
@@ -68,6 +81,23 @@ var _ = ginkgo.Describe("fleet-sessions subcommand", func() {
 		gomega.Expect(out.String()).To(gomega.Equal("no ~/.claude/projects\n"))
 	})
 })
+
+// rosterSessionIDs returns the SESSION column of every data row, in render order.
+//
+// The column is read by fixed offset rather than by field splitting: the `●` live
+// marker occupies a column of its own, so `strings.Fields` shifts every later
+// field on a live row — the same trap the roster's own docs name.
+func rosterSessionIDs(rendered string) []string {
+	ids := []string{}
+	agePrefix := regexp.MustCompile(`^-?[0-9]+[smhd] ago `)
+	for _, line := range strings.Split(rendered, "\n") {
+		if !agePrefix.MatchString(line) || len(line) < 41 {
+			continue
+		}
+		ids = append(ids, line[31:41])
+	}
+	return ids
+}
 
 // writeFleetSessionsTree materialises one session, one non-session transcript and
 // the two external probes the roster shells out to.

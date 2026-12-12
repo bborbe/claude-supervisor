@@ -108,6 +108,15 @@ type Config struct {
 	Local *time.Location
 	// ErrOut receives the ledger read's failure line. Nil discards it.
 	ErrOut io.Writer
+	// PS overrides the `ps -axww -o args=` probe, for tests. Nil runs the real
+	// command.
+	//
+	// ⚠️ The seam exists because a PATH shim is not hermetic: under a full-suite
+	// parallel run a shell-script `ps` can be starved past its timeout, which
+	// empties the `--resume` set and fails the parity spec for a reason that has
+	// nothing to do with the port. Measured 2026-12-12 — green alone in 2.4 s, red
+	// at 20 s inside `go-test`.
+	PS func(ctx context.Context) (string, error)
 }
 
 // Row is one roster line.
@@ -149,7 +158,7 @@ func Render(ctx context.Context, cfg Config) string {
 
 	work := fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{ObsidianDir: cfg.ObsidianDir}).Titles
 	ledger, source := readLedger(cfg.Endpoint, cfg.ErrOut)
-	procCount, resumed := liveProcesses(ctx)
+	procCount, resumed := liveProcesses(ctx, cfg)
 
 	rows := make([]Row, 0, 64)
 	for _, path := range transcriptPaths(projects) {
@@ -388,16 +397,14 @@ func attribution(record map[string]interface{}) string {
 //
 // ⚠️ nil, never a zero count: a zero is a measurement the roster prints as fact,
 // so a failed read must not be able to produce one.
-func liveProcesses(ctx context.Context) (*int, map[string]bool) {
-	timeoutCtx, cancel := context.WithTimeout(ctx, psTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(timeoutCtx, "ps", "-axww", "-o", "args=").Output()
+func liveProcesses(ctx context.Context, cfg Config) (*int, map[string]bool) {
+	out, err := psOutput(ctx, cfg)
 	if err != nil {
 		return nil, map[string]bool{}
 	}
 	count := 0
 	resumed := map[string]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		// argv is `claude --settings {…} --model …`, so `--model` need not directly
 		// follow `claude`; both are required, not the literal pair.
 		if !strings.Contains(line, "claude") || !strings.Contains(line, "--model") {
@@ -409,6 +416,20 @@ func liveProcesses(ctx context.Context) (*int, map[string]bool) {
 		}
 	}
 	return &count, resumed
+}
+
+// psOutput returns the `ps -axww -o args=` text, or the injected probe's answer.
+func psOutput(ctx context.Context, cfg Config) (string, error) {
+	if cfg.PS != nil {
+		return cfg.PS(ctx)
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(timeoutCtx, "ps", "-axww", "-o", "args=").Output()
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
 }
 
 // spawnCounts returns (spawned today UTC, spawned today local) over `spawned_at`.
