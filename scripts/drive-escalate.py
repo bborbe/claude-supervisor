@@ -52,7 +52,15 @@ REFUSED = 2
 DEFAULT_THRESHOLD_SECONDS = 24 * 60 * 60
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DECLARED_WAIT = os.path.join(HERE, "declared-wait.py")
+
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run round has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare
+#: `claude-wrapper` does not resolve and every read would fail closed.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")
 
@@ -103,19 +111,18 @@ def read_waits(script=None):
     make a fleet of stalled waits look clean, which is the fail-open direction this
     whole leg exists to close.
     """
-    out = subprocess.run(
-        [sys.executable, str(script or DECLARED_WAIT), "--detail-json"],
-        capture_output=True,
-        text=True,
+    command = (
+        [sys.executable, str(script)] if script else [CLAUDE_WRAPPER, "declared-wait"]
     )
+    out = subprocess.run(command + ["--detail-json"], capture_output=True, text=True)
     if out.returncode != 0:
-        return None, (out.stderr or "").strip() or "declared-wait.py refused"
+        return None, (out.stderr or "").strip() or "declared-wait refused"
     try:
         records = json.loads(out.stdout or "[]")
     except ValueError as exc:
-        return None, "declared-wait.py emitted unparseable JSON: %s" % exc
+        return None, "declared-wait emitted unparseable JSON: %s" % exc
     if not isinstance(records, list):
-        return None, "declared-wait.py emitted %s, not a list" % type(records).__name__
+        return None, "declared-wait emitted %s, not a list" % type(records).__name__
     return [r for r in records if isinstance(r, dict)], None
 
 

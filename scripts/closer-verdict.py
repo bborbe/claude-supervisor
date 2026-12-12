@@ -45,8 +45,8 @@ there would otherwise read as a confident verdict.
 
 import argparse
 import glob
-import importlib.util
 import os
+import subprocess
 import sys
 
 #: Class → verdict, the whole of the class-driven half of step 4a. `ask` is `blocked`
@@ -95,14 +95,13 @@ def verdict(closer_class, wait_verdict=None):
     return word, reason
 
 
-def _sibling(filename, module_name):
-    """A sibling script, loaded by path — the repo's pattern for hyphenated names."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    spec = importlib.util.spec_from_file_location(
-        module_name, os.path.join(here, filename))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run caller has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
 
 
 def wait_verdict_for(session, state_dir=None):
@@ -117,8 +116,11 @@ def wait_verdict_for(session, state_dir=None):
     prefix, no declaration, or a missing sibling module all keep today's verdict.
     """
     try:
-        dw = _sibling("declared-wait.py", "declared_wait")
-        base = state_dir or dw.STATE
+        base = (
+            state_dir
+            or os.environ.get("ATTENTION_STATE_DIR")
+            or os.path.expanduser("~/.claude/state/attention")
+        )
         sid = session
         if len(sid) < 36:
             hits = [os.path.basename(p)[:-len(".events.jsonl")]
@@ -126,8 +128,19 @@ def wait_verdict_for(session, state_dir=None):
             if len(hits) != 1:
                 return None
             sid = hits[0]
-        rec = dw.wait_record(sid, state_dir=base)
-        return rec["verdict"] if rec else None
+        # `--verdicts` prints one TSV row per DECLARING session, so an absent sid is
+        # the reader's own `None` — not a wait — and the second column is its verdict.
+        env = dict(os.environ)
+        env["ATTENTION_STATE_DIR"] = base
+        out = subprocess.run(
+            [CLAUDE_WRAPPER, "declared-wait", "--verdicts"],
+            capture_output=True, text=True, env=env, timeout=60,
+        ).stdout
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[0] == sid:
+                return parts[1]
+        return None
     except Exception:
         return None
 
