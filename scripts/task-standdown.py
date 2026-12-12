@@ -181,7 +181,7 @@ def manager_liveness_script():
     """The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
     stand-down marker's path. `CLAUDE_WRAPPER_BIN` is the test/host override."""
     return os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-        "~/.local/bin/claude-wrapper")
+        "/opt/homebrew/bin/claude-wrapper")
 
 
 def clear_state_marker(task):
