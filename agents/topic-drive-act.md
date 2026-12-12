@@ -182,7 +182,7 @@ tier down. The sweep is the product; everything else is delegated.
    ⚠️ **The sweep is not optional** — a goal-drive leg dispatched without the tracked-set path
    and classification has no population and drives nothing (the round-6 finding).
 
-   ⚠️ **`topic-keepalive.py --branch goal` is retired.** It answers `goal-branch-retired`; do
+   ⚠️ **The per-goal keep-alive is retired.** There is no `--goal` path left to call; do
    not call it. A goal manager is kept alive by its OWN round while it reads `owner`, and by
    `scripts/topicless-goal-keepalive.py` when no topic declares it — never by this tier.
 
@@ -260,7 +260,7 @@ Unverified
 - The keeper was resolved for every declared goal (the takeover gate), and only a
   goal reading `topic` was driven here.
 - Every goal this tier keeps was driven through `agents/goal-drive.md`.
-- No goal-manager keeper was called (`topic-keepalive.py --branch goal` is retired), and no goal
+- No goal-manager keeper was called (the per-goal keep-alive is retired), and no goal
   manager was started.
 - No worker was reaped, nudged, messaged or resumed by THIS agent — that is goal-drive.md's act.
 - No worker was opened for a goal whose manager is gone; new work is reported `WAITING`.
