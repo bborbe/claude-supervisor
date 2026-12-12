@@ -8,6 +8,8 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
 // KeepaliveFolderFor resolves a vault's topics/tasks directory. It stays because
@@ -20,14 +22,15 @@ type KeepaliveFolderFor func(ctx context.Context, vault Vault) (string, error)
 // projection, so the lister no longer parses frontmatter itself.
 //
 // ⚠️ A vault whose name cannot be derived is skipped (logged as `result=none`);
-// a vault-api outage skips that vault (logged as `result=error`). Neither fails
-// the whole enumeration — a broken vault must not blind the tick to the rest of
-// the fleet.
+// a single vault's outage is skipped and logged (`result=error`) so one broken
+// vault does not blind the tick to the rest of the fleet.
 //
-// An outage is logged rather than returned, because the caller treats an empty
-// page set as "nothing to keep alive" and a returned error would stop the whole
-// tick. That is the safe direction here: the lister only KEEPS sessions, so a
-// skipped vault leaves them alone rather than closing them.
+// A TOTAL outage — every vault that could be listed failed — IS returned as an
+// error, never as an empty page set. The two directions are not symmetric: an
+// empty set means "nothing to keep alive", which the lister acts on by doing
+// nothing, so a total outage would read as a quiet fleet and no session would be
+// kept alive with nothing on the daemon saying why. A partial outage keeps the
+// skip-and-continue shape, because there the healthy vaults still tick.
 func NewKeepalivePageSource(
 	vaults []Vault,
 	kind string,
@@ -36,8 +39,22 @@ func NewKeepalivePageSource(
 ) KeepalivePageSource {
 	return func(ctx context.Context) ([]KeepalivePage, error) {
 		pages := make([]KeepalivePage, 0, len(vaults))
+		attempted, failed := 0, 0
+		var lastErr error
 		for _, vault := range vaults {
-			pages = append(pages, pagesForVault(ctx, vault, kind, client, logf)...)
+			got, tried, err := pagesForVault(ctx, vault, kind, client, logf)
+			if tried {
+				attempted++
+			}
+			if err != nil {
+				failed++
+				lastErr = err
+			}
+			pages = append(pages, got...)
+		}
+		if attempted > 0 && failed == attempted {
+			return nil, errors.Wrapf(ctx, lastErr,
+				"every vault (%d) failed to list — refusing to report an empty fleet", attempted)
 		}
 		return pages, nil
 	}
@@ -63,27 +80,31 @@ func vaultNameForSource(vault Vault) string {
 
 // pagesForVault lists and reads one vault's pages, skipping (and logging) a vault
 // whose name cannot be derived or whose list call fails.
+//
+// tried reports whether a list call was attempted at all: a vault naming neither
+// a name nor a usable path has nothing to list and is not an outage. err is the
+// list failure, and is nil for both a skip and a success.
 func pagesForVault(
 	ctx context.Context,
 	vault Vault,
 	kind string,
 	client VaultScopedTaskLister,
 	logf func(line string),
-) []KeepalivePage {
+) (pages []KeepalivePage, tried bool, err error) {
 	name := vaultNameForSource(vault)
 	if name == "" {
 		// The vault names neither a name nor a usable path. That is a real
 		// answer, not a failure — logging it as `result=error` made nine vaults
 		// read as a broken tick on the first live run (2026-11-20).
 		logListerNone(logf, vault)
-		return nil
+		return nil, false, nil
 	}
-	rows, err := client.ListVault(ctx, kind, name)
-	if err != nil {
-		logListerError(logf, vault, err)
-		return nil
+	rows, listErr := client.ListVault(ctx, kind, name)
+	if listErr != nil {
+		logListerError(logf, vault, listErr)
+		return nil, true, listErr
 	}
-	pages := make([]KeepalivePage, 0, len(rows))
+	pages = make([]KeepalivePage, 0, len(rows))
 	for _, row := range rows {
 		pages = append(pages, KeepalivePage{
 			Vault:     name,
@@ -92,7 +113,7 @@ func pagesForVault(
 			Status:    row.Status,
 		})
 	}
-	return pages
+	return pages, true, nil
 }
 
 // logListerError logs a per-vault listing failure (nil logf is a no-op).

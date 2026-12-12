@@ -57,6 +57,18 @@ var ErrVaultListUnreadable = errors.New(
 	"vault-cli config list did not finish in time and was killed",
 )
 
+// ErrVaultListCanceled reports that the caller's own context ended before
+// `vault-cli config list` could finish, so the child never reached its bound.
+//
+// It is distinct from ErrVaultListUnreadable on purpose: a caller that gave up (a
+// disconnected client, a cancelled tick) must not be reported as a 2 s deadline
+// the child never hit — the misclassification that made the 2026-12-10 outage read
+// as "killed after 2s" when it was a genuinely slow start.
+var ErrVaultListCanceled = errors.New(
+	context.Background(),
+	"vault-cli config list canceled before finishing",
+)
+
 // vaultListTimeout bounds the `vault-cli config list` child.
 //
 // The resume guard calls this on the request path, so an UNBOUNDED child inherits
@@ -82,6 +94,13 @@ type vaultCLILister struct {
 // plausible shape, and the caller would refuse a spawn the operator expected to
 // work.
 func (l *vaultCLILister) List(ctx context.Context) ([]Vault, error) {
+	// Return before spawning when the caller is already done: exec.CommandContext
+	// would never run the child, and the resulting error would read as a deadline
+	// the child never reached.
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
+			"vault-cli config list not run: caller context already done")
+	}
 	timeout := l.timeout
 	if timeout <= 0 {
 		timeout = vaultListTimeout
@@ -91,11 +110,16 @@ func (l *vaultCLILister) List(ctx context.Context) ([]Vault, error) {
 	output, err := exec.CommandContext(listCtx, "vault-cli", "config", "list", "--output", "json").
 		Output()
 	if err != nil {
-		// A killed child is the case this bound exists for: report it as such
-		// rather than letting the exec error read as a vault-cli failure.
-		if listCtx.Err() != nil {
+		// Classify by WHICH context ended, not merely that one did. Our own bound
+		// (DeadlineExceeded) is a kill; the caller giving up (Canceled) is not, and
+		// must never be reported as "killed after 2s".
+		if errors.Is(listCtx.Err(), context.DeadlineExceeded) {
 			return nil, errors.Wrapf(ctx, ErrVaultListUnreadable,
 				"vault-cli config list was killed after %s without finishing", timeout)
+		}
+		if errors.Is(listCtx.Err(), context.Canceled) {
+			return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
+				"vault-cli config list canceled before finishing")
 		}
 		return nil, errors.Wrapf(ctx, err, "vault-cli config list failed")
 	}

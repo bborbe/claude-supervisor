@@ -183,3 +183,94 @@ var _ = ginkgo.Describe("vaultAPIAnchoredTaskResolver", func() {
 		))
 	})
 })
+
+var _ = ginkgo.Describe("vaultAPIAnchoredTaskResolver.ResolveAll", func() {
+	const (
+		sessionA = "11111111-1111-1111-1111-111111111111"
+		sessionB = "22222222-2222-2222-2222-222222222222"
+	)
+
+	var (
+		ctx    context.Context
+		lister *fakeTaskLister
+	)
+
+	// bulkOf is the bulk-capable view of the production constructor. The
+	// constructor returns AnchoredTaskResolver because that is what the reaper
+	// field holds; the reaper reaches the batch method by the same assertion, and
+	// a constructor that stopped implementing it would fail here rather than
+	// silently falling back to one read per session.
+	bulkOf := func(vaults []string) AnchoredTaskBulkResolver {
+		bulk, ok := NewVaultAPIAnchoredTaskResolver(lister, vaults).(AnchoredTaskBulkResolver)
+		gomega.Expect(ok).To(gomega.BeTrue(), "the resolver must implement AnchoredTaskBulkResolver")
+		return bulk
+	}
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		lister = &fakeTaskLister{
+			pages: map[string]VaultAPIPage{},
+		}
+	})
+
+	ginkgo.It("reads each vault once however many sessions it is asked about", func() {
+		// The defect this exists to remove: the reaper resolved every live session
+		// through Resolve, and each call downloaded the whole vault again.
+		lister.rows = []VaultAPIRow{
+			{ID: "a", Path: "25 Tasks/A.md", SessionID: sessionA},
+			{ID: "b", Path: "25 Tasks/B.md", SessionID: sessionB},
+		}
+
+		resolved, failed := bulkOf([]string{"private-personal"}).
+			ResolveAll(ctx, []string{sessionA, sessionB, "33333333-3333-3333-3333-333333333333"})
+		gomega.Expect(failed).To(gomega.BeEmpty())
+		gomega.Expect(resolved).To(gomega.HaveLen(3))
+		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("reads every configured vault once", func() {
+		lister.rows = []VaultAPIRow{{ID: "a", Path: "25 Tasks/A.md", SessionID: sessionA}}
+
+		_, _ = bulkOf(
+			[]string{"private-personal", "seibert-personal"},
+		).ResolveAll(ctx, []string{sessionA, sessionB})
+		gomega.Expect(lister.listCalls).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("answers every session exactly as the single-session Resolve does", func() {
+		// Parity is the contract: the bulk path must not change a match count, a
+		// status or a progress reading.
+		lister.rows = []VaultAPIRow{
+			{ID: "other", Path: "25 Tasks/Other.md", SessionID: "someone-else"},
+			{
+				ID: "abc", Path: "25 Tasks/Anchored.md", Status: "in_progress",
+				DeferDate: "2026-12-20", SessionID: sessionA,
+			},
+			{ID: "def", Path: "25 Tasks/Second.md", SessionID: sessionB},
+		}
+		lister.pages["abc"] = VaultAPIPage{Body: "\n# Progress\n\n- [x] one\n"}
+
+		resolver := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"})
+		bulk, failed := bulkOf([]string{"private-personal"}).
+			ResolveAll(ctx, []string{sessionA, sessionB, "nobody"})
+		gomega.Expect(failed).To(gomega.BeEmpty())
+
+		for _, sessionID := range []string{sessionA, sessionB, "nobody"} {
+			single, err := resolver.Resolve(ctx, sessionID)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(bulk[sessionID]).To(gomega.Equal(single))
+		}
+	})
+
+	ginkgo.It("reports a vault outage for every session rather than as no anchored task", func() {
+		lister.listErr = ErrVaultAPIUnavailable
+
+		resolved, failed := bulkOf([]string{"private-personal"}).
+			ResolveAll(ctx, []string{sessionA, sessionB})
+		gomega.Expect(resolved).To(gomega.BeEmpty())
+		gomega.Expect(failed).To(gomega.HaveLen(2))
+		for _, err := range failed {
+			gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		}
+	})
+})
