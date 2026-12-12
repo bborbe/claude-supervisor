@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: port `owner.py`'s `registration`, `of_session` and `of_page` to `pkg`, parity-pinned against 22 rows captured from the Python (8 registration, 8 of_session, 6 of_page); `Ownership`, `OwnershipProbes`, `ManagerRegistration` and the two resolutions reuse the existing `VerdictOf` table and liveness probes
+
 ## v0.460.0
 
 - fix: **a fleet-fallback park wake no longer claims "a worker you spawned", and the record now says why it fell back.** `ParkWakeMessageText` hard-coded that phrase for every recipient, so a fleet manager woken because the roster yielded no live spawner was told it had spawned a worker its own `own-park-check` refuses — measured 2026-12-11, 4 delivered wakes to one fleet session, every one refused. The text is now recipient-aware: `ParkWakeMessageText(worker, gate)` keeps the claim for the spawner, and the new `ParkWakeSpawnerlessMessageText` names the worker, the gate and the fallback reason without it. `noParentAnswer` also stopped discarding the reason token when a fleet session exists — it returns it alongside the fallback, and `WakeRecord` carries it in a new `reason` field, so a `delivered` fallback is distinguishable from a `delivered` spawner wake. That indistinguishability is what made the originating row read as a routing-filter defect. Routing itself is unchanged: `resolveManager` already returned the roster's recorded spawner when live and fell back to fleet only when it was not. Change set: `pkg/park_wake.go`, `pkg/park_wake_test.go`, `CHANGELOG.md`. Task: 9737e75e-aba5-49b5-8cab-85edaba6345f
