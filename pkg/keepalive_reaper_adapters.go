@@ -108,9 +108,10 @@ func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list sessions failed")
 	}
+	anchors := r.anchors(ctx, sessions)
 	results := []ReaperResult{}
 	for _, session := range sessions {
-		status, resolveErr := r.Resolver.Resolve(ctx, session.ID)
+		status, resolveErr := anchors[session.ID].task, anchors[session.ID].err
 		if resolveErr != nil {
 			continue
 		}
@@ -128,6 +129,60 @@ func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
 		results = append(results, ReaperResult{Kind: r.Kind(), SessionID: session.ID, Reason: reason})
 	}
 	return results, nil
+}
+
+// resolvedAnchor is one session's anchored-task answer, or the "cannot tell"
+// error Resolve reports for it.
+type resolvedAnchor struct {
+	task AnchoredTask
+	err  error
+}
+
+// anchors resolves every session's anchored task.
+//
+// A resolver that can answer the whole batch (AnchoredTaskBulkResolver) is asked
+// once, so a tick pays one whole-vault read per vault instead of one per live
+// session — measured 2026-12-12 on v0.465.0, the per-session form was the single
+// largest caller of `HTTPVaultAPIClient.get`. Any other resolver keeps the
+// per-session call, so a resolver that cannot batch loses nothing.
+//
+// The answers are identical either way: the bulk path runs the same body over
+// rows read once, so a session's match count, status, defer date and progress
+// fingerprint do not depend on which path answered it.
+func (r *TerminalTaskReaper) anchors(
+	ctx context.Context,
+	sessions []Session,
+) map[string]resolvedAnchor {
+	out := make(map[string]resolvedAnchor, len(sessions))
+	bulk, ok := r.Resolver.(AnchoredTaskBulkResolver)
+	if !ok {
+		for _, session := range sessions {
+			task, err := r.Resolver.Resolve(ctx, session.ID)
+			out[session.ID] = resolvedAnchor{task: task, err: err}
+		}
+		return out
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.ID)
+	}
+	tasks, errs := bulk.ResolveAll(ctx, ids)
+	for _, session := range sessions {
+		task, answered := tasks[session.ID]
+		err, failed := errs[session.ID]
+		if !answered && !failed {
+			// A batch resolver must answer every id it was asked about, one way or
+			// the other. An id in neither map would otherwise read as a zero
+			// AnchoredTask with no error — "no anchored task" — which is the
+			// dangerous direction: the close-on-terminal sweep would act on the
+			// opposite of the truth. Report it as "cannot tell" instead.
+			err = errors.Wrapf(
+				ctx, ErrVaultAPIUnavailable, "no anchored-task answer for session %s", session.ID,
+			)
+		}
+		out[session.ID] = resolvedAnchor{task: task, err: err}
+	}
+	return out
 }
 
 // StoodDownCloseReaper closes a session whose stood-down marker exists and whose
