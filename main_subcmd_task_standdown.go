@@ -56,7 +56,10 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	session := fs.String("session", "",
 		"stand the page this session stamped down (writes `stopped`/`stop_date` on it)")
 
-	if err := fs.Parse(flagsFirst(argv)); err != nil {
+	// `--subject`, `--branch` and `--session` TAKE VALUES: without naming them here the
+	// hoist would move a following flag in front of the value and `--subject` would
+	// swallow it (`--subject --json` → subject="--json").
+	if err := fs.Parse(flagsFirst(argv, "--subject", "--branch", "--session")); err != nil {
 		return 2
 	}
 	if *session != "" {

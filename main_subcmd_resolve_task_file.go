@@ -63,7 +63,9 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 
 	// `flag` stops at the first non-flag token, and the documented shape is
 	// `resolve-task-file <name> --tsv` — so the flags are hoisted in front of it.
-	if err := fs.Parse(flagsFirst(argv)); err != nil {
+	// `--subject` TAKES A VALUE; naming it keeps the hoist from putting a following
+	// flag in front of it.
+	if err := fs.Parse(flagsFirst(argv, "--subject")); err != nil {
 		return 2
 	}
 
