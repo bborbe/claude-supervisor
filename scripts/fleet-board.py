@@ -91,7 +91,7 @@ wnm = _load("who_needs_me", "who-needs-me.py")
 fs = _load("fleet_sessions", "fleet-sessions.py")
 fc = _load("fleet_colours", "fleet-colours.py")
 dw = _load("declared_wait", "declared-wait.py")
-dd = _load("defer_date", "defer-date.py")
+dd = _load("leaf_port", "leaf-port.py")
 erc = _load("exit_record_coverage", "exit-record-coverage.py")
 
 # --- the tree's inputs -------------------------------------------------------
@@ -788,7 +788,7 @@ def _defer_reading(meta, now=None):
     value = (meta or {}).get("defer_date") or ""
     if not value:
         return "none", None
-    return dd.defer_state(value, now=now)
+    return dd.defer_state(value, now)
 
 
 def _is_deferred(meta, now=None):

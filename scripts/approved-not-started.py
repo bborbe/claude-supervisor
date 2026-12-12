@@ -113,7 +113,8 @@ def _load(name, filename):
 
 
 #: The one approval predicate — `approved_at`, or an operator-set flag (ruling 2026-11-15).
-flag_provenance = _load("flag_provenance", "flag_provenance.py")
+#: Reached through `claude-wrapper flag-provenance`; the rule lives in Go.
+leaf_port = _load("leaf_port", "leaf-port.py")
 
 
 def frontmatter(text):
@@ -460,7 +461,7 @@ def collect(tasks_dir, live, now, claims=_UNSET):
         # without it falls back to `created_date`, then the file's mtime — never to
         # `now`, which would rank it newest forever. (mtime moves on every write, so
         # it is the last resort, not the first.)
-        instant = flag_provenance.approval_instant(block, "task")
+        instant = leaf_port.approval_instant(block, "task")
         if instant is None:
             continue
         approved = parse_iso(instant)

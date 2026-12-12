@@ -306,8 +306,12 @@ format:
 lint:
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
 
-go-test:
-	go test -mod=mod -count=1 ./...
+# The Go parity specs run the Python reference, and the Python now reaches the ported
+# leaf verbs through `claude-wrapper`. Without a built binary those readers resolve a
+# stale installed wrapper — or none at all — and the parity comparison grades the
+# Python against a binary that is not this tree. Same prerequisite and env as `test`.
+go-test: $(TEST_WRAPPER_BIN)
+	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" go test -mod=mod -count=1 ./...
 
 build:
 	go build -o "$(INSTALL_BIN).new" .

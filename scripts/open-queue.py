@@ -142,6 +142,7 @@ reason as `approved-not-started.py`.
 Exit codes: 0 selected (including zero rows) · 2 a read failed, reason on stderr.
 """
 import argparse
+import datetime
 import importlib.util
 import json
 import os
@@ -171,13 +172,93 @@ def _load(name, filename):
     return module
 
 
-#: `defer_date` is an instant, not a date — see `defer-date.py` for the accepted shapes.
-defer_date = _load("defer_date", "defer-date.py")
+# --- Go leaf helpers ---------------------------------------------------------
+# `defer-date`, `flag-provenance` and `standdown-order` live in Go now; this script
+# reaches them through `claude-wrapper <verb> --batch`. ONE process per run, not one
+# per row: these predicates are evaluated once per task page, and a process start per
+# row would cost more than the interpreter start the port removes.
+#
+# `CLAUDE_WRAPPER_BIN` is set by the Makefile to a binary built from this tree, so the
+# suite never resolves a stale installed wrapper.
 
-#: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path for the
-#: same reason as `defer_date`: this module is itself loaded by path, so `scripts/` is
-#: not guaranteed on `sys.path`.
-flag_provenance = _load("flag_provenance", "flag_provenance.py")
+LEAF_BIN = os.environ.get("CLAUDE_WRAPPER_BIN", "claude-wrapper")
+
+_LEAF_FLAG = {}
+_LEAF_STOP = {}
+_LEAF_DEFER = {}
+
+
+def _leaf_batch(verb, requests):
+    """One subprocess for N evaluations; results aligned with `requests`."""
+    if not requests:
+        return []
+    payload = "".join(json.dumps(request) + "\n" for request in requests)
+    proc = subprocess.run(
+        [LEAF_BIN, verb, "--batch"], input=payload, capture_output=True, text=True)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RuntimeError("%s --batch: %s" % (
+            verb, detail[-1] if detail else "exit %d" % proc.returncode))
+    return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _defer_now(today):
+    """The batch's reference instant — the same `today` every row is judged against."""
+    return today.isoformat() if hasattr(today, "isoformat") else str(today)
+
+
+def prefetch_leaves(blocks, today):
+    """Evaluate the three per-row predicates for every block, one call per verb."""
+    unique = [block for block in dict.fromkeys(blocks) if block is not None]
+    _LEAF_FLAG.clear()
+    _LEAF_STOP.clear()
+    _LEAF_DEFER.clear()
+    for block, result in zip(unique, _leaf_batch(
+            "flag-provenance", [{"block": block, "kind": "task"} for block in unique])):
+        _LEAF_FLAG[block] = result
+    for block, result in zip(unique, _leaf_batch(
+            "standdown-order", [{"block": block} for block in unique])):
+        _LEAF_STOP[block] = result
+    now = _defer_now(today)
+    values = [field(block, "defer_date") or "" for block in unique]
+    for value, result in zip(values, _leaf_batch(
+            "defer-date", [{"value": value, "now": now} for value in values])):
+        _LEAF_DEFER[(value, now)] = result
+
+
+def leaf_flag_admits(block):
+    """`flag_provenance.flag_admits(block, "task")`."""
+    cached = _LEAF_FLAG.get(block)
+    if cached is None:
+        cached = _leaf_batch("flag-provenance", [{"block": block, "kind": "task"}])[0]
+        _LEAF_FLAG[block] = cached
+    return cached.get("admits", False)
+
+
+def leaf_is_stopped(block):
+    """`standdown_order.is_stopped(block)` — the marker's ORDERING rule."""
+    cached = _LEAF_STOP.get(block)
+    if cached is None:
+        cached = _leaf_batch("standdown-order", [{"block": block}])[0]
+        _LEAF_STOP[block] = cached
+    return cached.get("skip", False)
+
+
+def leaf_defer_state(value, today):
+    """`defer_date.defer_state(value, today)` → (state, detail)."""
+    now = _defer_now(today)
+    key = (value or "", now)
+    cached = _LEAF_DEFER.get(key)
+    if cached is None:
+        cached = _leaf_batch("defer-date", [{"value": key[0], "now": now}])[0]
+        _LEAF_DEFER[key] = cached
+    return cached.get("state", "none"), cached.get("error", "")
+
+
+def leaf_as_now(value=None):
+    """`defer_date.as_now(value)` → a datetime. `None` means the current time."""
+    result = _leaf_batch("defer-date", [{"value": value or "", "as_now": True}])[0]
+    return datetime.datetime.fromisoformat(result["instant"])
 
 #: The row's session-id set (`claude_session_id` + every `metrics_sessions` id) and the
 #: `⏰ Ends:` pattern both have one home each; reuse them rather than re-deriving.
@@ -232,10 +313,9 @@ FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 NO_PRIORITY = 10**6
 
 #: The task tier's deliberate-stop marker's ORDERING rule — see `is_stopped()`.
-#: `scripts/task-standdown.py` is the only writer; this module and
+#: `claude-wrapper task-standdown` is the only writer; this module and
 #: `scripts/worker-keepalive.py` are the readers, and both delegate the decision to
-#: `scripts/standdown-order.py` so the two cannot drift apart.
-standdown_order = _load("standdown_order", "standdown-order.py")
+#: `claude-wrapper standdown-order` so the two cannot drift apart.
 
 
 def frontmatter(text):
@@ -275,7 +355,7 @@ def read_frontmatter(tasks_dir, name):
 
 
 def is_flagged(block):
-    """Does this row's flag admit it? Delegates to `flag_provenance.flag_admits()`.
+    """Does this row's flag admit it? Delegates to `claude-wrapper flag-provenance`.
 
     This is the ADMISSION predicate: a row it refuses is never selected, at any position
     (`select()` skips it as `not flagged`); the flag decides WHETHER a row opens, and
@@ -288,7 +368,7 @@ def is_flagged(block):
     is outside `OPENING_ACTORS`, absent included, is now refused here exactly as
     `commands/open.md` § Step 0.5 refuses it.
     """
-    return flag_provenance.flag_admits(block, "task")
+    return leaf_flag_admits(block)
 
 
 def priority_of(block):
@@ -345,12 +425,12 @@ def is_stopped(block):
     file cannot serve here: the state dir is per-user, so a slug would let two same-titled
     tasks in different vaults share one marker.
 
-    The decision is `scripts/standdown-order.py`'s, not this file's: the marker is
+    The decision is `claude-wrapper standdown-order`'s, not this file's: the marker is
     honoured by ORDERING, so a row the operator re-flagged after stopping it opens
     again. A presence-only read here is what kept such a row shut (measured
     2026-11-24 on `Classify the Heat-Pump Penetration Seal`).
     """
-    return standdown_order.is_stopped(block, field)
+    return leaf_is_stopped(block)
 
 
 #: The vault's topic and goal folders, SIBLINGS of the task folder — the same folders the
@@ -627,7 +707,7 @@ def guards(block, today, attention_dir=None, name=None, index=None,
             return "blocked"
         if _predispatch.blocked_by_verdict(block, tasks_dir, task_index)["blocked"]:
             return "blocked"
-    state, detail = defer_date.defer_state(field(block, "defer_date"), today)
+    state, detail = leaf_defer_state(field(block, "defer_date"), today)
     if state == "invalid":
         # A value this script cannot vouch for is NOT "due now": read as deferred, and
         # say why, so a malformed defer parks the row instead of opening it early.
@@ -710,6 +790,8 @@ def collect(tasks_dir, today, approved_json=None, attention_dir=None, topics_dir
 
     entries = payload.get("rows", [])
     blocks = {entry["name"]: read_frontmatter(tasks_dir, entry["name"]) for entry in entries}
+    # One subprocess per verb for the whole run, before the per-row loop below.
+    prefetch_leaves(blocks.values(), today)
     index = subject_index(
         tasks_dir,
         topics_dir if topics_dir is not None else default_topics_dir(tasks_dir),
@@ -857,7 +939,7 @@ def main(argv=None):
     # which would park a defer to 02:00 until the next day and reopen the very bug this
     # guard was fixed for.
     try:
-        today = defer_date.as_now(args.now)
+        today = leaf_as_now(args.now)
     except ValueError:
         # A bad --now is a refusal, not a traceback: the round reads exit 2 and renders
         # "open-queue: unknown" rather than losing the whole line to a stack dump.
