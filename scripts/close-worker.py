@@ -68,12 +68,18 @@ Goal/topic anchor. When no task resolves the session, a goal page (`24 Goals` /
 `23 Goals`) or topic page (`23 Topics`) is resolved by the same join: `claude_session_id`,
 else the session's `metrics_sessions` entry. Goal/topic terminal-state rule: the session
 may be closed when (1) it has handed the page over — its id is in `metrics_sessions` while
-`claude_session_id` names another session; or (2) the page's `status` is `completed` or
-`aborted`; or (3) the page carries a future `defer_date`. It may NOT be closed while it is
-still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-`backlog`, `hold`, …) with no future `defer_date`. The task rule does not transfer: a goal
-or topic stays `in_progress` across many sessions, so gating on "goal complete" would make
-every goal manager unclosable.
+`claude_session_id` names another session; or (2) the page's `status` is `completed`,
+`aborted` or `hold`; or (3) the page carries a future `defer_date`. It may NOT be closed
+while it is still the page's `claude_session_id` on a live page (`in_progress`, `next`,
+`backlog`, …) with no future `defer_date`. The task rule does not transfer: a goal or topic
+stays `in_progress` across many sessions, so gating on "goal complete" would make every
+goal manager unclosable.
+
+`hold` is in that set because it is the operator's park, not a page still being worked. A
+held goal or topic keeps its `flag` and its `running` field, and the flagged tick reopens
+the row when the hold is lifted — so leaving its session alive buys nothing and costs a
+fleet slot. Refusing it was the dead branch: the tick offers the row as `reason=hold` and
+this verb answered `task-not-terminal`, so a held goal or topic was never auto-closed.
 
 Exit codes: 0 closed, 1 refusal or operational error, 2 usage error.
 
@@ -123,9 +129,12 @@ SESSIONS_DIR = os.path.expanduser(
 GOAL_DIRS = ("24 Goals", "23 Goals")
 TOPIC_DIRS = ("23 Topics",)
 
-# A goal or topic page's own end states. Narrower than TERMINAL on purpose: `hold` on a
-# goal is a parked page whose holder is still its manager, not a finished one.
-PAGE_TERMINAL = {"completed", "aborted"}
+# The page states that let a goal or topic's session close. Narrower than TERMINAL on
+# purpose, and wider than "finished": `hold` is the operator's park — the page is not being
+# worked, so the session holding it must not keep a fleet slot. It is not a finished page,
+# which is why this is named closable rather than terminal: the flag survives, and the
+# tick reopens the row when the hold is lifted.
+PAGE_CLOSABLE = {"completed", "aborted", "hold"}
 
 # The two arms of "this task is parked on an operator gate".
 #
@@ -736,23 +745,24 @@ def page_verdict(page, today):
 
     Goal/topic terminal-state rule. The session may be closed when (1) it has handed the
     page over — its id is in `metrics_sessions` while `claude_session_id` names another
-    session; or (2) the page's `status` is `completed` or `aborted`; or (3) the page carries
-    a future `defer_date`; or (4) the operator stopped it — the page's own `stopped: true`
-    or the manager tier's `.stopped` marker for this subject. It may NOT be closed while it
-    is still the page's `claude_session_id` on a non-terminal page (`in_progress`, `next`,
-    `backlog`, `hold`, …) with no future `defer_date` and no stop.
+    session; or (2) the page's `status` is `completed`, `aborted` or `hold`; or (3) the page
+    carries a future `defer_date`; or (4) the operator stopped it — the page's own
+    `stopped: true` or the manager tier's `.stopped` marker for this subject. It may NOT be
+    closed while it is still the page's `claude_session_id` on a live page (`in_progress`,
+    `next`, `backlog`, …) with no future `defer_date` and no stop.
 
     The task rule does not transfer. A task's terminal status proves one session's work is
     finished; a goal or topic stays `in_progress` across many sessions, and its boxes and
     phase describe the page's whole lifetime. Gating on "goal complete" would make every
     goal manager unclosable — so the provable fact is that the session no longer holds the
-    page, or that the page itself has ended or is parked.
+    page, or that the page itself has ended or is parked. `hold` is the park: the row keeps
+    its flag and its `running` field, and the tick reopens it when the hold is lifted.
     """
     kind, path, fm, handed_off = page
     if handed_off:
         return None
     status = (fm.get("status") or "").strip()
-    if status in PAGE_TERMINAL:
+    if status in PAGE_CLOSABLE:
         return None
     defer = fm.get("defer_date")
     if is_future(defer, today):
@@ -764,7 +774,7 @@ def page_verdict(page, today):
         f"{kind} {path} is status {status or '(none)'!r} with defer_date "
         f"{defer or '(unset)'!r} and this session still holds it as claude_session_id; "
         f"a {kind} outlives its sessions, so a close needs a handover, a page that is "
-        f"{'/'.join(sorted(PAGE_TERMINAL))}, or a future defer_date",
+        f"{'/'.join(sorted(PAGE_CLOSABLE))}, or a future defer_date",
     )
 
 
