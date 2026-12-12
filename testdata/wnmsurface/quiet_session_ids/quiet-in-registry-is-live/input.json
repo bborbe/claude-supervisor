@@ -1,0 +1,14 @@
+{
+  "ages_seconds": {
+    "q1": 3600
+  },
+  "live_ids": [
+    "q1"
+  ],
+  "live_window_seconds": 300,
+  "records": [
+    {
+      "session_id": "q1"
+    }
+  ]
+}

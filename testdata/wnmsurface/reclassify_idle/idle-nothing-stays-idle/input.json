@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    "\ud83d\udc64 You: nothing"
+  ],
+  "rec": {
+    "kind": "idle",
+    "session_id": "r2"
+  }
+}

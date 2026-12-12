@@ -1,0 +1,15 @@
+{
+  "include_panels": false,
+  "open_panes": [
+    "999"
+  ],
+  "rec": {
+    "detail": "the approval in pane 999 is yours alone",
+    "event": "Notification",
+    "kind": "question",
+    "pane": "134",
+    "session_id": "g0",
+    "state": "open",
+    "ts": 1
+  }
+}
