@@ -280,6 +280,17 @@ class InputTests(unittest.TestCase):
         self.fx.write_page(self.fx.goals, "G", fm="status: completed\n")
         self.assertNotEqual(before, self.fx.digest())
 
+    def test_page_session_id_set_moves(self):
+        """A goal page's `metrics_sessions` id must move the digest even though the raw
+        block is stripped as churn — keeper-census reads that id as its join."""
+        self.fx.write_page(self.fx.goals, "G", fm="status: in_progress\n")
+        before = self.fx.digest()
+        self.fx.write_page(
+            self.fx.goals, "G",
+            fm="status: in_progress\nmetrics_sessions:\n    - session_id: abc\n",
+        )
+        self.assertNotEqual(before, self.fx.digest())
+
     def test_topic_goals_section_moves(self):
         self.fx.write_page(self.fx.topics, "T", body="## Goals\n[[G]]\n")
         before = self.fx.digest()
