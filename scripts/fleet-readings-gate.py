@@ -227,10 +227,6 @@ def _parse_dt(raw: str) -> datetime | None:
 # ------------------------------------------------------------------ inputs
 
 
-def _alive_ids(registry: dict) -> set[str]:
-    return {sid for sid, rec in registry.items() if rec.get("alive")}
-
-
 def _flag_provenance():
     return _load("flag_provenance", os.path.join(_HERE, "flag_provenance.py"))
 
@@ -260,8 +256,7 @@ def _approval_bucket(fm: str, mp, fp, now_dt: datetime, alive: set[str]) -> str:
     return str(min(int(max(age, 0) // TICK_SECONDS), 1))
 
 
-def _task_terms(tasks_dir: str, mp, now_dt: datetime, registry: dict) -> list[str]:
-    alive = _alive_ids(registry)
+def _task_terms(tasks_dir: str, mp, now_dt: datetime, alive: set[str]) -> list[str]:
     fp = _flag_provenance()
     terms: list[str] = []
     for entry in sorted(os.listdir(tasks_dir)):
@@ -318,7 +313,7 @@ def _plan_terms(vault: str, day: datetime) -> list[str]:
     return terms
 
 
-def _manager_terms(registry: dict) -> list[str]:
+def _manager_terms(records: list[dict]) -> list[str]:
     """Manager-liveness state as subject → (armed, stopped, sleeping).
 
     ⚠️ The `.cadence` file carries an epoch the arm rewrites every round; hashing its
@@ -329,7 +324,7 @@ def _manager_terms(registry: dict) -> list[str]:
     """
     if not os.path.isdir(MANAGER_STATE):
         return ["manager-state|absent"]
-    alive = _alive_ids(registry)
+    alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     subjects: dict[str, dict] = {}
     for name in sorted(os.listdir(MANAGER_STATE)):
         if name.endswith(".cadence"):
@@ -365,24 +360,57 @@ def _dismissal_terms() -> list[str]:
     return terms
 
 
-def _plugin_terms(registry: dict) -> list[str]:
+def _live_records() -> list[dict]:
+    """The live sessions from `session-liveness.py --list --json` — heartbeat-inclusive.
+
+    ⚠️ This is the SAME source `keeper-census`, `approved-not-started` and
+    `plugin-version-census` read. The identity registry alone (`read_registry`) omits
+    heartbeat-only headless sessions, so a membership built from it could change the
+    keeper census without moving the digest — the silent-skip class SC3 closes.
+
+    ⚠️ **`--list` degrades instead of refusing** (`session-liveness.py` § docstring): with
+    the endpoint unreadable it builds the list from the on-disk channels, every row
+    `degraded: true`, and exits 0 — and a registry-built list structurally OMITS cluster
+    and a2a sessions. So a FULLY-degraded list is a read the gate could not complete and
+    must fail open (`CHANGE`), never hash a short set. A PARTIAL degradation is hashed as
+    a per-session state, so a session entering or leaving degradation moves the digest
+    while a standing one does not.
+    """
+    pvc = _load("plugin_version_census", os.path.join(_HERE, "plugin-version-census.py"))
+    records, error = pvc.live_sessions()
+    if error or records is None:
+        raise RuntimeError(f"session-liveness --list failed: {error}")
+    _check_degraded(records)
+    return records
+
+
+def _check_degraded(records: list[dict]) -> None:
+    """Refuse a FULLY-degraded list; a partial degradation is hashed as a state.
+
+    With the endpoint unreadable `--list` builds from the on-disk channels, every row
+    `degraded: true`, and omits cluster/a2a sessions — hashing that short set could answer
+    `NOCHANGE` on a membership change it cannot see. So a fully-degraded list fails open.
+    A single degraded row among healthy ones is a per-session state, hashed in
+    `_membership_terms`, so it moves the digest when it changes.
+    """
+    if records and all(rec.get("degraded") for rec in records):
+        raise RuntimeError(
+            "session-liveness --list is fully degraded (endpoint outage) — a short set "
+            "could skip a changed census"
+        )
+
+
+def _plugin_terms(records: list[dict]) -> list[str]:
     pvc = _load("plugin_version_census", os.path.join(_HERE, "plugin-version-census.py"))
     installed = pvc.installed_version(DEFAULT_INSTALLED, PLUGIN, MARKETPLACE)
     terms = [f"plugin-installed|{installed or 'unknown'}"]
-    for sid in sorted(registry):
-        rec = registry[sid]
-        if not rec.get("alive"):
-            continue
-        pid = rec.get("pid")
-        marker = pvc.newest_marker(DEFAULT_CACHE, MARKETPLACE, PLUGIN, pid) if pid else None
-        loaded = marker[0] if marker else None
-        if loaded is None or installed is None:
-            state = "unknown"
-        elif loaded != installed:
-            state = "stale"
-        else:
-            state = "current"
-        terms.append(f"plugin|{sid}|{loaded or '-'}|{state}")
+    for row in pvc.census(
+        records, installed,
+        cache_dir=DEFAULT_CACHE, marketplace=MARKETPLACE, plugin=PLUGIN,
+    ):
+        terms.append(
+            f"plugin|{row['session_id']}|{row['loaded'] or '-'}|{row['state']}"
+        )
     return terms
 
 
@@ -402,10 +430,16 @@ def _identity_entrypoints() -> dict[str, str]:
     return out
 
 
-def _membership_terms(registry: dict, entrypoints: dict[str, str] | None = None) -> list[str]:
-    alive = _alive_ids(registry)
-    terms = [f"live|{sid}" for sid in sorted(alive)]
-    for sid in sorted(alive):
+def _membership_terms(records: list[dict], entrypoints: dict[str, str] | None = None) -> list[str]:
+    ids = sorted(rec.get("sessionId") or "" for rec in records if rec.get("sessionId"))
+    terms = [f"live|{sid}" for sid in ids]
+    for sid in sorted(
+        rec.get("sessionId") or ""
+        for rec in records
+        if rec.get("degraded") and rec.get("sessionId")
+    ):
+        terms.append(f"degraded|{sid}")
+    for sid in ids:
         if entrypoints and sid in entrypoints:
             terms.append(f"entry|{sid}|{entrypoints[sid]}")
     return terms
@@ -475,7 +509,7 @@ def collect_inputs(
     *,
     plugin_root: str = DEFAULT_PLUGIN_ROOT,
     alerts_script: str | None = None,
-    registry: dict | None = None,
+    records: list[dict] | None = None,
     entrypoints: dict[str, str] | None = None,
     service_probe=None,
     alerts_probe=None,
@@ -483,8 +517,9 @@ def collect_inputs(
 ) -> list[str]:
     """Every hashed input, as a list of terms. Injectable probes for tests."""
     mp = _predispatch()
-    if registry is None:
-        registry = mp.read_registry()
+    if records is None:
+        records = _live_records()
+    alive = {rec.get("sessionId") for rec in records if rec.get("sessionId")}
     if entrypoints is None:
         entrypoints = _identity_entrypoints()
     service_probe = service_probe or _service_terms
@@ -492,13 +527,13 @@ def collect_inputs(
     capacity_probe = capacity_probe or (lambda: _capacity_term(plugin_root))
 
     terms: list[str] = []
-    terms += _task_terms(tasks_dir, mp, now_dt, registry)
+    terms += _task_terms(tasks_dir, mp, now_dt, alive)
     terms += _page_terms(vault, mp)
     terms += _plan_terms(vault, now_dt)
-    terms += _manager_terms(registry)
+    terms += _manager_terms(records)
     terms += _dismissal_terms()
-    terms += _plugin_terms(registry)
-    terms += _membership_terms(registry, entrypoints)
+    terms += _plugin_terms(records)
+    terms += _membership_terms(records, entrypoints)
     terms += list(service_probe())
     terms.append(alerts_probe())
     terms.append(capacity_probe())

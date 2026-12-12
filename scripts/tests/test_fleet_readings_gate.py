@@ -132,7 +132,7 @@ class Fixture:
         with open(os.path.join(d, f"{key}.md"), "w", encoding="utf-8") as fh:
             fh.write(text)
 
-    def terms(self, registry=None, entrypoints=None, **probes):
+    def terms(self, records=None, entrypoints=None, **probes):
         probes.setdefault("service_probe", lambda: ["service|none"])
         probes.setdefault("alerts_probe", lambda: "alerts|clear|abc")
         probes.setdefault("capacity_probe", lambda: "capacity|target=6|below=0")
@@ -140,7 +140,7 @@ class Fixture:
             self.tasks,
             self.vault,
             NOW,
-            registry={} if registry is None else registry,
+            records=[] if records is None else records,
             entrypoints={} if entrypoints is None else entrypoints,
             **probes,
         )
@@ -242,7 +242,7 @@ class InputTests(unittest.TestCase):
             self.mod.collect_inputs(
                 self.fx.tasks, self.fx.vault,
                 datetime(2026, 12, 10, 12, 40, tzinfo=timezone.utc),
-                registry={}, entrypoints={},
+                records=[], entrypoints={},
                 service_probe=lambda: ["service|none"],
                 alerts_probe=lambda: "alerts|clear|abc",
                 capacity_probe=lambda: "capacity|target=6|below=0",
@@ -266,7 +266,7 @@ class InputTests(unittest.TestCase):
             self.mod.collect_inputs(
                 self.fx.tasks, self.fx.vault,
                 datetime(2026, 12, 10, 12, 40, tzinfo=timezone.utc),
-                registry={}, entrypoints={},
+                records=[], entrypoints={},
                 service_probe=lambda: ["service|none"],
                 alerts_probe=lambda: "alerts|clear|abc",
                 capacity_probe=lambda: "capacity|target=6|below=0",
@@ -301,21 +301,21 @@ class InputTests(unittest.TestCase):
         """
         with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
             fh.write("sid\n1700000000\n")
-        registry = {"sid": {"pid": 1, "alive": True}}
-        before = self.fx.digest(registry=registry)
+        records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
+        before = self.fx.digest(records=records)
         with open(os.path.join(self.fx.manager, "goal--g.stopped"), "w") as fh:
             fh.write("")
-        self.assertNotEqual(before, self.fx.digest(registry=registry))
+        self.assertNotEqual(before, self.fx.digest(records=records))
 
     def test_manager_sleeping_moves(self):
         """`.sleeping` is a hold `manager-liveness --state` classifies, so it must move."""
         with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
             fh.write("sid\n1700000000\n")
-        registry = {"sid": {"pid": 1, "alive": True}}
-        before = self.fx.digest(registry=registry)
+        records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
+        before = self.fx.digest(records=records)
         with open(os.path.join(self.fx.manager, "goal--g.sleeping"), "w") as fh:
             fh.write("")
-        self.assertNotEqual(before, self.fx.digest(registry=registry))
+        self.assertNotEqual(before, self.fx.digest(records=records))
 
     def test_dismissal_moves(self):
         before = self.fx.digest()
@@ -329,23 +329,62 @@ class InputTests(unittest.TestCase):
         self.assertNotEqual(before, self.fx.digest())
 
     def test_plugin_loaded_version_moves(self):
+        """A newer marker for the same pid must move the digest (loaded version changes).
+
+        The mtimes are pinned: two markers written in the same second tie, and
+        `newest_marker` breaks a tie by nothing but mtime, so an unpinned test is flaky.
+        """
         self.fx.marker(pid=99, version="0.442.1")
-        registry = {"sid": {"pid": 99, "alive": True}}
-        before = self.fx.digest(registry=registry)
-        self.fx.marker(pid=99, version="0.441.0")  # newest by mtime -> stale
-        self.assertNotEqual(before, self.fx.digest(registry=registry))
+        os.utime(
+            os.path.join(self.fx.cache, "claude-supervisor", "supervisor", "0.442.1",
+                         ".in_use", "99"),
+            (1_700_000_000, 1_700_000_000),
+        )
+        records = [{"sessionId": "sid", "pid": 99, "degraded": False}]
+        before = self.fx.digest(records=records)
+        self.fx.marker(pid=99, version="0.441.0")
+        os.utime(
+            os.path.join(self.fx.cache, "claude-supervisor", "supervisor", "0.441.0",
+                         ".in_use", "99"),
+            (1_700_000_100, 1_700_000_100),
+        )
+        self.assertNotEqual(before, self.fx.digest(records=records))
 
     def test_membership_moves(self):
-        before = self.fx.digest(registry={"a": {"pid": 1, "alive": True}})
+        before = self.fx.digest(records=[{"sessionId": "a", "pid": 1, "degraded": False}])
         after = self.fx.digest(
-            registry={"a": {"pid": 1, "alive": True}, "b": {"pid": 2, "alive": True}}
+            records=[{"sessionId": "a", "pid": 1, "degraded": False}, {"sessionId": "b", "pid": 2, "degraded": False}]
         )
         self.assertNotEqual(before, after)
 
+    def test_a_heartbeat_only_session_moves(self):
+        """SC3's heartbeat case: a session in `session-liveness --list` that the identity
+        registry does not carry must still move the digest. `records` IS that source, so
+        a record with no registry entry is a real member."""
+        before = self.fx.digest(records=[])
+        after = self.fx.digest(
+            records=[{"sessionId": "hb-only", "pid": 7, "degraded": False, "source": "heartbeat"}]
+        )
+        self.assertNotEqual(before, after)
+
+    def test_partial_degradation_moves(self):
+        before = self.fx.digest(records=[{"sessionId": "a", "pid": 1, "degraded": False}])
+        after = self.fx.digest(records=[{"sessionId": "a", "pid": 1, "degraded": True}])
+        self.assertNotEqual(before, after)
+
+    def test_fully_degraded_refuses(self):
+        with self.assertRaises(RuntimeError):
+            self.mod._check_degraded([{"sessionId": "a", "degraded": True},
+                                      {"sessionId": "b", "degraded": True}])
+
+    def test_partial_degradation_is_not_a_refusal(self):
+        self.mod._check_degraded([{"sessionId": "a", "degraded": True},
+                                  {"sessionId": "b", "degraded": False}])
+
     def test_entrypoint_moves(self):
-        registry = {"a": {"pid": 1, "alive": True}}
-        before = self.fx.digest(registry=registry, entrypoints={"a": "cli"})
-        after = self.fx.digest(registry=registry, entrypoints={"a": "sdk-cli"})
+        records = [{"sessionId": "a", "pid": 1, "degraded": False}]
+        before = self.fx.digest(records=records, entrypoints={"a": "cli"})
+        after = self.fx.digest(records=records, entrypoints={"a": "sdk-cli"})
         self.assertNotEqual(before, after)
 
     def test_service_state_moves(self):
@@ -368,7 +407,7 @@ class InputTests(unittest.TestCase):
         terms_tomorrow = self.mod.collect_inputs(
             self.fx.tasks, self.fx.vault,
             datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc),
-            registry={}, entrypoints={},
+            records=[], entrypoints={},
             service_probe=lambda: ["service|none"],
             alerts_probe=lambda: "alerts|clear|abc",
             capacity_probe=lambda: "capacity|target=6|below=0",
@@ -406,10 +445,8 @@ class CliTests(unittest.TestCase):
             self._saved[attr] = getattr(self.mod, attr)
             setattr(self.mod, attr, value)
 
-        mp = self.mod._predispatch()
-        mp.read_registry = lambda: {}
-        self._saved["_predispatch"] = self.mod._predispatch
-        self.mod._predispatch = lambda: mp
+        self._saved["_live_records"] = self.mod._live_records
+        self.mod._live_records = lambda: []
 
     def tearDown(self):
         for attr, value in self._saved.items():
