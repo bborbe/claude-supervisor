@@ -322,19 +322,35 @@ def _same_session(recorded: str, seen: str) -> bool:
     return len(short) >= 8 and long_.startswith(short)
 
 
-_KEEPALIVE_MOD = None
+def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
+    """`[(stamp, session id), …]` from `claude-wrapper keepalive-resumes`.
 
-
-def keepalive_module():
-    """`topic-keepalive.py`, imported — the ONE definition of where a resume is recorded."""
-    global _KEEPALIVE_MOD
-    if _KEEPALIVE_MOD is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "topic-keepalive.py")
-        spec = importlib.util.spec_from_file_location("topic_keepalive", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _KEEPALIVE_MOD = mod
-    return _KEEPALIVE_MOD
+    The ledger's path and its shape are `pkg.TopicKeepaliveStore`'s, and that helper is the
+    one reader of them — the Python module that used to own the path is gone. An absent
+    ledger, an unreadable binary or a malformed document all read as no rows, the same
+    tolerance the decision path applies to a hand-edited file.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "keepalive-resumes", "--vault", vault,
+             "--subject", goal, "--branch", branch],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    try:
+        document = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    rows = []
+    for row in document.get("sessions") or []:
+        if not isinstance(row, list) or len(row) != 2:
+            continue
+        stamp, session = row
+        if isinstance(stamp, (int, float)) and isinstance(session, str):
+            rows.append((float(stamp), session))
+    return rows
 
 
 def session_exit_dir() -> str:
@@ -347,16 +363,16 @@ def session_exit_dir() -> str:
 def resume_recorded(vault: str, goal: str, session: str, started: float, now: float) -> bool:
     """A `--record-resume` stamp for this goal AND the verdict's session, in the round window.
 
-    `topic-keepalive.py --record-resume` writes it only once `session-liveness.py` reads the
-    resumed id `LIVE`, so the stamp is the resume's own proof — not the round's say-so.
+    The topic tier's Go tick records it only once the liveness instrument reads the
+    resumed id `LIVE` (`pkg.NewTopicKeepaliveRecordResume`), so the stamp is the resume's
+    own proof — not the round's say-so.
     ⚠️ **Matched on the session too.** A stamp alone proves only that SOME live id was
     handed over — the round's own session would do — so the stamp must name the id the
     verdict said was `ABSENT`.
     """
     if not vault:
         return False
-    km = keepalive_module()
-    rows = km.load_sessions(km.resume_path(vault, goal, "goal"))
+    rows = keepalive_resume_rows(vault, goal, "goal")
     return any(int(started) <= t <= now + 1 and _same_session(session, s) for t, s in rows)
 
 

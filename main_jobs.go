@@ -101,7 +101,12 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
 	}
-	issues, err := pkg.CheckVaultCoverage(ctx, vaults, served)
+	issues, err := pkg.CheckVaultCoverage(
+		ctx,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		vaults,
+		served,
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: %v\n", err)
 		return 2
@@ -341,12 +346,14 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
 	cfg := sweepgate.Config{
-		Vault:    *flags.vault,
-		Subject:  *flags.topic,
-		Subjects: splitSessions(*flags.topics),
-		Armed:    *flags.armed,
-		Interval: interval,
-		Wake:     newWakeFunc(flags),
+		Vault:       *flags.vault,
+		Subject:     *flags.topic,
+		GateVerdict: *flags.gateVerdict,
+		Version:     version,
+		Subjects:    splitSessions(*flags.topics),
+		Armed:       *flags.armed,
+		Interval:    interval,
+		Wake:        newWakeFunc(flags),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -519,9 +526,11 @@ func runSweepGateMode(ctx context.Context, cfg sweepgate.Config, mode string) in
 		return exit
 	case "invariant":
 		return sweepgate.Invariant(ctx, cfg, os.Stdout, os.Stderr)
+	case "classify":
+		return sweepgate.RunClassify(ctx, cfg, os.Stdout, os.Stderr)
 	default:
 		fmt.Fprintf(os.Stderr,
-			"unknown --sweep-gate-mode %q: want check, render, tick or invariant\n", mode)
+			"unknown --sweep-gate-mode %q: want check, render, tick, invariant or classify\n", mode)
 		return sweepgate.ExitUsage
 	}
 }
@@ -623,6 +632,7 @@ func newFlaggedTick(
 	caps pkg.SpawnCaps,
 	registry pkg.SessionRegistry,
 	ledger pkg.LedgerReader,
+	snapshot pkg.LedgerReader,
 	now libtime.CurrentDateTimeGetter,
 	parked pkg.ParkedHold,
 	ownVault pkg.DaemonVault,
@@ -631,6 +641,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -641,6 +652,9 @@ func newFlaggedTick(
 		Source: pkg.VaultAPIFlaggedRowsSource{
 			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
+			// The same holder the roster server reads, so the tick's one task read
+			// is what answers the resume guard's lookup.
+			TaskIndex:  taskIndex,
 			Heartbeats: heartbeats,
 			Registry:   registry,
 			Now:        now,
@@ -657,6 +671,10 @@ func newFlaggedTick(
 		// session.
 		TaskSessions: pkg.NewRegistryTaskSessionProbe(registry),
 		Ledger:       ledger,
+		// The read-only Openable endpoint serves from the snapshot: it is read per
+		// board request and never nudges, so a five-second-old row costs it a stale
+		// verdict it already documents. The guard above keeps the raw reader.
+		SnapshotLedger: snapshot,
 		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.

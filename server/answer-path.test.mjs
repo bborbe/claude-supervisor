@@ -4,7 +4,7 @@
 // spawned it, and a spawner with no answer path stranded two workers on 2026-09-20 with
 // nothing at the spawn site asking. They do NOT replace the live probe: that a real manager
 // reads `OK` and a real unregistered session is refused is a fact about the installed fleet,
-// established by running `scripts/answer-path-check.py`, not by this file.
+// established by running `claude-wrapper answer-path-check`, not by this file.
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -39,7 +39,7 @@ test('a headless spawn without one is refused, naming the probe and the agent re
   })
   assert.match(out, /^refusing a headless spawn:/)
   assert.match(out, /reads STALE, not OK/)
-  assert.match(out, /scripts\/answer-path-check\.py/)
+  assert.match(out, /claude-wrapper answer-path-check/)
   assert.match(out, /15 minutes/)
   assert.ok(out.includes(ANSWER_PATH_REMEDY_AGENT))
   // The defect this change closes: an agent row must never be told to open a tab, because
@@ -81,7 +81,7 @@ test('a session id the server cannot name refuses without consulting the probe',
 const exec = (result) => () => result
 
 test('a probe that cannot run refuses', () => {
-  const out = runProbe('sid', { exec: exec({ error: new Error('spawn python3 ENOENT') }) })
+  const out = runProbe('sid', { exec: exec({ error: new Error('spawn claude-wrapper ENOENT') }) })
   assert.equal(out.ok, false)
   assert.match(out.detail, /could not run/)
 })

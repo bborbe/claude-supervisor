@@ -9,11 +9,12 @@ import (
 	"strings"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/answerpath"
 )
 
-// answerPathRefusal runs claude-supervisor's answer-path-check.py for the
-// session issuing a headless spawn and returns its refusal text, or "" when the
-// session has an answer path.
+// answerPathRefusal answers whether the session issuing a headless spawn has an
+// answer path, returning the refusal text when it does not and "" when it does.
 //
 // ⚠️ THIS IS THE LIVE SPAWN PATH, and it carried no answer-path guard until this
 // function existed. The probe was enforced only by the drill server
@@ -29,43 +30,43 @@ import (
 // everywhere else: the day the probe changes, the two disagree with no error on
 // either.
 //
-// Every branch refuses — an unwired probe, an unconfigured path, a probe that
-// cannot run, and any non-zero exit. A guard that failed open would open exactly
-// the worker whose every gate dies unanswered, which is the 2026-09-20 stranding
-// the probe exists to prevent.
-func (s *RosterToolServer) answerPathRefusal(
-	ctx context.Context,
-	sessionID string,
-) string {
+// Every branch refuses — an unwired checker, a checker that names no condition,
+// and any non-OK verdict. A guard that failed open would open exactly the worker
+// whose every gate dies unanswered, which is the 2026-09-20 stranding the probe
+// exists to prevent.
+func (s *RosterToolServer) answerPathRefusal(sessionID string) string {
 	if strings.TrimSpace(sessionID) == "" {
 		return "no calling session id, so the answer-path probe has no session to check"
 	}
-	if s.Scripts == nil {
-		return "the answer-path probe is not wired"
+	check := s.AnswerPathCheck
+	if check == nil {
+		check = AnswerPathCheck
 	}
-	if strings.TrimSpace(s.AnswerPathScript) == "" {
-		return "the answer-path probe path is not configured"
-	}
-	result, err := s.Scripts.RunScript(
-		ctx, openPython, s.AnswerPathScript, "--session-id", sessionID,
-	)
-	if err != nil {
-		return err.Error()
-	}
-	if result.ExitCode == 0 {
+	ok, detail := check(sessionID)
+	if ok {
 		return ""
 	}
-	// The probe prints its reason on stdout and exits 1. Stderr is the fallback
-	// because a script that dies before printing still has to hand back a quotable
-	// line, and an empty reason would refuse without naming a condition.
-	message := strings.TrimSpace(result.Stdout)
-	if message == "" {
-		message = strings.TrimSpace(result.Stderr)
+	// A refusal that names no condition is still a refusal: it must hand back a
+	// quotable line rather than an empty reason, or the spawn fails with nothing
+	// to read.
+	if strings.TrimSpace(detail) == "" {
+		return "answer-path-check reported no answer path without naming a condition"
 	}
-	if message == "" {
-		message = "answer-path-check.py exited without a reason"
-	}
-	return message
+	return detail
+}
+
+// AnswerPathChecker answers whether a session has an answer path for a headless
+// worker's parked prompt. ok is false when it does not, and detail is the
+// refusal text naming the condition.
+type AnswerPathChecker func(sessionID string) (ok bool, detail string)
+
+// AnswerPathCheck answers whether a session has an answer path, in process. It is
+// the daemon's wiring for AnswerPathChecker: the port of
+// `scripts/answer-path-check.py` in `pkg/answerpath`, so the live spawn path
+// spawns no Python.
+func AnswerPathCheck(sessionID string) (bool, string) {
+	ok, _, _, detail := answerpath.Check(sessionID)
+	return ok, detail
 }
 
 // refuseUnansweredSpawn turns a probe refusal into the error `spawn_agent`

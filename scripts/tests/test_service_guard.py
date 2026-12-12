@@ -34,6 +34,10 @@ class FakeRunner:
             if cmd[: len(key)] == list(key):
                 if isinstance(out, Exception):
                     raise out
+                # A list is a sequence of successive answers — the CPU limb
+                # samples the same command N times and needs N distinct values.
+                if isinstance(out, list):
+                    return out.pop(0)
                 return out
         raise AssertionError(f"unexpected command {cmd}")
 
@@ -59,10 +63,19 @@ def run_main(services, runner, *args):
     out = io.StringIO()
     try:
         with redirect_stdout(out):
-            rc = sg.main(["--config", fh.name, *args], runner=runner)
+            rc = sg.main(["--config", fh.name, *args], runner=runner, sleep=lambda _s: None)
     finally:
         os.unlink(fh.name)
     return rc, out.getvalue()
+
+
+def measure(service, runner):
+    """`sg.measure` with the sampling interval stubbed out.
+
+    The 2 s gap between CPU samples is production behaviour; paying it once per
+    call would add ~8 s to every test that measures a service.
+    """
+    return sg.measure(service, runner, sleep=lambda _s: None)
 
 
 PATTERN_SERVICE = {"name": "session-exit-record.py",
@@ -96,25 +109,73 @@ class ParseTest(unittest.TestCase):
 
 class MeasureTest(unittest.TestCase):
     def test_breach_on_footprint(self):
-        r = sg.measure(SERVICE, runner_for())
+        r = measure(SERVICE, runner_for())
         self.assertEqual(r.state, "BREACH")
         self.assertIn("footprint 865 MB > 150 MB", r.reason)
 
     def test_breach_on_cpu(self):
-        r = sg.measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="12.9"))
+        r = measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="12.9"))
         self.assertEqual(r.state, "BREACH")
         self.assertIn("cpu 12.9% > 5%", r.reason)
 
     def test_ok_within_bar(self):
-        r = sg.measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="1.0"))
+        r = measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="1.0"))
         self.assertEqual(r.state, "OK")
 
     def test_unknown_when_not_running(self):
         runner = FakeRunner({("launchctl", "list"): '{\n\t"Label" = "x";\n};'})
-        self.assertEqual(sg.measure(SERVICE, runner).state, "UNKNOWN")
+        self.assertEqual(measure(SERVICE, runner).state, "UNKNOWN")
 
     def test_unknown_when_footprint_unreadable(self):
-        self.assertEqual(sg.measure(SERVICE, runner_for(fp="garbage")).state, "UNKNOWN")
+        self.assertEqual(measure(SERVICE, runner_for(fp="garbage")).state, "UNKNOWN")
+
+
+GUARDED = dict(SERVICE, max_cpu_pct=75)
+# The recorded burst pattern of the daemon this guard flapped: individual
+# samples far above the bar, the median far below it.
+BURST = ["361.7\n", "57.8\n", "0.7\n", "12.0\n", "231.7\n"]
+
+
+class MedianTest(unittest.TestCase):
+    """The CPU limb compares a median of N samples, not one point reading."""
+
+    def test_burst_pattern_reads_ok_because_the_median_is_compared(self):
+        r = measure(GUARDED, runner_for(fp="phys_footprint: 100 MB", cpu=list(BURST)))
+        self.assertEqual(r.state, "OK")
+        self.assertAlmostEqual(r.cpu_pct, 57.8)
+        self.assertIn("median of 5 samples @ 2s", r.line())
+        # The last sample alone would have breached — the point reading the
+        # guard used to take reopened the row on exactly this value.
+        self.assertGreater(float(BURST[-1]), GUARDED["max_cpu_pct"])
+
+    def test_sustained_high_median_breaches(self):
+        r = measure(GUARDED, runner_for(fp="phys_footprint: 100 MB", cpu=["90.0\n"] * 5))
+        self.assertEqual(r.state, "BREACH")
+        self.assertIn("cpu 90.0% > 75%", r.reason)
+
+    def test_cpu_is_sampled_the_stated_number_of_times(self):
+        runner = runner_for(fp="phys_footprint: 100 MB", cpu=list(BURST))
+        measure(GUARDED, runner)
+        self.assertEqual(len([c for c in runner.calls if c[:1] == ["ps"]]), sg.CPU_SAMPLES)
+        self.assertGreaterEqual(sg.CPU_SAMPLES, 5)
+
+    def test_footprint_stays_a_single_read_per_pid(self):
+        runner = runner_for(fp="phys_footprint: 100 MB", cpu=list(BURST))
+        measure(GUARDED, runner)
+        self.assertEqual(len([c for c in runner.calls if c[:1] == ["footprint"]]), 1)
+
+    def test_match_entry_compares_median_of_round_sums(self):
+        # Neither instance is over the bar on its own; the aggregate is.
+        runner = FakeRunner({
+            ("pgrep", "-f"): "11\n22\n",
+            ("footprint", "-p", "11"): "phys_footprint: 10 MB",
+            ("footprint", "-p", "22"): "phys_footprint: 20 MB",
+            ("ps", "-o", "pcpu=", "-p", "11"): ["30.0\n"] * 5,
+            ("ps", "-o", "pcpu=", "-p", "22"): ["50.0\n"] * 5,
+        })
+        r = measure(dict(PATTERN_SERVICE, max_cpu_pct=75), runner)
+        self.assertAlmostEqual(r.cpu_pct, 80.0)
+        self.assertEqual(r.state, "BREACH")
 
 
 class MainTest(unittest.TestCase):
@@ -275,7 +336,7 @@ class PatternEntryTest(unittest.TestCase):
     CPU = {101: 0.2, 102: 0.3, 103: 0.4}
 
     def test_aggregate_is_max_footprint_and_summed_cpu(self):
-        r = sg.measure(PATTERN_SERVICE, match_runner(self.FP, self.CPU))
+        r = measure(PATTERN_SERVICE, match_runner(self.FP, self.CPU))
         self.assertEqual(r.state, "OK")
         self.assertEqual(r.footprint_mb, 40.0)  # the max, never 75 (the sum)
         self.assertAlmostEqual(r.cpu_pct, 0.9)  # the sum, never 0.4 (the max)
@@ -311,14 +372,20 @@ class PatternEntryTest(unittest.TestCase):
         self.assertIn("UNKNOWN", out)
         self.assertIn("pid lookup failed", out)
 
-    def test_label_entry_line_is_unchanged(self):
-        r = sg.measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="1.0"))
+    def test_label_entry_line_carries_the_cpu_statistic(self):
+        r = measure(SERVICE, runner_for(fp="phys_footprint: 100 MB", cpu="1.0"))
         self.assertEqual(r.line(), "service-guard: com.example.svc OK · pid 56681"
-                                   " · footprint 100 MB · cpu 1.0%")
+                                   " · footprint 100 MB · cpu 1.0% (median of 5 samples @ 2s)")
         self.assertEqual(r.detail_lines(), [])
 
+    def test_line_without_a_cpu_bar_has_no_statistic(self):
+        svc = {k: v for k, v in SERVICE.items() if k != "max_cpu_pct"}
+        r = measure(svc, runner_for(fp="phys_footprint: 100 MB"))
+        self.assertEqual(r.line(), "service-guard: com.example.svc OK · pid 56681"
+                                   " · footprint 100 MB")
+
     def test_single_instance_pattern_reports_the_aggregate(self):
-        r = sg.measure(PATTERN_SERVICE, match_runner({101: 10}, {101: 0.5}))
+        r = measure(PATTERN_SERVICE, match_runner({101: 10}, {101: 0.5}))
         self.assertEqual(r.state, "OK")
         self.assertIn("1 instance ·", r.line())
 
@@ -344,7 +411,7 @@ class PatternEntryTest(unittest.TestCase):
 
     def test_dual_shape_prefers_label_over_name_for_display(self):
         svc = dict(PATTERN_SERVICE, label="the-label")
-        r = sg.measure(svc, match_runner({101: 10}, {101: 0.1}))
+        r = measure(svc, match_runner({101: 10}, {101: 0.1}))
         self.assertEqual(r.label, "the-label")
 
     def test_neither_label_nor_match_is_refused(self):
