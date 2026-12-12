@@ -306,6 +306,13 @@ var _ = ginkgo.Describe("RunCLI", func() {
 	})
 
 	ginkgo.It("exits 4 with an empty stderr when the store cannot be read", func() {
+		// ⚠️ `chmod 000` denies nobody root: under uid 0 the directory stays
+		// readable, the store resolves as readable, and the spec would assert
+		// exit 4 against a run that correctly exits 0. The reviewer's own
+		// container runs as root, which is where this surfaced.
+		if os.Geteuid() == 0 {
+			ginkgo.Skip("chmod 000 does not deny root; run this spec as a non-root user")
+		}
 		dir := ginkgo.GinkgoT().TempDir()
 		state := filepath.Join(dir, "state")
 		gomega.Expect(os.MkdirAll(state, 0o755)).To(gomega.Succeed())
