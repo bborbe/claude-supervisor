@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`pkg/parkevent` is lint-clean.** `make precommit-go` reported six findings in the park-event code: `WatchMissing` renamed to `WatchMissingError` (errname); the lock file opened `0o600` and the state dir created `0o750` (gosec G302/G301); the liveness probe and the non-ASCII byte write carry `#nosec` annotations with the reason each is a false positive (argv, never a shell; the `r < 0x80` case guard); `truncate` takes no size argument and `writeParkRecord` returns only its error (unparam). The rest of `precommit-go`'s findings are pre-existing in other packages (`pkg/check`, `pkg/sessionids`, `pkg/resolvfolders`, `pkg/observablereprobe`). Task: 6f471bf2-c89b-458f-b6cf-863407ce98ec
+
 ## v0.470.0
 
 - fix: **`park-event due` exits 4, not 2, when the watch store cannot be read.** `RunCLI` mapped every non-`WatchMissing` error to `ExitUsage`, so an unreadable `~/.claude/state/park-events` returned the usage-error code and printed a `REFUSED` line the deleted Python never wrote on that path; it now returns `EXIT_STORE_UNREADABLE` (4) with nothing on stderr, matching `park-event.py`. Behaviour was already correct — the tick errors on any non-zero code — but the exit code is what separates "the store could not be read" from "bad arguments". Found by the live two-tick verification on the daemon. Task: 6f471bf2-c89b-458f-b6cf-863407ce98ec
