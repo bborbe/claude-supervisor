@@ -12,6 +12,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/criteriagate"
+	"github.com/bborbe/claude-supervisor/pkg/keepaliveresumes"
 	"github.com/bborbe/claude-supervisor/pkg/reapline"
 	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 )
@@ -38,6 +39,8 @@ func helperCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 		return stuckidle.RunCLI(stdout, stderr, args[1:]), true
 	case "reap-line":
 		return reapline.RunCLI(stdout, stderr, args[1:], nowFunc), true
+	case "keepalive-resumes":
+		return keepaliveresumes.RunCLI(stdout, stderr, args[1:]), true
 	default:
 		return 0, false
 	}
