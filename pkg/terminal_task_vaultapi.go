@@ -68,13 +68,87 @@ func (r *vaultAPIAnchoredTaskResolver) Resolve(
 	ctx context.Context,
 	sessionID string,
 ) (AnchoredTask, error) {
-	var result AnchoredTask
-	for _, vault := range r.vaults {
-		rows, err := r.client.ListVault(ctx, "task", vault)
+	return r.resolveFrom(ctx, sessionID, r.readVaults(ctx))
+}
+
+// AnchoredTaskBulkResolver resolves a whole batch of sessions from ONE read per
+// vault.
+//
+// It exists because the single-session Resolve costs a whole-vault download per
+// call, and the close-on-terminal reaper calls it once per live session per tick.
+// Measured 2026-12-12 on v0.465.0 (pid 172, cumulative `alloc_space`),
+// `HTTPVaultAPIClient.get` was 41.71 % of the daemon's allocation and the
+// reaper's `ListVault` was 45.36 % of that chain — the single largest caller of
+// it, and unowned by any other row. The directory resolver this replaced carried
+// a `FrontmatterCache` for exactly this reason ("Resolve runs once per live
+// session per reaper tick … the defect this field exists to remove"); the
+// vault-api conversion lost it.
+//
+// The rows are identical to what per-session Resolve would have read: same
+// vaults, same order, same page reads. Only the number of downloads changes.
+type AnchoredTaskBulkResolver interface {
+	// ResolveAll answers every id in one pass. A session whose vault read failed
+	// appears in the second map, which is the "cannot tell" answer Resolve
+	// returns as an error; it is never silently absent from both.
+	ResolveAll(
+		ctx context.Context,
+		sessionIDs []string,
+	) (map[string]AnchoredTask, map[string]error)
+}
+
+// ResolveAll answers every session id from one list read per vault.
+func (r *vaultAPIAnchoredTaskResolver) ResolveAll(
+	ctx context.Context,
+	sessionIDs []string,
+) (map[string]AnchoredTask, map[string]error) {
+	reads := r.readVaults(ctx)
+	resolved := make(map[string]AnchoredTask, len(sessionIDs))
+	failed := map[string]error{}
+	for _, sessionID := range sessionIDs {
+		task, err := r.resolveFrom(ctx, sessionID, reads)
 		if err != nil {
-			return AnchoredTask{}, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+			failed[sessionID] = err
+			continue
 		}
-		for _, row := range rows {
+		resolved[sessionID] = task
+	}
+	return resolved, failed
+}
+
+// vaultRead is one vault's task rows, or the error listing them produced.
+type vaultRead struct {
+	vault string
+	rows  []VaultAPIRow
+	err   error
+}
+
+// readVaults lists every configured vault once.
+func (r *vaultAPIAnchoredTaskResolver) readVaults(ctx context.Context) []vaultRead {
+	reads := make([]vaultRead, len(r.vaults))
+	for i, vault := range r.vaults {
+		rows, err := r.client.ListVault(ctx, "task", vault)
+		reads[i] = vaultRead{vault: vault, rows: rows, err: err}
+	}
+	return reads
+}
+
+// resolveFrom is Resolve's body over rows already read.
+//
+// A vault read error is returned for the whole session, in vault order, exactly
+// as Resolve returned it before the read was hoisted out — a match found in an
+// earlier vault does not survive a later vault's outage, because the old code
+// returned on that error regardless of what it had already matched.
+func (r *vaultAPIAnchoredTaskResolver) resolveFrom(
+	ctx context.Context,
+	sessionID string,
+	reads []vaultRead,
+) (AnchoredTask, error) {
+	var result AnchoredTask
+	for _, read := range reads {
+		if read.err != nil {
+			return AnchoredTask{}, errors.Wrapf(ctx, read.err, "list tasks of vault %s", read.vault)
+		}
+		for _, row := range read.rows {
 			if row.SessionID != sessionID {
 				continue
 			}
