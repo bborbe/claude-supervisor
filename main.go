@@ -668,8 +668,10 @@ func installParkWaker(
 	})
 }
 
-const closeOnTerminalTaskDirsUsage = "comma-separated absolute task dirs; at turn end a child whose task " +
-	"(claude_session_id) is completed or aborted is closed. Empty disables"
+const closeOnTerminalTaskDirsUsage = "deprecated: no longer enables the feature and its dirs are never scanned. " +
+	"At turn end a child whose task (claude_session_id) is completed or aborted is closed, read through vault-api " +
+	"whenever the daemon serves a named vault; with no vault named the feature stays off. " +
+	"Setting this with no vault named only logs the misconfiguration"
 
 // openCardsFromURL builds the attention-store reader the headless stop path
 // consults before killing a worker. An open card means the worker is waiting on
@@ -715,10 +717,12 @@ func newParkedGate(
 
 // taskResolverFromFlags builds the close-on-terminal-task resolver.
 //
-// vault-api is preferred whenever the daemon serves named vaults: the resolver
-// then reads frontmatter through the API instead of this process carrying a
-// second definition of a vault page. The directory scan stays as the fallback
-// for a daemon with no named vault, where there is nothing to scope a list to.
+// vault-api is used whenever the daemon serves named vaults: the resolver then
+// reads frontmatter through the API instead of this process carrying a second
+// definition of a vault page. With no named vault it returns nil — there is
+// nothing to scope a list to, and the directory scan is deliberately NOT a
+// fallback, because that scan is the same second definition. The feature stays
+// off instead, and `dirs` is read only to report the misconfiguration.
 func taskResolverFromFlags(
 	dirs string,
 	client pkg.VaultScopedTaskLister,
