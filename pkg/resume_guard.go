@@ -90,7 +90,7 @@ func (s *RosterToolServer) taskForResume(
 		}
 		vaults = listed
 	}
-	if ref := TaskBySessionID(ctx, vaults, body.Resume); ref != nil {
+	if ref := TaskBySessionIDWithIndex(ctx, vaults, s.TaskIndex, body.Resume); ref != nil {
 		return ref, nil
 	}
 	if strings.TrimSpace(body.Task) == "" {
