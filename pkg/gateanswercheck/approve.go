@@ -1,0 +1,168 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package gateanswercheck
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
+)
+
+// ApproveKeyPrefix is the dedup-key prefix a routine approve-run card carries.
+// `interrupt_class: approve` alone is self-report; the key is what proves the card came from
+// `cmd/approve-run`.
+const ApproveKeyPrefix = "command-approval:"
+
+var (
+	// approveFenceRe finds the payload's first fenced block — the command.
+	approveFenceRe = regexp.MustCompile("(?s)```[a-zA-Z0-9_-]*\n(.*?)\n```")
+	// approveCwdRe finds the `cwd: `...`` line, which is excluded from the command.
+	approveCwdRe = regexp.MustCompile("(?m)^cwd: `([^`]+)`$")
+)
+
+// IsApproveCard reports whether a `message` card is a routine approve-run card.
+func IsApproveCard(item map[string]any) bool {
+	mechanism, _ := item["answer_mechanism"].(string)
+	class, _ := item["interrupt_class"].(string)
+	key, _ := item["dedup_key"].(string)
+	return mechanism == "message" && class == "approve" && strings.HasPrefix(key, ApproveKeyPrefix)
+}
+
+// ApproveCommand extracts `(command, cwd, ok)` from an approve card's payload — the ONE
+// extraction rule, mirroring attention-controller's `ParseApprovePayload`. `ok` is false when
+// the payload carries no fenced block, which is a refusal: there is no command to tier.
+func ApproveCommand(payload string) (string, string, bool) {
+	match := approveFenceRe.FindStringSubmatch(payload)
+	if match == nil {
+		return "", "", false
+	}
+	command := strings.TrimSpace(match[1])
+	if command == "" {
+		return "", "", false
+	}
+	if found := approveCwdRe.FindStringSubmatch(payload); found != nil {
+		return command, strings.TrimSpace(found[1]), true
+	}
+	return command, "", true
+}
+
+// ManagerSubjects is the kinded subjects a manager answers for, derived from `--self`.
+//
+// ⚠️ Goal subjects ONLY, by design: `attention-controller`'s `resolveTarget` falls through to
+// the goal owner, so a routine approve card is targeted `goal:<title>`. A topic manager's
+// `topic:<title>` card is not this arm's and escalates.
+func ManagerSubjects(goalTitles []string) map[string]bool {
+	subjects := make(map[string]bool, len(goalTitles))
+	for _, title := range goalTitles {
+		subjects["goal:"+title] = true
+	}
+	return subjects
+}
+
+// ApproveInput is everything the approve clauses read.
+type ApproveInput struct {
+	Item       map[string]any
+	GoalTitles []string
+	Entries    []permissiontier.AllowlistEntry
+	TaskFiles  []string
+	Producer   string
+	Why        string
+	MaxTier    string
+}
+
+// DecideApprove runs the approve widening's clauses 2–4 and returns the verdict dict. Clause
+// 1 (the key) is enforced at the routing site, before ownership; ownership still gates every
+// clause, so a manager only answers a card raised by a worker in its own subject.
+func DecideApprove(in ApproveInput) map[string]any {
+	out := map[string]any{
+		"kind": "approve", "verdict": Skip, "why": "", "target": nil, "tier": nil, "form": nil,
+		"command": nil, "command_truncated": false, "cwd": nil, "recommended": nil,
+		"options": nil, "payload": nil, "context": nil, "session_id": in.Producer, "task_file": nil,
+	}
+	done := func(verdict, why string) map[string]any {
+		out["verdict"], out["why"] = verdict, why
+		return out
+	}
+
+	// Clause 2 — the target names this manager's OWN kinded subject.
+	target, _ := in.Item["target"].(string)
+	subjects := ManagerSubjects(in.GoalTitles)
+	if len(subjects) == 0 || !subjects[target] {
+		named := target
+		if named == "" {
+			named = "unset"
+		}
+		return done(Escalate, fmt.Sprintf("target %s is not this manager's subject", pyRepr(named)))
+	}
+	out["target"] = target
+
+	// Clause 3 — the fenced command classifies manager or allowlist, fail closed.
+	payload, _ := in.Item["payload"].(string)
+	command, cwd, ok := ApproveCommand(payload)
+	if !ok {
+		return done(Escalate, "approve card carries no fenced command")
+	}
+	if len(command) > CommandCap {
+		out["command"] = command[:CommandCap]
+		out["command_truncated"] = true
+		return done(Escalate, fmt.Sprintf("command truncated at %d chars — not judgeable in full", CommandCap))
+	}
+	out["command"] = command
+	if cwd != "" {
+		out["cwd"] = cwd
+	}
+	reading := tierMap(permissiontier.TierFor("Bash", map[string]any{"command": command}, in.Entries, permissiontier.Context{}))
+	tier, _ := reading["tier"].(string)
+	if tier != "allowlist" && tier != "manager" {
+		reason, _ := reading["reason"].(string)
+		if reason == "" {
+			reason = "unclassified"
+		}
+		return done(Escalate, fmt.Sprintf("operator tier: %s", reason))
+	}
+	if verdict, why := TierCeiling(reading, in.MaxTier); verdict != "" {
+		return done(verdict, why)
+	}
+	if runsScriptFile(command) {
+		// The permission arm refuses this at its own step; the same command must not ride an
+		// approve card instead, where its body is code no check here has read.
+		return done(Escalate, "Bash runs a script file — unseen code")
+	}
+	out["tier"], out["form"] = tier, reading["form"]
+
+	// Clause 4 — exactly one recommended option, and it is the one the answer will carry.
+	choice := RecommendedOption(in.Item)
+	if choice == "" {
+		return done(Escalate, "no single recommended option")
+	}
+	out["recommended"] = choice
+	out["options"] = OptionLabels(in.Item)
+	out["payload"] = truncate(payload, PickTextCap)
+	context, _ := in.Item["context"].(string)
+	out["context"] = truncate(context, PickTextCap)
+
+	if in.TaskFiles == nil {
+		return done(Escalate, "brief unreadable: vault pages could not be walked")
+	}
+	if len(in.TaskFiles) != 1 {
+		prefix := in.Producer
+		if len(prefix) > 8 {
+			prefix = prefix[:8]
+		}
+		return done(Escalate, fmt.Sprintf("brief unreadable: %d vault pages stamp %s", len(in.TaskFiles), prefix))
+	}
+	out["task_file"] = in.TaskFiles[0]
+	return done(Answerable, fmt.Sprintf("%s; approve card, target matches, %s tier, one recommended option", in.Why, tier))
+}
+
+// pyRepr renders a string the way the Python's `%r` did.
+func pyRepr(value string) string {
+	if strings.Contains(value, "'") && !strings.Contains(value, `"`) {
+		return `"` + value + `"`
+	}
+	return "'" + value + "'"
+}

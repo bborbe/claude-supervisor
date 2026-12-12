@@ -437,3 +437,76 @@ var _ = ginkgo.Describe("the pick branch", func() {
 		gomega.Expect(out["why"]).To(gomega.Equal("no single recommended option"))
 	})
 })
+
+var _ = ginkgo.Describe("the approve branch", func() {
+	card := func(mutate func(map[string]any)) map[string]any {
+		item := map[string]any{
+			"answer_mechanism": "message",
+			"interrupt_class":  "approve",
+			"dedup_key":        "command-approval:abc",
+			"target":           "goal:My Goal",
+			"payload":          "Run:\n```\ngit status\n```\ncwd: `/work`\n",
+			"options":          []any{map[string]any{"label": "run it", "recommended": true}, map[string]any{"label": "no"}},
+		}
+		if mutate != nil {
+			mutate(item)
+		}
+		return item
+	}
+	in := func(item map[string]any) gateanswercheck.ApproveInput {
+		return gateanswercheck.ApproveInput{
+			Item: item, GoalTitles: []string{"My Goal"}, MaxTier: "operator",
+			Why: "spawned by this session", Producer: "11111111-1111-4111-8111-111111111111",
+			TaskFiles: []string{"/vault/25 Tasks/T.md"},
+		}
+	}
+
+	ginkgo.It("recognises an approve card only by its command-approval key", func() {
+		gomega.Expect(gateanswercheck.IsApproveCard(card(nil))).To(gomega.BeTrue())
+		gomega.Expect(gateanswercheck.IsApproveCard(card(func(m map[string]any) { m["dedup_key"] = "other" }))).
+			To(gomega.BeFalse(), "interrupt_class alone is self-report")
+	})
+
+	ginkgo.It("extracts the fenced command and excludes the cwd line", func() {
+		command, cwd, ok := gateanswercheck.ApproveCommand("Run:\n```bash\ngit status\n```\ncwd: `/work`\n")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(command).To(gomega.Equal("git status"))
+		gomega.Expect(cwd).To(gomega.Equal("/work"))
+	})
+
+	ginkgo.It("refuses a payload with no fenced command", func() {
+		_, _, ok := gateanswercheck.ApproveCommand("no fence here")
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("answers a manager-tier approve card for its own subject", func() {
+		out := gateanswercheck.DecideApprove(in(card(nil)))
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["tier"]).To(gomega.Equal("manager"))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("run it"))
+	})
+
+	ginkgo.It("escalates a card targeted at another subject", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) { m["target"] = "goal:Someone Else" })))
+		gomega.Expect(out["why"]).To(gomega.Equal("target 'goal:Someone Else' is not this manager's subject"))
+	})
+
+	ginkgo.It("escalates a fleet-targeted card, which no manager owns", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) { m["target"] = "fleet" })))
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+	})
+
+	ginkgo.It("escalates a command that runs a script file", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) {
+			m["payload"] = "Run:\n```\nbash ./deploy.sh\n```\n"
+		})))
+		gomega.Expect(out["why"]).To(gomega.Equal("Bash runs a script file — unseen code"))
+	})
+
+	ginkgo.It("refuses when this manager has no subject at all", func() {
+		input := in(card(nil))
+		input.GoalTitles = nil
+		out := gateanswercheck.DecideApprove(input)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+	})
+})
