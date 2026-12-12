@@ -168,7 +168,19 @@ func (r *TerminalTaskReaper) anchors(
 	}
 	tasks, errs := bulk.ResolveAll(ctx, ids)
 	for _, session := range sessions {
-		out[session.ID] = resolvedAnchor{task: tasks[session.ID], err: errs[session.ID]}
+		task, answered := tasks[session.ID]
+		err, failed := errs[session.ID]
+		if !answered && !failed {
+			// A batch resolver must answer every id it was asked about, one way or
+			// the other. An id in neither map would otherwise read as a zero
+			// AnchoredTask with no error — "no anchored task" — which is the
+			// dangerous direction: the close-on-terminal sweep would act on the
+			// opposite of the truth. Report it as "cannot tell" instead.
+			err = errors.Wrapf(
+				ctx, ErrVaultAPIUnavailable, "no anchored-task answer for session %s", session.ID,
+			)
+		}
+		out[session.ID] = resolvedAnchor{task: task, err: err}
 	}
 	return out
 }
