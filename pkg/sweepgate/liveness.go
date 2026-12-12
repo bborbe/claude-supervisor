@@ -119,6 +119,10 @@ type FeedRecord struct {
 	Mechanism string  `json:"mechanism"`
 	Replayed  bool    `json:"replayed"`
 	TS        float64 `json:"ts"`
+	// Pane is the pane the item was raised from, "" when the event carried none.
+	// It is carried so a jump link can prefer the pane the sweep itself resolved
+	// over a title match — the order the reference's `pane_for` uses.
+	Pane string `json:"pane"`
 }
 
 // storeItem is one item the attention store returns.
@@ -141,6 +145,37 @@ type eventLine struct {
 	Event     string  `json:"event"`
 	Detail    string  `json:"detail"`
 	TS        float64 `json:"ts"`
+	Pane      PaneRef `json:"pane"`
+}
+
+// PaneRef is an attention record's `pane` field.
+//
+// The event log writes it as a string (`"pane": "11"`), an older producer wrote a
+// number, and both mean the same pane id — so both parse to the string a pane map
+// is keyed by, exactly as the Python's `str(rec["pane"])` does.
+type PaneRef string
+
+// UnmarshalJSON accepts a JSON string or number.
+func (p *PaneRef) UnmarshalJSON(raw []byte) error {
+	text := strings.TrimSpace(string(raw))
+	if text == "null" || text == "" {
+		*p = ""
+		return nil
+	}
+	if strings.HasPrefix(text, `"`) {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		*p = PaneRef(value)
+		return nil
+	}
+	var value json.Number
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	*p = PaneRef(value.String())
+	return nil
 }
 
 // ReadFeed reads the feed from the reference's three sources, in its order.
@@ -238,6 +273,9 @@ func normalizeStoreItem(item storeItem, events map[string]FeedRecord) (FeedRecor
 	}
 	if event, ok := events[itemID]; ok {
 		rec.Event = event.Event
+		// The store has no room for a pane, so it comes from the joined event
+		// exactly as the Python's normalize_store_item takes it.
+		rec.Pane = event.Pane
 	}
 	return rec, true
 }
