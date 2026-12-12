@@ -83,7 +83,7 @@ func Frontmatter(text string) string {
 	return text[3 : 3+end]
 }
 
-// UnescapeYAMLScalar undoes YAML's `''` escape for an apostrophe inside a
+// UnescapeYAMLScalar undoes YAML's `”` escape for an apostrophe inside a
 // single-quoted scalar. It is the FRONTMATTER side of a cross-file name
 // comparison, and only that side: `_goals_section_links` reads markdown, which
 // never carries the escape, so it is deliberately not unescaped.
