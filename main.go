@@ -1101,9 +1101,14 @@ func startFleetFaces(
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
 	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now)
+	// One holder, two ends: the flagged tick publishes the session-id index from
+	// the task rows it already reads, and the roster server answers the resume
+	// guard from it. Created here because this is the only scope that constructs
+	// both; either end works without it, falling back to the full scan.
+	taskIndex := &pkg.TaskIndexHolder{}
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
-		vaults, ownVault, tabs, now, caps, registry, locks, openPaths,
+		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1139,7 +1144,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper,
+			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex,
 		)
 	}, ledgerSnapshot, registry, now)
 
@@ -1272,11 +1277,13 @@ func newRosterServer(
 	registry pkg.SessionRegistry,
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
+		TaskIndex:  taskIndex,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,
