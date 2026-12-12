@@ -233,6 +233,12 @@ def as_now(value=None):
         return datetime.datetime.now().astimezone()
     try:
         result = _batch("defer-date", [{"value": _text(value), "as_now": True}])[0]
+    except FileNotFoundError:
+        # Degraded install: no wrapper on PATH. Parse with the stdlib rather than dying,
+        # so a script still reports what it cannot read instead of crashing at startup.
+        # This is a broken-install fallback, NOT a second rule — every healthy caller
+        # reaches the Go parser above.
+        return datetime.datetime.fromisoformat(_text(value))
     except RuntimeError as exc:
         # The verb exits 2 for a value it cannot parse; callers already catch
         # `ValueError` for that and refuse, so keep the contract.

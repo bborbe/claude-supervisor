@@ -150,7 +150,10 @@ func crashedParityHarness(t *testing.T) string {
 	if err := os.MkdirAll(scriptsDir, 0o750); err != nil {
 		t.Fatalf("mkdir scripts: %v", err)
 	}
-	for _, name := range []string{"crashed-managers.py", "topic-keepalive.py", "owner.py", "flag_provenance.py"} {
+	// `leaf-port.py`, not `flag_provenance.py`: `topic-keepalive.py` reaches the flag
+	// predicate through `claude-wrapper` now, and the Python module it used to load is
+	// deleted by the stop/close switchover.
+	for _, name := range []string{"crashed-managers.py", "topic-keepalive.py", "owner.py", "leaf-port.py"} {
 		raw, err := os.ReadFile(filepath.Join(scripts, name))
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
