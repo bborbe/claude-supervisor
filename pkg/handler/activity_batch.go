@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package handler
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+)
+
+// maxActivityBatchSessions bounds one batched read.
+//
+// The board asks for the sessions it renders — tens. A request naming more is
+// either a caller that meant the unfiltered list, which /api/1.0/liveness
+// already serves, or a loop bug. Refusing is honest where truncating is not:
+// a truncated answer would publish "no activity" for every id past the cut.
+const maxActivityBatchSessions = 500
+
+// activityBatchResponse is the body of GET /api/1.0/activity.
+type activityBatchResponse struct {
+	Activities []sessionActivity `json:"activities"`
+}
+
+// sessionActivity is one requested session's activity in a batched read.
+//
+// Every requested id gets a row, with a nil LastActivity when nothing is known,
+// so a caller can tell "asked, nothing there" from "not answered".
+type sessionActivity struct {
+	SessionID    string     `json:"session_id"`
+	LastActivity *time.Time `json:"last_activity"`
+}
+
+// ActivityBatch serves the board's activity read for MANY sessions in one
+// request: `GET /api/1.0/activity?session=<id>&session=<id>…`.
+//
+// It is the collection sibling of GET /api/1.0/sessions/{id}/activity, and it
+// exists because that route answers for exactly one session: a board rendering N
+// sessions issued N requests per refresh window. The batched route keeps the
+// same definition of activity — the later of the transcript mtime and the
+// registry file's mtime — so a caller moving here reads the same number.
+//
+// ⚠️ It is deliberately NOT an activity field on /api/1.0/liveness. That
+// response is unbounded over the daemon's lifetime — every child it ever spawned,
+// one not-live row each, measured at 1542 rows on 2026-12-12 and growing with
+// uptime — so computing activity for every row would cost hundreds of registry
+// resolutions and transcript stats per request to answer a question the caller
+// never asked. This route computes activity only for the ids it is handed.
+//
+// A registry or transcript read failure is a 500, never a short list: a partial
+// answer would read as "those sessions have no activity".
+func ActivityBatch(extras SessionExtras) http.Handler {
+	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		if req.Method != http.MethodGet {
+			writeError(resp, http.StatusMethodNotAllowed,
+				errors.Errorf(ctx, "method %q not allowed", req.Method))
+			return
+		}
+		if extras.Registry == nil || extras.Transcripts == nil {
+			writeError(resp, http.StatusServiceUnavailable,
+				errors.Errorf(ctx, "activity route is not configured"))
+			return
+		}
+		ids := requestedSessionIDs(req)
+		if len(ids) == 0 {
+			writeError(resp, http.StatusBadRequest,
+				errors.Errorf(ctx, "at least one session= parameter is required"))
+			return
+		}
+		if len(ids) > maxActivityBatchSessions {
+			writeError(resp, http.StatusBadRequest,
+				errors.Errorf(ctx, "%d sessions requested, at most %d allowed",
+					len(ids), maxActivityBatchSessions))
+			return
+		}
+
+		activities := make([]sessionActivity, 0, len(ids))
+		for _, id := range ids {
+			lastActivity, err := sessionLastActivity(ctx, extras, id)
+			if err != nil {
+				writeError(resp, http.StatusInternalServerError, err)
+				return
+			}
+			activities = append(activities, sessionActivity{
+				SessionID:    id,
+				LastActivity: lastActivity,
+			})
+		}
+		// One line per batched request, and it is the only way to tell a batched
+		// read from N per-session reads from outside this process: the daemon
+		// keeps no request log and no request counter, so a caller that quietly
+		// fell back to the per-session route would otherwise be invisible.
+		log.Printf("[activity] batch: served %d session(s) in one request", len(activities))
+		writeJSON(resp, http.StatusOK, activityBatchResponse{Activities: activities})
+	})
+}
+
+// requestedSessionIDs returns the distinct, non-empty `session=` values in
+// request order.
+//
+// Order is preserved so a caller can pair the answer with its own list, and
+// duplicates collapse so a caller that repeats an id is charged for it once.
+func requestedSessionIDs(req *http.Request) []string {
+	raw := req.URL.Query()["session"]
+	ids := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, id := range raw {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// sessionLastActivity resolves one session's activity: the later of its
+// transcript mtime and its registry file's mtime.
+//
+// An id nothing can resolve yields nil rather than an error, because a batch
+// answers for the whole set and an unknown id is an absence within it, not a
+// failure of it. The per-session route 404s on the same input; a caller that
+// needs that distinction asks for one session.
+func sessionLastActivity(
+	ctx context.Context,
+	extras SessionExtras,
+	id string,
+) (*time.Time, error) {
+	cwd, location, err := resolveRegistry(ctx, extras.Registry, id)
+	if err != nil {
+		return nil, err
+	}
+	if cwd == nil && extras.Supervisor != nil {
+		// A headless child this daemon spawned may not be in the harness
+		// registry; its cwd comes from the child table, which is enough to
+		// resolve the transcript path.
+		if child, getErr := extras.Supervisor.Get(ctx, id); getErr == nil && child.Cwd != "" {
+			cwd = &child.Cwd
+		}
+	}
+	var mtime *time.Time
+	if reader, ok := extras.Transcripts.(pkg.TranscriptMtimeReader); ok {
+		mtime, err = reader.Mtime(ctx, id, cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return latestTime(mtime, fileMtime(location)), nil
+}

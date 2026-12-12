@@ -944,6 +944,16 @@ func newMux(
 		Tabs:        pkg.NewTabClient(""),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
+	// The batched activity read: the same definition of activity the per-session
+	// route above serves, for MANY sessions in one request. The board renders tens
+	// of sessions per refresh window and used to issue one request per session;
+	// this route is what collapses that to one.
+	//
+	// ⚠️ Not a field on /api/1.0/liveness. That response is unbounded over the
+	// daemon's lifetime — measured 1542 rows, one per child it ever spawned — so
+	// activity computed per row would cost hundreds of registry resolutions and
+	// transcript stats to answer a question the caller never asked.
+	mux.Handle("/api/1.0/activity", handler.ActivityBatch(sessionExtras))
 	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
 	// every pane read and write here instead of shelling out to `wezterm cli`.
 	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|text} acts.
