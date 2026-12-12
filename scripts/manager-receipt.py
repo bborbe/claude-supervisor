@@ -58,10 +58,12 @@ The spend-per-change readout — the round's own `tokens spent ÷ cells moved` l
   --tokens  --topic T           print the COMPLETED PREVIOUS round's output-token
                                 spend: the parent transcript PLUS
                                 `<session-id>/subagents/*.jsonl`, windowed
-                                `previous_round_started_at` → `round_started_at`
+                                `previous_round_started_at` → `previous_round_ended_at`
                                 (one-tick lag — a same-instant window cannot see the
                                 current turn's own spend) and deduped by
-                                `message.id`. `n/a (baseline)` on the first tick.
+                                `message.id`. `n/a (baseline)` on the first tick;
+                                refuses when the receipt carries no previous round end,
+                                because the window would then be the idle gap, not a round.
   --snapshot --topic T          copy the tier's sweep payload (`manager-predispatch/
                                 <slug>.table` on the goal tier, `manager-receipts/
                                 <slug>.sweep` on the topic tier) to `<payload>.prev` —
@@ -320,19 +322,35 @@ def _same_session(recorded: str, seen: str) -> bool:
     return len(short) >= 8 and long_.startswith(short)
 
 
-_KEEPALIVE_MOD = None
+def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
+    """`[(stamp, session id), …]` from `claude-wrapper keepalive-resumes`.
 
-
-def keepalive_module():
-    """`topic-keepalive.py`, imported — the ONE definition of where a resume is recorded."""
-    global _KEEPALIVE_MOD
-    if _KEEPALIVE_MOD is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "topic-keepalive.py")
-        spec = importlib.util.spec_from_file_location("topic_keepalive", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _KEEPALIVE_MOD = mod
-    return _KEEPALIVE_MOD
+    The ledger's path and its shape are `pkg.TopicKeepaliveStore`'s, and that helper is the
+    one reader of them — the Python module that used to own the path is gone. An absent
+    ledger, an unreadable binary or a malformed document all read as no rows, the same
+    tolerance the decision path applies to a hand-edited file.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "keepalive-resumes", "--vault", vault,
+             "--subject", goal, "--branch", branch],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return []
+    try:
+        document = json.loads(proc.stdout)
+    except ValueError:
+        return []
+    rows = []
+    for row in document.get("sessions") or []:
+        if not isinstance(row, list) or len(row) != 2:
+            continue
+        stamp, session = row
+        if isinstance(stamp, (int, float)) and isinstance(session, str):
+            rows.append((float(stamp), session))
+    return rows
 
 
 def session_exit_dir() -> str:
@@ -345,16 +363,16 @@ def session_exit_dir() -> str:
 def resume_recorded(vault: str, goal: str, session: str, started: float, now: float) -> bool:
     """A `--record-resume` stamp for this goal AND the verdict's session, in the round window.
 
-    `topic-keepalive.py --record-resume` writes it only once `session-liveness.py` reads the
-    resumed id `LIVE`, so the stamp is the resume's own proof — not the round's say-so.
+    The topic tier's Go tick records it only once the liveness instrument reads the
+    resumed id `LIVE` (`pkg.NewTopicKeepaliveRecordResume`), so the stamp is the resume's
+    own proof — not the round's say-so.
     ⚠️ **Matched on the session too.** A stamp alone proves only that SOME live id was
     handed over — the round's own session would do — so the stamp must name the id the
     verdict said was `ABSENT`.
     """
     if not vault:
         return False
-    km = keepalive_module()
-    rows = km.load_sessions(km.resume_path(vault, goal, "goal"))
+    rows = keepalive_resume_rows(vault, goal, "goal")
     return any(int(started) <= t <= now + 1 and _same_session(session, s) for t, s in rows)
 
 
@@ -1228,7 +1246,7 @@ def _transcript_files(session: str) -> list:
 def spend_tokens(topic: str, branch: str = "", session: str = "") -> int:
     """Print the COMPLETED PREVIOUS round's output-token spend.
 
-    Windowed `previous_round_started_at → round_started_at` and deduped by
+    Windowed `previous_round_started_at → previous_round_ended_at` and deduped by
     `message.id`. The parent alone omits both legs (they are subagent dispatches), and
     one assistant message spans several records that repeat `usage` verbatim, so both
     halves are mandatory.
@@ -1240,17 +1258,32 @@ def spend_tokens(topic: str, branch: str = "", session: str = "") -> int:
     previous round at this round's head is the only window that can. On the first
     tick there is no previous round: print `n/a (baseline)`, never `0`. Do not
     "simplify" this back to a same-instant window.
+
+    ⚠️ **The window END is the previous round's end, never this round's head.** The
+    head sits across the idle gap between rounds, so `previous_round_started_at →
+    round_started_at` measures the round PLUS however long the manager idled — on a
+    goal manager woken every couple of hours the gap dwarfs the round (measured
+    2026-12-10: a 33 s round read as a 118 min window, and the figure was then
+    compared against a per-round baseline). `--start` carries `previous_round_ended_at`
+    for exactly this read. When it is absent the window is not a round, so refuse: a
+    proxy here is the same defect one layer down from the mtime-keyed digest — a
+    number reported as a round's spend that no round produced.
     """
     s = slug(topic, branch)
     d = read_receipt(s)
-    ended = d.get("round_started_at")
+    in_progress = d.get("round_started_at")
     started = d.get("previous_round_started_at")
-    if not ended:
+    ended = d.get("previous_round_ended_at")
+    if not in_progress:
         print(f"no round in progress for {s} — run --start first", file=sys.stderr)
         return 2
     if not started:
         print("n/a (baseline)")
         return 0
+    if not ended:
+        print(f"no previous_round_ended_at for {s} — cannot measure a round; the "
+              f"receipt carries no round end to window to", file=sys.stderr)
+        return 2
     session = session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not session:
         print("--tokens needs a session: pass --session or set $CLAUDE_CODE_SESSION_ID",
@@ -1415,15 +1448,20 @@ def start(topic: str, branch: str = "") -> int:
         # the round's last write, which is the end a reader wants.
         d["previous_round_started_at"] = started
         d["previous_round_ended_at"] = os.path.getmtime(handback_path(started))
-    elif previous.get("previous_round_ended_at"):
-        # ⚠️ **An abandoned round must not destroy the last completed window.** A round
-        # that is `--start`ed and never `--finish`ed replaces a receipt that still holds
-        # the previous completed pair; carrying only `round_started_at` would drop it, so
-        # `start → finish → start → start` would lose the window this carry exists to keep.
-        d["previous_round_started_at"] = previous["previous_round_started_at"]
-        d["previous_round_ended_at"] = previous["previous_round_ended_at"]
     elif started is not None:
+        # ⚠️ **The pair describes the round that IMMEDIATELY precedes this one, always.**
+        # A goal/topic round is never `--finish`ed, so its end is the receipt's own last
+        # write — `previous_end`, read above before this write replaced the file, the same
+        # value `window_started_at` takes.
+        #
+        # ⚠️ **Never carry an OLDER pair forward instead.** An earlier version did, to keep
+        # an abandoned round's predecessor measurable. Once every round has an end that
+        # carry stops being a rescue and becomes a stale window: from the third round on it
+        # matched every time and `--tokens` reported round 1's spend as the previous
+        # round's, forever. Caught in review 2026-12-11.
         d["previous_round_started_at"] = started
+        if previous_end is not None:
+            d["previous_round_ended_at"] = previous_end
     write_atomic(path(s), json.dumps(d) + "\n")
     # ⚠️ **The round id is printed, never reconstructed by the caller.** Artifacts are
     # named by `handback_stem` (six decimals); a caller re-reading the receipt float gets
@@ -2189,8 +2227,9 @@ def main() -> int:
     mode.add_argument("--tokens", action="store_true",
                       help="print the COMPLETED PREVIOUS round's output-token spend: parent "
                            "transcript plus subagents/*.jsonl, windowed "
-                           "previous_round_started_at → round_started_at (one-tick lag), "
-                           "deduped by message.id; n/a (baseline) on the first tick")
+                           "previous_round_started_at → previous_round_ended_at (one-tick "
+                           "lag), deduped by message.id; n/a (baseline) on the first tick; "
+                           "refuses when the receipt carries no previous round end")
     mode.add_argument("--snapshot", action="store_true",
                       help="copy the tier's sweep payload to <payload>.prev — run at the "
                            "sweep leg's HEAD, before the leg rewrites the payload")
