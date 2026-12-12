@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -77,6 +78,10 @@ func (w *sessionRecordWriter) Post(ctx context.Context, token string, record Obs
 		return errors.Wrapf(ctx, err, "marshal session record failed")
 	}
 	url := w.baseURL + SessionRecordPath + "/" + record.SessionID + "/observed"
+	// The attribution line, matching the heartbeat client's. A record alone proves
+	// nothing — the store writes one whoever POSTs it, so a hand-run curl
+	// reproduces it identically. This line is what ties the write to THIS process.
+	log.Printf("claude-wrapper: POST %s session_id=%s", SessionRecordPath, record.SessionID)
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, url, bytes.NewReader(encoded),
 	)
