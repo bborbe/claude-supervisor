@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
@@ -230,9 +231,15 @@ func keepaliveLister(
 	require, kind, cursorPath string,
 	logf func(string),
 ) *pkg.KeepaliveLister {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), require)
+	// `require` and folderFor are no longer consulted: the page source lists
+	// through vault-api by KIND, which is the same vocabulary the endpoint uses,
+	// so there is no folder to resolve. The parameter stays because the caller
+	// still selects the folder and its absence is a real per-vault answer.
+	_ = require
 	return &pkg.KeepaliveLister{
-		Source: pkg.NewKeepalivePageSource(filtered, folderFor, logf),
+		Source: pkg.NewKeepalivePageSource(
+			filtered, kind, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), logf,
+		),
 		Cursor: pkg.NewKeepaliveCursorFile(cursorPath),
 		Kind:   kind,
 		Cap:    20,
@@ -301,6 +308,10 @@ func newKeepaliveProcedures(
 	paneResolver func(string) (string, bool),
 	now libtime.CurrentDateTimeGetter,
 ) []pkg.KeepaliveProcedure {
+	// keepaliveVaultAPI is the client every due-park answer reads through. One
+	// instance, so the run's transport counter describes this leg's downloads and
+	// not the flagged tick's.
+	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return []pkg.KeepaliveProcedure{
 		// The tick's own reading of the hold store: it acts on nothing, and exists so
 		// the port has a line that can prove it is wired. A hold gates the other
@@ -349,8 +360,15 @@ func newKeepaliveProcedures(
 			// The same index the flagged tick reads: a `blocked_by` row must be
 			// skipped on the same rule in both legs, or the keep-alive re-spawns a
 			// row the tick has already refused as `blocked`.
-			Blockers:   pkg.NewVaultAPIBlockers(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)),
-			TaskStatus: pkg.NewVaultAPITaskStatus(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)),
+			//
+			// ⚠️ ONE load per run answers every due row. The per-row readers listed
+			// the whole vault 3× per due row (status: tasks; blockers: tasks +
+			// goals), so a run with ~20 due watches allocated 2 579 MB — the
+			// daemon's largest single allocator (2026-12-12).
+			Index: func(ctx context.Context) (pkg.DueParkIndex, error) {
+				return pkg.LoadDueParkIndex(ctx, keepaliveVaultAPI)
+			},
+			Logf: func(format string, args ...any) { log.Printf(format, args...) },
 			// A due watch whose task is already terminal must be released, not
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
@@ -579,7 +597,7 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault) func(co
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
@@ -630,7 +648,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 // newDueParkResume opens a due task by name, resolving its vault by first hit
 // (the tasks dir resolved per vault via resolve-folders).
 func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
 			dir, err := folderFor(ctx, vault)
@@ -873,7 +891,7 @@ func resolveStalledPagePath(
 	name string,
 ) (path string, vaultName string, found bool) {
 	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), require)
+		folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
 		for _, vault := range vaults {
 			dir, err := folderFor(ctx, vault)
 			if err != nil || dir == "" {

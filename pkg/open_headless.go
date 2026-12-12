@@ -271,7 +271,7 @@ func (s *RosterToolServer) headlessPreflight(
 	// other session can release them, so a spawner whose probe reads non-OK must
 	// not open one — its first park would die on the 15-minute deny.
 	if probeAnswerPath {
-		if refusal := s.answerPathRefusal(ctx, sessionID); refusal != "" {
+		if refusal := s.answerPathRefusal(sessionID); refusal != "" {
 			return refuseUnansweredSpawn(ctx, refusal)
 		}
 	}

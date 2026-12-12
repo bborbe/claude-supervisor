@@ -1,21 +1,24 @@
 // The permission tier of a parked call — `allowlist`, `manager` or `operator` — as decided by
-// `scripts/permission-tier.py`, the ONE classifier.
+// `claude-wrapper permission-tier`, the ONE classifier.
 //
 // ⚠️ THIS IS A WRAPPER, NOT A PORT, ON PURPOSE. Two classifiers for one security boundary drift:
 // a case fixed in one and not the other is a gate that holds in the watcher and opens in the
 // server (or the reverse), and nothing would notice until a prod deploy was routed to a manager.
-// So the server asks the same module the attention watcher loads, and both run the same fixture
+// So the server asks the same classifier the fleet runs, and both run the same fixture
 // (`permission-tier.fixtures.json`) in their own test suites.
 //
-// ⚠️ EVERY FAILURE IS `operator`. No python, a timeout, a non-zero exit, unparseable output, a
+// ⚠️ EVERY FAILURE IS `operator`. No binary, a timeout, a non-zero exit, unparseable output, a
 // tier name outside the three — each returns `{tier: 'operator', form: 'unverifiable'}`. A tier
 // that failed open would hand a manager a prod deploy because a subprocess hiccuped.
 
 import { spawnSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-export const PERMISSION_TIER_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'permission-tier.py')
+import { config } from './config.mjs'
+
+// The classifier is the installed binary, not a script file. The path is resolved in `config.mjs`
+// (the server's one environment boundary); production resolves `claude-wrapper` from PATH.
+export const PERMISSION_TIER_COMMAND = config.permissionTierCommand
+export const PERMISSION_TIER_ARGS = ['permission-tier']
 
 const TIERS = new Set(['allowlist', 'manager', 'operator'])
 
@@ -35,9 +38,9 @@ let measuredSpawnMs = null
 function measureSpawnMs() {
   const started = Date.now()
   try {
-    // Always the real classifier, never a caller's `script` override: a deliberately slow script
+    // Always the real classifier, never a caller's `command` override: a deliberately slow binary
     // must not buy itself a larger budget, or the timeout test could never fire.
-    spawnSync('python3', ['-I', PERMISSION_TIER_SCRIPT, '--tool', 'Bash', '--input', '-'], {
+    spawnSync(PERMISSION_TIER_COMMAND, [...PERMISSION_TIER_ARGS, '--tool', 'Bash', '--input', '-'], {
       encoding: 'utf8', input: BASELINE_INPUT, timeout: BUDGET_FLOOR_MS,
     })
   } catch {
@@ -60,7 +63,7 @@ function failClosed(reason) {
 
 // `context.runnerConfigClean` is passed through for the confined `make test` / `bun test`
 // entries; the classifier never computes it, for the same reason `manager-allowlist.mjs` does not.
-export function permissionTier(toolName, input, { script = PERMISSION_TIER_SCRIPT, runnerConfigClean, timeoutMs = permissionTierTimeoutMs() } = {}) {
+export function permissionTier(toolName, input, { command = PERMISSION_TIER_COMMAND, args = PERMISSION_TIER_ARGS, runnerConfigClean, timeoutMs = permissionTierTimeoutMs() } = {}) {
   if (typeof toolName !== 'string' || toolName === '') return failClosed('no tool name')
   const arg = toolName === 'Bash'
     ? (input && typeof input.command === 'string' ? input.command : '')
@@ -68,11 +71,11 @@ export function permissionTier(toolName, input, { script = PERMISSION_TIER_SCRIP
   // ⚠️ The input travels on STDIN, not argv. A Write/Edit input can exceed the per-argument
   // limit (~128 KiB on Linux); as an argv it fails E2BIG and the call is mislabelled `operator`,
   // which is the routine-write half of what this tier exists to route to a manager.
-  const args = ['-I', script, '--tool', toolName, '--input', '-']
-  if (runnerConfigClean === true) args.push('--runner-config-clean')
+  const fullArgs = [...args, '--tool', toolName, '--input', '-']
+  if (runnerConfigClean === true) fullArgs.push('--runner-config-clean')
   let out
   try {
-    out = spawnSync('python3', args, { encoding: 'utf8', timeout: timeoutMs, input: arg })
+    out = spawnSync(command, fullArgs, { encoding: 'utf8', timeout: timeoutMs, input: arg })
   } catch (err) {
     return failClosed(`classifier did not start: ${err.message}`)
   }

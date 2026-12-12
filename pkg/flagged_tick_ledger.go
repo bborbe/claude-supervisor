@@ -15,18 +15,40 @@ import (
 //
 // The real script takes ~2 minutes; a hung read would otherwise stall the single
 // goroutine and every later tick with it.
-func (t *FlaggedTick) readRows(ctx context.Context) ([]FlaggedRow, error) {
+//
+// It returns a SNAPSHOT, not just the eligible rows: a source that can answer all
+// three per-tick reads from one download is asked once, so the close pass and the
+// deferred count stop re-listing every kind. A source that cannot (a fixture, the
+// exec source) is read per consumer exactly as before, through the same optional
+// interfaces the tick used to probe at each call site.
+func (t *FlaggedTick) readRows(ctx context.Context) (FlaggedRowSnapshot, error) {
 	timeout := t.ReadTimeout
 	if timeout <= 0 {
 		timeout = predicateTimeout
 	}
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if snapshotter, ok := t.Source.(FlaggedRowSnapshotter); ok {
+		snap, err := snapshotter.Snapshot(readCtx)
+		if err != nil {
+			return FlaggedRowSnapshot{}, errors.Wrap(ctx, err, "read flagged rows")
+		}
+		return snap, nil
+	}
 	rows, err := t.Source.Rows(readCtx)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "read flagged rows")
+		return FlaggedRowSnapshot{}, errors.Wrap(ctx, err, "read flagged rows")
 	}
-	return rows, nil
+	snap := FlaggedRowSnapshot{Rows: rows}
+	if source, ok := t.Source.(ClosableRowSource); ok {
+		snap.ClosableRows, snap.ClosableErr = source.ClosableRows(readCtx)
+		snap.ClosableRead = true
+	}
+	if source, ok := t.Source.(DeferredRowSource); ok {
+		snap.DeferredRows, snap.DeferredErr = source.DeferredRows(readCtx)
+		snap.DeferredRead = true
+	}
+	return snap, nil
 }
 
 // ledgerRows reads the ledger once for a tick.
@@ -36,10 +58,29 @@ func (t *FlaggedTick) readRows(ctx context.Context) ([]FlaggedRow, error) {
 // here, not a gate, and turning a store outage into a fleet-wide stall is the
 // failure this shape exists to avoid.
 func (t *FlaggedTick) ledgerRows(ctx context.Context) []LedgerRow {
-	if t.Ledger == nil {
+	return t.readLedgerRows(ctx, t.Ledger)
+}
+
+// openableLedgerRows serves the read-only Openable endpoint.
+//
+// It reads the snapshot when one is wired, and the raw ledger otherwise. The
+// endpoint is read per board request and never nudges, so a five-second-old row
+// can only make it report a row as openable that the tick would hold — the
+// residual divergence its own comment already documents. The tick's guard path
+// deliberately does NOT come through here: a spawn missed there reopens a row
+// that is already running.
+func (t *FlaggedTick) openableLedgerRows(ctx context.Context) []LedgerRow {
+	if t.SnapshotLedger != nil {
+		return t.readLedgerRows(ctx, t.SnapshotLedger)
+	}
+	return t.ledgerRows(ctx)
+}
+
+func (t *FlaggedTick) readLedgerRows(ctx context.Context, reader LedgerReader) []LedgerRow {
+	if reader == nil {
 		return nil
 	}
-	rows, err := t.Ledger.Rows(ctx)
+	rows, err := reader.Rows(ctx)
 	if err != nil {
 		// ⚠️ Both consumers go dark on this failure, not just the guard: a tick
 		// that opened rows while the store was down logs no `resume_delay=` at

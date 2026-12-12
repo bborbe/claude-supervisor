@@ -88,7 +88,7 @@ var _ = ginkgo.Describe("TopicKeepaliveStore", func() {
 
 		raw, err := os.ReadFile(store.ResumePath())
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		var doc topicResumeDoc
+		var doc TopicResumeDoc
 		gomega.Expect(json.Unmarshal(raw, &doc)).To(gomega.Succeed())
 		gomega.Expect(doc.Resumes).To(gomega.HaveLen(2))
 		gomega.Expect(doc.Sessions).To(gomega.HaveLen(2))

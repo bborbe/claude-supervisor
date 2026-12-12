@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -111,15 +112,128 @@ type RegistryLocator interface {
 	Location(ctx context.Context, sessionID string) (string, error)
 }
 
+// RegistryResolver is the optional half of a session registry that resolves a
+// session's cwd and registry file from one lookup.
+//
+// It exists so the activity route reads the registry once per request rather
+// than once per field: Cwd and Location each re-list it, which is two full
+// parses for a single GET.
+type RegistryResolver interface {
+	// Resolve returns the registry's working directory and file for a session.
+	// cwd is nil and location "" when the registry does not list the session.
+	Resolve(ctx context.Context, sessionID string) (*string, string, error)
+}
+
 // NewSessionRegistry creates a SessionRegistry over dir.
 //
 // dir defaults to ~/.claude/sessions when empty.
 func NewSessionRegistry(dir string) SessionRegistry {
-	return &sessionRegistry{dir: dir}
+	return &sessionRegistry{dir: dir, reader: osDirReader{}}
 }
 
+// NewSessionRegistryWithReader creates a SessionRegistry over dir reading
+// through reader, so a test can observe every filesystem access the registry
+// makes.
+func NewSessionRegistryWithReader(dir string, reader DirReader) SessionRegistry {
+	return &sessionRegistry{dir: dir, reader: reader}
+}
+
+// DirReader is the filesystem surface the registry needs, kept behind an
+// interface so a test can count how often the registry directory is read.
+type DirReader interface {
+	ReadDir(name string) ([]os.DirEntry, error)
+	ReadFile(name string) ([]byte, error)
+	Stat(name string) (os.FileInfo, error)
+}
+
+type osDirReader struct{}
+
+// ReadDir lists a directory.
+func (osDirReader) ReadDir(name string) ([]os.DirEntry, error) { return os.ReadDir(name) }
+
+// ReadFile reads a file.
+func (osDirReader) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
+
+// Stat reports a file's identity.
+func (osDirReader) Stat(name string) (os.FileInfo, error) { return os.Stat(name) }
+
+// registryStamp is what makes one parse of a registry file reusable.
+//
+// A same-length in-place rewrite completing inside one mtime tick is the single
+// case this cannot see; that is the documented accepted limit, and the
+// alternative — re-reading every file on every call — is the cost this cache
+// exists to remove.
+type registryStamp struct {
+	modTime time.Time
+	size    int64
+}
+
+// sameAs reports whether info carries the stamp.
+func (s registryStamp) sameAs(info os.FileInfo) bool {
+	return info != nil && s.size == info.Size() && s.modTime.Equal(info.ModTime())
+}
+
+type cachedRegistryFile struct {
+	stamp registryStamp
+	entry registryFile
+}
+
+// registryCache is the last successful parse of every registry file, plus the
+// session index that makes a single lookup cost one stat rather than a listing.
+type registryCache struct {
+	dirMod  time.Time
+	dirSize int64
+	files   map[string]cachedRegistryFile
+	byID    map[string]string
+
+	// listing is the last built result, served for registryListingTTL so the
+	// sessions-list route stops paying a ReadDir plus one Info per file on every
+	// poll. Content changes inside an existing file do not move the directory
+	// mtime, so this is a time bound rather than a stamp: staleness is capped at
+	// registryListingTTL and no longer.
+	listing   []registryFile
+	listingAt time.Time
+}
+
+// registryListingTTL bounds how stale a served listing may be.
+const registryListingTTL = time.Second
+
 type sessionRegistry struct {
-	dir string
+	dir    string
+	reader DirReader
+
+	// now is the clock the listing TTL reads; nil means time.Now.
+	now func() time.Time
+
+	// mu guards cache: one registry is shared by every concurrent HTTP request.
+	mu    sync.Mutex
+	cache *registryCache
+}
+
+// nowTime reports the clock the listing TTL uses.
+func (r *sessionRegistry) nowTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func (r *sessionRegistry) files() DirReader {
+	if r.reader != nil {
+		return r.reader
+	}
+	return osDirReader{}
+}
+
+// ensureCache must be called with mu held.
+func (r *sessionRegistry) ensureCache() *registryCache {
+	if r.cache == nil {
+		r.cache = &registryCache{
+			files: make(map[string]cachedRegistryFile),
+			byID:  make(map[string]string),
+		}
+	}
+	return r.cache
 }
 
 // registryFile is the on-disk shape, narrowed to the fields this package reads.
@@ -148,38 +262,179 @@ func (r *sessionRegistry) directory(ctx context.Context) (string, error) {
 
 // entries reads every parseable entry, live or not.
 //
+// A listing built within registryListingTTL is served as-is, so a poller pays a
+// ReadDir plus one Info per file at most once per second rather than once per
+// request. The returned slice is shared and must be treated as read-only.
+func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
+	r.mu.Lock()
+	cache := r.ensureCache()
+	if cache.listing != nil && r.nowTime().Sub(cache.listingAt) < registryListingTTL {
+		listing := cache.listing
+		r.mu.Unlock()
+		return listing, nil
+	}
+	r.mu.Unlock()
+	return r.rebuild(ctx)
+}
+
+// rebuild reads every parseable entry, live or not.
+//
 // A foreign or half-written file is skipped rather than raised: it is not ours
 // to fail on, and one bad file must not take every other session's liveness
 // down with it.
-func (r *sessionRegistry) entries(ctx context.Context) ([]registryFile, error) {
+//
+// A file whose (mtime, size) is unchanged is not re-decoded. Only a successful
+// parse is cached — a transient read error must never become a cached absence.
+func (r *sessionRegistry) rebuild(ctx context.Context) ([]registryFile, error) {
 	dir, err := r.directory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names, err := os.ReadDir(dir)
+	files := r.files()
+	// Stamp the directory BEFORE listing it. A create or delete landing between
+	// the two would otherwise record a stamp newer than the listing it
+	// describes, and syncListing would then read "unchanged" and pin the stale
+	// listing until the next change.
+	dirInfo, dirStatErr := files.Stat(dir)
+	names, err := files.ReadDir(dir)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "read registry dir %q failed", dir)
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cache := r.ensureCache()
+	if dirStatErr == nil {
+		cache.dirMod = dirInfo.ModTime()
+		cache.dirSize = dirInfo.Size()
+	}
+	// Rebuild the index from scratch on every pass, first-listed wins. Patching
+	// it incrementally leaves an id mapped to a file that was rewritten under a
+	// different id — the registry is pid-keyed, so a recycled pid does exactly
+	// that. First-wins also matches Cwd/Location/Status, which return the first
+	// listed match.
+	cache.byID = make(map[string]string, len(names))
 	result := make([]registryFile, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		if !strings.HasSuffix(name.Name(), ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, name.Name()))
-		if err != nil {
+		path := filepath.Join(dir, name.Name())
+		seen[path] = struct{}{}
+		if info, statErr := name.Info(); statErr == nil {
+			if cached, ok := cache.files[path]; ok && cached.stamp.sameAs(info) {
+				result = append(result, cached.entry)
+				indexBySession(cache.byID, cached.entry.SessionID, path)
+				continue
+			}
+			entry, ok := r.readEntry(files, path)
+			if !ok {
+				delete(cache.files, path)
+				continue
+			}
+			cache.files[path] = cachedRegistryFile{
+				stamp: registryStamp{modTime: info.ModTime(), size: info.Size()},
+				entry: entry,
+			}
+			indexBySession(cache.byID, entry.SessionID, path)
+			result = append(result, entry)
 			continue
 		}
-		var entry registryFile
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			continue
-		}
-		if entry.SessionID == "" || entry.PID <= 0 {
-			continue
-		}
-		entry.path = filepath.Join(dir, name.Name())
-		result = append(result, entry)
+		delete(cache.files, path)
 	}
+	for path := range cache.files {
+		if _, ok := seen[path]; !ok {
+			delete(cache.files, path)
+		}
+	}
+	cache.listing = result
+	cache.listingAt = r.nowTime()
 	return result, nil
+}
+
+// indexBySession records the first file claiming a session id, matching the
+// first-listed-wins order Cwd, Location and Status already use.
+func indexBySession(byID map[string]string, sessionID, path string) {
+	if sessionID == "" {
+		return
+	}
+	if _, taken := byID[sessionID]; taken {
+		return
+	}
+	byID[sessionID] = path
+}
+
+// readEntry parses one registry file, reporting whether it was usable.
+func (r *sessionRegistry) readEntry(files DirReader, path string) (registryFile, bool) {
+	raw, err := files.ReadFile(path)
+	if err != nil {
+		return registryFile{}, false
+	}
+	var entry registryFile
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return registryFile{}, false
+	}
+	if entry.SessionID == "" || entry.PID <= 0 {
+		return registryFile{}, false
+	}
+	entry.path = path
+	return entry, true
+}
+
+// syncListing rebuilds the cache only when the directory itself moved.
+//
+// Directory mtime alone cannot detect a content change in an existing file, so
+// this gates the *listing* and refreshEntry re-stats the one file a lookup
+// names — the two halves together are what make the cache both cheap and
+// correct.
+func (r *sessionRegistry) syncListing(ctx context.Context, dir string, files DirReader) error {
+	info, err := files.Stat(dir)
+	if err != nil {
+		_, listErr := r.rebuild(ctx)
+		return listErr
+	}
+	r.mu.Lock()
+	cache := r.ensureCache()
+	unchanged := cache.byID != nil && cache.dirMod.Equal(info.ModTime()) && cache.dirSize == info.Size()
+	r.mu.Unlock()
+	if unchanged {
+		return nil
+	}
+	// A directory that moved must be rebuilt now, not served from the listing
+	// TTL: syncListing exists to notice exactly this change.
+	_, listErr := r.rebuild(ctx)
+	return listErr
+}
+
+// refreshEntry re-stats one registry file and re-reads it only if it moved.
+func (r *sessionRegistry) refreshEntry(files DirReader, path string) (registryFile, bool) {
+	info, err := files.Stat(path)
+	if err != nil {
+		r.mu.Lock()
+		delete(r.ensureCache().files, path)
+		r.mu.Unlock()
+		return registryFile{}, false
+	}
+	r.mu.Lock()
+	cached, ok := r.ensureCache().files[path]
+	r.mu.Unlock()
+	if ok && cached.stamp.sameAs(info) {
+		return cached.entry, true
+	}
+	entry, ok := r.readEntry(files, path)
+	if !ok {
+		r.mu.Lock()
+		delete(r.ensureCache().files, path)
+		r.mu.Unlock()
+		return registryFile{}, false
+	}
+	r.mu.Lock()
+	r.ensureCache().files[path] = cachedRegistryFile{
+		stamp: registryStamp{modTime: info.ModTime(), size: info.Size()},
+		entry: entry,
+	}
+	r.mu.Unlock()
+	return entry, true
 }
 
 // Status returns the raw registry status, or nil when unlisted.
@@ -231,6 +486,39 @@ func (r *sessionRegistry) Live(ctx context.Context) ([]RegistryEntry, error) {
 // Entries returns every parseable entry, live or not.
 func (r *sessionRegistry) Entries(ctx context.Context) ([]RegistryEntry, error) {
 	all, err := r.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]RegistryEntry, len(all))
+	for i, entry := range all {
+		entries[i] = registryEntryOf(entry)
+	}
+	return entries, nil
+}
+
+// freshRegistry is the optional half of a session registry that can read it
+// without the listing TTL.
+//
+// The restart safety gates prove absence and idleness. A listing up to one
+// second old can show a session that has just become busy as idle, which would
+// let a mid-turn kill through — so those gates must never read the TTL cache.
+type freshRegistry interface {
+	EntriesFresh(ctx context.Context) ([]RegistryEntry, error)
+}
+
+// freshEntries reads the registry without the listing TTL when the registry
+// offers it, and falls back to the plain read otherwise.
+func freshEntries(ctx context.Context, registry SessionRegistry) ([]RegistryEntry, error) {
+	if fresh, ok := registry.(freshRegistry); ok {
+		return fresh.EntriesFresh(ctx)
+	}
+	return registry.Entries(ctx)
+}
+
+// EntriesFresh returns every entry, rebuilding the listing rather than serving
+// the TTL-cached one.
+func (r *sessionRegistry) EntriesFresh(ctx context.Context) ([]RegistryEntry, error) {
+	all, err := r.rebuild(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +602,55 @@ func (r *sessionRegistry) Location(ctx context.Context, sessionID string) (strin
 		}
 	}
 	return "", nil
+}
+
+// Resolve returns a session's cwd and registry file from one listing.
+//
+// The nil-vs-empty distinction Cwd and Location already carry is preserved: cwd
+// is nil and location "" when the registry does not list the session, because
+// the activity route falls back to the supervisor only on a nil cwd and 404s
+// only when both are absent.
+func (r *sessionRegistry) Resolve(ctx context.Context, sessionID string) (*string, string, error) {
+	if sessionID == "" {
+		return nil, "", nil
+	}
+	dir, err := r.directory(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	files := r.files()
+	if err := r.syncListing(ctx, dir, files); err != nil {
+		return nil, "", err
+	}
+	r.mu.Lock()
+	path, ok := r.ensureCache().byID[sessionID]
+	r.mu.Unlock()
+	if !ok {
+		// The directory mtime only moves when a file is added or removed, so a
+		// session that appeared inside an EXISTING file — a half-written entry
+		// that became parseable — is invisible to the warm index. A miss
+		// therefore costs one full listing, which is exactly what the old code
+		// paid on every request.
+		if _, listErr := r.rebuild(ctx); listErr != nil {
+			return nil, "", listErr
+		}
+		r.mu.Lock()
+		path, ok = r.ensureCache().byID[sessionID]
+		r.mu.Unlock()
+	}
+	if !ok {
+		return nil, "", nil
+	}
+	entry, ok := r.refreshEntry(files, path)
+	if !ok || entry.SessionID != sessionID {
+		// The index can name a file whose content now carries a different id: the
+		// registry is pid-keyed, so a recycled pid rewrites an existing file. Serving
+		// it would answer with another session's cwd and location, which is worse
+		// than the 404 an unlisted session is supposed to get.
+		return nil, "", nil
+	}
+	cwd := entry.Cwd
+	return &cwd, entry.path, nil
 }
 
 // pidAlive reports whether a pid names a running process.

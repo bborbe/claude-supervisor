@@ -79,9 +79,16 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			continue
 		}
 		if !processAlive(record.ChildPID) {
-			// The child left while no daemon was watching. Its record has nothing
-			// left to serve — no stream, no stdin — so keeping it would make every
-			// later list report a session that cannot be reached.
+			// The child left while no daemon was watching. Before its record goes it
+			// has one last thing to say: that the session ENDED. A dead child posts
+			// nothing, so its last write is whatever it was doing when it died — a
+			// `busy` that never ends reads as a stuck session rather than a finished
+			// one. The token persisted at spawn is the only thing that authorises
+			// this write.
+			s.postExitedRecord(ctx, record)
+			// Its local record has nothing left to serve — no stream, no stdin — so
+			// keeping it would make every later list report a session that cannot be
+			// reached.
 			if removeErr := s.store.Remove(ctx, record.ID); removeErr != nil {
 				log.Printf("WARNING: prune session %s failed: %v", record.ID, removeErr)
 			}
