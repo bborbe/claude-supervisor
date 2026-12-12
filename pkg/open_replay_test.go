@@ -70,17 +70,17 @@ var _ = ginkgo.Describe("OpenExecutor replay", func() {
 		}}
 		headless := &fakeHeadlessOpener{}
 		executor := NewOpenExecutor(OpenExecutorDeps{
-			Vaults:           &fakeVaults{vaults: []Vault{vault}},
-			Registry:         registry,
-			Panes:            &fakeJoiner{panes: map[int]string{}},
-			RoleMap:          roleMap,
-			Tabs:             tabs,
-			TabOpener:        opener,
-			Headless:         headless,
-			Runner:           &recordingCommandRunner{},
-			Scripts:          scripts,
-			AnswerPathScript: openAnswerPathScript,
-			Logf:             func(string, ...any) {},
+			Vaults:          &fakeVaults{vaults: []Vault{vault}},
+			Registry:        registry,
+			Panes:           &fakeJoiner{panes: map[int]string{}},
+			RoleMap:         roleMap,
+			Tabs:            tabs,
+			TabOpener:       opener,
+			Headless:        headless,
+			Runner:          &recordingCommandRunner{},
+			Scripts:         scripts,
+			AnswerPathCheck: func(string) (bool, string) { return true, "" },
+			Logf:            func(string, ...any) {},
 		})
 
 		verdicts := executor.OpenRequest(ctx, rows, "caller-1")

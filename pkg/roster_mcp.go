@@ -142,6 +142,11 @@ type RosterToolServer struct {
 	// Vaults resolves a headless spawn's `vault` to its directory. Nil means a
 	// headless spawn must pass `cwd`.
 	Vaults VaultLister
+	// TaskIndex answers "which task does this session hold" from the rows the
+	// flagged tick has already read, so a resume does not open every task file in
+	// every vault. Nil is legal and falls back to the scan, which is what a daemon
+	// whose tick has not run yet does.
+	TaskIndex *TaskIndexHolder
 	// OwnVault is the vault family this daemon serves. A spawn into another family
 	// is refused before any side effect, so a worker cannot be held by a daemon
 	// whose manager never queries its parks. The zero value disables the guard.
@@ -191,16 +196,16 @@ type RosterToolServer struct {
 	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
 	// "manager_park is not wired".
 	Park ManagerParker
-	// Scripts runs claude-supervisor's answer-path probe before a headless
-	// spawn_agent creates a child. A headless worker's permission gates park with
-	// the session that spawned it and no other session can release them, so a
-	// spawner whose probe reads non-OK opens a worker that dies on the 15-minute
-	// deny. Nil refuses the spawn rather than opening it unguarded.
+	// Scripts runs claude-supervisor's answer-tier probe. A headless worker's
+	// permission gates park with the session that spawned it and no other session
+	// can release them, so a spawner whose probe reads non-OK opens a worker that
+	// dies on the 15-minute deny.
 	Scripts ScriptRunner
-	// AnswerPathScript is the probe's path (DefaultAnswerPathCheckScript). Empty
-	// refuses a headless spawn for the same reason Scripts nil does: the guard
-	// never fails open.
-	AnswerPathScript string
+	// AnswerPathCheck answers whether a session has an answer path, returning the
+	// refusal text when it does not. Nil means answerpath.Check — the in-process
+	// port of scripts/answer-path-check.py — so the live spawn path spawns no
+	// Python. A test sets it to a stub.
+	AnswerPathCheck AnswerPathChecker
 	// PermissionTierEntries is the manager allowlist the classifier matches. answer_permission
 	// refuses an operator-tier park rather than settling it, so a manager cannot breach the
 	// SC3 placement control. Empty is the fail-closed reading — nothing is `allowlist` — and
