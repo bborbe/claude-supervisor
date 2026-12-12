@@ -16,9 +16,6 @@ var _ = ginkgo.Describe("open surface defaults", func() {
 	// AC21: each flag default is the deployed marketplace clone, matching
 	// --flagged-rows-script.
 	ginkgo.It("defaults every script path to the marketplace clone", func() {
-		gomega.Expect(DefaultAnswerPathCheckScript).To(gomega.Equal(
-			"~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-path-check.py",
-		))
 		gomega.Expect(DefaultManagerLauncherScript).To(gomega.Equal(
 			"~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py",
 		))
