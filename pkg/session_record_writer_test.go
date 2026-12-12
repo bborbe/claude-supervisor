@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -231,6 +232,38 @@ var _ = ginkgo.Describe("question close tracking", func() {
 		gomega.Expect(c.closed).NotTo(gomega.BeNil())
 		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
 		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByForget))
+	})
+
+	// The fourth close path: a park whose registration could not be persisted is
+	// refused rather than held, because a successor would find neither the question
+	// nor its timer. The record must carry the close like the answer, replaced and
+	// forget paths do, or a reader sees a park that vanished with no close at all.
+	//
+	// ⚠️ This drives RegisterQuestion — the entry point — rather than calling
+	// clearQuestion with the rejected word. A spec on the helper would pass while
+	// the persist-failure branch stayed unexercised: the branch is what decides
+	// that a park which cannot be persisted is refused, and it is the only caller
+	// that emits this value.
+	ginkgo.It("records the closed question as rejected when the park cannot be persisted", func() {
+		ctx := context.Background()
+		// The store holds no record for "abc", so persistQuestion's Update fails —
+		// which is exactly the path that refuses the park.
+		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
+		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
+		s := &supervisor{
+			ctx:      ctx,
+			now:      libtime.NewCurrentDateTime(),
+			store:    store,
+			sessions: map[string]*child{"abc": c},
+			pending:  NewPending(),
+		}
+
+		gomega.Expect(s.RegisterQuestion(ctx, "abc", park("req-1", "toolu_01"))).NotTo(gomega.Succeed())
+
+		gomega.Expect(c.session.Question).To(gomega.BeNil())
+		gomega.Expect(c.closed).NotTo(gomega.BeNil())
+		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByRejected))
 	})
 
 	ginkgo.It("keeps the last close across the next park", func() {
