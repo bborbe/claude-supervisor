@@ -285,7 +285,7 @@ func newKeepaliveJob(
 	hold := pkg.NewKeepaliveHold(sessionholds.DefaultDeps())
 	claim := pkg.NewTopicKeepaliveClaim()
 
-	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now)
+	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
 
 	return &pkg.KeepaliveJob{
 		PreSteps:   []func(context.Context) error{newPendingDrain(registry, store, now)},
@@ -307,6 +307,7 @@ func newKeepaliveProcedures(
 	tabs pkg.TabClient,
 	paneResolver func(string) (string, bool),
 	now libtime.CurrentDateTimeGetter,
+	logf func(string),
 ) []pkg.KeepaliveProcedure {
 	// keepaliveVaultAPI is the client every due-park answer reads through. One
 	// instance, so the run's transport counter describes this leg's downloads and
@@ -324,7 +325,7 @@ func newKeepaliveProcedures(
 		},
 		&pkg.LapsedManagerProcedure{
 			Action:  "lapsed-topic-manager",
-			Decide:  newManagerDecide(topicLister, filtered, "topic"),
+			Decide:  newManagerDecide(topicLister, filtered, "topic", logf),
 			Claim:   claim,
 			Hold:    hold,
 			Act:     act,
@@ -341,7 +342,7 @@ func newKeepaliveProcedures(
 		// happened and to which session. Re-adding it requires re-adding a
 		// script that can decide something, not just this block.
 		&pkg.DeadWorkerProcedure{
-			Decisions: newWorkerDecisions(taskLister, filtered, registry),
+			Decisions: newWorkerDecisions(taskLister, filtered, registry, logf),
 			Claim:     claim,
 			Hold:      hold,
 			Act:       act,
@@ -498,8 +499,78 @@ func keepaliveVaultPath(vaults []pkg.Vault, name string) string {
 	return name
 }
 
+// keepaliveVaultByName resolves a vault NAME — what the page refs carry — to its
+// configured entry, so a decide step can resolve a folder for it.
+func keepaliveVaultByName(vaults []pkg.Vault, name string) (pkg.Vault, bool) {
+	for _, vault := range vaults {
+		if vault.Name == name {
+			return vault, true
+		}
+	}
+	return pkg.Vault{}, false
+}
+
+// topicKeepaliveFolderKey maps a decide branch to the `resolve-folders.py` key that
+// names the folder its decider reads.
+func topicKeepaliveFolderKey(branch string) string {
+	if branch == "topic" {
+		return "topics_dir"
+	}
+	return "goals_dir"
+}
+
+// keepaliveResolvedFolder resolves one vault's folder through `folderFor`.
+//
+// A vault that is not configured, or a resolve failure, returns "" — the caller
+// then passes no override and the script reports its own `cannot-tell`, which is
+// visible, where an empty argument would be a different failure the caller could
+// not read.
+func keepaliveResolvedFolder(
+	ctx context.Context,
+	folderFor pkg.KeepaliveFolderFor,
+	vaults []pkg.Vault,
+	vaultName, action string,
+) string {
+	vault, ok := keepaliveVaultByName(vaults, vaultName)
+	if !ok {
+		return ""
+	}
+	resolved, err := folderFor(ctx, vault)
+	if err != nil {
+		log.Printf("%s: resolve folder for %s failed: %v", action, vaultName, err)
+		return ""
+	}
+	return resolved
+}
+
+// keepaliveFolderLabel is the BARE folder name of a resolved folder, so a log
+// reader sees which folder was forwarded rather than a path prefix. The scripts
+// receive the absolute path.
+func keepaliveFolderLabel(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Base(dir)
+}
+
+// logDecideLine emits the per-page diagnostic that makes a decide step's forwarded
+// folder attributable.
+//
+// ⚠️ It carries NO `result=` word on purpose. `job=keepalive action=<procedure>
+// result=<effect>` is the tick's outcome contract — one line per procedure — and a
+// per-page line wearing that shape would be counted as an outcome by anything
+// measuring the tick's own log.
+func logDecideLine(logf func(string), action, vaultName, task, dir string, extra ...string) {
+	if logf == nil {
+		return
+	}
+	kv := append([]string{"vault", vaultName, "task", task, "dir", keepaliveFolderLabel(dir)}, extra...)
+	logf(pkg.JobLine(pkg.KeepaliveJobName, action, kv...))
+}
+
 // newManagerDecide returns the first topic page's keepalive verdict.
-func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch string) func(context.Context) (pkg.LapsedManagerDecision, error) {
+func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch string, logf func(string)) func(context.Context) (pkg.LapsedManagerDecision, error) {
+	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), topicKeepaliveFolderKey(branch))
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -510,7 +581,9 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 		}
 		ref := refs[0]
 		vaultPath := keepaliveVaultPath(vaults, ref.Vault)
-		decision, decideErr := newTopicKeepaliveDecide(vaultPath, ref.Name, branch).Decide(ctx)
+		dir := keepaliveResolvedFolder(ctx, folderFor, vaults, ref.Vault, "topic-decide")
+		logDecideLine(logf, "topic-decide", ref.Vault, ref.Name, dir)
+		decision, decideErr := newTopicKeepaliveDecide(vaultPath, ref.Name, branch, dir).Decide(ctx)
 		if decideErr != nil {
 			return pkg.LapsedManagerDecision{}, decideErr
 		}
@@ -547,13 +620,21 @@ var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
 
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
 // a fixture can substitute the decision without a vault on disk.
-var newTopicKeepaliveDecide = func(vaultPath, subject, branch string) *pkg.TopicKeepaliveDecider {
-	return pkg.NewTopicKeepaliveDecider(
+//
+// `dir` is the subject folder the caller RESOLVED for this vault (an absolute path
+// from `resolve-folders.py`). Without it the decider falls back to
+// `topicKeepaliveDirs[branch]` — `24 Goals` / `23 Topics` — which is wrong in every
+// vault that numbers its folders differently, and answers `cannot-tell` for a page
+// that exists.
+var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.TopicKeepaliveDecider {
+	decider := pkg.NewTopicKeepaliveDecider(
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
 		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
 	)
+	decider.Dir = dir
+	return decider
 }
 
 // workerLiveManagerNames reads the live registry once and returns the tab titles
@@ -577,13 +658,28 @@ func workerLiveManagerNames(ctx context.Context, registry pkg.SessionRegistry) (
 	return names, nil
 }
 
+// newWorkerDecide builds the decider for one task page. A package var so a
+// fixture can substitute or inspect the decider without a vault on disk.
+var newWorkerDecide = func(
+	vaultPath, task string,
+	session pkg.SessionLivenessProbe,
+	owner pkg.OwnerContext,
+) *pkg.WorkerKeepaliveDecider {
+	return pkg.NewWorkerKeepaliveDecider(vaultPath, task, session, owner)
+}
+
 // newWorkerDecisions decides each task page with the native Go decider
 // (`pkg.WorkerKeepaliveDecider`), replacing the former script exec.
 func newWorkerDecisions(
 	lister *pkg.KeepaliveLister,
 	vaults []pkg.Vault,
 	registry pkg.SessionRegistry,
+	logf func(string),
 ) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
+	// ⚠️ Only the TASKS folder is resolved: the decider's ownership walk reads the
+	// registry's names and the topic map, never a goal page, so a vault that keeps
+	// its goals in `23 Goals` needs no `--goals-dir` equivalent here.
+	tasksFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -594,6 +690,18 @@ func newWorkerDecisions(
 		topicOf := make(map[string]map[string]string, len(vaults))
 		topicErr := make(map[string]error, len(vaults))
 		probe := newTopicKeepaliveSessionProbe()
+		// ⚠️ Resolve each vault's tasks folder ONCE per tick, not once per page:
+		// `resolve-folders.py` shells out to `vault-cli`, and the answer cannot change
+		// within one tick.
+		tasksDirCache := make(map[string]string, len(vaults))
+		tasksDirFor := func(vaultName string) string {
+			if dir, ok := tasksDirCache[vaultName]; ok {
+				return dir
+			}
+			dir := keepaliveResolvedFolder(ctx, tasksFolderFor, vaults, vaultName, "worker-decide")
+			tasksDirCache[vaultName] = dir
+			return dir
+		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
 		for _, ref := range refs {
@@ -601,10 +709,13 @@ func newWorkerDecisions(
 			if _, ok := topicOf[ref.Vault]; !ok {
 				topicOf[ref.Vault], topicErr[ref.Vault] = pkg.WorkerTopicOf(ctx, vaultPath)
 			}
-			decider := pkg.NewWorkerKeepaliveDecider(
+			tasksDir := tasksDirFor(ref.Vault)
+			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
+			decider := newWorkerDecide(
 				vaultPath, ref.Name, probe,
 				pkg.NewWorkerOwnerContext(topicOf[ref.Vault], names, namesErr, topicErr[ref.Vault]),
 			)
+			decider.Dir = tasksDir
 			decision, decideErr := decider.Decide(ctx)
 			if decideErr != nil {
 				return nil, decideErr

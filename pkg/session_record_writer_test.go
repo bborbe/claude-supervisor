@@ -5,6 +5,9 @@
 package pkg
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -200,6 +203,34 @@ var _ = ginkgo.Describe("question close tracking", func() {
 		gomega.Expect(c.closed).NotTo(gomega.BeNil())
 		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
 		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByReplaced))
+	})
+
+	// The third close path: a child stopped waiting on a request, so the park is
+	// dropped without an answer. The record must carry the close like the answer
+	// and replace paths do, or a reader cannot tell a forgotten park from one
+	// still open.
+	ginkgo.It("records the closed question as forgotten when ForgetQuestion drops the park", func() {
+		ctx := context.Background()
+		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
+		gomega.Expect(os.MkdirAll(store.Dir("abc"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(store.Save(ctx, SessionRecord{ID: "abc"})).To(gomega.Succeed())
+		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
+		c.setQuestion(park("req-1", "toolu_01"))
+		pending := NewPending()
+		pending.Register("req-1", park("req-1", "toolu_01"))
+		s := &supervisor{
+			ctx:      ctx,
+			store:    store,
+			sessions: map[string]*child{"abc": c},
+			pending:  pending,
+		}
+
+		gomega.Expect(s.ForgetQuestion(ctx, "abc", "req-1")).To(gomega.Succeed())
+
+		gomega.Expect(c.session.Question).To(gomega.BeNil())
+		gomega.Expect(c.closed).NotTo(gomega.BeNil())
+		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByForget))
 	})
 
 	ginkgo.It("keeps the last close across the next park", func() {
