@@ -360,3 +360,80 @@ var _ = ginkgo.Describe("the write target and the last gates", func() {
 		gomega.Expect(gateanswercheck.RequestIDMismatch("", "req-b")).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("the pick branch", func() {
+	pick := func(mutate func(map[string]any)) map[string]any {
+		item := map[string]any{
+			"interrupt_class": "pick",
+			"producer_kind":   "session",
+			"payload":         "pick — 1. split the helper (recommended) · 2. leave it",
+			"options": []any{
+				map[string]any{"label": "split the helper", "recommended": true},
+				map[string]any{"label": "leave it"},
+			},
+		}
+		if mutate != nil {
+			mutate(item)
+		}
+		return item
+	}
+
+	ginkgo.DescribeTable("refuses a card that is not a pick this path may take",
+		func(mutate func(map[string]any), want string) {
+			gomega.Expect(gateanswercheck.PickShapeRefusal(pick(mutate))).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("an unclassed message card",
+			func(m map[string]any) { delete(m, "interrupt_class") }, "message card is unclassed, not a pick"),
+		ginkgo.Entry("a pick raised by something that is not a session",
+			func(m map[string]any) { m["producer_kind"] = "cron" }, "pick raised by cron, not a worker session"),
+		ginkgo.Entry("a hook modal menu",
+			func(m map[string]any) { m["provenance_class"] = "hook" },
+			"a hook menu (modal) card — answered by keystroke, not by this path"),
+		ginkgo.Entry("a card carrying questions",
+			func(m map[string]any) { m["questions"] = []any{map[string]any{"q": "x"}} },
+			"a hook menu (modal) card — answered by keystroke, not by this path"),
+	)
+
+	ginkgo.It("answers a plain pick and names the recommended label", func() {
+		out := gateanswercheck.DecidePick(pick(nil), "11111111-1111-4111-8111-111111111111",
+			"spawned by this session", []string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("split the helper"))
+	})
+
+	ginkgo.It("escalates a pick whose label offers an operator-only action", func() {
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["options"] = []any{
+				map[string]any{"label": "push to origin", "recommended": true},
+				map[string]any{"label": "leave it"},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+		gomega.Expect(out["why"]).To(gomega.Equal("pick offers an operator-only action: outbound"))
+	})
+
+	ginkgo.It("does not escalate a payload that merely mentions an outbound word", func() {
+		// The split that matters: `push` in prose is answerable, `push` as an option is not.
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["payload"] = "pick — the worker already pushed its branch; 1. continue 2. stop"
+			m["options"] = []any{
+				map[string]any{"label": "continue", "recommended": true},
+				map[string]any{"label": "stop"},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+	})
+
+	ginkgo.It("escalates a pick with no single recommended option", func() {
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["options"] = []any{
+				map[string]any{"label": "a", "recommended": true},
+				map[string]any{"label": "b", "recommended": true},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["why"]).To(gomega.Equal("no single recommended option"))
+	})
+})
