@@ -13,8 +13,8 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// writeFile writes content at path, creating parents, and stamps mtime.
-func writeFile(path string, content string, modified time.Time) {
+// writeScanFile writes content at path, creating parents, and stamps mtime.
+func writeScanFile(path string, content string, modified time.Time) {
 	gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
 	gomega.Expect(os.WriteFile(path, []byte(content), 0o644)).To(gomega.Succeed())
 	gomega.Expect(os.Chtimes(path, modified, modified)).To(gomega.Succeed())
@@ -34,9 +34,9 @@ var _ = ginkgo.Describe("the transcript scan", func() {
 	ginkgo.It("indexes a transcript by base name and keeps the newest across dirs", func() {
 		older := time.Unix(1_760_000_000, 0)
 		newer := time.Unix(1_760_000_500, 0)
-		writeFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", older)
-		writeFile(filepath.Join(projects, "b", "sid1.jsonl"), "{}", newer)
-		writeFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", older)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", older)
+		writeScanFile(filepath.Join(projects, "b", "sid1.jsonl"), "{}", newer)
+		writeScanFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", older)
 
 		age, ok := newScanRunner(projects, "").transcriptAge("sid1", 1_760_001_000)
 		gomega.Expect(ok).To(gomega.BeTrue())
@@ -45,14 +45,28 @@ var _ = ginkgo.Describe("the transcript scan", func() {
 
 	ginkgo.It("skips a dot-directory, exactly as the glob's `*` did", func() {
 		stamp := time.Unix(1_760_000_000, 0)
-		writeFile(filepath.Join(projects, ".hidden", "sid1.jsonl"), "{}", stamp)
+		writeScanFile(filepath.Join(projects, ".hidden", "sid1.jsonl"), "{}", stamp)
 
 		_, ok := newScanRunner(projects, "").transcriptAge("sid1", 1_760_001_000)
 		gomega.Expect(ok).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("stays one level deep: a transcript at the root or under a regular file is not a hit", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "sid1.jsonl"), "{}", stamp)
+		// A regular file where a project directory would be: the walk must skip it
+		// rather than fail, and nothing under it can exist.
+		writeScanFile(filepath.Join(projects, "notadir"), "x", stamp)
+
+		runner := newScanRunner(projects, "")
+		_, ok := runner.transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeFalse())
+		_, ok = runner.transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("reports cannot-tell for a transcript it never saw", func() {
-		writeFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", time.Unix(1_760_000_000, 0))
 
 		_, ok := newScanRunner(projects, "").transcriptAge("absent", 1_760_001_000)
 		gomega.Expect(ok).To(gomega.BeFalse())
@@ -64,9 +78,24 @@ var _ = ginkgo.Describe("the transcript scan", func() {
 		gomega.Expect(ok).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("reports cannot-tell when ANY copy of the transcript cannot be stat'ed", func() {
+		// A dangling symlink is the one statable-by-name, unreadable-by-stat shape a
+		// test can build as a non-root user; a chmod 000 file still stats.
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		gomega.Expect(os.MkdirAll(filepath.Join(projects, "b"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(
+			filepath.Join(projects, "gone"),
+			filepath.Join(projects, "b", "sid1.jsonl"),
+		)).To(gomega.Succeed())
+
+		_, ok := newScanRunner(projects, "").transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("builds the index once per invocation, not once per subject", func() {
 		stamp := time.Unix(1_760_000_000, 0)
-		writeFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
 		runner := newScanRunner(projects, "")
 
 		first, ok := runner.transcriptAge("sid1", 1_760_001_000)
@@ -76,7 +105,7 @@ var _ = ginkgo.Describe("the transcript scan", func() {
 		// A transcript added after the first read is invisible to this Runner: the
 		// index is the invocation's snapshot, which is what makes the walk O(dirs)
 		// instead of O(subjects x dirs).
-		writeFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", stamp)
+		writeScanFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", stamp)
 		_, ok = runner.transcriptAge("sid2", 1_760_001_000)
 		gomega.Expect(ok).To(gomega.BeFalse())
 
@@ -94,7 +123,7 @@ var _ = ginkgo.Describe("the gate scan", func() {
 	})
 
 	ginkgo.It("matches a heartbeat by bare filename across every vault", func() {
-		writeFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
 
 		age, alive, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_000_600)
 		gomega.Expect(ok).To(gomega.BeTrue())
@@ -103,17 +132,27 @@ var _ = ginkgo.Describe("the gate scan", func() {
 	})
 
 	ginkgo.It("keeps the newest heartbeat across vaults for the same subject", func() {
-		writeFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
-		writeFile(filepath.Join(gates, "vault-b", "x.heartbeat"), "", time.Unix(1_760_000_900, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-b", "x.heartbeat"), "", time.Unix(1_760_000_900, 0))
 
 		age, _, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_001_000)
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(age).To(gomega.Equal(100))
 	})
 
+	ginkgo.It("indexes a dot-named vault directory, unlike the transcript scan", func() {
+		// ⚠️ The two scans deliberately disagree here: the transcript side mirrors a
+		// glob whose `*` skips dot-entries, while the gate side mirrors a plain
+		// ReadDir that does not. Pinned so a "consistency" cleanup cannot flip it.
+		writeScanFile(filepath.Join(gates, ".dotvault", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+
+		_, _, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("reports loopAlive from the newest heartbeat of ANY subject", func() {
-		writeFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
-		writeFile(filepath.Join(gates, "vault-a", "y.heartbeat"), "", time.Unix(1_760_001_700, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "y.heartbeat"), "", time.Unix(1_760_001_700, 0))
 
 		_, alive, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_001_800)
 		gomega.Expect(ok).To(gomega.BeTrue())
@@ -126,7 +165,7 @@ var _ = ginkgo.Describe("the gate scan", func() {
 	})
 
 	ginkgo.It("reports cannot-tell for a subject with no heartbeat", func() {
-		writeFile(filepath.Join(gates, "vault-a", "y.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "y.heartbeat"), "", time.Unix(1_760_000_000, 0))
 
 		_, _, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_000_600)
 		gomega.Expect(ok).To(gomega.BeFalse())
@@ -138,14 +177,27 @@ var _ = ginkgo.Describe("the gate scan", func() {
 		gomega.Expect(ok).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("reports cannot-tell when a sibling vault cannot be listed, even if this one can", func() {
+		// The scan this replaces aborted on the first unlistable vault directory, so
+		// a partial tree answered cannot-tell rather than a verdict drawn from it.
+		writeScanFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		unreadable := filepath.Join(gates, "vault-b")
+		gomega.Expect(os.MkdirAll(unreadable, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(unreadable, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(unreadable, 0o755) })
+
+		_, _, ok := newScanRunner("", gates).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("builds the index once per invocation", func() {
-		writeFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
 		runner := newScanRunner("", gates)
 
 		_, _, ok := runner.gateWatched("goal--x", 1_760_000_600)
 		gomega.Expect(ok).To(gomega.BeTrue())
 
-		writeFile(filepath.Join(gates, "vault-a", "z.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		writeScanFile(filepath.Join(gates, "vault-a", "z.heartbeat"), "", time.Unix(1_760_000_000, 0))
 		_, _, ok = runner.gateWatched("goal--z", 1_760_000_600)
 		gomega.Expect(ok).To(gomega.BeFalse())
 

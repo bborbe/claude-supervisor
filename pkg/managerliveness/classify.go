@@ -69,9 +69,9 @@ func (r *Runner) readSessionMarker(s string) (string, bool) {
 // is the artifact the session writes by existing. "cannot tell" is never "idle" —
 // the caller prints `work=none`, not a large age.
 //
-// ⚠️ The directory walk lives in transcriptScan (scan_cache.go), so this runs once
-// per subject against an index built once per invocation rather than globbing the
-// whole projects tree for each of the hundreds of subjects `check` classifies.
+// ⚠️ The directory walk lives in transcriptScan (scan_cache.go): the walk runs
+// once per invocation, and this function stays per subject, answering from the
+// index instead of globbing the whole projects tree each time.
 func (r *Runner) workAge(s string, now float64) (int, bool) {
 	sid, ok := r.readSessionMarker(s)
 	if !ok {

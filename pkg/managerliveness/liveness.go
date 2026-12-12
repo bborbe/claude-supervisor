@@ -113,6 +113,11 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 
 // Runner is one manager-liveness invocation. Build it with NewRunner and
 // replace the injectable parts a caller needs to control.
+//
+// ⚠️ One invocation per Runner, and never copied: it carries the per-invocation
+// directory indexes (see scan_cache.go) behind two sync.Once values, so a second
+// Run on the same Runner would serve the FIRST call's snapshot. NewRunner per
+// call is the contract every existing caller already follows.
 type Runner struct {
 	// Out and Err are stdout and stderr.
 	Out io.Writer
