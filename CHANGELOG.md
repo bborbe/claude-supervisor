@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+* classify the reap closer in-process, and stop folding a parked session into `unreadable`
+
 ## v0.470.0
 
 - fix: **`park-event due` exits 4, not 2, when the watch store cannot be read.** `RunCLI` mapped every non-`WatchMissing` error to `ExitUsage`, so an unreadable `~/.claude/state/park-events` returned the usage-error code and printed a `REFUSED` line the deleted Python never wrote on that path; it now returns `EXIT_STORE_UNREADABLE` (4) with nothing on stderr, matching `park-event.py`. Behaviour was already correct — the tick errors on any non-zero code — but the exit code is what separates "the store could not be read" from "bad arguments". Found by the live two-tick verification on the daemon. Task: 6f471bf2-c89b-458f-b6cf-863407ce98ec
