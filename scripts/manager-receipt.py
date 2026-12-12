@@ -456,7 +456,7 @@ OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand is the ONE
 #: definition of the staleness rule. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper")
+    "/opt/homebrew/bin/claude-wrapper")
 _LIVENESS_STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
 _LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
@@ -2045,6 +2045,30 @@ def _write_debt_for(s: str, branch: str, skipped: list) -> bool:
         return False
 
 
+def _round_end(d: dict, started: float):
+    """The round's own end: the latest mtime among the artifacts it recorded.
+
+    `None` when the round recorded no artifact at all — the one case where a lapsed
+    window genuinely means "nothing to judge". Goal and topic rounds are never
+    `--finish`ed, so `round_ended_at` is permanently absent for them and the receipt
+    holds no end; the last artifact's mtime is the only end they have.
+
+    ⚠️ Never below `started`: an artifact dated before the round opened (a stale file
+    re-recorded) must not make the round look negative-length.
+    """
+    end = None
+    for artifact in (d.get("fields") or {}).values():
+        try:
+            mtime = os.path.getmtime(artifact)
+        except OSError:
+            continue
+        if end is None or mtime > end:
+            end = mtime
+    if end is None:
+        return None
+    return max(end, started)
+
+
 def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -> int:
     now = time.time() if now is None else now
     s = slug(topic, branch)
@@ -2055,15 +2079,40 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         print(f"{SENTINEL} — skipped: receipt — no receipt for {s}; the round did not write one")
         return EXIT_SKIPPED
     if (now - started) > limit:
-        # The round's own window lapsed: every field is unjudgeable, so name the
-        # window rather than each step — a stale receipt fails all of them at once.
-        # ⚠️ `math.ceil`, not `int`. `observed_period()` interpolates a p90, so the limit
-        # can be fractional; truncating it lets a round that lapsed by under a second
-        # print `started 1180s ago, limit 1180s` — a line that reads as NOT lapsed while
-        # the round was refused. Rounding up can overstate by <1 s, which is the safe
-        # direction: the printed limit is never below the enforced one.
-        print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, limit {math.ceil(limit)}s {basis}")
-        return EXIT_SKIPPED
+        # ⚠️ **The cadence limit has lapsed — that is a fact about the round's START,
+        # never evidence that its work is missing.** `limit` is `observed_period() + 180`
+        # (the p90 of the arm-to-arm gaps, imported from `manager-liveness`), so it
+        # answers "how often do rounds fire", not "how long may a round run". Bailing
+        # here reported a round that wrote every step as `INCOMPLETE ROUND` — measured
+        # 2026-12-12: the 13:46:59 goal round wrote needs-you, readings, sweep and drive
+        # and finished 14:10:58, yet `--check` still called it INCOMPLETE at 17:15
+        # purely because its start was 11 439 s old.
+        #
+        # So judge the round by its OWN step evidence: the span from its start to the
+        # last artifact it recorded. `_skips` then asks whether each step was produced
+        # inside the round it belongs to — the question the receipt can answer — rather
+        # than whether the round began inside the current cadence window.
+        round_end = _round_end(d, started)
+        if round_end is None:
+            print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, "
+                  f"limit {math.ceil(limit)}s {basis}; the round recorded no artifact, so it "
+                  f"cannot be judged complete")
+            return EXIT_SKIPPED
+        span = max(round_end - started, 0.0)
+        skipped, refused = _skips(s, branch, d, started, span, round_end, tier)
+        _write_debt_for(s, branch, skipped)
+        for step, why in skipped:
+            print(f"{SENTINEL} — skipped: {step} — {why}")
+        for step, why in refused:
+            print(f"{REFUSED_SENTINEL} — refused: {step} — {why}")
+        if skipped:
+            return EXIT_SKIPPED
+        if refused:
+            return EXIT_REFUSED
+        print(f"ROUND COMPLETE — started {int(now - started)}s ago, ran {int(span)}s "
+              f"(the cadence limit of {math.ceil(limit)}s had lapsed; judged on the round's "
+              f"own step evidence, {basis})")
+        return 0
 
     skipped, refused = _skips(s, branch, d, started, limit, now, tier)
     _write_debt_for(s, branch, skipped)

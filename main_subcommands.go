@@ -4,7 +4,12 @@
 
 package main
 
-import "sort"
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+)
 
 // subcommand is one one-shot helper reachable as `claude-wrapper <name> …`.
 //
@@ -54,4 +59,51 @@ func dispatchSubcommand(argv []string) (int, bool) {
 		return 0, false
 	}
 	return run(argv[2:]), true
+}
+
+// unknownSubcommandExit is the exit code a mistyped subcommand returns: 2, the
+// shell's "misuse" convention. Deliberately not 1, so a caller can tell "you
+// typed a command I do not know" from "the command ran and failed".
+const unknownSubcommandExit = 2
+
+// refuseUnknownSubcommand rejects a leftover positional word instead of starting
+// the daemon, and reports whether it did.
+//
+// It runs AFTER every one-shot handler — dispatchSubcommand's registered helpers,
+// main.go's pre-flag handlers (asked-ledger, check, send-delivery-drill) and
+// helperCommand's positional helpers — and BEFORE anything binds the listener. A
+// word still unclaimed at that point cannot be a helper, so the only two readings
+// are "typo" and "start the daemon anyway"; the second is what spawned the
+// 2026-12-10 orphans.
+//
+// The defect it closes: a stale build that registered no `manager-liveness`
+// subcommand fell through to daemon mode, so `claude-wrapper manager-liveness …`
+// booted a second daemon; its liveness tick spawned a child, the caller's
+// subprocess timeout killed the daemon, and the child was orphaned to ppid 1.
+// Failing loudly beats spawning.
+func refuseUnknownSubcommand(args []string, stderr io.Writer) (int, bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	word := args[0]
+	if strings.HasPrefix(word, "-") {
+		// A leftover flag is flag.Parse's business, not a mistyped subcommand.
+		return 0, false
+	}
+	if _, registered := subcommands[word]; registered {
+		// Unreachable through main(), where dispatchSubcommand runs first. Kept so
+		// the guard is correct on its own rather than only in main()'s ordering.
+		return 0, false
+	}
+	if _, handled := preFlagCommands[word]; handled {
+		return 0, false
+	}
+	if _, handled := helperCommands[word]; handled {
+		return 0, false
+	}
+	fmt.Fprintf(stderr, "claude-wrapper: unknown subcommand %q\n", word)
+	fmt.Fprintf(stderr, "known commands: %s\n", strings.Join(subcommandNames(), " "))
+	fmt.Fprintf(stderr, "usage: claude-wrapper <command> [args…]\n")
+	fmt.Fprintf(stderr, "       claude-wrapper [flags]   # start the daemon\n")
+	return unknownSubcommandExit, true
 }
