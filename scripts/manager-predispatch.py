@@ -1263,7 +1263,7 @@ CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
 )
 
 
-def declared_wait_ids(state_dir):
+def _read_declared_wait_ids(state_dir):
     """The live `⏰ Ends:` ids from the shipped reader, one call per run."""
     env = dict(os.environ)
     env["ATTENTION_STATE_DIR"] = state_dir
@@ -1349,7 +1349,7 @@ def declared_wait_ids():
     """
     global _DECLARED_WAIT_IDS
     if _DECLARED_WAIT_IDS is None:
-        _DECLARED_WAIT_IDS = declared_wait_ids(FEED_DIR)
+        _DECLARED_WAIT_IDS = _read_declared_wait_ids(FEED_DIR)
     return _DECLARED_WAIT_IDS
 
 
