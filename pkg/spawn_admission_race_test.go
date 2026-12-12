@@ -49,26 +49,22 @@ func (l *raceLedger) count() int {
 	return len(l.rows)
 }
 
-// raceHeartbeats reports live exactly the sessions whose ledger row has landed.
+// notYetLiveHeartbeats reports NO live sessions.
 //
-// That is the headless path's real ordering (pkg/open_headless.go records the
-// spawn row straight after Supervisor.Spawn returns, without waiting for the
-// session to register), so a row that is filed is counted and a row that is not
-// yet filed is invisible — the same shape the production census sees.
-type raceHeartbeats struct {
-	ledger *raceLedger
-}
+// That is the headless path's real ordering: pkg/open_headless.go records the
+// spawn row straight after Supervisor.Spawn returns, while registration and the
+// first heartbeat come later. A spawned session therefore has a ledger row and
+// is not yet live, so `countWorkersByMode` skips it at the `cen.live` gate.
+//
+// ⚠️ Reporting a spawned session as live would make this test pass for the wrong
+// reason: the row would be counted on the next pass whatever the admission path
+// does, so a mutex-only fix (or a reservation nothing counts) would go green.
+// Reporting nothing live leaves the reservation as the only thing that can make
+// an in-flight spawn countable.
+type notYetLiveHeartbeats struct{}
 
-func (h *raceHeartbeats) Rows(ctx context.Context) ([]HeartbeatRow, error) {
-	rows, err := h.ledger.Rows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	beats := make([]HeartbeatRow, 0, len(rows))
-	for _, row := range rows {
-		beats = append(beats, liveBeat(row.SessionID))
-	}
-	return beats, nil
+func (notYetLiveHeartbeats) Rows(context.Context) ([]HeartbeatRow, error) {
+	return nil, nil
 }
 
 // raceConfig builds a coherent worker config: the two mode children sum to the
@@ -105,7 +101,7 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		ledger := &raceLedger{}
 		caps := testCaps(
 			ledger,
-			&raceHeartbeats{ledger: ledger},
+			notYetLiveHeartbeats{},
 			writeSpawnConfig(raceConfig(cap, cap+1)),
 			ginkgo.GinkgoT().TempDir(),
 		)
@@ -160,7 +156,7 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		ledger := &raceLedger{}
 		caps := testCaps(
 			ledger,
-			&raceHeartbeats{ledger: ledger},
+			notYetLiveHeartbeats{},
 			writeSpawnConfig(raceConfig(cap, cap+1)),
 			ginkgo.GinkgoT().TempDir(),
 		)

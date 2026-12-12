@@ -180,37 +180,52 @@ const admissionReservationWindow = 60 * time.Second
 // first heartbeat come later. A lock that ends at the ledger write therefore
 // releases while the session is still invisible, and the next check admits over
 // the cap. Counting the reservation closes that gap.
+//
+// ⚠️ The count has to happen in `countWorkersByMode`, not by folding synthetic
+// ids into the census's live set: the census counts ledger ROWS and only tests
+// live-set membership, so a reserved id with no row is never iterated and never
+// counted. A reservation nothing counts is inert.
 type admissionReservations struct {
 	mu    sync.Mutex
 	next  int
-	until map[string]time.Time
+	until map[string]reservation
+}
+
+type reservation struct {
+	mode   string
+	expiry time.Time
 }
 
 func newAdmissionReservations() *admissionReservations {
-	return &admissionReservations{until: map[string]time.Time{}}
+	return &admissionReservations{until: map[string]reservation{}}
 }
 
-// take records one in-flight admission.
-func (r *admissionReservations) take(now time.Time) {
+// take records one in-flight admission under the mode it was admitted for.
+func (r *admissionReservations) take(now time.Time, mode string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.next++
-	r.until[fmt.Sprintf("reserved-%d", r.next)] = now.Add(admissionReservationWindow)
+	r.until[fmt.Sprintf("reserved-%d", r.next)] = reservation{
+		mode:   mode,
+		expiry: now.Add(admissionReservationWindow),
+	}
 }
 
-// live folds every unexpired reservation into the census's live set and prunes
-// the expired ones. Pruning here is what bounds the reservation: a spawn that
-// never registers is reclaimed by the window rather than holding a slot.
-func (r *admissionReservations) live(set map[string]struct{}, now time.Time) {
+// counts returns the per-mode count of unexpired reservations, pruning the
+// expired ones. Pruning here is what bounds the reservation: a spawn that never
+// registers is reclaimed by the window rather than holding a slot.
+func (r *admissionReservations) counts(now time.Time) map[string]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for id, until := range r.until {
-		if now.After(until) {
+	out := map[string]int{}
+	for id, res := range r.until {
+		if now.After(res.expiry) {
 			delete(r.until, id)
 			continue
 		}
-		set[id] = struct{}{}
+		out[res.mode]++
 	}
+	return out
 }
 
 // admit runs the worker axes and, when they pass, records an in-flight
@@ -227,7 +242,7 @@ func (c *spawnCaps) admit(ctx context.Context, mode string, operatorNamed bool) 
 		return err
 	}
 	if c.reservations != nil {
-		c.reservations.take(c.currentTime())
+		c.reservations.take(c.currentTime(), mode)
 	}
 	return nil
 }
@@ -570,6 +585,7 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 			}
 			counts.addMode(row.Mode)
 		}
+		c.addReservations(&counts)
 		return counts, nil
 	}
 	// Degraded: the controller is down, so identity and mode come from the
@@ -587,7 +603,24 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 		}
 		counts.addChildMode(cen.childModes[sessionID])
 	}
+	c.addReservations(&counts)
 	return counts, nil
+}
+
+// addReservations charges the spawns that are admitted but not yet live.
+//
+// This is the half that makes a reservation count. The rows loop above iterates
+// ledger rows and only tests live-set membership, so a reserved id folded into
+// the live set is never iterated — a reservation nothing counts is inert.
+func (c *spawnCaps) addReservations(counts *workerModeCounts) {
+	if c.reservations == nil {
+		return
+	}
+	for mode, n := range c.reservations.counts(c.currentTime()) {
+		for i := 0; i < n; i++ {
+			counts.addMode(mode)
+		}
+	}
 }
 
 // addMode charges one live session to its mode bucket.
@@ -794,13 +827,6 @@ func (c *spawnCaps) census(ctx context.Context) (liveCensus, error) {
 	c.readLedger(ctx, &cen)
 	c.readHeartbeats(ctx, &cen)
 	c.readChildren(ctx, &cen)
-
-	// Spawns that are admitted but not yet live count against the cap. Without
-	// this, an in-flight spawn is invisible to the very next check, which is the
-	// read-then-admit window this census closes.
-	if c.reservations != nil {
-		c.reservations.live(cen.live, c.currentTime())
-	}
 
 	if !cen.registryOK && !cen.heartbeatOK {
 		return cen, errors.Errorf(
