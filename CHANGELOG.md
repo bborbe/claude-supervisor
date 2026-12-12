@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.458.1
 
 - refactor: **the vault-coverage check reads its flagged rows from vault-api, not from the vault directory.** `CheckVaultCoverage` now takes a `VaultAPIClient` and asks `ListAll` for each kind, keeping the rows whose `vault` matches and whose `flag` is set — so the wrapper no longer needs the vault's path on its own host, and no longer carries a second definition of where a page lives. Two behaviours are preserved on purpose: an index outage is an ERROR, never "no flagged row" (the check exists to prove the absence, and "I could not look" must not read as "nothing there"), and `ListAll` rather than `List`, because the tick's query returns only rows eligible to open right now while this check's question is wider — a flagged row that is blocked or deferred still needs a daemon serving its family, or it goes dark the moment it becomes eligible. `frontmatterBlock` and `firstFlaggedIn` go with the directory scan. The tests now drive a fake client, including both directions of a disagreement between the index and the disk, and the disagreement test is falsifiable: making the reader ignore the client fails it. Task: 7f2c1e4a-9b03-4d6e-8a51-3c0d9e6b2f17
 
