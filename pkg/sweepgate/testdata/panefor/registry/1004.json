@@ -1,7 +1,1 @@
-{
-  "sessionId": "eeeeeeee-4444-4000-8000-000000000004",
-  "pid": 1004,
-  "status": "busy",
-  "name": "Twin Task",
-  "cwd": "/Users/operator/vault"
-}
+{"sessionId":"eeeeeeee-4444-4000-8000-000000000004","pid":1004,"status":"busy","name":"Twin Task","cwd":"/Users/operator/vault"}

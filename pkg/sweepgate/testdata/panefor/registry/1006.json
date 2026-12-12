@@ -1,7 +1,1 @@
-{
-  "sessionId": "22222222-6666-4000-8000-000000000006",
-  "pid": 1006,
-  "status": "busy",
-  "name": "Renamed Task",
-  "cwd": "/Users/operator/vault"
-}
+{"sessionId":"22222222-6666-4000-8000-000000000006","pid":1006,"status":"busy","name":"Renamed Task","cwd":"/Users/operator/vault"}

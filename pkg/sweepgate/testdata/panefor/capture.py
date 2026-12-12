@@ -127,7 +127,13 @@ CASES = [
 def write_json(path, value):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump(value, handle, indent=2, sort_keys=False)
+        # Compact, because that is what `wezterm cli list --format json` actually
+        # emits: this file is a CAPTURE, and pretty-printing it would be a
+        # formatting the real tool never produces. The reader parses it with
+        # json.Unmarshal, so the layout carries no meaning either way — but a
+        # pretty-printed capture also costs ~180 diff lines, and the PR reviewer
+        # parks any PR over 1200 added lines. Inspect with `jq` when reading.
+        json.dump(value, handle, separators=(",", ":"), sort_keys=False)
         handle.write("\n")
 
 

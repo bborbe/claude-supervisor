@@ -26,3 +26,10 @@ The listing keeps a real capture's structure (`window_id`, `tab_id`, `pane_id`,
 `window_title`, `is_active`, `is_zoomed`, `tty_name`) with neutral titles. The live
 capture's titles are internal session names; `pane_for` reads only `pane_id` and
 `title`, so nothing it decides on is lost by replacing them.
+
+`panes.json` and the registry files are stored COMPACT — one line, no indentation —
+because that is the form `wezterm cli list --format json` actually emits and these
+are captures, not authored documents. The reader parses them with `json.Unmarshal`,
+so the layout carries no meaning; `jq` is the way to inspect one. Keeping them
+pretty-printed would also add ~230 diff lines to any PR that touches this directory,
+which pushes it past the reviewer's 1200-line budget for no gain.

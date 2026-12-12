@@ -1,7 +1,1 @@
-{
-  "sessionId": "11111111-5555-4000-8000-000000000005",
-  "pid": 1005,
-  "status": "idle",
-  "name": "Gone Title",
-  "cwd": "/Users/operator/vault"
-}
+{"sessionId":"11111111-5555-4000-8000-000000000005","pid":1005,"status":"idle","name":"Gone Title","cwd":"/Users/operator/vault"}
