@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/bborbe/errors"
-	"github.com/golang/glog"
 )
 
 // WeztermPanes returns the live panes keyed by pane id, or an error.
@@ -30,12 +29,10 @@ import (
 func WeztermPanes(ctx context.Context) (map[string]Pane, error) {
 	output, err := exec.CommandContext(ctx, "wezterm", "cli", "list", "--format", "json").Output()
 	if err != nil {
-		glog.V(2).Infof("wezterm cli list failed: %v", err)
 		return nil, errors.Wrapf(ctx, err, "read wezterm panes")
 	}
 	var panes []Pane
 	if err := json.Unmarshal(output, &panes); err != nil {
-		glog.Warningf("wezterm cli list returned unparseable output: %v", err)
 		return nil, errors.Wrapf(ctx, err, "parse wezterm panes")
 	}
 	byID := make(map[string]Pane, len(panes))
