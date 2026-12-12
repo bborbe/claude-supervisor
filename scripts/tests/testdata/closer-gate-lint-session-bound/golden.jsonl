@@ -1,0 +1,26 @@
+{"fixture": "26-ends-background-agents-pane-619.jsonl", "ends": "⏰ Ends:   chunk 7a and 7c completion notices (background agents)", "class": "background-sub-agent"}
+{"fixture": "27-ends-monitor.jsonl", "ends": "⏰ Ends:   Monitor bgtbwa5go reports the generator exited", "class": "monitor"}
+{"fixture": "28-ends-run-in-background-shell.jsonl", "ends": "⏰ Ends:   the build finishes (run_in_background shell b7k2)", "class": "run-in-background-shell"}
+{"fixture": "29-ends-schedule-wakeup.jsonl", "ends": "⏰ Ends:   the next ScheduleWakeup fires (~18:40)", "class": "schedule-wakeup"}
+{"fixture": "30-ends-cron-create.jsonl", "ends": "⏰ Ends:   the one-shot CronCreate fires (cron j4f2)", "class": "cron-create"}
+{"fixture": "31-ends-file-path.jsonl", "ends": "⏰ Ends:   ~/.claude/state/batch/7a.json exists (Monitor bgt1, times out ~18:40)", "class": null}
+{"fixture": "32-ends-card-id.jsonl", "ends": "⏰ Ends:   card 3d9c0b310909dc8ca406169621673957 answered (ScheduleWakeup, re-poll ~18:40)", "class": null}
+{"fixture": "33-ends-defer-date.jsonl", "ends": "⏰ Ends:   defer_date 2026-11-09 resurfaces the task (CronCreate j4f2 as early wake)", "class": null}
+{"fixture": "34-ends-external-probe.jsonl", "ends": "⏰ Ends:   kubectlnukedev -n dev get pod foo reads Running (run_in_background shell b9q, times out ~18:40)", "class": null}
+{"fixture": "35-ends-monitor-in-path.jsonl", "ends": "⏰ Ends:   ~/.claude/state/monitor-check/result.json exists (polled 30s, b77)", "class": null}
+{"fixture": "36-ends-pr-watch-compliant.jsonl", "ends": "⏰ Ends:   bborbe/claude-supervisor#12 bot verdict + CI green (github-pr-watch background shell, bqx123, times out ~18:40)", "class": null}
+{"fixture": "38-ends-iso-datetime.jsonl", "ends": "⏰ Ends:   2026-11-09T15:30:00+01:00 resurfaces the task (CronCreate j4f2 as early wake)", "class": null}
+{"fixture": "46-ends-pr-bare-hash.jsonl", "ends": "⏰ Ends:   PR #516 bot verdict at d706efbc (github-pr-watch, background shell bidlymllw, times out ~18:40)", "class": null}
+{"fixture": "47-ends-pr-bare-nohash.jsonl", "ends": "⏰ Ends:   PR 738 approved on its head SHA with all checks complete (github-pr-watch, background shell bq7xk2, times out ~18:40)", "class": null}
+{"fixture": "48-ends-pr-repo-only.jsonl", "ends": "⏰ Ends:   nuke#567's current commit gets a verdict (github-pr-watch, background shell bq9m1x, times out ~18:40)", "class": null}
+{"fixture": "49-ends-pr-qualified.jsonl", "ends": "⏰ Ends:   bborbe/nuke#698 merged (github-pr-watch, background shell bq3rt8, times out ~18:40)", "class": null}
+{"fixture": "50-ends-pr-url.jsonl", "ends": "⏰ Ends:   https://github.com/bborbe/nuke/pull/698 reaches MERGED (github-pr-watch, background shell bq5ty4, times out ~18:40)", "class": null}
+{"fixture": "51-ends-pr-mixed-slot.jsonl", "ends": "⏰ Ends:   PR #516 on bborbe/claude-supervisor#516 gets a verdict (github-pr-watch, background shell bq8mn2, times out ~18:40)", "class": null}
+{"fixture": "52-ends-pr-no-number.jsonl", "ends": "⏰ Ends:   `bborbe/claude-supervisor` PR for branch `fix/fleet-tail-liveness-beat-v2` reaching green or merged (github-pr-watch, background bwp2yy71l)", "class": null}
+{"fixture": "53-ends-pr-word-sha-only.jsonl", "ends": "⏰ Ends:   PR watch reports approval on `328f7ef9` and CI green (background job `bwp2yy71l`)", "class": null}
+{"fixture": "54-ends-bare-hash-no-pr-word.jsonl", "ends": "⏰ Ends:   the verdict lands on #973 `1210b0df` (github-pr-watch watcher, `bqbag24r9`)", "class": null}
+{"fixture": "55-ends-monitor-watcher-observed-by.jsonl", "ends": "⏰ Ends: tag on `bborbe/github-update-go-agent` containing `d0849b7a`, observed by Monitor `bkrc2l2og`.", "class": null}
+{"fixture": "56-ends-monitor-watcher-slot.jsonl", "ends": "⏰ Ends:   the next push to `bborbe/trading-lib` master, then a run-list read showing zero `Graph Update` runs after 10:40Z (Monitor b6yrejohe, 15 min)", "class": null}
+{"fixture": "57-ends-monitor-watcher-via.jsonl", "ends": "⏰ Ends:   `bborbe/claude-supervisor` master gains a commit after `402d63c7` via Monitor `bq7xk2m1a`", "class": null}
+{"fixture": "58-ends-schedule-wakeup-producer.jsonl", "ends": "⏰ Ends:   next fleet round 18:26 (ScheduleWakeup, 900 s)", "class": "schedule-wakeup"}
+{"fixture": "59-ends-filler-only-slot.jsonl", "ends": "⏰ Ends:   nothing (Monitor bgtbwa5go)", "class": "monitor"}
