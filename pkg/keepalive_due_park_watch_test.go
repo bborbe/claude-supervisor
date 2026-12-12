@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
@@ -35,6 +36,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "p1",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"p1"}))
 	})
@@ -83,6 +85,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "free",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"free"}))
 	})
@@ -198,6 +201,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "eligible",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"eligible"}))
 		gomega.Expect(*released).To(gomega.Equal([]string{"terminal"}))
@@ -385,4 +389,122 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) { return nil, nil },
 		}),
 	)
+})
+
+// ⚠️ The drain budget is the whole point of this change: one resume per tick
+// cannot drain a standing backlog, and an unbounded batch is what the bound's
+// own reason forbids. These cases pin the gate at the threshold and the batch
+// size, and the effect's Count is what the tick's line carries.
+var _ = ginkgo.Describe("resumeBudget", func() {
+	ginkgo.DescribeTable("gates the batch on the due depth",
+		func(depth, want int) {
+			gomega.Expect(resumeBudget(depth)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("empty queue", 0, 1),
+		ginkgo.Entry("one below the threshold", 9, 1),
+		ginkgo.Entry("exactly at the threshold", 10, 3),
+		ginkgo.Entry("a standing backlog", 62, 3),
+	)
+})
+
+var _ = ginkgo.Describe("DueParkWatchProcedure drain budget", func() {
+	ctx := context.Background()
+
+	tasks := func(n int) []string {
+		out := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf("t%d", i))
+		}
+		return out
+	}
+
+	ginkgo.It("resumes one watch below the drain threshold", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(9), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultResumed,
+			SessionID: "t0",
+			Count:     1,
+		}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t0"}))
+	})
+
+	ginkgo.It("resumes the drain batch at the drain threshold", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(10), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultResumed,
+			SessionID: "t0",
+			Count:     3,
+		}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t0", "t1", "t2"}))
+	})
+
+	ginkgo.It("stops at the batch on a standing backlog rather than firing it all", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(62), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultResumed))
+		gomega.Expect(effect.Count).To(gomega.Equal(3))
+		gomega.Expect(*resumed).To(gomega.HaveLen(3))
+	})
+
+	ginkgo.It("releases every terminal watch and still resumes the batch", func() {
+		resumed := &[]string{}
+		released := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(12), nil },
+			TaskStatus: func(_ context.Context, task string) (string, error) {
+				if task == "t0" || task == "t1" {
+					return "completed", nil
+				}
+				return "in_progress", nil
+			},
+			Release: func(_ context.Context, task string) error {
+				*released = append(*released, task)
+				return nil
+			},
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultResumed))
+		gomega.Expect(effect.Count).To(gomega.Equal(3))
+		gomega.Expect(*released).To(gomega.Equal([]string{"t0", "t1"}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t2", "t3", "t4"}))
+	})
 })
