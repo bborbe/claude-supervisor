@@ -102,15 +102,16 @@ tier down. The sweep is the product; everything else is delegated.
 
      ```bash
      python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
-       --vault "<vault-root>" --subject "<goal>" --predicate --max-age-seconds 1800
+       --vault "<vault-root>" --subject "<goal>" --predicate
      ```
 
-     ⚠️ **`--max-age-seconds 1800` is not optional.** The digest hashes what a manager
-     acts on, not every input that creates work — a `flag`, `flag_set_by`, `approved_at`
-     or `assignee` change on a tracked task leaves it identical. Without the bound such a
-     goal would read `FROZEN` indefinitely, which is an unbounded skip rather than a
-     one-tick one. With it, every goal is swept at least every two cadence intervals
-     whatever the verdict says.
+     ⚠️ **No age bound, deliberately.** `digest_of` hashes the four inputs that create work
+     without changing anything a sweep classifies — `flag`, `flag_set_by`, `approved_at`
+     and `assignee` — so a newly-flagged or newly-approved row un-freezes its goal on the
+     next tick. An age bound was tried and removed: a `FROZEN` goal never runs `--save`, so
+     its record ages, and any bound therefore fires on the steady-state quiet goals this
+     gate exists for — re-sweeping them every interval and making the gate inert exactly
+     where it matters. The complete digest is what makes a permanent `FROZEN` safe.
 
      Act on its exit code, never on its prose:
 

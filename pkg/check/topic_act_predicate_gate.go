@@ -126,14 +126,15 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 			topicActGateAct, topicActGateReportToken))
 	}
 
-	// (g) the staleness bound is present. The digest does not hash `flag`, `approved_at`
-	// or `assignee`, so a gate without a bound skips such a goal forever — an unbounded
-	// skip, which is worse than the cost it saves.
-	if !strings.Contains(body, "--max-age-seconds") {
+	// (g) no age bound. A `FROZEN` goal never runs `--save`, so its record ages; any bound
+	// therefore fires on the steady-state quiet goals the gate exists for and re-sweeps
+	// them every interval. The complete digest (flag / flag_set_by / approved_at /
+	// assignee) is what makes a permanent `FROZEN` safe — never a timer.
+	if strings.Contains(body, "--max-age-seconds") {
 		failures = append(failures, fmt.Sprintf(
-			"%s's gate passes no `--max-age-seconds` -- the digest does not hash `flag`, "+
-				"`approved_at` or `assignee`, so a goal whose only change is one of those "+
-				"reads FROZEN forever and is never swept",
+			"%s's gate passes `--max-age-seconds` -- a FROZEN goal never runs `--save`, so "+
+				"its record ages and the bound fires on exactly the quiet goals this gate "+
+				"exists for, re-sweeping them every interval",
 			topicActGateAct))
 	}
 
@@ -148,7 +149,7 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 	fmt.Fprintf(stdout,
 		"topic-act-predicate-gate ok: scripts/%s exists, %s passes `%s` before the "+
 			"`%s` dispatch, all %d branch tokens survive, the gate is per `--subject`, "+
-			"it passes `--max-age-seconds`, and the report carries `%s`\n",
+			"it carries no age bound, and the report carries `%s`\n",
 		topicActGateScript, topicActGateAct, topicActGateMode, topicActGateDispatch,
 		len(topicActGateBranches), topicActGateReportToken)
 	return 0
