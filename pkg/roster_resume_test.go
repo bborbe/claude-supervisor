@@ -132,9 +132,11 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 		// The production call carries a `prompt`, so the fake supervisor must have a
 		// live channel to emit on — a nil one blocks Send forever rather than failing.
 		supervisor = &toolSupervisor{live: make(chan Event, 64)}
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{}}
 		server = withAnswerPath(&RosterToolServer{
 			Supervisor: supervisor,
 			Spawner:    &fakeSpawner{},
+			VaultAPI:   rows,
 			// WorkerLauncher is load-bearing only for the vault-named spec: a spawn
 			// that names a vault resolves it to a directory AND a launcher, and one
 			// with neither is refused before the guard is ever reached.
@@ -156,12 +158,16 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 		_ = os.RemoveAll(dir)
 	})
 
-	writeTask := func(taskTitle, frontmatter string) {
-		gomega.Expect(os.WriteFile(
-			filepath.Join(dir, "25 Tasks", taskTitle+".md"),
-			[]byte("---\n"+frontmatter+"---\nbody\n"),
-			0o600,
-		)).To(gomega.BeNil())
+	// writeTask publishes one task row into the vault index the guard reads.
+	writeTask := func(taskTitle, status, deferDate, sessionID string) {
+		rows := server.VaultAPI.(*fakeVaultTaskRows)
+		rows.rows["test-vault"] = append(rows.rows["test-vault"], VaultAPIRow{
+			Title:     taskTitle,
+			Status:    status,
+			DeferDate: deferDate,
+			SessionID: sessionID,
+			Vault:     "test-vault",
+		})
 	}
 
 	spawn := func(args string) (string, error) {
@@ -177,7 +183,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	}
 
 	ginkgo.It("refuses a headless resume whose task is completed", func() {
-		writeTask(title, "status: completed\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "completed", "", sessionID)
 
 		_, err := productionCall()
 
@@ -187,7 +193,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	})
 
 	ginkgo.It("refuses a headless resume whose task was aborted", func() {
-		writeTask(title, "status: aborted\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "aborted", "", sessionID)
 
 		_, err := productionCall()
 
@@ -197,7 +203,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	})
 
 	ginkgo.It("names the task and its status in the refusal", func() {
-		writeTask(title, "status: completed\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "completed", "", sessionID)
 
 		_, err := productionCall()
 
@@ -207,7 +213,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	})
 
 	ginkgo.It("resumes an in_progress task", func() {
-		writeTask(title, "status: in_progress\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "in_progress", "", sessionID)
 
 		_, err := productionCall()
 
@@ -219,7 +225,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	// A held task is a wait, not a finish: refusing it would break the leg the
 	// guard exists to protect.
 	ginkgo.It("resumes a held task", func() {
-		writeTask(title, "status: hold\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "hold", "", sessionID)
 
 		_, err := productionCall()
 
@@ -229,11 +235,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 
 	// A deferred task is exactly what the park-watch resume brings back.
 	ginkgo.It("resumes a task carrying a future defer_date", func() {
-		writeTask(
-			title,
-			"status: in_progress\ndefer_date: 2099-01-01T00:00:00Z\n"+
-				"claude_session_id: "+sessionID+"\n",
-		)
+		writeTask(title, "in_progress", "2099-01-01T00:00:00Z", sessionID)
 
 		_, err := productionCall()
 
@@ -245,7 +247,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	// when the session id resolves to nothing, because a task file may predate its
 	// `claude_session_id:` being written.
 	ginkgo.It("refuses a caller-named terminal task whose session id resolves to nothing", func() {
-		writeTask(title, "status: completed\nclaude_session_id: some-other-session\n")
+		writeTask(title, "completed", "", "some-other-session")
 
 		_, err := spawn(
 			`{"prompt":"continue","resume":"` + sessionID + `","interactive":false,` +
@@ -261,7 +263,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	// Fail-open is deliberate — no task claims the session, so nothing can be
 	// proven terminal — but it must be VISIBLE, not silent.
 	ginkgo.It("allows an id no task carries and logs one line naming it", func() {
-		writeTask(title, "status: completed\nclaude_session_id: some-other-session\n")
+		writeTask(title, "completed", "", "some-other-session")
 
 		_, err := productionCall()
 
@@ -274,7 +276,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent resume guard", func() {
 	// The guard runs before the caps reserve a start slot: a refused resume must
 	// not charge the next legitimate spawn for it.
 	ginkgo.It("does not spend a start slot on a refused resume", func() {
-		writeTask(title, "status: completed\nclaude_session_id: "+sessionID+"\n")
+		writeTask(title, "completed", "", sessionID)
 		caps := &fakeSpawnCaps{}
 		server.Caps = caps
 

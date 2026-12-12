@@ -1289,6 +1289,7 @@ func startFleetFaces(
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1458,12 +1459,19 @@ func newRosterServer(
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
 	taskIndex *pkg.TaskIndexHolder,
+	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
 		TaskIndex:  taskIndex,
+		// The resume guard, the restart prompt and the headless model chain read a
+		// task's status, launcher and session set from the index rather than by
+		// opening every task page in every vault. Left nil, each of them fails
+		// CLOSED — an unreadable index must never authorise a resume it could not
+		// verify — so it is wired here, once, for the whole fleet face.
+		VaultAPI: vaultAPI,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,

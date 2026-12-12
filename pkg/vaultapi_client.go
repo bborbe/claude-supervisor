@@ -96,6 +96,18 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
+	// headless spawn honours, since its child is a bare `claude --print` and the
+	// launcher script is never executed. vault-api serves it as a typed TaskItem
+	// field; before it did, the spawn path read the task page off disk to find it.
+	Launcher string `json:"launcher"`
+	// MetricsSessions is the page's `metrics_sessions[].session_id` set, in page
+	// order and de-duplicated by vault-api. With SessionID it is a task's WHOLE id
+	// set — the answer both the handed-off check and `claude-wrapper session-ids`
+	// need, read by field rather than by shape so a `task_identifier` cannot reach
+	// it. Empty on a row with no recorded sessions, which is not the same as a row
+	// that has a session: SessionID carries that one.
+	MetricsSessions []string `json:"metrics_sessions"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint

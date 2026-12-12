@@ -16,8 +16,8 @@ import (
 // writeTaskPage writes one task page into a vault's first task folder and
 // returns the vault root.
 //
-// The folder comes from `taskFolders` rather than a literal so a fixture never
-// drifts from the list the lookup actually walks.
+// Kept for the specs that still exercise a DIRECTORY scan (task_index_wiring_test.go
+// drives the resolver wiring). The converted readers below take rows, not pages.
 func writeTaskPage(root, title, sessionID, status string) {
 	folder := filepath.Join(root, taskFolders[0])
 	gomega.Expect(os.MkdirAll(folder, 0o755)).To(gomega.Succeed())
@@ -58,7 +58,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
-		ginkgo.It("refuses an id two rows carry, because the scan decides that case", func() {
+		ginkgo.It("refuses an id two rows carry, because the list decides that case", func() {
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "First", Status: "completed", Vault: "v1", SessionID: "dup"},
 				{Title: "Second", Status: "in_progress", Vault: "v2", SessionID: "dup"},
@@ -80,115 +80,147 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 	})
 
 	ginkgo.Describe("TaskBySessionIDWithIndex", func() {
-		ginkgo.It("treats a nil index as a no-op and still scans", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			writeTaskPage(root, "Anchored", "s-1", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: root}}
+		ginkgo.It("treats a nil index as a no-op and still answers from the rows", func() {
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, nil, "s-1")
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, nil, "s-1")
+			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Title).To(gomega.Equal("Anchored"))
 			gomega.Expect(ref.Vault).To(gomega.Equal("v1"))
 		})
 
-		ginkgo.It("takes the status from the page, not from the snapshot", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			// The row was read before the page was completed, so the snapshot
-			// still says in_progress. The guard must see `completed`.
-			writeTaskPage(root, "Anchored", "s-1", "completed")
-			vaults := []Vault{{Name: "v1", Path: root}}
+		ginkgo.It("takes the status from the current row, not from the snapshot", func() {
+			// The snapshot still says in_progress; the row says completed. The guard
+			// must see `completed`.
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "completed", Vault: "v1", SessionID: "s-1"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-1")
+			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Status).To(gomega.Equal("completed"))
 		})
 
-		ginkgo.It("reads the page the index names, not the scan's first hit", func() {
-			// Two pages carry the id in different vaults. The scan returns the
-			// first vault's page; the index names the second. The answer follows
-			// the index, which is what proves the scan did not decide.
-			earlier := ginkgo.GinkgoT().TempDir()
-			later := ginkgo.GinkgoT().TempDir()
-			writeTaskPage(earlier, "Earlier", "s-1", "in_progress")
-			writeTaskPage(later, "Later", "s-1", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: earlier}, {Name: "v2", Path: later}}
+		ginkgo.It("reads the row the index names, not the list's first hit", func() {
+			// Two rows carry the id in different vaults. The list returns v1's first;
+			// the index names v2. The answer follows the index, which is what proves
+			// the list did not decide.
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Earlier", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+				"v2": {{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "s-1"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}, {Name: "v2", Path: "/nonexistent/v2"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "s-1"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-1")
+			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Title).To(gomega.Equal("Later"))
 			gomega.Expect(ref.Vault).To(gomega.Equal("v2"))
 		})
 
-		ginkgo.It("falls back to the scan when the id has moved off the page", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			// The index still names this page, but the page now belongs to a
+		ginkgo.It("falls back to the list when the id has moved off the row", func() {
+			// The index still names this page, but the row now belongs to a
 			// successor. Answering from the index would be the stale-identity bug.
-			writeTaskPage(root, "Anchored", "s-2", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: root}}
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-2"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")).To(gomega.BeNil())
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-1")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ref).To(gomega.BeNil())
 		})
 
-		ginkgo.It("falls back to the scan for an id the index does not hold", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			writeTaskPage(root, "Anchored", "s-1", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: root}}
+		ginkgo.It("falls back to the list for an id the index does not hold", func() {
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Other", Status: "in_progress", Vault: "v1", SessionID: "s-9"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-1")
+			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Title).To(gomega.Equal("Anchored"))
 		})
 
-		ginkgo.It("falls back to the scan for a duplicated id and agrees with it", func() {
-			earlier := ginkgo.GinkgoT().TempDir()
-			later := ginkgo.GinkgoT().TempDir()
-			writeTaskPage(earlier, "Earlier", "dup", "completed")
-			writeTaskPage(later, "Later", "dup", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: earlier}, {Name: "v2", Path: later}}
+		ginkgo.It("falls back to the list for a duplicated id and agrees with it", func() {
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Earlier", Status: "completed", Vault: "v1", SessionID: "dup"}},
+				"v2": {{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "dup"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}, {Name: "v2", Path: "/nonexistent/v2"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "dup"},
 				{Title: "Earlier", Status: "completed", Vault: "v1", SessionID: "dup"},
 			})
 
-			scanned := TaskBySessionID(ctx, vaults, "dup")
-			indexed := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "dup")
-			gomega.Expect(indexed).To(gomega.Equal(scanned))
+			listed, err := TaskBySessionID(ctx, rows, vaults, "dup")
+			gomega.Expect(err).To(gomega.BeNil())
+			indexed, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "dup")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(indexed).To(gomega.Equal(listed))
 			gomega.Expect(indexed).NotTo(gomega.BeNil())
 			gomega.Expect(indexed.Title).To(gomega.Equal("Earlier"))
 		})
 
 		ginkgo.It("answers nil for an id no vault holds, indexed or not", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			writeTaskPage(root, "Anchored", "s-1", "in_progress")
-			vaults := []Vault{{Name: "v1", Path: root}}
+			rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+			}}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Ghost", Status: "in_progress", Vault: "v1", SessionID: "s-ghost"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-ghost")).To(gomega.BeNil())
-			gomega.Expect(TaskBySessionID(ctx, vaults, "s-ghost")).To(gomega.BeNil())
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-ghost")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ref).To(gomega.BeNil())
+			ref, err = TaskBySessionID(ctx, rows, vaults, "s-ghost")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ref).To(gomega.BeNil())
 		})
 
 		ginkgo.It("answers nil for an empty session id without touching the index", func() {
-			root := ginkgo.GinkgoT().TempDir()
-			vaults := []Vault{{Name: "v1", Path: root}}
+			rows := &fakeVaultTaskRows{}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 			index := NewTaskIndexFromRows([]VaultAPIRow{
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "  ")).To(gomega.BeNil())
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "  ")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ref).To(gomega.BeNil())
+			gomega.Expect(rows.calls).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("fails closed when the index is unavailable", func() {
+			rows := &fakeVaultTaskRows{err: ErrVaultAPIUnavailable}
+			vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
+			index := NewTaskIndexFromRows([]VaultAPIRow{
+				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
+			})
+
+			ref, err := TaskBySessionIDWithIndex(ctx, rows, vaults, holderFrom(index), "s-1")
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(ref).To(gomega.BeNil())
 		})
 	})
 })

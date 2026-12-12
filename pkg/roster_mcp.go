@@ -144,6 +144,13 @@ type RosterToolServer struct {
 	// Vaults resolves a headless spawn's `vault` to its directory. Nil means a
 	// headless spawn must pass `cwd`.
 	Vaults VaultLister
+	// VaultAPI lists a vault's task rows, so the resume guard, the restart prompt
+	// and the headless model chain read a task's `status:`, `launcher:` and
+	// session set from the index instead of opening every task page in every
+	// vault. Nil is legal and fails CLOSED: every reader reports the index
+	// unavailable rather than "no task claims this session", which is the
+	// direction that would authorise a resume it could not verify.
+	VaultAPI VaultTaskRows
 	// TaskIndex answers "which task does this session hold" from the rows the
 	// flagged tick has already read, so a resume does not open every task file in
 	// every vault. Nil is legal and falls back to the scan, which is what a daemon
@@ -597,7 +604,7 @@ func (s *RosterToolServer) headlessModel(
 	if err != nil || vault == nil {
 		return ""
 	}
-	if model := TaskLauncherModel(vault.Path, body.Task); model != "" {
+	if model := TaskLauncherModel(ctx, s.VaultAPI, vault.Name, body.Task); model != "" {
 		return model
 	}
 	launcher, _, err := launcherForVault(ctx, vault)
@@ -629,7 +636,7 @@ func (s *RosterToolServer) headlessMCPConfigs(
 	if err != nil || vault == nil {
 		return nil
 	}
-	if launcher := TaskLauncher(vault.Path, body.Task); launcher != "" {
+	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
 		if config := LauncherMCPConfig(launcher); config != "" {
 			return []string{config}
 		}

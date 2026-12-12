@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -147,6 +145,10 @@ type openTabOpener struct {
 	// sleep is the registration poll's wait, injected so a test clock and the
 	// loop's notion of elapsed time are the same source.
 	sleep func(time.Duration)
+	// vaultAPI lists a vault's task rows, so a row's own `launcher:` is read from
+	// the index instead of from its page. Nil is legal and fails closed: the
+	// launcher chain falls through to the vault default rather than inventing one.
+	vaultAPI VaultTaskRows
 }
 
 // Open opens one tab, following docs/open-endpoint.md § Human rows and
@@ -263,7 +265,7 @@ func (o *openTabOpener) resolveLauncher(
 	if strings.TrimSpace(request.Role) == RoleManager {
 		return o.managerLauncher(ctx, request)
 	}
-	launcher, _, err := humanLauncher(ctx, &request.Vault, request.Subject)
+	launcher, _, err := humanLauncher(ctx, o.vaultAPI, &request.Vault, request.Subject)
 	return launcher, err
 }
 
@@ -277,10 +279,12 @@ func (o *openTabOpener) resolveLauncher(
 // which put routine operator rows on Opus 5.5 for no reason.
 func humanLauncher(
 	ctx context.Context,
+	rows VaultTaskRows,
 	vault *Vault,
 	subject string,
 ) (launcher, source string, err error) {
-	if value := strings.TrimSpace(TaskLauncher(vault.Path, subject)); value != "" {
+	if value, readErr := TaskLauncher(ctx, rows, vault.Name, subject); readErr == nil &&
+		strings.TrimSpace(value) != "" {
 		if err := validateLauncher(ctx, value, "launcher", vault.Name); err != nil {
 			return "", "", err
 		}
@@ -348,12 +352,7 @@ func firstLauncherField(stdout string) string {
 	return strings.TrimSpace(fields[0])
 }
 
-// topicCeilingTopicsDir is the vault directory topic pages live in — the
-// `DEFAULT_TOPICS_DIR` topic-spawn.py carried.
-const topicCeilingTopicsDir = "23 Topics"
-
-// runTopicCeiling refuses a topic create whose page is missing or does not
-// declare `page_type: topic`.
+// runTopicCeiling refuses a topic create whose page is missing.
 //
 // Ported in-process from scripts/topic-spawn.py on the goal manager's 2026-12-10
 // ruling (Go-native, not a faithful exec). Two of the script's three checks are
@@ -367,47 +366,54 @@ const topicCeilingTopicsDir = "23 Topics"
 //     TestTopicCeilingCountsCanDisagree. Only the Go count decides now.
 //   - The flag gate was already dead on this path: the wrapper always passed
 //     `--hand-run`, which skipped it.
+//
+// ⚠️ The page test is now the INDEX's, not a `page_type: topic` frontmatter read:
+// a page vault-api lists as a topic IS a topic page, because the list is built
+// from the vault's configured topics directory. That is one definition instead of
+// two, but it is a deliberate relaxation — a stray page sitting in that directory
+// without the marker used to be refused and now passes. Named here so the change
+// is reversible; the alternative was keeping a frontmatter parser on this path.
 func (o *openTabOpener) runTopicCeiling(ctx context.Context, request OpenTabRequest) error {
 	if request.Kind != OpenKindTopic || request.Resume != "" {
 		return nil
 	}
-	topicsDir := filepath.Join(request.Vault.Path, topicCeilingTopicsDir)
-	page, err := resolveTopicPage(topicsDir, request.Subject)
+	found, err := topicPageExists(ctx, o.vaultAPI, request.Vault.Name, request.Subject)
 	if err != nil {
 		return errors.Wrap(ctx, err, "resolve the topic page")
 	}
-	if page == "" {
-		return errors.Errorf(ctx, "no page at %s/%s.md", topicsDir, request.Subject)
-	}
-	text, err := os.ReadFile(page)
-	if err != nil {
-		return errors.Wrap(ctx, err, "read the topic page")
-	}
-	if frontmatterValue(string(text), "page_type") != "topic" {
-		return errors.Errorf(ctx, "%s does not declare `page_type: topic` in its frontmatter", page)
+	if !found {
+		return errors.Errorf(
+			ctx, "no topic page %q in vault %q", request.Subject, request.Vault.Name)
 	}
 	return nil
 }
 
-// resolveTopicPage returns the page path for an exact basename match, compared
-// case-insensitively — docs/subject-resolution.md § The page test. An empty
-// result means nothing matched; a missing directory is not an error, because a
-// vault without a topics dir simply has no topic pages.
-func resolveTopicPage(directory, subject string) (string, error) {
-	entries, err := os.ReadDir(directory)
+// topicPageExists reports whether the vault's index lists a topic page for the
+// subject, compared case-insensitively — docs/subject-resolution.md § The page
+// test. An unreadable index is an error, never "no page": the two answers lead to
+// opposite outcomes, and only one of them is a refusal the caller can act on.
+func topicPageExists(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, subject string,
+) (bool, error) {
+	want := strings.ToLower(strings.TrimSpace(subject))
+	if want == "" {
+		return false, nil
+	}
+	if rows == nil {
+		return false, ErrVaultAPIUnavailable
+	}
+	list, err := rows.ListVault(ctx, "topic", vaultName)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", err
+		return false, err
 	}
-	want := strings.ToLower(subject) + ".md"
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) == want {
-			return filepath.Join(directory, entry.Name()), nil
+	for _, row := range list {
+		if strings.ToLower(strings.TrimSpace(row.Title)) == want {
+			return true, nil
 		}
 	}
-	return "", nil
+	return false, nil
 }
 
 // enforceCaps runs the shared caps guard for the row's role.
