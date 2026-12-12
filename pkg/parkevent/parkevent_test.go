@@ -305,6 +305,30 @@ var _ = ginkgo.Describe("RunCLI", func() {
 		gomega.Expect(stdout.String()).To(gomega.Equal("900\n"))
 	})
 
+	ginkgo.It("exits 4 with an empty stderr when the store cannot be read", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		state := filepath.Join(dir, "state")
+		gomega.Expect(os.MkdirAll(state, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(state, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(state, 0o755) })
+
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(
+			context.Background(),
+			&Deps{Now: time.Now, Store: &Store{Dir: state}},
+			[]string{"due"},
+			&stdout,
+			&stderr,
+		)
+		// The Python returns EXIT_STORE_UNREADABLE and prints its own UNREADABLE
+		// line on stdout; it never writes the REFUSED line every other refusal
+		// carries. Exit 2 here would be the usage-error code, which a caller
+		// reads as "bad arguments" rather than "the store is unreadable".
+		gomega.Expect(code).To(gomega.Equal(ExitStoreUnreadable))
+		gomega.Expect(stderr.String()).To(gomega.BeEmpty())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("UNREADABLE store="))
+	})
+
 	ginkgo.It("refuses an unknown verb with exit 2", func() {
 		var stdout, stderr bytes.Buffer
 		code := RunCLI(
