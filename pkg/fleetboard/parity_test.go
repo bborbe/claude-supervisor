@@ -51,13 +51,19 @@ func assertParity(name string) {
 	t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
 	t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
 
-	var out bytes.Buffer
+	// stdout and stderr are SEPARATE buffers. A shared one mixes a warning line
+	// (R3's unreadable `wezterm cli list` on a runner that has no wezterm) into the
+	// JSON the assertions parse — the board is right and the test reads a syntax
+	// error. Measured in CI on 2026-12-12: all three parity specs failed with
+	// `invalid character 'l' in literal false`, and passed locally where wezterm
+	// exists.
+	var out, errBuf bytes.Buffer
 	ctx := context.Background()
 	err = fleetboard.Run(
 		ctx,
 		fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: 20},
 		fleetboard.DefaultSources(ctx, 20),
-		&out, &out,
+		&out, &errBuf,
 	)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -95,13 +101,13 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
 		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
 
-		var out bytes.Buffer
+		var out, errBuf bytes.Buffer
 		ctx := context.Background()
 		gomega.Expect(fleetboard.Run(
 			ctx,
 			fleetboard.Options{Mode: fleetboard.ModeJSON, StuckMin: 20},
 			fleetboard.DefaultSources(ctx, 20),
-			&out, &out,
+			&out, &errBuf,
 		)).To(gomega.Succeed())
 
 		var got map[string]any
