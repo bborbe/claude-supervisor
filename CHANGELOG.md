@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **a dark-factory prompt prunes the frontmatter cache to the three keys its consumers read.** Measured on the live daemon 2026-12-12: the cache retains **116.86 MB** of a 434 MB live heap — the whole parsed frontmatter of each of 15 309 pages — while `pkg/terminal_task.go` and `pkg/keepalive_page_source.go` between them read only `claude_session_id`, `status` and `defer_date`. Under `GOMEMLIMIT=384MiB` that retention drags `NextGC` down to the live set, so the collector runs continuously instead of on allocation growth. The prompt also adds a spec that scans the two consumers for the frontmatter keys they index and fails when one is missing from the retained set, because the compiler cannot see that gap. Change set: `prompts/live-heap-frontmatter-cache.md`, `CHANGELOG.md`. Task: 29ae5881-a3d7-47ed-b9fa-a15d9939fa16
+
 ## v0.462.0
 
 - fix: **child-token registration now sends the spawner credential the controller requires, and a rejection is no longer silent.** `registerChildToken` sent only `Content-Type` while `attention-controller` compares `X-Spawner-Token` in constant time and answers `401` without it — and the function logged the rejection at `V(2)` and returned `nil`. Every registration therefore failed silently: a spawned child's answers read unverified and, since this release, every session-record write for that child was refused `403` with nothing on the daemon saying why. The header is now read from `ATTENTION_SPAWNER_TOKEN`, the same variable the controller reads, and a non-200 logs at `V(0)` naming both consequences. It is still NOT returned as a spawn failure — the child is already running, and killing it over an audit degradation would be worse than the degradation. Unset is the unchanged path. Change set: `pkg/child-token.go`, `pkg/child-token_test.go`, `CHANGELOG.md`. Task: 15ebf228-cafe-4276-ae46-55afb7df8dae
