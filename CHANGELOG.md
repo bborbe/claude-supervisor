@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- fix: **the topic round reads a task/goal page's state in-process, not through an inline `awk`/`grep`/`sed` pipeline.** The rule shipped in v0.453.1 to `goal-classify.md` and `sweep.md` now also lands in the topic main thread's own step files — `topic-sweep.md`, `topic-drive-act.md`, `round-readings.md` — so the topic-drive round (the goal's SC2 measurement subject) is governed, not only the goal/fleet rounds it dispatches. Inline `awk`+`grep`+`sed` measured **37.5% of a topic-drive manager's Bash** over 8 rounds. The `Bash(awk:*)` grants stay — the resolve step needs awk for its own frontmatter read. Change set: `commands/steps/topic-sweep.md`, `commands/steps/topic-drive-act.md`, `commands/steps/round-readings.md`, `CHANGELOG.md`. Task: 23a9ec11-be10-4e70-adb6-e17986e02cea
+- fix: **the topic round reads a task/goal page's state in-process, not through an inline `awk`/`grep`/`sed` pipeline.** The rule shipped in PR #1475 (`goal-classify.md`, `sweep.md`) now also lands in the topic main thread's own step files — `topic-sweep.md`, `topic-drive-act.md`, `round-readings.md` — so the topic-drive round (the goal's SC2 measurement subject) is governed, not only the goal/fleet rounds it dispatches. Inline `awk`+`grep`+`sed` measured **37.5% of a topic-drive manager's Bash** over 8 rounds. The `Bash(awk:*)` grants stay — the resolve step needs awk for its own frontmatter read. Change set: `commands/steps/topic-sweep.md`, `commands/steps/topic-drive-act.md`, `commands/steps/round-readings.md`, `CHANGELOG.md`. Task: 23a9ec11-be10-4e70-adb6-e17986e02cea
 
 ## v0.472.0
 
