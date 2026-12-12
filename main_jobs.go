@@ -1019,7 +1019,14 @@ func newSessionCensusTickWith(
 			},
 			Client: &http.Client{},
 		},
-		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		LogPath: expandHome("~/Library/Logs/claude-session-census.log"),
+		// The buffer holds every payload a failed push could not land, so an
+		// outage of the Pushgateway or of TeamVault costs no interval: the next
+		// tick that lands replays them and the FLUSH line names how many.
+		Buffer: &sessioncensus.Buffer{
+			Dir:   expandHome("~/.claude/state/claude-wrapper/session-census-buffer"),
+			Limit: sessioncensus.DefaultBufferLimit,
+		},
 		Now:              now,
 		Interval:         *flags.interval,
 		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
