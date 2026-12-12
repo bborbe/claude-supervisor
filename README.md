@@ -202,10 +202,12 @@ Everything else a worker can reach is **excluded on purpose**:
 
 | Tool | Why it is excluded |
 |---|---|
-| `Bash` | Already in the worker's `ALLOWED_TOOLS`, so it never reaches the gate — an entry would be inert. It would also be unsafe if that pre-approval ever narrowed: the guard returns `manager` for `git push`, `kubectl delete` and `ssh`, so a name-level entry would auto-approve them. |
+| `Bash` | Already in the worker's `ALLOWED_TOOLS`, so it never reaches the gate — an entry would be inert. It would also be unsafe if that pre-approval ever narrowed: the guard returns `manager` for `git push`, `kubectl delete` and `ssh`, so a name-level entry would auto-approve them. A **per-command** filter is what would make a `Bash` entry safe, and that is out of scope for this list. |
 | `Skill` | Only `nuke-deploy` / `make-buca` on `prod` and `github-release` carry an operator form; every other skill would become unconditionally allowed. A worker that needs a skill belongs in `ALLOWED_TOOLS`. |
 | `AskUserQuestion` | Auto-allowing the *permission* lets a headless pod ask a question with nobody to answer it — that moves the stall rather than resolving it. |
-| `Agent`, `Task`, `SlashCommand`, `TodoWrite`, `BashOutput`, `KillShell` | No operator form at all, so an entry is an unconditional allow with no value to the worker's job. `Agent` / `Task` additionally escape the one-task-one-session contract. |
+| `Agent`, `Task` | No operator form at all, and an entry would escape the one-task-one-session contract. |
+| `SlashCommand` | No operator form at all, so an entry is an unconditional allow of **every** slash command, lifecycle verbs included. |
+| `TodoWrite`, `BashOutput`, `KillShell` | No operator form at all, and no value to the worker's job. |
 
 **The operator owns this list.** Adding, removing or narrowing an entry is the operator's decision, taken on an attention card: a worker proposes with the tier-guard evidence for each entry and never writes it itself.
 
