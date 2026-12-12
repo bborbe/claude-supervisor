@@ -210,6 +210,11 @@ func newPythonSandbox(repoRoot string) *pythonSandbox {
 		return nil
 	}
 	dir := ginkgo.GinkgoT().TempDir()
+	// ⚠️ `defer-date.py` is DELETED, so this returns nil and the parity spec retires
+	// itself — consciously, not silently: the reference reaches the defer clock through
+	// `claude-wrapper` now, and the binary reads the REAL clock, so a frozen-clock
+	// comparison against the Python is no longer meaningful. Swapping in `leaf-port.py`
+	// makes the spec run and fail on exactly that mismatch (measured 2026-12-12).
 	for _, name := range []string{
 		"manager-liveness.py", "defer-date.py", "close-worker.py", "fleet-register.py",
 		"session-identity.py", "answer-reach.py",

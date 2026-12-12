@@ -64,6 +64,15 @@ var _ = ginkgo.Describe("the manager-liveness parity", func() {
 		return out
 	}
 
+	// The retirement is ASSERTED, not left to a silent skip: `defer-date.py` is deleted,
+	// so every fixture below runs its Go assertions alone. This spec makes that visible
+	// in the spec list, and fails if the reference ever comes back without this note
+	// being reconsidered.
+	ginkgo.It("retires the Python reference parity — defer-date.py is deleted", func() {
+		gomega.Expect(newPythonSandbox(repoRoot)).To(gomega.BeNil(),
+			"the Python reference is gone; the fixtures below run Go-only by design")
+	})
+
 	for _, fx := range allFixtures() {
 		ginkgo.It(fx.name, func() {
 			sandbox := newPythonSandbox(repoRoot)
