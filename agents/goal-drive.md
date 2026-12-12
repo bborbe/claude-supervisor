@@ -467,14 +467,14 @@ Audit (n):             ← the cache evidence: dispatched vs cached, per clause 
 Card (1):              ← the POSTING PAYLOAD, never a second ranking — the caller posts it
   post-batch --producer-kind manager --dedup-key "<key>" — covers <n> waiting-approval + <m> stale
   ⚠️ **`<key>` is the card producer's OUTPUT, not a field to copy.** Run
-  `python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/waiting-approval-state.py" key --topic <topic> --row "<row>" …`
+  `claude-wrapper waiting-approval-state key --topic <topic> --row "<row>" …`
   — one `--row` per row of this round's waiting-approval set — and substitute the returned value for `<key>`.
   ⚠️ **A placeholder is not a key, and a hand-rolled one is a second derivation**; either way no
   later tick can poll the card back, which is silent. ⚠️ **And never borrow the under-target
   producer's key for this card** — its `under-target:<topic>:<digest>` form recomputes cleanly
   from these very rows and is still the wrong card's branch (measured 2026-10-03, tick 92,
   which round-tripped and posted). The derivation's single home is
-  `scripts/waiting-approval-state.py`; the posting mechanics' single home is
+  `claude-wrapper waiting-approval-state`; the posting mechanics' single home is
   `commands/steps/manager-gates.md`.
   ⚠️ The ranked rows are rendered ONCE, in the `Next` block below. Do not restate them here.
   ⚠️ A `todo` row named in the `Next` block is **never opened and never flipped** — it waits on the operator's `todo → planning`.

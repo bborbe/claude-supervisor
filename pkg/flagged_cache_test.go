@@ -259,9 +259,9 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 
 			tick.seedCacheFromDisk(cache, dir, DefaultFlaggedTickInterval)
 
-			got, _, ok, _ := cache.snapshot()
+			snap, _, ok, _ := cache.snapshot()
 			gomega.Expect(ok).To(gomega.BeTrue())
-			gomega.Expect(got).To(gomega.Equal(rows))
+			gomega.Expect(snap.Rows).To(gomega.Equal(rows))
 			at, fromDisk := cache.persistedAge()
 			gomega.Expect(fromDisk).To(gomega.BeTrue())
 			gomega.Expect(at.Equal(readAt)).To(gomega.BeTrue())
@@ -297,8 +297,8 @@ var _ = ginkgo.Describe("flagged row cache persistence", func() {
 
 			tick.seedCacheFromDisk(cache, dir, DefaultFlaggedTickInterval)
 
-			got, _, _, _ := cache.snapshot()
-			gomega.Expect(got).To(gomega.Equal(fresh))
+			snap, _, _, _ := cache.snapshot()
+			gomega.Expect(snap.Rows).To(gomega.Equal(fresh))
 			_, fromDisk := cache.persistedAge()
 			gomega.Expect(fromDisk).To(gomega.BeFalse())
 		})
@@ -493,11 +493,11 @@ var _ = ginkgo.Describe("retrying the first live read after a start", func() {
 
 		live := []FlaggedRow{rowWith("agent", "headless", "Task B")}
 		cache.store(live, nil, time.Second, start.Add(90*time.Second))
-		rows, _, ok, stale := cache.snapshot()
+		snap, _, ok, stale := cache.snapshot()
 		_, fromDisk = cache.persistedAge()
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(stale).NotTo(gomega.HaveOccurred())
 		gomega.Expect(fromDisk).To(gomega.BeFalse())
-		gomega.Expect(rows).To(gomega.Equal(live))
+		gomega.Expect(snap.Rows).To(gomega.Equal(live))
 	})
 })

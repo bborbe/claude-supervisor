@@ -378,15 +378,54 @@ func psStarts(pids []int, refresh bool, deadline time.Time) map[int]int64 {
 // The timeout kills the child AND waits for it, so a `ps` is reaped rather than
 // reparented to launchd still running — which is exactly how the ~134 orphans the
 // per-pid form exists to remove were produced.
-func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+// psRunner runs `ps -o pid=,lstart= -p <pid>` and returns its raw stdout.
+//
+// It is a package-level var rather than a direct call so a test can feed captured `ps`
+// output without spawning a process — the four refresh re-prove rows need a live pid whose
+// start time the test controls, and there is no other seam that keeps `exec.Command` at
+// ONE site (`transport-read-check.py` derives transport sites from `subprocess` calls and
+// fails on a site outside its SITE_LIST, so a second `exec.Command` would break it).
+//
+// The signature returns RAW TEXT rather than a parsed epoch deliberately: a seam returning
+// `(int64, bool)` would let a test fake an epoch but not `ps` text, leaving the parse
+// untested and making a mismatching start impossible to construct.
+var psRunner = func(pid int, timeout time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "pid=,lstart=", "-p", strconv.Itoa(pid))
 	stdout, err := cmd.Output()
 	if err != nil {
+		return "", false
+	}
+	return string(stdout), true
+}
+
+func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
+	stdout, ok := psRunner(pid, timeout)
+	if !ok {
 		return 0, false
 	}
-	for _, line := range strings.Split(string(stdout), "\n") {
+	return parsePSStart(stdout)
+}
+
+// parsePSStart reads `ps -o pid=,lstart=` output and returns the first usable start time.
+//
+// Split out of readPIDStart so it can be parity-asserted against the Python's own parse
+// without spawning `ps`: the fixture is captured `ps` output, which is the only input this
+// function has.
+//
+// Two refusals carry the weight. A line whose first field is not all digits is skipped
+// rather than parsed, because `ps` prints a header and an error message on some paths and
+// neither is a pid. A line whose remainder is not a ctime is skipped too — and a skipped
+// line is the safe direction here, because the caller reads "no answer" as UNKNOWN, while
+// inventing a start time would let a caller resume onto a live session.
+//
+// ⚠️ **`time.Local`, not `time.UTC`.** `ps` prints in the host's zone, so this side of the
+// comparison must read it the same way. The other side — a registry record's `procStart` —
+// is UTC, and `RecordStartEpoch` tags it as such; the two are never string-comparable, and
+// that asymmetry is the whole reason both functions exist.
+func parsePSStart(stdout string) (int64, bool) {
+	for _, line := range strings.Split(stdout, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -394,8 +433,6 @@ func readPIDStart(pid int, timeout time.Duration) (int64, bool) {
 		if !allDigits(fields[0]) {
 			continue
 		}
-		// `ps` prints in the host's LOCAL zone; ParseInLocation reads it as local,
-		// which is exactly what is wanted on this side of the comparison.
 		startStr := strings.Join(fields[1:], " ")
 		parsed, parseErr := time.ParseInLocation(ctimeLayout, startStr, time.Local)
 		if parseErr != nil {
@@ -431,33 +468,105 @@ func loadStartCache() map[int]cacheEntry {
 		if err != nil {
 			return
 		}
-		var raw map[string][]json.Number
-		if err := json.Unmarshal(data, &raw); err != nil {
-			return
-		}
-		for key, val := range raw {
-			if len(val) != 2 {
-				continue
-			}
-			pid, err := strconv.Atoi(key)
-			if err != nil {
-				continue
-			}
-			startF, err := val[0].Float64()
-			if err != nil {
-				continue
-			}
-			readAt, err := val[1].Float64()
-			if err != nil {
-				continue
-			}
-			if math.IsNaN(startF) || math.IsInf(startF, 0) || math.IsNaN(readAt) || math.IsInf(readAt, 0) {
-				continue
-			}
-			startCache[pid] = cacheEntry{Start: int64(startF), ReadAt: readAt}
-		}
+		startCache = parseStartCache(data)
 	})
 	return startCache
+}
+
+// parseStartCache decodes the persisted store, skipping bad entries ONE AT A TIME.
+//
+// ⚠️ **Per entry, never all-or-nothing.** The obvious decode — straight into
+// map[string][]json.Number — lets one malformed entry discard every good one with it,
+// because encoding/json fails the whole unmarshal on the first value it cannot fit. The
+// Python loader this replaces skipped per entry, and the difference is not cosmetic: a
+// single stray entry would blank the cache, so every pid re-probes through `ps` on every
+// call, which is the concurrent-children load spike the cache exists to prevent.
+// Decoding through json.RawMessage keeps the decision per entry, as the Python did.
+//
+// ⚠️ **A non-finite value is REFUSED, and that is a deliberate divergence from the Python,
+// which keeps it.** `read_at` is compared as `now - read_at > ttl`; with +Inf that
+// difference is -Inf and with NaN it is NaN, and both compare false against any ttl, so
+// such an entry never goes stale. A cached start time that never expires is exactly the
+// recycled-pid-reads-LIVE failure this module exists to prevent, so keeping the Python's
+// behaviour here would port a defect rather than a feature.
+//
+// No explicit non-finite check is needed anywhere: a literal `Infinity`/`NaN` is a Python
+// json extension and not valid JSON, so Go rejects the whole document before an entry is
+// reached, and an out-of-range number like `1e400` is valid JSON whose ParseFloat returns
+// an ErrRange, which parseCacheNumber already refuses. A guard in this loop was tried and
+// deleted — it was unreachable, and every golden row still passed without it.
+func parseStartCache(data []byte) map[int]cacheEntry {
+	out := make(map[int]cacheEntry)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return out
+	}
+	for key, value := range raw {
+		var pair []json.RawMessage
+		if err := json.Unmarshal(value, &pair); err != nil || len(pair) != 2 {
+			continue
+		}
+		pid, ok := parseCachePID(key)
+		if !ok {
+			continue
+		}
+		start, ok := parseCacheNumber(pair[0])
+		if !ok {
+			continue
+		}
+		readAt, ok := parseCacheNumber(pair[1])
+		if !ok {
+			continue
+		}
+		out[pid] = cacheEntry{Start: int64(start), ReadAt: readAt}
+	}
+	return out
+}
+
+// parseCachePID reads a store key as a pid. Surrounding space is trimmed because the
+// Python loader's int() tolerates it, so a store written with a padded key must still
+// resolve here.
+func parseCachePID(key string) (int, bool) {
+	pid, err := strconv.Atoi(strings.TrimSpace(key))
+	if err != nil {
+		return 0, false
+	}
+	return pid, true
+}
+
+// parseCacheNumber reads one element of a store entry as a finite float.
+//
+// A quoted number is accepted (`"1.5"`) because the Python loader's float()/int() accept
+// it, so an entry written that way must not be dropped here.
+//
+// A non-finite result is refused. ⚠️ **This guard is load-bearing, and the first version of
+// this slice deleted it after a falsification attempt wrongly concluded it was unreachable.**
+// The attempt tested only the bare tokens (`Infinity`, `1e400`): the bare token is not valid
+// JSON so the document is rejected before an entry is reached, and `1e400` overflows in
+// ParseFloat and comes back with an ErrRange. Neither reaches the guard — but a **quoted**
+// `"NaN"`, `"Inf"` or `"Infinity"` takes the string fallback below, where ParseFloat returns
+// `(NaN, nil)` / `(+Inf, nil)` with no error at all. Such an entry makes `now - read_at`
+// NaN or -Inf, which compares false against any TTL, so it never expires and a recycled pid
+// reads LIVE forever — the failure this module exists to prevent. The reviewer caught it;
+// the lesson is that a falsification control has to cover every input shape the code admits,
+// not the one that was easiest to construct.
+func parseCacheNumber(raw json.RawMessage) (float64, bool) {
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		var quoted string
+		if err := json.Unmarshal(raw, &quoted); err != nil {
+			return 0, false
+		}
+		number = json.Number(quoted)
+	}
+	value, err := number.Float64()
+	if err != nil {
+		return 0, false
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, false
+	}
+	return value, true
 }
 
 // saveStartCache persists the cache atomically, swallowing a failed write.

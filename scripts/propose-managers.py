@@ -247,7 +247,7 @@ STATE_DIR = os.path.expanduser("~/.claude/state/manager-propose")
 
 # Where the tier resolution records which manager a session is — `subject`, `branch` and
 # `vault`, written at spawn by the same code that decides the tier. Resolved the way
-# `scripts/answer-path-check.py` does, and for its stated reason: `SUPERVISOR_WORKER_MANAGER_DIR`
+# `claude-wrapper answer-path-check` does, and for its stated reason: `SUPERVISOR_WORKER_MANAGER_DIR`
 # is this repo's established override for the directory, and a reader honouring a different
 # name than the writer is how a relocated tree reads as "no registration" — here that would
 # silently restore the defect this path exists to fix. `WORKER_MANAGER_STATE_DIR` stays one
@@ -325,7 +325,7 @@ def _registration(session_id):
     """`(subject, branch, vault)` from this session's registration, or None.
 
     ⚠️ The id is JOINED INTO A PATH, so it must be a bare filename — the same guard, with
-    the same two messages, as `scripts/answer-path-check.py:72`. A value carrying `/`, `\\`
+    the same two messages, as `claude-wrapper answer-path-check:72`. A value carrying `/`, `\\`
     or `..` would read a `*.json` outside the registration dir, and a stripped id would
     address a registration the caller never named.
     """

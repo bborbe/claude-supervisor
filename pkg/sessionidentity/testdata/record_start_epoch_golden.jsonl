@@ -1,0 +1,13 @@
+{"name": "valid", "proc_start": "Wed Sep 30 19:18:21 2026", "want": 1790795901, "want_ok": true}
+{"name": "single-digit-day", "proc_start": "Wed Sep  3 19:18:21 2026", "want": 1788463101, "want_ok": true}
+{"name": "padded-day", "proc_start": "Wed Sep 03 19:18:21 2026", "want": 1788463101, "want_ok": true}
+{"name": "surrounding-space", "proc_start": "  Wed Sep 30 19:18:21 2026  ", "want": 1790795901, "want_ok": true}
+{"name": "double-internal-space", "proc_start": "Wed  Sep 30 19:18:21 2026", "want": 1790795901, "want_ok": true}
+{"name": "lowercase-weekday", "proc_start": "wed Sep 30 19:18:21 2026", "want": 1790795901, "want_ok": true}
+{"name": "empty", "proc_start": "", "want": 0, "want_ok": false}
+{"name": "whitespace-only", "proc_start": "   ", "want": 0, "want_ok": false}
+{"name": "garbage", "proc_start": "not a date", "want": 0, "want_ok": false}
+{"name": "bad-month", "proc_start": "Wed Foo 30 19:18:21 2026", "want": 0, "want_ok": false}
+{"name": "day-out-of-range", "proc_start": "Wed Feb 30 19:18:21 2026", "want": 0, "want_ok": false}
+{"name": "month-out-of-range", "proc_start": "Wed Sep 32 19:18:21 2026", "want": 0, "want_ok": false}
+{"name": "missing-year", "proc_start": "Wed Sep 30 19:18:21", "want": 0, "want_ok": false}

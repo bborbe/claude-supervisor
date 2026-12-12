@@ -104,10 +104,7 @@ var _ = ginkgo.Describe("answer_permission tier enforcement", func() {
 			ToolName:  "Bash",
 			Input:     map[string]any{"command": "ls"},
 		}
-		server.PermissionTierScript = "/scripts/permission-tier.py"
-		scripts.results["/scripts/permission-tier.py"] = ScriptResult{
-			Stdout: `{"tier":"manager","form":null,"reason":"manager"}`,
-		}
+		server.PermissionTierEntries = nil
 		scripts.results[answerTierEnforceScript] = ScriptResult{
 			ExitCode: 1,
 			Stdout: `{"allowed":false,"expected":"mgr-1","tier":"goal",` +
