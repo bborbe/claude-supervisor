@@ -66,11 +66,17 @@ func clock() time.Time {
 func probeLiveness(ctx context.Context, sessionID string) string {
 	script := strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS"))
 	if script == "" {
-		self, err := os.Executable()
+		// ⚠️ The MARKETPLACE CLONE, not the binary's own directory. The Python
+		// resolved this beside its own file (`HERE`), which was the clone's
+		// `scripts/`; the Go binary lives at `~/.local/bin/park-event`, where no
+		// oracle ships, so resolving beside the executable would make every
+		// `live=` read `unknown` — the value that hides a live session.
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return "unknown"
 		}
-		script = filepath.Join(filepath.Dir(self), "liveness-oracle.py")
+		script = filepath.Join(home, ".claude", "plugins", "marketplaces",
+			"claude-supervisor", "scripts", "liveness-oracle.py")
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, LivenessTimeout)
 	defer cancel()

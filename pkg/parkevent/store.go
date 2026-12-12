@@ -53,11 +53,9 @@ func (s *Store) State() (string, string) {
 	if !info.IsDir() {
 		return StoreUnreadable, s.Dir + " is not a directory"
 	}
-	entries, err := os.ReadDir(s.Dir)
-	if err != nil {
+	if _, err := os.ReadDir(s.Dir); err != nil {
 		return StoreUnreadable, s.Dir + " could not be listed (" + err.Error() + ")"
 	}
-	_ = entries
 	return StoreReadable, ""
 }
 
