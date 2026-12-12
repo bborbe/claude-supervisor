@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: port `owner.py`'s `declaring_topic` to `pkg/ownership`, parity-pinned against 14 rows captured from the Python
+
 ## v0.458.2
 
 - fix: **`service-guard.py` judges CPU from a median of five samples, so an ordinary burst no longer reopens a healthy row.** The CPU limb took a single `ps -o pcpu=` reading — the kernel's decaying recent average — and compared it to a bar written against a MEDIAN, so the two instruments disagreed by construction. Measured 2026-12-12: one daemon swung **0.7 % → 361.7 %** inside a 20-minute window with a **57.8 %** median (p90 231.7 %), so a point reading crossed a 75 % bar on ordinary bursts and `--apply` reopened a completed row on a non-breach — commit `411e2025e2` reopened it at 02:48:05 and `9f585e0954` re-completed it at 02:50:23, both with every box still ticked. The limb now samples `CPU_SAMPLES` (5) times `CPU_SAMPLE_INTERVAL_S` (2 s) apart and compares the median of the per-round sums — the aggregate, because a pattern entry's bar is written against the sum — quoting count, interval and statistic in the output line (`cpu 57.8% (median of 5 samples @ 2s)`). ⚠️ **The footprint limb is untouched:** it stays a single `footprint -p` read per pid, so CPU sampling is its own pass rather than N iterations of the footprint loop. No threshold moved, exit codes are unchanged, and `--apply` reopens exactly as before on a real breach. Change set: `scripts/service-guard.py`, `scripts/tests/test_service_guard.py`, `CHANGELOG.md`. Task: AD5FDEEB-1510-4EEC-8A0E-5B0EFAE89D4D
