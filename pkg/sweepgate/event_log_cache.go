@@ -213,6 +213,7 @@ func foldLines(raw []byte, opened map[string]FeedRecord, closed map[string]bool)
 				Event:     event.Event,
 				Detail:    event.Detail,
 				TS:        event.TS,
+				Pane:      string(event.Pane),
 			}
 			continue
 		}
