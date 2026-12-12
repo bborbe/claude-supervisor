@@ -33,7 +33,7 @@ When: every tick, after the readings
      - **`instant − now` ≤ 3600** → `ScheduleWakeup` with that delay.
      - **anything longer** → a one-shot `CronCreate` pinned to the instant's **minute** (`recurring: false`). `ScheduleWakeup` takes `delaySeconds`; `CronCreate` takes a `cron` expression, which is what carries a date.
 
-     ⚠️ **A one-shot wakeup only fires when the REPL is idle** — measured three times on 2026-11-05 — so this is the primary wake, not the only one: `scripts/topic-keepalive.py` re-arms a sleep whose instant has passed with no arm recorded.
+     ⚠️ **A one-shot wakeup only fires when the REPL is idle** — measured three times on 2026-11-05 — so this is the primary wake, not the only one: the wrapper's keep-alive tick recovers the subject off a `STALE` reading once its sleep instant has passed.
    - **Print the script's second line verbatim** as the round's last output: `Sleep until <instant>`.
 
    **On `stood-down`, the round ENDS — do not sweep, do not drive, do not spawn.** Disarm via the `/supervisor:stop` contract in `commands/stop.md`, which is the one home for *what* must be disarmed, which harness surface reaches each driver and which it cannot, and what must be left running. **Read it and execute it from there rather than from this file.** Two things are this step's own, because they are what differs from the operator running `stop` by hand:

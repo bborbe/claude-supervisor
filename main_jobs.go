@@ -101,7 +101,12 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
 	}
-	issues, err := pkg.CheckVaultCoverage(ctx, vaults, served)
+	issues, err := pkg.CheckVaultCoverage(
+		ctx,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		vaults,
+		served,
+	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: %v\n", err)
 		return 2
@@ -636,6 +641,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -646,6 +652,9 @@ func newFlaggedTick(
 		Source: pkg.VaultAPIFlaggedRowsSource{
 			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
+			// The same holder the roster server reads, so the tick's one task read
+			// is what answers the resume guard's lookup.
+			TaskIndex:  taskIndex,
 			Heartbeats: heartbeats,
 			Registry:   registry,
 			Now:        now,
