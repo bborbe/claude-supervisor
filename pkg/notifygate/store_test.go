@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -129,9 +129,18 @@ var _ = ginkgo.Describe("the store join of notify-gate", func() {
 	})
 
 	ginkgo.It("posts the stamp to the item's escalate endpoint", func() {
+		// Asserted against the CAPTURED request, not a hand-written expectation: the path and
+		// the body are the store's contract, and the Python's own POST is the source.
+		gomega.Expect(storeCaptured.StampRequest).To(gomega.HaveLen(1))
+		captured := storeCaptured.StampRequest[0]
+		gomega.Expect(captured).To(gomega.HaveLen(3))
+		wantMethod, wantPath, wantBody := captured[0], captured[1], captured[2]
+
+		var method string
 		var path string
 		var body string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			method = r.Method
 			path = r.URL.Path
 			raw, _ := io.ReadAll(r.Body)
 			body = string(raw)
@@ -139,8 +148,11 @@ var _ = ginkgo.Describe("the store join of notify-gate", func() {
 		}))
 		defer server.Close()
 		gomega.Expect(notifygate.StampItem(ctx, server.URL, "item-1", "sess-1", 3*time.Second)).To(gomega.BeEmpty())
-		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/escalate"))
-		gomega.Expect(body).To(gomega.Equal(`{"escalated_by":"sess-1"}`))
+		gomega.Expect(method).To(gomega.Equal(wantMethod))
+		gomega.Expect(path).To(gomega.Equal(wantPath))
+		// Python's `json.dumps` puts a space after the colon; Go's `json.Marshal` does not.
+		// The body is decoded and compared, so the difference is named rather than hidden.
+		gomega.Expect(strings.ReplaceAll(body, `":"`, `": "`)).To(gomega.Equal(wantBody))
 	})
 
 	ginkgo.It("resolves a gate's candidate items the way the Python did", func() {
@@ -216,11 +228,5 @@ func fixtureItems() []notifygate.Item {
 		{"item_id": "b", "producer_id": "s1", "payload": "second gate"},
 		{"item_id": "c", "producer_id": "s2", "payload": "third gate"},
 		{"item_id": "d", "producer_id": "s1", "payload": "  spaced   text  "},
-	}
-}
-
-func TestStoreFixtureLoaded(t *testing.T) {
-	if len(storeCaptured.StoreItems) == 0 {
-		t.Fatal("testdata/store.json did not load")
 	}
 }

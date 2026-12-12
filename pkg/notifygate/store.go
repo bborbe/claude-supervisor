@@ -84,7 +84,19 @@ func StoreItems(ctx context.Context, baseURL string, timeout time.Duration) ([]I
 	case []any:
 		return toItems(typed), nil
 	case map[string]any:
-		list, _ := typed["items"].([]any)
+		// ⚠️ An `items` value that is neither absent, null nor a list is an ERROR, not an
+		// empty queue. The Python's `payload.get("items") or []` then `isinstance(list)`
+		// returns None for it, and returning `[]` here would turn a store answering garbage
+		// into a clean sweep — the same silent-success shape the unreachable-store branch
+		// above exists to prevent. Absent and null both mean "no items" and are `[]`.
+		rawItems, present := typed["items"]
+		if !present || rawItems == nil {
+			return []Item{}, nil
+		}
+		list, isList := rawItems.([]any)
+		if !isList {
+			return nil, errors.Errorf(ctx, "the store's `items` field is %T, not a list", rawItems)
+		}
 		return toItems(list), nil
 	default:
 		// A JSON string or number is neither shape the store may answer with.

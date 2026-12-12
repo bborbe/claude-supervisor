@@ -233,6 +233,24 @@
       "status": 200
     },
     {
+      "body": "{\"items\": \"nope\"}",
+      "label": "an items envelope holding a string",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "{\"items\": {\"a\": 1}}",
+      "label": "an items envelope holding an object",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "{\"items\": 7}",
+      "label": "an items envelope holding a number",
+      "out": null,
+      "status": 200
+    },
+    {
       "body": "",
       "label": "an empty body",
       "out": [],
