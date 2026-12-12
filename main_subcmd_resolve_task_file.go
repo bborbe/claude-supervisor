@@ -105,13 +105,36 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 
 	ctx := context.Background()
 	vaults, err := leafVaultRefs(ctx)
-	if err != nil {
-		fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
-		return 1
+	// ⚠️ A degraded read is ANNOUNCED, never silent — and never a failure exit. The
+	// Python carried the reason on stderr as `DEGRADED <reason>` and the `UNKNOWN` value
+	// on STDOUT, because a caller reading one stream (`| cut -f2`) would otherwise see an
+	// empty path and render the session unowned: the false-unowned defect this whole
+	// change exists to remove, reached through a stream the caller was not watching.
+	// Two live docs branch on exactly this — `commands/fleet-status.md` and
+	// `agents/fleet-sweep-reader.md` both render `UNKNOWN (pass not run)`.
+	degraded := err != nil
+	if degraded {
+		fmt.Fprintf(errOut, "DEGRADED %v\n", err)
 	}
 
-	status := 0
 	for _, name := range names {
+		if degraded {
+			if *asJSON {
+				result := resolveTaskFileResult{Path: degradedResolveValue}
+				if err := json.NewEncoder(out).Encode(result); err != nil {
+					fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
+					return 1
+				}
+				continue
+			}
+			if *tsv {
+				fmt.Fprintf(out, "%s\t%s\n", name, degradedResolveValue)
+			} else {
+				fmt.Fprintln(out, degradedResolveValue)
+			}
+			continue
+		}
+
 		path, candidates := pkg.Resolve(name, vaults)
 		switch {
 		case *asJSON:
@@ -128,18 +151,25 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 		case path != "":
 			fmt.Fprintln(out, path)
 		}
-		switch {
-		case path != "":
-		case len(candidates) > 0:
-			fmt.Fprintf(errOut, "resolve-task-file: ambiguous — %d candidates\n", len(candidates))
-			status = 1
-		default:
+		// Every candidate is named, one `AMBIGUOUS <name>\t<path>` line each — the shape
+		// `agents/fleet-sweep-reader.md` reads to list the candidates in NOTES. A bare
+		// count would leave the caller with nothing to render.
+		for _, candidate := range candidates {
+			fmt.Fprintf(errOut, "AMBIGUOUS %s\t%s\n", name, candidate)
+		}
+		if path == "" && len(candidates) == 0 {
 			fmt.Fprintf(errOut, "resolve-task-file: no page named %q\n", name)
-			status = 1
 		}
 	}
-	return status
+	// The Python returned 0 for both "no resolution" and "ambiguous" — only usage was
+	// non-zero. A non-zero here would make a mixed batch read as a failed call, and a
+	// degraded read indistinguishable from a missing page.
+	return 0
 }
+
+// degradedResolveValue is what a caller sees when the vault list itself could not be
+// read. It is deliberately not a path, so it can never be rendered as one.
+const degradedResolveValue = "UNKNOWN"
 
 // readVaultRefs reads the configured vaults through vault-cli.
 func readVaultRefs(ctx context.Context) ([]pkg.VaultRef, error) {

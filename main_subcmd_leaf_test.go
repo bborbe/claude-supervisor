@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -48,8 +49,57 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 
 		ginkgo.It("emits `<name>\\t<path>` per name, which is what `| cut -f2` reads", func() {
 			out, code := run(runResolveTaskFile, "--tsv", "No Such Task xyzzy")
-			gomega.Expect(code).To(gomega.Equal(1), "an unresolved name is a non-zero exit")
+			// The Python returned 0 for "no resolution" — only a usage error was non-zero.
+			// A non-zero here makes a mixed batch read as a failed call, and makes a
+			// degraded read (UNKNOWN) indistinguishable from a missing page.
+			gomega.Expect(code).To(gomega.Equal(0), "no resolution is not a failed call")
 			gomega.Expect(out).To(gomega.Equal("No Such Task xyzzy\t\n"))
+		})
+
+		ginkgo.It("announces a degraded vault read as UNKNOWN on stdout, never a blank path", func() {
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return nil, stderrors.New("vault-cli config list: boom")
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+
+			var out, errOut bytes.Buffer
+			code := runResolveTaskFile([]string{"--tsv", "Some Task"}, &out, &errOut)
+
+			gomega.Expect(code).To(gomega.Equal(0), "a degraded read is announced, not a failure exit")
+			gomega.Expect(out.String()).To(gomega.Equal("Some Task\tUNKNOWN\n"),
+				"a caller reading stdout alone must not see a blank path and render the row unowned")
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("DEGRADED"))
+		})
+
+		ginkgo.It("names every ambiguous candidate on stderr, one AMBIGUOUS line each", func() {
+			root, err := os.MkdirTemp("", "leafport-ambiguous-")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(root)).To(gomega.Succeed()) })
+			for _, rel := range []string{"vault-a/25 Tasks/Alpha.md", "vault-b/25 Tasks/Alpha.md"} {
+				full := filepath.Join(root, rel)
+				gomega.Expect(os.MkdirAll(filepath.Dir(full), 0o755)).To(gomega.Succeed())
+				gomega.Expect(os.WriteFile(full, []byte("---\n---\n"), 0o600)).To(gomega.Succeed())
+			}
+
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{
+					{Path: filepath.Join(root, "vault-a"), TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+					{Path: filepath.Join(root, "vault-b"), TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+				}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+
+			var out, errOut bytes.Buffer
+			code := runResolveTaskFile([]string{"Alpha", "--tsv"}, &out, &errOut)
+
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal("Alpha\t\n"), "an ambiguity resolves nothing")
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
+				"AMBIGUOUS Alpha\t" + filepath.Join(root, "vault-a", "25 Tasks", "Alpha.md")))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring(
+				"AMBIGUOUS Alpha\t" + filepath.Join(root, "vault-b", "25 Tasks", "Alpha.md")))
 		})
 
 		ginkgo.It("accepts the flag after the positional, the shape the docs use", func() {
