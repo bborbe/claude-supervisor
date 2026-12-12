@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.457.0
 
 - perf: **the resume guard answers "which task does this session hold" from the tick's own read, not by opening every task file in every vault.** `pkg.taskRefIn` measured **716 MB / 4.19 % of alloc_space** over 150 s on the running daemon, **100 %** of it reached from `RosterToolServer.taskForResume`, which walked every task folder of every vault and read every `.md` file to compare one frontmatter field — 11 281 files per lookup by the code's own count. `FlaggedRowSnapshot` now carries the unfiltered task rows its single read already fetched, and the tick publishes them as a `TaskIndexHolder` the roster server reads. The guard resolves identity from the index and then reads **one** page: `TaskRefFromPage` supplies the `status:` as it is on disk now — a page completed after the snapshot must not be handed a live worker — and confirms the page's `claude_session_id:` still names this session, which is the stale-index objection `TaskBySessionID`'s own comment raises. A miss, a duplicated id, or a moved id all fall back to the unchanged scan, so the answer is the one the scan would give. Both call sites are covered (`taskForResume` and the restart prompt). Change set: `pkg/task_index_holder.go`, `pkg/task_index_wiring_test.go`, `pkg/flagged_rows_vaultapi.go`, `pkg/roster_mcp.go`, `pkg/resume_guard.go`, `pkg/restart.go`, `main.go`, `main_jobs.go`, `CHANGELOG.md`. Task: a5161b4f-c9d5-47e9-9798-667b87c03ce4
 
