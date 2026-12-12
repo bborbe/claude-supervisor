@@ -1,0 +1,6 @@
+{"name": "match", "pid": 123, "proc_start": "Wed Sep 30 17:18:21 2026", "live_starts": {"123": 1790788701}, "want": true}
+{"name": "mismatch", "pid": 123, "proc_start": "Wed Sep 30 17:18:21 2026", "live_starts": {"123": 1790788702}, "want": false}
+{"name": "unparseable-start", "pid": 123, "proc_start": "not a date", "live_starts": {"123": 1790788701}, "want": null}
+{"name": "empty-start", "pid": 123, "proc_start": "", "live_starts": {"123": 1790788701}, "want": null}
+{"name": "pid-absent", "pid": 123, "proc_start": "Wed Sep 30 17:18:21 2026", "live_starts": {"456": 1790788701}, "want": null}
+{"name": "empty-live-starts", "pid": 123, "proc_start": "Wed Sep 30 17:18:21 2026", "live_starts": {}, "want": null}

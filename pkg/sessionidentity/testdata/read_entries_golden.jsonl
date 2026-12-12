@@ -1,0 +1,6 @@
+{"name": "empty-dir", "files": {}, "want_ok": true, "want_count": 0}
+{"name": "one", "files": {"1.json": "{\"sessionId\":\"s1\"}"}, "want_ok": true, "want_count": 1, "want_session_ids": ["s1"]}
+{"name": "truncated-alongside-good", "files": {"1.json": "{\"sessionId\":", "2.json": "{\"sessionId\":\"s2\"}"}, "want_ok": true, "want_count": 1, "want_session_ids": ["s2"], "note": "the half-written entry is skipped, the good one survives"}
+{"name": "duplicate-id-preserved", "files": {"1.json": "{\"sessionId\":\"s1\"}", "2.json": "{\"sessionId\":\"s1\"}"}, "want_ok": true, "want_count": 2, "want_session_ids": ["s1", "s1"], "note": "the LIST view preserves the collision that the dict view collapses; restart-worker.py refuses on it"}
+{"name": "non-dict-list", "files": {"1.json": "[1,2]"}, "want_ok": true, "want_count": 0, "want_session_ids": [], "divergence": "Python APPENDS a non-dict record (it has no .get here), so it returns 1 entry; Go's Record.Data is map[string]any so readJSON cannot hold a list and skips it. Recorded as a divergence: a non-dict registry record is malformed, and skipping it is the safe direction — but the two readers disagree and the next reader must know"}
+{"name": "missing-dir", "files": null, "want_ok": false, "want_count": 0}

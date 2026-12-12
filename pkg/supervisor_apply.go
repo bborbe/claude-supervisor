@@ -114,17 +114,21 @@ func (c *child) applyControlResponse(event map[string]any) {
 	}
 }
 
-// applyStreamEvent moves the session between generating and idle on the stream's
-// own message boundaries.
+// applyStreamEvent moves the session to generating at a message boundary, and
+// deliberately NOT back to idle at one.
+//
+// `message_start` opens an assistant message, which means a turn is under way.
+// `message_stop` closes a MESSAGE, not the turn: a turn that emits two assistant
+// messages carries one `message_stop` in the middle of it, so treating it as the
+// turn end writes `idle` inside a live turn. The turn ends at the `result`
+// event, which `apply` folds. A state that reads `idle` mid-turn is the
+// constant-idle defect the session record exists to remove.
 func (c *child) applyStreamEvent(event map[string]any) {
 	inner, ok := event["event"].(map[string]any)
 	if !ok {
 		return
 	}
-	switch inner["type"] {
-	case "message_start":
+	if inner["type"] == "message_start" {
 		c.session.State = StateGenerating
-	case "message_stop":
-		c.session.State = StateIdle
 	}
 }

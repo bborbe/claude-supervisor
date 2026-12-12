@@ -1,7 +1,7 @@
 ---
 description: What's next on the attention stack — show open items, answer one in chat, and deliver the answer to the session that asked
 allowed-tools:
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
   - SendMessage
 argument-hint: "[ITEM_ID ANSWER...]"
 ---
@@ -11,7 +11,7 @@ The conversational arm of the attention stack. Two modes, picked by `$ARGUMENTS`
 **No arguments — the pull ("what's next?").** Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-answer.py next
+claude-wrapper attention-answer next
 ```
 
 Print the output verbatim, then stop. Each item shows its `item_id`, its question, and how an answer would travel — `TARGET: <name>` (a session to message), `UNDELIVERABLE: <reason>`, `answerable here with --decision allow|deny (delivered by supervisor poll)`, or `not answerable here (<mechanism>)`.
@@ -20,7 +20,7 @@ Print the output verbatim, then stop. Each item shows its `item_id`, its questio
 
 1. Run exactly, adding `--decision` **only** when `<ANSWER>` is exactly `allow` or `deny`:
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-answer.py answer <ITEM_ID> [--decision allow|deny]
+   claude-wrapper attention-answer answer <ITEM_ID> [--decision allow|deny]
    ```
    A `permission`-class item **needs** the flag and is refused without it. On a `message`-class item `allow` / `deny` is stored as the item's verdict, and any other value is stored as the chosen option's label -- so pass the card's own label when the operator picked one, and a value that is neither a verdict nor one of the card's options is refused before anything is written.
 2. Branch on the output — never on anything else:
@@ -37,7 +37,7 @@ Print the output verbatim, then stop. Each item shows its `item_id`, its questio
 3. **Record the attempt — this command is the arm that ATTEMPTS delivery, so this is where the trail is written.** Run exactly:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/attention-answer.py attempt <ITEM_ID> --outcome delivered|failed
+   claude-wrapper attention-answer attempt <ITEM_ID> --outcome delivered|failed
    ```
 
    Which outcome, per the branch taken above:

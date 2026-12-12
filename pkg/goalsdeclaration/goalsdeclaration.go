@@ -296,8 +296,22 @@ func blockItems(remainder string) []string {
 
 // splitLines splits on LF, trimming a trailing CR, which is the line-boundary set
 // that matters for frontmatter.
+//
+// It reproduces Python's str.splitlines() on the two shapes that reach it: an
+// empty string is NO lines, and a trailing newline does not produce a trailing
+// empty one. strings.Split alone gets both wrong — `""` becomes `[""]` and
+// `"a\n"` becomes `["a", ""]` — which hands blockItems a phantom blank line the
+// Python never sees. The phantom is harmless at GoalNames (an empty item is
+// filtered out) but it is a real divergence at the helper, and the helper is
+// what this package's parity fixture asserts.
 func splitLines(value string) []string {
+	if value == "" {
+		return nil
+	}
 	lines := strings.Split(value, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
 	for index, line := range lines {
 		lines[index] = strings.TrimSuffix(line, "\r")
 	}

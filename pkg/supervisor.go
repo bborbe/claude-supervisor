@@ -34,6 +34,20 @@ type SpawnOptions struct {
 	Model            string `json:"model"`
 	PermissionMode   string `json:"permission_mode"`
 	PermissionPrompt string `json:"permission_prompt"`
+	// AllowedTools is the tool allowlist passed to the child as --allowedTools,
+	// joined with commas exactly as the CLI expects.
+	//
+	// It exists because the permission modes are not interchangeable for a
+	// restricted child. Under `dontAsk` a tool that is not pre-approved is
+	// REFUSED, so a spawn that names no tools runs a child that can do nothing;
+	// under the default (`bypassPermissions`) every tool is allowed, which
+	// silently widens a caller's posture. A caller migrating a `--allowedTools`
+	// + `dontAsk` child onto the wrapper needs both halves carried, or the
+	// migration either breaks the child or changes what it may do.
+	//
+	// Empty leaves the flag off, which is the existing behaviour for every spawn
+	// that does not ask for a restricted tool set.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 	// Env is merged OVER this process's environment, never substituted for it.
 	//
 	// A caller that resolved an environment for the child — a mode handover, a
@@ -279,6 +293,16 @@ type supervisor struct {
 	// parkCauses reads what the record says happened to a park, so the timeout denial
 	// can name its cause. Nil yields an empty cause and the original sentence.
 	parkCauses ParkCauseReader
+	// recordWriter posts each child's observed record.
+	//
+	// ⚠️ It lives HERE, on the process that holds the child, because the state a
+	// record carries is derived from the child's event stream — a source nothing
+	// outside this process reads. A poster working from the harness registry would
+	// be reading a different question's answer and could disagree with the stream.
+	// The token it authenticates with comes from `childTokenEnv`, which already
+	// mints one per spawn for the child's answer arm. Nil is the unchanged path: no
+	// record is written.
+	recordWriter SessionRecordWriter
 	// store owns the durable half: the child's endpoints and the record that lets
 	// a successor find them.
 	store    SessionStore
@@ -519,7 +543,7 @@ func (s *supervisor) Answer(ctx context.Context, id string, requestID string, an
 	if err := s.pending.Resolve(ctx, requestID, answer); err != nil {
 		return err
 	}
-	c.clearQuestion(requestID)
+	c.clearQuestion(requestID, ObservedClosedByAnswer)
 	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
 		log.Printf("WARNING: %v", err)
 	}
@@ -605,7 +629,7 @@ func (s *supervisor) RegisterQuestion(ctx context.Context, id string, question Q
 	// would fall back to its default — the fail-open this timer exists to prevent.
 	if err := s.persistQuestion(ctx, id, &question); err != nil {
 		s.pending.Forget(question.RequestID)
-		c.clearQuestion(question.RequestID)
+		c.clearQuestion(question.RequestID, ObservedClosedByRejected)
 		return err
 	}
 	// A park the policy already released needs no timeout: scheduling one would
@@ -859,7 +883,7 @@ func (s *supervisor) ForgetQuestion(ctx context.Context, id string, requestID st
 		)
 	}
 	s.pending.Forget(requestID)
-	c.clearQuestion(requestID)
+	c.clearQuestion(requestID, ObservedClosedByForget)
 	if err := s.persistQuestion(ctx, id, c.snapshot().Question); err != nil {
 		log.Printf("WARNING: %v", err)
 	}
@@ -950,7 +974,8 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	// word — the child starts, answers, and behaves differently.
 	// The child token is added to a COPY: it is minted for this spawn and must not
 	// reach the session record, which is the caller's own configuration.
-	cmd.Env = spawnEnv(os.Environ(), s.childTokenEnv(s.ctx, id, options.Env))
+	tokenEnv, recordToken := s.childTokenEnv(s.ctx, id, options.Env)
+	cmd.Env = spawnEnv(os.Environ(), tokenEnv)
 	cmd.Stdin = files.ChildStdin
 	cmd.Stdout = files.EventsWriter
 	// The child is given its OWN write end of its own stdin, so a parent death
@@ -1008,6 +1033,9 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		ctx:          s.ctx,
 		taskResolver: s.policy.TaskResolver,
 		openCards:    s.policy.OpenCards,
+		recordWriter: s.recordWriter,
+		recordQueue:  make(chan ObservedRecord, 1),
+		recordToken:  recordToken,
 		session: Session{
 			ID:        id,
 			State:     StateStarting,
@@ -1023,6 +1051,13 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
 	go c.tail()
 	go c.watch()
+	if s.recordWriter != nil {
+		go c.runRecordPoster()
+	}
+	// Persisted so a successor can post this child's exit: a child that dies while
+	// no daemon runs posts nothing, and the token is the only thing that authorises
+	// the successor's write.
+	s.persistRecordToken(ctx, id, recordToken)
 	return c, nil
 }
 
@@ -1139,8 +1174,14 @@ func buildArgs(id string, options SpawnOptions, mcpConfig string) []string {
 	} else {
 		args = append(args, "--session-id", id)
 	}
+	args = append(args, "--permission-mode", mode)
+	// --allowedTools is the pre-approval half of a `dontAsk` child: without it
+	// dontAsk refuses every tool. It sits before --mcp-config because that flag
+	// is variadic and would otherwise swallow a non-flag value.
+	if len(options.AllowedTools) > 0 {
+		args = append(args, "--allowedTools", strings.Join(options.AllowedTools, ","))
+	}
 	args = append(args,
-		"--permission-mode", mode,
 		// --mcp-config is variadic, so the extra files belong immediately after
 		// the generated one and before the next flag.
 		"--mcp-config", mcpConfig,
@@ -1220,6 +1261,23 @@ func validateArgv(ctx context.Context, options SpawnOptions) error {
 	}
 	if options.Resume != "" && !uuidPattern.MatchString(options.Resume) {
 		return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "resume %q is not a UUID", options.Resume)
+	}
+	for _, tool := range options.AllowedTools {
+		if tool == "" {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions, "allowed_tools contains an empty entry")
+		}
+		// A comma inside an entry would be read as a separator, so the child would
+		// see two tools where the caller named one.
+		if strings.Contains(tool, ",") {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions,
+				"allowed tool %q contains a comma and would be split into two entries", tool)
+		}
+		// The value follows --allowedTools, so a leading '-' would be parsed as the
+		// next flag rather than as a tool name.
+		if strings.HasPrefix(tool, "-") {
+			return errors.Wrapf(ctx, ErrInvalidSpawnOptions,
+				"allowed tool %q begins with '-' and would be parsed as a flag", tool)
+		}
 	}
 	return nil
 }
@@ -1417,6 +1475,31 @@ type child struct {
 	exitRecorder SessionExitRecorder
 	// inbox holds what was recorded for this child and not yet written to it.
 	inbox childInbox
+	// recordToken is the token this child's record writer authenticates with,
+	// minted at spawn and bound at the controller. Empty means no record is
+	// written for this child — either the daemon has no registrar configured, or
+	// the mint or binding failed and the child runs unrecorded rather than not at
+	// all.
+	recordToken string
+	// recordWriter posts this child's observed record. Nil means no record is
+	// written for it.
+	recordWriter SessionRecordWriter
+	// recordQueue holds the newest record awaiting a post.
+	//
+	// ⚠️ It is size ONE and a publish REPLACES rather than blocks. `apply` folds
+	// every event and holds c.mutex, so a blocking send would stall the tailer
+	// behind an HTTP call; and a queue that grew would post states the session has
+	// already left. The reader therefore always sees the LATEST state, which is
+	// the only thing the record is for — an intermediate `busy` between two `busy`
+	// samples carries no information.
+	recordQueue chan ObservedRecord
+	// closed is the last question that closed, kept so the record can carry it.
+	//
+	// ⚠️ It is a separate field rather than something derived from Question,
+	// because a close has to SURVIVE the next park: the record carries "the last
+	// question that closed" alongside "the question open now", and a single slot
+	// could hold only one of them.
+	closed *ObservedClosed
 }
 
 func (c *child) snapshot() *Session {
@@ -1783,17 +1866,36 @@ func (c *child) isExited() bool {
 func (c *child) setQuestion(question Question) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
+	// A new park closes the one it opens over, in the SAME write: an overwrite that
+	// left the old park's waiter, timer and card alive is the defect R7 names, and
+	// the record is where a reader can see the handover happened.
+	c.closeQuestionLocked(ObservedClosedByReplaced)
 	clone := question
 	c.session.Question = &clone
 	c.session.Controls = []Control{ControlAnswer, ControlMessage}
 }
 
-func (c *child) clearQuestion(requestID string) {
+func (c *child) clearQuestion(requestID string, by string) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.session.Question != nil && c.session.Question.RequestID == requestID {
-		c.session.Question = nil
+		c.closeQuestionLocked(by)
 	}
+}
+
+// closeQuestionLocked records the open question as closed and clears it.
+//
+// The caller must hold c.mutex. A no-op when nothing is open, so every close path
+// can call it without first checking.
+func (c *child) closeQuestionLocked(by string) {
+	if c.session.Question == nil {
+		return
+	}
+	c.closed = &ObservedClosed{
+		QuestionID: c.session.Question.ToolUseID,
+		By:         by,
+	}
+	c.session.Question = nil
 }
 
 // tail reads the child's event file as it grows and folds each line into state.
@@ -1808,6 +1910,11 @@ func (c *child) tail() {
 			return
 		}
 		c.applyLine(seq, line, event, replayed)
+		// Publish AFTER the fold returns, never inside it: the fold holds c.mutex,
+		// and the publish takes it again to snapshot. Publishing during replay is
+		// deliberate — a resumed child's state is rebuilt from the event file, and
+		// that rebuilt state is exactly what its record should carry.
+		c.publishRecord()
 	}, func() bool { return c.procGone.Load() })
 }
 
