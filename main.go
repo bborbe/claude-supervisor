@@ -620,6 +620,11 @@ func newSupervisor(
 		// issued a token at spawn and the binding registered with the controller.
 		// Empty disables it and the child runs unchanged.
 		pkg.WithAttentionURL(attentionURL),
+		// The observed session record: the child's derived state is posted to the
+		// controller after every folded event, authenticated with the token
+		// WithAttentionURL already mints. No attention URL means no token and no
+		// writer, so the two switch on together.
+		pkg.WithSessionRecord(sessionRecordWriter(attentionURL)),
 		// The timeout denial names its cause from the record: the wake ledger's result
 		// token and any operator-tier refusal recorded against the park.
 		pkg.WithParkCauseReader(&pkg.FileParkCauseReader{
@@ -635,6 +640,20 @@ func newSupervisor(
 	// every already-constructed child writing no exit record for its whole life.
 	installSessionExitRecorder(supervisor, now)
 	return supervisor, ledger
+}
+
+// sessionRecordWriter returns the writer that posts a child's observed record, or
+// nil when no controller is configured.
+//
+// ⚠️ Nil is the unchanged path: no record is written and the daemon behaves
+// exactly as it did before this feature existed. It is the same switch as the
+// child token — a record without a token would be refused with 403 — so the two
+// cannot drift apart.
+func sessionRecordWriter(attentionURL string) pkg.SessionRecordWriter {
+	if attentionURL == "" {
+		return nil
+	}
+	return pkg.NewSessionRecordWriter(attentionURL, nil)
 }
 
 // installParkWaker wires the manager wake onto a supervisor that supports it.
@@ -1227,7 +1246,7 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval)
+	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag,

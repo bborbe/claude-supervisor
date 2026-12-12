@@ -80,6 +80,20 @@ type SessionRecord struct {
 	// already been answered: a successor that forgot it would leave the item
 	// unwritten with nothing to say it ever existed.
 	Inbox []InboxItem `json:"inbox,omitempty"`
+	// RecordToken is the token this child's session-record writer authenticates
+	// with, persisted so a SUCCESSOR can post the child's final record.
+	//
+	// ⚠️ It is persisted for exactly one reason: a child that died while no daemon
+	// was running can no longer post anything, and without its token the successor
+	// cannot tell the controller that session ended. The alternative — leaving the
+	// last record reading whatever the child was doing when it died — makes a
+	// finished session indistinguishable from a stuck one.
+	//
+	// It is the SAME token the child's answer arm holds (minted once per spawn by
+	// childTokenEnv); the controller keeps one token per session, so a second mint
+	// would invalidate the first. It is a credential, and it lives only in the
+	// session's own state directory, never in the vault, the log, or a request body.
+	RecordToken string `json:"record_token,omitempty"`
 	// Dir is the store directory the record was read from. It is not part of the
 	// record on disk: List sets it, so a caller that must report a record whose
 	// own id is empty has the one name that still identifies it.

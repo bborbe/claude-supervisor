@@ -46,6 +46,43 @@ var _ = ginkgo.Describe("child token", func() {
 		gomega.Expect(got).To(gomega.Equal(map[string]string{"session_id": "child-1", "token": "tok-a"}))
 	})
 
+	// ⚠️ The controller compares this header in constant time and refuses the
+	// registration without it. It was omitted once, and because the rejection was
+	// logged at V(2) and returned as nil, every registration failed silently — the
+	// child's answers read unverified and every session-record write for it was
+	// refused 403 with nothing on the daemon saying why.
+	ginkgo.It("sends the spawner credential the controller requires", func() {
+		var gotHeader string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotHeader = r.Header.Get(SpawnerTokenHeader)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		ginkgo.GinkgoT().Setenv(SpawnerTokenEnv, "spawner-secret")
+
+		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).
+			To(gomega.Succeed())
+		gomega.Expect(gotHeader).To(gomega.Equal("spawner-secret"))
+	})
+
+	// Unset is the unchanged path: the header is simply absent, exactly as it was
+	// before this fix, so a machine without the credential behaves as it always did.
+	ginkgo.It("sends no credential when none is configured", func() {
+		var gotHeader string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotHeader = r.Header.Get(SpawnerTokenHeader)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		ginkgo.GinkgoT().Setenv(SpawnerTokenEnv, "")
+
+		gomega.Expect(registerChildToken(context.Background(), server.URL, "child-1", "tok-a")).
+			To(gomega.Succeed())
+		gomega.Expect(gotHeader).To(gomega.BeEmpty())
+	})
+
 	// A refused registration is logged, never returned as a spawn failure: the
 	// child is already running and an unregistered token only degrades its audit.
 	ginkgo.It("does not fail when the controller rejects the registration", func() {
