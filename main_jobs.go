@@ -810,8 +810,17 @@ func startHeartbeatPoster(
 	heartbeats pkg.HeartbeatClient,
 	ledger pkg.LedgerReader,
 	heartbeatInterval time.Duration,
+	supervisor pkg.Supervisor,
 ) {
-	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval)
+	// The lookup is what stops the poster stamping a constant `idle` over a
+	// headless child whose real state the session record carries. It is a type
+	// assertion rather than a method on the Supervisor interface, so a supervisor
+	// that cannot answer leaves the poster's behaviour exactly as it was.
+	opts := []pkg.HeartbeatPosterOption{}
+	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
+		opts = append(opts, pkg.WithHeadlessLookup(lookup))
+	}
+	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
 		if err := poster.Run(ctx); err != nil {
 			log.Printf("heartbeat poster stopped: %v", err)

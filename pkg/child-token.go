@@ -32,7 +32,12 @@ const (
 const childTokenRegistrationTimeout = 3 * time.Second
 
 // childTokenEnv returns the environment overrides for one spawn, with the child
-// token and session added when the controller is configured.
+// token and session added when the controller is configured, plus the token
+// itself so the daemon's record writer can authenticate with the SAME one.
+//
+// ⚠️ **One token per child, shared.** The controller keeps exactly one token per
+// session, so minting a second for the record writer would invalidate the one the
+// child's answer arm holds. The token is returned rather than re-minted.
 //
 // It returns the caller's map untouched when there is no attention URL, and a
 // copy when there is: the token is minted for this spawn and must not reach the
@@ -41,14 +46,14 @@ func (s *supervisor) childTokenEnv(
 	ctx context.Context,
 	id string,
 	overrides map[string]string,
-) map[string]string {
+) (map[string]string, string) {
 	if s.attentionURL == "" {
-		return overrides
+		return overrides, ""
 	}
 	token, err := mintChildToken()
 	if err != nil {
 		glog.V(2).Infof("child token mint failed: session=%s err=%v", id, err)
-		return overrides
+		return overrides, ""
 	}
 	merged := make(map[string]string, len(overrides)+2)
 	for key, value := range overrides {
@@ -64,7 +69,7 @@ func (s *supervisor) childTokenEnv(
 			glog.V(2).Infof("child token registration failed: session=%s err=%v", id, err)
 		}
 	}()
-	return merged
+	return merged, token
 }
 
 // mintChildToken returns a fresh 256-bit token, hex encoded.

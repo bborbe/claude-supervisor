@@ -73,3 +73,20 @@ func WithParkCauseReader(reader ParkCauseReader) SupervisorOption {
 		s.parkCauses = reader
 	}
 }
+
+// WithSessionRecord gives the supervisor the writer that posts each child's
+// observed record.
+//
+// ⚠️ The token the writer authenticates with is NOT supplied here: `childTokenEnv`
+// already mints one per spawn and binds it at the controller for the child's
+// answer arm, and the controller keeps exactly one token per session. A second
+// mint would invalidate the first.
+//
+// Omitted, no record is written, which is the behaviour every build before this
+// option had. A daemon with no attention URL mints no token either, so the two
+// switch on together.
+func WithSessionRecord(writer SessionRecordWriter) SupervisorOption {
+	return func(s *supervisor) {
+		s.recordWriter = writer
+	}
+}
