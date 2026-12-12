@@ -1,0 +1,51 @@
+[
+  {
+    "args": [
+      "--check",
+      "aaaaaaaa-0000-0000-0000-000000000001"
+    ],
+    "exit": 0,
+    "name": "live",
+    "stderr": "",
+    "stdout": "LIVE \u2014 aaaaaaaa-0000-0000-0000-000000000001\n"
+  },
+  {
+    "args": [
+      "--check",
+      "bbbbbbbb-0000-0000-0000-000000000002"
+    ],
+    "exit": 1,
+    "name": "not-live",
+    "stderr": "ABSENT \u2014 no heartbeat\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "--check",
+      "cccccccc-0000-0000-0000-000000000003"
+    ],
+    "exit": 4,
+    "name": "malformed",
+    "stderr": "UNKNOWN \u2014 not a session id\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "--check",
+      "dddddddd"
+    ],
+    "exit": 3,
+    "name": "ambiguous",
+    "stderr": "AMBIGUOUS \u2014 2 session ids match dddddddd \u2014 pass a longer id: dddddddd-000, dddddddd-000\n",
+    "stdout": ""
+  },
+  {
+    "args": [
+      "--check"
+    ],
+    "exit": 2,
+    "name": "refusal-missing-check-value",
+    "stderr": "usage: liveness-oracle.py [-h] [--check SESSION_ID] [--list]\n                          [--endpoint ENDPOINT] [--dir DIR]\n                          [--heartbeat-dir HEARTBEAT_DIR] [--ttl TTL] [--json]\n                          [--coverage]\nliveness-oracle.py: error: argument --check: expected one argument\n",
+    "stdout": ""
+  }
+]
