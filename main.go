@@ -1541,7 +1541,8 @@ func mountOpenSurface(
 	// the other's in-memory copy writes the cleared entry straight back.
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
-		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
+		tabs, registry, vaults, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		caps, ledger, pkg.ExecScriptRunner{}, now,
 		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.

@@ -68,9 +68,12 @@ func openScripts() *fakeScriptRunner {
 // states the answer as a row rather than as a file on disk. A vault absent from
 // the map is a vault holding no topic pages.
 func topicRows(vaultName, subject string) *fakeVaultTaskRows {
-	return &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
-		vaultName: {{Title: subject, Vault: vaultName}},
-	}}
+	return &fakeVaultTaskRows{
+		kind: "topic",
+		rows: map[string][]VaultAPIRow{
+			vaultName: {{Title: subject, Vault: vaultName}},
+		},
+	}
 }
 
 func newOpenTabTestOpener(

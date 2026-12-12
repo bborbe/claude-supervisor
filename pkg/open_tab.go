@@ -101,6 +101,7 @@ func NewOpenTabOpener(
 	tabs TabClient,
 	registry SessionRegistry,
 	vaults VaultLister,
+	vaultAPI VaultTaskRows,
 	caps SpawnCaps,
 	ledger LedgerReader,
 	scripts ScriptRunner,
@@ -120,6 +121,12 @@ func NewOpenTabOpener(
 		managerLauncherScript: managerLauncherScript,
 		exitRecord:            exitRecord,
 		sleep:                 time.Sleep,
+		// Required, not optional: the topic ceiling and the human launcher both
+		// read a row, and a nil index refuses every topic open and silently
+		// downgrades every human row to the vault's default launcher. That is why
+		// it is a positional parameter rather than a variadic option — a caller
+		// cannot forget it and still compile.
+		vaultAPI: vaultAPI,
 	}
 	// Variadic rather than an eleventh positional parameter: every existing call
 	// site keeps compiling, and an opener built without a binder writes no bind.

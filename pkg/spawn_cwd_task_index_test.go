@@ -6,30 +6,10 @@ package pkg
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
-
-// writeTaskPage writes one task page into a vault's first task folder and
-// returns the vault root.
-//
-// Kept for the specs that still exercise a DIRECTORY scan (task_index_wiring_test.go
-// drives the resolver wiring). The converted readers below take rows, not pages.
-func writeTaskPage(root, title, sessionID, status string) {
-	folder := filepath.Join(root, taskFolders[0])
-	gomega.Expect(os.MkdirAll(folder, 0o755)).To(gomega.Succeed())
-	body := "---\n"
-	if sessionID != "" {
-		body += "claude_session_id: " + sessionID + "\n"
-	}
-	body += "status: " + status + "\n---\n\n# Success Criteria\n"
-	gomega.Expect(
-		os.WriteFile(filepath.Join(folder, title+".md"), []byte(body), 0o600),
-	).To(gomega.Succeed())
-}
 
 var _ = ginkgo.Describe("the session-id task index", func() {
 	var ctx context.Context
