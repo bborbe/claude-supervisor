@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.464.0
+## Unreleased
 
 - perf: **the spawn-cap census's run count is published at `/debug/vars`, so its whole-ledger decode cost can be quoted per run instead of as an absolute MB figure.** `readLedger` decodes the whole spawn ledger on every census run, and the same code read ~562 MB on a 17-child fleet and ~919 MB on a 16-child one an hour apart — an absolute bar cannot be compared across fleet sizes. The counter `spawn_census_runs` increments once per `census` call, mounted on the same loopback-only debug branch as pprof, giving the profile's `spawnCaps.readLedger` figure a load-independent divisor. Task: 27e828a1-1e11-4e98-bcf1-33301c95de0e
+
+## v0.464.0
 
 ## v0.463.1
 
