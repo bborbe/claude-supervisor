@@ -97,6 +97,7 @@ func writeVaultPage(page string, body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ginkgo.DeferCleanup(func() { _ = os.RemoveAll(root) })
 	vault := filepath.Join(root, "private-personal")
 	path := filepath.Join(vault, page)
 	if mkErr := os.MkdirAll(filepath.Dir(path), 0o700); mkErr != nil {
