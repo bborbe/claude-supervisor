@@ -17,13 +17,13 @@ import (
 // pageOwnershipFixtureRow is one captured row from scripts/owner.py for
 // _page_ownership. The vault tree is rebuilt by writePageOwnershipVault.
 type pageOwnershipFixtureRow struct {
-	Name        string            `json:"name"`
-	Fn          string            `json:"fn"`
-	Subject     string            `json:"subject"`
-	Branch      string            `json:"branch"`
-	Directory   string            `json:"directory"`
-	Sessions    map[string]string `json:"sessions"`
-	Loops       map[string]struct {
+	Name      string            `json:"name"`
+	Fn        string            `json:"fn"`
+	Subject   string            `json:"subject"`
+	Branch    string            `json:"branch"`
+	Directory string            `json:"directory"`
+	Sessions  map[string]string `json:"sessions"`
+	Loops     map[string]struct {
 		State  string `json:"state"`
 		Detail string `json:"detail"`
 	} `json:"loops"`
@@ -71,6 +71,11 @@ func TestOwnershipPageOwnershipParity(t *testing.T) {
 					}
 					return LoopStateNone, "", nil
 				},
+				// The Python read each page's frontmatter itself. vault-api does
+				// that now, so the harness serves the rows it would answer for the
+				// tree it just wrote — including no row for Corrupt, whose bytes
+				// are not UTF-8.
+				PageLister: fixturePageLister(vault),
 			}
 			got := PageOwnership(
 				context.Background(), probes, vault, row.Subject, row.Branch, directory,
@@ -96,6 +101,14 @@ func TestOwnershipPageOwnershipParity(t *testing.T) {
 				if detail != row.Want.Detail {
 					t.Fatalf("detail = %q, want %q", detail, row.Want.Detail)
 				}
+			} else if got.Detail == "" {
+				// `unreadable-page` is the one row whose detail cannot be
+				// reproduced: the Python said "invalid UTF-8" because it read the
+				// bytes, and this port no longer does — the page is unreadable
+				// here because the index serves no row for it. The verdict,
+				// reason, loop and session are still asserted above; the detail
+				// only has to carry the cause.
+				t.Fatal("detail is empty; want a non-empty unreadable reason")
 			}
 		})
 	}
