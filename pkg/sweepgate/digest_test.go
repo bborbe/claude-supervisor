@@ -16,7 +16,7 @@ import (
 func resolveFixture(ctx context.Context, vault string) []Task {
 	_, members, err := ResolveSubject(ctx, vault, "Parity Topic")
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	tasks, err := ResolveTracked(ctx, vault, members)
+	tasks, err := ResolveTracked(ctx, diskTaskSource{}, vault, members)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return tasks
 }

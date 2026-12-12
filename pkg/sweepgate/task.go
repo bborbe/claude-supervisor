@@ -142,11 +142,29 @@ func SessionIDSet(fm string) []string {
 	return out
 }
 
-// UnescapeApostrophes undoes YAML's `''` escape for an apostrophe inside a
+// WikilinkTarget reduces one frontmatter list entry to the name it names.
+//
+// It is the map-side twin of FMWikilinks' per-entry handling: a caller that
+// reads a page's frontmatter as a YAML map gets `[[Name]]` (or `'[[The Fleet”s
+// …]]'`) and must arrive at the same `Name` a caller reading the raw text
+// arrives at. Without it, admission compares `[[Name]]` against `Name`, matches
+// nothing, and silently drops every row — the direction that closes sessions.
+//
+// A bare entry (no brackets) is returned trimmed and apostrophe-unescaped, which
+// is what FMWikilinks' `splitScalarList`/`bareListItem` branches produce.
+func WikilinkTarget(entry string) string {
+	trimmed := strings.TrimSpace(entry)
+	if hit := wikilinkRe.FindStringSubmatch(trimmed); hit != nil {
+		return UnescapeApostrophes(strings.TrimSpace(hit[1]))
+	}
+	return UnescapeApostrophes(strings.Trim(trimmed, `'"`))
+}
+
+// UnescapeApostrophes undoes YAML's `”` escape for an apostrophe inside a
 // single-quoted scalar.
 //
 // The vault writes frontmatter lists as `- '[[Name]]'`, and a name carrying an
-// apostrophe is stored as `- '[[The Fleet''s Deterministic Python Jobs]]'`. Both
+// apostrophe is stored as `- '[[The Fleet”s Deterministic Python Jobs]]'`. Both
 // frontmatter readers — FMWikilinks here and goalsOf in package pkg — read the
 // wikilink TARGET out of that serialized text, so without this the target comes
 // back still doubled and matches no page; "no page" is the direction that
@@ -156,7 +174,7 @@ func SessionIDSet(fm string) []string {
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
 // scripts/manager-predispatch.py states. A no-op for every name carrying no
-// `''`, which is every other name in the vault.
+// `”`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")
 }
@@ -294,9 +312,20 @@ func DeclaredMembers(topicPath string) ([]string, error) {
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "read topic page %s", topicPath)
 	}
-	body, ok := cutSection(string(raw), goalsHeaderRe, []string{"\n## ", "\n# "})
+	return declaredMembersFrom(string(raw))
+}
+
+// declaredMembersFrom returns a topic page's declared members from text already
+// read.
+//
+// It is split out so ResolveSubject can read the topic page ONCE: the same text
+// decides the page's `page_type` and yields its members, where the two used to be
+// two reads of the same bytes on every subject, every tick.
+func declaredMembersFrom(text string) ([]string, error) {
+	ctx := context.Background()
+	body, ok := cutSection(text, goalsHeaderRe, []string{"\n## ", "\n# "})
 	if !ok {
-		return nil, errors.Errorf(ctx, "no `## Goals` section in %s", topicPath)
+		return nil, errors.Errorf(ctx, "no `## Goals` section in the topic page")
 	}
 	members := make([]string, 0)
 	for _, line := range strings.Split(body, "\n") {
@@ -310,6 +339,13 @@ func DeclaredMembers(topicPath string) ([]string, error) {
 // Task carries the frontmatter-derived fields `read_task` returns, plus the two
 // enrichment inputs the digest reads.
 type Task struct {
+	// ID is the row's index id, which is how a body and the frontmatter fields
+	// the list projection omits are read back. Empty on a row parsed from disk
+	// (ParseTask has only the filename), and on a caller's hand-built fixture.
+	//
+	// It is deliberately NOT an input to Digest: Digest hashes what a verdict
+	// depends on, and the id is a lookup key, not a fact about the row.
+	ID              string
 	Name            string
 	Status          string
 	Phase           string
@@ -382,7 +418,7 @@ func ParseTaskFrontmatter(name, text string, mtime time.Time) (Task, bool) {
 		SessionIDs:      SessionIDSet(fm),
 		Goals:           FMWikilinks(fm, "goals"),
 		BlockedBy:       FMList(fm, "blocked_by"),
-		DeferDate:       strings.Trim(FMScalar(fm, "defer_date"), `'"`),
+		DeferDate:       normaliseDeferDate(FMScalar(fm, "defer_date")),
 		DeclaredWait:    strings.Trim(FMScalar(fm, "declared_wait"), `'"`),
 		Mtime:           mtime,
 	}, true
@@ -393,13 +429,11 @@ func ParseTaskFrontmatter(name, text string, mtime time.Time) (Task, bool) {
 // A value outside `interactive` / `headless` is normalised to `interactive` — the
 // fleet default — rather than passed through: the spawn layer refuses a third
 // value, so copying one through would turn a page typo into a failed spawn.
+//
+// The rule itself lives in SpawnModeValue, which the map-side readers call too:
+// one definition, so the text path and the index path cannot drift apart.
 func spawnMode(fm string) string {
-	switch mode := strings.Trim(FMScalar(fm, "mode"), `'"`); mode {
-	case "headless", "interactive":
-		return mode
-	default:
-		return "interactive"
-	}
+	return SpawnModeValue(FMScalar(fm, "mode"))
 }
 
 // ReadTask reads one task page and its mtime.
@@ -484,15 +518,11 @@ func ReadTaskShallow(ctx context.Context, path string) (Task, bool, error) {
 
 // operatorFlagged reads the operator-set flag, matching the supervisor's
 // strict YAML-boolean predicate.
+//
+// The rule itself lives in OperatorFlaggedValue, which the map-side readers call
+// too: one definition, so the text path and the index path cannot drift apart.
 func operatorFlagged(fm string) bool {
-	truthy := map[string]bool{
-		"true": true, "True": true, "TRUE": true,
-		"yes": true, "Yes": true, "YES": true,
-		"on": true, "On": true, "ON": true, "y": true, "Y": true,
-	}
-	setBy := strings.Trim(strings.TrimSpace(FMScalar(fm, "flag_set_by")), `'"`)
-	return truthy[strings.TrimSpace(FMScalar(fm, "flag"))] &&
-		(setBy == "operator" || setBy == "legacy")
+	return OperatorFlaggedValue(FMScalar(fm, "flag"), FMScalar(fm, "flag_set_by"))
 }
 
 // findScalarRest returns the raw text after `key:` on its own line.

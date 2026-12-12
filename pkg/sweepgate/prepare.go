@@ -139,7 +139,7 @@ func blockerStatusesBounded(ctx context.Context, cfg Config) (map[string]string,
 	timeout := readTimeout(cfg)
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	statuses, err := BlockerStatuses(readCtx, cfg.Vault)
+	statuses, err := BlockerStatuses(readCtx, cfg.Tasks, cfg.Vault)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err,
 			"read blocker statuses failed (read timeout %s)", timeout)

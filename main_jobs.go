@@ -345,6 +345,7 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	cfg := sweepgate.Config{
 		Vault:       *flags.vault,
 		Subject:     *flags.topic,
@@ -354,6 +355,13 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Armed:       *flags.armed,
 		Interval:    interval,
 		Wake:        newWakeFunc(flags),
+		// The task rows and the goal/topic listings come from the index, not the
+		// filesystem. Wired here rather than in startSweepGate because the
+		// one-shot modes (check, render, tick) are built from this same
+		// constructor, and two wiring points would let a manual render keep
+		// reading the vault while the daemon read the index.
+		Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+		SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -422,8 +430,14 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // holds nothing between calls, so each face takes its own value and the two still
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry, pkg.NewVaultCLILister(),
+		sweepgate.Config{
+			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
+		},
+		libtime.NewCurrentDateTime(),
 	)
 }
 

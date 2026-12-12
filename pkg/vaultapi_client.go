@@ -63,6 +63,18 @@ type VaultAPIRow struct {
 	Mode      string   `json:"mode"`
 	DeferDate string   `json:"defer_date"`
 	BlockedBy []string `json:"blocked_by"`
+	// DeclaredWait is the page's `declared_wait:` — a wait the row has DECLARED,
+	// as opposed to one a session was observed to be in. The sweep's gate reads
+	// it to tell a deliberate park from a stall, so a consumer that lost it would
+	// report a declared wait as an unexplained one.
+	DeclaredWait string `json:"declared_wait"`
+	// MetricsSessionIDs is every `metrics_sessions[].session_id`, in file order.
+	//
+	// ⚠️ Load-bearing, and it was the gap the attention-controller conversion hit:
+	// the list row originally carried only `claude_session_id`, so an index built
+	// from it silently dropped every session recorded ONLY in `metrics_sessions`.
+	// A row's whole id set is the union of the two.
+	MetricsSessionIDs []string `json:"metrics_sessions"`
 	// Stopped and StopDate are a goal's deliberate stand-down, served by vault-api
 	// on the goal projection. A task's stop lives on its record endpoint and is
 	// read through taskFields; a goal's is served here. Without them the tick had
@@ -96,6 +108,15 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// UpdatedAt is the page's last-modified time, which vault-api serves from the
+	// file's mtime (vault-cli's `FileMetadata.ModifiedDate`). It is a pointer
+	// because a page the storage layer reported no mtime for must be
+	// distinguishable from one modified at the zero instant.
+	//
+	// A consumer reading it as "when was this page last touched" is reading what
+	// the index recorded at its last build, so a stale index reports an older
+	// instant. That direction makes a page look stuck for longer, never shorter.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint

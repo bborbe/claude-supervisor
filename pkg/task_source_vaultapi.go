@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+)
+
+// VaultAPITaskSource reads a vault's task rows from the local vault index
+// instead of from `25 Tasks/`.
+//
+// It is the sweepgate package's TaskSource implementation, kept here because the
+// import runs pkg → sweepgate: the HTTP client lives in this package, and
+// sweepgate must not import it.
+type VaultAPITaskSource struct {
+	Client HTTPVaultAPIClient
+}
+
+// NewVaultAPITaskSource wires the index client into the sweep's task reader.
+func NewVaultAPITaskSource(client HTTPVaultAPIClient) sweepgate.TaskSource {
+	return &VaultAPITaskSource{Client: client}
+}
+
+// ListTasks returns every task row of the vault, shallow.
+//
+// The list endpoint is asked for ONE vault: unfiltered it serves 61,719 rows over
+// 10 vaults (42 MB, 2.4–3.9 s warm), while the same question scoped to one vault
+// is 10.5 MB in 0.19–0.77 s. A sweep that discarded nine tenths of the rows would
+// be slower than the directory scan it replaces.
+func (s *VaultAPITaskSource) ListTasks(
+	ctx context.Context,
+	vaultPath string,
+) ([]sweepgate.Task, error) {
+	vault, err := vaultNameFromPath(ctx, vaultPath)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Client.ListVault(ctx, "task", vault)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+	}
+	tasks := make([]sweepgate.Task, 0, len(rows))
+	for _, row := range rows {
+		tasks = append(tasks, sweepgate.TaskFromRow(taskRowFromAPIRow(row)))
+	}
+	return tasks, nil
+}
+
+// TaskByID returns one row's complete Task by the id its shallow row carries.
+//
+// found is always true on a nil error: the client reports a 404 as
+// ErrVaultAPIUnavailable, deliberately, because a record the index cannot resolve
+// is an incomplete index rather than a page that does not exist. A caller that
+// read 404 as "not found" would skip the row silently.
+//
+// The name and mtime come from the caller's shallow row: the record endpoint
+// serves neither, and a Task built from the page alone would have to guess both.
+func (s *VaultAPITaskSource) TaskByID(
+	ctx context.Context,
+	vaultPath string,
+	shallow sweepgate.Task,
+) (sweepgate.Task, bool, error) {
+	if _, err := vaultNameFromPath(ctx, vaultPath); err != nil {
+		return sweepgate.Task{}, false, err
+	}
+	page, err := s.Client.Page(ctx, "task", shallow.ID)
+	if err != nil {
+		return sweepgate.Task{}, false, err
+	}
+	return sweepgate.TaskFromPage(shallow.Name, page.Frontmatter, page.Body, shallow.Mtime), true, nil
+}
+
+// taskRowFromAPIRow maps one list row onto sweepgate's own row type.
+//
+// The mapping is explicit rather than a shared struct so a field the index
+// renames fails to compile HERE, at the one place that knows both shapes —
+// instead of decoding to a zero value and silently opening the wrong rows. That
+// is the defect `docs/eligibility-predicate.md` records: a renamed field is not
+// an error, it is a default.
+func taskRowFromAPIRow(row VaultAPIRow) sweepgate.TaskRow {
+	taskRow := sweepgate.TaskRow{
+		ID:                row.ID,
+		Name:              taskNameFromRow(row),
+		Status:            row.Status,
+		Phase:             row.Phase,
+		Flag:              row.Flag,
+		FlagSetBy:         row.FlagSetBy,
+		Role:              row.Role,
+		Mode:              row.Mode,
+		Session:           row.SessionID,
+		MetricsSessionIDs: row.MetricsSessionIDs,
+		Goals:             wikilinkNames(row.Goals),
+		BlockedBy:         wikilinkNames(row.BlockedBy),
+		DeferDate:         row.DeferDate,
+		DeclaredWait:      row.DeclaredWait,
+	}
+	if row.UpdatedAt != nil {
+		taskRow.Mtime = *row.UpdatedAt
+	}
+	return taskRow
+}
+
+// taskNameFromRow is the page's filename without `.md`.
+//
+// It comes from `path` rather than `title` because the filename is what the
+// sweep keys on: a member name in `goals:` and a `blocked_by:` entry are both
+// filenames. The two agreed on all 15,655 rows measured 2026-12-12, and the
+// filename is the one that cannot drift.
+func taskNameFromRow(row VaultAPIRow) string {
+	if row.Path != "" {
+		return strings.TrimSuffix(filepath.Base(row.Path), ".md")
+	}
+	return row.Title
+}
+
+// wikilinkNames reduces a list of frontmatter entries to the names they name.
+//
+// The list endpoint serves `goals` and `blocked_by` as the page wrote them —
+// `[[Name]]` — so a raw comparison against a bare member name would match
+// nothing and drop every row. sweepgate.WikilinkTarget is the same reduction the
+// text parser applies, which is what keeps the two paths comparable.
+func wikilinkNames(entries []string) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if name := sweepgate.WikilinkTarget(entry); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// vaultNameFromPath derives the vault's registered name from its root path.
+//
+// It is a refusal rather than a default: an empty path would become "." and be
+// sent as a vault name, which the index answers with a different vault's rows.
+// Every caller here passes a configured vault root, so an empty one is a wiring
+// defect, not a request for the default vault.
+func vaultNameFromPath(ctx context.Context, vaultPath string) (string, error) {
+	cleaned := strings.TrimSpace(vaultPath)
+	if cleaned == "" {
+		return "", errors.Wrapf(ctx, sweepgate.ErrNoTaskSource, "vault path is empty")
+	}
+	return filepath.Base(filepath.Clean(cleaned)), nil
+}
+
+// compile-time assertion: the index-backed reader satisfies the sweep's seam.
+var _ sweepgate.TaskSource = (*VaultAPITaskSource)(nil)

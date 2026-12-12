@@ -148,7 +148,7 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 	reader := &subjectReader{
 		cfg:    cfg,
 		now:    stamp.Time(),
-		shared: sweepgate.NewSharedReads(),
+		shared: sweepgate.NewSharedReads(c.base.Tasks),
 		// WithVaults, not the bare constructor: the page's `running` is the
 		// preferred stand-down signal and the bare reader sees only the markers.
 		// A census reading markers alone would disagree with the tick and the wake

@@ -39,7 +39,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	ginkgo.It("returns exactly the expected tracked names, sorted", func() {
 		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
+		tasks, err := ResolveTracked(ctx, diskTaskSource{}, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		names := make([]string, 0, len(tasks))
 		for _, task := range tasks {
@@ -64,7 +64,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	ginkgo.It("lists a multi-goal task once", func() {
 		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
+		tasks, err := ResolveTracked(ctx, diskTaskSource{}, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		count := 0
 		for _, task := range tasks {
@@ -78,18 +78,23 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	ginkgo.It("keeps the untracked-goal control out of the set", func() {
 		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
+		tasks, err := ResolveTracked(ctx, diskTaskSource{}, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		for _, task := range tasks {
 			gomega.Expect(task.Name).NotTo(gomega.Equal("Untracked Goal Task"))
 		}
 	})
 
-	ginkgo.It("returns an empty set with no error when 25 Tasks is missing", func() {
+	ginkgo.It("fails closed when the task source cannot list the vault", func() {
+		// A missing `25 Tasks/` used to answer an empty set with a nil error, which
+		// reads to every caller as "this vault tracks no tasks" — the fail-open
+		// direction the tick must not take, because the same shape hides an
+		// unreachable index behind a quiet frame. The seam now reports the failure
+		// and ResolveTracked propagates it.
 		vault := ginkgo.GinkgoT().TempDir()
-		tasks, err := ResolveTracked(ctx, vault, []string{"Parity Goal"})
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(tasks).To(gomega.BeEmpty())
+		tasks, err := ResolveTracked(ctx, diskTaskSource{}, vault, []string{"Parity Goal"})
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(tasks).To(gomega.BeNil())
 	})
 
 	ginkgo.It("refuses an ambiguous subject naming both paths", func() {
@@ -158,7 +163,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	})
 
 	ginkgo.It("composes the snapshotter", func() {
-		snapshotter := NewVaultSnapshotter(Config{Vault: fixtureVault()})
+		snapshotter := NewVaultSnapshotter(withDiskSources(Config{Vault: fixtureVault()}))
 		snapshot, err := snapshotter.Snapshot(ctx, "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(snapshot.Branch).To(gomega.Equal("topic"))
