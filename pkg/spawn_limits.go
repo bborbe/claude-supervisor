@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -136,13 +137,14 @@ func NewSpawnCaps(
 		getenv = os.Getenv
 	}
 	return &spawnCaps{
-		ledger:     ledger,
-		heartbeats: heartbeats,
-		registry:   registry,
-		now:        now,
-		home:       home,
-		getenv:     getenv,
-		sleep:      sleepContext,
+		ledger:       ledger,
+		heartbeats:   heartbeats,
+		registry:     registry,
+		now:          now,
+		home:         home,
+		getenv:       getenv,
+		sleep:        sleepContext,
+		reservations: newAdmissionReservations(),
 	}
 }
 
@@ -154,6 +156,80 @@ type spawnCaps struct {
 	home       string
 	getenv     func(string) string
 	sleep      func(context.Context, time.Duration) error
+
+	// admissionMu serializes the count read with the reservation that follows it,
+	// so two concurrent admissions cannot both observe a count below the cap.
+	admissionMu sync.Mutex
+	// reservations holds spawns that have been admitted but are not yet live.
+	// The census folds them into its live set, which is what makes an in-flight
+	// spawn countable before the lock is released.
+	reservations *admissionReservations
+}
+
+// admissionReservationWindow bounds how long an admitted spawn counts as
+// in-flight. Long enough to cover a spawn that registers normally, short enough
+// that a spawn which neither registers nor errors cannot hold a cap slot for
+// long — the bound SC3 requires.
+const admissionReservationWindow = 60 * time.Second
+
+// admissionReservations holds the spawns that are admitted but not yet live.
+//
+// A reservation exists because a spawn only becomes countable once it is LIVE,
+// and liveness is a separate channel from the ledger row: on the headless path
+// the row is filed straight after the process starts, while registration and the
+// first heartbeat come later. A lock that ends at the ledger write therefore
+// releases while the session is still invisible, and the next check admits over
+// the cap. Counting the reservation closes that gap.
+type admissionReservations struct {
+	mu    sync.Mutex
+	next  int
+	until map[string]time.Time
+}
+
+func newAdmissionReservations() *admissionReservations {
+	return &admissionReservations{until: map[string]time.Time{}}
+}
+
+// take records one in-flight admission.
+func (r *admissionReservations) take(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	r.until[fmt.Sprintf("reserved-%d", r.next)] = now.Add(admissionReservationWindow)
+}
+
+// live folds every unexpired reservation into the census's live set and prunes
+// the expired ones. Pruning here is what bounds the reservation: a spawn that
+// never registers is reclaimed by the window rather than holding a slot.
+func (r *admissionReservations) live(set map[string]struct{}, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, until := range r.until {
+		if now.After(until) {
+			delete(r.until, id)
+			continue
+		}
+		set[id] = struct{}{}
+	}
+}
+
+// admit runs the worker axes and, when they pass, records an in-flight
+// reservation in the SAME critical section.
+//
+// This is the atomic admission: the count read and the reservation that makes
+// the spawn countable happen under one lock, so a second check either sees the
+// reservation or waits for it. Serializing admissions is the intended cost —
+// spawns are rare, and the alternative is admitting over the cap.
+func (c *spawnCaps) admit(ctx context.Context, mode string, operatorNamed bool) error {
+	c.admissionMu.Lock()
+	defer c.admissionMu.Unlock()
+	if err := c.CheckWorker(ctx, mode, operatorNamed); err != nil {
+		return err
+	}
+	if c.reservations != nil {
+		c.reservations.take(c.currentTime())
+	}
+	return nil
 }
 
 // CheckWorker enforces the worker axes — the mode sub-cap, the worker total and
@@ -718,6 +794,13 @@ func (c *spawnCaps) census(ctx context.Context) (liveCensus, error) {
 	c.readLedger(ctx, &cen)
 	c.readHeartbeats(ctx, &cen)
 	c.readChildren(ctx, &cen)
+
+	// Spawns that are admitted but not yet live count against the cap. Without
+	// this, an in-flight spawn is invisible to the very next check, which is the
+	// read-then-admit window this census closes.
+	if c.reservations != nil {
+		c.reservations.live(cen.live, c.currentTime())
+	}
 
 	if !cen.registryOK && !cen.heartbeatOK {
 		return cen, errors.Errorf(

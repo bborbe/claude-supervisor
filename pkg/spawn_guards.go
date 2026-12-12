@@ -33,7 +33,7 @@ func enforceSpawnCaps(
 	if manager != nil {
 		workerMode = ""
 	}
-	if err := caps.CheckWorker(ctx, workerMode, operatorNamed); err != nil {
+	if err := admitWorker(ctx, caps, workerMode, operatorNamed); err != nil {
 		return err
 	}
 	if manager != nil {
@@ -45,6 +45,23 @@ func enforceSpawnCaps(
 	// Last, as the node has it: a spawn refused by a cap above must not spend a
 	// start slot the next legitimate spawn then waits for.
 	return caps.ReserveStart(ctx)
+}
+
+// admitWorker runs the worker axes and, when the enforcer supports it, records
+// the in-flight reservation in the SAME critical section.
+//
+// The two halves must not be separable: a check that returns before the
+// reservation is taken leaves a window in which the next check reads a count
+// that excludes this spawn. An enforcer without reservations (a bare fake) falls
+// back to the plain check, which is what a test measures when it wants the count
+// alone.
+func admitWorker(ctx context.Context, caps SpawnCaps, mode string, operatorNamed bool) error {
+	if admitter, ok := caps.(interface {
+		admit(context.Context, string, bool) error
+	}); ok {
+		return admitter.admit(ctx, mode, operatorNamed)
+	}
+	return caps.CheckWorker(ctx, mode, operatorNamed)
 }
 
 // refuseTerminalTask refuses a resume of session whose task ref is finished.

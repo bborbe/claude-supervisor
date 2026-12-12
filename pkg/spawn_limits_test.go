@@ -95,7 +95,8 @@ func testCaps(
 			"SUPERVISOR_CONFIG": configPath,
 			"XDG_STATE_HOME":    stateDir,
 		}),
-		sleep: func(context.Context, time.Duration) error { return nil },
+		sleep:        func(context.Context, time.Duration) error { return nil },
+		reservations: newAdmissionReservations(),
 	}
 }
 

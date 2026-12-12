@@ -1444,7 +1444,7 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	if s.Caps == nil {
 		return nil
 	}
-	if err := s.Caps.CheckWorker(ctx, mode, body.OperatorNamed); err != nil {
+	if err := admitWorker(ctx, s.Caps, mode, body.OperatorNamed); err != nil {
 		return err
 	}
 	return s.Caps.ReserveStart(ctx)
