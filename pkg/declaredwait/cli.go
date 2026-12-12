@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Run is the CLI entry point for `claude-wrapper declared-wait`.
@@ -23,7 +24,18 @@ import (
 // `--json`, and every mode exits 0.
 func Run(argv []string, out, errOut io.Writer) int {
 	cfg := Config{}
+	if value, ok := flagValue(argv, "--now"); ok {
+		seconds, err := strconv.ParseFloat(value, 64)
+		if err == nil {
+			cfg.Now = time.Unix(int64(seconds), 0)
+		}
+	}
 	switch {
+	case hasFlag(argv, "--ends-text"):
+		fmt.Fprintln(out, EndsText(flagValueOr(argv, "--ends-text", "")))
+		return 0
+	case hasFlag(argv, "--check"):
+		return checkOne(cfg, flagValueOr(argv, "--check", ""), out, errOut)
 	case hasFlag(argv, "--detail-json"):
 		return detailJSON(cfg, out, errOut)
 	case hasFlag(argv, "--verdicts"):
@@ -33,6 +45,44 @@ func Run(argv []string, out, errOut io.Writer) int {
 	default:
 		return idList(cfg, out, errOut)
 	}
+}
+
+// flagValue returns the argument after flag, and whether the flag was present.
+func flagValue(argv []string, flag string) (string, bool) {
+	for index, arg := range argv {
+		if arg == flag {
+			if index+1 < len(argv) {
+				return argv[index+1], true
+			}
+			return "", true
+		}
+	}
+	return "", false
+}
+
+// flagValueOr is flagValue with a fallback for an absent flag or a missing value.
+func flagValueOr(argv []string, flag, fallback string) string {
+	if value, ok := flagValue(argv, flag); ok && value != "" {
+		return value
+	}
+	return fallback
+}
+
+// checkOne prints ONE session's record — the per-session form three Python
+// consumers read through the module API (`open-queue`, `progress-window` and
+// `manager-predispatch`), so the CLI must expose it too. `null` when the session
+// declares no wait, which is the Python's own `None`.
+func checkOne(cfg Config, sid string, out, errOut io.Writer) int {
+	record, ok := WaitRecord(cfg, sid)
+	if !ok {
+		fmt.Fprintln(out, "null")
+		return 0
+	}
+	if _, err := out.Write(encodeIndented(recordMap(record))); err != nil {
+		fmt.Fprintf(errOut, "declared-wait: %s\n", err)
+		return 1
+	}
+	return 0
 }
 
 // hasFlag reports whether argv carries the flag. The Python tests membership, so a

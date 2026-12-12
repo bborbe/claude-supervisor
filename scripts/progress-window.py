@@ -815,13 +815,24 @@ def classify_busy(groups, window, wrote):
     return None
 
 
-def _declared_wait():
-    """Import declared-wait.py -- the one `⏰ Ends:` reader (hyphenated filename)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-    spec = importlib.util.spec_from_file_location("declared_wait", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run read has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "~/.local/bin/claude-wrapper"
+)
+
+
+def declared_wait_record(sid, now):
+    """One session's declared-wait record, or None -- the reader's own `None`."""
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--check", sid, "--now", str(now)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return json.loads(out.stdout or "null")
 
 
 def wait_state(sid, now):
@@ -836,8 +847,7 @@ def wait_state(sid, now):
     carry a copy).
     """
     try:
-        mod = _declared_wait()
-        record = mod.wait_record(sid, now=now.timestamp())
+        record = declared_wait_record(sid, now.timestamp())
     except Exception:
         return None
     if not record:
