@@ -1,0 +1,11 @@
+{
+  "questions": 2,
+  "unpaired": 1,
+  "flags": [
+    {
+      "transcript": "{{transcript}}",
+      "ts": 1790935320.0,
+      "text": "The deploy is staged on dev. Can I promote it to prod now? \u2014 the window closes at noon."
+    }
+  ]
+}

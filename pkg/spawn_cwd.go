@@ -687,24 +687,26 @@ func TaskRefFromPage(vaultPath, vaultName, task, sessionID string) *TaskRef {
 func TaskBySessionIDWithIndex(
 	ctx context.Context,
 	vaults []Vault,
-	index TaskIndex,
+	holder *TaskIndexHolder,
 	sessionID string,
 ) *TaskRef {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
 		return nil
 	}
-	if ref, ok := lookupTaskRef(index, id); ok {
+	if ref, ok := lookupTaskRef(holder.Get(), id); ok {
 		for _, vault := range vaults {
 			if vault.Name != ref.Vault {
 				continue
 			}
 			if fresh := TaskRefFromPage(vault.Path, vault.Name, ref.Title, id); fresh != nil {
+				holder.RecordHit()
 				return fresh
 			}
 			break
 		}
 	}
+	holder.RecordFallback()
 	return taskRefScan(ctx, vaults, id)
 }
 

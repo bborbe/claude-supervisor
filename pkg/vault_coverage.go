@@ -6,8 +6,6 @@ package pkg
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -30,6 +28,13 @@ type VaultCoverageIssue struct {
 // have a row opened, and the failure is silent — every daemon reports healthy
 // while the row stays dark for the whole window.
 //
+// ⚠️ **The rows come from vault-api, not from the vault directory.** The check
+// asks which pages carry `flag:`, and the index already answers that for every
+// kind — so the wrapper needs neither the vault's path on this host nor a second
+// definition of where a page lives. An unreadable answer is an ERROR, never
+// "nothing there": the check exists precisely to prove the absence, and "I could
+// not look" must not read as "no flagged row".
+//
 // Two inputs are refused rather than trusted, because either would let the check
 // report "all clear" without having established anything:
 //
@@ -38,6 +43,7 @@ type VaultCoverageIssue struct {
 //     "no vault is in this family", which is indistinguishable from a covered one.
 func CheckVaultCoverage(
 	ctx context.Context,
+	client VaultAPIClient,
 	vaults []Vault,
 	servedFamilies []string,
 ) ([]VaultCoverageIssue, error) {
@@ -75,7 +81,7 @@ func CheckVaultCoverage(
 		if served[family] {
 			continue
 		}
-		page, err := firstFlaggedPage(ctx, vault)
+		page, err := firstFlaggedPage(ctx, client, vault)
 		if err != nil {
 			return nil, err
 		}
@@ -94,67 +100,35 @@ func CheckVaultCoverage(
 //
 // Every kind is scanned, not only tasks: the flagged row source yields tasks,
 // goals and topics alike, so a flagged goal in an unserved family would be missed
-// by a task-only scan. The predicate is FlagSet, the same one the row source
-// applies, so a spelling this check accepts cannot be one the tick refuses.
+// by a task-only scan.
 //
-// An unreadable folder or file is an ERROR, never "nothing there". In an unserved
-// family "I could not look" must not read as "no flagged row": the check exists
-// precisely to prove the absence, so only a genuinely missing folder is skipped.
-func firstFlaggedPage(ctx context.Context, vault Vault) (string, error) {
-	root := strings.TrimSpace(vault.Path)
-	if root == "" {
-		return "", errors.Wrapf(
-			ctx,
-			ErrUnknownVault,
-			"vault %q has no path, so its flagged rows cannot be checked",
-			vault.Name,
-		)
-	}
+// `ListAll`, not `List`: the tick's query returns only the rows eligible to open
+// right now, and this check's question is wider — a flagged row that is blocked or
+// deferred still needs a daemon serving its family, or it stays dark the moment it
+// becomes eligible.
+func firstFlaggedPage(
+	ctx context.Context,
+	client VaultAPIClient,
+	vault Vault,
+) (string, error) {
 	for _, kind := range kindDirs {
-		dirs := kind.Dirs
-		if kind.Kind == "task" {
-			if tasksDir := strings.TrimSpace(vault.TasksDir); tasksDir != "" {
-				dirs = []string{tasksDir}
+		if err := ctx.Err(); err != nil {
+			return "", errors.Wrap(ctx, err, "vault coverage scan cancelled")
+		}
+		rows, err := client.ListAll(ctx, kind.Kind)
+		if err != nil {
+			return "", errors.Wrapf(
+				ctx, err, "list %s rows for vault %q failed", kind.Kind, vault.Name,
+			)
+		}
+		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return "", errors.Wrap(ctx, err, "vault coverage scan cancelled")
 			}
-		}
-		for _, folder := range dirs {
-			page, err := firstFlaggedIn(ctx, filepath.Join(root, folder), folder, kind.Kind)
-			if err != nil {
-				return "", errors.Wrapf(ctx, err, "scan vault %q folder %q failed", vault.Name, folder)
-			}
-			if page != "" {
-				return page, nil
-			}
-		}
-	}
-	return "", nil
-}
-
-// firstFlaggedIn returns the first flagged page in one folder, or "".
-func firstFlaggedIn(ctx context.Context, dir, folder, kind string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", errors.Wrapf(ctx, err, "read dir %q failed", dir)
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return "", errors.Wrap(ctx, ctx.Err(), "vault coverage scan cancelled")
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		raw, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if readErr != nil {
-			if os.IsNotExist(readErr) {
+			if row.Vault != vault.Name || !row.Flag {
 				continue
 			}
-			return "", errors.Wrapf(ctx, readErr, "read %q failed", entry.Name())
-		}
-		if FlagSet(frontmatterBlock(string(raw)), kind) {
-			return filepath.Join(folder, entry.Name()), nil
+			return row.Path, nil
 		}
 	}
 	return "", nil

@@ -80,7 +80,7 @@ func (t *FlaggedTick) Openable(ctx context.Context) ([]OpenableEntry, error) {
 	}
 	// Same input assembly as tickFromRows, in the same order, so the verdict is
 	// the tick's and not a second reading of the fleet.
-	ledger := t.ledgerRows(ctx)
+	ledger := t.openableLedgerRows(ctx)
 	recent := recentlySpawned(ledger)
 	t.mergeChildSpawnTimes(ctx, recent)
 	t.mergeOpened(recent)

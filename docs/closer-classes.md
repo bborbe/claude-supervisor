@@ -70,6 +70,8 @@ A closer is recognised by **where its line starts**, never by containment — a 
 | condensed closer | a `📌` line that ALSO carries a state token (`🟢` `🟡` `🔴` `🔵` `⚪`) or an `⏰ Ends:` — `📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` | a manager that puts the state inline and emits no `👤 You:` line |
 | resume block | `Open decision: …` — the only one of the four `/vault-cli:post-compact` labels that can ask anything | every session that compacts |
 
+⚠️ **A `review:` closer asks for a verdict on an artefact that already exists — it never hands the operator work.** A closer that asks the operator to produce something (play a level, export a file, judge each item of a batch) is not a `review:` line: that work is its own `role: human` row, named in the closer rather than carried by it. The three ways to ask and their order: [`attention-and-delegation.md`](attention-and-delegation.md) § 4.
+
 ⚠️ **A bare `📌 Task: …` anchor line is NOT a closer.** It is on every session and names the task rather than what the session waits on; matching it would class every row `ask` and suppress every real escalation.
 
 ⚠️ **A resume block's class comes from its `Open decision:` field.** A non-empty decision is `ask`; empty / `none` / `nothing` is the block's way of saying the session needs nothing, and is normalised to the `nothing …` form `closer_class()` already understands rather than growing a second vocabulary.

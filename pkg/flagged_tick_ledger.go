@@ -58,10 +58,29 @@ func (t *FlaggedTick) readRows(ctx context.Context) (FlaggedRowSnapshot, error) 
 // here, not a gate, and turning a store outage into a fleet-wide stall is the
 // failure this shape exists to avoid.
 func (t *FlaggedTick) ledgerRows(ctx context.Context) []LedgerRow {
-	if t.Ledger == nil {
+	return t.readLedgerRows(ctx, t.Ledger)
+}
+
+// openableLedgerRows serves the read-only Openable endpoint.
+//
+// It reads the snapshot when one is wired, and the raw ledger otherwise. The
+// endpoint is read per board request and never nudges, so a five-second-old row
+// can only make it report a row as openable that the tick would hold — the
+// residual divergence its own comment already documents. The tick's guard path
+// deliberately does NOT come through here: a spawn missed there reopens a row
+// that is already running.
+func (t *FlaggedTick) openableLedgerRows(ctx context.Context) []LedgerRow {
+	if t.SnapshotLedger != nil {
+		return t.readLedgerRows(ctx, t.SnapshotLedger)
+	}
+	return t.ledgerRows(ctx)
+}
+
+func (t *FlaggedTick) readLedgerRows(ctx context.Context, reader LedgerReader) []LedgerRow {
+	if reader == nil {
 		return nil
 	}
-	rows, err := t.Ledger.Rows(ctx)
+	rows, err := reader.Rows(ctx)
 	if err != nil {
 		// ⚠️ Both consumers go dark on this failure, not just the guard: a tick
 		// that opened rows while the store was down logs no `resume_delay=` at
