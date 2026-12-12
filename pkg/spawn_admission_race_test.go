@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// raceLedger is a LedgerReader whose row set grows as concurrent spawns file
+// their rows. Its own bookkeeping is mutex-guarded on purpose: the race under
+// test is the one in the admission path, and a test fake that raced with itself
+// would report it in the wrong place.
+type raceLedger struct {
+	mu   sync.Mutex
+	rows []LedgerRow
+}
+
+// Rows returns a snapshot, so a reader never holds the lock while counting.
+func (l *raceLedger) Rows(context.Context) ([]LedgerRow, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]LedgerRow, len(l.rows))
+	copy(out, l.rows)
+	return out, nil
+}
+
+// Post files the row that makes a spawn countable.
+func (l *raceLedger) Post(_ context.Context, _ string, row LedgerRow) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rows = append(l.rows, row)
+	return nil
+}
+
+// Patch is unused here; a resume is not what this file exercises.
+func (l *raceLedger) Patch(context.Context, string, LedgerPatch) error { return nil }
+
+// count reports how many rows have landed.
+func (l *raceLedger) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.rows)
+}
+
+// raceHeartbeats reports live exactly the sessions whose ledger row has landed.
+//
+// That is the headless path's real ordering (pkg/open_headless.go records the
+// spawn row straight after Supervisor.Spawn returns, without waiting for the
+// session to register), so a row that is filed is counted and a row that is not
+// yet filed is invisible — the same shape the production census sees.
+type raceHeartbeats struct {
+	ledger *raceLedger
+}
+
+func (h *raceHeartbeats) Rows(ctx context.Context) ([]HeartbeatRow, error) {
+	rows, err := h.ledger.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	beats := make([]HeartbeatRow, 0, len(rows))
+	for _, row := range rows {
+		beats = append(beats, liveBeat(row.SessionID))
+	}
+	return beats, nil
+}
+
+// raceConfig builds a coherent worker config: the two mode children sum to the
+// worker total at both thresholds (the nesting invariant refuses anything else),
+// and the start-rate pacer is switched off so this file measures admission only.
+// SC4 covers the pacer separately.
+func raceConfig(soft, hard int) string {
+	return fmt.Sprintf(
+		`{"spawn":{"maxConcurrent":%d,"maxConcurrentHard":%d,"maxHeadless":%d,`+
+			`"maxHeadlessHard":%d,"maxInteractive":0,"maxInteractiveHard":0,`+
+			`"maxStartsPerMinute":0}}`,
+		soft, hard, soft, hard,
+	)
+}
+
+var _ = ginkgo.Describe("spawn admission under concurrency", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+	})
+
+	// SC1's reproduction. Every racer reaches the admission decision before any
+	// of them files a row, which is exactly the window the guard leaves open: the
+	// count is read from a ledger that no in-flight spawn has written to yet.
+	//
+	// On the unfixed build every racer observes a count of zero and is admitted,
+	// so the fleet ends up at `racers`, well past the cap. With a counted
+	// reservation, the cap holds.
+	ginkgo.It("admits exactly the cap when N spawns race the same count", func() {
+		const cap = 2
+		const racers = 8
+
+		ledger := &raceLedger{}
+		caps := testCaps(
+			ledger,
+			&raceHeartbeats{ledger: ledger},
+			writeSpawnConfig(raceConfig(cap, cap+1)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+
+		var (
+			mu       sync.Mutex
+			admitted int
+			wg       sync.WaitGroup
+		)
+		start := make(chan struct{})
+
+		for i := 0; i < racers; i++ {
+			wg.Add(1)
+			go func(n int) {
+				defer wg.Done()
+				// One barrier so all racers reach the guard together; without it the
+				// test would measure scheduling order rather than the window.
+				<-start
+				if err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false); err != nil {
+					return
+				}
+				mu.Lock()
+				admitted++
+				mu.Unlock()
+				// The spawn becomes visible only now: the row lands after the guard
+				// has already returned nil, which is the headless path's ordering.
+				_ = ledger.Post(ctx, "", LedgerRow{
+					SessionID: fmt.Sprintf("racer-%d", n),
+					Mode:      SpawnModeHeadless,
+				})
+			}(i)
+		}
+
+		close(start)
+		wg.Wait()
+
+		ginkgo.GinkgoWriter.Printf(
+			"cap=%d racers=%d admitted=%d rows=%d\n", cap, racers, admitted, ledger.count(),
+		)
+		gomega.Expect(admitted).To(gomega.Equal(cap),
+			"the cap bounds the population, so concurrent admissions must not exceed it")
+		gomega.Expect(ledger.count()).To(gomega.Equal(cap))
+	})
+})
