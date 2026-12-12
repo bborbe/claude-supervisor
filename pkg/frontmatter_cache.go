@@ -21,6 +21,34 @@ import (
 // production always uses readFrontmatter.
 type frontmatterReadFunc func(ctx context.Context, path string) (map[string]string, error)
 
+// cachedFrontmatterKeys is the whole of what the cache retains per page.
+//
+// ⚠️ The cache stores ONLY these keys, not the page's full frontmatter. That is
+// a memory fix, not tidiness: measured on the live daemon 2026-12-12, retaining
+// the full decoded frontmatter of the 15 309 pages on disk held **116.86 MB of a
+// 315 MB live heap (37 %)**, and the two consumers between them read exactly
+// these three keys (`pkg/terminal_task.go` and `pkg/keepalive_page_source.go`).
+// Under the 384 MiB GOMEMLIMIT that retention clamped `NextGC` down to the live
+// set, so a collection started the moment the heap grew — ~9.6 GCs a second.
+//
+// ⚠️ Adding a consumer for a new key means adding it HERE first. A key that is
+// not listed is absent from every cached page, and `fields` prunes on a miss as
+// well as on a hit, so the absence is consistent rather than intermittent.
+var cachedFrontmatterKeys = []string{"claude_session_id", "status", "defer_date"}
+
+// retainFrontmatterKeys copies only the cached keys out of a page's full
+// frontmatter, so what the cache holds is the three entries it serves rather
+// than the ~30 the page carries. It never mutates its input.
+func retainFrontmatterKeys(fields map[string]string) map[string]string {
+	kept := make(map[string]string, len(cachedFrontmatterKeys))
+	for _, key := range cachedFrontmatterKeys {
+		if value, ok := fields[key]; ok {
+			kept[key] = value
+		}
+	}
+	return kept
+}
+
 // frontmatterStamp is what the cache stores per page.
 //
 // ⚠️ The key is `(absolute path, mtime, size)`, and all three are load-bearing:
@@ -39,10 +67,10 @@ type frontmatterReadFunc func(ctx context.Context, path string) (map[string]stri
 type frontmatterStamp struct {
 	modTime time.Time
 	size    int64
-	// fields is the parsed frontmatter. It is SHARED with every caller, so it
-	// must be treated as read-only: mutating it would corrupt every later read
-	// of the same page. Copying it per read would restore the allocation churn
-	// this cache exists to remove.
+	// fields is the parsed frontmatter, pruned to `cachedFrontmatterKeys`. It is
+	// SHARED with every caller, so it must be treated as read-only: mutating it
+	// would corrupt every later read of the same page. Copying it per read would
+	// restore the allocation churn this cache exists to remove.
 	fields map[string]string
 }
 
@@ -95,8 +123,13 @@ func (c *FrontmatterCache) fields(ctx context.Context, path string) (map[string]
 		c.forget(path)
 		return nil, err
 	}
-	c.store(path, info, fields)
-	return fields, nil
+	// ⚠️ Prune on the MISS path too, and return the pruned map. A caller that
+	// reads a key outside `cachedFrontmatterKeys` must see the same absence on
+	// the first read as on every cached read after it; returning the full map
+	// here would make the key present once and then vanish.
+	kept := retainFrontmatterKeys(fields)
+	c.store(path, info, kept)
+	return kept, nil
 }
 
 // lookup returns the cached frontmatter when the page's stamp is unchanged.

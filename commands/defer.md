@@ -7,6 +7,7 @@ allowed-tools:
   - ListAgents
   - Skill
   - Bash(vault-cli:*)
+  - Bash(park-event:*)
   - Bash(python3:*)
   - Bash(find:*)
   - Bash(grep:*)
@@ -145,7 +146,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    case "$D" in *T*) INSTANT="$D" ;; *) INSTANT="${D}T00:00:00$(date +%z)" ;; esac
    ```
 
-   ⚠️ `park-event.py register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. (The past-instant check already ran in step 6, before any write.)
+   ⚠️ `park-event register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. (The past-instant check already ran in step 6, before any write.)
 
 8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
 
@@ -159,11 +160,13 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 9. **Register the park watch, unless `--dry-run`** — the record `session-close`'s exit guard reads, so the parking session can end its own pane:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/park-event.py register \
+   park-event register \
      --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" [--task "<name>"]
    ```
 
-   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event.py` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+
+   It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/park-event`): no interpreter, no load path to resolve. It is installed by `make install-park-event` in `bborbe/claude-supervisor`.
 
 10. **Report:**
 
