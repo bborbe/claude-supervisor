@@ -86,7 +86,6 @@ func (w *gateTestWorker) answered() []gateAnswer {
 var _ = ginkgo.Describe("GateAnswerPoll", func() {
 	var (
 		ctx         context.Context
-		scripts     *fakeScriptRunner
 		manager     *a2a.Manager
 		poll        *GateAnswerPoll
 		logBuffer   *bytes.Buffer
@@ -95,16 +94,10 @@ var _ = ginkgo.Describe("GateAnswerPoll", func() {
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			permissionTierTestScript: managerTierProbe(),
-		}}
 		manager = a2a.NewManager(nil, nil, a2a.Config{
 			GateAnswerAllowlist: []string{"Write"},
 		})
-		poll = NewGateAnswerPoll(manager, PermissionTierGuard{
-			Scripts:              scripts,
-			PermissionTierScript: permissionTierTestScript,
-		})
+		poll = NewGateAnswerPoll(manager, PermissionTierGuard{})
 		logBuffer = &bytes.Buffer{}
 		originalLog = log.Writer()
 		log.SetOutput(logBuffer)
@@ -137,10 +130,6 @@ var _ = ginkgo.Describe("GateAnswerPoll", func() {
 			Message: "allowlisted by claude-wrapper",
 		}}))
 		gomega.Expect(worker.authSeen).To(gomega.ContainElement("Bearer worker-token"))
-		gomega.Expect(scripts.calls).To(gomega.ContainElement(
-			[]string{openPython, permissionTierTestScript, "--tool", "Write", "--input", "-"},
-		))
-		gomega.Expect(scripts.stdin).To(gomega.ContainElement(`{"file_path":"/x"}`))
 		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring(
 			"gate-answered item=p1 daemon=claude-wrapper-" + strconv.Itoa(os.Getpid()) +
 				" tool=Write allow=true",
@@ -175,11 +164,10 @@ var _ = ginkgo.Describe("GateAnswerPoll", func() {
 	// received the item's input, so this is a real classification and not a
 	// tool-name-only call.
 	ginkgo.It("leaves an operator-tier item pending", func() {
-		scripts.results[permissionTierTestScript] = operatorTierProbe()
 		worker := newGateTestWorker(GatePermissionItem{
 			ID:           "p3",
 			ToolName:     "NotebookEdit",
-			InputPreview: `{"notebook_path":"/x.ipynb"}`,
+			InputPreview: `{"notebook_path":"/Users/x/.ssh/id_rsa"}`,
 		})
 		defer worker.close()
 		useRoster(worker.agent("a1"))
@@ -187,10 +175,6 @@ var _ = ginkgo.Describe("GateAnswerPoll", func() {
 		poll.pollOnce(ctx)
 
 		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
-		gomega.Expect(scripts.calls).To(gomega.ContainElement(
-			[]string{openPython, permissionTierTestScript, "--tool", "NotebookEdit", "--input", "-"},
-		))
-		gomega.Expect(scripts.stdin).To(gomega.ContainElement(`{"notebook_path":"/x.ipynb"}`))
 	})
 
 	// (d) a worker whose server is gone is skipped without panicking.

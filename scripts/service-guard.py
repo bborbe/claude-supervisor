@@ -10,7 +10,11 @@ Measure: `footprint -p <pid>` → `phys_footprint`, never `ps -o rss`. On macOS
 the two diverge by more than an order of magnitude (measured 2026-11-02: one
 process read 18 MB RSS against 5,522 MB footprint), and every earlier reading
 that used RSS was wrong. CPU is `ps -o pcpu=`, the kernel's decaying recent
-average — the same instrument the owning tasks' bars are written against.
+average, sampled `CPU_SAMPLES` times `CPU_SAMPLE_INTERVAL_S` apart and compared
+as a MEDIAN — the same statistic the owning tasks' bars are written against. A
+single `pcpu=` read tracks the last burst, not the steady state: measured
+2026-12-12, one daemon swung 0.7 % → 361.7 % inside a 20-minute window with a
+57.8 % median, so a point reading reopened a healthy row on every burst.
 
 Config (JSON, default ~/.claude/state/service-guard.json):
 
@@ -75,12 +79,26 @@ import argparse
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
 DEFAULT_CONFIG = os.path.expanduser("~/.claude/state/service-guard.json")
+
+# ⚠️ The CPU bar is written against a MEDIAN of `ps -o pcpu=` readings, never a
+# point reading. `pcpu` is the kernel's decaying recent average, so one read
+# tracks the last burst: measured 2026-12-12, a daemon that swung 0.7 % →
+# 361.7 % over a 20-minute window (median 57.8 %) crossed a 75 % bar on every
+# burst, and the guard reopened a healthy row each time. These two constants
+# ARE the statistic's definition and are quoted in the output line — an
+# unstated sample count would let a one-sample "median" satisfy the wording
+# while leaving the flap exactly as it was.
+CPU_SAMPLES = 5
+CPU_SAMPLE_INTERVAL_S = 2.0
+
 # Only `completed` is reopened. ⚠️ `aborted` is the operator's REJECTION — the
 # inbox documents it as irreversible — and an aborted row that was never
 # approved carries no `approved_at`, which the opener requires, so a reopened
@@ -156,9 +174,14 @@ class Reading:
     footprint_mb: Optional[float] = None
     cpu_pct: Optional[float] = None
     reason: str = ""
+    # How `cpu_pct` was obtained — `median of 5 samples @ 2s`. Empty when the
+    # entry carries no CPU bar. Printed in the reading's line so a reader can
+    # tell a median from a point reading.
+    cpu_stat: str = ""
     # A `match` entry guards a set of processes, so it reports an aggregate:
-    # `footprint_mb` is the largest single footprint, `cpu_pct` the sum. The
-    # per-instance detail lives here and prints one line under the aggregate.
+    # `footprint_mb` is the largest single footprint, `cpu_pct` the median of
+    # the per-round sums. The per-instance detail lives here and prints one
+    # line under the aggregate.
     instances: list = field(default_factory=list)
     max_footprint_pid: Optional[int] = None
 
@@ -167,7 +190,10 @@ class Reading:
             return f"service-guard: {self.label} OFF — {self.reason}"
         if self.state == "UNKNOWN":
             return f"service-guard: {self.label} UNKNOWN — {self.reason}"
-        cpu = f" · cpu {self.cpu_pct:.1f}%" if self.cpu_pct is not None else ""
+        cpu = ""
+        if self.cpu_pct is not None:
+            stat = f" ({self.cpu_stat})" if self.cpu_stat else ""
+            cpu = f" · cpu {self.cpu_pct:.1f}%{stat}"
         tail = f" — {self.reason}" if self.reason else ""
         if self.instances:
             n = len(self.instances)
@@ -189,7 +215,35 @@ class Reading:
         return out
 
 
-def measure(service: dict, runner: Runner) -> Reading:
+def sample_cpu(pids: list, runner: Runner, sleep) -> tuple:
+    """Return (per-pid medians, median of the per-round sums).
+
+    ⚠️ A single `ps -o pcpu=` read is the kernel's decaying recent average and
+    tracks the last burst, while every owning task's bar is written against a
+    MEDIAN of the same instrument — so a point reading breaches on ordinary
+    bursts and reopens a healthy row. Sampling `CPU_SAMPLES` rounds and taking
+    the median is what makes the guard judge the quantity the bars describe.
+
+    The bar is written against the AGGREGATE for a pattern entry, so each
+    round's sample is the SUM across pids and the compared value is the median
+    of those sums; a per-pid median is kept only for the detail lines.
+    """
+    per_pid = {pid: [] for pid in pids}
+    sums = []
+    for i in range(CPU_SAMPLES):
+        if i:
+            sleep(CPU_SAMPLE_INTERVAL_S)
+        round_sum = 0.0
+        for pid in pids:
+            value = float(runner(["ps", "-o", "pcpu=", "-p", str(pid)]).strip())
+            per_pid[pid].append(value)
+            round_sum += value
+        sums.append(round_sum)
+    medians = {pid: statistics.median(values) for pid, values in per_pid.items()}
+    return medians, statistics.median(sums)
+
+
+def measure(service: dict, runner: Runner, sleep=time.sleep) -> Reading:
     label = display_name(service)
     # ⚠️ OFF is a deliberate state, not a failure: a service stopped on purpose
     # must not read UNKNOWN (exit 1) every round — an always-red guard trains
@@ -217,34 +271,40 @@ def measure(service: dict, runner: Runner) -> Reading:
             return Reading(label, "UNKNOWN", pid=pid, reason=f"footprint failed: {exc}")
         if fp is None:
             return Reading(label, "UNKNOWN", pid=pid, reason="no phys_footprint line")
-        cpu = None
-        if service.get("max_cpu_pct") is not None:
-            try:
-                cpu = float(runner(["ps", "-o", "pcpu=", "-p", str(pid)]).strip())
-            except Exception as exc:  # noqa: BLE001
-                return Reading(label, "UNKNOWN", pid=pid, footprint_mb=fp, reason=f"ps failed: {exc}")
-        instances.append(Instance(pid, fp, cpu))
-    # The bar is written against the AGGREGATE for a pattern entry: the largest
-    # single footprint and the sum of every instance's CPU. Comparing each pid
-    # to the bar separately would let N modest instances pass a limit none of
-    # them individually meets — the exact drift a per-session daemon produces.
-    worst = max(instances, key=lambda i: i.footprint_mb)
-    cpu_sum = None
+        instances.append(Instance(pid, fp))
+    # ⚠️ The footprint limb stays a SINGLE `footprint -p` reading per pid — it
+    # is the expensive instrument — so CPU sampling is its own pass afterwards,
+    # never N iterations of the loop above.
+    cpu_median = None
+    cpu_stat = ""
     if service.get("max_cpu_pct") is not None:
-        cpu_sum = sum(i.cpu_pct or 0.0 for i in instances)
+        try:
+            per_pid, cpu_median = sample_cpu(pids, runner, sleep)
+        except Exception as exc:  # noqa: BLE001
+            return Reading(label, "UNKNOWN", pid=pids[0],
+                           footprint_mb=instances[0].footprint_mb,
+                           reason=f"ps failed: {exc}")
+        for inst in instances:
+            inst.cpu_pct = per_pid[inst.pid]
+        cpu_stat = f"median of {CPU_SAMPLES} samples @ {CPU_SAMPLE_INTERVAL_S:g}s"
+    # The bar is written against the AGGREGATE for a pattern entry: the largest
+    # single footprint and the median of the per-round CPU sums. Comparing each
+    # pid to the bar separately would let N modest instances pass a limit none
+    # of them individually meets — the exact drift a per-session daemon produces.
+    worst = max(instances, key=lambda i: i.footprint_mb)
     over = []
     if worst.footprint_mb > service["max_footprint_mb"]:
         over.append(f"footprint {worst.footprint_mb:.0f} MB > {service['max_footprint_mb']} MB")
-    if cpu_sum is not None and cpu_sum > service["max_cpu_pct"]:
-        over.append(f"cpu {cpu_sum:.1f}% > {service['max_cpu_pct']}%")
+    if cpu_median is not None and cpu_median > service["max_cpu_pct"]:
+        over.append(f"cpu {cpu_median:.1f}% > {service['max_cpu_pct']}%")
     state = "BREACH" if over else "OK"
     if service.get("match") is not None:
-        return Reading(label, state, footprint_mb=worst.footprint_mb, cpu_pct=cpu_sum,
-                       reason="; ".join(over), instances=instances,
+        return Reading(label, state, footprint_mb=worst.footprint_mb, cpu_pct=cpu_median,
+                       cpu_stat=cpu_stat, reason="; ".join(over), instances=instances,
                        max_footprint_pid=worst.pid)
     inst = instances[0]
     return Reading(label, state, pid=inst.pid, footprint_mb=inst.footprint_mb,
-                   cpu_pct=inst.cpu_pct, reason="; ".join(over))
+                   cpu_pct=inst.cpu_pct, cpu_stat=cpu_stat, reason="; ".join(over))
 
 
 REQUIRED_KEYS = ("max_footprint_mb", "task", "vault")
@@ -351,7 +411,7 @@ def reopen(service: dict, runner: Runner) -> str:
     return f"service-guard: {name} REOPENED \"{task}\" (was {status})"
 
 
-def main(argv: Optional[list] = None, runner: Runner = run) -> int:
+def main(argv: Optional[list] = None, runner: Runner = run, sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", default=DEFAULT_CONFIG)
     ap.add_argument("--apply", action="store_true", help="reopen the owning task on a breach")
@@ -380,7 +440,7 @@ def main(argv: Optional[list] = None, runner: Runner = run) -> int:
         reason = f"{refusal} ({args.config})"
         return early_exit(f"service-guard: REFUSED — {reason}", reason, 1)
 
-    readings = [measure(s, runner) for s in services]
+    readings = [measure(s, runner, sleep) for s in services]
     outcomes = []
     reopen_failed = False
     if args.apply:

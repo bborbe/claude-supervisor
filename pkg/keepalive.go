@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -128,6 +129,12 @@ type KeepaliveEffect struct {
 	// gated, not by what, and a bare skip is indistinguishable from a hold or a
 	// claim to anyone reading the log.
 	Blockers []string
+	// Count is how many acts this effect covers when a procedure performs more
+	// than one in a run — the due-park drain resumes several watches at once.
+	// Zero means the procedure reports no count and the line is unchanged. It is
+	// rendered as `count=`, so a per-run resume count is readable from the tick's
+	// own line, which is the only evidence a drain bound can be checked against.
+	Count int
 }
 
 // KeepaliveProcedure is one of the seven keep-alive acts.
@@ -230,6 +237,9 @@ func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure)
 	}
 	if len(effect.Blockers) > 0 {
 		kv = append(kv, "blockers", strings.Join(effect.Blockers, ","))
+	}
+	if effect.Count > 0 {
+		kv = append(kv, "count", strconv.Itoa(effect.Count))
 	}
 	return JobLine(KeepaliveJobName, procedure.Name(), kv...)
 }

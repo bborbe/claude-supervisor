@@ -780,6 +780,16 @@ def read_task(path: str) -> dict | None:
         # the digest through that blocker row's own `status` (it is tracked too).
         "blocked_by": fm_list_body(fm, "blocked_by") or "",
         "met": checkbox_count(text),
+        # ⚠️ The four inputs that CREATE work without changing anything a sweep classifies:
+        # an operator flagging or approving a row, or reassigning it. They are read here so
+        # `digest_of` can hash them — a gate that skipped a newly-flagged row would hide
+        # exactly the work the manager exists to start, and no age bound can make that safe
+        # (a bound that fires on a steady-state quiet goal also re-sweeps every quiet goal,
+        # which is the cost the gate exists to remove).
+        "flag": fm_scalar(fm, "flag"),
+        "flag_set_by": fm_scalar(fm, "flag_set_by"),
+        "approved_at": fm_scalar(fm, "approved_at"),
+        "assignee": fm_scalar(fm, "assignee"),
         "mtime": mtime,
     }
 
@@ -2077,6 +2087,8 @@ def digest_of(tracked: list[dict]) -> str:
             (
                 f"{t['name']}|{t['status']}|{t['phase']}|{t['session']}"
                 f"|{t.get('defer_date', '')}|{t.get('blocked_by', '')}|{t.get('met', '')}"
+                f"|{t.get('flag', '')}|{t.get('flag_set_by', '')}"
+                f"|{t.get('approved_at', '')}|{t.get('assignee', '')}"
                 f"|{liveness_change_term(t)}"
                 f"|{int(bool(t.get('stuck')))}|{int(is_held(t['session']))}\n"
             ).encode()

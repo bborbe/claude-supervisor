@@ -611,7 +611,7 @@ func progressReading(row FlaggedRow) string {
 func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
-	t.attachRowStatesWith(ctx, rows, result, now, true)
+	t.attachRowStatesWith(ctx, rows, FlaggedRowSnapshot{}, result, now, true)
 }
 
 // attachRowStatesWith is attachRowStates with the publish decision made explicit.
@@ -619,14 +619,18 @@ func (t *FlaggedTick) attachRowStates(
 // the card is a decision about the rows, not a measurement of this process — but
 // does not store the classification the read endpoint serves, because that tick
 // was handed a row set no read in this process produced.
+//
+// snap carries the tick's own download when it has one, so the deferred count is
+// served from the same read as the eligible rows instead of listing every kind
+// again.
 func (t *FlaggedTick) attachRowStatesWith(
-	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
-	publishStates bool,
+	ctx context.Context, rows []FlaggedRow, snap FlaggedRowSnapshot,
+	result *FlaggedTickResult, now time.Time, publishStates bool,
 ) {
 	entries := t.classifyRowStates(ctx, rows, result, now)
 	// The deferred pass dedupes against EVERY considered key, excluded ones
 	// included, so it runs before the excluded rows are dropped.
-	entries = t.appendDeferredStates(ctx, entries)
+	entries = t.appendDeferredStatesWith(ctx, entries, snap)
 	// Excluded rows (another family's, or unflagged) are not part of the measure.
 	// Keeping them in RowStates made the endpoint's `rows` disagree with its
 	// `total` — on a family with no flagged rows, ~119 rows beside `total=0`.
@@ -649,6 +653,25 @@ type DeferredRowSource interface {
 	DeferredRows(ctx context.Context) ([]FlaggedRow, error)
 }
 
+// deferredRows answers the deferred count from the tick's snapshot when that
+// snapshot produced one, and from the source otherwise.
+//
+// The fallback is what a set restored from disk gets — a persisted file carries
+// the eligible rows only — and what a fixture source that implements
+// DeferredRowSource but no snapshotter gets.
+func (t *FlaggedTick) deferredRows(
+	ctx context.Context, snap FlaggedRowSnapshot,
+) ([]FlaggedRow, error) {
+	if snap.DeferredRead {
+		return snap.DeferredRows, snap.DeferredErr
+	}
+	source, ok := t.Source.(DeferredRowSource)
+	if !ok {
+		return nil, nil
+	}
+	return source.DeferredRows(ctx)
+}
+
 // appendDeferredStates adds one entry per deferred row not already counted.
 //
 // These rows classify as `waiting` on their own date. The live check is NOT
@@ -660,11 +683,14 @@ type DeferredRowSource interface {
 func (t *FlaggedTick) appendDeferredStates(
 	ctx context.Context, entries []RowStateEntry,
 ) []RowStateEntry {
-	source, ok := t.Source.(DeferredRowSource)
-	if !ok {
-		return entries
-	}
-	rows, err := source.DeferredRows(ctx)
+	return t.appendDeferredStatesWith(ctx, entries, FlaggedRowSnapshot{})
+}
+
+// appendDeferredStatesWith is appendDeferredStates against the tick's snapshot.
+func (t *FlaggedTick) appendDeferredStatesWith(
+	ctx context.Context, entries []RowStateEntry, snap FlaggedRowSnapshot,
+) []RowStateEntry {
+	rows, err := t.deferredRows(ctx, snap)
 	if err != nil {
 		// A failed count-only read must not fail the tick: the rows it would have
 		// named are the ones that are NOT being opened, so dropping the tick over
