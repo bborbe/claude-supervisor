@@ -979,6 +979,11 @@ type sessionCensusDeps struct {
 	Fleet  sessioncensus.FleetSource
 	Kills  func() *int
 	Pusher sessioncensus.Pusher
+	// Buffer must be overridden by any test that drives a tick. The production
+	// value is the operator's own state directory, and a tick that reaches a
+	// working Pushgateway replays and DELETES every entry in it — so leaving the
+	// default in place lets `make go-test` drain real buffered payloads.
+	Buffer *sessioncensus.Buffer
 }
 
 // newSessionCensusTick builds the production tick from the flags, or nil when
@@ -1056,6 +1061,9 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	}
 	if deps.Pusher != nil {
 		tick.Pusher = deps.Pusher
+	}
+	if deps.Buffer != nil {
+		tick.Buffer = deps.Buffer
 	}
 }
 

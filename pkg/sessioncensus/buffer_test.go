@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -31,6 +32,31 @@ func mutableGetter(at time.Time) (libtime.CurrentDateTimeGetter, func(time.Time)
 		}), func(next time.Time) {
 			current = next
 		}
+}
+
+// failFromPusher fails every call from the Nth (1-indexed) onward, so a spec can
+// let a replayed body land and then fail the tick's own body.
+type failFromPusher struct {
+	mu     sync.Mutex
+	calls  int
+	failAt int
+	err    error
+}
+
+func (p *failFromPusher) Push(_ context.Context, _ string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if p.calls >= p.failAt {
+		return p.err
+	}
+	return nil
+}
+
+func (p *failFromPusher) setFailAt(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.failAt = n
 }
 
 var _ = ginkgo.Describe("Buffer", func() {
@@ -211,6 +237,84 @@ var _ = ginkgo.Describe("Tick buffering", func() {
 		gomega.Expect(tick.Tick(ctx)).NotTo(gomega.Succeed())
 
 		gomega.Expect(buffer.Len(ctx)).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("writes the FLUSH line even when this tick's own push then fails", func() {
+		start := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
+		getter, advance := mutableGetter(start)
+		pusher := &failFromPusher{failAt: 1, err: fmt.Errorf("pushgateway unreachable")}
+		buffer := &Buffer{Dir: dir}
+		tick := &Tick{
+			Source: snapshotFunc(func(_ context.Context) (Snapshot, error) {
+				return censusSnapshot("s1", "s2"), nil
+			}),
+			Tokens:      fastTokenReader(),
+			Pusher:      pusher,
+			Buffer:      buffer,
+			LogPath:     logPath,
+			Now:         getter,
+			Interval:    DefaultInterval,
+			PushTimeout: time.Second,
+		}
+
+		gomega.Expect(tick.Tick(ctx)).NotTo(gomega.Succeed())
+		gomega.Expect(buffer.Len(ctx)).To(gomega.Equal(1))
+
+		// The replayed body lands (call 2), the current body does not (call 3);
+		// call 1 was the first tick's failed push.
+		pusher.setFailAt(3)
+		advance(start.Add(3 * time.Minute))
+		gomega.Expect(tick.Tick(ctx)).NotTo(gomega.Succeed())
+
+		lines := readCensusLog(logPath)
+		var flush, fail int
+		for _, line := range lines {
+			if strings.Contains(line, "FLUSH replayed=1") {
+				flush++
+			}
+			if strings.Contains(line, "FAIL") {
+				fail++
+			}
+		}
+		gomega.Expect(flush).To(gomega.Equal(1), "a landed replay must stay recorded when the current push fails")
+		gomega.Expect(fail).To(gomega.Equal(2), "one FAIL for each failed push, including the first tick's")
+		// The replayed entry is gone; the body that just failed took its place.
+		gomega.Expect(buffer.Len(ctx)).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("replays before the snapshot, so an unreadable registry cannot hold a recovery back", func() {
+		getter, advance := mutableGetter(time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC))
+		pusher := &recordingPusher{}
+		buffer := &Buffer{Dir: dir}
+		_, err := buffer.Save(ctx, payloadWith(1797000000))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		readable := true
+		tick := &Tick{
+			Source: snapshotFunc(func(_ context.Context) (Snapshot, error) {
+				if readable {
+					return censusSnapshot("s1", "s2"), nil
+				}
+				return Snapshot{Now: fixedCensusClock}, fmt.Errorf("registry unreadable")
+			}),
+			Tokens:      fastTokenReader(),
+			Pusher:      pusher,
+			Buffer:      buffer,
+			LogPath:     logPath,
+			Now:         getter,
+			Interval:    DefaultInterval,
+			PushTimeout: time.Second,
+		}
+
+		readable = false
+		advance(time.Date(2026, 12, 11, 16, 5, 0, 0, time.UTC))
+		gomega.Expect(tick.Tick(ctx)).NotTo(gomega.Succeed())
+
+		gomega.Expect(pusher.count()).To(gomega.Equal(1), "the buffered body is pushed even though the snapshot failed")
+		gomega.Expect(buffer.Len(ctx)).To(gomega.Equal(0))
+		lines := readCensusLog(logPath)
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("FLUSH replayed=1"))
+		gomega.Expect(lines[len(lines)-1]).To(gomega.ContainSubstring("FAIL registry unreadable"))
 	})
 
 	ginkgo.It("does not buffer when no buffer is wired", func() {

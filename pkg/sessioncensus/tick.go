@@ -98,6 +98,19 @@ func (t *Tick) Run(ctx context.Context) error {
 // Tick runs one census. It is exported so a test drives one pass.
 func (t *Tick) Tick(ctx context.Context) error {
 	now := t.now()
+	// Replay anything the previous ticks could not push FIRST, before any step
+	// that can fail early. A replay is independent of this tick's own snapshot,
+	// and the recovery contract is that the buffer drains on the first tick that
+	// can reach the Pushgateway — gating it behind the snapshot would let an
+	// unrelated vault-read failure hold a replay back another interval.
+	//
+	// The FLUSH line is written here rather than after the push for the same
+	// reason: a replay that landed must stay recorded even when this tick's own
+	// push then fails, and the ok line it precedes cannot be mistaken for one.
+	replayed := t.flush(ctx)
+	if len(replayed) > 0 {
+		t.writeLine(FlushLine(now, replayed))
+	}
 	snap, snapErr := t.snapshot(ctx)
 	if snapErr != nil && len(snap.Sessions) == 0 {
 		// An unreadable registry is not an empty fleet: never push
@@ -116,10 +129,8 @@ func (t *Tick) Tick(ctx context.Context) error {
 		t.writeLine(FailLine(now, err.Error()))
 		return err
 	}
-	// Replay anything the previous ticks could not push BEFORE this tick's body,
-	// so the final write the Pushgateway holds is the newest interval. A replay
-	// that fails leaves the remaining entries in place for the next tick.
-	replayed := t.flush(ctx)
+	// The replay above already ran, so the final write the Pushgateway holds is
+	// this tick's newest interval.
 	if err := t.push(ctx, body); err != nil {
 		// The ok line is deliberately not written: a push that did not land must
 		// not read as a landing.
@@ -128,9 +139,6 @@ func (t *Tick) Tick(ctx context.Context) error {
 		return err
 	}
 	t.writeLine(LogLine(census, snap.Stats, FleetNote(census)))
-	if len(replayed) > 0 {
-		t.writeLine(FlushLine(now, replayed))
-	}
 	return nil
 }
 
