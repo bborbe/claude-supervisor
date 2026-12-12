@@ -417,7 +417,7 @@ func main() {
 	// NotifyContext this used to build: that one registered a handler (suppressing
 	// Go's default SIGTERM) then unregistered it, so the FIRST SIGTERM did nothing
 	// and the daemon only died on the second or a SIGKILL.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	// Both one-shot modes run before the supervisor is built, so they never bind
@@ -504,6 +504,72 @@ func main() {
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
 
+// signalContext returns a context cancelled by SIGINT or SIGTERM, plus a stop
+// func that unregisters the handler.
+//
+// ⚠️ **The handler logs the signal by name before cancelling, and that line is
+// the point.** `launchctl print` reports `last exit code = 0` for every graceful
+// exit, so it cannot tell a deploy restart from a crash-free self-exit, and a
+// restart whose cause is not in this log costs a unified-log excavation that —
+// when the sender left no trace — does not finish. One line here makes every
+// restart attributable to the signal that ended it, which is all a process can
+// observe: the *sender* is not exposed to the receiver, so naming the caller
+// stays out of scope rather than being guessed at.
+//
+// `stop` keeps the contract it replaces: drainAndStop calls it first so a second
+// signal arriving mid-drain cannot re-enter, and it both unregisters the handler
+// and cancels.
+func signalContext() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go cancelOnSignal(cancel, signals, os.Getpid())
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
+// cancelOnSignal logs the received signal and cancels the context.
+//
+// Split out of signalContext so a spec can drive it from a channel. Delivering a
+// real signal to the test process is not an option: Ginkgo installs its own
+// SIGTERM/SIGINT handler, so `syscall.Kill(os.Getpid(), …)` inside a spec is read
+// as a user interrupt and aborts the suite instead of exercising this path.
+func cancelOnSignal(cancel context.CancelFunc, signals <-chan os.Signal, pid int) {
+	sig, ok := <-signals
+	if !ok {
+		return
+	}
+	log.Printf("claude-wrapper received signal %s (%d) pid=%d — stopping",
+		signalName(sig), signalNumber(sig), pid)
+	cancel()
+}
+
+// signalName renders a signal the way an operator reads it in `kill -l`, so a
+// restart's log line says "SIGTERM" rather than the platform's prose
+// ("terminated"), which reads like a status rather than a signal.
+func signalName(sig os.Signal) string {
+	number := signalNumber(sig)
+	switch number {
+	case int(syscall.SIGTERM):
+		return "SIGTERM"
+	case int(syscall.SIGINT):
+		return "SIGINT"
+	}
+	return sig.String()
+}
+
+// signalNumber is the raw number, kept beside the name because a reader matching
+// the line against `kill -l` wants the number, and -1 is an honest "not a
+// syscall.Signal" rather than a plausible-looking zero.
+func signalNumber(sig os.Signal) int {
+	if s, ok := sig.(syscall.Signal); ok {
+		return int(s)
+	}
+	return -1
+}
+
 // serveUntilStopped runs the HTTP server and drains it once the signal arrives.
 //
 // Extracted so main reads as a flag block plus wiring; the ordering inside is the
@@ -526,7 +592,7 @@ func serveUntilStopped(
 		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
-		log.Printf("claude-wrapper listening on %s", listen)
+		log.Printf("claude-wrapper listening on %s pid=%d version=%s", listen, os.Getpid(), version)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen failed: %v", err)
 		}
