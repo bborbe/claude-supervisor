@@ -345,7 +345,19 @@ type Task struct {
 	//
 	// It is deliberately NOT an input to Digest: Digest hashes what a verdict
 	// depends on, and the id is a lookup key, not a fact about the row.
-	ID              string
+	ID string
+	// BodyDerived reports that this row already carries the body-derived fields
+	// (ProgressHash, Met) plus the frontmatter-only DeclaredWait, so a caller need
+	// not read the page.
+	//
+	// It is a flag rather than "ProgressHash != \"\"" because an empty hash is a
+	// real value and an empty Met would be read as "no checkboxes" where the text
+	// path spells "—". Inferring completeness from the values would read an index
+	// that serves neither field as one that serves both.
+	//
+	// Like ID, it is not an input to Digest: it describes how the row was read,
+	// not what the row says.
+	BodyDerived     bool
 	Name            string
 	Status          string
 	Phase           string

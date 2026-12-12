@@ -67,7 +67,24 @@ type VaultAPIRow struct {
 	// as opposed to one a session was observed to be in. The sweep's gate reads
 	// it to tell a deliberate park from a stall, so a consumer that lost it would
 	// report a declared wait as an unexplained one.
-	DeclaredWait string `json:"declared_wait"`
+	//
+	// A POINTER because "the index does not serve this field" and "the page
+	// carries no declared wait" are different answers, and only the first one may
+	// cost a body fetch. Absent is nil; an empty string is a page that declares
+	// nothing.
+	DeclaredWait *string `json:"declared_wait,omitempty"`
+	// ProgressHash and Met are the two body-derived fields the sweep's stuck rule
+	// and its checkbox label read. They are served on the list projection only
+	// since the list-fields change; before that a consumer had to fetch each
+	// page's body, which cost one request per admitted row.
+	//
+	// Pointers for the same reason as DeclaredWait: nil means this index predates
+	// the fields, so the consumer must still fetch the body. An empty string is a
+	// real answer (a page with no `# Progress` hashes to a real value, and a page
+	// with no checkboxes reports "—" rather than empty), so emptiness cannot
+	// stand in for absence.
+	ProgressHash *string `json:"progress_hash,omitempty"`
+	Met          *string `json:"met,omitempty"`
 	// MetricsSessionIDs is every `metrics_sessions[].session_id`, in file order.
 	//
 	// ⚠️ Load-bearing, and it was the gap the attention-controller conversion hit:

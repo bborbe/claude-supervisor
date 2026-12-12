@@ -53,6 +53,21 @@ type TaskRow struct {
 	// DeferDate and DeclaredWait are the page's frontmatter scalars, unquoted.
 	DeferDate    string
 	DeclaredWait string
+	// ProgressHash and Met are the two body-derived fields. They are populated
+	// only when the index serves them on the list projection, which BodyDerived
+	// reports.
+	//
+	// ⚠️ BodyDerived is a SEPARATE flag rather than "ProgressHash != \"\"" because
+	// an empty ProgressHash is a real value — the hash of a page with no
+	// `# Progress` — and an empty Met would mean "no checkboxes", which the text
+	// path spells "—". Inferring completeness from the values would read an
+	// index that does not serve them as one that does, and the row would arrive
+	// with two blank fields and no body fetch to fill them.
+	ProgressHash string
+	Met          string
+	// BodyDerived reports that this row already carries every field a body read
+	// would supply, so a caller need not fetch the page.
+	BodyDerived bool
 	// Mtime is when the page was last modified.
 	//
 	// ⚠️ From an index it is the index's COPY of the file mtime, so a stale index
@@ -88,6 +103,9 @@ func TaskFromRow(row TaskRow) Task {
 		BlockedBy:       row.BlockedBy,
 		DeferDate:       row.DeferDate,
 		DeclaredWait:    row.DeclaredWait,
+		ProgressHash:    row.ProgressHash,
+		Met:             row.Met,
+		BodyDerived:     row.BodyDerived,
 		Mtime:           row.Mtime,
 	}
 }

@@ -219,6 +219,18 @@ func (s *SharedReads) tracked(
 		if !admits(memberSet, page.task) {
 			continue
 		}
+		// ⚠️ A row that already carries the body-derived fields needs no fetch —
+		// the same rule ResolveTracked applies, and the one that turns a per-row
+		// request into one request per vault.
+		if page.task.BodyDerived {
+			task := page.task
+			task.SessionIDs = slices.Clone(task.SessionIDs)
+			task.Goals = slices.Clone(task.Goals)
+			task.BlockedBy = slices.Clone(task.BlockedBy)
+			task.BlockedByUnmet = slices.Clone(task.BlockedByUnmet)
+			tracked = append(tracked, task)
+			continue
+		}
 		// The source enriches the shallow row: the page endpoint serves neither the
 		// filename nor the mtime, so those come from the row already in hand.
 		task, found, err := s.tasks.TaskByID(ctx, vault, page.task)

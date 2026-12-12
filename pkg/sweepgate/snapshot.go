@@ -144,6 +144,16 @@ func ResolveTracked(ctx context.Context, tasks TaskSource, vault string, members
 		if !admits(memberSet, shallow) {
 			continue
 		}
+		// ⚠️ A row that already carries the body-derived fields needs no fetch.
+		// That is the whole point of serving them on the list: one request for the
+		// vault instead of one per admitted row. The flag is what decides, not the
+		// values — an empty ProgressHash is a real hash and an empty Met would be
+		// read as "no checkboxes", so inferring completeness from them would fetch
+		// bodies forever on a vault of empty pages.
+		if shallow.BodyDerived {
+			tracked = append(tracked, shallow)
+			continue
+		}
 		task, found, err := tasks.TaskByID(ctx, vault, shallow)
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "read tracked task %s", shallow.Name)

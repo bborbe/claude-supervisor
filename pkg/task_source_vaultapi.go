@@ -100,7 +100,14 @@ func taskRowFromAPIRow(row VaultAPIRow) sweepgate.TaskRow {
 		Goals:             wikilinkNames(row.Goals),
 		BlockedBy:         wikilinkNames(row.BlockedBy),
 		DeferDate:         row.DeferDate,
-		DeclaredWait:      row.DeclaredWait,
+		DeclaredWait:      derefString(row.DeclaredWait),
+		ProgressHash:      derefString(row.ProgressHash),
+		Met:               derefString(row.Met),
+		// Complete only when the index served BOTH body-derived fields. One
+		// without the other is a partial projection, and a row that claimed
+		// completeness there would render a blank `met` and a stuck rule reading
+		// an empty hash — the silent-wrong answer this flag exists to prevent.
+		BodyDerived: row.ProgressHash != nil && row.Met != nil,
 	}
 	if row.UpdatedAt != nil {
 		taskRow.Mtime = *row.UpdatedAt
@@ -153,3 +160,15 @@ func vaultNameFromPath(ctx context.Context, vaultPath string) (string, error) {
 
 // compile-time assertion: the index-backed reader satisfies the sweep's seam.
 var _ sweepgate.TaskSource = (*VaultAPITaskSource)(nil)
+
+// derefString reads an optional string the index may not serve.
+//
+// nil is "this index predates the field" and reads as empty, which is the same
+// answer a page carrying no value gives. The distinction that matters is made by
+// BodyDerived, not here.
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}

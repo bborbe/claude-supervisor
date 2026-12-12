@@ -318,3 +318,63 @@ var _ = ginkgo.Describe("the source is authoritative, not the disk", func() {
 		gomega.Expect(tracked[0].Phase).To(gomega.Equal("done"))
 	})
 })
+
+var _ = ginkgo.Describe("a list row that carries the body-derived fields costs no fetch", func() {
+	ctx := context.Background()
+
+	// This is the consumer half of the list-projection change: when the index
+	// serves progress_hash and met on the list, the sweep must stop asking for
+	// each page. The assertion is `pageCalls == 0` rather than a timing, because a
+	// fetch that is merely fast still multiplies by the tracked-set size — 195
+	// requests for `Echo Sky Run` — and that is what SC4 measures.
+	ginkgo.It("makes zero page calls and still carries the fields", func() {
+		source := &stubTaskSource{
+			rows: []Task{{
+				ID:           "a",
+				Name:         "Next Task",
+				Status:       "in_progress",
+				Goals:        []string{"Parity Goal"},
+				ProgressHash: "abc123",
+				Met:          "1/2",
+				DeclaredWait: "external CI pipeline",
+				BodyDerived:  true,
+			}},
+		}
+
+		tracked, err := ResolveTracked(ctx, source, fixtureVault(), []string{"Parity Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(source.pageCalls).To(gomega.Equal(0),
+			"a complete list row must not cost a body fetch")
+		gomega.Expect(tracked).To(gomega.HaveLen(1))
+		gomega.Expect(tracked[0].ProgressHash).To(gomega.Equal("abc123"))
+		gomega.Expect(tracked[0].Met).To(gomega.Equal("1/2"))
+		gomega.Expect(tracked[0].DeclaredWait).To(gomega.Equal("external CI pipeline"))
+	})
+
+	ginkgo.It("still fetches when the index serves neither field", func() {
+		// The other direction: an index that predates the fields must keep the
+		// per-row fetch, or the rows arrive with a blank hash and a blank `met` and
+		// the stuck rule reads an empty fingerprint as "no progress".
+		source := &stubTaskSource{
+			rows: []Task{{
+				ID:     "a",
+				Name:   "Next Task",
+				Status: "in_progress",
+				Goals:  []string{"Parity Goal"},
+			}},
+			pages: map[string]TaskPage{
+				"a": {
+					Frontmatter: map[string]any{"status": "in_progress", "goals": []any{"[[Parity Goal]]"}},
+					Body:        "---\n---\n\n# Success Criteria\n\n- [x] done\n",
+				},
+			},
+		}
+
+		tracked, err := ResolveTracked(ctx, source, fixtureVault(), []string{"Parity Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(source.pageCalls).To(gomega.Equal(1),
+			"an incomplete row must still be fetched")
+		gomega.Expect(tracked).To(gomega.HaveLen(1))
+		gomega.Expect(tracked[0].Met).To(gomega.Equal("1/1"))
+	})
+})
