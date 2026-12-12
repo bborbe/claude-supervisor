@@ -83,6 +83,43 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		assertParity("buckets")
 	})
 
+	// The document's stable fields: counts, saturation and row tallies. The
+	// live-derived fields (ages, details, exit_record) are excluded.
+	ginkgo.It("matches the JSON document's stable fields", func() {
+		dir, err := filepath.Abs("../../testdata/fleet-board/buckets")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		t := ginkgo.GinkgoT()
+		t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+		t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
+		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
+		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
+		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+
+		var out bytes.Buffer
+		ctx := context.Background()
+		gomega.Expect(fleetboard.Run(
+			ctx,
+			fleetboard.Options{Mode: fleetboard.ModeJSON, StuckMin: 20},
+			fleetboard.DefaultSources(ctx, 20),
+			&out, &out,
+		)).To(gomega.Succeed())
+
+		var got map[string]any
+		gomega.Expect(json.Unmarshal(out.Bytes(), &got)).To(gomega.Succeed())
+
+		raw, err := os.ReadFile(filepath.Join(dir, "expected-json.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var want map[string]any
+		gomega.Expect(json.Unmarshal(raw, &want)).To(gomega.Succeed())
+
+		for _, key := range []string{
+			"counts", "unblocks_counts", "saturation",
+			"registry_count", "row_count", "tree_rows",
+		} {
+			gomega.Expect(got[key]).To(gomega.Equal(want[key]), "field %s", key)
+		}
+	})
+
 	// R1 and R2: an unreadable registry is a refusal, not an empty fleet.
 	ginkgo.It("refuses an unreadable registry in both modes, as the Python does", func() {
 		t := ginkgo.GinkgoT()
