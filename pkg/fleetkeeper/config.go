@@ -92,7 +92,7 @@ func defaultFleetKeeperDir(lookup func(string) (string, bool)) string {
 	if base, ok := lookup("XDG_STATE_HOME"); ok && base != "" {
 		return filepath.Join(base, "claude-supervisor", "fleet-keeper")
 	}
-	return "~/.local/state/claude-supervisor/fleet-keeper"
+	return expandUser("~/.local/state/claude-supervisor/fleet-keeper")
 }
 
 // ConfigFromEnv reads the Python module's environment overrides. Like Python's
