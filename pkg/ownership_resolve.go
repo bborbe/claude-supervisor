@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
@@ -255,4 +256,143 @@ func runLoopState(
 		return LoopStateUnreadable, ""
 	}
 	return state, detail
+}
+
+// handsUpReasons are the cannot-tell reasons whose CAUSE proves no keeper is
+// running, so the goal→topic walk may continue. loop-unarmed is a hole, not a
+// keeper; loop-wrong-branch is a record on another tier. Everything else stops
+// the walk — loop-sleeping is deliberately not running and will re-arm, and the
+// failed reads are the case "never hand over on a failed read" exists for.
+var handsUpReasons = []string{"loop-unarmed", "loop-wrong-branch"}
+
+// OfSubject resolves a subject named by the caller, reading its page and its
+// loop.
+//
+// "Could not read it" is cannot-tell, never not-owner, at both hops: not-owner
+// licenses handing the subject to another keeper, so answering it because a
+// folder or page would not open is precisely the second writer this module
+// withholds. Only a page that was READ and records no session is not-owner
+// (no-session), and only a folder that is genuinely absent is a known absence.
+func OfSubject(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+	topicsDir string,
+) Ownership {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" {
+		loop, _ := runLoopState(ctx, probes, subject, branch, vault)
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", why}
+	}
+	if path == "" {
+		loop, detail := runLoopState(ctx, probes, subject, branch, vault)
+		verdict, reason := VerdictOf(SessionVerdictNone, loop)
+		if detail == "" {
+			detail = fmt.Sprintf("no page for %s under %s", subject, branch)
+		}
+		own := Ownership{verdict, reason, SessionVerdictNone, loop, "", detail}
+		if branch == "goal" {
+			return goalFallback(ctx, probes, vault, subject, own, topicsDir)
+		}
+		return own
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !utf8.Valid(data) {
+		loop, _ := runLoopState(ctx, probes, subject, branch, vault)
+		detail := fmt.Sprintf("%s is unreadable (%v)", path, err)
+		if err == nil {
+			detail = fmt.Sprintf("%s is unreadable (invalid UTF-8)", path)
+		}
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", detail}
+	}
+	own := OfPage(ctx, probes, ownership.Frontmatter(string(data)), subject, branch, vault)
+	if branch == "goal" {
+		return goalFallback(ctx, probes, vault, subject, own, topicsDir)
+	}
+	return own
+}
+
+// goalFallback returns the goal's own answer, or the declaring topic's when the
+// goal has no live manager. The walk is goal manager → declaring topic → fleet,
+// and it stops at the first live tier.
+//
+// A goal manager that owns keeps the goal even when no topic manager is running
+// at all — that is the partial tree the operator made first-class, and it is why
+// the goal page is read before the topic rather than after it.
+//
+// cannot-tell falls through only when its cause proves no keeper is running
+// (handsUpReasons). Every other cannot-tell is an unmeasurable or
+// deliberately-not-running manager, and walking up would hand the subject to a
+// second keeper over a manager that may be live.
+func goalFallback(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goal string,
+	own Ownership,
+	topicsDir string,
+) Ownership {
+	if own.IsOwner() {
+		return own
+	}
+	if own.IsCannotTell() && !containsString(handsUpReasons, own.Reason) {
+		return own
+	}
+	topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+	if why != "" {
+		return Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, own.Loop, "", why}
+	}
+	if topic != "" {
+		return OfSubject(ctx, probes, vault, topic, "topic", topicsDir, "")
+	}
+	return own
+}
+
+// PageOwnership returns the subject's OWN page verdict, with no fallback walk.
+//
+// OfSubject(branch="goal") answers with the declaring topic when the goal's own
+// manager does not own, so it cannot tell a caller WHICH rung answered. The
+// keeper resolver needs that distinction, so it reads the page directly and
+// walks the rungs itself.
+//
+// A missing page is still an Ownership, never nil: a keeper walk must record
+// that rung so the caller can NAME the dangling link it walked past. A page that
+// exists but cannot be read is cannot-tell/page-unreadable, with the path in
+// detail.
+//
+// ⚠️ An unreadable FOLDER is NOT the same answer here: the source reads it as
+// `verdict_of(NONE, loop)` with the reason in detail — usually not-owner when
+// the loop is readable — because this helper only reports the rung, and the
+// keeper walk is what decides whether to continue. The port matches that.
+func PageOwnership(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+) Ownership {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" || path == "" {
+		loop, detail := runLoopState(ctx, probes, subject, branch, vault)
+		verdict, reason := VerdictOf(SessionVerdictNone, loop)
+		d := why
+		if d == "" {
+			d = detail
+		}
+		if d == "" {
+			d = fmt.Sprintf("no page for %s under %s", subject, branch)
+		}
+		return Ownership{verdict, reason, SessionVerdictNone, loop, "", d}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !utf8.Valid(data) {
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, SessionVerdictNone, "", path}
+	}
+	return OfPage(ctx, probes, ownership.Frontmatter(string(data)), subject, branch, vault)
 }

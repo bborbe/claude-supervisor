@@ -97,6 +97,30 @@ Add it to `CredentialRead` or to a deny guard in `registry.go`. A deny is
 unconditional: it wins over every allow in the chain, which is what makes it the
 right tool for a safety rule.
 
+**The unbounded-loop rule is the worked example, and it names the trap.** A shape the
+tree does not model is *not* refused: `CompoundTreeAllows` returns
+`errCompoundUnmodelled`, `Evaluate` maps a non-allow to an empty `Decision`, and the
+call falls through to the permission prompt — so `while true; do …; done` was
+answerable, and an approved loop then outlived its session by days (eleven of them,
+2026-12-12, up to 2 d 4 h). `UnboundedLoopGuard` turns that shape into a
+`DenyDecision`, and its text names the replacement: `~/.claude/scripts/wait-bounded.sh
+<seconds> <condition-command>`, installed beside the binary by `install-hook.sh`.
+
+Two rules that example earned:
+
+- **Decide on the parsed tree, never on a substring.** `echo 'while true'` and
+  `grep -n 'while true' f` are mentions, and the bounded word-list
+  `for f in a b; do …; done` is the one in-shell form the tree allows. A guard that
+  denies the words, or every command whose first token is `while`/`until`/`for`,
+  breaks working commands while passing the deny probes.
+- **Nil-check every node in a walker.** A `syntax.Command` field the parser leaves
+  unset is a *typed* nil, so the type switch matches it and the field dereference
+  panics. The hook is registered `hook || exit 2`, so one panic refuses **every tool
+  call in every session on the machine** — a worse outage than the defect being
+  fixed. `if [ -f x ]; then ls; fi` did exactly that during this guard's first build;
+  the unit table missed it because its `if` case returned early on a nested loop and
+  never reached `Else`.
+
 ## Prove it
 
 ```bash
@@ -104,9 +128,14 @@ make precommit                      # tidy, gofmt, goimports, golangci-lint, go 
 DRY_RUN=1 ./scripts/install-hook.sh # build + smoke gate, no swap
 ```
 
-The smoke gate is the same set of probes the real install runs: 3 allow, 3 pass,
-2 deny, 1 malformed payload that must exit 2. It is deliberately independent of the
-operator's allow list, so it tests the binary rather than the settings file.
+The smoke gate is the same set of probes the real install runs: 6 allow, 4 pass,
+5 deny, 1 malformed payload that must exit 2. The deny and pass probes are
+deliberately independent of the operator's allow list, so they test the binary rather
+than the settings file; the allow probes rely on `ls`, `echo` and `grep` being
+allowlisted, which is what they assert against the live rules. One pass probe is a
+regression lock rather than a rule: `if [ -f x ]; then ls; fi` crashes a walker that
+does not nil-check its nodes, and a panic exits 2 — which the smoke reads as deny, so
+it fails the install.
 
 Beyond the smoke gate, four instruments live in `~/.claude/state/hook-parity/` and
 each answers a different question:
