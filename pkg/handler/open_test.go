@@ -251,6 +251,9 @@ type openTestFixture struct {
 	runner    *openFakeRunner
 	scripts   *openFakeScripts
 	surface   *pkg.OpenSurface
+	// answerPathCalls counts the in-process answer-path checks, so a spec can
+	// assert the probe ran — or was skipped — without a script.
+	answerPathCalls int
 }
 
 func newOpenTestFixture(dir string) *openTestFixture {
@@ -280,17 +283,20 @@ func newOpenTestFixture(dir string) *openTestFixture {
 	}
 	f.surface = &pkg.OpenSurface{
 		Executor: pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
-			Vaults:           f.vaults,
-			Registry:         f.registry,
-			Panes:            f.panes,
-			RoleMap:          f.roleMap,
-			Tabs:             f.tabs,
-			TabOpener:        f.tabOpener,
-			Headless:         f.headless,
-			Runner:           f.runner,
-			Scripts:          f.scripts,
-			AnswerPathScript: "/scripts/answer-path-check.py",
-			Logf:             func(string, ...any) {},
+			Vaults:    f.vaults,
+			Registry:  f.registry,
+			Panes:     f.panes,
+			RoleMap:   f.roleMap,
+			Tabs:      f.tabs,
+			TabOpener: f.tabOpener,
+			Headless:  f.headless,
+			Runner:    f.runner,
+			Scripts:   f.scripts,
+			AnswerPathCheck: func(string) (bool, string) {
+				f.answerPathCalls++
+				return true, ""
+			},
+			Logf: func(string, ...any) {},
 		}),
 		Vaults: f.vaults,
 	}
