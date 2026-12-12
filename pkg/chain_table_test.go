@@ -42,7 +42,12 @@ const (
 
 var (
 	chainColumns     = []string{"Level", "Opened by", "Kept alive by", "Mechanism", "Guard"}
-	artifactPrefixes = []string{"scripts/", "commands/", "agents/"}
+	// `pkg/` is included because the keepers are moving from scripts into the Go
+	// daemon: the worker leg is `pkg/worker_keepalive_decider.go` since the
+	// worker-keepalive port, and a row naming it is naming a real artifact. The
+	// existence check still proves the path resolves, so the prefix list stays a
+	// pre-filter rather than the verdict.
+	artifactPrefixes = []string{"scripts/", "commands/", "agents/", "pkg/"}
 	emptyCells       = map[string]bool{"": true, "—": true, "–": true, "-": true}
 	backtickToken    = regexp.MustCompile("`([^`]+)`")
 	separatorRow     = regexp.MustCompile(`^\|[\s:|-]+\|$`)
