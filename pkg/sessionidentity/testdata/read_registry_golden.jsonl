@@ -1,0 +1,6 @@
+{"name": "empty-dir", "files": {}, "want_ok": true, "want_keys": []}
+{"name": "dead-pid", "files": {"1.json": "{\"sessionId\":\"s1\",\"pid\":999999,\"procStart\":\"Wed Sep 30 17:18:21 2026\"}"}, "want_ok": true, "want_keys": ["s1"], "want_alive": {"s1": false}, "note": "a dead pid is DECIDED, so false — not nil"}
+{"name": "truncated-alongside-good", "files": {"1.json": "{\"sessionId\":", "2.json": "{\"sessionId\":\"s2\",\"pid\":999999}"}, "want_ok": true, "want_keys": ["s2"], "want_alive": {"s2": false}, "note": "the half-written entry is skipped, the good one survives"}
+{"name": "duplicate-id-collapses", "files": {"1.json": "{\"sessionId\":\"s1\",\"pid\":999999}", "2.json": "{\"sessionId\":\"s1\",\"pid\":999998}"}, "want_ok": true, "want_keys": ["s1"], "note": "the dict view COLLAPSES two files claiming one id; ReadEntries preserves them"}
+{"name": "non-dict-list", "files": {"1.json": "[1,2]"}, "want_ok": true, "want_keys": [], "divergence": "Python APPENDS the non-dict record; readJSON cannot hold a list in map[string]any so it SKIPS it. ok=false is unreachable for this shape, so the assertion is only that nothing is returned — recorded, not hidden"}
+{"name": "missing-dir", "files": null, "want_ok": false, "want_keys": []}

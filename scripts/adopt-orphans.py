@@ -39,8 +39,10 @@ comes from `~/.claude/state/worker-manager/<sid>.json`, written by the recording
 subject's work is not to be picked up. Adoption would hand its stranded workers to a new
 owner and re-open exactly that work by another door, so the row is skipped before the claim
 is attempted and printed as `skipped: manager <sid8> — subject "<subject>" stood down
-(<marker>)`. The marker read is `manager-liveness.is_subject_stopped()` -- the one reader,
-shared with `open-queue.py`, never a second copy of the path.
+(<marker>)`. The marker read is `claude-wrapper manager-liveness --json`'s `stopped`
+field -- the one reader, shared with `open-queue.py`, never a second copy of the path.
+That field is computed from the marker file alone (`pkg/managerliveness/json.go`); the
+Python `is_subject_stopped()` helper prefers the page's `running` but has no live caller.
 
 ⚠️ **Liveness is registry ∪ heartbeat, and the worker must be LIVE.** The registry is
 pid-keyed and cannot see a headless in-process worker; the heartbeat store covers exactly
@@ -84,7 +86,7 @@ OWNERSHIP_SCRIPT = os.path.join(_HERE, "ownership-claim.py")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
 #: stand-down marker read. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 #: The manager tier's branches, in probe order — the set `manager-liveness --json`

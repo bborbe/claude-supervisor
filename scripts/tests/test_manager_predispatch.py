@@ -999,6 +999,44 @@ class TestLiveness(Base):
         _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
         return self.m.digest_of(payload["tracked"])
 
+    def test_a_flag_landing_moves_the_digest(self):
+        """A newly flagged, approved or reassigned row is work to START — never a skip.
+
+        ⚠️ Fails on the digest before this input was hashed: `flag`, `flag_set_by`,
+        `approved_at` and `assignee` were outside `digest_of`, so a row an operator had
+        just flagged left the digest identical and the act leg skipped its goal for as
+        long as nothing else moved.
+
+        ⚠️ An age bound was tried instead and removed — a `FROZEN` goal never runs
+        `--save`, so its record ages and the bound fires on exactly the steady-state quiet
+        goals the gate exists for, re-sweeping them every interval. The complete digest is
+        what makes a permanent `FROZEN` safe.
+        """
+        self.task("ATask")
+        _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+        before = self.m.digest_of(payload["tracked"])
+        with open(os.path.join(self.vault, "25 Tasks", "ATask.md"), encoding="utf-8") as fh:
+            original = fh.read()
+        # Every one of the four, not just `flag`: they were hashed together and a later
+        # edit that drops one from `digest_of` would otherwise pass on the others.
+        for field, value in (
+            ("flag", "true"),
+            ("flag_set_by", "operator"),
+            ("approved_at", '"2026-12-12T00:00:00+01:00"'),
+            ("assignee", "bborbe"),
+        ):
+            self.write(
+                "25 Tasks/ATask.md",
+                original.replace(
+                    "phase: execution\n", "phase: execution\n%s: %s\n" % (field, value), 1
+                ),
+            )
+            _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+            after = self.m.digest_of(payload["tracked"])
+            self.assertNotEqual(
+                before, after, "a `%s` landing did not move the digest" % field
+            )
+
     def test_dead_worker_moves_the_digest(self):
         """A worker dying is a change — it must never be swallowed."""
         live = self.digest_with("s-live")

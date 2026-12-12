@@ -406,7 +406,7 @@ FRESH_PROMPT = "/supervisor:fleet-loop"
 # does not resolve — both restart executors would fail closed and never restart anything. The
 # pre-migration code used `sys.executable` + an absolute script path for exactly this reason.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 #: How long the dead session's transcript must have been silent before a resume may run.

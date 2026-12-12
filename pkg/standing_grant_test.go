@@ -15,22 +15,15 @@ import (
 
 var _ = ginkgo.Describe("standing grants at the park site", func() {
 	var (
-		ctx     context.Context
-		dir     string
-		scripts *fakeScriptRunner
-		guard   PermissionTierGuard
+		ctx   context.Context
+		dir   string
+		guard PermissionTierGuard
 	)
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		dir = ginkgo.GinkgoT().TempDir()
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			permissionTierTestScript: managerTierProbe(),
-		}}
-		guard = PermissionTierGuard{
-			Scripts:              scripts,
-			PermissionTierScript: permissionTierTestScript,
-		}
+		guard = PermissionTierGuard{}
 	})
 
 	writeGrant := func(name string, body string) {
@@ -149,19 +142,21 @@ var _ = ginkgo.Describe("standing grants at the park site", func() {
 
 		// SC2: a hand-written store entry cannot release an operator-only action.
 		ginkgo.It("refuses an operator-tier call even with a matching store file", func() {
-			scripts.results[permissionTierTestScript] = operatorTierProbe()
-			writeGrant("execute-goal.json", skillGrant("execute-goal", "abc123"))
+			writeGrant("secret.json", `{"key":"secret","tool":"Bash","input":"cat ~/.netrc","card_id":"c1"}`)
 			_, ok := standingGrantAllows(
-				ctx, NewStandingGrantStore(dir), guard, skillQuestion(),
+				ctx, NewStandingGrantStore(dir), guard,
+				Question{RequestID: "r1", ToolName: "Bash", Input: map[string]any{"command": "cat ~/.netrc"}},
 			)
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})
 
-		// A guard that could not run must not release: Refusal fails closed.
-		ginkgo.It("refuses when the tier guard is unwired", func() {
-			writeGrant("execute-goal.json", skillGrant("execute-goal", "abc123"))
+		// A grant whose live call classifies `operator` is never released: the store
+		// file is a local fact, and the classifier is the gate.
+		ginkgo.It("refuses a grant whose live call classifies operator", func() {
+			writeGrant("secret.json", `{"key":"secret","tool":"Bash","input":"cat ~/.netrc","card_id":"c1"}`)
 			_, ok := standingGrantAllows(
-				ctx, NewStandingGrantStore(dir), PermissionTierGuard{}, skillQuestion(),
+				ctx, NewStandingGrantStore(dir), PermissionTierGuard{},
+				Question{RequestID: "r1", ToolName: "Bash", Input: map[string]any{"command": "cat ~/.netrc"}},
 			)
 			gomega.Expect(ok).To(gomega.BeFalse())
 		})

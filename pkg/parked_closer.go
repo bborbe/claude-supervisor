@@ -104,6 +104,27 @@ func LastCloser(path string) string {
 	return closer
 }
 
+// CloserFromTranscript is `closer_from_transcript()`: the closer LINE a
+// session's transcript tail carries, or "".
+//
+// It is LastCloser plus the dialect extraction, and it exists so the close path
+// has ONE definition of "a closer" rather than a third parser. LastCloser answers
+// "what is the last text"; closerLines answers "which line of it is the closer".
+//
+// ⚠️ Scope, stated rather than implied: this returns the `👤 You:` line when the
+// block carries one, else the `⏰ Next:` line, else "". Those are the two shapes
+// the gate check keys on. The Python's `_closer_line` also falls back to a resume
+// block and a `📌` / `⏰ Ends:` panel; neither is produced here, and a consumer
+// that needs them must ask for them explicitly rather than read this as the full
+// dialect set.
+func CloserFromTranscript(path string) string {
+	you, next := closerLines(LastCloser(path))
+	if you != "" {
+		return you
+	}
+	return next
+}
+
 // lastCloserText returns the session's last closer text and whether the file
 // could be read at all.
 //

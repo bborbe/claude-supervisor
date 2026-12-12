@@ -21,7 +21,6 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.dirname(_HERE)
 _SCRIPT = os.path.join(_SCRIPTS, "fleet-register.py")
-_PROBE = os.path.join(_SCRIPTS, "answer-path-check.py")
 _LIVENESS = os.path.join(_SCRIPTS, "manager-liveness.py")
 
 
@@ -32,20 +31,18 @@ def load():
     return mod
 
 
-def load_probe(manager_dir):
-    """The REAL consumer, pointed at the same registration dir.
+def probe_env(manager_dir):
+    """The env the REAL consumer reads, pointed at the same registration dir.
 
     ⚠️ The reach dir is pinned to a tempdir for the same reason the registration dir is:
-    the probe resolves it at import, so an ambient `SUPERVISOR_ANSWER_REACH_DIR` would let a
-    real reach on this machine satisfy a test that means to prove the *registration* shape.
+    an ambient `SUPERVISOR_ANSWER_REACH_DIR` would let a real reach on this machine satisfy
+    a test that means to prove the *registration* shape.
     """
-    os.environ["WORKER_MANAGER_STATE_DIR"] = manager_dir
-    os.environ.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
-    os.environ["SUPERVISOR_ANSWER_REACH_DIR"] = os.path.join(manager_dir, "reach")
-    spec = importlib.util.spec_from_file_location("answer_path_check", _PROBE)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    env = dict(os.environ)
+    env["WORKER_MANAGER_STATE_DIR"] = manager_dir
+    env.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
+    env["SUPERVISOR_ANSWER_REACH_DIR"] = os.path.join(manager_dir, "reach")
+    return env
 
 
 class FleetRegister(unittest.TestCase):
@@ -107,20 +104,20 @@ class FleetRegister(unittest.TestCase):
         # both suites green while the probe refused every fleet spawn — the failure this PR
         # repairs. So: run the real writer, then the real consumer.
         self.mod.write_registration("sid-1", "v", directory=self.dir)
-        probe = load_probe(self.dir)
+        env = probe_env(self.dir)
         state = tempfile.mkdtemp()
-        os.environ["MANAGER_LIVENESS_STATE_DIR"] = state
+        env["MANAGER_LIVENESS_STATE_DIR"] = state
         try:
             subprocess.run(
-                [os.environ.get("CLAUDE_WRAPPER_BIN") or probe.CLAUDE_WRAPPER,
+                [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
                  "manager-liveness", "--arm", "--subject", "Fleet Manager",
                  "--branch", "fleet", "--interval", "900"],
-                check=True, capture_output=True,
+                check=True, capture_output=True, env=env,
             )
             # ⚠️ Since stage 2 the loop state alone is not enough: the probe also requires a
             # fresh wrapper reach, so this seam has to seed one or it proves the registration
             # by failing at a check the registration was never about.
-            reach_dir = os.environ["SUPERVISOR_ANSWER_REACH_DIR"]
+            reach_dir = env["SUPERVISOR_ANSWER_REACH_DIR"]
             os.makedirs(reach_dir, exist_ok=True)
             with open(os.path.join(reach_dir, "sid-1.wrapper.json"), "w", encoding="utf-8") as fh:
                 fh.write(json.dumps({
@@ -129,9 +126,15 @@ class FleetRegister(unittest.TestCase):
                     "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                     "outcome": "http-404",
                 }))
-            ok, subject, branch, detail = probe.check("sid-1")
-            self.assertTrue(ok, detail)
-            self.assertEqual((subject, branch), ("Fleet Manager", "fleet"))
+            # The consumer is the Go subcommand — the Python probe it replaced is gone.
+            done = subprocess.run(
+                [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
+                 "answer-path-check", "--session-id", "sid-1", "--json"],
+                capture_output=True, text=True, env=env,
+            )
+            payload = json.loads(done.stdout)
+            self.assertTrue(payload["ok"], payload.get("detail"))
+            self.assertEqual((payload["subject"], payload["branch"]), ("Fleet Manager", "fleet"))
         finally:
             os.environ.pop("MANAGER_LIVENESS_STATE_DIR", None)
 

@@ -16,12 +16,14 @@ import (
 type recordingTurnSender struct {
 	mutex sync.Mutex
 	sent  []string
+	texts []string
 }
 
-func (s *recordingTurnSender) Send(_ context.Context, id string, _ string) error {
+func (s *recordingTurnSender) Send(_ context.Context, id string, text string) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.sent = append(s.sent, id)
+	s.texts = append(s.texts, text)
 	return nil
 }
 
@@ -29,6 +31,12 @@ func (s *recordingTurnSender) sentIDs() []string {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return append([]string(nil), s.sent...)
+}
+
+func (s *recordingTurnSender) sentTexts() []string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return append([]string(nil), s.texts...)
 }
 
 type staticRoster struct {
@@ -206,6 +214,59 @@ var _ = ginkgo.Describe("ParkWake", func() {
 
 		gomega.Expect(recorder.records).To(gomega.HaveLen(1))
 		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("names the worker and claims the spawn when the spawner is the recipient", func() {
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{"manager-1": {}},
+		)
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(sender.sentIDs()).To(gomega.Equal([]string{"manager-1"}))
+		gomega.Expect(recorder.records[0].Reason).To(gomega.BeEmpty())
+		texts := sender.sentTexts()
+		gomega.Expect(texts).To(gomega.HaveLen(1))
+		gomega.Expect(texts[0]).To(gomega.ContainSubstring("a worker you spawned"))
+		gomega.Expect(texts[0]).To(gomega.ContainSubstring("gate-1"))
+	})
+
+	ginkgo.It("does not claim the spawn for a fleet-fallback recipient and records why it fell back", func() {
+		// Measured 2026-12-11: a fleet manager woken with "a worker you spawned" refused
+		// every one of the four wakes it received, because the ledger named a different
+		// spawner and its own-park-check therefore answered REFUSE. The text must not make
+		// that claim, and the record must say why the fallback happened — `Result` alone
+		// reads `delivered` either way, which is what made the original diagnosis wrong.
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: parent()}},
+			map[string]struct{}{}, // the recorded spawner is not live
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(sender.sentIDs()).To(gomega.Equal([]string{"fleet-mgr"}))
+		gomega.Expect(recorder.records[0].Result).To(gomega.Equal(ParkWakeDelivered))
+		gomega.Expect(recorder.records[0].Reason).To(gomega.Equal(ParkWakeDeadManager))
+		texts := sender.sentTexts()
+		gomega.Expect(texts).To(gomega.HaveLen(1))
+		gomega.Expect(texts[0]).ToNot(gomega.ContainSubstring("a worker you spawned"))
+		gomega.Expect(texts[0]).To(gomega.ContainSubstring(ParkWakeDeadManager))
+	})
+
+	ginkgo.It("records the unrecorded reason on a fleet fallback", func() {
+		unrecorded := ParentSessionUnrecorded
+		wake := newWake(
+			[]AgentRow{{SessionID: "worker-1", ParentSession: &unrecorded}},
+			map[string]struct{}{"manager-1": {}},
+		)
+		wake.ExpectedTier = stubAnswerTier{expected: "fleet-mgr", tier: "fleet"}
+
+		gomega.Expect(wake.Wake(ctx, "worker-1", "gate-1")).To(gomega.Succeed())
+
+		gomega.Expect(recorder.records[0].ManagerID).To(gomega.Equal("fleet-mgr"))
+		gomega.Expect(recorder.records[0].Reason).To(gomega.Equal(ParkWakeUnrecorded))
 	})
 
 	ginkgo.It("still wakes the recorded parent when the resolver answered cannot-tell", func() {

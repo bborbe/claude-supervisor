@@ -1252,7 +1252,7 @@ class UnroutableHandover(unittest.TestCase):
     def test_an_unroutable_row_hands_over_the_store_keyed_answer_command(self):
         """The handover half: the STORE id, since that is what the endpoint resolves."""
         rendered = wnm.row(self.BORROWED, self.SPAWNER_PANE, "d", self.SPAWNER_REG)
-        self.assertIn("attention-answer.py answer 0f701f0b4b654e3338dcc97d9be8b314", rendered)
+        self.assertIn("claude-wrapper attention-answer answer 0f701f0b4b654e3338dcc97d9be8b314", rendered)
         self.assertIn("--decision allow|deny", rendered)
         self.assertNotIn("activate-pane", rendered)
 
@@ -1268,7 +1268,7 @@ class UnroutableHandover(unittest.TestCase):
         pmap, reg = {"7": {"title": "◐ worker-verify"}}, {"s2": "worker-verify"}
         rendered = wnm.row(rec, pmap, "d", reg)
         self.assertIn("wezterm cli activate-pane --pane-id 7", rendered)
-        self.assertNotIn("attention-answer.py", rendered)
+        self.assertNotIn("claude-wrapper attention-answer", rendered)
 
     def test_the_store_id_is_carried_apart_from_the_log_join_key(self):
         """`item_id` stays the LOG key the classifiers join on; the store id rides beside it."""
@@ -1306,7 +1306,7 @@ class HeadlessRowIsAnswerableNotUnroutable(unittest.TestCase):
     def test_a_headless_gate_still_hands_over_its_answer_command(self):
         """The handover is what makes the row actionable — losing it would be worse."""
         rendered = wnm.row(self.HEADLESS, {}, "d")
-        self.assertIn("attention-answer.py answer 0f701f0b4b654e3338dcc97d9be8b314", rendered)
+        self.assertIn("claude-wrapper attention-answer answer 0f701f0b4b654e3338dcc97d9be8b314", rendered)
         self.assertIn("--decision allow|deny", rendered)
 
     def test_a_headless_gate_marks_its_pane_column(self):
@@ -1360,7 +1360,7 @@ class HeadlessRowIsAnswerableNotUnroutable(unittest.TestCase):
         del rec["store_item_id"]
         rendered = wnm.row(rec, {}, "d")
         self.assertIn("unroutable — no pane recorded for this item", rendered)
-        self.assertNotIn("attention-answer.py", rendered)
+        self.assertNotIn("claude-wrapper attention-answer", rendered)
         # The pane column is scoped with the jump line, not applied to every
         # pane-less row: with no handover there is no route, and `hst` would claim
         # a live headless worker where the row may be an exited session.
@@ -1402,7 +1402,7 @@ class MirrorRowHandsOverItsLogId(unittest.TestCase):
     def test_a_question_mirror_hands_over_the_log_id(self):
         """The log id IS what `cmd_answer`'s 404 arm resolves (`mirror_gate`)."""
         rendered = wnm.row(self.MIRROR_QUESTION, {}, "d")
-        self.assertIn("attention-answer.py answer 9c1f2e3d4a5b6c7d8e9f0a1b2c3d4e5f", rendered)
+        self.assertIn("claude-wrapper attention-answer answer 9c1f2e3d4a5b6c7d8e9f0a1b2c3d4e5f", rendered)
 
     def test_a_question_mirror_says_its_answer_is_relayed_not_recorded(self):
         """SC3: the literal marker a store row lacks."""
@@ -1411,14 +1411,14 @@ class MirrorRowHandsOverItsLogId(unittest.TestCase):
     def test_a_store_row_carries_no_relay_marker(self):
         """The other half of SC3 — absence on the store row, in the same render shape."""
         rendered = wnm.row(self.STORE_ROW, {}, "d")
-        self.assertIn("attention-answer.py answer STOREID", rendered)
+        self.assertIn("claude-wrapper attention-answer answer STOREID", rendered)
         self.assertNotIn("relay-only", rendered)
 
     def test_a_permission_mirror_offers_no_answer_command(self):
         """SC2: `attention-answer.py:517` refuses it as laundering, so a handover here
         would be an action handed to the operator and then refused."""
         rendered = wnm.row(self.MIRROR_PERMISSION, {}, "d")
-        self.assertNotIn("attention-answer.py", rendered)
+        self.assertNotIn("claude-wrapper attention-answer", rendered)
 
     def test_a_permission_mirror_names_the_channel_and_its_id_source(self):
         """SC2: `answer_permission`, plus WHERE its id comes from — never the feed."""

@@ -10,7 +10,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+	"github.com/bborbe/claude-supervisor/pkg/fleetroster"
 )
 
 // `claude-wrapper fleet-sessions` — the fleet roster: every Claude Code session on
@@ -41,5 +41,5 @@ func runFleetSessions(argv []string, out, errOut io.Writer) int {
 	if err := flags.Parse(argv); err != nil {
 		return 1
 	}
-	return fleetsessions.Run(context.Background(), out, fleetsessions.Config{ErrOut: errOut})
+	return fleetroster.Run(context.Background(), out, fleetroster.Config{ErrOut: errOut})
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
@@ -18,6 +19,7 @@ import (
 // callers until a follow-up re-points them.
 func init() {
 	registerSubcommand("manager-liveness", func(argv []string) int {
-		return managerliveness.NewRunner(os.Stdout, os.Stderr).Run(context.Background(), argv)
+		return managerliveness.NewRunner(os.Stdout, os.Stderr,
+			managerliveness.WithWorkers(pkg.NewEnvLiveWorkerLister())).Run(context.Background(), argv)
 	})
 }

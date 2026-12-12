@@ -26,7 +26,7 @@ func NewKeepaliveScriptRunner(scriptPath string) KeepaliveScriptRunner {
 }
 
 // NewKeepaliveFolderFor builds the lister's folder resolver over
-// `resolve-folders.py --vault <root path> --require topics_dir|tasks_dir`.
+// `claude-wrapper resolve-folders --vault <root path> --require topics_dir|tasks_dir`.
 //
 // The script prints one `TOPICS|GOALS|TASKS|NAME` line (pipe-separated, absolute
 // paths, empty field for an unrequired key); this reads the field matching

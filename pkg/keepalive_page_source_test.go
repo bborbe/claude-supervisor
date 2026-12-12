@@ -30,6 +30,7 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 			[]Vault{{Name: "v"}},
 			func(context.Context, Vault) (string, error) { return dir, nil },
 			nil,
+			nil,
 		)
 
 		pages, err := source(ctx)
@@ -57,6 +58,7 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 				return dir, nil
 			},
 			func(line string) { *logged = append(*logged, line) },
+			nil,
 		)
 
 		pages, err := source(ctx)

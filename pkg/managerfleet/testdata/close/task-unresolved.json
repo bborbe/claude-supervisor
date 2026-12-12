@@ -1,0 +1,30 @@
+{
+  "args": [
+    "--dry-run",
+    "11111111-0000-0000-0000-000000000006"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "11111111-0000-0000-0000-000000000006",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v2",
+        "tasks_dir": null
+      }
+    ],
+    "vaults_root": "{root}/vaults-empty"
+  },
+  "stdout_first_line": "task-unresolved",
+  "stdout_tokens": [
+    "task-unresolved"
+  ],
+  "exit_code": 1
+}
