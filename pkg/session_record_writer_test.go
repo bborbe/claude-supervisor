@@ -180,11 +180,20 @@ var _ = ginkgo.Describe("buildObservedRecord", func() {
 		c := &child{session: Session{ID: "abc", State: StateGenerating, Mode: "headless"}}
 		c.setQuestion(Question{RequestID: "req-1", Kind: AnswerKindPermission, ToolUseID: "toolu_01"})
 
+		// setQuestion parks without touching State, so the busy reading has to be
+		// anchored on a turn that is actually open — otherwise this spec would pass
+		// on a park that somehow landed while idle.
+		gomega.Expect(c.session.State).To(gomega.Equal(StateGenerating))
+
 		record := buildObservedRecord(c.session, "", "")
 
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
 		gomega.Expect(record.Question).NotTo(gomega.BeNil())
 		gomega.Expect(record.Question.ID).To(gomega.Equal("toolu_01"))
+		// The park sets the answer control, so the channel the record carries is the
+		// permission tool — the same translation the open-question spec pins from the
+		// other direction.
+		gomega.Expect(record.Question.Channel).To(gomega.Equal(ObservedChannelPermissionTool))
 	})
 })
 
