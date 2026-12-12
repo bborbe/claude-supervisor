@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.455.2
 
 - perf: **the session registry serves its listing for one second instead of re-reading the directory on every poll.** `entries` still ran `os.ReadDir` plus one `Info()` per file on every call — the residual after the parse cache, measured at 1 530 MB / 7.24 % of alloc_space on pid 97587 (10.2 MB/s at ~140 requests/s), all of it driven by the sessions-list route. A listing built within `registryListingTTL` (1 s) is now served as-is, so that route pays a directory read at most once per second; `Resolve` is unaffected because it stats its own file, and a `byID` miss and a moved directory both force a rebuild so a session that appears inside an existing file is still found. Staleness of the list route is capped at the TTL by construction. Tests count `ReadDir` calls across the TTL boundary with an injected clock. Change set: `pkg/session_registry.go`, `pkg/session_registry_listing_test.go`, `CHANGELOG.md`. Task: 449c8e58-5773-42f0-b3ca-d5bd3873c7e8
 
