@@ -20,7 +20,12 @@ type Prepared struct {
 	// Registry is the session registry this prepare already read. It is carried
 	// so the fleet snapshot's `status` comes from the SAME read the classification
 	// used — a second read could disagree with the rows the same tick rendered.
-	Registry    map[string]RegistryRecord
+	Registry map[string]RegistryRecord
+	// Feed is the attention feed this prepare already read, carried for the same
+	// reason: a jump link prefers the pane a session's own records carry, and
+	// re-reading the store to find it would cost an HTTP call per render and could
+	// disagree with the liveness the same tick rendered.
+	Feed        map[string]FeedRecord
 	Digest      string
 	ParkBasis   string
 	ParkSeconds int
@@ -99,6 +104,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		Holds:       holds,
 		Busy:        busy,
 		Registry:    registry,
+		Feed:        feed,
 		Digest:      Digest(tasks),
 		ParkBasis:   parkBasis,
 		ParkSeconds: parkSeconds,

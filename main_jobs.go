@@ -488,18 +488,22 @@ func mountManagerDrive(
 	mux.Handle("/api/1.0/managers/park", handler.ManagersPark(parker))
 
 	// The operator's Stop click from vault-ui: the page's `running` field cleared
-	// and its recorded session closed through the same close-worker.py the park
-	// runs. The flag is untouched. The stop takes the drive's SLOT, as the park
-	// does: one drive, park or stop runs at a time. A session this daemon spawned
-	// is closed through its own child table (close-worker.py does not know it).
+	// and its recorded session closed through the same closer the park runs. The
+	// flag is untouched. The stop takes the drive's SLOT, as the park does: one
+	// drive, park or stop runs at a time. A session this daemon spawned is closed
+	// through its own child table (the closer does not know it).
+	//
+	// OperatorStopCloser is the permissive closer: a stop ends a live session on a
+	// page that stays live, so it skips the task gate the plain closer applies.
 	// Contract: docs/stop-endpoint.md.
 	stopper := &managerfleet.Stopper{
-		Driver:      driver,
-		VaultCLI:    pkg.ExecCommandRunner{},
-		Closer:      managerfleet.NewInProcessCloser(closeDeps),
-		Children:    children,
-		Registry:    registry,
-		LiveWorkers: liveWorkers,
+		Driver:             driver,
+		VaultCLI:           pkg.ExecCommandRunner{},
+		Closer:             managerfleet.NewInProcessCloser(closeDeps),
+		OperatorStopCloser: managerfleet.NewInProcessStopCloser(closeDeps),
+		Children:           children,
+		Registry:           registry,
+		LiveWorkers:        liveWorkers,
 	}
 	mux.Handle("/api/1.0/stop", handler.Stop(stopper))
 
