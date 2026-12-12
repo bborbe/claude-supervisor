@@ -4214,6 +4214,85 @@ class TestFrozenTree(Base):
         self.assertFalse(v["frozen"], v)
         self.assertFalse(v["live_stable"], v)
 
+    def test_a_saved_future_defer_answers_frozen_on_the_second_call(self):
+        """SC4(a) — a stable future defer is NOT movement, once a record exists.
+
+        The predicate was always correct here; what made it unreachable live was the topic
+        tier never saving, so `stored_deferred` was `None` on every tick. This pins the
+        direction the fix must not break.
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.settled()
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.startswith("FROZEN"), out)
+
+    def test_a_defer_that_crosses_now_answers_not_frozen(self):
+        """SC4(b) — the counterweight: a real expiry is still named, never suppressed.
+
+        ⚠️ Direction is load-bearing. `deferred_names()` lists only rows whose defer is
+        STILL IN THE FUTURE, so a stored list that OMITS a past-dated row diffs equal and
+        answers FROZEN. The crossing only registers when the row was stored while future
+        and the instant has since passed — which is exactly what a round carries when the
+        defer expires between the save and the next predicate.
+        """
+        self.task("AGoalTask", defer="2020-01-01")
+        self.age(4 * 3600)
+        self.save("ATopic")
+        path = self.m.state_path("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["deferred"] = ["AGoalTask"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("defer moved for 'AGoalTask'", out)
+
+    def test_an_absent_record_names_the_missing_record_not_per_name_movement(self):
+        """SC5 — no stored record is a MISSING BASELINE, not movement by every row.
+
+        Pre-fix this emitted one `defer moved for` line per live deferred row, derived from
+        a diff against a list that does not exist. That is how a never-saving tier read as
+        11 real changes every tick (measured 2026-12-12 on `trading-strategy-factory`).
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.age(4 * 3600)
+        self.assertFalse(os.path.exists(self.m.state_path("ATopic")))
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("defer moved for", out)
+        self.assertIn("no stored record", out)
+
+
+class TestSaveReadsANamedPayload(Base):
+    """SC1 — `--save` must be able to read the payload the TOPIC tier renders.
+
+    The goal tier writes `payload_path()` (`<slug>.table`); the topic tier renders into
+    `manager-receipts/<slug>.sweep` and had no way to say so, so it never saved at all —
+    no `<slug>.json`, `load_state` returned `{}`, and its predicate diffed against nothing
+    on every tick.
+    """
+
+    def test_save_reads_the_payload_at_the_named_path(self):
+        other = os.path.join(self.tmp, "topic.sweep")
+        with open(other, "w", encoding="utf-8") as fh:
+            fh.write("┌───────┐\n│ ATask │\n└───────┘\n")
+        rc, out = self.run_gate(
+            "--subject", "ATopic", "--save", "--payload", other
+        )
+        self.assertEqual(rc, self.m.EXIT_CHANGE, out)
+        rec = json.loads(self.read_state("ATopic"))
+        self.assertIn("ATask", rec["table"])
+        self.assertEqual(rec["deferred"], [])
+
+    def test_the_default_payload_path_still_applies_without_the_flag(self):
+        """The negative control: naming a path must not become mandatory."""
+        self.save("ATopic")
+        self.assertTrue(os.path.exists(self.m.state_path("ATopic")))
+
 
 class TestPayloadSubjectGuard(Base):
     """A payload must belong to the subject whose path it is written to.
