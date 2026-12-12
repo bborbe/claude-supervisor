@@ -510,3 +510,55 @@ var _ = ginkgo.Describe("the approve branch", func() {
 		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
 	})
 })
+
+var _ = ginkgo.Describe("the ownership decision", func() {
+	base := func() gateanswercheck.OwnershipInput {
+		return gateanswercheck.OwnershipInput{
+			SelfID:    "11111111-1111-4111-8111-111111111111",
+			Producer:  "22222222-2222-4222-8222-222222222222",
+			SpawnEdge: func(_, _ string) (bool, string) { return true, "spawned by this session" },
+		}
+	}
+
+	ginkgo.DescribeTable("refuses what it may not answer for",
+		func(mutate func(*gateanswercheck.OwnershipInput), wantWhy string) {
+			in := base()
+			mutate(&in)
+			owned, why := gateanswercheck.DecideOwnership(in)
+			gomega.Expect(owned).To(gomega.BeFalse())
+			gomega.Expect(why).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("a card naming no producer",
+			func(in *gateanswercheck.OwnershipInput) { in.Producer = "" },
+			"card names no producing session"),
+		ginkgo.Entry("the operator's own workspace",
+			func(in *gateanswercheck.OwnershipInput) { in.RoleHuman = true },
+			"role: human — the operator's own workspace, never a manager's"),
+		ginkgo.Entry("a session under an operator hold",
+			func(in *gateanswercheck.OwnershipInput) { in.Holds = []string{in.Producer} },
+			"session carries an operator hold"),
+		ginkgo.Entry("no spawn-edge probe at all",
+			func(in *gateanswercheck.OwnershipInput) { in.SpawnEdge = nil },
+			"spawn-edge probe unavailable — ownership cannot be established"),
+		ginkgo.Entry("a session another manager spawned",
+			func(in *gateanswercheck.OwnershipInput) {
+				in.SpawnEdge = func(_, _ string) (bool, string) { return false, "" }
+			},
+			"not spawned by this session (22222222-2222-4222-8222-222222222222)"),
+	)
+
+	ginkgo.It("accepts a session it spawned", func() {
+		owned, why := gateanswercheck.DecideOwnership(base())
+		gomega.Expect(owned).To(gomega.BeTrue())
+		gomega.Expect(why).To(gomega.Equal("spawned by this session"))
+	})
+
+	ginkgo.It("accepts a session it adopted by claim, without a spawn edge", func() {
+		in := base()
+		in.SpawnEdge = nil
+		in.Claims = map[string]string{in.Producer: in.SelfID}
+		owned, why := gateanswercheck.DecideOwnership(in)
+		gomega.Expect(owned).To(gomega.BeTrue())
+		gomega.Expect(why).To(gomega.Equal("adopted by this session (ownership claim)"))
+	})
+})
