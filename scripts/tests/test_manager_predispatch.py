@@ -1016,14 +1016,26 @@ class TestLiveness(Base):
         _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
         before = self.m.digest_of(payload["tracked"])
         with open(os.path.join(self.vault, "25 Tasks", "ATask.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        self.write(
-            "25 Tasks/ATask.md",
-            text.replace("phase: execution\n", "phase: execution\nflag: true\n", 1),
-        )
-        _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
-        after = self.m.digest_of(payload["tracked"])
-        self.assertNotEqual(before, after, "an operator flag landing did not move the digest")
+            original = fh.read()
+        # Every one of the four, not just `flag`: they were hashed together and a later
+        # edit that drops one from `digest_of` would otherwise pass on the others.
+        for field, value in (
+            ("flag", "true"),
+            ("flag_set_by", "operator"),
+            ("approved_at", '"2026-12-12T00:00:00+01:00"'),
+            ("assignee", "bborbe"),
+        ):
+            self.write(
+                "25 Tasks/ATask.md",
+                original.replace(
+                    "phase: execution\n", "phase: execution\n%s: %s\n" % (field, value), 1
+                ),
+            )
+            _, _, payload, _ = self.m.evaluate(self.vault, "ATopic")
+            after = self.m.digest_of(payload["tracked"])
+            self.assertNotEqual(
+                before, after, "a `%s` landing did not move the digest" % field
+            )
 
     def test_dead_worker_moves_the_digest(self):
         """A worker dying is a change — it must never be swallowed."""

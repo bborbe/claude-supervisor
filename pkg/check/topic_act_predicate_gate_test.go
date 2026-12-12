@@ -20,7 +20,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
 				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
-				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the sweep, still dispatch the `goal-drive` leg, report `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
 				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
 				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
@@ -34,15 +34,15 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 			"topic-act-predicate-gate ok: scripts/manager-predispatch.py exists, " +
 				"agents/topic-drive-act.md passes `--predicate` before the " +
 				"`supervisor:goal-sweep-reader` dispatch, all 3 branch tokens survive, " +
-				"the gate is per `--subject`, it carries no age bound, and the " +
-				"report carries `gated`\n"))
+				"the gate is per `--subject`, it carries no age bound, it still names the " +
+				"`goal-drive` dispatch, and the report carries `gated`\n"))
 	})
 
 	ginkgo.It("fails when the gate carries an age bound", func() {
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
 				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate --max-age-seconds 1800`\n\n"+
-				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the sweep, still dispatch the `goal-drive` leg, report `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
 				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
 				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
@@ -85,7 +85,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
 				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
-				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the sweep, still dispatch the `goal-drive` leg, report `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n\n"+
 				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
 				"   - **Sweep** — dispatch `supervisor:goal-sweep-reader` for the goal.\n")
@@ -98,7 +98,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
 				"     `manager-predispatch.py --vault \"<vault-root>\" --predicate`\n\n"+
-				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the sweep, still dispatch the `goal-drive` leg, report `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
 				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
 				"   - **Tracked set** — write the set with `--write-tracked --subject \"<goal>\"`.\n\n"+

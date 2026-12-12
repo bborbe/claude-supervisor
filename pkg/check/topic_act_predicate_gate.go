@@ -138,6 +138,19 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 			topicActGateAct))
 	}
 
+	// (h) the gate never suppresses the goal-drive dispatch. `agents/goal-drive.md` carries
+	// two TIME-based retries no digest input re-triggers — the 30-minute crash-loop
+	// auto-resume and the repeated reap notice for a finished worker whose closer is still
+	// OPEN. Once `--save` stores the settled state the digest is identical forever, so a
+	// skipped drive would silently stop the fleet's self-healing path.
+	if !strings.Contains(clause, "goal-drive") {
+		failures = append(failures, fmt.Sprintf(
+			"%s's gate clause never names the `goal-drive` dispatch -- a gated goal must "+
+				"still be driven, because the crash-loop auto-resume and the repeated reap "+
+				"notice are time-based and no digest input re-triggers them",
+			topicActGateAct))
+	}
+
 	if len(failures) > 0 {
 		fmt.Fprintln(stderr, "check-topic-act-predicate-gate: FAIL")
 		for _, failure := range failures {
@@ -149,7 +162,8 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 	fmt.Fprintf(stdout,
 		"topic-act-predicate-gate ok: scripts/%s exists, %s passes `%s` before the "+
 			"`%s` dispatch, all %d branch tokens survive, the gate is per `--subject`, "+
-			"it carries no age bound, and the report carries `%s`\n",
+			"it carries no age bound, it still names the `goal-drive` dispatch, and the "+
+			"report carries `%s`\n",
 		topicActGateScript, topicActGateAct, topicActGateMode, topicActGateDispatch,
 		len(topicActGateBranches), topicActGateReportToken)
 	return 0
