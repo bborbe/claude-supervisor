@@ -1,0 +1,53 @@
+{
+  "header": [
+    "Session",
+    "Bucket",
+    "Vault task",
+    "Unblocks",
+    "Inactive"
+  ],
+  "rows": [
+    [
+      "Fleet Manager",
+      "🔄 running",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "Unmanaged",
+      "",
+      "",
+      "",
+      ""
+    ],
+    [
+      "├ Gated Worker",
+      "⌛ needs-input",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "├ Idle Worker",
+      "⏸️ idle",
+      "—",
+      "working",
+      "—"
+    ],
+    [
+      "└ Stuck Worker",
+      "⚠️ problem",
+      "—",
+      "working",
+      "—"
+    ]
+  ],
+  "widths": [
+    26,
+    16,
+    34,
+    18,
+    9
+  ]
+}

@@ -1,0 +1,251 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetboard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"time"
+)
+
+const (
+	// PaneListTimeout is the budget for one `wezterm cli list`. The distribution is
+	// bimodal — a quiet mux answers in well under a second, a contended one in tens
+	// of seconds (observed max 88.78 s) — so a short budget reads a healthy mux as
+	// dead.
+	PaneListTimeout = 120 * time.Second
+	// PaneListRetryTimeout is the shorter budget for the single retry.
+	PaneListRetryTimeout = 30 * time.Second
+	// PaneFailTimeout means the mux is alive and slow.
+	PaneFailTimeout = "timeout"
+	// PaneFailUnreadable means the socket is not answering.
+	PaneFailUnreadable = "unreadable"
+)
+
+// feedJSON is the on-disk / store shape, before reduction to FeedRecord. `pane` may
+// be a string or a number, so it is decoded loosely.
+type feedJSON struct {
+	SessionID    string  `json:"session_id"`
+	ItemID       string  `json:"item_id"`
+	Type         string  `json:"type"`
+	Kind         string  `json:"kind"`
+	Detail       string  `json:"detail"`
+	State        string  `json:"state"`
+	Event        string  `json:"event"`
+	Pane         any     `json:"pane"`
+	TS           float64 `json:"ts"`
+	StoreVouched bool    `json:"store_vouched"`
+	Replayed     bool    `json:"replayed"`
+}
+
+func (j feedJSON) record() FeedRecord {
+	return FeedRecord{
+		SessionID:    j.SessionID,
+		Pane:         paneString(j.Pane),
+		Kind:         j.Kind,
+		Detail:       j.Detail,
+		State:        j.State,
+		Event:        j.Event,
+		TS:           j.TS,
+		StoreVouched: j.StoreVouched,
+		Replayed:     j.Replayed,
+	}
+}
+
+func paneString(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
+// LoadEvents folds each session's append-only event log into its currently-open
+// items. An item is open exactly when its `item_id` has an `open` line and no
+// matching `close`. `state` is reconstructed here so the downstream classification
+// keeps working unchanged. A malformed line is skipped, not fatal: the hook appends
+// while this reads, so a torn final line is expected.
+func LoadEvents(stateDir string) []FeedRecord {
+	paths, _ := filepath.Glob(filepath.Join(stateDir, "*.events.jsonl"))
+	sort.Strings(paths)
+	out := make([]FeedRecord, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, loadOneEventLog(p)...)
+	}
+	return out
+}
+
+func loadOneEventLog(path string) []FeedRecord {
+	// The path comes from a glob over the attention state dir, not from user input.
+	data, err := os.ReadFile(path) //nolint:gosec // glob-derived path under the state dir
+	if err != nil {
+		return nil
+	}
+	opened, order, closed := foldEventLines(data)
+	out := make([]FeedRecord, 0, len(order))
+	for _, iid := range order {
+		rec := opened[iid]
+		rec.State = "open"
+		if closed[iid] {
+			rec.State = "answered"
+		}
+		out = append(out, rec.record())
+	}
+	return out
+}
+
+// foldEventLines applies one session's append-only log: an `open` line carries the
+// item, a `close` line carries only the item id it clears.
+func foldEventLines(data []byte) (opened map[string]feedJSON, order []string, closed map[string]bool) {
+	opened = map[string]feedJSON{}
+	closed = map[string]bool{}
+	for _, line := range splitLines(data) {
+		if line == "" {
+			continue
+		}
+		var r feedJSON
+		if err := json.Unmarshal([]byte(line), &r); err != nil || r.ItemID == "" {
+			continue
+		}
+		if r.Type != "open" {
+			closed[r.ItemID] = true
+			continue
+		}
+		if _, seen := opened[r.ItemID]; !seen {
+			order = append(order, r.ItemID)
+		}
+		opened[r.ItemID] = r
+	}
+	return opened, order, closed
+}
+
+func splitLines(data []byte) []string {
+	var out []string
+	start := 0
+	for i, b := range data {
+		if b == '\n' {
+			out = append(out, trimCR(string(data[start:i])))
+			start = i + 1
+		}
+	}
+	if start < len(data) {
+		out = append(out, trimCR(string(data[start:])))
+	}
+	return out
+}
+
+func trimCR(s string) string {
+	if len(s) > 0 && s[len(s)-1] == '\r' {
+		return s[:len(s)-1]
+	}
+	return s
+}
+
+// Load returns attention records, minus this session's own.
+//
+// A session is never its own attention item: its gate is already in front of the
+// operator in its own pane. The store (via `source`) is read first and the legacy
+// `<sid>.<suffix>.json` snapshots second, so a stopped store does not empty the
+// feed. A snapshot for a session the primary source already covers is a stale
+// duplicate, not a second item.
+func Load(suffix, stateDir, ownSession string, source func() []FeedRecord) []FeedRecord {
+	out := []FeedRecord{}
+	covered := map[string]bool{}
+	if suffix == "needs" {
+		// The store wins when it answers; the event log is the fallback that keeps a
+		// stopped store from emptying the feed.
+		primary := LoadEvents(stateDir)
+		if source != nil {
+			primary = source()
+		}
+		for _, rec := range primary {
+			if ownSession != "" && rec.SessionID == ownSession {
+				continue
+			}
+			covered[rec.SessionID] = true
+			out = append(out, rec)
+		}
+	}
+	return append(out, loadSnapshots(stateDir, suffix, ownSession, covered)...)
+}
+
+func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool) []FeedRecord {
+	paths, _ := filepath.Glob(filepath.Join(stateDir, "*."+suffix+".json"))
+	sort.Strings(paths)
+	var out []FeedRecord
+	for _, p := range paths {
+		data, err := os.ReadFile(p) //nolint:gosec // glob-derived path under the state dir
+		if err != nil {
+			continue
+		}
+		var j feedJSON
+		if err := json.Unmarshal(data, &j); err != nil {
+			continue
+		}
+		if ownSession != "" && j.SessionID == ownSession {
+			continue
+		}
+		if covered[j.SessionID] {
+			continue
+		}
+		out = append(out, j.record())
+	}
+	return out
+}
+
+// WeztermPanes returns the live pane ids, or a failure reason when the query failed.
+//
+// A failed read is a non-nil failure string, never an empty map: a timeout means the
+// mux is alive and slow, an unreadable socket means it is not answering, and the two
+// want different words. The retry uses the shorter budget, because a read that has
+// already burned the full one is unlikely to need another.
+func WeztermPanes(ctx context.Context) (map[string]bool, string) {
+	failure := PaneFailUnreadable
+	for _, budget := range []time.Duration{PaneListTimeout, PaneListRetryTimeout} {
+		cctx, cancel := context.WithTimeout(ctx, budget)
+		out, err := exec.CommandContext(cctx, "wezterm", "cli", "list", "--format", "json").Output()
+		cancel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				failure = PaneFailTimeout
+				continue
+			}
+			// A deterministic failure — a missing binary, a permission error. A second
+			// attempt cannot help.
+			failure = PaneFailUnreadable
+			break
+		}
+		panes, ok := parsePaneList(out)
+		if !ok {
+			failure = PaneFailUnreadable
+			break
+		}
+		return panes, ""
+	}
+	return nil, failure
+}
+
+func parsePaneList(out []byte) (map[string]bool, bool) {
+	var recs []struct {
+		PaneID *int `json:"pane_id"`
+	}
+	if err := json.Unmarshal(out, &recs); err != nil {
+		return nil, false
+	}
+	panes := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		if r.PaneID == nil {
+			return nil, false
+		}
+		panes[strconv.Itoa(*r.PaneID)] = true
+	}
+	return panes, true
+}
