@@ -199,6 +199,34 @@ var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("announces only the tasks tier when that tier is ambiguous, never the goals", func() {
+		// The tier condition is `not tasks`, not "tasks had no unique hit": a caller given
+		// a goal path here would attribute the session to the wrong page entirely. The
+		// ambiguity needs two VAULTS — two files in one folder cannot share a name.
+		second, err := os.MkdirTemp("", "leafport-rules-b-")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(second)).To(gomega.Succeed()) })
+
+		for _, pair := range [][2]string{
+			{filepath.Join(root, "25 Tasks", "Collide.md"), "---\n---\n"},
+			{filepath.Join(root, "24 Goals", "Collide.md"), "---\n---\n"},
+			{filepath.Join(second, "25 Tasks", "Collide.md"), "---\n---\n"},
+		} {
+			gomega.Expect(os.MkdirAll(filepath.Dir(pair[0]), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(pair[0], []byte(pair[1]), 0o600)).To(gomega.Succeed())
+		}
+
+		got, candidates := Resolve("Collide", []VaultRef{
+			{Path: root, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+			{Path: second, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+		})
+		gomega.Expect(got).To(gomega.BeEmpty())
+		gomega.Expect(candidates).To(gomega.ConsistOf(
+			path("25 Tasks/Collide.md"),
+			filepath.Join(second, "25 Tasks", "Collide.md"),
+		), "the goal must not be announced for an ambiguous tasks tier")
+	})
+
 	ginkgo.It("skips a vault that configures no folder, rather than probing its root", func() {
 		got, _ := Resolve("Notes", []VaultRef{{Path: root}})
 		gomega.Expect(got).To(gomega.BeEmpty())

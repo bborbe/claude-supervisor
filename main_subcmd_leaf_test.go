@@ -128,6 +128,13 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
 
+		ginkgo.It("degrades on a payload that is not a list, and on malformed JSON", func() {
+			for _, payload := range []string{`{"vaults":[]}`, `not json at all`} {
+				_, err := vaultRefsFromConfig([]byte(payload))
+				gomega.Expect(err).To(gomega.HaveOccurred(), "payload %q must degrade", payload)
+			}
+		})
+
 		ginkgo.It("accepts the flag after the positional, the shape the docs use", func() {
 			out, _ := run(runResolveTaskFile, "No Such Task xyzzy", "--tsv")
 			gomega.Expect(out).To(gomega.Equal("No Such Task xyzzy\t\n"))
