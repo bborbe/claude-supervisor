@@ -110,6 +110,12 @@ def defer_value(block):
     return ""
 
 
+def flag_set(block, kind="task"):
+    """`flag_provenance.flag_set(block, kind)` — is the flag SET, whoever set it."""
+    result = _batch("flag-provenance", [{"block": block, "kind": kind}])[0]
+    return result.get("flag_set", False)
+
+
 def flag_admits(block, kind="task"):
     """`flag_provenance.flag_admits(block, kind)`."""
     if kind == "task":

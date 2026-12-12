@@ -170,17 +170,17 @@ def load_vaults():
     return sorted(out)
 
 
-def _flag_provenance():
+def _leaf_port():
     """The one approval predicate, loaded by path like every sibling."""
     here = os.path.dirname(os.path.abspath(__file__))
     spec = importlib.util.spec_from_file_location(
-        "flag_provenance", os.path.join(here, "flag_provenance.py"))
+        "leaf_port", os.path.join(here, "leaf-port.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-flag_provenance = _flag_provenance()
+flag_provenance = _leaf_port()
 
 
 def parse(text):

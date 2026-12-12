@@ -69,18 +69,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROLE_MAP = os.path.expanduser("~/.cache/wezterm-role-map.json")
 TEMPLATE_ROOT = os.path.expanduser("~/Documents/workspaces/nuke/task/recurring-schedules/prod")
 
-#: The one flag predicate — see `scripts/flag_provenance.py`. Loaded by path because this
-#: module is loaded by path too (the test suite and `open-queue.py` both do it), so
+#: The one flag predicate — see `claude-wrapper flag-provenance`. Loaded by path because
+#: this module is loaded by path too (the test suite and `open-queue.py` both do it), so
 #: `scripts/` is not guaranteed on `sys.path`.
-_FLAG_SPEC = importlib.util.spec_from_file_location(
-    "flag_provenance", os.path.join(HERE, "flag_provenance.py"))
-flag_provenance = importlib.util.module_from_spec(_FLAG_SPEC)
-_FLAG_SPEC.loader.exec_module(flag_provenance)
+_LEAF_SPEC = importlib.util.spec_from_file_location(
+    "leaf_port", os.path.join(HERE, "leaf-port.py"))
+leaf_port = importlib.util.module_from_spec(_LEAF_SPEC)
+_LEAF_SPEC.loader.exec_module(leaf_port)
 
-#: Re-exported from `flag_provenance` so this module's callers and tests keep their
-#: names; the values live in exactly one place.
-FLAG_TRUTHY = flag_provenance.FLAG_TRUTHY
-OPENING_ACTORS = flag_provenance.OPENING_ACTORS
+# `FLAG_TRUTHY` and `OPENING_ACTORS` were re-exported here from `flag_provenance.py`. They
+# are gone with it: nothing in `scripts/` read them off this module, and the Go rule
+# (`leaf_port.flag_truthy()` / `.opening_actors()`) is the one place they now live.
 
 #: The `⏰ Ends:` reader, loaded by path for the same reason `flag_provenance` is.
 #: `parked` reuses it rather than re-parsing a closer: one home for the marker, so a
@@ -166,9 +165,9 @@ open_queue = _load_open_queue()
 
 #: The one predicate, re-exported — `eligible()` below and the test suite import this
 #: name. ⚠️ A plain alias, never a `def`: a wrapper here would be a second decision site
-#: that agrees with `flag_provenance.flag_admits` until the day it does not, and the
+#: that agrees with `claude-wrapper flag-provenance` until the day it does not, and the
 #: one-definition probe could not tell the difference.
-flag_admits = flag_provenance.flag_admits
+flag_admits = leaf_port.flag_admits
 
 
 def eligible(block, kind, today):
@@ -185,7 +184,7 @@ def eligible(block, kind, today):
     """
     if block is None:
         return "unreadable page"
-    if not flag_provenance.flag_set(block, kind):
+    if not leaf_port.flag_set(block, kind):
         return "not flagged"
     status = (open_queue.field(block, "status") or "").strip()
     if status != "in_progress":
@@ -741,9 +740,9 @@ def refusals(kind, block):
     reason, not a provenance refusal, and emitting it twice would put a spurious token
     on every unflagged row.
     """
-    if not flag_provenance.flag_set(block, kind):
+    if not leaf_port.flag_set(block, kind):
         return []
-    return [] if flag_provenance.flag_admits(block, kind) else ["agent-set-flag"]
+    return [] if leaf_port.flag_admits(block, kind) else ["agent-set-flag"]
 
 
 def blocked_by_of(block, tasks_dir=None):
