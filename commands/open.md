@@ -335,7 +335,7 @@ vault-cli --vault "<vault>" task get "<task>" flag_set_by
 
 **An operator-set flag IS the approval** (ruling 2026-11-15). A row is approved when it carries
 `approved_at` **or** `flag: true` with `flag_set_by` in `operator` / `legacy` — the predicate is
-`scripts/flag_provenance.py` `is_approved()`, the one home; never restate it. Nothing writes
+`claude-wrapper flag-provenance`'s `approved`, the one home; never restate it. Nothing writes
 `approved_at` / `approved_by`: the worker's entry path moves a flagged `todo` row on itself.
 
 `phase: todo` on a row that is **not** operator-flagged is **not approved**. Print and STOP —
@@ -470,7 +470,7 @@ every row raw and loses the whole point of the flag.
 **Selector — ALL VAULTS by default, and an absent `defer_date` does NOT exclude.**
 
 `flag: true` AND `status: in_progress` AND `defer_date` absent or due
-(`scripts/defer-date.py`, time of day kept; invalid withheld), read from the CLI per vault —
+(`claude-wrapper defer-date`, time of day kept; invalid withheld), read from the CLI per vault —
 blocked state has the same single source, never a frontmatter grep:
 
 ```bash
@@ -478,17 +478,25 @@ for v in $(vault-cli config list --output json | python3 -c "
 import json,sys
 for x in json.load(sys.stdin):
     if x.get('tasks_dir'): print(x['name'])"); do
-  vault-cli --vault "$v" task list --all --output json 2>/dev/null | VAULT="$v" DD="${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/defer-date.py" python3 -c "
-import json,sys,os,importlib.util as iu
+  vault-cli --vault "$v" task list --all --output json 2>/dev/null | VAULT="$v" python3 -c "
+import json,sys,os,subprocess
 raw=sys.stdin.read().strip()
 if not raw: sys.exit(0)
 try: d=json.loads(raw)
 except Exception: sys.exit(0)
 if d is None: sys.exit(0)
 tasks=d if isinstance(d,list) else d.get('tasks',d.get('items',[]))
-try: s=iu.spec_from_file_location('dd',os.environ['DD']);dd=iu.module_from_spec(s);s.loader.exec_module(dd)
-except Exception as e: print('ERROR |',os.environ['VAULT'],'| defer-date.py not loaded, nothing selected:',e); sys.exit(1)
-def due(t): return dd.defer_state(t.get('defer_date'))[0] in ('none','due')
+# One `defer-date --batch` for the whole vault, not one per row: `defer-date` is the
+# repo's single reader of the instant, and a per-row subprocess would cost more than the
+# interpreter start the port removes.
+vals=[(t.get('defer_date') or '') for t in tasks]
+_p=''.join(json.dumps({'value':v})+'\n' for v in vals)
+try: r=subprocess.run([os.environ.get('CLAUDE_WRAPPER_BIN','claude-wrapper'),'defer-date','--batch'],input=_p,capture_output=True,text=True)
+except Exception as e: print('ERROR |',os.environ['VAULT'],'| defer-date not run, nothing selected:',e); sys.exit(1)
+if r.returncode!=0: print('ERROR |',os.environ['VAULT'],'| defer-date failed, nothing selected:',(r.stderr or '').strip()); sys.exit(1)
+_states=[json.loads(l).get('state') for l in r.stdout.splitlines() if l.strip()]
+_due={id(t): s in ('none','due') for t,s in zip(tasks,_states)}
+def due(t): return _due.get(id(t), False)
 # An agent-set flag is never an approval (ruled 2026-09-28). Only these two actors open a row:
 #   operator — the operator's own surface wrote it (Vault UI toggle, a hand-typed --by operator)
 #   legacy   — one of the 270 rows whose flag predates the field, dispositioned 2026-09-30
