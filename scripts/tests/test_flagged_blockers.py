@@ -585,7 +585,9 @@ class RowCards(unittest.TestCase):
 
     def test_each_card_names_exactly_one_row(self):
         for card in fb.row_cards(self.PLAN):
-            self.assertNotIn("\n", card["payload"].split("—")[0])
+            # The headline names this card's own row and nothing else; the per-row split is what
+            # keeps one row's title from labelling another's card.
+            self.assertIn(card["name"], card["payload"].split("\n")[0])
             self.assertNotIn("Beta", card["payload"])
             self.assertNotIn("Delta" if card["name"] == "Alpha" else "Alpha", card["payload"])
 
@@ -681,8 +683,33 @@ class Recommendation(unittest.TestCase):
         payload = self.card({"count": 1, "target": 9}, frees=("Alpha", "Zulu"),
                             frees_live=("Zulu",))["payload"]
         self.assertIn(
-            "which unblocks 2 rows: Zulu (running, cannot continue without it), "
+            "Start Blocker to unblock 2 rows: Zulu (running, cannot continue without it), "
             "Alpha (flagged, waiting).", payload)
+
+    def test_the_first_line_states_the_unblock_not_the_status(self):
+        """SC1/SC2 — the headline is the consequence; the scheduling clause is gone."""
+        p = self.plan({"count": 1, "target": 9}, frees=("Run", "Wait"), frees_live=("Run",))
+        p["blockers"][0]["why"] = "status next; nothing is running it"
+        payload = fb.row_cards(p)[0]["payload"]
+        self.assertEqual(
+            payload.split("\n")[0],
+            "Start Blocker to unblock 2 rows: Run (running, cannot continue without it), "
+            "Wait (flagged, waiting).")
+        self.assertNotIn("scheduling it is yours", payload)
+        self.assertIn("`start now` sets it in_progress and opens it — "
+                      "status next; nothing is running it.", payload)
+
+    def test_an_approve_card_leads_with_the_unblock_too(self):
+        p = self.plan({"count": 1, "target": 9}, frees=("Run",), frees_live=(), action="approve")
+        p["blockers"][0]["why"] = "unapproved at phase todo"
+        payload = fb.row_cards(p)[0]["payload"]
+        self.assertEqual(payload.split("\n")[0], "Start Blocker to unblock 1 row: Run (flagged, waiting).")
+        self.assertIn("`approve and open` approves it and opens it — unapproved at phase todo.", payload)
+
+    def test_the_decide_reason_no_longer_offers_scheduling(self):
+        action, why = fb.action_for({"status": "next", "phase": ""}, None, set(), lambda p: {})
+        self.assertEqual(action, "decide")
+        self.assertNotIn("scheduling it is yours", why)
 
     def test_classify_marks_a_freed_row_live_from_its_own_session(self):
         api = FakeAPI([

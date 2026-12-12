@@ -381,7 +381,7 @@ def action_for(page, census_reason, live, frontmatter_of, manager_of=None, now=N
     if status == "aborted":
         return "drop blocker", "aborted, so it can never complete; remove the edge (the round never does)"
     if status in ("hold", "backlog", "next"):
-        return "decide", f"status {status}; scheduling it is yours"
+        return "decide", f"status {status}; nothing is running it"
     session = page.get("claude_session_id") or ""
     if session and session in live:
         return None, "live"
@@ -599,18 +599,24 @@ def freed_label(row, name):
 
 
 def row_card_payload(row, slot=None):
-    """One row's card body: what it is, why to start it, and what each option does."""
+    """One row's card body: what starting it frees, what it is, and what each option does.
+
+    The FIRST line is the causal fact — starting this row is what frees the flagged rows waiting
+    on it — because that is the consequence the operator is deciding about. The row's own state
+    (its status, or why it waits) is the second clause, never the headline: a card leading with
+    "status next; scheduling it is yours" tells the operator how to schedule, not why it matters.
+    """
     options, recommended = row_card_options(row)
     n = len(row["frees"])
     live = set(row.get("frees_live") or ())
     ordered = sorted(row["frees"], key=lambda f: (f not in live, f))
     freed = ", ".join(freed_label(row, f) for f in ordered[:3]) + (f" +{n - 3} more" if n > 3 else "")
+    counted = f"{n} row{'' if n == 1 else 's'}"
     effect = "approves it and opens it" if row["action"] == "approve" else "sets it in_progress and opens it"
     return (
-        f"{row['name']} — {row['action']}: {row['why']}.\n"
-        f"`{recommended}` {effect}, which unblocks {n} row{'' if n == 1 else 's'}"
-        + (f": {freed}." if freed else ".")
-        + f"\n`{options[1]}` leaves the row and its {n} blocked row{'' if n == 1 else 's'} as they are."
+        f"Start {row['name']} to unblock {counted}" + (f": {freed}." if freed else ".") + "\n"
+        f"`{recommended}` {effect} — {row['why']}."
+        + f"\n`{options[1]}` leaves the row and its {counted} as they are."
         + f"\n{_slot_line(slot, recommended)}"
     )
 
