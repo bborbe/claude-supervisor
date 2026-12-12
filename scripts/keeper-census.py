@@ -86,7 +86,7 @@ PRODUCER_ID = "keeper-census"
 #: The `claude-wrapper` binary — the Go `fleet-keeper` subcommand is the one home for
 #: the fleet manager's registration read. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper")
+    "/opt/homebrew/bin/claude-wrapper")
 
 
 def _fleet_session():
