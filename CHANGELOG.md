@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **an unknown subcommand is refused instead of booting a daemon, and no Python caller defaults to the stale dev path.** `dispatchSubcommand` answered "not handled" for every name it did not register, so a build missing a helper fell through to daemon mode: `claude-wrapper manager-liveness …` against the stale `~/.local/bin` build booted a second daemon, its liveness tick spawned a child, and the caller's `subprocess.run(timeout=…)` killed the daemon and orphaned the child to ppid 1 (2026-12-10). `refuseUnknownSubcommand` now runs after every one-shot handler and before anything binds the listener — a leftover positional word prints a usage line listing `subcommandNames()` and exits **2**, deliberately distinct from 1 so a caller can tell "unknown command" from "the command ran and failed". ⚠️ **The three pre-flag commands (`asked-ledger`, `check`, `send-delivery-drill`) and the four positional helpers (`criterion-gate`, `stuck-idle`, `reap-line`, `keepalive-resumes`) moved into `preFlagCommands` / `helperCommands` tables** so the guard asks the same question they answer instead of keeping a literal list that drifts — `claude-wrapper check` is the Makefile's lint entry point, so a stale list would have broken the build. All 23 `*.py` that referenced `~/.local/bin/claude-wrapper` now resolve `/opt/homebrew/bin/claude-wrapper`; `scripts/tests/test_claude_wrapper_default.py` asserts the *resolved constant* rather than the string, because a rename to a dummy path passes a grep and fails the test. Change set: `main.go`, `main_subcommands.go`, `main_subcommands_test.go`, `main_helpers.go`, 23 × `scripts/*.py`, `scripts/tests/test_claude_wrapper_default.py`, `CHANGELOG.md`. Task: 59ca9de2-cc38-4cbe-8615-5f1f359258d4
+
 ## v0.459.0
 
 - feat: port `owner.py`'s `declaring_topic` to `pkg/ownership`, parity-pinned against 14 rows captured from the Python

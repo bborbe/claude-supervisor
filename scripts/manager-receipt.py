@@ -454,7 +454,7 @@ OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand is the ONE
 #: definition of the staleness rule. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper")
+    "/opt/homebrew/bin/claude-wrapper")
 _LIVENESS_STATE_DIR = os.path.expanduser(
     os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
 _LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")

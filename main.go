@@ -368,30 +368,36 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 	}
 }
 
+// preFlagCommands are the helpers main.go dispatches itself, before flag.Parse, so
+// their subcommand word is not mistaken for a positional the daemon ignores.
+// `claude-wrapper check <name>` is the Makefile's lint entry point, so a missing
+// entry here is a broken build, not a convenience loss.
+var preFlagCommands = map[string]func(argv []string) int{
+	"asked-ledger": func(argv []string) int {
+		return askedledger.NewStore().Run(argv)
+	},
+	"check": func(argv []string) int {
+		return check.Run(argv, os.Stdout, os.Stderr)
+	},
+	"send-delivery-drill": func(argv []string) int {
+		return senddeliverydrill.New().Run(argv)
+	},
+}
+
 func main() {
 	// A registered subcommand name is a one-shot helper, never the daemon. It runs
 	// before flag.Parse so the helper's own flags never reach the global flag set.
 	if code, handled := dispatchSubcommand(os.Args); handled {
 		os.Exit(code)
 	}
-	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
-	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
-	// asked-ledger claim --session …` is the Go replacement for
-	// `scripts/asked-ledger.py claim --session …`; the arguments after the
-	// subcommand word are identical to the script's.
-	if len(os.Args) > 1 && os.Args[1] == "asked-ledger" {
-		os.Exit(askedledger.NewStore().Run(os.Args[2:]))
-	}
-
-	// `claude-wrapper check <name>` runs one of the Go lint checks and exits, so
-	// the same dispatch the Makefile calls is reachable from the installed binary.
-	if len(os.Args) > 1 && os.Args[1] == "check" {
-		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
-	}
-
-	// `claude-wrapper send-delivery-drill <args>` runs the swallowed-submit drill.
-	if len(os.Args) > 1 && os.Args[1] == "send-delivery-drill" {
-		os.Exit(senddeliverydrill.New().Run(os.Args[2:]))
+	// These three run before flag parsing, so their subcommand word is not mistaken
+	// for a positional the daemon ignores. Registered in a table rather than as
+	// three inline ifs so `refuseUnknownSubcommand` asks the same question they
+	// answer instead of keeping a list that can drift.
+	if len(os.Args) > 1 {
+		if run, found := preFlagCommands[os.Args[1]]; found {
+			os.Exit(run(os.Args[2:]))
+		}
 	}
 
 	f := registerMainFlags()
@@ -405,6 +411,15 @@ func main() {
 	// The ported helper subcommands run before anything binds a listener, so they
 	// can be invoked beside the live daemon.
 	if code, handled := helperCommand(flag.Args(), os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// Every one-shot handler has now had its chance, and nothing has bound a
+	// listener yet. A positional word still unclaimed here is a mistyped
+	// subcommand — refuse it instead of ignoring it and starting the daemon. A
+	// stale build missing a helper used to fall through to daemon mode, and the
+	// daemon it booted orphaned a child when the caller's timeout killed it.
+	if code, refused := refuseUnknownSubcommand(flag.Args(), os.Stderr); refused {
 		os.Exit(code)
 	}
 

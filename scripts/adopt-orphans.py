@@ -84,7 +84,7 @@ OWNERSHIP_SCRIPT = os.path.join(_HERE, "ownership-claim.py")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
 #: stand-down marker read. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 #: The manager tier's branches, in probe order — the set `manager-liveness --json`
