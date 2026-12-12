@@ -156,12 +156,12 @@
   "ledger_path": [
     {
       "layer": "fleet",
-      "out": "/Users/bborbe/.claude/state/gate-notifications-fleet.json",
+      "out": "<HOME>/.claude/state/gate-notifications-fleet.json",
       "override": null
     },
     {
       "layer": "worker",
-      "out": "/Users/bborbe/.claude/state/gate-notifications-worker.json",
+      "out": "<HOME>/.claude/state/gate-notifications-worker.json",
       "override": null
     },
     {

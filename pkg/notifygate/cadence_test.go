@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,14 +187,19 @@ var _ = ginkgo.Describe("the cadence half of notify-gate", func() {
 
 	ginkgo.It("names the ledger file per layer the way the Python did", func() {
 		gomega.Expect(captured.LedgerPath).NotTo(gomega.BeEmpty())
+		// The captured values carry `<HOME>` rather than an absolute prefix: the path is
+		// home-relative by construction, so pinning this machine's home would fail on CI's.
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
 		for _, entry := range captured.LedgerPath {
 			if entry.Override == nil {
 				gomega.Expect(os.Unsetenv("SUPERVISOR_GATE_STATE")).To(gomega.Succeed())
 			} else {
 				gomega.Expect(os.Setenv("SUPERVISOR_GATE_STATE", *entry.Override)).To(gomega.Succeed())
 			}
+			want := strings.Replace(entry.Out, "<HOME>", home, 1)
 			gomega.Expect(notifygate.LedgerPath(entry.Layer)).
-				To(gomega.Equal(entry.Out), "ledger_path(%q, %v)", entry.Layer, entry.Override)
+				To(gomega.Equal(want), "ledger_path(%q, %v)", entry.Layer, entry.Override)
 		}
 		gomega.Expect(os.Unsetenv("SUPERVISOR_GATE_STATE")).To(gomega.Succeed())
 	})
