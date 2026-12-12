@@ -233,6 +233,10 @@ export const config = Object.freeze({
 
   userPolicy: ENV.SUPERVISOR_POLICY || join(CONFIG_DIR, 'policy.json'),
   permissionLog: PERMISSION_LOG,
+  // The binary the permission-tier wrapper spawns. `CLAUDE_WRAPPER_BIN` is what the Makefile
+  // sets for the suite; production resolves `claude-wrapper` from PATH. Read here, not in
+  // `permission-tier.mjs`, so the whole configuration surface stays enumerable.
+  permissionTierCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
 
   // Where the spawn default comes from. Three fields rather than one resolved answer:
   // the PATH is what a refusal message has to name so the operator knows which file to

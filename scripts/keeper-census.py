@@ -51,7 +51,7 @@ OWNER = _load("owner", "owner.py")
 #: "this worker has no goal", which the census reports green.
 GOALS = _load("goals_declaration", "goals-declaration.py")
 
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 
 #: Where a keeper leg is declared: every `commands/steps/keepalive*.md`. Globbing is the point —
@@ -331,7 +331,7 @@ def owner(kind, name, world):
     ([[Every Keeper Resolves Ownership Through One Resolver]]).
 
     The facts come from the census's own single reads rather than from `owner.of_page`, whose
-    every call costs an HTTP `session-liveness.py --check`: the registry is already read once
+    every call costs an HTTP `liveness-oracle.py --check`: the registry is already read once
     (`read_live`), so the session word is derived from it, and only the loop is probed — via
     `world["cadence"]`, the seam the tests inject.
 
