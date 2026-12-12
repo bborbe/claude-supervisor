@@ -6,8 +6,7 @@ package pkg
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	stderrors "errors"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -16,23 +15,13 @@ import (
 var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 	ctx := context.Background()
 
-	writePage := func(dir, name, body string) {
-		path := filepath.Join(dir, name+".md")
-		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
-	}
+	ginkgo.It("reads status and claude_session_id off the typed rows", func() {
+		lister := &fakeTaskLister{rows: []VaultAPIRow{
+			{Title: "task-a", Status: "in_progress", SessionID: "s1", Vault: "v"},
+			{Title: "task-b", Status: "completed", Vault: "v"},
+		}}
 
-	ginkgo.It("reads status and claude_session_id from each *.md page", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		writePage(dir, "task-a", "---\nstatus: in_progress\nclaude_session_id: s1\n---\nbody\n")
-		writePage(dir, "task-b", "---\nstatus: completed\n---\nbody\n")
-
-		source := NewKeepalivePageSource(
-			[]Vault{{Name: "v"}},
-			func(context.Context, Vault) (string, error) { return dir, nil },
-			nil,
-			nil,
-		)
-
+		source := NewKeepalivePageSource([]Vault{{Name: "v"}}, "task", lister, nil)
 		pages, err := source(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
@@ -40,33 +29,75 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 			KeepalivePage{Vault: "v", Name: "task-a", SessionID: "s1", Status: "in_progress"},
 			KeepalivePage{Vault: "v", Name: "task-b", SessionID: "", Status: "completed"},
 		))
+		gomega.Expect(lister.listKind).To(gomega.Equal("task"))
 	})
 
-	// A folderFor failure skips that vault (logged), and a healthy second vault
-	// still contributes its pages.
-	ginkgo.It("skips a vault whose folder lookup fails and continues", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		writePage(dir, "task-a", "---\nstatus: in_progress\nclaude_session_id: s1\n---\n")
+	ginkgo.It("scopes the list to the configured vault name", func() {
+		lister := &fakeTaskLister{}
+		source := NewKeepalivePageSource([]Vault{{Name: "seibert-personal"}}, "topic", lister, nil)
 
+		_, err := source(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(lister.listVault).To(gomega.Equal("seibert-personal"))
+	})
+
+	ginkgo.It("derives the vault name from the path when no name is set", func() {
+		// A daemon configured with `-vault <path>` alone carries no Name, and
+		// reading only the name made the whole enumeration empty.
+		lister := &fakeTaskLister{}
+		source := NewKeepalivePageSource(
+			[]Vault{{Path: "/Users/b/Documents/Obsidian/private-personal"}}, "task", lister, nil,
+		)
+
+		_, err := source(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(lister.listVault).To(gomega.Equal("private-personal"))
+	})
+
+	ginkgo.It("skips a vault whose list call fails and continues", func() {
+		logged := &[]string{}
+		bad := &fakeTaskLister{listErr: ErrVaultAPIUnavailable}
+		good := &fakeTaskLister{rows: []VaultAPIRow{{Title: "task-a", Vault: "good"}}}
+
+		source := NewKeepalivePageSource(
+			[]Vault{{Name: "bad"}}, "task", bad,
+			func(line string) { *logged = append(*logged, line) },
+		)
+		pages, err := source(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(pages).To(gomega.BeEmpty())
+		gomega.Expect(*logged).To(gomega.HaveLen(1))
+		gomega.Expect((*logged)[0]).To(gomega.ContainSubstring("result=error"))
+
+		healthy, err := NewKeepalivePageSource([]Vault{{Name: "good"}}, "task", good, nil)(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(healthy).To(gomega.HaveLen(1))
+		gomega.Expect(healthy[0].Vault).To(gomega.Equal("good"))
+	})
+
+	ginkgo.It("logs result=none and skips a vault that names neither name nor path", func() {
 		logged := &[]string{}
 		source := NewKeepalivePageSource(
-			[]Vault{{Name: "bad"}, {Name: "good"}},
-			func(_ context.Context, vault Vault) (string, error) {
-				if vault.Name == "bad" {
-					return "", os.ErrNotExist
-				}
-				return dir, nil
-			},
+			[]Vault{{}}, "task", &fakeTaskLister{},
 			func(line string) { *logged = append(*logged, line) },
-			nil,
 		)
 
 		pages, err := source(ctx)
-
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(pages).To(gomega.HaveLen(1))
-		gomega.Expect(pages[0].Vault).To(gomega.Equal("good"))
+		gomega.Expect(pages).To(gomega.BeEmpty())
 		gomega.Expect(*logged).To(gomega.HaveLen(1))
-		gomega.Expect((*logged)[0]).To(gomega.ContainSubstring("result=error"))
+		gomega.Expect((*logged)[0]).To(gomega.ContainSubstring("result=none"))
+	})
+
+	ginkgo.It("never treats an outage as an empty fleet by returning an error", func() {
+		// The lister only KEEPS sessions, so a skipped vault leaves them alone.
+		// Returning the error would stop the whole tick and skip every other
+		// vault — the direction that closes nothing but also keeps nothing.
+		source := NewKeepalivePageSource(
+			[]Vault{{Name: "v"}}, "task",
+			&fakeTaskLister{listErr: stderrors.New("boom")}, nil,
+		)
+		_, err := source(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 	})
 })
