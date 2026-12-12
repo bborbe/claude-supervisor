@@ -57,9 +57,25 @@ func newReaperJob(
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list vaults failed")
 	}
+	// The terminal-task reaper reads through vault-api like the daemon's own
+	// close-on-terminal path: a reaper that scanned task directories would be
+	// the second definition of a vault page this conversion removes. The dirs
+	// are still built, because the vault list is what names the vaults the
+	// resolver is scoped to — a vault named only by path derives its name from
+	// the basename.
 	taskDirs := make([]string, 0, len(configured))
+	vaultNames := make([]string, 0, len(configured))
 	for _, vault := range configured {
 		taskDirs = append(taskDirs, filepath.Join(vault.Path, "25 Tasks"))
+		if name := vaultNameOf(vault.Name, vault.Path); name != "" {
+			vaultNames = append(vaultNames, name)
+		}
+	}
+	var terminalResolver pkg.AnchoredTaskResolver
+	if len(vaultNames) > 0 {
+		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), vaultNames,
+		)
 	}
 
 	idle := &pkg.IdleReaperJob{Supervisor: supervisor, Now: func() time.Time { return now.Now().Time() }}
@@ -67,7 +83,7 @@ func newReaperJob(
 		&pkg.IdleCloseReaper{Job: idle},
 		&pkg.TerminalTaskReaper{
 			Supervisor: supervisor,
-			Resolver:   pkg.NewDirAnchoredTaskResolver(taskDirs, frontmatterCache),
+			Resolver:   terminalResolver,
 		},
 		newStoodDownReaper(supervisor, configured, verdicts),
 		pkg.NewManagerReapReaper(verdicts, roleFor, supervisor),
