@@ -53,6 +53,12 @@ const LedgerTTLSeconds = 7 * 24 * 3600
 // from a value that is not a UUID.
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// isTierChoice is argparse's `choices=` for `--max-tier`.
+func isTierChoice(value string) bool {
+	_, ok := tierRank[value]
+	return ok
+}
+
 // tierRank orders the tiers, an unknown one ranking top (the strictest).
 var tierRank = map[string]int{"allowlist": 0, "manager": 1, "operator": 2}
 
@@ -196,7 +202,22 @@ func pythonDumps(value any) string {
 		return pythonFloat(typed)
 	case int:
 		return strconv.Itoa(typed)
+	case int32:
+		return strconv.FormatInt(int64(typed), 10)
+	case int64:
+		return strconv.FormatInt(typed, 10)
 	case map[string]any:
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, key := range keys {
+			parts = append(parts, pythonDumps(key)+": "+pythonDumps(typed[key]))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case map[string]string:
 		keys := make([]string, 0, len(typed))
 		for key := range typed {
 			keys = append(keys, key)
@@ -213,9 +234,19 @@ func pythonDumps(value any) string {
 			parts = append(parts, pythonDumps(entry))
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
+	case []string:
+		parts := make([]string, 0, len(typed))
+		for _, entry := range typed {
+			parts = append(parts, pythonDumps(entry))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
 	default:
+		// A shape this encoder does not enumerate — a struct, a named type, a pointer. The
+		// bytes are Go's rather than Python's, so a caller hashing one of those is already on
+		// its own; the two escaping passes still apply, so at least `<`, `>` and `&` are not
+		// written as `<` where Python writes them raw.
 		encoded, _ := json.Marshal(typed)
-		return string(encoded)
+		return ensureASCII(unescapeHTML(string(encoded)))
 	}
 }
 
@@ -656,6 +687,15 @@ func parseArgs(argv []string) (options, string) {
 		case "--max-tier":
 			if i+1 >= len(argv) {
 				return opts, "--max-tier needs a value"
+			}
+			// argparse's `choices=` refuses an unknown tier, and that refusal is load-bearing
+			// rather than tidy: `Stricter` ranks an unrecognised tier top, so a typo would
+			// silently narrow this manager to answering nothing instead of saying so.
+			if !isTierChoice(argv[i+1]) {
+				return opts, fmt.Sprintf(
+					"argument --max-tier: invalid choice: '%s' (choose from 'allowlist', 'manager', 'operator')",
+					argv[i+1],
+				)
 			}
 			opts.maxTier = argv[i+1]
 			i++

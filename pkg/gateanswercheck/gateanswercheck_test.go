@@ -105,6 +105,9 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 		ginkgo.Entry("--answer without --expect",
 			[]string{"--self", sessionID, "--item", "a", "--answer"},
 			"--answer takes exactly one --item and its --expect hash"),
+		ginkgo.Entry("a --max-tier outside argparse's choices",
+			[]string{"--self", sessionID, "--item", "a", "--max-tier", "bogus"},
+			"argument --max-tier: invalid choice: 'bogus' (choose from 'allowlist', 'manager', 'operator')"),
 	)
 
 	ginkgo.It("books nothing and answers nothing when the ledger is unreadable", func() {
@@ -290,6 +293,24 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 		}
 		gomega.Expect(gateanswercheck.QuestionHash(question)).
 			To(gomega.Equal("c18dafa8c0d8af1aa1d4d9ccdc68c9d6fe4bf0caece6693e6d4bbc15a8891c8d"))
+	})
+
+	ginkgo.It("hashes a typed list, map and int the way the Python did", func() {
+		// The encoder enumerates these shapes rather than falling through to `json.Marshal`,
+		// whose compact separators (`["a","b"]`) are not Python's (`["a", "b"]`). A caller
+		// that built its input in Go rather than decoding it would otherwise hash different
+		// bytes for the same value.
+		question := map[string]any{
+			"request_id": "req-5",
+			"tool_name":  "Bash",
+			"input": map[string]any{
+				"list": []string{"a", "b"},
+				"map":  map[string]string{"k": "v"},
+				"n":    int64(7),
+			},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("afadc6ffa7e325e73b704eb120e481e676838b10edee0bee19eb2b36b7ec9cc9"))
 	})
 
 	ginkgo.It("hashes a pick card the way the Python did", func() {
