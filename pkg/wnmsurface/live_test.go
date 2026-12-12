@@ -45,9 +45,9 @@ var _ = ginkgo.Describe("IsLive", func() {
 		gomega.Expect(names).NotTo(gomega.BeEmpty())
 		for _, name := range names {
 			var input struct {
-				Rec   wnmsurface.Record           `json:"rec"`
-				Pmap  map[string]wnmsurface.Pane  `json:"pmap"`
-				Quiet []string                    `json:"quiet"`
+				Rec   wnmsurface.Record          `json:"rec"`
+				Pmap  map[string]wnmsurface.Pane `json:"pmap"`
+				Quiet []string                   `json:"quiet"`
 			}
 			readJSON(filepath.Join(goldenRoot, "is_live", name, "input.json"), &input)
 			var want bool

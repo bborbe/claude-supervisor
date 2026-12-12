@@ -88,7 +88,7 @@ func LoadEvents(ctx context.Context, stateDir string) ([]Record, error) {
 	for _, path := range paths {
 		opened := make(map[string]Record)
 		closed := make(map[string]struct{})
-		if err := scanEventLog(path, opened, closed); err != nil {
+		if err := scanEventLog(ctx, path, opened, closed); err != nil {
 			return nil, err
 		}
 		for itemID, rec := range opened {
@@ -104,7 +104,7 @@ func LoadEvents(ctx context.Context, stateDir string) ([]Record, error) {
 	return out, nil
 }
 
-func scanEventLog(path string, opened map[string]Record, closed map[string]struct{}) error {
+func scanEventLog(ctx context.Context, path string, opened map[string]Record, closed map[string]struct{}) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil // an unreadable log is skipped, matching the reference
@@ -119,7 +119,7 @@ func scanEventLog(path string, opened map[string]Record, closed map[string]struc
 			continue
 		}
 		var envelope struct {
-			Type  string `json:"type"`
+			Type string `json:"type"`
 			Record
 		}
 		if err := json.Unmarshal([]byte(line), &envelope); err != nil {
@@ -135,7 +135,7 @@ func scanEventLog(path string, opened map[string]Record, closed map[string]struc
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return errors.Wrapf(context.Background(), err, "read event log %s", path)
+		return errors.Wrapf(ctx, err, "read event log %s", path)
 	}
 	return nil
 }

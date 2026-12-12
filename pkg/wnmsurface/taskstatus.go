@@ -56,7 +56,7 @@ func TaskStatusFromCloser(
 	}
 	for _, vault := range vaults {
 		path := filepath.Join(obsidianRoot, vault.Name(), rel+".md")
-		status, ok, err := readTaskStatus(path)
+		status, ok, err := readTaskStatus(ctx, path)
 		if err != nil {
 			return "", false, err
 		}
@@ -70,7 +70,7 @@ func TaskStatusFromCloser(
 // assistantBlocksFor resolves the record's transcript and returns its assistant
 // text blocks, oldest first. A record with no readable transcript yields none.
 func assistantBlocksFor(ctx context.Context, rec Record) ([]string, error) {
-	path, err := TranscriptPath(rec.SessionID)
+	path, err := TranscriptPath(ctx, rec.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,13 +82,13 @@ func assistantBlocksFor(ctx context.Context, rec Record) ([]string, error) {
 
 // readTaskStatus returns the task file's `status:` value, and whether the file
 // exists at all.
-func readTaskStatus(path string) (string, bool, error) {
+func readTaskStatus(ctx context.Context, path string) (string, bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", false, nil
 		}
-		return "", false, errors.Wrapf(context.Background(), err, "read task %s", path)
+		return "", false, errors.Wrapf(ctx, err, "read task %s", path)
 	}
 	head := string(raw)
 	if len(head) > 4000 {

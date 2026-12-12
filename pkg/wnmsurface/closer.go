@@ -45,7 +45,7 @@ var entity = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
 // Python's own resolver, so a caller holding a record rather than a path does not
 // have to guess the layout.
 func CloserFromTranscript(ctx context.Context, sessionID string) (string, error) {
-	path, err := TranscriptPath(sessionID)
+	path, err := TranscriptPath(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +134,7 @@ func NormalizeCloser(text string) string {
 }
 
 // TranscriptPath resolves a session's transcript file, or "" when it is absent.
-func TranscriptPath(sessionID string) (string, error) {
+func TranscriptPath(ctx context.Context, sessionID string) (string, error) {
 	if sessionID == "" {
 		return "", nil
 	}
@@ -142,13 +142,13 @@ func TranscriptPath(sessionID string) (string, error) {
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", errors.Wrapf(context.Background(), err, "resolve home")
+			return "", errors.Wrapf(ctx, err, "resolve home")
 		}
 		root = filepath.Join(home, ".claude", "projects")
 	}
 	matches, err := filepath.Glob(filepath.Join(root, "*", sessionID+".jsonl"))
 	if err != nil {
-		return "", errors.Wrapf(context.Background(), err, "glob transcripts")
+		return "", errors.Wrapf(ctx, err, "glob transcripts")
 	}
 	for _, match := range matches {
 		if _, err := os.Stat(match); err == nil {
