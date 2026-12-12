@@ -84,6 +84,15 @@ type WakeRecord struct {
 	SessionID string `json:"session_id"`
 	Result    string `json:"result"`
 	Coalesced int    `json:"coalesced"`
+	// Reason is the resolution token behind a FLEET-FALLBACK delivery:
+	// `dead-manager`, `unrecorded` or `no-manager`.
+	//
+	// It exists because Result alone cannot tell a genuine spawner delivery from
+	// a fallback one — both record `delivered` — so a fleet wake that arrived
+	// because the spawner read dead was indistinguishable from a correct wake to
+	// the spawner, and which branch fired was unrecoverable after the fact.
+	// Empty for a spawner delivery, which needs no explanation.
+	Reason string `json:"reason,omitempty"`
 }
 
 // WakeRecorder appends one WakeRecord.
@@ -175,7 +184,7 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 		return nil
 	}
 	now := w.clock().Now().Time()
-	managerID, result, err := w.resolveManager(ctx, parkedSessionID)
+	managerID, result, fallbackReason, err := w.resolveManager(ctx, parkedSessionID)
 	if err != nil {
 		w.record(ctx, WakeRecord{
 			TS: now, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeRosterUnreadable,
@@ -197,7 +206,7 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 		w.mutex.Unlock()
 		w.record(ctx, WakeRecord{
 			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID,
-			Result: ParkWakeCoalesced, Coalesced: state.coalesced,
+			Result: ParkWakeCoalesced, Coalesced: state.coalesced, Reason: fallbackReason,
 		})
 		return nil
 	}
@@ -211,7 +220,15 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 	w.last[managerID] = wakeState{at: now, coalesced: 0}
 	w.mutex.Unlock()
 
-	if err := w.Sender.Send(ctx, managerID, ParkWakeMessageText(gateID)); err != nil {
+	// A fallback recipient did not spawn this worker, so the text must not claim
+	// it did: the recipient's own-park-check refuses that worker, and a wake
+	// saying "a worker you spawned" sends it looking for an ownership it has not
+	// got. Measured 2026-12-11 — a fleet manager woken this way refused every one.
+	text := ParkWakeMessageText(parkedSessionID, gateID)
+	if fallbackReason != "" {
+		text = ParkWakeSpawnerlessMessageText(parkedSessionID, gateID, fallbackReason)
+	}
+	if err := w.Sender.Send(ctx, managerID, text); err != nil {
 		// Release the reservation so the next park retries instead of being
 		// coalesced against a wake that never landed. The record is written and
 		// the error is NOT returned: the park itself registered successfully, and
@@ -220,26 +237,34 @@ func (w *ParkWake) Wake(ctx context.Context, parkedSessionID, gateID string) err
 		delete(w.last, managerID)
 		w.mutex.Unlock()
 		w.record(ctx, WakeRecord{
-			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeSendFailed,
+			TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID,
+			Result: ParkWakeSendFailed, Reason: fallbackReason,
 		})
 		return nil
 	}
 
 	w.record(ctx, WakeRecord{
-		TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID, Result: ParkWakeDelivered,
+		TS: now, ManagerID: managerID, SessionID: parkedSessionID, GateID: gateID,
+		Result: ParkWakeDelivered, Reason: fallbackReason,
 	})
 	return nil
 }
 
 // resolveManager returns the live manager of the parked session, or the result
 // token that explains why there is none. An empty result means "wake this id".
-// noParentAnswer is the verdict when the roster yields no usable parent: the resolver's
-// fleet session when it produced one, else the given result token with no manager.
-func noParentAnswer(fleetFallback, result string) (string, string, error) {
+//
+// The third value is the FALLBACK REASON: empty when the manager came from the
+// roster's recorded spawner or from a non-fleet tier, and the result token when
+// the fleet session is being used because the roster yielded no usable parent.
+// It is carried separately from the result so a fallback delivery keeps BOTH its
+// `delivered`/`send-failed` outcome and the reason it fell back — returning the
+// token as the result instead would have made a sent wake read as a decision not
+// to send, which is what the record looked like before this split.
+func noParentAnswer(fleetFallback, result string) (string, string, string, error) {
 	if fleetFallback != "" {
-		return fleetFallback, "", nil
+		return fleetFallback, "", result, nil
 	}
-	return "", result, nil
+	return "", result, "", nil
 }
 
 // rosterParent returns the roster row's recorded spawner, and whether a row was found.
@@ -261,7 +286,10 @@ func (w *ParkWake) rosterParent(ctx context.Context, parkedSessionID string) (*s
 	return nil, false, nil
 }
 
-func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (string, string, error) {
+func (w *ParkWake) resolveManager(
+	ctx context.Context,
+	parkedSessionID string,
+) (managerID string, result string, fallbackReason string, err error) {
 	// The manager that MUST answer the park is the wake target. Waking the spawner
 	// is what let it answer, and the answer path now refuses it, so an unresolved
 	// tier falls back to the spawner below rather than waking the wrong session.
@@ -281,14 +309,14 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 		tier, readFailure := w.ExpectedTier.Resolve(ctx, parkedSessionID, parkedSessionID)
 		if readFailure == "" && tier.Expected != "" {
 			if tier.Tier != AnswerTierFleet {
-				return tier.Expected, "", nil
+				return tier.Expected, "", "", nil
 			}
 			fleetFallback = tier.Expected
 		}
 	}
-	parent, found, err := w.rosterParent(ctx, parkedSessionID)
-	if err != nil {
-		return "", "", err
+	parent, found, rosterErr := w.rosterParent(ctx, parkedSessionID)
+	if rosterErr != nil {
+		return "", "", "", rosterErr
 	}
 	if !found {
 		// No roster row, or no roster to read: the parent cannot be resolved, which is
@@ -307,7 +335,7 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 		return noParentAnswer(fleetFallback, ParkWakeUnrecorded)
 	}
 	if *parent == parkedSessionID {
-		return *parent, ParkWakeSelfManager, nil
+		return *parent, ParkWakeSelfManager, "", nil
 	}
 	if w.Liveness != nil {
 		live, liveErr := w.Liveness.Live(ctx)
@@ -321,7 +349,7 @@ func (w *ParkWake) resolveManager(ctx context.Context, parkedSessionID string) (
 			}
 		}
 	}
-	return *parent, "", nil
+	return *parent, "", "", nil
 }
 
 func (w *ParkWake) window() time.Duration {
@@ -351,13 +379,31 @@ func (w *ParkWake) record(ctx context.Context, record WakeRecord) {
 	}
 }
 
-// ParkWakeMessageText formats the wake turn for one gate. It is deliberately
-// narrow: it names the gate, it does not answer it, and it says a wake is not
-// an authorisation — the same rule the fleet pusher's message follows.
-func ParkWakeMessageText(gateID string) string {
-	return "Parked gate wake: a permission gate is parked for a worker you spawned " +
-		"(gate " + gateID + "). Answer it from your gate feed. Nothing was authorised on your behalf and " +
-		"this is not a green light past any gate."
+// ParkWakeMessageText formats the wake turn for the manager that SPAWNED the
+// parked worker. It is deliberately narrow: it names the worker and the gate, it
+// does not answer the gate, and it says a wake is not an authorisation — the same
+// rule the fleet pusher's message follows.
+func ParkWakeMessageText(parkedSessionID, gateID string) string {
+	return "Parked gate wake: a permission gate is parked for a worker you spawned (" +
+		shortSessionID(parkedSessionID) + ", gate " + gateID + "). Answer it from your gate feed. " +
+		"Nothing was authorised on your behalf and this is not a green light past any gate."
+}
+
+// ParkWakeSpawnerlessMessageText formats the wake turn for a recipient that did
+// NOT spawn the parked worker — the fleet fallback, used when the roster yields
+// no live spawner.
+//
+// It must not say "a worker you spawned". The recipient's own-park-check refuses
+// a worker the ledger does not attribute to it, so the claim points it at an
+// ownership it does not hold — measured 2026-12-11, a fleet manager woken this
+// way refused every one of the four it received. It names the worker, the gate
+// and why the spawner was not woken, so the recipient can judge whether the
+// fallback is its to answer.
+func ParkWakeSpawnerlessMessageText(parkedSessionID, gateID, reason string) string {
+	return "Parked gate wake: a permission gate is parked for worker " +
+		shortSessionID(parkedSessionID) + " (gate " + gateID + "), whose spawner could not be woken (" +
+		reason + "). Answer it from your gate feed if it is yours to answer. Nothing was authorised " +
+		"on your behalf and this is not a green light past any gate."
 }
 
 // ParkWakeRecordPath resolves the wake ledger's absolute path.

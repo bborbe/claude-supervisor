@@ -13,8 +13,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
 )
@@ -62,11 +64,32 @@ type FleetReader struct {
 	Runner      CommandRunner
 	Timeout     time.Duration
 	Now         libtime.CurrentDateTimeGetter
+	// Lister reads the transcript tree. nil means the filesystem.
+	Lister pkg.TranscriptLister
+
+	mu          sync.Mutex
+	transcripts *transcriptIndex
+}
+
+// index is the lazily built directory-listing index, shared with the token
+// counter's shape: the absent-row ages resolve from a cached listing rather
+// than one whole-tree glob per row.
+func (r *FleetReader) index() *transcriptIndex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.transcripts == nil {
+		r.transcripts = newTranscriptIndex(r.Lister)
+	}
+	return r.transcripts
 }
 
 // Read runs the classifier once and returns the family, the count of absent
 // rows with no transcript, and an error when the family cannot be published.
-func (r FleetReader) Read(ctx context.Context) (*Fleet, int, error) {
+//
+// ⚠️ The receiver is a POINTER so the transcript index survives between ticks.
+// On a value receiver `r.classify` would take the address of the copy and the
+// cache would be rebuilt cold on every call — correct, and silently useless.
+func (r *FleetReader) Read(ctx context.Context) (*Fleet, int, error) {
 	script, err := r.resolveScript(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -86,12 +109,14 @@ func (r FleetReader) Read(ctx context.Context) (*Fleet, int, error) {
 }
 
 // classify folds the rows into the coverage family.
-func (r FleetReader) classify(ctx context.Context, rows []fleetRow) (*Fleet, int, error) {
+func (r *FleetReader) classify(ctx context.Context, rows []fleetRow) (*Fleet, int, error) {
 	counts := map[string]map[string]map[string]int{}
 	ages := map[string][]float64{}
 	untimed := 0
 	now := r.now()
 	projectsDir := r.projectsDir()
+	index := r.index()
+	index.refresh(ctx, projectsDir)
 	for _, row := range rows {
 		if !InEnum(row.Kind, FleetKinds) {
 			return nil, 0, errors.Errorf(ctx, "kind outside the fleet vocabulary: %q", row.Kind)
@@ -106,12 +131,12 @@ func (r FleetReader) classify(ctx context.Context, rows []fleetRow) (*Fleet, int
 		if state != "absent" {
 			continue
 		}
-		mtime, ok := newestTranscript(projectsDir, row.SessionID)
+		hit, ok := index.newest(row.SessionID)
 		if !ok {
 			untimed++
 			continue
 		}
-		ages[role] = append(ages[role], ageSeconds(now, mtime))
+		ages[role] = append(ages[role], ageSeconds(now, hit.modTime))
 	}
 	return &Fleet{Counts: counts, Ages: ages}, untimed, nil
 }
@@ -150,7 +175,7 @@ func ageSeconds(now, mtime time.Time) float64 {
 
 // resolveScript resolves the classifier path: the newest cached version that
 // ships it, else the marketplace clone.
-func (r FleetReader) resolveScript(ctx context.Context) (string, error) {
+func (r *FleetReader) resolveScript(ctx context.Context) (string, error) {
 	if r.Script != "" {
 		return r.Script, nil
 	}
@@ -263,7 +288,7 @@ func checkClassifier(ctx context.Context, script string) error {
 }
 
 // run invokes the classifier with the fixed argv and the classifier env.
-func (r FleetReader) run(ctx context.Context, script string) ([]byte, error) {
+func (r *FleetReader) run(ctx context.Context, script string) ([]byte, error) {
 	python := r.Python
 	if python == "" {
 		python = "python3"
@@ -356,7 +381,7 @@ func hasEnvKey(env []string, key string) bool {
 }
 
 // projectsDir is the transcript root, defaulting to ~/.claude/projects.
-func (r FleetReader) projectsDir() string {
+func (r *FleetReader) projectsDir() string {
 	if r.ProjectsDir != "" {
 		return r.ProjectsDir
 	}
@@ -368,34 +393,10 @@ func (r FleetReader) projectsDir() string {
 }
 
 // now reads the injected clock, defaulting to the real one.
-func (r FleetReader) now() time.Time {
+func (r *FleetReader) now() time.Time {
 	getter := r.Now
 	if getter == nil {
 		getter = libtime.NewCurrentDateTime()
 	}
 	return getter.Now().Time()
-}
-
-// newestTranscript returns the newest <projectsDir>/*/<sessionID>.jsonl mtime.
-func newestTranscript(projectsDir, sessionID string) (time.Time, bool) {
-	if projectsDir == "" || sessionID == "" {
-		return time.Time{}, false
-	}
-	matches, err := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
-	if err != nil {
-		return time.Time{}, false
-	}
-	var newest time.Time
-	found := false
-	for _, path := range matches {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			continue
-		}
-		if !found || info.ModTime().After(newest) {
-			newest = info.ModTime()
-			found = true
-		}
-	}
-	return newest, found
 }

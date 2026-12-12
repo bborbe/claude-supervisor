@@ -195,4 +195,10 @@ var (
 	// goroutine sat 67 minutes in `(*child).send` while the daemon stayed up. A
 	// sentinel so a caller can tell a deaf child from a transport failure.
 	ErrSendTimeout = stderrors.New("send-timeout")
+	// ErrPaneNotFound is returned when a pane id does not resolve to a live
+	// WezTerm pane. A pane id is a lease, not an identifier — WezTerm renumbers and
+	// reuses it — so a stale id is refused rather than handed to the terminal. A
+	// sentinel so a caller can tell "the pane is gone" (404) from "the mux could
+	// not be read" (500), which are different facts.
+	ErrPaneNotFound = stderrors.New("pane not found")
 )

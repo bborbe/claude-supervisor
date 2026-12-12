@@ -288,12 +288,12 @@ A wrapper-backed worker (a `cc-*` launcher child, `mode: headless`) is parked in
 **store card**, and that is the path `agents/gate-answerer.md` uses:
 
 ```
-python3 scripts/attention-answer.py answer <store item id> --by <arm> --decision allow
+claude-wrapper attention-answer answer <store item id> --by <arm> --decision allow
 ```
 
 The `claude-wrapper` daemon polls the store and settles the child's park with the card's
 `decision` (`pkg/board.go`, `BoardDelivery`, carrier `claude-wrapper:board`), then writes the
-delivery report `attention-answer.py` waits on — `ANSWERED` + `DELIVERY: delivered` only when it
+delivery report `claude-wrapper attention-answer` waits on — `ANSWERED` + `DELIVERY: delivered` only when it
 landed, `RECORDED` + `NOT_DELIVERED`/`UNCONFIRMED` (exit 3) when it did not. It settles only a
 `permission` card carrying `allow`/`deny`, whose `producer_id` is the parked child, whose session
 is `headless`, and which does not predate the park it would settle. Measured 2026-11-18: of the last 60
@@ -427,8 +427,8 @@ a line of the task file. *Not scope-changing* means what rubric clause (c) above
 does not abort, complete, hold or defer the task.
 
 The answer goes through the same store-card path — `gate-answer-check.py --answer`, which
-re-checks and then runs `attention-answer.py answer <id> --answer-text "Manager answer, via
-supervisor: <label>" --answerer manager`. `attention-answer.py` refuses `--answer-text` while
+re-checks and then runs `claude-wrapper attention-answer answer <id> --answer-text "Manager answer, via
+supervisor: <label>" --answerer manager`. `claude-wrapper attention-answer` refuses `--answer-text` while
 `PICK_ANSWERING_ENABLED` is false, refuses any answerer other than `operator` / `manager`
 (`--answerer` has no default), and refuses the `supervisor:gate-answerer` arm unless it answers as
 `manager`. The attention-controller carries it (carrier `watcher:attention-watcher`: typed into a
@@ -507,8 +507,8 @@ Three facts follow, and each is quoted from source rather than assumed:
 
 1. **A tab worker's prompt is a live prompt, and the hook runs on it.** The hook is `PermissionRequest`-matched, so it fires for a tab worker exactly as for a headless one — the tab is where the prompt is rendered, not a different gate type.
 2. **The answer is carried from the store, not from the pane.** `attention-controller-permission-answer-hook` streams the store and hands the stored answer to the waiting prompt, so the party that writes the store record is the party that answers — no keystroke in the worker's pane is required.
-3. **A manager may write that record only within its tier.** `scripts/attention-answer.py`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
+3. **A manager may write that record only within its tier.** `claude-wrapper attention-answer`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
 
-**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `attention-answer.py answer <item_id> --decision allow|deny`, not through a board button.
+**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `claude-wrapper attention-answer answer <item_id> --decision allow|deny`, not through a board button.
 
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.

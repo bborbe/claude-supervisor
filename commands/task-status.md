@@ -60,13 +60,12 @@ so a wrong pick is interruptable before the report runs — the same rule
 ## Resolution — find the task page
 
 1. **Resolve the folders through the shipped resolver, then find the page.** The folders are
-   declared per vault, never fixed — and the resolver is `scripts/resolve-folders.py`, not an
+   declared per vault, never fixed — and the resolver is `claude-wrapper resolve-folders`, not an
    inline `python3 -c`:
 
    ```bash
    IFS='|' read -r _T _G TASKS_DIR VAULT_NAME < <(
-     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/resolve-folders.py" \
-       --vault "$PWD" --require tasks_dir
+     claude-wrapper resolve-folders --vault "$PWD" --require tasks_dir
    )
    find "$TASKS_DIR" -maxdepth 1 -iname "$SUBJECT.md"
    ```

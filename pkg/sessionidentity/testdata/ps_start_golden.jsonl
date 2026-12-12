@@ -1,0 +1,8 @@
+{"name": "one-line", "ps_output": "  123 Wed Sep 30 19:18:21 2026\n", "want_ok": true, "want_ctime": "Wed Sep 30 19:18:21 2026"}
+{"name": "single-digit-day", "ps_output": "  123 Wed Sep  3 19:18:21 2026\n", "want_ok": true, "want_ctime": "Wed Sep 3 19:18:21 2026"}
+{"name": "two-lines-takes-first", "ps_output": "  123 Wed Sep 30 19:18:21 2026\n  456 Wed Oct  1 10:00:00 2026\n", "want_ok": true, "want_ctime": "Wed Sep 30 19:18:21 2026"}
+{"name": "leading-blank-line", "ps_output": "\n  123 Wed Sep 30 19:18:21 2026\n", "want_ok": true, "want_ctime": "Wed Sep 30 19:18:21 2026"}
+{"name": "empty-output", "ps_output": "", "want_ok": false, "want_ctime": ""}
+{"name": "no-lstart", "ps_output": "  123\n", "want_ok": false, "want_ctime": ""}
+{"name": "garbage", "ps_output": "  abc Wed Sep 30 19:18:21 2026\n", "want_ok": false, "want_ctime": ""}
+{"name": "bad-date", "ps_output": "  123 Wed Foo 30 19:18:21 2026\n", "want_ok": false, "want_ctime": ""}

@@ -3,7 +3,7 @@ description: Close ONE finished session — a worker whose task is terminal or d
 argument-hint: "<session-id | pid>"
 allowed-tools:
   - Read
-  - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/close-worker.py:*)
+  - Bash(close-worker:*)
   - Bash(wezterm cli list:*)
   - Bash(python3:*)
 ---
@@ -15,11 +15,13 @@ arm of the same family, and it is deliberately the smallest: it tears down a sur
 resumes nothing.
 
 **This command is the orchestrator. It is not a second kill mechanism.** The registry
-read, the hold store and the refusal contract belong to `scripts/restart-worker.py`; the
-worktree probe, the occupancy count and the cause-of-death classifier belong to
-`scripts/restart-precheck.py`; the pane→session join belongs to `scripts/jump.py`.
-`scripts/close-worker.py` imports all three and adds only what none of them answers —
-*is the target's task finished, and where is its pane.*
+read, the hold store and the refusal contract belong to the registry and hold readers;
+the worktree probe, the occupancy count and the cause-of-death classifier belong to
+their own packages; the pane→session join belongs to the pane resolver.
+`cmd/close-worker` (Go, installed at `~/.local/bin/close-worker`) calls all of them and
+adds only what none of them answers — *is the target's task finished, and where is its
+pane.* The daemon's park and stop run the SAME closer in-process, so the two surfaces
+cannot drift.
 
 ⚠️ **Tier: fleet manager and manager. Never from a worker.** Closing a session is
 dispatch's mirror image, and the tier table (`docs/session-tiers.md`) states it in the
@@ -32,27 +34,16 @@ registry is authoritative because Claude Code deletes the entry on exit. **Never
 a target from a process listing**: `pgrep -fl` and `ps` print command lines that carry
 MCP `Authorization:` headers, and `ps -o comm=` prints the full argv on macOS.
 
-## Step 0 — Resolve the load path
+## Step 1 — Check, then close, via the binary
 
 ```bash
-LOAD_PATH=$(ls -d ~/.claude/plugins/cache/claude-supervisor/supervisor/[0-9]*/ | sort -V | tail -1)
+close-worker <session-id>
 ```
 
-The **cache** path, never the marketplace clone: the clone updates independently of what
-a running session loaded, and the `settings.json` allow rule is scoped to the cache.
-`[0-9]*` is load-bearing — the sibling `builtin/` directory holds no `scripts/`, and
-`sort -V` orders it after every version.
-
-## Step 1 — Check, then close, via the script
-
-```bash
-"$LOAD_PATH"scripts/close-worker.py <session-id>
-```
-
-**Invoke it directly — the script path is the first token.** It carries a
-`#!/usr/bin/env python3` shebang and is executable, and the `settings.json` allow rule is
-shaped `Bash(<script path>:*)`, which matches a command whose first token is that path.
-`python3 <path>` does not match it and would fall back to a broad interpreter grant.
+It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/close-worker`): no
+interpreter, no load path to resolve. It is installed by `make install-close-worker` in
+`bborbe/claude-supervisor` — a plugin update does NOT install it, so a missing binary is
+an install step, never a reason to fall back to `scripts/close-worker.py`.
 
 `--dry-run` runs every guard and closes nothing — use it when the operator wants the
 verdict without the act.
@@ -121,6 +112,6 @@ python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervis
 - **A close is not a `session-close`.** `/vault-cli:sync-progress` and
   `/vault-cli:session-close` read the worker's own conversation and remain the worker's
   act; this verb only removes a pane whose task is already terminal or deferred (or whose
-  goal/topic anchor passes the page rule in `scripts/close-worker.py` § Goal/topic anchor).
+  goal/topic anchor passes the page rule in `pkg/managerfleet.VaultAnchor` § `Open`).
 - **Never close a pane holding a gate.** That is what `gate-held` is for; the operator's
   answer is the only way past it.

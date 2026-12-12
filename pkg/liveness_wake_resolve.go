@@ -238,3 +238,34 @@ func parseRecordTime(value any) time.Time {
 	}
 	return time.Time{}
 }
+
+// LiveSessionIDsWithHeartbeats is `live_session_ids()`: the registry UNION the
+// heartbeat store, as a set of session ids.
+//
+// It exists because the registry alone is not the fleet's live population. A
+// session can be live in the heartbeat store while absent from the registry (the
+// registry is written per pid and is deleted on exit, so a session that exited
+// between the two reads appears in one and not the other), and `adopt-orphans.py`
+// — the source of this join — unions both for exactly that reason.
+//
+// `known` false means the REGISTRY could not be read, never "none live". The
+// heartbeat store's own failure is the caller's to detect: it holds the
+// `Rows(ctx)` error, and passing a nil slice must not be read as "no heartbeats",
+// so this function deliberately does not take that decision away from it.
+func LiveSessionIDsWithHeartbeats(
+	registryDir string,
+	heartbeats []HeartbeatRow,
+) (map[string]bool, bool) {
+	live, known := LiveSessionIDs(registryDir)
+	if !known {
+		return nil, false
+	}
+	for _, row := range heartbeats {
+		// The store computes `Live` itself (now - at inside the staleness window);
+		// a row it marked dead is not evidence of a live session.
+		if row.SessionID != "" && row.Live {
+			live[row.SessionID] = true
+		}
+	}
+	return live, true
+}

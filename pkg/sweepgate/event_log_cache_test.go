@@ -144,6 +144,80 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
 		gomega.Expect(logItems(dir)).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("returns a full fold's item set after the file is rewritten shorter", func() {
+		appendTo(path, openI1+"\n"+openI2+"\n"+closeI1+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+
+		rewrite(path, openI2+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i2": "open"}))
+	})
+
+	ginkgo.It("returns a full fold's item set after the file is pruned", func() {
+		appendTo(path, openI1+"\n"+openI2+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+
+		gomega.Expect(os.Remove(path)).To(gomega.Succeed())
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("drops Detail for a record no consumer renders, and keeps it for a gate", func() {
+		// i1 is a permission gate (rendered) and stays open; i3 is a notification
+		// that is answered — no consumer reads its Detail.
+		appendTo(path, openI1+"\n"+
+			`{"type":"open","item_id":"i3","session_id":"s2","kind":"notification","detail":"a long payload no consumer renders","ts":1700000300}`+"\n"+
+			`{"type":"close","item_id":"i3","session_id":"s2","ts":1700000400}`+"\n", &tick)
+		byID := map[string]FeedRecord{}
+		for _, rec := range cache.items(ctx, dir) {
+			byID[rec.ItemID] = rec
+		}
+		gomega.Expect(byID["i1"].Detail).To(gomega.Equal("Allow?"))
+		gomega.Expect(byID["i3"].State).To(gomega.Equal("answered"))
+		gomega.Expect(byID["i3"].Detail).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps a Stop record's Detail so IsExternalWait still reads it", func() {
+		appendTo(path, `{"type":"open","item_id":"s1","session_id":"s1","kind":"status","event":"Stop","detail":"⏰ Ends: CI","ts":1700000500}`+"\n", &tick)
+		recs := cache.items(ctx, dir)
+		gomega.Expect(recs).To(gomega.HaveLen(1))
+		gomega.Expect(IsExternalWait(recs[0])).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("caches an empty log instead of re-folding it every pass", func() {
+		gomega.Expect(os.WriteFile(path, nil, 0o600)).To(gomega.Succeed())
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.BeEmpty())
+		gomega.Expect(cache.files).To(gomega.HaveKey(path))
+
+		// Unreadable now, same size and mtime: only a cached empty fold answers.
+		gomega.Expect(os.Chmod(path, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(path, 0o600) }()
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("strips Detail from an answered gate and leaves IsOpenGate false", func() {
+		appendTo(path, openI1+"\n"+closeI1+"\n", &tick)
+		recs := cache.items(ctx, dir)
+		gomega.Expect(recs).To(gomega.HaveLen(1))
+		gomega.Expect(recs[0].Detail).To(gomega.BeEmpty())
+		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("keeps Detail on an open gate whose Detail carries the later exemption", func() {
+		appendTo(path, `{"type":"open","item_id":"i9","session_id":"s1","kind":"question","detail":"later (on CI)","ts":1700000600}`+"\n", &tick)
+		recs := cache.items(ctx, dir)
+		gomega.Expect(recs).To(gomega.HaveLen(1))
+		gomega.Expect(recs[0].Detail).To(gomega.Equal("later (on CI)"))
+		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("keeps Detail on an idle record", func() {
+		appendTo(path, `{"type":"open","item_id":"i8","session_id":"s1","kind":"idle","detail":"idle marker","ts":1700000700}`+"\n", &tick)
+		recs := cache.items(ctx, dir)
+		gomega.Expect(recs).To(gomega.HaveLen(1))
+		gomega.Expect(recs[0].Detail).To(gomega.Equal("idle marker"))
+	})
 })
 
 var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {

@@ -449,15 +449,14 @@ census reports `parkWake`'s answer for a request that names no wake as `wake` on
      Changed, or unreadable: the restore below runs, and the result is `refused:defer-failed`,
      with `; restore-failed` when that fails.
    - Steps 2 and 3 are skipped for a subject that keeps its own date (wake rule 1).
-4. The session is closed by claude-supervisor's `close-worker.py`, unchanged:
-   `python3 <close-worker-script> <session-id>` (`--close-worker-script`, default the deployed
-   marketplace clone), bounded at three minutes. **The exit code is the authority.** Exit `0`
-   is a close, whatever was printed. Any other exit is a refusal, and the **first line of its
-   stdout** — the script's stable reason token (`task-not-terminal`, `busy-target`,
-   `gate-held`, `held-session`, `dirty-worktree`, …) — is returned verbatim as
-   `refused:<token>`, with the sentence after it as `detail`. A non-zero exit that printed the
-   close outcome `unanchored-closed` is still a refusal under that token, and `detail` says the
-   exit code contradicted it. A failure that printed no bare token is
+4. The session is closed in-process by claude-supervisor's Go closer
+   (`pkg/managerfleet.NewInProcessCloser`), bounded at three minutes. **The verdict is the
+   authority.** A zero exit code is a close, whatever was printed. Any other outcome is a
+   refusal, and its **token** (`task-not-terminal`, `busy-target`, `gate-held`,
+   `held-session`, `dirty-worktree`, …) is returned verbatim as `refused:<token>`, with the
+   sentence after it as `detail`. A refusal that printed the close outcome
+   `unanchored-closed` is still a refusal under that token, and `detail` says the
+   verdict contradicted it. A failure that printed no bare token is
    `refused:close-worker-error`; a script that could not run or did not finish is
    `refused:close-worker-unrunnable`.
 5. On any refusal the subject's `defer_date` is restored. A previous date **still in the

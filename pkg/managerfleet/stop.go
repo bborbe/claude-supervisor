@@ -66,10 +66,10 @@ const (
 )
 
 const (
-	// StopTimeout bounds one whole stop once the slot is held. close-worker.py
-	// alone is allowed CloseWorkerTimeout (3 min); around it sit two vault-cli
-	// calls. The bound is detached from the request, so a client that disconnects
-	// cannot kill close-worker.py halfway.
+	// StopTimeout bounds one whole stop once the slot is held. The closer alone
+	// may take three minutes; around it sit two vault-cli calls. The bound is
+	// detached from the request, so a client that disconnects cannot kill the
+	// close halfway.
 	StopTimeout = 4 * time.Minute
 	// MaxStopFieldBytes caps the vault and the name of one stop request.
 	MaxStopFieldBytes = 512

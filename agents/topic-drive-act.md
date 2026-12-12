@@ -97,6 +97,58 @@ tier down. The sweep is the product; everything else is delegated.
    The bound's value is the `DEFAULT_BUDGET_SECONDS` constant in
    `scripts/topic-sweep-budget.py` and nowhere else; `docs/topic-sweep-budget.md` is the
    rationale.
+   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**
+     `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --predicate`.
+
+     ```bash
+     python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
+       --vault "<vault-root>" --subject "<goal>" --predicate
+     ```
+
+     ⚠️ **No age bound, deliberately.** `digest_of` hashes the four inputs that create work
+     without changing anything a sweep classifies — `flag`, `flag_set_by`, `approved_at`
+     and `assignee` — so a newly-flagged or newly-approved row un-freezes its goal on the
+     next tick. An age bound was tried and removed: a `FROZEN` goal never runs `--save`, so
+     its record ages, and any bound therefore fires on the steady-state quiet goals this
+     gate exists for — re-sweeping them every interval and making the gate inert exactly
+     where it matters. The complete digest is what makes a permanent `FROZEN` safe.
+
+     Act on its exit code, never on its prose:
+
+     - **exit 0 (`FROZEN`)** — the goal's classification digest is unchanged since the last
+       `--save`, so this round's table would render identically. **Skip the sweep, never
+       the drive:** run the tracked-set write (a local script, no subagent), then skip
+       the **Readings** and the **Sweep** dispatch and the **Save** (nothing changed, so
+       the stored classification still describes this goal), and **still dispatch the
+       goal-drive act leg** with that tracked-set path and the stored buckets. Report the
+       goal in `Sweep` as `gated`.
+       ⚠️ **The drive dispatch is NOT optional on a gated goal, and the reason is a
+       production regression this clause would otherwise cause.** `agents/goal-drive.md`
+       carries two **time-based** retries that no digest input re-triggers: the 30-minute
+       crash-loop auto-resume, and the repeated reap notice for a finished worker whose
+       closer is still OPEN. Once `--save` has stored the settled dead/closed state, the
+       digest is identical on every later tick, so a skipped drive would never retry them —
+       the fleet's self-healing path would go quiet exactly on the goals that most need it.
+       The saving is the ~524 s reader dispatch; the drive leg is cheap beside it.
+       Count the goal as swept for the budget check (`--swept` includes it): a gated goal
+       dispatched no reader, so it cannot exhaust the bound.
+     - **exit 1 (`NOT-FROZEN`)** — run the block as written.
+     - **any other exit, an unreadable verdict, or the script missing** — **dispatch anyway**
+       and say so in the report. An unresolved gate is never permission to skip a sweep:
+       a skipped sweep leaves a live worker unreaped, and one unnecessary sweep is the cost
+       this gate reduces, not one it may introduce.
+
+     ⚠️ **The gate is per goal, never per round.** One busy goal must not un-freeze the other
+     nine, and a round where every goal reads `FROZEN` must dispatch nothing — that is the
+     point. ⚠️ **It is reachable only because the block's own `--save` (below) wrote the
+     state it reads.** The predicate compares the live digest against
+     `~/.claude/state/manager-predispatch/<slug>.json`; a goal with no `.json` reads
+     `NOT-FROZEN` every tick and is swept every tick, which is the correct fail-open
+     behaviour and self-heals on its first `--save`. ⚠️ **Never gate on the TOPIC subject
+     here** — the topic tier never calls `--save`, so that verdict is permanently
+     `NOT-FROZEN`; the topic sweep leg's own gate belongs to `commands/steps/topic-sweep.md`,
+     not to this leg.
+
    - **Tracked set** — resolve the goal's task rows (every task whose `goals:` names the goal)
      and write the set with `manager-predispatch.py --vault "<vault-root>" --subject "<goal>"
      --write-tracked` (names on stdin). Carry the **path it prints**, never the names — every
@@ -130,7 +182,7 @@ tier down. The sweep is the product; everything else is delegated.
    ⚠️ **The sweep is not optional** — a goal-drive leg dispatched without the tracked-set path
    and classification has no population and drives nothing (the round-6 finding).
 
-   ⚠️ **`topic-keepalive.py --branch goal` is retired.** It answers `goal-branch-retired`; do
+   ⚠️ **The per-goal keep-alive is retired.** There is no `--goal` path left to call; do
    not call it. A goal manager is kept alive by its OWN round while it reads `owner`, and by
    `scripts/topicless-goal-keepalive.py` when no topic declares it — never by this tier.
 
@@ -208,7 +260,7 @@ Unverified
 - The keeper was resolved for every declared goal (the takeover gate), and only a
   goal reading `topic` was driven here.
 - Every goal this tier keeps was driven through `agents/goal-drive.md`.
-- No goal-manager keeper was called (`topic-keepalive.py --branch goal` is retired), and no goal
+- No goal-manager keeper was called (the per-goal keep-alive is retired), and no goal
   manager was started.
 - No worker was reaped, nudged, messaged or resumed by THIS agent — that is goal-drive.md's act.
 - No worker was opened for a goal whose manager is gone; new work is reported `WAITING`.
