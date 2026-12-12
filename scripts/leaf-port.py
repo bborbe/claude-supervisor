@@ -37,7 +37,13 @@ def _batch(verb, requests):
 
 
 def _now(today):
-    """The batch's reference instant — the same `today` every row is judged against."""
+    """The batch's reference instant — the same `today` every row is judged against.
+
+    `None` means "now": a caller with no injected clock reads the wall clock here
+    rather than sending the literal `"None"`, which the verb would reject as a date.
+    """
+    if today is None:
+        return datetime.datetime.now().astimezone().isoformat()
     return today.isoformat() if hasattr(today, "isoformat") else str(today)
 
 

@@ -43,7 +43,7 @@ def _load(name, filename):
 #: Python module holds `flag_provenance`; a path repointed at the Go port holds
 #: `leaf_flag_admits`. Either satisfies the guard — the point is that the path does not
 #: carry its own copy of the rule, not which side of the port it calls.
-CALLER_PREDICATES = ("flag_provenance", "leaf_flag_admits")
+CALLER_PREDICATES = ("flag_provenance", "leaf_flag_admits", "leaf_port")
 
 #: Every importable open path, and the attribute that must point at the shared module.
 CALLERS = (
