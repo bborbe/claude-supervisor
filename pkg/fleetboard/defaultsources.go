@@ -21,9 +21,12 @@ import (
 // vault, the attention feed, the pane list and the transcript ages. The store read
 // is left to the event-log fallback, so a stopped store still renders.
 func DefaultSources(ctx context.Context, stuckMin int) Sources {
-	stateDir := os.Getenv("WHO_NEEDS_ME_STATE_DIR")
+	// The attention feed lives under ATTENTION_STATE_DIR — the same directory
+	// who-needs-me's own `STATE` reads, so the two cannot disagree about which
+	// records exist.
+	stateDir := os.Getenv("ATTENTION_STATE_DIR")
 	if stateDir == "" {
-		stateDir = expandHome("~/.claude/state/who-needs-me")
+		stateDir = expandHome("~/.claude/state/attention")
 	}
 	own := os.Getenv("CLAUDE_CODE_SESSION_ID")
 
@@ -34,62 +37,81 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		Registry:   func() (Registry, bool) { return RegistryRecords(reg) },
 		TaskIndex:  func() fleetsessions.Index { return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}) },
 		VaultIndex: func() *VaultIndex { return VaultIndexFromDisk(nil) },
-		Colours: func() map[string]string {
-			out := map[string]string{}
-			for _, r := range fleetcolours.Read(ctx, fleetcolours.Config{}, "").Rows {
-				out[r.SessionID] = r.Colour
-			}
-			return out
-		},
-		LoopSlugs: func() map[string]bool { return LoopSlugs(SweepGateDir()) },
-		Signals: func() Signals {
-			var liveIDs map[string]bool
-			if registry, ok := RegistryRecords(reg); ok {
-				liveIDs = make(map[string]bool, len(registry))
-				for sid := range registry {
-					liveIDs[sid] = true
-				}
-			}
-			panes, _ := WeztermPanes(ctx)
-			waits := map[string]bool{}
-			for _, sid := range declaredwait.DeclaredWaitIDs(declaredwait.Config{}) {
-				waits[sid] = true
-			}
-			return CollectSignals(CollectSignalsInput{
-				LiveIDs:       liveIDs,
-				Records:       Load("needs", stateDir, own, nil),
-				Panes:         panes,
-				Tool:          Load("tool", stateDir, own, nil),
-				WaitIDs:       waits,
-				StuckMin:      stuckMin,
-				Now:           time.Now(),
-				TranscriptAge: ages.Age,
-			})
-		},
-		Ages: func() map[string]*float64 {
-			registry, ok := RegistryRecords(reg)
-			if !ok {
-				return nil
-			}
-			out := make(map[string]*float64, len(registry))
-			for sid := range registry {
-				if a, found := ages.Age(sid); found {
-					v := a
-					out[sid] = &v
-				}
-			}
-			return out
-		},
+		Colours:    func() map[string]string { return defaultColours(ctx) },
+		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
+		Signals:    func() Signals { return defaultSignals(ctx, reg, ages, stateDir, own, stuckMin) },
+		Ages:       func() map[string]*float64 { return defaultAges(reg, ages) },
 		ExitRecord: func() any { return nil },
 		Fresh:      func() map[string]bool { return map[string]bool{} },
-		Heartbeat: func() map[string]bool {
-			out := map[string]bool{}
-			workers, _ := liveworkers.ReadLive(liveworkers.HeartbeatDir(), 0, time.Now())
-			for _, w := range workers {
-				out[w.SessionID] = true
-			}
-			return out
-		},
-		Now: time.Now,
+		Heartbeat:  defaultHeartbeat,
+		Now:        time.Now,
 	}
+}
+
+func defaultColours(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	for _, r := range fleetcolours.Read(ctx, fleetcolours.Config{}, "").Rows {
+		out[r.SessionID] = r.Colour
+	}
+	return out
+}
+
+func defaultSignals(
+	ctx context.Context,
+	reg *sessionidentity.Registry,
+	ages *transcriptage.Reader,
+	stateDir, own string,
+	stuckMin int,
+) Signals {
+	var liveIDs map[string]bool
+	if registry, ok := RegistryRecords(reg); ok {
+		liveIDs = make(map[string]bool, len(registry))
+		for sid := range registry {
+			liveIDs[sid] = true
+		}
+	}
+	panes, _ := WeztermPanes(ctx)
+	waits := map[string]bool{}
+	for _, sid := range declaredwait.DeclaredWaitIDs(declaredwait.Config{}) {
+		waits[sid] = true
+	}
+	return CollectSignals(CollectSignalsInput{
+		LiveIDs:       liveIDs,
+		Records:       Load("needs", stateDir, own, nil),
+		Panes:         panes,
+		Tool:          Load("tool", stateDir, own, nil),
+		WaitIDs:       waits,
+		StuckMin:      stuckMin,
+		Now:           time.Now(),
+		TranscriptAge: ages.Age,
+	})
+}
+
+func defaultAges(reg *sessionidentity.Registry, ages *transcriptage.Reader) map[string]*float64 {
+	registry, ok := RegistryRecords(reg)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]*float64, len(registry))
+	for sid := range registry {
+		if a, found := ages.Age(sid); found {
+			v := a
+			out[sid] = &v
+		}
+	}
+	return out
+}
+
+func defaultHeartbeat() map[string]bool {
+	out := map[string]bool{}
+	workers, _ := liveworkers.ReadLive(
+		liveworkers.HeartbeatDir(), liveworkers.TTLSeconds*time.Second, time.Now())
+	for _, w := range workers {
+		// A stamp in the `unknown` state is deliberately NOT a row: the cluster could
+		// not be read, so neither running nor idle is true of it.
+		if w.State == "" || w.State == "live" {
+			out[w.SessionID] = true
+		}
+	}
+	return out
 }

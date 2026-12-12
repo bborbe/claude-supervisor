@@ -93,12 +93,19 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		fmt.Fprintln(stderr, "fleet-board: session registry unreadable — refusing to render a table")
 		return ErrRegistryUnreadable
 	}
+	// The heartbeat store's half of the row set. A headless or cluster worker holds
+	// no registry entry at all — a headless one is an in-process SDK query, a cluster
+	// one runs as a pod on another machine — so a row set built from the registry
+	// alone omits both, and an omitted session is the exact failure this board exists
+	// to prevent.
+	merged := mergeHeartbeats(registry, src.Heartbeat())
+
 	index := src.TaskIndex()
-	grouping := BuildGrouping(registry, src.VaultIndex(), src.Colours(), src.LoopSlugs(), index.Titles)
+	grouping := BuildGrouping(merged, src.VaultIndex(), src.Colours(), src.LoopSlugs(), index.Titles)
 	signals := src.Signals()
 
 	rows, details := BuildRows(ctx, BuildRowsInput{
-		Registry:             registry,
+		Registry:             merged,
 		GateIDs:              signals.GateIDs,
 		StuckIDs:             signals.StuckIDs,
 		TaskTitles:           index.Titles,
@@ -144,6 +151,25 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		return errors.New(ctx, "fleet-board: coverage failure")
 	}
 	return nil
+}
+
+// mergeHeartbeats adds a heartbeat-only session as a `busy` row. A live stamp is the
+// store saying the worker is still being worked, which is what the registry's `busy`
+// means, so those rows classify as running.
+func mergeHeartbeats(registry Registry, beats map[string]bool) Registry {
+	if len(beats) == 0 {
+		return registry
+	}
+	merged := make(Registry, len(registry)+len(beats))
+	for sid, rec := range registry {
+		merged[sid] = rec
+	}
+	for sid := range beats {
+		if _, exists := merged[sid]; !exists {
+			merged[sid] = RegistryEntry{Status: "busy"}
+		}
+	}
+	return merged
 }
 
 // closerFunc adapts the record-level transcript reader to the sid-level one
