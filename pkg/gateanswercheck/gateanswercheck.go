@@ -179,6 +179,13 @@ func pythonDumps(value any) string {
 func unescapeHTML(quoted string) string {
 	var builder strings.Builder
 	for i := 0; i < len(quoted); i++ {
+		// An escaped backslash is two bytes and is copied whole: consuming the second as the
+		// start of an HTML escape would turn the literal text `\u003c` into `<`.
+		if quoted[i] == '\\' && i+1 < len(quoted) && quoted[i+1] == '\\' {
+			builder.WriteString(`\\`)
+			i++
+			continue
+		}
 		if quoted[i] == '\\' && i+1 < len(quoted) && quoted[i+1] == 'u' && i+5 < len(quoted) {
 			switch quoted[i+2 : i+6] {
 			case "003c":

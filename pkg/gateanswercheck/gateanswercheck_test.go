@@ -206,6 +206,18 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 			To(gomega.Equal("bbfd5c08fd92572bf2178b5987ea0138b71b1963478b78552789fed040d99717"))
 	})
 
+	ginkgo.It("leaves a literal backslash-u sequence alone", func() {
+		// `json.Marshal("\\u003c")` emits an ESCAPED backslash; consuming its second byte as
+		// an HTML escape would turn the literal text into `<` and break the hash.
+		question := map[string]any{
+			"request_id": "req-3",
+			"tool_name":  "Bash",
+			"input":      map[string]any{"command": `printf '\u003c' | cat`},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("783c789af16e1a7edc9788aed5fcc1d9e9352bf6e7cbf6df4ddd3542707b4f74"))
+	})
+
 	ginkgo.It("hashes a pick card the way the Python did", func() {
 		item := map[string]any{
 			"item_id": "item-1",
