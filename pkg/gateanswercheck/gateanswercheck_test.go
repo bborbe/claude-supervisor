@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -151,11 +152,62 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 
 	ginkgo.It("refuses to answer anything in slice (a)", func() {
 		// The answer arm belongs to a later slice; a port that answered here without the
-		// checks would release a park nothing verified.
+		// checks would release a park nothing verified. The card is booked first, so the
+		// refusal under test is the unported arm and not the ledger gate.
 		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
 		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
 		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
 		gomega.Expect(stdout.String()).To(gomega.HaveSuffix("NOT_ANSWERED: the answer arm is not ported yet\n"))
+	})
+
+	ginkgo.It("refuses --answer on a card this manager never booked checked", func() {
+		// The Python requires the card to be booked `checked`/`answerable` BEFORE it may be
+		// answered. Without that gate an --answer run settles a card nothing judged — the
+		// park is released on the strength of a verdict that never ran.
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
+		gomega.Expect(decider.calls).To(gomega.BeEmpty(), "nothing may be judged on the answer path")
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"skip"`))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(
+			"not checked answerable by this manager first (ledger: no entry)"))
+	})
+
+	ginkgo.It("refuses --answer when the ledger is unreadable", func() {
+		// An unreadable ledger holds no entry at all, so the gate above would otherwise read
+		// it as "nothing booked" and answer — the same fail-open the check path closes.
+		ledger := filepath.Join(dir, sessionID+".json")
+		gomega.Expect(os.WriteFile(ledger, []byte("not json"), 0o600)).To(gomega.Succeed())
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
+		gomega.Expect(decider.calls).To(gomega.BeEmpty())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("(ledger: ledger-unreadable)"))
+	})
+
+	ginkgo.It("lets --answer through once the card is booked checked and answerable", func() {
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		decider.calls = nil
+		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
+		gomega.Expect(decider.calls).To(gomega.Equal([]string{"one"}),
+			"the booked card reaches the decider; only the unported answer arm refuses it")
+	})
+
+	ginkgo.It("refuses --answer on a card booked escalate", func() {
+		// `escalate` is not `answerable`, so it must not be answerable either.
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Escalate, "why": "not mine"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		decider.calls = nil
+		code := run([]string{"--self", sessionID, "--item", "one", "--answer", "--expect", "x"}, decider)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitNotAnswered))
+		gomega.Expect(decider.calls).To(gomega.BeEmpty())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("(ledger: checked)"))
 	})
 
 	ginkgo.It("keeps the ledger under the session id and drops it on release", func() {
@@ -218,6 +270,28 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 			To(gomega.Equal("783c789af16e1a7edc9788aed5fcc1d9e9352bf6e7cbf6df4ddd3542707b4f74"))
 	})
 
+	ginkgo.It("renders a float the way Python's repr does", func() {
+		// Go's `'g'` verb goes exponential at an exponent of 6 where Python stays fixed to a
+		// decimal point at position 16, so `1234567.0` and `1e16` are the cases a naive port
+		// gets wrong. The payload and the expected hash are
+		// `json.dumps(..., sort_keys=True)` over this exact object, captured from the Python.
+		question := map[string]any{
+			"request_id": "req-4",
+			"tool_name":  "Bash",
+			"input": map[string]any{
+				"a": 1234567.0,
+				"b": 1750000000.123,
+				"c": 1e20,
+				"d": 1.5e-7,
+				"e": math.Copysign(0, -1),
+				"f": 0.0001,
+				"g": 1e16,
+			},
+		}
+		gomega.Expect(gateanswercheck.QuestionHash(question)).
+			To(gomega.Equal("c18dafa8c0d8af1aa1d4d9ccdc68c9d6fe4bf0caece6693e6d4bbc15a8891c8d"))
+	})
+
 	ginkgo.It("hashes a pick card the way the Python did", func() {
 		item := map[string]any{
 			"item_id": "item-1",
@@ -227,4 +301,42 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 		gomega.Expect(gateanswercheck.PickHash(item)).
 			To(gomega.Equal("f70241f64869c091ccd1e24c891a881b223175d61c36dc3f60bc879afbac223b"))
 	})
+})
+
+var _ = ginkgo.Describe("the ledger directory", func() {
+	// home is the resolved home: `realPath` resolves symlinks, so a symlinked home would
+	// otherwise make every comparison below disagree for a reason unrelated to confinement.
+	home := func() string {
+		dir, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
+		if resolved, resolveErr := filepath.EvalSymlinks(dir); resolveErr == nil {
+			return resolved
+		}
+		return dir
+	}
+
+	ginkgo.It("honours an override that resolves under ~/.claude/state", func() {
+		target := filepath.Join(home(), ".claude", "state", "gate-answer-test")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", target)
+		gomega.Expect(gateanswercheck.LedgerDir()).To(gomega.Equal(target))
+	})
+
+	ginkgo.It("expands a ~ in the override", func() {
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", "~/.claude/state/gate-answer-test")
+		gomega.Expect(gateanswercheck.LedgerDir()).
+			To(gomega.Equal(filepath.Join(home(), ".claude", "state", "gate-answer-test")))
+	})
+
+	ginkgo.DescribeTable("ignores an override that escapes the state tree",
+		func(value string) {
+			ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", value)
+			// The Python's `confined()`: an unconfined override is a write anywhere the user
+			// can write — a ledger pointed at `~/.claude` overwrites `settings.json`.
+			gomega.Expect(gateanswercheck.LedgerDir()).
+				To(gomega.Equal(filepath.Join(home(), ".claude", "state", "gate-answer")))
+		},
+		ginkgo.Entry("an absolute path elsewhere", "/tmp/gate-answer"),
+		ginkgo.Entry("a traversal out of the tree", "~/.claude/state/../../evil"),
+		ginkgo.Entry("the parent of the state tree", "~/.claude"),
+	)
 })

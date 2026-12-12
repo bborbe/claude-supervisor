@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,13 +56,64 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // tierRank orders the tiers, an unknown one ranking top (the strictest).
 var tierRank = map[string]int{"allowlist": 0, "manager": 1, "operator": 2}
 
-// LedgerDir is where the per-manager dedup ledgers live.
-func LedgerDir() string {
-	if dir := os.Getenv("SUPERVISOR_GATE_ANSWER_DIR"); dir != "" {
-		return dir
-	}
+// stateRoot is the one tree the environment overrides may name.
+func stateRoot() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "gate-answer")
+	return filepath.Join(home, ".claude", "state")
+}
+
+// LedgerDir is where the per-manager dedup ledgers live.
+//
+// ⚠️ The override is CONFINED to `~/.claude/state`, which is the Python's `confined()`.
+// Both paths this package reads or writes come from the environment of the process the
+// model runs, so an unconfined override is a write anywhere the user can write — a ledger
+// pointed at `~/.claude` overwrites `settings.json`. An override that resolves outside the
+// tree is ignored in favour of the default, never honoured with a warning.
+func LedgerDir() string {
+	root := stateRoot()
+	return confined("SUPERVISOR_GATE_ANSWER_DIR", filepath.Join(root, "gate-answer"), root)
+}
+
+// confined is the Python's `confined(env_name, default)`: an env override, honoured only
+// when it resolves under `root` — else the default.
+func confined(envName, fallback, root string) string {
+	value := os.Getenv(envName)
+	if value == "" {
+		return fallback
+	}
+	real := realPath(expandUser(value))
+	if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
+		return real
+	}
+	return fallback
+}
+
+// expandUser resolves a leading `~`, as `os.path.expanduser` did.
+func expandUser(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, strings.TrimPrefix(path, "~"))
+}
+
+// realPath resolves symlinks where they exist and keeps the lexical path where they do
+// not — Python's `os.path.realpath` is non-strict, so a path that does not exist yet still
+// resolves. `filepath.EvalSymlinks` alone would error and fall back to the default, which
+// would silently move a first run off the directory it named.
+func realPath(path string) string {
+	cleaned := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(cleaned)
+	if parent == cleaned {
+		return cleaned
+	}
+	return filepath.Join(realPath(parent), filepath.Base(cleaned))
 }
 
 // LedgerPath is one manager's ledger. A session id that is not a UUID is refused, so the
@@ -141,13 +193,7 @@ func pythonDumps(value any) string {
 		}
 		return "false"
 	case float64:
-		// Python's repr of a float always carries a decimal point or an exponent: `5.0`,
-		// never `5`. Go's shortest form drops it, and the hash is over Python's bytes.
-		text := strconv.FormatFloat(typed, 'g', -1, 64)
-		if !strings.ContainsAny(text, ".eE") {
-			text += ".0"
-		}
-		return text
+		return pythonFloat(typed)
 	case int:
 		return strconv.Itoa(typed)
 	case map[string]any:
@@ -171,6 +217,59 @@ func pythonDumps(value any) string {
 		encoded, _ := json.Marshal(typed)
 		return string(encoded)
 	}
+}
+
+// pythonFloat renders a float the way `json.dumps` does: Python's `repr`, which is the
+// shortest round-tripping digit string placed at PYTHON's fixed/exponent threshold.
+//
+// ⚠️ Go's `'g'` verb uses a different threshold — it goes exponential at an exponent of 6,
+// where Python stays fixed up to a decimal point at position 16 — so `1234567.0` would
+// print `1.234567e+06` against Python's `1234567.0`, and every `--expect` hash over a
+// payload carrying such a number would miss.
+func pythonFloat(value float64) string {
+	negative := math.Signbit(value)
+	absolute := math.Abs(value)
+	if math.IsNaN(absolute) {
+		return "NaN"
+	}
+	if math.IsInf(absolute, 0) {
+		if negative {
+			return "-Infinity"
+		}
+		return "Infinity"
+	}
+	// `'e'` with -1 precision yields the shortest round-tripping digits AND the decimal
+	// exponent, which is what the fixed/exponent choice below is made from.
+	scientific := strconv.FormatFloat(absolute, 'e', -1, 64)
+	mantissa, exponentText, _ := strings.Cut(scientific, "e")
+	exponent, _ := strconv.Atoi(exponentText)
+	digits := strings.Replace(mantissa, ".", "", 1)
+	// decpt is how many digits sit before the decimal point, Python's `_Py_dg_dtoa` decpt.
+	decpt := exponent + 1
+
+	var out string
+	switch {
+	case decpt <= -4 || decpt > 16:
+		out = digits[:1]
+		if len(digits) > 1 {
+			out += "." + digits[1:]
+		}
+		sign, magnitude := "+", exponent
+		if magnitude < 0 {
+			sign, magnitude = "-", -magnitude
+		}
+		out += fmt.Sprintf("e%s%02d", sign, magnitude)
+	case decpt <= 0:
+		out = "0." + strings.Repeat("0", -decpt) + digits
+	case decpt >= len(digits):
+		out = digits + strings.Repeat("0", decpt-len(digits)) + ".0"
+	default:
+		out = digits[:decpt] + "." + digits[decpt:]
+	}
+	if negative {
+		return "-" + out
+	}
+	return out
 }
 
 // unescapeHTML undoes the three HTML escapes Go's encoder adds, without touching a literal
@@ -443,14 +542,37 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		// ⚠️ An UNREADABLE ledger books everything. `Items == nil` is that state, and reading
 		// it as "nothing booked" would answer a card the ledger might already hold — the
 		// fail-open the lock exists to prevent. The Python's `_AllSeen` view does the same.
-		if ledger.Items == nil && !opts.answer {
+		//
+		// ⚠️ **`--answer` is gated on the ledger too, and that is the same fail-closed half.**
+		// The Python refuses to answer unless this manager already booked the card
+		// `checked`/`answerable`; without that gate an `--answer` run settles a card nothing
+		// judged, and an unreadable ledger (which holds no entry at all) would read as
+		// "nothing booked" and do exactly that. Both print the skip verdict and exit 4 — the
+		// Python's own NOT_ANSWERED arm, not a silent continue.
+		if opts.answer {
+			entry, booked := ledger.Items[itemID]
+			if !booked || entry.State != "checked" || entry.Verdict != Answerable {
+				state := "no entry"
+				switch {
+				case ledger.Items == nil:
+					state = "ledger-unreadable"
+				case booked && entry.State != "":
+					state = entry.State
+				}
+				why := "not checked answerable by this manager first (ledger: " + state + ")"
+				_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
+					"item_id": itemID, "verdict": Skip, "why": why, "state": state,
+				}))
+				_, _ = fmt.Fprintf(out, "NOT_ANSWERED: re-check reads %v — %v\n", Skip, why)
+				return ExitNotAnswered
+			}
+		} else if ledger.Items == nil {
 			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
 				"item_id": itemID, "verdict": Skip,
 				"why": "the dedup ledger is unreadable, so nothing can be proven unbooked",
 			}))
 			continue
-		}
-		if entry, booked := ledger.Items[itemID]; booked && !opts.answer {
+		} else if entry, booked := ledger.Items[itemID]; booked {
 			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
 				"item_id": itemID, "verdict": Skip, "why": "already checked by this manager",
 				"state": entry.State,
