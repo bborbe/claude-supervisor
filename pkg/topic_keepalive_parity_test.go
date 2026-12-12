@@ -126,7 +126,10 @@ var _ = ginkgo.Describe("the topic keep-alive parity", func() {
 			pythonBin = found
 		}
 		dir := ginkgo.GinkgoT().TempDir()
-		for _, name := range []string{"topic-keepalive.py", "owner.py", "flag_provenance.py"} {
+		// `leaf-port.py` is the Python reference's route to the ported flag predicate;
+		// without it in the temp dir the reference cannot import and the comparison
+		// grades an empty stdout rather than a verdict.
+		for _, name := range []string{"topic-keepalive.py", "owner.py", "leaf-port.py"} {
 			raw, err := os.ReadFile(filepath.Join(scripts, name))
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(os.WriteFile(filepath.Join(dir, name), raw, 0o700)).To(gomega.Succeed())
