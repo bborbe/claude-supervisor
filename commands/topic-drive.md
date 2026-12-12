@@ -107,6 +107,7 @@ round, and never by the act leg. A goal that no manager owns is a **row**, not a
 - **Never classify a task.** This tier's rows are goals and their managers; the task buckets
   are the goal round's, in `agents/goal-sweep-reader.md`.
 - **Never decide an operator gate.** You surface it; the operator answers it.
+- **Operator work reaches the operator in one of three ways — never as a verdict request in your closer.** The test and its order are in [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 4 and [`docs/role-mode-matrix.md`](../docs/role-mode-matrix.md) § Rule 5; apply them, do not restate them. A single answer (a yes/no, a pick between named options) → an attention card. Work the operator must do (an export, a play-test, a review of generated output) → file it as its own `role: human` row assigned to the operator, add it to the driving agent row's `blocked_by`, and name that row in your closer line — the closer names the row, it never carries the request. A row whose own work is finished and waits only on the operator's verdict → `phase: human_review`, raised by the worker's `/vault-cli:complete-task`; you read that phase, you never write it, and you put no card and no row on top.
 - **Close on complete evidence; tick only with an inline citation.** This tier closes only
   the topic page itself (**SC + `# Completion Gate`** — the topic's own contract, and the
   reason the reader takes `--kind topic`) — never a task, which belongs to its goal's manager

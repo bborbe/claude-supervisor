@@ -302,6 +302,10 @@ func newKeepaliveProcedures(
 	paneResolver func(string) (string, bool),
 	now libtime.CurrentDateTimeGetter,
 ) []pkg.KeepaliveProcedure {
+	// keepaliveVaultAPI is the client every due-park answer reads through. One
+	// instance, so the run's transport counter describes this leg's downloads and
+	// not the flagged tick's.
+	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return []pkg.KeepaliveProcedure{
 		// The tick's own reading of the hold store: it acts on nothing, and exists so
 		// the port has a line that can prove it is wired. A hold gates the other
@@ -350,8 +354,15 @@ func newKeepaliveProcedures(
 			// The same index the flagged tick reads: a `blocked_by` row must be
 			// skipped on the same rule in both legs, or the keep-alive re-spawns a
 			// row the tick has already refused as `blocked`.
-			Blockers:   pkg.NewVaultAPIBlockers(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)),
-			TaskStatus: pkg.NewVaultAPITaskStatus(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)),
+			//
+			// ⚠️ ONE load per run answers every due row. The per-row readers listed
+			// the whole vault 3× per due row (status: tasks; blockers: tasks +
+			// goals), so a run with ~20 due watches allocated 2 579 MB — the
+			// daemon's largest single allocator (2026-12-12).
+			Index: func(ctx context.Context) (pkg.DueParkIndex, error) {
+				return pkg.LoadDueParkIndex(ctx, keepaliveVaultAPI)
+			},
+			Logf: func(format string, args ...any) { log.Printf(format, args...) },
 			// A due watch whose task is already terminal must be released, not
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
