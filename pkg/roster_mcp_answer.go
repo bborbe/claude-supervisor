@@ -19,6 +19,11 @@ type answerArgs struct {
 	RequestID string            `json:"request_id"`
 	Behavior  string            `json:"behavior"`
 	Answers   map[string]string `json:"answers"`
+	// Message is the text a deny delivers to the child. On a question-kind park it
+	// is the only field that reaches the worker: a deny takes `verdictForMessage`,
+	// so `answers` is dropped there and an empty message becomes the fixed
+	// `denied by claude-wrapper`.
+	Message string `json:"message"`
 }
 
 // answerPermission settles a parked permission request.
@@ -46,7 +51,7 @@ func (s *RosterToolServer) answerPermission(
 		return "", errors.Wrapf(ctx, err, "read agent %s", body.AgentID)
 	}
 	kind := answerKindFor(session.Question)
-	if refusal := questionSelectionRefusal(kind, body.Behavior, body.Answers); refusal != "" {
+	if refusal := QuestionSelectionRefusal(kind, body.Behavior, body.Answers, body.Message); refusal != "" {
 		return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
 	}
 	// The tier gate sits on the ANSWER, before Supervisor.Answer settles the park.
@@ -94,6 +99,12 @@ func (s *RosterToolServer) answerPermission(
 		// own schema check rejects it, and the worker stays parked while this call
 		// reports success — the defect this field exists to remove.
 		Answers: body.Answers,
+		// The message is what a DENY delivers, and on a question park it is the
+		// only channel that reaches the worker. `verdictForAnswer` routes every
+		// deny to `verdictForMessage`, so `Answers` is dropped there; leaving this
+		// empty is what made a manager's answer arrive as the bare literal
+		// `denied by claude-wrapper`, with no option and no provenance prefix.
+		Message: QuestionDenyMessage(kind, body.Behavior, body.Answers, body.Message),
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
 	}
