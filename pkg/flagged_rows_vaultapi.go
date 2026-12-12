@@ -249,12 +249,16 @@ func (s VaultAPIFlaggedRowsSource) rowsFrom(
 		if listErr != nil {
 			return nil, listErr
 		}
-		// The eligibility query is flag-based, and vault-api has no `running` filter
-		// (it answers `unknown_filter`). A row that carries `running` but no flag is
-		// therefore absent from `eligible`, so the unfiltered list is the only place
-		// it can be found. The union is additive only: the flagged set stays exactly
-		// what the index computed.
-		for _, item := range unionRunning(eligible, allByKind[kind.Kind]) {
+		// The eligibility query is flag-based, so a row carrying `running` but no
+		// flag is absent from `eligible`. It used to be recovered by scanning the
+		// unfiltered list of every kind; vault-api now answers `running=true`
+		// directly, so that scan of every row is gone. The union stays additive
+		// only: the flagged set is exactly what the index computed.
+		running, runErr := s.Client.ListRunning(ctx, kind.Kind)
+		if runErr != nil {
+			return nil, runErr
+		}
+		for _, item := range unionRunning(eligible, running) {
 			row, ok, rowErr := s.rowForItem(
 				ctx, kind.Kind, item, index, statuses, liveByID, liveByName, verdictErr,
 			)
@@ -466,12 +470,49 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 // allRows reads every row of each kind once. The subject index, the blocker
 // statuses and the `running` union all need the unfiltered lists, so reading
 // them per consumer cost five extra list requests per tick.
+// indexFieldsByKind is the projection the unfiltered read asks vault-api for.
+//
+// It is the union of what the consumers of that read actually read: the subject
+// index, the blocker statuses, the deferred count, the task index and the close
+// pass. It is derived from those consumers, never from what a row happens to
+// carry.
+//
+// A field missing here does not fail loudly — it arrives empty, and a consumer
+// resolves a wrong owner, a wrong blocker or a wrong defer date with no error at
+// all. That is why the parity test asserts per consumer rather than on a sample
+// field, and why this list is the thing to re-read when a consumer starts reading
+// a new one.
+//
+// `id` is load-bearing on the task set even though no index reads it: the close
+// pass fetches a task's `defer_date` from its record endpoint, keyed by the row's
+// id. Dropping it there stops every deferred task from ever being closed, and the
+// only symptom is an empty close set — caught by the projecting fake, not by a
+// compile error.
+var indexFieldsByKind = map[string][]string{
+	"task": {
+		"id", "title", "status", "vault", "claude_session_id",
+		"goals", "defer_date", "flag", "role", "mode",
+	},
+	"goal": {
+		"title", "status", "vault", "claude_session_id",
+		"defer_date", "flag", "role", "mode",
+	},
+	"topic": {
+		"title", "status", "vault", "claude_session_id",
+		"goals", "defer_date", "flag", "role", "mode",
+	},
+}
+
+// allRows reads every row of each kind once, projected to the fields the tick's
+// consumers read. The subject index, the blocker statuses, the deferred count,
+// the task index and the close pass all share it, so reading them per consumer
+// would cost five extra list requests per tick.
 func (s VaultAPIFlaggedRowsSource) allRows(
 	ctx context.Context,
 ) (map[string][]VaultAPIRow, error) {
 	out := make(map[string][]VaultAPIRow, len(kindDirs))
 	for _, kind := range kindDirs {
-		items, err := s.Client.ListAll(ctx, kind.Kind)
+		items, err := s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
 		if err != nil {
 			return nil, err
 		}

@@ -36,6 +36,28 @@ func (f fakeCoverageClient) ListAll(
 	return f.rows[kind], nil
 }
 
+func (f fakeCoverageClient) ListFields(
+	ctx context.Context, kind string, _ []string,
+) ([]VaultAPIRow, error) {
+	return f.ListAll(ctx, kind)
+}
+
+func (f fakeCoverageClient) ListRunning(
+	ctx context.Context, kind string,
+) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (f fakeCoverageClient) Page(
 	ctx context.Context, kind, id string,
 ) (VaultAPIPage, error) {
