@@ -9,7 +9,7 @@ three sessions (`694afb06`, `914849f9`, `33646d27`), each confirmed alive by its
 transcript while `SendMessage` refused it.
 
 ⚠️ **The registry is never read to GRANT a verdict.** Liveness comes from
-`session-liveness.py --check` (heartbeat first); the message control comes from
+`liveness-oracle.py --check` (heartbeat first); the message control comes from
 `GET /api/1.0/sessions`. That sibling may consult `~/.claude/sessions/*.json` on its own
 ABSENT-licensing path, so the accurate claim is: nothing here reads the registry to decide
 a session is live, and a session missing from it is still deliverable.
@@ -53,7 +53,7 @@ WRAPPER_DEFAULT = "http://127.0.0.1:18090"
 # path — a checkout anywhere works, and a missing sibling fails loudly instead of silently
 # reading a different machine's copy.
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIVENESS = os.path.join(HERE, "session-liveness.py")
+LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 # Every verdict `session-liveness.py --check` can print. AMBIGUOUS and MALFORMED are
 # refusals about the ID, not about the instrument, and reading only the first three turned
@@ -84,7 +84,7 @@ def _base_url():
 def liveness(session_id):
     """(verdict, sibling's own line) or (None, reason) when the instrument could not be read.
 
-    Delegated to `session-liveness.py` rather than reimplemented: that file owns the
+    Delegated to `liveness-oracle.py` rather than reimplemented: that file owns the
     definition of liveness, and a second copy here would drift the moment either source
     changed.
 

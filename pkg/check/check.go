@@ -52,6 +52,7 @@ var registry = map[string]Func{
 	"round-split":              runRoundSplit,
 	"step-when":                runStepWhen,
 	"takeover-tier":            runTakeoverTier,
+	"topic-act-predicate-gate": runTopicActPredicateGate,
 	"topic-goal-row-legend":    runTopicGoalRowLegend,
 	"topic-sweep-budget":       runTopicSweepBudget,
 	"versions":                 runVersions,

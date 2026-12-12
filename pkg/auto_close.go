@@ -69,14 +69,19 @@ type AutoCloser interface {
 // retried on the next tick, by which point the turn has ended or the session
 // has closed itself.
 func (t *FlaggedTick) closeHeldAndDeferred(ctx context.Context) {
+	t.closeHeldAndDeferredWith(ctx, FlaggedRowSnapshot{})
+}
+
+// closeHeldAndDeferredWith is closeHeldAndDeferred against the tick's snapshot.
+//
+// A snapshot that produced the close set is used as-is, so the pass does not
+// re-list every kind; one that did not (a set restored from disk, a fixture
+// source) falls back to ClosableRowSource exactly as before.
+func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap FlaggedRowSnapshot) {
 	if t.AutoClose == nil {
 		return
 	}
-	source, ok := t.Source.(ClosableRowSource)
-	if !ok {
-		return
-	}
-	rows, err := source.ClosableRows(ctx)
+	rows, err := t.closableRows(ctx, snap)
 	if err != nil {
 		// An unreadable candidate set is not evidence that nothing is closable;
 		// it is a failed read, named rather than silently treated as empty.
@@ -97,4 +102,23 @@ func (t *FlaggedTick) closeHeldAndDeferred(ctx context.Context) {
 			result, truncateRunes(detail, maxAutoCloseLogDetail),
 		)
 	}
+}
+
+// closableRows answers the close pass's candidate set from the tick's snapshot
+// when that snapshot produced one, and from the source otherwise.
+//
+// The fallback is what a set restored from disk gets — a persisted file carries
+// the eligible rows only — and what a fixture source that implements
+// ClosableRowSource but no snapshotter gets.
+func (t *FlaggedTick) closableRows(
+	ctx context.Context, snap FlaggedRowSnapshot,
+) ([]ClosableRow, error) {
+	if snap.ClosableRead {
+		return snap.ClosableRows, snap.ClosableErr
+	}
+	source, ok := t.Source.(ClosableRowSource)
+	if !ok {
+		return nil, nil
+	}
+	return source.ClosableRows(ctx)
 }

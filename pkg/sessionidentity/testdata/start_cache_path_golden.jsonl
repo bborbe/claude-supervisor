@@ -1,0 +1,7 @@
+{"name": "unset", "env": null, "want": "~/.claude/state/session-liveness-starts.json", "want_default": true}
+{"name": "set", "env": "/tmp/parity/store.json", "want": "/tmp/parity/store.json", "want_default": false}
+{"name": "empty", "env": "", "want": "~/.claude/state/session-liveness-starts.json", "want_default": true}
+{"name": "relative", "env": "rel/cache.json", "want": "rel/cache.json", "want_default": false}
+{"name": "tilde", "env": "~/custom/cache.json", "want": "~/custom/cache.json", "want_default": false}
+{"name": "zero", "env": "0", "want": "0", "want_default": false}
+{"name": "whitespace", "env": " ", "want": " ", "want_default": false}

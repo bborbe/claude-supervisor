@@ -4,7 +4,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, writeFileSync, chmodSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,8 +27,8 @@ test('every fixture case returns its tier and form through the wrapper', () => {
 // loop above: these are the commands the live goal-wrangler auto-allowed as class B before
 // 2026-11-18 (`cat ~/.claude/.credentials.json`, `head ~/.teamvault.json`, `ls ~/Library/Keychains`,
 // `grep -rh token ~`, `grep -r accessToken ~/.claude`, `jq . ~/.claude.json`). The wrapper spawns
-// `scripts/permission-tier.py` — it is deliberately not a port — so this pins that the SERVER path
-// sees the classifier's answer, not that a second pattern list agrees with the first.
+// `claude-wrapper permission-tier` — it is deliberately not a port — so this pins that the SERVER
+// path sees the classifier's answer, not that a second pattern list agrees with the first.
 test('credential paths and whole-home reads are secret through the server wrapper', () => {
   const bash = [
     'cat ~/.claude/.credentials.json', 'head ~/.teamvault.json', 'ls ~/Library/Keychains',
@@ -56,16 +56,17 @@ test('the confined test entry needs the caller-checked flag', () => {
 })
 
 test('a missing classifier fails closed to operator', () => {
-  const got = permissionTier('Bash', { command: 'git status' }, { script: '/nonexistent/permission-tier.py' })
+  const got = permissionTier('Bash', { command: 'git status' }, { command: '/nonexistent/claude-wrapper', args: [] })
   assert.equal(got.tier, 'operator')
   assert.equal(got.form, 'unverifiable')
 })
 
 test('a classifier printing an unknown tier fails closed to operator', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ptier-'))
-  const script = join(dir, 'fake.py')
-  writeFileSync(script, 'import json; print(json.dumps({"tier": "anyone"}))\n')
-  assert.equal(permissionTier('Bash', { command: 'ls' }, { script }).tier, 'operator')
+  const script = join(dir, 'fake.sh')
+  writeFileSync(script, '#!/bin/sh\nprintf \'%s\' \'{"tier": "anyone"}\'\n')
+  chmodSync(script, 0o755)
+  assert.equal(permissionTier('Bash', { command: 'ls' }, { command: script, args: [] }).tier, 'operator')
 })
 
 // supervisor.mjs cannot be imported by a test (it starts the server), so its two call sites are
@@ -86,9 +87,10 @@ test('no tool name fails closed', () => {
 // `unverifiable`, so no reader can take the result for a tier verdict.
 test('a classifier that runs past its budget reports the timeout, not a tier', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ptier-slow-'))
-  const script = join(dir, 'slow.py')
-  writeFileSync(script, 'import time\ntime.sleep(5)\n')
-  const got = permissionTier('Bash', { command: 'git status' }, { script, timeoutMs: 200 })
+  const script = join(dir, 'slow.sh')
+  writeFileSync(script, '#!/bin/sh\nsleep 5\n')
+  chmodSync(script, 0o755)
+  const got = permissionTier('Bash', { command: 'git status' }, { command: script, args: [], timeoutMs: 200 })
   assert.equal(got.tier, 'operator')
   assert.equal(got.form, 'unverifiable')
   assert.match(got.reason, /did not run: .*(ETIMEDOUT|timed out)/i)

@@ -149,7 +149,7 @@ skills/open-items/SKILL.md               the operator-asks ledger — rules + /s
 skills/mcp-reconnect/SKILL.md            the reconnect decision — reconnect / restart / neither, per-outcome obligations, worker-may-not, and the verification step
 commands/{goal-spawn,fleet-workers,goal-answer,goal-drain}.md
 commands/{jump,who-needs-me}.md                  find and reach a session
-commands/attention-next.md + scripts/attention-answer.py  answer an attention item, route it to the asker
+commands/attention-next.md (+ `claude-wrapper attention-answer`)  answer an attention item, route it to the asker
 commands/{fleet-loop,fleet-status}.md            fleet surface — many sessions; the loop's arm and its read-only snapshot
 commands/fleet-drive.md                          fleet surface — the loop's round, dispatched on every wakeup and runnable by hand
 commands/fleet-triage.md + commands/steps/fleet-triage-*.md  one pass over every live session — classify, close, drive, card, fold managers (Step 4m); the deliverable is the green set `fleet-triage-verify.md` § Green requires states

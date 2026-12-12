@@ -48,10 +48,10 @@ the second output line prints both counts.
 
 Liveness is delegated, never re-derived
 ---------------------------------------
-`session-liveness.py` is the plugin's single liveness instrument (registry + heartbeat,
+`liveness-oracle.py` is the plugin's single liveness instrument (registry + heartbeat,
 one answer). This script calls it once with `--list --json` and does a set membership
 test. It never globs `~/.claude/sessions` itself: two readers over one directory is the
-defect `session-liveness.py`'s own header records, and it does not become acceptable by
+defect `liveness-oracle.py`'s own header records, and it does not become acceptable by
 being written twice in one repo instead of twice in one week.
 
 ⚠️ **A failed read is `unknown`, never `0`.** Per `docs/pane-reads.md`, a failed transport
@@ -93,7 +93,7 @@ CLASS_LABEL = {NEVER_STARTED: "never started", ORPHANED: "orphaned"}
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
 # The task-claim ledger, written only by `scripts/task-claim.py`. An absent file is the
 # empty ledger; one that exists and will not parse is UNKNOWN, never "no claims".
@@ -319,7 +319,7 @@ def format_age(seconds):
 def read_live(registry_dir=None, heartbeat_dir=None):
     """The live session records, or None when the liveness read failed.
 
-    Delegates to `session-liveness.py --list --json`, whose exit code is the two-state
+    Delegates to `liveness-oracle.py --list --json`, whose exit code is the two-state
     answer: 0 means the list was produced, non-zero means it could not be — and a partial
     list presented as complete reads as "this session is not live" for every session in
     the half that failed. `None` preserves that; it is never collapsed to `[]`.

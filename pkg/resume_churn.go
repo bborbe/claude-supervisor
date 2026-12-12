@@ -173,7 +173,15 @@ func (t *FlaggedTick) resumeChurnFor(ctx context.Context) *resumeChurnTracker {
 //
 // It is a SKIP, not a refusal: the row is not defective, it is churning, and the
 // next `# Progress` write clears it on the tick after it lands.
+//
+// ⚠️ A manager (goal/topic) row is never held. It has no task page, so
+// progressReading is the constant `"|"` and can never move — holding it would be
+// permanent, the same failure liveRowChanged's `row.Kind != "task"` guard exists
+// to prevent.
 func (t *FlaggedTick) resumeChurnHold(ctx context.Context, row FlaggedRow) (string, bool) {
+	if row.Kind != "task" {
+		return "", false
+	}
 	count, held := t.resumeChurnFor(ctx).Withheld(row.Key(), progressReading(row))
 	if !held {
 		return "", false
@@ -188,7 +196,14 @@ func (t *FlaggedTick) resumeChurnHold(ctx context.Context, row FlaggedRow) (stri
 // The line is the artifact SC4's window scan reads: one per resume, carrying the
 // row key and the consecutive count, so the per-row maximum over a window is a
 // scan over these lines rather than a hand-kept tally.
+//
+// ⚠️ A manager (goal/topic) row is not counted. It is resumed every tick once the
+// hold is gone, and its fingerprint is the constant `"|"`, so counting it would
+// climb `consecutive` 3→4→5 forever — noise, and a false "churning" signal.
 func (t *FlaggedTick) recordResume(ctx context.Context, row FlaggedRow, now time.Time) {
+	if row.Kind != "task" {
+		return
+	}
 	count := t.resumeChurnFor(ctx).Record(row.Key(), progressReading(row), now)
 	t.logf("resume row=%s consecutive=%d", row.Key(), count)
 }

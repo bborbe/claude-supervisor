@@ -160,7 +160,7 @@ func crashedParityHarness(t *testing.T) string {
 		}
 	}
 	for name, body := range map[string]string{
-		"session-liveness.py": crashedParityStubSession,
+		"liveness-oracle.py": crashedParityStubSession,
 		"manager-liveness.py": crashedParityStubLoop,
 		"attention-ask.py":    crashedParityStubAsk,
 	} {

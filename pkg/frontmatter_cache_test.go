@@ -36,13 +36,13 @@ func (r *countingReader) count() int {
 	return r.calls
 }
 
-var _ = ginkgo.Describe("frontmatterCache", func() {
+var _ = ginkgo.Describe("FrontmatterCache", func() {
 	const sid = "11111111-2222-3333-4444-555555555555"
 	var (
 		ctx    context.Context
 		dir    string
 		reader *countingReader
-		cache  *frontmatterCache
+		cache  *FrontmatterCache
 	)
 	write := func(name, content string) string {
 		path := filepath.Join(dir, name)
@@ -53,7 +53,7 @@ var _ = ginkgo.Describe("frontmatterCache", func() {
 		ctx = context.Background()
 		dir = ginkgo.GinkgoT().TempDir()
 		reader = &countingReader{}
-		cache = newFrontmatterCache(reader.read)
+		cache = NewFrontmatterCache(reader.read)
 	})
 
 	// SC2's primary case. The second read must be served from memory: a cache
@@ -145,6 +145,37 @@ var _ = ginkgo.Describe("frontmatterCache", func() {
 		cache.mutex.Unlock()
 		gomega.Expect(stale).To(gomega.BeFalse())
 	})
+
+	// The whole point of the shared instance: the resolver and the keepalive page
+	// source walk the SAME pages every tick, and with one cache the second reader
+	// parses nothing. Measured 2026-12-11: with the resolver alone cached,
+	// `readFrontmatter` was still 8.06 % of the daemon's CPU and 100 % of it came
+	// from the page source — this spec is what keeps the two on one cache.
+	ginkgo.It("caches the resolver's reads; the page source parses nothing", func() {
+		write("a.md", "---\nstatus: completed\nclaude_session_id: "+sid+"\n---\n")
+		write("b.md", "---\nstatus: in_progress\nclaude_session_id: other\n---\n")
+		shared := NewFrontmatterCache(reader.read)
+
+		resolver := newDirAnchoredTaskResolver([]string{dir}, shared)
+		_, err := resolver.Resolve(ctx, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(reader.count()).To(gomega.Equal(2))
+
+		// The page source now lists through vault-api, so it reads no page at
+		// all — the shared cache it used to contend for is moot. This spec
+		// therefore asserts the direction that remains: a second resolve is
+		// served from the cache and parses nothing more.
+		_, err = resolver.Resolve(ctx, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(reader.count()).To(gomega.Equal(2))
+
+		pages, err := NewKeepalivePageSource(
+			[]Vault{{Name: "v"}}, "task", &fakeTaskLister{}, nil,
+		)(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pages).To(gomega.BeEmpty())
+		gomega.Expect(reader.count()).To(gomega.Equal(2))
+	})
 })
 
 // SC4 — the cache must not change WHICH sessions the reaper closes. Both halves
@@ -155,7 +186,7 @@ var _ = ginkgo.Describe("reaper with the frontmatter cache", func() {
 	var (
 		ctx   context.Context
 		dir   string
-		cache *frontmatterCache
+		cache *FrontmatterCache
 	)
 	write := func(name, content string) string {
 		path := filepath.Join(dir, name)
@@ -165,7 +196,7 @@ var _ = ginkgo.Describe("reaper with the frontmatter cache", func() {
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		dir = ginkgo.GinkgoT().TempDir()
-		cache = newFrontmatterCache(nil)
+		cache = NewFrontmatterCache(nil)
 	})
 
 	ginkgo.It("reaps a task whose file completed between ticks", func() {

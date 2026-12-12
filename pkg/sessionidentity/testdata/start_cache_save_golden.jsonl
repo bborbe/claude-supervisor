@@ -1,0 +1,5 @@
+{"name": "empty", "cache": {}, "python_bytes": "{}", "go_bytes": "{}"}
+{"name": "one", "cache": {"123": [1000, 1000.5]}, "python_bytes": "{\"123\": [1000, 1000.5]}", "go_bytes": "{\"123\":[1000,1000.5]}"}
+{"name": "two-sorted", "cache": {"456": [2000, 2000.25], "123": [1000, 1000.5]}, "python_bytes": "{\"123\": [1000, 1000.5], \"456\": [2000, 2000.25]}", "go_bytes": "{\"123\":[1000,1000.5],\"456\":[2000,2000.25]}"}
+{"name": "big-epoch", "cache": {"99999": [1790795901, 1790795901]}, "python_bytes": "{\"99999\": [1790795901, 1790795901.0]}", "go_bytes": "{\"99999\":[1790795901,1790795901]}", "divergence": "Python keeps the float's trailing .0 on read_at; Go omits it. Byte-level only — both parse to the same number, and only this module's own loader reads the file"}
+{"name": "zero-start", "cache": {"7": [0, 0]}, "python_bytes": "{\"7\": [0, 0.0]}", "go_bytes": "{\"7\":[0,0]}", "divergence": "same .0 formatting difference on a zero read_at"}
