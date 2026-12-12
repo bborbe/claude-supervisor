@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/golang/glog"
@@ -24,6 +25,19 @@ const (
 	// ChildSessionEnv names the session the token was minted for. The controller
 	// checks the pair, so a token alone says nothing about which child holds it.
 	ChildSessionEnv = "ATTENTION_CHILD_SESSION_ID"
+
+	// SpawnerTokenEnv names the credential the controller requires on a
+	// registration.
+	//
+	// ⚠️ It must hold the SAME value the controller reads from its own
+	// `ATTENTION_SPAWNER_TOKEN`. Unset is not a no-op: the controller answers 401
+	// and the binding never happens, so the child's answers read unverified AND
+	// every session-record write for that child is refused 403.
+	SpawnerTokenEnv = "ATTENTION_SPAWNER_TOKEN" //nolint:gosec // an env var NAME, not a value
+
+	// SpawnerTokenHeader carries that credential. The controller compares it in
+	// constant time and refuses the registration without it.
+	SpawnerTokenHeader = "X-Spawner-Token" //nolint:gosec // a header name, not a credential
 )
 
 // childTokenRegistrationTimeout bounds the registration call. It is short
@@ -32,7 +46,12 @@ const (
 const childTokenRegistrationTimeout = 3 * time.Second
 
 // childTokenEnv returns the environment overrides for one spawn, with the child
-// token and session added when the controller is configured.
+// token and session added when the controller is configured, plus the token
+// itself so the daemon's record writer can authenticate with the SAME one.
+//
+// ⚠️ **One token per child, shared.** The controller keeps exactly one token per
+// session, so minting a second for the record writer would invalidate the one the
+// child's answer arm holds. The token is returned rather than re-minted.
 //
 // It returns the caller's map untouched when there is no attention URL, and a
 // copy when there is: the token is minted for this spawn and must not reach the
@@ -41,14 +60,14 @@ func (s *supervisor) childTokenEnv(
 	ctx context.Context,
 	id string,
 	overrides map[string]string,
-) map[string]string {
+) (map[string]string, string) {
 	if s.attentionURL == "" {
-		return overrides
+		return overrides, ""
 	}
 	token, err := mintChildToken()
 	if err != nil {
 		glog.V(2).Infof("child token mint failed: session=%s err=%v", id, err)
-		return overrides
+		return overrides, ""
 	}
 	merged := make(map[string]string, len(overrides)+2)
 	for key, value := range overrides {
@@ -64,7 +83,7 @@ func (s *supervisor) childTokenEnv(
 			glog.V(2).Infof("child token registration failed: session=%s err=%v", id, err)
 		}
 	}()
-	return merged
+	return merged, token
 }
 
 // mintChildToken returns a fresh 256-bit token, hex encoded.
@@ -98,14 +117,28 @@ func registerChildToken(ctx context.Context, attentionURL, sessionID, token stri
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// ⚠️ **Without this header the controller answers 401 and the binding never
+	// happens.** It was omitted, and the rejection was logged at V(2) and returned
+	// as nil, so every registration failed silently: the child's answers read
+	// unverified and every session-record write for it was refused 403, with
+	// nothing on the daemon saying why.
+	if spawnerToken := os.Getenv(SpawnerTokenEnv); spawnerToken != "" {
+		req.Header.Set(SpawnerTokenHeader, spawnerToken)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		glog.V(2).Infof(
-			"child token registration rejected: status=%d session=%s", resp.StatusCode, sessionID,
+		// ⚠️ Logged at V(0) rather than V(2): a rejected registration is a
+		// misconfiguration an operator must be able to see, and the consequence —
+		// no session record for this child — is invisible everywhere else. It is
+		// still NOT returned as a spawn failure: the child is already running, and
+		// killing it over an audit degradation would be worse than the degradation.
+		glog.V(0).Infof(
+			"child token registration rejected: status=%d session=%s — answers will read unverified and the session record will be refused",
+			resp.StatusCode, sessionID,
 		)
 	}
 	return nil

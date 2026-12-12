@@ -40,6 +40,7 @@ const (
 	ToolSpawnAgent             ToolName = "spawn_agent"
 	ToolSendAgentMessage       ToolName = "send_agent_message"
 	ToolRunSlashCommand        ToolName = "run_slash_command"
+	ToolSetGoal                ToolName = "set_goal"
 	ToolListAgents             ToolName = "list_agents"
 	ToolAgentStatus            ToolName = "agent_status"
 	ToolStopAgent              ToolName = "stop_agent"
@@ -71,6 +72,7 @@ func RosterToolNames() []ToolName {
 		ToolSpawnAgent,
 		ToolSendAgentMessage,
 		ToolRunSlashCommand,
+		ToolSetGoal,
 		ToolSetAgentPermissionMode,
 		ToolAnswerPermission,
 		ToolAwaitPermission,
@@ -393,6 +395,8 @@ func (s *RosterToolServer) invoke(
 		return s.sendAgentMessage(ctx, args)
 	case ToolRunSlashCommand:
 		return s.runSlashCommand(ctx, args)
+	case ToolSetGoal:
+		return s.setGoal(ctx, args)
 	case ToolListAgents:
 		return s.listAgents(ctx)
 	case ToolAgentStatus:
@@ -1710,6 +1714,7 @@ func (s *RosterToolServer) recordStop(ctx context.Context, row *AgentRow, caller
 func rosterToolDefinitions() []any {
 	definitions := append(spawnToolDefinitions(), parkToolDefinitions()...)
 	definitions = append(definitions, runSlashCommandToolDefinition())
+	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())

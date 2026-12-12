@@ -1,0 +1,387 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"log"
+	"time"
+)
+
+// ObservedActivity is the activity value the session record carries.
+//
+// It is deliberately a separate vocabulary from State. State is this process's
+// internal verdict, and the record's word for the same thing differs in exactly
+// one place: `generating` is stored as `busy`, because the board and every other
+// reader already call a session with an open turn busy. `unknown` is absent on
+// purpose — it is a READ verdict the store derives from a stale `observed_at`,
+// never a value a writer may store.
+type ObservedActivity string
+
+const (
+	// ObservedActivityStarting is a child that has not begun its first turn.
+	ObservedActivityStarting ObservedActivity = "starting"
+	// ObservedActivityBusy is a turn in progress, including a session parked on
+	// an open question. A park is `busy` plus a `question`, never an activity of
+	// its own: the session is still inside its turn.
+	ObservedActivityBusy ObservedActivity = "busy"
+	// ObservedActivityIdle is a turn that ended and awaits the next prompt.
+	ObservedActivityIdle ObservedActivity = "idle"
+	// ObservedActivityExited is a child whose process is gone.
+	ObservedActivityExited ObservedActivity = "exited"
+)
+
+// ObservedQuestionKind is what kind of prompt the session is parked on.
+type ObservedQuestionKind string
+
+const (
+	// ObservedQuestionPermission is a tool call the gate refused.
+	ObservedQuestionPermission ObservedQuestionKind = "permission"
+	// ObservedQuestionChoice is an AskUserQuestion awaiting a selection.
+	ObservedQuestionChoice ObservedQuestionKind = "choice"
+)
+
+// ObservedQuestionChannel names what can release the question right now.
+const (
+	// ObservedChannelPermissionTool is the wrapper's own MCP permission tool,
+	// which is what a board answer is delivered through for a headless child.
+	ObservedChannelPermissionTool = "permission-tool"
+	// ObservedChannelNone is a session with nothing open.
+	ObservedChannelNone = "none"
+)
+
+// ObservedQuestion is the open question as the record carries it.
+type ObservedQuestion struct {
+	// ID is the question's stable id — the harness's `tool_use_id` of the call
+	// that raised the prompt.
+	//
+	// ⚠️ It is NOT `Question.RequestID`, which the MCP tool mints from the tool
+	// process's clock per call. A resume produces a new request id, so a record
+	// keyed on it would supersede every pending answer. The tool-use id is in the
+	// transcript, so it survives a resume and a daemon restart.
+	ID string `json:"id,omitempty"`
+	// Kind is `permission` or `choice`.
+	Kind ObservedQuestionKind `json:"kind"`
+	// Text is the prompt's own text.
+	Text string `json:"text,omitempty"`
+	// Options is the choices offered.
+	Options []string `json:"options,omitempty"`
+	// OpenedAt is when the question opened.
+	OpenedAt *time.Time `json:"opened_at,omitempty"`
+	// Channel is what can release it right now.
+	Channel string `json:"channel"`
+}
+
+// ObservedClosed is the last question that closed, as the record carries it.
+//
+// ⚠️ **This task defines the headless vocabulary, and it is the answer to Open
+// Question 3 of `attention-controller/docs/session-record.md`.** The contract lists
+// `closed.by` as "an action id, `pane`, `moved-on`, `replaced`, `exit`" and leaves
+// the headless half `open`, because it assumed the released tool call's result
+// would be read from the stream — a later stage of the roadmap. Until then the
+// close path that actually fired is the evidence available locally, so `by` names
+// it, and `replaced` and `exit` keep the contract's own words.
+type ObservedClosed struct {
+	// QuestionID is the id of the question that closed.
+	QuestionID string `json:"question_id,omitempty"`
+	// By names what closed it.
+	By string `json:"by,omitempty"`
+	// Evidence is what was observed at the close.
+	Evidence string `json:"evidence,omitempty"`
+}
+
+// The close paths a headless park can take.
+//
+// `replaced` and `exit` are the contract's own words. The rest name the code path
+// that released the park, which is the only evidence available until the released
+// tool call's result is read from the stream.
+const (
+	// ObservedClosedByAnswer is a park released by a delivered answer.
+	ObservedClosedByAnswer = "answer"
+	// ObservedClosedByForget is a park the child stopped waiting on.
+	ObservedClosedByForget = "forget"
+	// ObservedClosedByReplaced is a park closed because a new one opened over it.
+	ObservedClosedByReplaced = "replaced"
+	// ObservedClosedByExit is a park still open when its child left.
+	ObservedClosedByExit = "exit"
+	// ObservedClosedByRejected is a park whose registration could not be persisted,
+	// so the park was refused rather than held.
+	ObservedClosedByRejected = "rejected"
+)
+
+// ObservedRecord is the observed half of one session's record, as the wrapper
+// posts it.
+//
+// ⚠️ `observed_at` is absent by design: the store stamps it from its OWN clock
+// on every accepted write. A writer that could declare its own freshness could
+// declare itself immortal.
+type ObservedRecord struct {
+	SessionID   string            `json:"session_id"`
+	Role        string            `json:"role,omitempty"`
+	Task        string            `json:"task,omitempty"`
+	Vault       string            `json:"vault,omitempty"`
+	SessionType string            `json:"session_type,omitempty"`
+	Activity    ObservedActivity  `json:"activity,omitempty"`
+	Question    *ObservedQuestion `json:"question,omitempty"`
+	Closed      *ObservedClosed   `json:"closed,omitempty"`
+}
+
+// ObservedActivityFor maps this process's State onto the record's activity word.
+//
+// An unknown State yields the empty string rather than a guess: a record with no
+// activity is refused by the store, which is louder than a wrong one being
+// stored and read back as fact.
+func ObservedActivityFor(state State) ObservedActivity {
+	switch state {
+	case StateStarting:
+		return ObservedActivityStarting
+	case StateGenerating:
+		return ObservedActivityBusy
+	case StateIdle:
+		return ObservedActivityIdle
+	case StateExited:
+		return ObservedActivityExited
+	default:
+		return ""
+	}
+}
+
+// ObservedRoleFor translates this process's role word onto the record's.
+//
+// The record is deliberately narrower: `agent` and `human` are both `worker`,
+// because the distinction the ledger draws is who spawned the session, and the
+// record carries that as `owner` instead.
+func ObservedRoleFor(role string) string {
+	switch role {
+	case "manager":
+		return "manager"
+	case "agent", "human":
+		return "worker"
+	default:
+		return ""
+	}
+}
+
+// ObservedSessionTypeFor maps the spawn mode onto the record's session type.
+func ObservedSessionTypeFor(mode string) string {
+	if mode == "headless" {
+		return "headless"
+	}
+	return "tab"
+}
+
+// buildObservedRecord derives the record from the session's current state.
+//
+// It is a pure function of the session, so a test can drive the child's events
+// and assert the record without a store, a clock or a network. That is what
+// makes the derivation falsifiable: the same events must always produce the same
+// record.
+func buildObservedRecord(session Session, task, vault string) ObservedRecord {
+	return ObservedRecord{
+		SessionID:   session.ID,
+		Role:        ObservedRoleFor(session.Role),
+		Task:        task,
+		Vault:       vault,
+		SessionType: ObservedSessionTypeFor(session.Mode),
+		Activity:    ObservedActivityFor(session.State),
+		Question:    observedQuestionFor(session),
+	}
+}
+
+// observedQuestionFor derives the open question, or nil when nothing is open.
+func observedQuestionFor(session Session) *ObservedQuestion {
+	question := session.Question
+	if question == nil {
+		return nil
+	}
+	observed := &ObservedQuestion{
+		ID:      question.ToolUseID,
+		Kind:    observedKindFor(question.Kind),
+		Channel: observedChannelFor(session),
+	}
+	if !question.RequestedAt.IsZero() {
+		openedAt := question.RequestedAt
+		observed.OpenedAt = &openedAt
+	}
+	if len(question.Questions) > 0 {
+		// A single AskUserQuestion call can carry several prompts. The record's
+		// `question.text` and `question.options` are single-valued, so the first
+		// prompt is what it carries; the rest stay on the session's own view.
+		first := question.Questions[0]
+		observed.Text = first.Question
+		for _, option := range first.Options {
+			observed.Options = append(observed.Options, option.Label)
+		}
+	}
+	return observed
+}
+
+// observedKindFor maps the park's kind onto the record's.
+func observedKindFor(kind AnswerKind) ObservedQuestionKind {
+	switch kind {
+	case AnswerKindPermission:
+		return ObservedQuestionPermission
+	case AnswerKindQuestion:
+		return ObservedQuestionChoice
+	default:
+		return ""
+	}
+}
+
+// observedChannelFor names what can release the park right now.
+//
+// A headless child's park is released through the wrapper's own permission tool,
+// which is the `answer` control. Without that control nothing can release it, so
+// the channel is `none` rather than a promise the session cannot keep.
+func observedChannelFor(session Session) string {
+	if session.Controls.Contains(ControlAnswer) {
+		return ObservedChannelPermissionTool
+	}
+	return ObservedChannelNone
+}
+
+// publishRecord queues this child's current state for the record writer.
+//
+// It never blocks and never grows the queue: a newer record replaces an unposted
+// one, because the reader needs the LATEST state and an intermediate `busy`
+// between two `busy` samples carries no information. Called from the tailer
+// AFTER apply returns, so it never holds the fold's lock across a network call.
+func (c *child) publishRecord() {
+	if c.recordQueue == nil {
+		return
+	}
+	session := c.snapshot()
+	c.mutex.RLock()
+	writer := c.recordWriter
+	token := c.recordToken
+	closed := c.closed
+	c.mutex.RUnlock()
+	// No token means no writer identity, which means the store would refuse the
+	// write with 403. Publishing anyway would fill the log with refusals for a
+	// child that is simply unrecorded.
+	if writer == nil || token == "" {
+		return
+	}
+	record := buildObservedRecord(*session, "", "")
+	record.Closed = closed
+	select {
+	case c.recordQueue <- record:
+		return
+	default:
+	}
+	select {
+	case <-c.recordQueue:
+	default:
+	}
+	select {
+	case c.recordQueue <- record:
+	default:
+	}
+}
+
+// runRecordPoster drains the queue until this child's event stream ends.
+//
+// It is one goroutine per child so an HTTP call never runs on the tailer's
+// path. A failed post is logged and dropped: the next event publishes a fresh
+// record, so a transient store outage heals on the following event rather than
+// needing a retry queue.
+//
+// ⚠️ It stops on the tailer's completion, not only on the process lifetime. The
+// tailer is what ends a child's stream, and a poster that outlived it would leak
+// one goroutine per child for as long as the daemon runs. On the way out it posts
+// whatever is still queued, because the last record is the one carrying `exited`
+// — the state a reader most needs and the one no further event will refresh.
+func (c *child) runRecordPoster() {
+	if c.recordQueue == nil || c.ctx == nil || c.recordWriter == nil {
+		return
+	}
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.tailDone:
+			c.drainRecordQueue()
+			return
+		case record := <-c.recordQueue:
+			c.postRecord(record)
+		}
+	}
+}
+
+// postRecord writes one record, logging a failure rather than retrying.
+func (c *child) postRecord(record ObservedRecord) {
+	if err := c.recordWriter.Post(c.ctx, c.recordToken, record); err != nil {
+		log.Printf("WARNING: session %s record post failed: %v", c.id, err)
+	}
+}
+
+// drainRecordQueue posts the newest queued record, if any.
+func (c *child) drainRecordQueue() {
+	select {
+	case record := <-c.recordQueue:
+		c.postRecord(record)
+	default:
+	}
+}
+
+// persistRecordToken writes the child's token into its durable record so a
+// SUCCESSOR can post the exit.
+//
+// ⚠️ The token is NOT minted here. `childTokenEnv` already mints one per spawn and
+// binds it at the controller for the child's answer arm, and the controller keeps
+// exactly one token per session — a second mint would invalidate the first. This
+// takes the token that spawn already produced.
+//
+// ⚠️ A child that dies while no daemon is running posts nothing, and without its
+// token the next daemon cannot tell the controller that session ended. A failure
+// here still leaves THIS process able to write, so it degrades to the pre-existing
+// behaviour rather than disabling the record.
+func (s *supervisor) persistRecordToken(ctx context.Context, id string, token string) {
+	if s.store == nil || token == "" {
+		return
+	}
+	if err := s.store.Update(ctx, id, func(record *SessionRecord) {
+		record.RecordToken = token
+	}); err != nil {
+		log.Printf("WARNING: session %s record token not persisted: %v", id, err)
+	}
+}
+
+// postExitedRecord writes the final record for a child that died while no daemon
+// was running.
+//
+// ⚠️ It is the SUCCESSOR's job, not the child's: a dead child posts nothing, and
+// its last write is whatever it was doing when it died — a `busy` that never ends
+// reads as a stuck session rather than a finished one. The token persisted at
+// spawn is the only thing that authorises this write.
+func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord) {
+	if s.recordWriter == nil || record.RecordToken == "" {
+		return
+	}
+	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
+		SessionID:   record.ID,
+		SessionType: "headless",
+		Activity:    ObservedActivityExited,
+	}); err != nil {
+		log.Printf("WARNING: session %s exited record not posted: %v", record.ID, err)
+	}
+}
+
+// Headless reports whether the id is a headless child this wrapper holds.
+//
+// It is the join the heartbeat poster needs: the registry answers about a pid,
+// never about who owns it, so without this the poster cannot tell a child whose
+// state the session record owns from a tab it must leave alone. An id this
+// process does not hold is false, which leaves the poster's old behaviour intact
+// for it.
+func (s *supervisor) Headless(ctx context.Context, sessionID string) bool {
+	s.mutex.RLock()
+	c, ok := s.sessions[sessionID]
+	s.mutex.RUnlock()
+	if !ok {
+		return false
+	}
+	return c.snapshot().Mode == "headless"
+}
