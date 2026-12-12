@@ -3984,7 +3984,9 @@ class TestRosterOwnerTruncation(Base):
         base = os.path.dirname(_SCRIPT)
         for filename, alias, floor_attr, norm_attr in (
                 ("fleet-board.py", "fleet_board_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),
-                ("resolve-task-file.py", "resolve_task_file_floor_probe", "_TRUNCATION_MIN_PREFIX", "_norm_session_name"),
+                # `resolve-task-file.py` left this loop with the stop/close switchover: the
+                # resolver is `claude-wrapper resolve-task-file` now, so there is no Python
+                # copy left to pin. Two readers remain, not three.
                 ("exit-record-coverage.py", "exit_record_coverage_floor_probe", "PREFIX_FLOOR", None)):
             with self.subTest(sibling=filename):
                 spec = importlib.util.spec_from_file_location(alias, os.path.join(base, filename))
