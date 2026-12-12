@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 )
@@ -130,6 +131,15 @@ type Runner struct {
 	Workers LiveWorkerLister
 	// Registry answers whether the identity registry still holds a session.
 	Registry SessionRegistry
+
+	// transcripts is this invocation's index of the session transcripts the WORK
+	// SIGNAL reads. Built on first use, never per subject — see scan_cache.go.
+	transcripts     *transcriptScan
+	transcriptsOnce sync.Once
+	// gates is this invocation's index of the detached gate's heartbeats. Built
+	// on first use, never per subject — see scan_cache.go.
+	gates     *gateScan
+	gatesOnce sync.Once
 }
 
 // NewRunner builds a Runner over the process environment, with the default side

@@ -28,49 +28,24 @@ var sessionIDShape = regexp.MustCompile(`^[0-9a-zA-Z-]{1,64}$`)
 // ⚠️ The match is by bare filename across every vault directory, so a
 // same-named goal in another vault can keep this subject's heartbeat fresh for
 // up to GateSubjectFresh. Bounded, not new.
+//
+// ⚠️ The directory walk lives in gateScan (scan_cache.go): one pass per
+// invocation answers every `goal--` subject, where the previous per-subject scan
+// re-read the whole gate tree each time.
 func (r *Runner) gateWatched(s string, now float64) (subjectAge int, loopAlive bool, ok bool) {
 	base := s
 	if _, after, found := strings.Cut(s, "--"); found {
 		base = after
 	}
-	vaults, err := os.ReadDir(r.Config.GateLoopStateDir)
-	if err != nil {
+	scan := r.gateScan()
+	if scan.failed || !scan.haveNewest {
 		return 0, false, false
 	}
-	var subjectHB, newest float64
-	haveSubject, haveNewest := false, false
-	for _, vault := range vaults {
-		dir := filepath.Join(r.Config.GateLoopStateDir, vault.Name())
-		info, statErr := os.Stat(dir)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		files, listErr := os.ReadDir(dir)
-		if listErr != nil {
-			return 0, false, false
-		}
-		for _, file := range files {
-			if !strings.HasSuffix(file.Name(), ".heartbeat") {
-				continue
-			}
-			modified, readable := mtime(filepath.Join(dir, file.Name()))
-			if !readable {
-				continue
-			}
-			if !haveNewest || modified > newest {
-				newest, haveNewest = modified, true
-			}
-			if file.Name() == base+".heartbeat" {
-				if !haveSubject || modified > subjectHB {
-					subjectHB, haveSubject = modified, true
-				}
-			}
-		}
-	}
-	if !haveSubject || !haveNewest {
+	subjectHB, haveSubject := scan.newestByBase[base+".heartbeat"]
+	if !haveSubject {
 		return 0, false, false
 	}
-	return int(now - subjectHB), now-newest <= GateAlive, true
+	return int(now - subjectHB), now-scan.newest <= GateAlive, true
 }
 
 // readSessionMarker is the session id this subject's arm record names, or "".
@@ -93,33 +68,16 @@ func (r *Runner) readSessionMarker(s string) (string, bool) {
 // ⚠️ It is the transcript, not a marker and not the gate heartbeat: the transcript
 // is the artifact the session writes by existing. "cannot tell" is never "idle" —
 // the caller prints `work=none`, not a large age.
+//
+// ⚠️ The directory walk lives in transcriptScan (scan_cache.go), so this runs once
+// per subject against an index built once per invocation rather than globbing the
+// whole projects tree for each of the hundreds of subjects `check` classifies.
 func (r *Runner) workAge(s string, now float64) (int, bool) {
 	sid, ok := r.readSessionMarker(s)
 	if !ok {
 		return 0, false
 	}
-	hits, err := filepath.Glob(filepath.Join(r.Config.ProjectsDir, "*", sid+".jsonl"))
-	if err != nil {
-		return 0, false
-	}
-	newest, found := 0.0, false
-	for _, hit := range hits {
-		// Python's glob `*` never matches a dot-directory.
-		if strings.HasPrefix(filepath.Base(filepath.Dir(hit)), ".") {
-			continue
-		}
-		modified, readable := mtime(hit)
-		if !readable {
-			return 0, false
-		}
-		if !found || modified > newest {
-			newest, found = modified, true
-		}
-	}
-	if !found {
-		return 0, false
-	}
-	return int(now - newest), true
+	return r.transcriptAge(sid, now)
 }
 
 // readSleep is `(epoch, text)` for `<slug>.sleeping`.
