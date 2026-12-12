@@ -69,6 +69,18 @@ type Config struct {
 	OutputDir string
 	// Subject is the single subject a one-shot mode runs against.
 	Subject string
+	// GateVerdict is the last stdout line of the gate's own run, handed to the
+	// classify mode so a gate-level fail-open is reported once per distinct
+	// reason instead of reading as "nothing to tell". Empty means a clean gate.
+	GateVerdict string
+	// Version is the daemon's build version, recorded as the classify snapshot's
+	// `writer` marker.
+	//
+	// It exists because both the ported Go mode and the retired Python script
+	// appended to the same `.history.jsonl`: an appended line alone proves only
+	// that *a* classifier ran, while the marker names which implementation and
+	// which build wrote it. Empty reads as "dev".
+	Version string
 	// Subjects are the subjects the daemon tick always covers. With Armed unset,
 	// an empty list disables the daemon tick.
 	Subjects []string

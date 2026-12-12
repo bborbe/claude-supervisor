@@ -173,11 +173,11 @@ func (s *RosterToolServer) planRestart(
 	sessionID string,
 	callerSessionID string,
 ) (restartPlan, error) {
-	entries, err := s.Registry.Entries(ctx)
+	entries, err := freshEntries(ctx, s.Registry)
 	if err != nil {
 		return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
 	}
-	entry, refusal := resolveRestartTarget(sessionID, entries)
+	entry, refusal := ResolveRestartTarget(sessionID, entries)
 	if refusal != "" {
 		return restartPlan{}, restartRefusal(
 			ctx, refusal, sessionID, "the session registry does not resolve the id",
@@ -296,7 +296,7 @@ func (s *RosterToolServer) planAbsentRestart(
 	// absence — a held session can have exited and left no registry entry — so it is
 	// checked separately below rather than assumed.
 	if s.Registry != nil {
-		entries, err := s.Registry.Entries(ctx)
+		entries, err := freshEntries(ctx, s.Registry)
 		if err != nil {
 			return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
 		}
@@ -410,7 +410,7 @@ func (s *RosterToolServer) restartPrompt(
 		// unanchored one.
 		return "", RestartRefusalNoTaskAnchor
 	}
-	if ref := TaskBySessionID(ctx, vaults, body.SessionID); ref != nil &&
+	if ref := TaskBySessionIDWithIndex(ctx, vaults, s.TaskIndex, body.SessionID); ref != nil &&
 		strings.TrimSpace(ref.Title) != "" {
 		return `/vault-cli:work-on-task "` + ref.Title + `"`, ""
 	}
@@ -533,11 +533,15 @@ func restartRefusal(ctx context.Context, token, sessionID, detail string) error 
 	return errors.Wrapf(ctx, ErrRestartRefused, "%s: session %s — %s", token, sessionID, detail)
 }
 
-// resolveRestartTarget picks the one registry entry for a session id.
+// ResolveRestartTarget picks the one registry entry for a session id.
 //
 // The refusal tokens are the Python script's: no entry is unknown-session-id,
 // more than one is ambiguous-pid. A single entry is returned.
-func resolveRestartTarget(
+//
+// Exported because the CLOSE path resolves its target the same way and must not
+// carry a second copy: two resolutions of "which entry owns this id" is exactly
+// how a close and a restart would disagree about their subject.
+func ResolveRestartTarget(
 	sessionID string,
 	entries []RegistryEntry,
 ) (RegistryEntry, string) {

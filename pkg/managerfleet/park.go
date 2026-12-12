@@ -169,12 +169,11 @@ type Parker struct {
 
 const (
 	// DefaultParkTimeout bounds one whole park with the slot held. It is far
-	// larger than the drive's bound because a park contains the close:
-	// close-worker.py alone is allowed CloseWorkerTimeout (3 min) for its guards
-	// and its wait for the pid to leave, and around it sit a census, the pane
-	// read, two vault-cli writes and the card post. Five minutes covers a slow
-	// healthy park; past it something is hung, and every later drive and park is
-	// queued behind it.
+	// larger than the drive's bound because a park contains the close: the closer
+	// alone may take three minutes for its guards and its wait for the pid to
+	// leave, and around it sit a census, the pane read, two vault-cli writes and
+	// the card post. Five minutes covers a slow healthy park; past it something is
+	// hung, and every later drive and park is queued behind it.
 	DefaultParkTimeout = 5 * time.Minute
 	// ParkRestoreTimeout bounds the restore of the previous defer_date. It is its
 	// own bound, detached from the park's: the restore is what runs when the close

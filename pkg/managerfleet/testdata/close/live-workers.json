@@ -1,0 +1,48 @@
+{
+  "args": [
+    "--dry-run",
+    "99999999-0000-0000-0000-00000000000e"
+  ],
+  "env": {
+    "registry": {
+      "m.json": {
+        "sessionId": "99999999-0000-0000-0000-00000000000e",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "mgr"
+      },
+      "c.json": {
+        "sessionId": "aaaaaaaa-1111-0000-0000-00000000000f",
+        "pid": "{{PID2}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "wkr"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/H Done Task.md": "---\nclaude_session_id: 99999999-0000-0000-0000-00000000000e\nstatus: completed\nphase: done\n---\n"
+    },
+    "store": {
+      "/api/1.0/session-ledger": [
+        {
+          "session_id": "aaaaaaaa-1111-0000-0000-00000000000f",
+          "spawner_session_id": "99999999-0000-0000-0000-00000000000e"
+        }
+      ]
+    }
+  },
+  "stdout_first_line": "live-workers",
+  "stdout_tokens": [
+    "live-workers"
+  ],
+  "exit_code": 1
+}

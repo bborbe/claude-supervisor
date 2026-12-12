@@ -1,0 +1,190 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerfleet
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+)
+
+// anchorKinds are the three page kinds a session can be anchored to, in the same
+// order the vault-api serves them.
+var anchorKinds = []string{"task", "goal", "topic"}
+
+// taskTerminal is `close-worker.py`'s TERMINAL, which includes `hold` — the
+// operator's own decision, not an absence of one.
+var taskTerminal = map[string]bool{
+	"completed": true,
+	"aborted":   true,
+	"hold":      true,
+}
+
+// pageTerminal is `PAGE_TERMINAL`, the goal/topic rule. Narrower than the task set
+// on purpose: `hold` on a goal or topic is a parked page whose manager still holds
+// it, not a finished one — so a goal manager on `hold` is refused, and a task on
+// `hold` is closed.
+var pageTerminal = map[string]bool{
+	"completed": true,
+	"aborted":   true,
+}
+
+// productionTouchingMarker is the checkbox marker that declares an operator gate.
+const productionTouchingMarker = "⚠️ production-touching"
+
+// cardIDPattern is the 32-hex attention card id.
+var cardIDPattern = regexp.MustCompile(`[0-9a-f]{32}`)
+
+// VaultAnchor answers the close path's anchor questions from the vault API.
+//
+// It reads the row index ONCE and caches it, because the three questions are
+// asked about one session in a single close and each would otherwise walk three
+// kinds.
+type VaultAnchor struct {
+	Client pkg.VaultAPIClient
+	// Now is the clock a `defer_date` is compared against. Nil reads time.Now.
+	Now func() time.Time
+
+	once     sync.Once
+	rows     map[string]pkg.VaultAPIRow
+	kinds    map[string]string
+	complete bool
+}
+
+// Sessions is `find_tasks` reduced to "which session ids does any page carry".
+//
+// `complete` false means a read failed: the search proved nothing, which is NOT
+// the same as "nothing anchors it" and must read as `task-unresolved`.
+func (a *VaultAnchor) Sessions(context.Context) (map[string]bool, bool) {
+	a.load()
+	carried := make(map[string]bool, len(a.rows))
+	for sessionID := range a.rows {
+		carried[sessionID] = true
+	}
+	return carried, a.complete
+}
+
+// Open reports whether the session's page is non-terminal — that is, whether it
+// REFUSES the close.
+//
+// `close-worker.py`'s terminal rule has three arms, and all three are checked
+// here: a terminal status (the task and goal/topic sets differ), a future
+// `defer_date`, and an operator stand-down (`stopped: true`). Implementing only
+// the status arm would refuse a task the operator deliberately stopped, and would
+// admit a goal parked on `hold` — both wrong in opposite directions.
+func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
+	a.load()
+	row, ok := a.rows[sessionID]
+	if !ok {
+		return false
+	}
+	terminal := taskTerminal
+	if a.kinds[sessionID] != "task" {
+		terminal = pageTerminal
+	}
+	if terminal[strings.ToLower(strings.TrimSpace(row.Status))] {
+		return false
+	}
+	if row.Stopped {
+		// The operator's own stand-down. `stop_date` is not compared against a
+		// re-flag here because the row index carries no flag timestamp — the
+		// narrower "a newer operator flag reopens the row" arm of
+		// `standdown-order.py` is not reachable from this read.
+		return false
+	}
+	if state, _, err := pkg.DeferState(ctx, row.DeferDate, a.now()); err == nil &&
+		state == pkg.DeferDeferred {
+		return false
+	}
+	return true
+}
+
+// now is the clock the defer comparison uses.
+func (a *VaultAnchor) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// GateUncarded is `uncarded_gate()`: a declared operator gate with no card.
+//
+// A page that cannot be read answers FALSE — "cannot tell" — so the caller falls
+// through to the generic `task-not-terminal` refusal. That still refuses; it is
+// only less specific, and inventing a gate would refuse a task that has none.
+func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
+	a.load()
+	row, ok := a.rows[sessionID]
+	if !ok {
+		return false
+	}
+	kind, ok := a.kinds[sessionID]
+	if !ok {
+		return false
+	}
+	page, err := a.Client.Page(ctx, kind, row.ID)
+	if err != nil {
+		return false
+	}
+	if !GateDeclared(page.Body) {
+		return false
+	}
+	return !CardRecorded(page.Frontmatter, page.Body)
+}
+
+// load reads the row index once.
+func (a *VaultAnchor) load() {
+	a.once.Do(func() {
+		a.rows = map[string]pkg.VaultAPIRow{}
+		a.kinds = map[string]string{}
+		if a.Client == nil {
+			return
+		}
+		complete := true
+		for _, kind := range anchorKinds {
+			// A background context is deliberate: load() is called from the three
+			// interface methods, which do not all carry one, and the reads are
+			// bounded by the client's own timeout.
+			rows, err := a.Client.ListAll(context.Background(), kind)
+			if err != nil {
+				complete = false
+				continue
+			}
+			for _, row := range rows {
+				if row.SessionID == "" {
+					continue
+				}
+				a.rows[row.SessionID] = row
+				a.kinds[row.SessionID] = kind
+			}
+		}
+		a.complete = complete
+	})
+}
+
+// GateDeclared is `gate_declared()`: a task checkbox naming a production-touching
+// or operator-only step.
+func GateDeclared(body string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- [ ] ") && strings.Contains(trimmed, productionTouchingMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+// CardRecorded is `card_recorded()`: a card id by either convention — the
+// frontmatter key, or a 32-hex token in the body's last progress line.
+func CardRecorded(frontmatter map[string]any, body string) bool {
+	if id, ok := frontmatter["card_id"].(string); ok && strings.TrimSpace(id) != "" {
+		return true
+	}
+	return cardIDPattern.MatchString(body)
+}

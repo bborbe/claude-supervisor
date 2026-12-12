@@ -496,7 +496,17 @@ type FlaggedTick struct {
 	TaskSessions TaskSessionProbe
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
+	//
+	// The TICK reads this one, and it reads it fresh: a spawn the guard misses
+	// reopens a row that is already running.
 	Ledger LedgerReader
+	// SnapshotLedger supplies the rows the read-only Openable endpoint serves.
+	//
+	// Separate from Ledger on purpose. Openable is read per board request, and
+	// decoding the whole ledger per request is the cost this field removes; the
+	// tick's own guard cannot take the same staleness, so it keeps the raw reader.
+	// Nil falls back to Ledger, which is what a test that predates this field gets.
+	SnapshotLedger LedgerReader
 	// SleepMarkers reads the sweep-gate `.sleeping` marker instant, so the tick
 	// holds a slept row exactly as the by-name open does. Nil disables the read,
 	// which is what a test that predates this field gets.
@@ -584,6 +594,15 @@ type FlaggedTick struct {
 	// abstention rather than leaving it to be read forever.
 	abstained   string
 	abstainedAt time.Time
+	// openableMu guards the openable route's row-set cache below. GET
+	// /api/1.0/openable is polled per request by the fleet's managers, and each
+	// request used to run the tick's whole read — one ListAll per kind — so a
+	// single manager polling once a minute re-downloaded the vault every minute.
+	// The cache bounds that to one read per openableCacheTTL and is held across the
+	// read, so concurrent requests share one download rather than racing.
+	openableMu   sync.Mutex
+	openableRows []FlaggedRow
+	openableAt   time.Time
 	// OpenCards and CardCloser serve the broken-rows card. OpenCards is the OPEN-only
 	// lookup — unlike Cards, which reads history for the stall card — because the
 	// broken card asks "is my card still open", only to close it after a restart.
@@ -791,8 +810,11 @@ func (t *FlaggedTick) mergeOpened(recent map[string]time.Time) {
 // With the cache the tick always fires on schedule against the last good row set,
 // and a slow read costs freshness rather than a tick.
 type flaggedRowCache struct {
-	mutex   sync.RWMutex
-	rows    []FlaggedRow
+	mutex sync.RWMutex
+	// snap is the whole read, not just the eligible rows: the close pass and the
+	// deferred count are served from the same download, so one tick lists every
+	// kind once instead of three times.
+	snap    FlaggedRowSnapshot
 	lastErr error
 	// readFor is how long the most recent read attempt took, successful or not.
 	// It is carried here rather than in the result because the read happens off
@@ -825,7 +847,19 @@ type flaggedRowCache struct {
 //
 // A failed FIRST read leaves set=false on purpose: there is no good row set yet, so
 // the tick keeps logging `skipped` rather than fabricating an empty one.
+// store records one read of the eligible rows.
+//
+// It is the narrow form of storeSnapshot: a caller that has only the eligible set
+// (a fixture, a probe) caches exactly that, and the two derived halves stay
+// unread so the tick falls back to the source for them.
 func (c *flaggedRowCache) store(rows []FlaggedRow, err error, took time.Duration, at time.Time) {
+	c.storeSnapshot(FlaggedRowSnapshot{Rows: rows}, err, took, at)
+}
+
+// storeSnapshot records one whole read.
+func (c *flaggedRowCache) storeSnapshot(
+	snap FlaggedRowSnapshot, err error, took time.Duration, at time.Time,
+) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.readFor = took
@@ -833,7 +867,7 @@ func (c *flaggedRowCache) store(rows []FlaggedRow, err error, took time.Duration
 		c.lastErr = err
 		return
 	}
-	c.rows, c.lastErr, c.set, c.rowsAt = rows, nil, true, at
+	c.snap, c.lastErr, c.set, c.rowsAt = snap, nil, true, at
 	c.fromDisk = false
 }
 
@@ -850,7 +884,12 @@ func (c *flaggedRowCache) seedFromDisk(rows []FlaggedRow, readAt time.Time) {
 	if c.set {
 		return
 	}
-	c.rows, c.persistedAt, c.fromDisk, c.set, c.rowsAt = rows, readAt, true, true, readAt
+	// A persisted set carries the eligible rows only, so ClosableRead and
+	// DeferredRead stay false: the first tick after a start falls back to the
+	// source for those two, exactly as it did before the snapshot existed. Only
+	// the steady-state tick is served from one download.
+	c.snap = FlaggedRowSnapshot{Rows: rows}
+	c.persistedAt, c.fromDisk, c.set, c.rowsAt = readAt, true, true, readAt
 }
 
 // persistedAge reports when the row set on disk was read, and whether the cache
@@ -865,11 +904,11 @@ func (c *flaggedRowCache) persistedAge() (time.Time, bool) {
 // took, whether there is a row set at all, and the last read's error when the rows
 // are stale (the error is last because ST1008 requires it).
 func (c *flaggedRowCache) snapshot() (
-	rows []FlaggedRow, readFor time.Duration, ok bool, stale error,
+	snap FlaggedRowSnapshot, readFor time.Duration, ok bool, stale error,
 ) {
 	c.mutex.RLock()
 	defer c.mutex.RUnlock()
-	return c.rows, c.readFor, c.set, c.lastErr
+	return c.snap, c.readFor, c.set, c.lastErr
 }
 
 // servedAge reports how long ago the served row set was read. ok is false only
@@ -1019,11 +1058,11 @@ func (t *FlaggedTick) refreshLoop(
 			}
 		}
 		started := t.now()
-		rows, err := t.readRows(ctx)
+		snap, err := t.readRows(ctx)
 		// Measure even a failed read: a kill at predicateTimeout is the worst case
 		// the cost measurement exists to catch, so dropping it would bias the p95
 		// down exactly on the slow reads.
-		cache.store(rows, err, t.now().Sub(started), started)
+		cache.storeSnapshot(snap, err, t.now().Sub(started), started)
 		if err == nil {
 			if !live {
 				// Buffered with room for exactly this one send, so it never blocks.
@@ -1033,7 +1072,7 @@ func (t *FlaggedTick) refreshLoop(
 			// Persist only a successful read, and treat a failed write as a lost
 			// optimisation rather than a tick failure: the in-process cache still
 			// serves this process, and only the next start pays for it.
-			if saveErr := saveFlaggedCache(ctx, stateDir, rows, started); saveErr != nil {
+			if saveErr := saveFlaggedCache(ctx, stateDir, snap.Rows, started); saveErr != nil {
 				t.logf("flagged-tick cache save failed: %v", saveErr)
 			}
 		} else if !live {
@@ -1045,7 +1084,8 @@ func (t *FlaggedTick) refreshLoop(
 
 // tickAndLog runs one tick against the cached row set and writes its line.
 func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
-	rows, readFor, ok, stale := cache.snapshot()
+	snap, readFor, ok, stale := cache.snapshot()
+	rows := snap.Rows
 	if !ok {
 		// No good row set yet. Name the failure when there was one — a first read
 		// that always fails would otherwise log `skipped: predicate has not
@@ -1079,7 +1119,7 @@ func (t *FlaggedTick) tickAndLog(ctx context.Context, cache *flaggedRowCache) {
 	// measured nothing: the decision pass still runs, but the classification is
 	// withheld from the read endpoint. `stale == nil` and `fromDisk` cannot both be
 	// false here, so the two reasons are mutually exclusive on the line.
-	result := t.tickFromRowsWith(ctx, rows, !fromDisk)
+	result := t.tickFromRowsWith(ctx, snap, !fromDisk)
 	if fromDisk {
 		t.recordAbstention(abstentionNoReadSinceStart, t.now())
 	} else {
@@ -1147,11 +1187,11 @@ func (t *FlaggedTick) recordAbstention(reason string, at time.Time) {
 // is the only evidence a 24 h measurement has: `refused=3` with no reasons would
 // be indistinguishable from a tick that opened nothing because it was broken.
 func (t *FlaggedTick) Tick(ctx context.Context) (FlaggedTickResult, error) {
-	rows, err := t.readRows(ctx)
+	snap, err := t.readRows(ctx)
 	if err != nil {
 		return FlaggedTickResult{}, err
 	}
-	return t.tickFromRows(ctx, rows), nil
+	return t.tickFromRowsWith(ctx, snap, true), nil
 }
 
 // rowAction is what the pre-cap guards decide for one row.
@@ -1433,7 +1473,7 @@ func (t *FlaggedTick) gateRow(
 func (t *FlaggedTick) tickFromRows(
 	ctx context.Context, rows []FlaggedRow,
 ) FlaggedTickResult {
-	return t.tickFromRowsWith(ctx, rows, true)
+	return t.tickFromRowsWith(ctx, FlaggedRowSnapshot{Rows: rows}, true)
 }
 
 // tickFromRowsWith is tickFromRows with the publish decision made explicit. The
@@ -1443,14 +1483,14 @@ func (t *FlaggedTick) tickFromRows(
 // the call, rather than a field, keeps the abstention local to the one tick that
 // abstains — a shared flag would leak into every concurrent caller.
 func (t *FlaggedTick) tickFromRowsWith(
-	ctx context.Context, rows []FlaggedRow, publishStates bool,
+	ctx context.Context, snap FlaggedRowSnapshot, publishStates bool,
 ) FlaggedTickResult {
 	// The auto-close runs FIRST: a held or beyond-floor deferred row is not in the
 	// reopen decision's set, so nothing below would ever close its live session.
 	// It reads its own candidate set and writes its own lines.
-	t.closeHeldAndDeferred(ctx)
+	t.closeHeldAndDeferredWith(ctx, snap)
 	var result FlaggedTickResult
-	ordered := orderFlaggedRows(rows)
+	ordered := orderFlaggedRows(snap.Rows)
 	result.Considered = len(ordered)
 	// Counted before any gate: the three states are a property of the row set, and a
 	// reader must be able to tell an operator-set row (opened, no marker of its own)
@@ -1531,7 +1571,7 @@ func (t *FlaggedTick) tickFromRowsWith(
 	t.openPending(ctx, pending, pendingRetry, ended, now, &result)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
-	t.attachRowStatesWith(ctx, ordered, &result, now, publishStates)
+	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates)
 	return result
 }
 
