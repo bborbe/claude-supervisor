@@ -49,6 +49,16 @@ func setGoalToolDefinition() any {
 // stdin arm and the pane arm both take the command as a string, so what differs
 // is only how the command is built and validated. That keeps one definition of
 // "reaches a headless child" and one of "reaches a tab pane".
+//
+// The condition is validated inline rather than behind a helper, matching
+// runSlashCommand's own shape: the checks are three guards over the caller's
+// argument, not a capability another call site could ever want.
+//
+// The line-break refusal is the load-bearing one: one submitted message is one
+// command (measured 2026-10-22 — a `/goal` carrying the work command behind it
+// parsed as a single goal, the command never ran, and the pane read `Goal
+// achieved` with no work done), so a second line would either fold into the
+// condition or submit a turn the caller never asked for.
 func (s *RosterToolServer) setGoal(
 	ctx context.Context,
 	args json.RawMessage,
@@ -63,9 +73,25 @@ func (s *RosterToolServer) setGoal(
 	if body.AgentID == "" {
 		return "", errors.Errorf(ctx, "agent_id is required")
 	}
-	condition, err := goalCondition(ctx, body.Condition)
-	if err != nil {
-		return "", err
+	if strings.ContainsAny(body.Condition, "\r\n") {
+		return "", errors.Errorf(
+			ctx,
+			"condition contains a line break — one message is one command, and a "+
+				"second line would submit a second turn",
+		)
+	}
+	condition := strings.TrimSpace(body.Condition)
+	if condition == "" {
+		return "", errors.Errorf(ctx, "condition is required")
+	}
+	if length := utf8.RuneCountInString(condition); length > MaxGoalConditionLength {
+		return "", errors.Errorf(
+			ctx,
+			"condition is %d characters, over the %d-character cap — a longer one is "+
+				"truncated by the command, which would arm a condition nobody wrote",
+			length,
+			MaxGoalConditionLength,
+		)
 	}
 	command := "/goal " + condition
 	if handled, response, err := s.runSlashCommandOnStdin(ctx, body.AgentID, command); handled {
@@ -80,35 +106,4 @@ func (s *RosterToolServer) setGoal(
 			"reaches only those; an A2A or cluster worker has no stdin or pane here",
 		body.AgentID,
 	)
-}
-
-// goalCondition validates the caller's condition and returns it trimmed.
-//
-// The line-break refusal is the load-bearing one: one submitted message is one
-// command (measured 2026-10-22 — a `/goal` carrying the work command behind it
-// parsed as a single goal, the command never ran, and the pane read `Goal
-// achieved` with no work done), so a second line would either fold into the
-// condition or submit a turn the caller never asked for.
-func goalCondition(ctx context.Context, raw string) (string, error) {
-	if strings.ContainsAny(raw, "\r\n") {
-		return "", errors.Errorf(
-			ctx,
-			"condition contains a line break — one message is one command, and a "+
-				"second line would submit a second turn",
-		)
-	}
-	condition := strings.TrimSpace(raw)
-	if condition == "" {
-		return "", errors.Errorf(ctx, "condition is required")
-	}
-	if length := utf8.RuneCountInString(condition); length > MaxGoalConditionLength {
-		return "", errors.Errorf(
-			ctx,
-			"condition is %d characters, over the %d-character cap — a longer one is "+
-				"truncated by the command, which would arm a condition nobody wrote",
-			length,
-			MaxGoalConditionLength,
-		)
-	}
-	return condition, nil
 }
