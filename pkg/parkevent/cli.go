@@ -153,6 +153,17 @@ func RunCLI(ctx context.Context, deps *Deps, argv []string, stdout io.Writer, st
 			fmt.Fprintln(stderr, "REFUSED\t"+err.Error())
 			return ExitMissing
 		}
+		// ⚠️ An unreadable store is exit 4, not a usage error, and it prints
+		// NOTHING to stderr: `due` has already written its own UNREADABLE line to
+		// stdout, and the Python's `main` returns EXIT_STORE_UNREADABLE without
+		// the REFUSED line every other refusal carries. Folding it into
+		// ExitUsage (2) makes the Go binary's exit code disagree with the
+		// oracle on the one path where a caller distinguishes "the store could
+		// not be read" from "you passed bad arguments".
+		var unreadable *storeUnreadableError
+		if errors.As(err, &unreadable) {
+			return ExitStoreUnreadable
+		}
 		fmt.Fprintln(stderr, "REFUSED\t"+err.Error())
 		return ExitUsage
 	}
