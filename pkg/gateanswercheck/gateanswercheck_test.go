@@ -562,3 +562,34 @@ var _ = ginkgo.Describe("the ownership decision", func() {
 		gomega.Expect(why).To(gomega.Equal("adopted by this session (ownership claim)"))
 	})
 })
+
+var _ = ginkgo.Describe("the session-token arm", func() {
+	items := []map[string]any{
+		{"item_id": "a", "producer_id": "abcdef12-3456-4789-8abc-def012345678"},
+		{"item_id": "b", "producer_id": "abcdef12-9999-4999-8999-999999999999"},
+		{"item_id": "c", "producer_id": "99999999-3456-4789-8abc-def012345678"},
+		{"item_id": "d"},
+	}
+
+	ginkgo.It("resolves an 8-hex prefix to every item that session produced", func() {
+		got := gateanswercheck.ExpandSessionToken("abcdef12", items)
+		gomega.Expect(got).To(gomega.HaveLen(2))
+		gomega.Expect(got[0]["item_id"]).To(gomega.Equal("a"))
+		gomega.Expect(got[1]["item_id"]).To(gomega.Equal("b"))
+	})
+
+	ginkgo.It("resolves a full session id to exactly that session's items", func() {
+		got := gateanswercheck.ExpandSessionToken("abcdef12-9999-4999-8999-999999999999", items)
+		gomega.Expect(got).To(gomega.HaveLen(1))
+		gomega.Expect(got[0]["item_id"]).To(gomega.Equal("b"))
+	})
+
+	ginkgo.It("returns nothing for a pane id, so the tab-gate skip is unchanged", func() {
+		gomega.Expect(gateanswercheck.ExpandSessionToken("117", items)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("ignores an item with no producer", func() {
+		gomega.Expect(gateanswercheck.ExpandSessionToken("abcdef12", items)).NotTo(gomega.ContainElement(
+			gomega.HaveKeyWithValue("item_id", "d")))
+	})
+})
