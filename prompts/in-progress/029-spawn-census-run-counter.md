@@ -1,5 +1,8 @@
 ---
-status: draft
+status: approved
+created: "2026-12-12T11:26:26Z"
+queued: "2026-12-12T11:26:26Z"
+cancelled: "2026-12-12T11:27:26Z"
 ---
 
 # Count the spawn-cap census runs so its decode cost can be quoted per run
@@ -45,7 +48,7 @@ For what the repo's Go gate enforces, see `~/.claude/plugins/marketplaces/coding
 
 6. Add a spec in `pkg/handler/pprof_test.go` (package `handler_test`, beside the existing pprof specs) covering the mount gate: build a mux, call `RegisterPprofIfLoopback` with a loopback address and assert `/debug/vars` is served (a request returns 200; do not assert the counter body, since the expvar registry belongs to package `pkg` and this is a different test binary), and with a non-loopback address assert it is not served (a request returns 404).
 
-7. Add one `## Unreleased` bullet to `CHANGELOG.md`, with a `perf:` prefix, naming the new counter and the `/debug/vars` mount. The file has NO `## Unreleased` section today — it opens at `## v0.460.1` — so create the heading immediately above that released heading. A bullet folded under a released heading is exactly what `scripts/check-changelog.py` refuses, and the release watcher (`release.yml`) cuts a release on every merge (dark-factory's own `autoRelease` is off).
+7. The `## Unreleased` section in `CHANGELOG.md` **already exists** and carries one `perf:` bullet naming this counter and the `/debug/vars` mount. Leave it in place and do not duplicate it. If it is missing, add the heading immediately above the top released heading with the same `perf:` bullet — a bullet folded under a released heading is exactly what `scripts/check-changelog.py` refuses, and the release watcher (`release.yml`) cuts a release on every merge (dark-factory's own `autoRelease` is off).
 
 8. Before finishing, re-run `<verification>` and confirm it passes; walk each numbered requirement above against the change.
 </requirements>

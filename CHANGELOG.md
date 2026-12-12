@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the spawn-cap census's run count is published at `/debug/vars`, so its whole-ledger decode cost can be quoted per run instead of as an absolute MB figure.** `readLedger` decodes the whole spawn ledger on every census run, and the same code read ~562 MB on a 17-child fleet and ~919 MB on a 16-child one an hour apart — an absolute bar cannot be compared across fleet sizes. The counter `spawn_census_runs` increments once per `census` call, mounted on the same loopback-only debug branch as pprof, giving the profile's `spawnCaps.readLedger` figure a load-independent divisor. Task: 27e828a1-1e11-4e98-bcf1-33301c95de0e
+
 ## v0.460.1
 
 - fix: **the liveness shim's store fallback was dead, so every store-backed check read UNKNOWN and master's suite was red.** The bridge keyed on `code == UNKNOWN and not known`, assuming the oracle listed only sessions it had measured; the Go port answers a verdict for EVERY id it is asked about — deliberately, so a reader cannot confuse "not live" with "not measured" — so a row exists for every id, `known` is always True, and the fallback never ran. Six cases in `scripts/tests/test_subject_reap.py` failed with `liveness: UNKNOWN` where their fixture store says live, taking `make precommit` red on master for every branch. Keying on the verdict alone restores the intent: the wrapper's decided verdicts are returned as-is, and only "cannot tell" asks the store. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
