@@ -546,6 +546,13 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		_, _ = fmt.Fprintf(out, "REFUSED: %s\n", refusal)
 		return ExitRefused
 	}
+	// A missing Decider is a wiring bug, and it must read as one: dereferencing a nil
+	// interface panics, which would take the whole run down instead of reporting which call
+	// was misconfigured.
+	if cfg.Decider == nil {
+		_, _ = fmt.Fprintln(out, "REFUSED: no decider is wired, so no item can be judged")
+		return ExitRefused
+	}
 	path, pathErr := LedgerPath(selfID, cfg.LedgerRoot)
 	if pathErr != nil {
 		_, _ = fmt.Fprintf(out, "REFUSED: %v\n", pathErr)

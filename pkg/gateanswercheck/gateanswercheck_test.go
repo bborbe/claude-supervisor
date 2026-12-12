@@ -213,6 +213,27 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("(ledger: checked)"))
 	})
 
+	ginkgo.It("refuses to run with no decider wired", func() {
+		// A nil interface dereference would panic and take the run down; the Python has no
+		// equivalent, so this is a Go-only refusal that must still be reported, not crash.
+		code := run([]string{"--self", sessionID, "--item", "one"}, nil)
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitRefused))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("no decider is wired"))
+	})
+
+	ginkgo.It("books nothing on --dry", func() {
+		// `--dry` is the rehearsal arm: it must print the verdict and leave the ledger alone,
+		// or a rehearsal would consume the card it was only meant to preview.
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one", "--dry"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"answerable"`))
+		ledger := filepath.Join(dir, sessionID+".json")
+		data, err := os.ReadFile(ledger)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(string(data)).To(gomega.Equal(`{"items":{}}`))
+	})
+
 	ginkgo.It("keeps the ledger under the session id and drops it on release", func() {
 		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Escalate, "why": "not this manager's"}}
 		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).To(gomega.Equal(gateanswercheck.ExitOK))
