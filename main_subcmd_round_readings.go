@@ -44,6 +44,8 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	outPath := flags.String("out", "", "override the output path")
 	endpoint := flags.String("endpoint", "", "attention-store base URL override")
 	registryDir := flags.String("registry-dir", "", "override the identity registry path")
+	requireReceipt := flags.Bool("require-receipt", false,
+		"refuse unless the round's receipt window is open (the manager round's readings leg)")
 
 	if err := flags.Parse(normaliseBareVerify(argv)); err != nil {
 		return 2
@@ -74,6 +76,39 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	if *tracked == "" {
 		fmt.Fprintln(errOut, "round-readings: --tracked is required unless --verify is given")
 		return 2
+	}
+
+	// ⚠️ **The round's head is not optional, and this is the guard that makes it so.**
+	// `manager-receipt.py --start` is the ONLY place the round's window opens
+	// (`commands/steps/round-readings.md` step 1), and this leg is the first thing a
+	// round runs. Measured 2026-12-11 (topic manager 29eee251, plugin 0.445.1): the round
+	// read router rows 0a and 1, reconstructed row 2 as "dispatch the readings reader",
+	// and never opened the step file at all — so `--start` never ran, this leg wrote a
+	// document carrying `round_started_at: 0`, and every later `--record` answered
+	// "no round in progress". The tail reported `skipped: receipt` only after every leg
+	// had already run.
+	//
+	// A guard written into the step file cannot catch that: the manager never read it.
+	// The one artifact the round DOES call is this binary, so the refusal lives here and
+	// fires at the head of the round instead of at its tail.
+	//
+	// ⚠️ **It is opt-in, and that is not timidity.** `/supervisor:task-status` runs this
+	// same command outside any round (`commands/task-status.md` step 3, with `--out`), so
+	// a blanket refusal would refuse a snapshot for lacking a window it never claimed.
+	// The manager round's readings leg passes the flag; every other caller does not.
+	//
+	// ⚠️ **Refuse, never repair.** The readings agent is forbidden to call `--start` (a
+	// second call would clear fields the round had already recorded), so the only correct
+	// recovery is the caller running the head. Synthesising a window here would describe a
+	// round that already ran — the exact false green the receipt exists to close.
+	if *requireReceipt {
+		if _, open := roundreadings.RoundHeadOpen(*subject); !open {
+			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the round head "+
+				"(manager-receipt.py --start --topic %q) did not run this tick, so this "+
+				"leg's output could not be recorded against any round. Run the head, then "+
+				"re-dispatch this leg.\n", *subject, *subject)
+			return roundreadings.ExitRefused
+		}
 	}
 
 	members := roundreadings.ReadTracked(*tracked)
