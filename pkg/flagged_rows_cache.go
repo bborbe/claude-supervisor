@@ -40,7 +40,7 @@ type FlaggedCacheFile struct {
 // FlaggedCachePath is the default cache file, outside every repo and vault on
 // purpose (a vault autocommits).
 func FlaggedCachePath() string {
-	return expandTilde("~/.claude/state/flagged-rows-cache.json")
+	return filepath.Join(defaultStateRoot(), "flagged-rows-cache.json")
 }
 
 // FlaggedCacheable reports whether a skip reason is a pure function of the page's

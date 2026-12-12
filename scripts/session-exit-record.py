@@ -60,7 +60,8 @@ provided at least one heartbeat resolved it. That is load-bearing, because the r
 (`~/.claude/sessions/<pid>.json`) is deleted when the process dies, so a join deferred to read
 time has nothing left to read.
 
-Storage: `~/.claude/state/session-exit/pane-<pane_id>.log`, one tab-separated line per
+Storage: `$XDG_STATE_HOME/claude-supervisor/session-exit/pane-<pane_id>.log` (default
+`~/.local/state/…`), one tab-separated line per
 event. Override the directory with `SUPERVISOR_SESSION_EXIT_DIR`.
 
 Line shape (fixed field order, so a reader never guesses):
@@ -116,7 +117,11 @@ import subprocess
 import sys
 import time
 
-DEFAULT_DIR = "~/.claude/state/session-exit"
+DEFAULT_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "session-exit",
+)
 
 #: `128 + n` is how a shell reports a child killed by signal `n`. Named for the four that
 #: actually occur on this fleet; anything else prints its number rather than a guess.

@@ -130,7 +130,11 @@ defer_date = _load("defer_date", "defer-date.py")
 QUIET_TICKS_TO_STAND_DOWN = 2
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    )
 )
 
 TERMINAL_STATUSES = frozenset({"completed", "aborted"})

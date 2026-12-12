@@ -75,7 +75,11 @@ TASK_DIRS = ("25 Tasks", "24 Tasks")
 TERMINAL = {"completed", "aborted"}
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("KEEPER_CENSUS_DIR") or "~/.claude/state/keeper-census"
+    os.environ.get("KEEPER_CENSUS_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "keeper-census",
+    )
 )
 EPISODES = os.path.join(STATE_DIR, "episodes.json")
 

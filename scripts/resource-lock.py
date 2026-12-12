@@ -36,7 +36,8 @@ priority. A goal is identified by its wikilink basename.
 
 ## The holder store
 
-`~/.claude/state/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`, overridable with
+`$XDG_STATE_HOME/claude-supervisor/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`
+(default `~/.local/state/…`), overridable with
 `RESOURCE_LOCK_DIR`. It records `holder_goal`, `holder_session` and `acquired_at`.
 
 ## Verdicts
@@ -77,7 +78,11 @@ def state_dir() -> str:
     override = os.environ.get("RESOURCE_LOCK_DIR")
     if override:
         return os.path.expanduser(override)
-    return os.path.expanduser("~/.claude/state/resource-locks")
+    return os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        "claude-supervisor",
+        "resource-locks",
+    )
 
 
 def lock_path(vault: str, topic: str, resource: str) -> str:

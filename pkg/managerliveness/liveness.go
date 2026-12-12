@@ -70,7 +70,9 @@ type Config struct {
 	// default `~/.claude/state/sweep-gate`). Deliberately flat.
 	StateDir string
 	// GateLoopStateDir holds the detached gate's per-subject heartbeats
-	// (`MANAGER_GATE_LOOP_STATE_DIR`, default `~/.claude/state/sweep-gate-loop`).
+	// (`MANAGER_GATE_LOOP_STATE_DIR`, default
+	// `~/Library/Application Support/attention-controller/sweep-gate-loop`, the
+	// controller's own root because its notify job is the folder's writer).
 	GateLoopStateDir string
 	// ProjectsDir holds the session transcripts the WORK SIGNAL reads
 	// (`MANAGER_TRANSCRIPT_PROJECTS_DIR`, default `~/.claude/projects`).
@@ -84,6 +86,19 @@ type Config struct {
 // ConfigFromEnv resolves the configuration from the environment the way the
 // Python module does at import time. A set-but-empty variable is honoured as
 // empty, exactly like `os.environ.get(name, default)`.
+// serviceStateDir is this service's own state root for name, honouring
+// `XDG_STATE_HOME` as the Python side does, so the daemon and the scripts agree.
+func serviceStateDir(name string) string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", name)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join("~", ".local", "state", "claude-supervisor", name)
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", name)
+}
+
 func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 	pick := func(name, fallback string) string {
 		if value, ok := lookup(name); ok {
@@ -99,8 +114,9 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 		}
 	}
 	return Config{
-		StateDir:         pick("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"),
-		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR", "~/.claude/state/sweep-gate-loop"),
+		StateDir:         pick("MANAGER_LIVENESS_STATE_DIR", serviceStateDir("sweep-gate")),
+		GateLoopStateDir: pick("MANAGER_GATE_LOOP_STATE_DIR",
+			"~/Library/Application Support/attention-controller/sweep-gate-loop"),
 		ProjectsDir:      pick("MANAGER_TRANSCRIPT_PROJECTS_DIR", "~/.claude/projects"),
 		WorkerManagerDir: workerManager,
 		ScriptsDir: pick(

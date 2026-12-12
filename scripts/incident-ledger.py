@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The incident ledger: which worker blocker was opened, whose it is, and whether it ever closed.
 
-Storage: ~/.claude/state/incidents/ledger.json -- ONE file, written by this script and
+Storage: $XDG_STATE_HOME/claude-supervisor/incidents/ledger.json (default `~/.local/state/…`)
+-- ONE file, written by this script and
 by nothing else (override SUPERVISOR_INCIDENTS_LEDGER, which is also what lets the
 tests and the negative-control runs exercise open/close/share against a throwaway path
 instead of the operator's real ledger).
@@ -75,8 +76,11 @@ import os
 import subprocess
 import sys
 
-LEDGER = os.environ.get("SUPERVISOR_INCIDENTS_LEDGER") or os.path.expanduser(
-    "~/.claude/state/incidents/ledger.json"
+LEDGER = os.environ.get("SUPERVISOR_INCIDENTS_LEDGER") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "incidents",
+    "ledger.json",
 )
 LOCK = LEDGER + ".lock"
 
@@ -973,7 +977,12 @@ def cmd_stall(args):
     required = stall_rounds()
     drive_ledger = args.drive_ledger or os.environ.get(
         "SUPERVISOR_DRIVE_LEDGER"
-    ) or os.path.expanduser("~/.claude/state/fleet-drive/ledger.json")
+    ) or os.path.expanduser(os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "fleet-drive",
+        "ledger.json",
+    ))
     observed = read_drive_ledger(drive_ledger)
     if not observed:
         # A fresh install or an empty ledger has nothing to filter, so the probe's

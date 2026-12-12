@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The fleet-drive ledger: which session was nudged, reaped, or found unverifiable.
 
-Storage: ~/.claude/state/fleet-drive/ledger.json -- ONE file, written by this script
+Storage: $XDG_STATE_HOME/claude-supervisor/fleet-drive/ledger.json (default
+`~/.local/state/…`) -- ONE file, written by this script
 and by nothing else (override SUPERVISOR_DRIVE_LEDGER, which is also what lets the
 tests exercise merge against a tmp file instead of the operator's real ledger).
 
@@ -43,9 +44,12 @@ import os
 import shutil
 import sys
 
-LEDGER = os.environ.get("SUPERVISOR_DRIVE_LEDGER") or os.path.expanduser(
-    "~/.claude/state/fleet-drive/ledger.json"
-)
+LEDGER = os.environ.get("SUPERVISOR_DRIVE_LEDGER") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-drive",
+    "ledger.json",
+))
 
 #: Exit code for a ledger this script will not touch: unparseable on disk, or a round
 #: payload that is not usable. Distinct from 1 so a caller can tell "refused" from

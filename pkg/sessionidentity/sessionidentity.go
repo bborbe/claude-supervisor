@@ -637,13 +637,23 @@ func registryDir() string {
 	return expandHome("~/.claude/sessions")
 }
 
+// stateRoot is this service's own state root, outside `~/.claude/state` (which belongs
+// to the claude-wrapper daemon) and honouring `XDG_STATE_HOME` as the Python side does,
+// so the daemon and `scripts/session-identity.py` never read different files.
+func stateRoot() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor")
+	}
+	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+}
+
 // startCachePath resolves the cache path per call rather than at import, so a
 // test can redirect the store with one environment variable.
 func startCachePath() string {
 	if path := os.Getenv("SUPERVISOR_START_CACHE"); path != "" {
 		return path
 	}
-	return expandHome("~/.claude/state/session-liveness-starts.json")
+	return filepath.Join(stateRoot(), "session-liveness-starts.json")
 }
 
 // startCacheTTL is seconds a cached start time is trusted. Bounded by the

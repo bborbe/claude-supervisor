@@ -72,7 +72,7 @@ given is not the receipt's exact float, say so in the hand-back and stop that ro
 guessing one.
 
 ⚠️ **You derive this round's digest path; the caller does not pass it.** It is
-`~/.claude/state/fleet-handback/<round timestamp>.digest`, under
+`~/.local/state/claude-supervisor/fleet-handback/<round timestamp>.digest`, under
 `agents/fleet-sweep-reader.md` § `<output_format>`'s own sanitization and atomic-write rules —
 the file the sweep you dispatch writes. A path passed from the manager would name a file that
 does not exist yet, which is a guess at a reading rather than the reading.

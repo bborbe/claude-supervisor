@@ -5,7 +5,8 @@ snapshot, its re-post verdict and its suppression line — one owner.
 Why this exists
 ---------------
 `commands/goal-loop.md` § Act's `under-target` bullet tells a manager to record the card
-it just posted at `~/.claude/state/manager-under-target/<topic>.json`, to derive the card's
+it just posted at `$XDG_STATE_HOME/claude-supervisor/manager-under-target/<topic>.json`
+(default `~/.local/state/…`), to derive the card's
 `--dedup-key` from the round's row set, and to print a named line when it withholds a card
 because the operator already declined that ask. It described all three and **owned none of
 them**, so every manager hand-rolled its own — and they diverged.
@@ -83,7 +84,14 @@ import re
 import sys
 from datetime import datetime, timezone
 
-STATE_DIR = os.path.expanduser("~/.claude/state/manager-under-target")
+# This plugin's own caches live outside `~/.claude/state`: that tree belongs to the
+# claude-wrapper daemon, and a plugin script writing its own state there is the shared
+# state the fleet's ownership map removes. `XDG_STATE_HOME` matches the heartbeat store.
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "manager-under-target",
+)
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 STARTABLE = "startable"

@@ -657,7 +657,11 @@ TASK_FRESH_PROMPT_COMMAND = "/vault-cli:work-on-task"
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
 
 
@@ -854,7 +858,11 @@ WEZTERM_LOCATIONS = (
 #: already running — or just spawned for — a session is visible here before the session
 #: registers itself in `~/.claude/sessions/`.
 SESSION_EXIT_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+    os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-exit",
+    )
 )
 
 #: How recent a pane line naming the session must be to count as "that session is running

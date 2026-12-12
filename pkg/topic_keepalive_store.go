@@ -36,11 +36,19 @@ const (
 	// TopicClaimTTL is how long a resume claim outlives its attempt. A claim
 	// that never landed must not block its own retry.
 	TopicClaimTTL = TopicResumeWindow
-	// defaultManagerResumesDir is the ledger root unless overridden.
-	defaultManagerResumesDir = "~/.claude/state/manager-resumes"
-	// defaultManagerFlaggedDir is the stand-down marker root unless overridden.
-	defaultManagerFlaggedDir = "~/.claude/state/manager-flagged"
 )
+
+// defaultManagerResumesDir is the ledger root unless overridden. It sits under this
+// service's own state root — outside `~/.claude/state`, which belongs to the
+// claude-wrapper daemon — and honours `XDG_STATE_HOME` as the Python side does.
+func defaultManagerResumesDir() string {
+	return filepath.Join(defaultStateRoot(), "manager-resumes")
+}
+
+// defaultManagerFlaggedDir is the stand-down marker root unless overridden.
+func defaultManagerFlaggedDir() string {
+	return filepath.Join(defaultStateRoot(), "manager-flagged")
+}
 
 // claimTokenPattern is the safe filename set for a session id used as a path
 // component. Anything outside it is hashed — a `claude_session_id` is page
@@ -254,7 +262,7 @@ func (s *TopicKeepaliveStore) resumesRoot() string {
 	if fromEnv := os.Getenv("MANAGER_RESUMES_STATE_DIR"); fromEnv != "" {
 		return expandedDir(fromEnv)
 	}
-	return expandedDir(defaultManagerResumesDir)
+	return expandedDir(defaultManagerResumesDir())
 }
 
 // flaggedRoot resolves the marker root.
@@ -265,7 +273,7 @@ func (s *TopicKeepaliveStore) flaggedRoot() string {
 	if fromEnv := os.Getenv("MANAGER_FLAGGED_STATE_DIR"); fromEnv != "" {
 		return expandedDir(fromEnv)
 	}
-	return expandedDir(defaultManagerFlaggedDir)
+	return expandedDir(defaultManagerFlaggedDir())
 }
 
 // now returns the store's clock.

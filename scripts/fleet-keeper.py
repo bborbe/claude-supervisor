@@ -108,7 +108,11 @@ ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 MANAGER_STATES = ("OK", "WORKING", "LAPSED", "IDLE", "STALE", "STOPPED", "SLEEPING", "UNARMED", "INVALID")
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_FLEET_KEEPER_DIR") or "~/.claude/state/fleet-keeper"
+    os.environ.get("SUPERVISOR_FLEET_KEEPER_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "fleet-keeper",
+    )
 )
 HEARTBEAT = os.path.join(STATE_DIR, "heartbeat")
 KEEPER_LOG = os.path.join(STATE_DIR, "keeper.log")

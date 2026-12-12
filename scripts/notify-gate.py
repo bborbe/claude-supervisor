@@ -91,7 +91,8 @@ Absent or incomplete FAILS LOUDLY, and only when a gate is actually due. A silen
 skip is the worst failure mode here: the gate is real, the operator is needed, and
 nothing arrives -- and it reads exactly like a clean sweep.
 
-Ledger: ~/.claude/state/gate-notifications-<layer>.json, one per `--layer`
+Ledger: $XDG_STATE_HOME/claude-supervisor/gate-notifications-<layer>.json (default
+`~/.local/state/…`), one per `--layer`
 (override SUPERVISOR_GATE_STATE, which is also what lets the tests exercise
 commit/prune without touching the operator's real ledger). Per layer, not shared
 -- see ledger_path() for why a shared file silently defeats the cadence. Each
@@ -167,7 +168,11 @@ def ledger_path(layer):
     override = os.environ.get("SUPERVISOR_GATE_STATE")
     if override:
         return override
-    return os.path.expanduser(f"~/.claude/state/gate-notifications-{layer}.json")
+    return os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+        "claude-supervisor",
+        f"gate-notifications-{layer}.json",
+    )
 
 
 # Mirrors the vault script this replaces: pinned deliberately rather than
@@ -710,7 +715,11 @@ def escalating_session_id():
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
 
 

@@ -757,7 +757,7 @@ func startAdoptTick(
 		Claims:   pkg.NewFileClaimStore("", now),
 		Subjects: pkg.NewFileSubjectReader(
 			expandHome("~/.claude/state/worker-manager"),
-			expandHome("~/.claude/state/sweep-gate"),
+			serviceStateDir("sweep-gate"),
 		),
 		Self: adoptSelf,
 	}

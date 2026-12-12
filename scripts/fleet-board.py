@@ -114,7 +114,11 @@ TASK_HEAD = 2048
 # dir is overridable there, so honouring the same override keeps the two readers
 # of one directory from disagreeing.
 SWEEP_GATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    )
 )
 LOOP_EXTS = ("cadence", "stopped")
 

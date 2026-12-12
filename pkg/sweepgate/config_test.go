@@ -76,15 +76,15 @@ var _ = ginkgo.Describe("fills configuration defaults", func() {
 		cfg, err := Config{Vault: "/v", Subject: "s"}.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cfg.StateDir).
-			To(gomega.Equal(filepath.Join(home, ".claude", "state", "sweep-gate")))
+			To(gomega.Equal(filepath.Join(home, ".local", "state", "claude-supervisor", "sweep-gate")))
 		gomega.Expect(cfg.SettledDir).
 			To(gomega.Equal(filepath.Join(home, ".claude", "state", "sweep-gate-settled")))
 		gomega.Expect(cfg.FeedDir).
 			To(gomega.Equal(filepath.Join(home, ".claude", "state", "attention")))
 		gomega.Expect(cfg.HoldsPath).
-			To(gomega.Equal(filepath.Join(home, ".claude", "state", "session-holds.json")))
+			To(gomega.Equal(filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")))
 		gomega.Expect(cfg.PredispatchDir).
-			To(gomega.Equal(filepath.Join(home, ".claude", "state", "manager-predispatch")))
+			To(gomega.Equal(filepath.Join(home, ".local", "state", "claude-supervisor", "manager-predispatch")))
 		gomega.Expect(cfg.WorkerManagerDir).
 			To(gomega.Equal(filepath.Join(home, ".claude", "state", "worker-manager")))
 		gomega.Expect(cfg.RegistryDir).

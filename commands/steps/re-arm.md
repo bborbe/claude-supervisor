@@ -16,7 +16,7 @@ When: every tick — arm `ScheduleWakeup` FIRST, before the read half
 
   ⚠️ **`--start` clears the fields**, so a round is judged only on artifacts it produced itself, never on a previous round's. It is bookkeeping, not a step in the round — it does not displace `ScheduleWakeup`, which is still the first *action* below.
 
-  ⚠️ **Exit 13 is the absorbed firing, and it ends the round before the arm.** `--start` refuses with **13** and prints the pinned `ABSORBED  <subject>  in flight: <sweep reader|drive leg>  re-armed <n>s` line when the previous round is still open (`round_ended_at` absent) and its delegate has not handed back (`~/.claude/state/fleet-handback/<round>.round` absent). **Print that line verbatim, re-arm, and end the turn** — run no row, record no step, dispatch nothing; the previous round is still acting on the same rows. The predicate and the line live in `scripts/manager-receipt.py` (`start()`), so a paraphrase is a defect.
+  ⚠️ **Exit 13 is the absorbed firing, and it ends the round before the arm.** `--start` refuses with **13** and prints the pinned `ABSORBED  <subject>  in flight: <sweep reader|drive leg>  re-armed <n>s` line when the previous round is still open (`round_ended_at` absent) and its delegate has not handed back (`~/.local/state/claude-supervisor/fleet-handback/<round>.round` absent). **Print that line verbatim, re-arm, and end the turn** — run no row, record no step, dispatch nothing; the previous round is still acting on the same rows. The predicate and the line live in `scripts/manager-receipt.py` (`start()`), so a paraphrase is a defect.
 
   ⚠️ **A second line, `LAPSED …`, is a report, never an instruction to force.** It appears once the open round is past its own limit — and **age alone does not mean the delegate is gone**: the 2026-11-18 incident's own round ran 1 586 s against a 450 s limit with its delegate still alive, so force-closing on age would reproduce exactly the overlap this gate exists to prevent. Read the delegate's state first. **Gone** (its turn ended without a hand-back — killed, crashed, or returned having forgotten one): close it with `--finish --subject "Fleet Manager" --branch fleet --force --reason "<why>"`, which records `forced_finish` on the receipt. **Possibly still running**: keep absorbing — a slow delegate is not a dead one — and raise it to the operator rather than forcing. ⚠️ **Never `--force` a round that has not been shown to be dead**; a plain `--finish` on a live round is the instrument the incident was made with.
 
@@ -62,7 +62,7 @@ When: every tick — arm `ScheduleWakeup` FIRST, before the read half
 
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/manager-receipt.py" --record --subject "Fleet Manager" --branch fleet \
-    --step re-arm --path "${MANAGER_LIVENESS_STATE_DIR:-$HOME/.claude/state/sweep-gate}/fleet--fleet-manager.arms"
+    --step re-arm --path "${MANAGER_LIVENESS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/sweep-gate}/fleet--fleet-manager.arms"
   ```
 
   ⚠️ **`--branch fleet` is what makes the receipt read the same `fleet--fleet-manager` files this step just wrote** — without it the check looks for a bare `fleet-manager` slug nothing ever writes, and reports `skipped: re-arm` on a round that armed perfectly. ⚠️ **Recording a ring path after a refused arm is safe**: `rearm_shape` validates an epoch *inside* the window, so a skipped arm still reports `skipped: re-arm` at the tail rather than passing on the file's existence.

@@ -280,7 +280,11 @@ def resume_path(vault: str, subject: str, branch: str = "goal") -> str:
     unproven and the crash-loop count would split in two.
     """
     name = os.path.basename(os.path.realpath(os.path.expanduser(vault)).rstrip(os.sep)) or "vault"
-    root = os.environ.get("MANAGER_RESUMES_STATE_DIR") or "~/.claude/state/manager-resumes"
+    root = os.environ.get("MANAGER_RESUMES_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "manager-resumes",
+    )
     return os.path.join(os.path.expanduser(root), name, f"{branch}--{base_slug(subject)}.json")
 
 
@@ -389,7 +393,11 @@ def flagged_path(vault: str, subject: str, branch: str = "goal") -> str:
     store however it is spelled. `MANAGER_FLAGGED_STATE_DIR` relocates it for tests.
     """
     name = os.path.basename(os.path.realpath(os.path.expanduser(vault)).rstrip(os.sep)) or "vault"
-    root = os.environ.get("MANAGER_FLAGGED_STATE_DIR") or "~/.claude/state/manager-flagged"
+    root = os.environ.get("MANAGER_FLAGGED_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "manager-flagged",
+    )
     return os.path.join(os.path.expanduser(root), name, f"{branch}--{base_slug(subject)}.flagged")
 
 

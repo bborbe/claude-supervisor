@@ -512,7 +512,11 @@ def sessions_dir():
 def state_dir():
     """The record's directory, read at call time for the same reason."""
     return (os.environ.get(STATE_DIR_ENV)
-            or os.path.expanduser(os.path.join("~/.claude/state", STATE_SUBDIR)))
+            or os.path.expanduser(os.path.join(
+                os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+                "claude-supervisor",
+                STATE_SUBDIR,
+            )))
 
 
 def projects_dir():

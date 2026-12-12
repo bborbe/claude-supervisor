@@ -28,7 +28,7 @@ into disagreeing about what "unchanged" means.
 
 ⚠️ Why this store is not the loop's store — checked before building, 2026-09-26
 --------------------------------------------------------------------------------
-A live per-subject snapshot already exists: `~/.claude/state/sweep-gate-loop/<vault>/
+A live per-subject snapshot already exists: `~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/
 <subject>.snapshot.json`, written on CHANGE-WAKE ticks by the vault-side launchd job (the job ticks every 900 s; the snapshot advances only when the digest changes, so `recorded_at` is an identity, not a freshness value — see `docs/fleet-surface.md` § Session end)
 `com.bborbe.sweep-gate-notify`. It was read and compared field-for-field, and the result
 is worth keeping because it cuts both ways:
@@ -273,7 +273,11 @@ import unicodedata
 from datetime import datetime
 
 STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_PREDISPATCH_STATE_DIR", "~/.claude/state/manager-predispatch")
+    os.environ.get("MANAGER_PREDISPATCH_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "manager-predispatch",
+    )
 )
 REGISTRY_DIR = os.path.expanduser("~/.claude/sessions")
 FEED_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
@@ -900,9 +904,13 @@ def resolve_tracked(vault: str, members: list[str]) -> list[dict]:
 # `open_asked_of_you()` returns `[]` on every call and the predicate silently collapses
 # to mtime-only. That is precisely the failure the gate exists to prevent, and it fails
 # silently: a missing ledger is a legitimate empty answer, so nothing distinguishes it.
-# The ledger's home is `open-items.py`'s: `~/.claude/state/open-items`.
+# The ledger's home is `open-items.py`'s: `~/.local/state/claude-supervisor/open-items`.
 OPEN_ITEMS_DIR = os.path.expanduser(
-    os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR", "~/.claude/state/open-items")
+    os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "open-items",
+    )
 )
 CADENCE_INTERVAL_SECONDS = 15 * 60
 FROZEN_INTERVALS = 2
@@ -1662,7 +1670,11 @@ def apply_stuck(tracked: list[dict], registry: dict, prev_busy: dict, now_ts: fl
 
 
 HOLDS_PATH = os.path.expanduser(
-    os.environ.get("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")
+    os.environ.get("SUPERVISOR_SESSION_HOLDS") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "session-holds.json",
+    )
 )
 
 
@@ -2397,7 +2409,8 @@ def loop_snapshot_path(vault: str, subject: str) -> str:
     the loop elsewhere is compared against the loop it actually runs.
     """
     base = os.path.expanduser(
-        os.environ.get("SWEEP_GATE_BASE", "~/.claude/state/sweep-gate-loop")
+        os.environ.get("SWEEP_GATE_BASE")
+        or "~/Library/Application Support/attention-controller/sweep-gate-loop"
     )
     vname = os.path.basename(os.path.normpath(vault)).lower()
     return os.path.join(base, vname, f"{slug(subject)}.snapshot.json")

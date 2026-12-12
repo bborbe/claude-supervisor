@@ -124,12 +124,23 @@ type Deps struct {
 	Environ func(string) string
 }
 
+// defaultStorePath is this service's own hold store — outside `~/.claude/state`,
+// which belongs to the claude-wrapper daemon — honouring `XDG_STATE_HOME` as the
+// Python readers do. It must resolve to the same file `pkg/sweepgate` and
+// `pkg/managerfleet` read, or a hold stops suppressing sweeps.
+func defaultStorePath() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor", "session-holds.json")
+	}
+	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor", "session-holds.json")
+}
+
 // DefaultDeps resolves every path from the environment and the home directory,
 // exactly as the Python does at import time.
 func DefaultDeps() Deps {
 	store := os.Getenv("SUPERVISOR_SESSION_HOLDS")
 	if store == "" {
-		store = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+		store = defaultStorePath()
 	}
 	roleMap := os.Getenv("SUPERVISOR_ROLE_MAP")
 	if roleMap == "" {

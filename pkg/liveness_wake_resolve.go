@@ -32,11 +32,13 @@ const (
 	DefaultManagerStateDir = "~/.claude/state/worker-manager"
 	// ManagerStateDirEnv overrides it.
 	ManagerStateDirEnv = "WORKER_MANAGER_STATE_DIR"
-	// DefaultSessionMarkerDir holds the per-subject arm markers.
-	DefaultSessionMarkerDir = "~/.claude/state/sweep-gate"
-	// SessionMarkerDirEnv overrides it.
+	// SessionMarkerDirEnv overrides the per-subject arm marker directory.
 	SessionMarkerDirEnv = "MANAGER_LIVENESS_STATE_DIR"
 )
+
+// DefaultSessionMarkerDir holds the per-subject arm markers. Resolved at init rather
+// than declared a const so it honours `XDG_STATE_HOME` as the Python side does.
+var DefaultSessionMarkerDir = filepath.Join(defaultStateRoot(), "sweep-gate")
 
 // wakeSessionIDShape is the uuid shape a registration's filename must carry. The
 // directory also holds `last-<vault>.json` and other non-session records.

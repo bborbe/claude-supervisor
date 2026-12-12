@@ -77,7 +77,7 @@ nothing routes to a row that never reads it. Nothing else carries those parks, s
 skips the read leaves a class-C question to the 15-minute timeout.
 
 ⚠️ **The digest path is the delegate's to derive, never yours to pass.** It is
-`~/.claude/state/fleet-handback/<round timestamp>.digest`, written by the sweep reader the
+`~/.local/state/claude-supervisor/fleet-handback/<round timestamp>.digest`, written by the sweep reader the
 delegate dispatches — so a path handed from here would name a file that does not exist yet and
 the delegate would either invent one or fail a read it cannot control.
 

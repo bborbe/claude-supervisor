@@ -7,7 +7,7 @@ allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/open-items.py *)
 
 The single home of the ledger rules. Commands and agents point here instead of restating them.
 
-Storage is on disk, never in context — `~/.claude/state/open-items/<session-id>.json`, written only through the script (atomic tmp+rename, timestamps stamped by the script). Never hand-edit the file.
+Storage is on disk, never in context — `~/.local/state/claude-supervisor/open-items/<session-id>.json`, written only through the script (atomic tmp+rename, timestamps stamped by the script). Never hand-edit the file.
 
 ## Invocation
 

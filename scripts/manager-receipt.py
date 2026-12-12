@@ -129,14 +129,18 @@ construction rather than by assertion.
 """
 import argparse, datetime, glob, importlib.util, json, math, os, re, subprocess, sys, time
 
-STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts")
-)
+STATE_DIR = os.path.expanduser(os.environ.get("MANAGER_RECEIPT_STATE_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "manager-receipts",
+))
 # Where a round's legs leave their payloads and the delegate leaves its hand-back.
 # The same directory the step files name; overridable so a test never touches the real one.
-HANDBACK_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_HANDBACK_STATE_DIR", "~/.claude/state/fleet-handback")
-)
+HANDBACK_DIR = os.path.expanduser(os.environ.get("MANAGER_HANDBACK_STATE_DIR") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-handback",
+))
 EXIT_SKIPPED = 11
 # The debt's own code, distinct from EXIT_SKIPPED so a leg chained `--debt && <leg>`
 # is stopped by a debt it owes rather than by a verdict it cannot act on.
@@ -354,7 +358,11 @@ def keepalive_resume_rows(vault: str, goal: str, branch: str = "goal") -> list:
 def session_exit_dir() -> str:
     # Same override and default as `scripts/session-exit-record.py:state_dir()`.
     return os.path.expanduser(
-        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or "~/.claude/state/session-exit"
+        os.environ.get("SUPERVISOR_SESSION_EXIT_DIR") or os.path.join(
+            os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+            "claude-supervisor",
+            "session-exit",
+        )
     )
 
 
@@ -456,7 +464,11 @@ OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "~/.local/bin/claude-wrapper")
 _LIVENESS_STATE_DIR = os.path.expanduser(
-    os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+    os.environ.get("MANAGER_LIVENESS_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "sweep-gate",
+    ))
 _LIVENESS_BRANCHES = ("goal", "topic", "fleet", "task")
 
 
@@ -1090,7 +1102,8 @@ def predispatch():
     ⚠️ **Imported, never restated.** The sweep reader's `--write-payload` resolves its
     destination through `payload_path()`, so a copy of that rule here would drift from
     the file the reader actually writes. Measured 2026-11-12: `render_cached()` opened
-    `~/.claude/state/manager-receipts/<slug>.sweep`, and no goal-tier round writes that
+    `$XDG_STATE_HOME/claude-supervisor/manager-receipts/<slug>.sweep`, and no goal-tier
+    round writes that
     file — the payload lands at `~/.claude/state/manager-predispatch/<slug>.table`. The
     counter and the render must read the producer's own path, not a remembered one.
     """
@@ -1108,8 +1121,9 @@ def payload_file(subject: str, tier: str = "goal") -> str:
     """The sweep payload the round at this tier actually produces.
 
     Goal tier: `manager-predispatch.payload_path` — `<predispatch>/<slug>.table`, the
-    file `--write-payload` writes. Topic tier: `~/.claude/state/manager-receipts/
-    <slug>.sweep`, the path `commands/steps/topic-sweep.md` names for its reader. The
+    file `--write-payload` writes. Topic tier: `$XDG_STATE_HOME/claude-supervisor/
+    manager-receipts/<slug>.sweep` (default `~/.local/state/…`), the path
+    `commands/steps/topic-sweep.md` names for its reader. The
     two are different files by design; a single hardcoded name is what made the
     counter read a path nothing wrote.
     """

@@ -4062,7 +4062,7 @@ class LedgerPathDefault(unittest.TestCase):
             os.path.realpath(m.STATE_DIR), os.path.realpath(m.OPEN_ITEMS_DIR)
         )
         self.assertTrue(
-            m.OPEN_ITEMS_DIR.endswith(os.path.join("state", "open-items")),
+            m.OPEN_ITEMS_DIR.endswith(os.path.join("claude-supervisor", "open-items")),
             m.OPEN_ITEMS_DIR,
         )
 

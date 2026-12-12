@@ -11,9 +11,19 @@ import (
 	"strings"
 )
 
-// ReceiptStateDir is where a subject's readings document lives.
-// `MANAGER_RECEIPT_STATE_DIR` overrides it, matching the Python's own seam.
-const ReceiptStateDir = "~/.claude/state/manager-receipts"
+// receiptStateSubdir is the folder's name under this service's own state root.
+const receiptStateSubdir = "manager-receipts"
+
+// stateRoot is this service's own state root — deliberately outside `~/.claude/state`,
+// which belongs to the claude-wrapper daemon. It honours `XDG_STATE_HOME` exactly as the
+// Python side does, so an operator who sets it does not get the daemon reading one
+// directory while `scripts/manager-receipt.py` writes another.
+func stateRoot() string {
+	if base := os.Getenv("XDG_STATE_HOME"); base != "" {
+		return filepath.Join(base, "claude-supervisor")
+	}
+	return filepath.Join(os.Getenv("HOME"), ".local", "state", "claude-supervisor")
+}
 
 // slugSeparators matches every run of characters a slug cannot carry. Anything
 // outside a-z0-9 — including an accented letter — collapses to one separator.
@@ -32,7 +42,7 @@ func ReceiptsDir() string {
 	if fromEnv := os.Getenv("MANAGER_RECEIPT_STATE_DIR"); fromEnv != "" {
 		return expandHome(fromEnv)
 	}
-	return expandHome(ReceiptStateDir)
+	return filepath.Join(stateRoot(), receiptStateSubdir)
 }
 
 // expandHome resolves a leading `~/` against the home directory, as the Python's

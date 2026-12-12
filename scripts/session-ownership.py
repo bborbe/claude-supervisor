@@ -30,9 +30,11 @@ REGISTRY = os.path.expanduser("~/.claude/sessions")
 # writer pointed at one file while every reader reads another is a SILENT
 # no-op -- the claim is recorded, `list` reports it held, and no watcher ever
 # consults it. The two resolutions must not drift.
-CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/ownership-claims.json"
-)
+CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "ownership-claims.json",
+))
 
 _SPAWN_LEDGER = None
 

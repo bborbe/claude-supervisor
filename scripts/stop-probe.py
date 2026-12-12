@@ -7,12 +7,12 @@ Four reads and nothing else. No writes, no signals, no state mutation:
   gate       `ps` + basename match                              the model-free loop,
                                                                 which stop must leave
                                                                 running untouched
-  tick       ~/.claude/state/sweep-gate-loop/<vault>/<subject>.tick.txt
+  tick       ~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/<subject>.tick.txt
                                                                 its freshness — the
                                                                 load-bearing evidence
-  gateledger ~/.claude/state/sweep-gate-loop/<vault>/<subject>.ledger.txt
+  gateledger ~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/<subject>.ledger.txt
                                                                 the host's own trail
-  ledger     ~/.claude/state/open-items/<session-id>.json       what must survive
+  ledger     ~/.local/state/claude-supervisor/open-items/<session-id>.json       what must survive
 
 **Every gate path is per-vault, and the vault comes from the session record** —
 lowercased, because the vault-cli config name is lowercase (`private-personal`) while records
@@ -66,6 +66,21 @@ import argparse, json, os, plistlib, re, subprocess, sys, time
 from datetime import datetime
 
 STATE = os.path.expanduser(os.environ.get("STOP_PROBE_STATE_DIR", "~/.claude/state"))
+#: The open-items ledger moved with `open-items.py`; reading it from `STATE` reported
+#: `open 0 of 0` for every session after that move.
+OPEN_ITEMS_DIR = os.path.expanduser(
+    os.environ.get("SUPERVISOR_OPEN_ITEMS_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+        "claude-supervisor",
+        "open-items",
+    )
+)
+
+#: The gate-loop tree belongs to attention-controller, whose notify job writes it.
+GATE_LOOP_DIR = os.path.expanduser(
+    os.environ.get("MANAGER_GATE_LOOP_STATE_DIR")
+    or "~/Library/Application Support/attention-controller/sweep-gate-loop"
+)
 INTERPRETERS = {"bash", "sh", "zsh", "dash", "python", "python3"}
 GATE_SCRIPTS = {"sweep-gate.py", "sweep-gate-ledger-loop.sh"}
 LAUNCHD_LABEL = "com.bborbe.sweep-gate-notify"
@@ -86,7 +101,7 @@ def gate_file(vault: str, subject: str, ext: str) -> str:
     """
     if not vault or not subject:
         return ""
-    return os.path.join(STATE, "sweep-gate-loop", vault.lower(), f"{slug(subject)}.{ext}")
+    return os.path.join(GATE_LOOP_DIR, vault.lower(), f"{slug(subject)}.{ext}")
 
 
 def read_json(path: str) -> dict:
@@ -258,7 +273,7 @@ def main() -> int:
     else:
         print(f"gateledger ABSENT {gateledger}".rstrip())
 
-    ledger = os.path.join(STATE, "open-items", f"{sid}.json")
+    ledger = os.path.join(OPEN_ITEMS_DIR, f"{sid}.json")
     items = read_json(ledger).get("items", [])
     opened = sum(1 for i in items if i.get("state") == "open")
     print(f"ledger   {ledger}  open {opened} of {len(items)}")

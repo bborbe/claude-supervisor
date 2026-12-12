@@ -122,7 +122,8 @@ under-target branch owns (`scripts/under-target-state.py`; the rule's one home i
 `commands/steps/goal-under-target.md` § under-target, its declined-ask bullet). The shape
 is mirrored rather than re-derived:
 
-  * **One state file per CARD KEY**, `~/.claude/state/manager-propose/<key-slug>.json` —
+  * **One state file per CARD KEY**, `$XDG_STATE_HOME/claude-supervisor/manager-propose/<key-slug>.json`
+    (default `~/.local/state/…`) —
     per card key rather than per goal because the store's suppression is per key, and the
     two cards ask different questions of the same goal (`fleet-approve-manager:` on a
     `phase: todo` goal, `fleet-propose-manager:` otherwise). A goal-keyed file would let an
@@ -243,7 +244,11 @@ ROOT_NAME = "Fleet Manager"
 # filesystem-safe slug of the goal. The slug carries a digest of the exact goal name so two
 # goals whose slugs would collide ("A/B" and "A B") cannot share a file; they are different
 # asks with different dedup keys.
-STATE_DIR = os.path.expanduser("~/.claude/state/manager-propose")
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "claude-supervisor",
+    "manager-propose",
+)
 
 # Where the tier resolution records which manager a session is — `subject`, `branch` and
 # `vault`, written at spawn by the same code that decides the tier. Resolved the way
