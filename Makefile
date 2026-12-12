@@ -345,6 +345,23 @@ install-close-worker:
 	codesign --verify --strict "$(CLOSE_WORKER_BIN).new"
 	mv -f "$(CLOSE_WORKER_BIN).new" "$(CLOSE_WORKER_BIN)"
 
+# install-fleet-board builds cmd/fleet-board — the Go replacement for
+# scripts/fleet-board.py — into ~/.local/bin/fleet-board, signed like the daemon.
+# The plugin ships scripts, not binaries, so a plugin update never installs this; a
+# re-pointed caller would run the OLD binary until this ran. That is why the callers
+# move in a separate change: this target is what gives them something to call.
+FLEET_BOARD_BIN ?= $(HOME)/.local/bin/fleet-board
+
+.PHONY: install-fleet-board
+install-fleet-board:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(FLEET_BOARD_BIN))"
+	go build -o "$(FLEET_BOARD_BIN).new" ./cmd/fleet-board
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
+	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
+	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
+
 .PHONY: install-hook
 install-hook:
 	./scripts/install-hook.sh
