@@ -349,8 +349,8 @@ func pythonJSONString(ctx context.Context, value string) (string, error) {
 			continue
 		}
 		// A doubled backslash is a literal backslash: copy BOTH bytes and skip, or the second
-		// one would be read below as the start of an escape and a payload carrying the literal
-		// text `<` would be rewritten into `<`.
+		// one would be read below as the start of an escape and a payload carrying the six
+		// characters `\` `u` `0` `0` `3` `c` as TEXT would be rewritten into a single `<`.
 		if index+1 < len(body) && body[index+1] == '\\' {
 			out.WriteString(`\\`)
 			index += 2
