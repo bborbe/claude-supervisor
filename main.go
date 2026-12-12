@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -759,12 +760,33 @@ func servedVaultNames(families []pkg.FamilyConfig) []string {
 		names = append(names, name)
 	}
 	for _, family := range families {
-		add(family.Vault.Name)
+		add(vaultNameOf(family.Vault.Name, family.Vault.Path))
 		for _, also := range family.Vault.Also {
-			add(also.Name)
+			add(vaultNameOf(also.Name, also.Path))
 		}
 	}
 	return names
+}
+
+// vaultNameOf returns the vault's registered name, deriving it from the path
+// when the name is empty.
+//
+// A daemon may be configured with `-vault <path>` alone, and then Vault.Name is
+// empty while Vault.Path is set. Reading only the name made this list empty for
+// such a daemon, so taskResolverFromFlags returned nil and the close-on-terminal
+// feature silently stayed off — a functional no-op with no error to notice. The
+// directory basename is the registered name for every vault here
+// (`private-personal`, `seibert-personal`, …), so it is the right derivation;
+// vault-api is asked for that name and answers 404 for anything else, which
+// surfaces as an error rather than as silence.
+func vaultNameOf(name, path string) string {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		return trimmed
+	}
+	if trimmed := strings.TrimSpace(path); trimmed != "" {
+		return filepath.Base(trimmed)
+	}
+	return ""
 }
 
 // startStartupSweeper terminates children that rest in `starting` past the
