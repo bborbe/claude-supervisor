@@ -106,6 +106,19 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 			"--answer takes exactly one --item and its --expect hash"),
 	)
 
+	ginkgo.It("books nothing and answers nothing when the ledger is unreadable", func() {
+		// An unreadable ledger must not read as "nothing booked": the card it might already
+		// hold would be answered twice. Every item is `skip` and Decide is never called.
+		ledger := filepath.Join(dir, sessionID+".json")
+		gomega.Expect(os.WriteFile(ledger, []byte("not json"), 0o600)).To(gomega.Succeed())
+		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable}}
+		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).
+			To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(decider.calls).To(gomega.BeEmpty())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"verdict":"skip"`))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("the dedup ledger is unreadable"))
+	})
+
 	ginkgo.It("skips an item this manager already booked", func() {
 		decider := &fakeDecider{verdict: map[string]any{"verdict": gateanswercheck.Answerable, "expect": "x"}}
 		gomega.Expect(run([]string{"--self", sessionID, "--item", "one"}, decider)).

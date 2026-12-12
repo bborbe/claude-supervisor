@@ -129,7 +129,7 @@ func pythonDumps(value any) string {
 		// Go's encoder escapes `<`, `>` and `&` for HTML safety; `json.dumps` does not, and
 		// the hash is over those exact bytes. Undo the three, then apply the one escape
 		// Python does make: non-ASCII as `\uXXXX` (`ensure_ascii=True`).
-		text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&").Replace(string(encoded))
+		text := unescapeHTML(string(encoded))
 		return ensureASCII(text)
 	case json.Number:
 		// Decoded with UseNumber, so an integer stays an integer: `json.dumps(5)` is `5`,
@@ -171,6 +171,33 @@ func pythonDumps(value any) string {
 		encoded, _ := json.Marshal(typed)
 		return string(encoded)
 	}
+}
+
+// unescapeHTML undoes the three HTML escapes Go's encoder adds, without touching a literal
+// `\u003c` the caller wrote: an escaped backslash (`\\u003c`) is left alone, which a blind
+// string replace would corrupt.
+func unescapeHTML(quoted string) string {
+	var builder strings.Builder
+	for i := 0; i < len(quoted); i++ {
+		if quoted[i] == '\\' && i+1 < len(quoted) && quoted[i+1] == 'u' && i+5 < len(quoted) {
+			switch quoted[i+2 : i+6] {
+			case "003c":
+				builder.WriteByte('<')
+				i += 5
+				continue
+			case "003e":
+				builder.WriteByte('>')
+				i += 5
+				continue
+			case "0026":
+				builder.WriteByte('&')
+				i += 5
+				continue
+			}
+		}
+		builder.WriteByte(quoted[i])
+	}
+	return builder.String()
 }
 
 // ensureASCII rewrites every non-ASCII rune in an already-quoted JSON string as the
@@ -405,6 +432,17 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		itemID := stripHST(raw)
 		// The dedup ledger is consulted BEFORE the verdict: a booked card is `skip` for this
 		// manager's lifetime, which is what stops two answerers settling one park.
+		//
+		// ⚠️ An UNREADABLE ledger books everything. `Items == nil` is that state, and reading
+		// it as "nothing booked" would answer a card the ledger might already hold — the
+		// fail-open the lock exists to prevent. The Python's `_AllSeen` view does the same.
+		if ledger.Items == nil && !opts.answer {
+			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
+				"item_id": itemID, "verdict": Skip,
+				"why": "the dedup ledger is unreadable, so nothing can be proven unbooked",
+			}))
+			continue
+		}
 		if entry, booked := ledger.Items[itemID]; booked && !opts.answer {
 			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
 				"item_id": itemID, "verdict": Skip, "why": "already checked by this manager",
