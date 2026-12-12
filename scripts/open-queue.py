@@ -159,7 +159,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
 #: overrides — the same convention `fleet-keeper` and `stalled-tab-restart.py` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 
