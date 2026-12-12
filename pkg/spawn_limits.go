@@ -709,6 +709,10 @@ func (c liveCensus) degraded() string {
 // An error is returned only when NO liveness channel could be read — the one case
 // where the count is genuinely unknown and the cap must refuse.
 func (c *spawnCaps) census(ctx context.Context) (liveCensus, error) {
+	// Counted before any reader runs, not on a success path: a run whose liveness
+	// read failed still paid the decode it is being measured for, so a counter
+	// placed after the error return would under-count exactly the runs that matter.
+	recordCensusRun()
 	cen := liveCensus{live: map[string]struct{}{}}
 	c.readRegistry(ctx, &cen)
 	c.readLedger(ctx, &cen)
