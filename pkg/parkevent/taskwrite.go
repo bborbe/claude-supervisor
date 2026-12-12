@@ -150,23 +150,23 @@ func headingLevel(row string) int {
 
 // writeParkRecord writes the `later (on …)` line the fleet round reads as the
 // park's record.
-func writeParkRecord(ctx context.Context, cli VaultCLI, task string, key string, action string, vault string) (string, error) {
+func writeParkRecord(ctx context.Context, cli VaultCLI, task string, key string, action string, vault string) error {
 	path, err := taskFilePath(ctx, cli, task, vault)
 	if err != nil {
-		return "", err
+		return err
 	}
 	payload, readErr := os.ReadFile(path)
 	if readErr != nil {
-		return "", errors.Wrap(ctx, readErr, "read the task page "+path)
+		return errors.Wrap(ctx, readErr, "read the task page "+path)
 	}
 	text := string(payload)
 	updated := replaceOrInsert(text, key, RecordLine(key, action))
 	if updated != text {
 		if writeErr := writeAtomicFile(path, []byte(updated)); writeErr != nil {
-			return "", errors.Wrap(ctx, writeErr, "write the task page "+path)
+			return errors.Wrap(ctx, writeErr, "write the task page "+path)
 		}
 	}
-	return path, nil
+	return nil
 }
 
 // writeTaskKey records the event key, the re-check instant and the park's own
@@ -198,8 +198,7 @@ func writeTaskKey(
 	if action == "" {
 		action = DefaultAction(recheck)
 	}
-	_, err := writeParkRecord(ctx, cli, task, key, action, vault)
-	return err
+	return writeParkRecord(ctx, cli, task, key, action, vault)
 }
 
 // advanceMembers moves EVERY member's `defer_date` forward on a re-park.
@@ -246,7 +245,7 @@ func advanceMembers(
 			if effective == "" {
 				effective = DefaultAction(recheck)
 			}
-			if _, err := writeParkRecord(ctx, cli, task, key, effective, vault); err != nil {
+			if err := writeParkRecord(ctx, cli, task, key, effective, vault); err != nil {
 				return moved, err
 			}
 		}
