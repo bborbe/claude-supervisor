@@ -228,3 +228,26 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 			To(gomega.Equal("f70241f64869c091ccd1e24c891a881b223175d61c36dc3f60bc879afbac223b"))
 	})
 })
+
+var _ = ginkgo.Describe("the --max-tier ceiling", func() {
+	ginkgo.DescribeTable("reads a tier against the path's ceiling",
+		func(reading map[string]any, maxTier, wantVerdict, wantWhy string) {
+			verdict, why := gateanswercheck.TierCeiling(reading, maxTier)
+			gomega.Expect(verdict).To(gomega.Equal(wantVerdict))
+			gomega.Expect(why).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("an operator-tier card is escalated, never settled",
+			map[string]any{"tier": "operator", "reason": "writes outside the worktree"}, "manager",
+			gateanswercheck.Escalate, "operator tier: writes outside the worktree"),
+		ginkgo.Entry("an unknown tier reads as operator",
+			map[string]any{"tier": "sorcery"}, "manager",
+			gateanswercheck.Escalate, `unknown tier "sorcery" reads as operator`),
+		ginkgo.Entry("a manager card is above an allowlist-only caller's ceiling",
+			map[string]any{"tier": "manager"}, "allowlist",
+			gateanswercheck.Skip, `tier "manager" is above this path's ceiling "allowlist" — left for the gate-answerer`),
+		ginkgo.Entry("a manager card is inside the default ceiling",
+			map[string]any{"tier": "manager"}, "operator", "", ""),
+		ginkgo.Entry("an allowlist card is inside an allowlist ceiling",
+			map[string]any{"tier": "allowlist"}, "allowlist", "", ""),
+	)
+})
