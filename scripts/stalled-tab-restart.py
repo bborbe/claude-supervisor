@@ -55,7 +55,7 @@ RESTART = os.path.join(HERE, "restart-worker.py")
 # ⚠️ Absolute, for the same reason fleet-keeper's is: a bare name does not resolve under the
 # launchd PATH, and a restart that cannot find its executor fails closed and heals nothing.
 WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 ASK = os.path.join(HERE, "attention-ask.py")
 # The hold probe is the Go subcommand on the wrapper binary — the Python script it
