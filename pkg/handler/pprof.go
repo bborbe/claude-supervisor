@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"expvar"
 	"log"
 	"net"
 	"net/http"
@@ -12,7 +13,8 @@ import (
 )
 
 // IsLoopbackListen reports whether a `host:port` listen address binds to a
-// loopback interface. It is the gate on mounting the pprof endpoints.
+// loopback interface. It is the gate on mounting the debug surface — the pprof
+// endpoints and the expvar one.
 //
 // ⚠️ An empty host (":18090") is NOT loopback — it binds every interface — and
 // net.SplitHostPort returns it as "", so it is refused explicitly rather than
@@ -41,15 +43,17 @@ func IsLoopbackListen(addr string) bool {
 	return ip.IsLoopback()
 }
 
-// RegisterPprofIfLoopback mounts the net/http/pprof endpoints on mux when
-// listen is a loopback address, and reports whether it did.
+// RegisterPprofIfLoopback mounts the debug surface on mux when listen is a
+// loopback address, and reports whether it did.
 //
-// The profile surface is not a business route: its paths are fixed by the Go
-// tooling (`go tool pprof http://localhost:18090/debug/pprof/heap`), so they
-// sit under /debug/pprof rather than /api/1.0. The five paths registered here
+// The surface is not a business route: the pprof paths are fixed by the Go
+// tooling (`go tool pprof http://localhost:18090/debug/pprof/heap`), so they sit
+// under /debug/pprof rather than /api/1.0. The five pprof paths registered here
 // are the same ones net/http/pprof registers on http.DefaultServeMux,
 // re-registered on this mux so the wrapper's own routes stay the only thing on
-// the default.
+// the default. `/debug/vars` is the expvar surface, mounted on the same branch and
+// for the same reason: it publishes cmdline and memstats as well as the wrapper's
+// own counters, and this API is unauthenticated.
 //
 // ⚠️ It is a named function rather than an inline `if` at the call site so the
 // gate and the registration can be exercised together against a real mux. The
@@ -75,5 +79,9 @@ func RegisterPprofIfLoopback(mux *http.ServeMux, listen string) bool {
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	// Importing expvar also registers /debug/vars on http.DefaultServeMux. That is
+	// inert here — the daemon serves its own mux — and this comment is what stops a
+	// future change from serving DefaultServeMux and exposing the surface unguarded.
+	mux.Handle("/debug/vars", expvar.Handler())
 	return true
 }
