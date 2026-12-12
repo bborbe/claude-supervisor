@@ -189,11 +189,6 @@ def main(argv=None):
         # consumers read as a failed probe (UNKNOWN) rather than as a crash. The
         # signature has to mirror the original's, not just accept keywords.
         code, message = oracle_verdict(session_id)
-        sid = (session_id or "").strip().lower()
-        rows = read_verdicts([sid])
-        known = rows is not None and any(
-            key.lower() == sid or key.lower().startswith(sid) for key in rows
-        )
         if code == UNKNOWN:
             # ⚠️ **The bridge, and it is deliberate.** The wrapper oracle is a
             # different service from the attention store this CLI has always read,
