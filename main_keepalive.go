@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
@@ -221,6 +222,20 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
 }
 
+// parkEventRunner is the in-process park-event port — no Python, no subprocess.
+//
+// A package VAR, like keepaliveScript, so a fixture can substitute a runner and
+// assert the exact arguments a decide step hands it.
+var parkEventRunner = func() pkg.KeepaliveScriptRunner {
+	deps, err := parkevent.DefaultDeps()
+	if err != nil {
+		return func(context.Context, ...string) (string, int, error) {
+			return "", parkevent.ExitUsage, err
+		}
+	}
+	return parkevent.ScriptRunner(deps)
+}
+
 // managerLivenessRunner is the in-process manager-liveness port. A package var
 // so a fixture can substitute it.
 var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
@@ -346,7 +361,7 @@ func newKeepaliveProcedures(
 			Now:     now,
 		},
 		&pkg.DueParkWatchProcedure{
-			DueTasks: pkg.NewParkEventDue(keepaliveScript("park-event.py")),
+			DueTasks: pkg.NewParkEventDue(parkEventRunner()),
 			// The same index the flagged tick reads: a `blocked_by` row must be
 			// skipped on the same rule in both legs, or the keep-alive re-spawns a
 			// row the tick has already refused as `blocked`.
@@ -355,7 +370,7 @@ func newKeepaliveProcedures(
 			// A due watch whose task is already terminal must be released, not
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
-			Release: pkg.NewParkEventRelease(keepaliveScript("park-event.py")),
+			Release: pkg.NewParkEventRelease(parkEventRunner()),
 			Resume:  newDueParkResume(filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{

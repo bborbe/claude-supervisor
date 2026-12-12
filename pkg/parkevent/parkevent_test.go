@@ -1,0 +1,319 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package parkevent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+func TestParkEvent(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "parkevent suite")
+}
+
+var _ = ginkgo.Describe("Humanize", func() {
+	ginkgo.DescribeTable("renders the threshold the way `threshold` prints it",
+		func(seconds int, want string) {
+			gomega.Expect(Humanize(seconds)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("the park threshold", ThresholdSeconds, "15m"),
+		ginkgo.Entry("whole hours", 2*3600, "2h"),
+		ginkgo.Entry("whole minutes", 45*60, "45m"),
+		ginkgo.Entry("seconds", 45, "45s"),
+	)
+})
+
+var _ = ginkgo.Describe("Slugify", func() {
+	ginkgo.It("keeps two keys that collapse to the same readable form distinct", func() {
+		a, err := Slugify("metric a/b")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		b, err := Slugify("metric a-b")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(a).NotTo(gomega.Equal(b))
+	})
+
+	ginkgo.It("is stable across whitespace and case", func() {
+		a, err := Slugify("  Deploy   Window ")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		b, err := Slugify("deploy window")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(a).To(gomega.Equal(b))
+	})
+
+	ginkgo.It("refuses an empty key", func() {
+		_, err := Slugify("   ")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+var _ = ginkgo.Describe("ParseInstant", func() {
+	ginkgo.It("parses a full instant with an offset", func() {
+		parsed, err := ParseInstant("2026-11-02T02:00:00+01:00", "--recheck")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(parsed.Hour()).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("refuses a date-only value rather than defaulting to midnight", func() {
+		_, err := ParseInstant("2026-11-02", "--recheck")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("date-only"))
+	})
+
+	ginkgo.It("refuses an instant with no offset", func() {
+		_, err := ParseInstant("2026-11-02T02:00:00", "--recheck")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("round-trips through Iso at seconds precision", func() {
+		parsed, err := ParseInstant("2026-11-02T02:00:00+01:00", "--recheck")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(Iso(parsed)).To(gomega.Equal("2026-11-02T02:00:00+01:00"))
+	})
+})
+
+var _ = ginkgo.Describe("IsFuture", func() {
+	ginkgo.It("is true for an instant after the clock", func() {
+		now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+		gomega.Expect(IsFuture("2026-11-02T02:00:00+01:00", now)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("is false for a past instant — the row is due, not parked", func() {
+		now := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+		gomega.Expect(IsFuture("2026-11-02T02:00:00+01:00", now)).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("the watch store", func() {
+	var dir string
+	var store *Store
+
+	ginkgo.BeforeEach(func() {
+		dir = ginkgo.GinkgoT().TempDir()
+		store = &Store{Dir: dir}
+	})
+
+	ginkgo.It("reports an absent store as absent, not empty", func() {
+		state, reason := (&Store{Dir: filepath.Join(dir, "nope")}).State()
+		gomega.Expect(state).To(gomega.Equal(StoreAbsent))
+		gomega.Expect(reason).To(gomega.ContainSubstring("does not exist"))
+	})
+
+	ginkgo.It("reports a readable store once it exists", func() {
+		state, reason := store.State()
+		gomega.Expect(state).To(gomega.Equal(StoreReadable))
+		gomega.Expect(reason).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("round-trips a watch", func() {
+		ctx := context.Background()
+		record := &Watch{
+			Event:     "deploy window",
+			Slug:      mustSlug("deploy window"),
+			RecheckAt: "2026-11-02T02:00:00+01:00",
+			CreatedAt: "2026-11-01T10:00:00+01:00",
+			Sessions:  []string{"session-a"},
+			Tasks:     map[string]string{"session-a": "Some Task"},
+		}
+		_, err := store.Write(ctx, "deploy window", record)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		read, err := store.Read(ctx, "deploy window")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(read.Event).To(gomega.Equal("deploy window"))
+		gomega.Expect(read.Sessions).To(gomega.Equal([]string{"session-a"}))
+		gomega.Expect(read.Tasks["session-a"]).To(gomega.Equal("Some Task"))
+	})
+
+	ginkgo.It("names the keys that exist when a watch is missing", func() {
+		ctx := context.Background()
+		_, err := store.Write(ctx, "deploy window", &Watch{
+			Event: "deploy window", Slug: mustSlug("deploy window"), RecheckAt: "2026-11-02T02:00:00+01:00",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = store.Read(ctx, "some other event")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("known: deploy window"))
+	})
+
+	ginkgo.It("returns a corrupt watch as a defect instead of skipping it", func() {
+		ctx := context.Background()
+		_, err := store.Write(ctx, "deploy window", &Watch{
+			Event: "deploy window", Slug: mustSlug("deploy window"), RecheckAt: "2026-11-02T02:00:00+01:00",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "broken.json"), []byte("{not json"), 0o644)).
+			To(gomega.Succeed())
+		records, corrupt := store.All()
+		gomega.Expect(records).To(gomega.HaveLen(1))
+		gomega.Expect(corrupt).To(gomega.Equal([]string{"broken.json"}))
+	})
+
+	ginkgo.It("resolves a slug back to the stored event description", func() {
+		ctx := context.Background()
+		slug := mustSlug("deploy window")
+		_, err := store.Write(ctx, "deploy window", &Watch{
+			Event: "deploy window", Slug: slug, RecheckAt: "2026-11-02T02:00:00+01:00",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		resolved, err := store.Resolve(slug)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resolved).To(gomega.Equal("deploy window"))
+	})
+})
+
+var _ = ginkgo.Describe("replaceOrInsert", func() {
+	ginkgo.It("replaces an existing line for the same key instead of stacking a second", func() {
+		text := "# Progress\n\n- later (on deploy window): old instant\n\n# Next\n"
+		updated := replaceOrInsert(text, "deploy window", "- later (on deploy window): new instant")
+		gomega.Expect(updated).To(gomega.ContainSubstring("new instant"))
+		gomega.Expect(updated).NotTo(gomega.ContainSubstring("old instant"))
+	})
+
+	ginkgo.It("inserts under an existing `# Progress` heading", func() {
+		text := "# Impact\n\n- something\n\n# Progress\n\n- an entry\n"
+		updated := replaceOrInsert(text, "deploy window", "- later (on deploy window): x")
+		gomega.Expect(updated).To(gomega.ContainSubstring("# Progress"))
+		gomega.Expect(updated).To(gomega.ContainSubstring("- later (on deploy window): x"))
+		gomega.Expect(updated).To(gomega.MatchRegexp(`(?s)- an entry\n- later`))
+	})
+
+	ginkgo.It("uses a `## Progress` heading rather than adding a second `# Progress`", func() {
+		text := "# Impact\n\n- something\n\n## Progress\n\n- an entry\n"
+		updated := replaceOrInsert(text, "deploy window", "- later (on deploy window): x")
+		headings := 0
+		for _, line := range strings.Split(updated, "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), "Progress") {
+				headings++
+				gomega.Expect(strings.TrimSpace(line)).To(gomega.Equal("## Progress"))
+			}
+		}
+		gomega.Expect(headings).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("creates the section when the page carries none", func() {
+		text := "# Impact\n\n- something\n"
+		updated := replaceOrInsert(text, "deploy window", "- later (on deploy window): x")
+		gomega.Expect(updated).To(gomega.ContainSubstring("# Progress"))
+		gomega.Expect(updated).To(gomega.ContainSubstring("- later (on deploy window): x"))
+	})
+})
+
+// fixtureCase is one captured invocation of the Python oracle, replayed through
+// the Go binary. The fixture is captured BEFORE the script is deleted and is
+// never regenerated by this test.
+type fixtureCase struct {
+	Name         string            `json:"name"`
+	Args         []string          `json:"args"`
+	Env          map[string]string `json:"env"`
+	Store        map[string]Watch  `json:"store"`
+	LivenessExit int               `json:"liveness_exit"`
+	Exit         int               `json:"exit"`
+	Stdout       string            `json:"stdout"`
+	Stderr       string            `json:"stderr"`
+}
+
+var _ = ginkgo.Describe("parity with scripts/park-event.py", func() {
+	ginkgo.It("replays every captured case byte for byte", func() {
+		payload, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cmdhelpers", "park_event.json"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var cases []fixtureCase
+		gomega.Expect(json.Unmarshal(payload, &cases)).To(gomega.Succeed())
+		gomega.Expect(cases).NotTo(gomega.BeEmpty())
+
+		for _, tc := range cases {
+			dir := ginkgo.GinkgoT().TempDir()
+			state := filepath.Join(dir, "state")
+			if len(tc.Store) > 0 {
+				gomega.Expect(os.MkdirAll(state, 0o755)).To(gomega.Succeed())
+				for event, record := range tc.Store {
+					slug, slugErr := Slugify(event)
+					gomega.Expect(slugErr).NotTo(gomega.HaveOccurred())
+					encoded, marshalErr := json.MarshalIndent(record, "", "  ")
+					gomega.Expect(marshalErr).NotTo(gomega.HaveOccurred())
+					gomega.Expect(os.WriteFile(
+						filepath.Join(state, slug+".json"), append(encoded, '\n'), 0o644,
+					)).To(gomega.Succeed())
+				}
+			}
+			stub := filepath.Join(dir, "liveness.py")
+			gomega.Expect(os.WriteFile(
+				stub,
+				[]byte("import sys\nsys.exit("+itoa(tc.LivenessExit)+")\n"),
+				0o644,
+			)).To(gomega.Succeed())
+
+			ginkgo.GinkgoT().Setenv("PARK_EVENT_STATE_DIR", state)
+			ginkgo.GinkgoT().Setenv("PARK_EVENT_NOW", "2026-11-02T12:00:00+01:00")
+			ginkgo.GinkgoT().Setenv("PARK_EVENT_LIVENESS", stub)
+			for name, value := range tc.Env {
+				ginkgo.GinkgoT().Setenv(name, value)
+			}
+
+			deps, depsErr := DefaultDeps()
+			gomega.Expect(depsErr).NotTo(gomega.HaveOccurred())
+			var stdout, stderr bytes.Buffer
+			code := RunCLI(context.Background(), deps, tc.Args, &stdout, &stderr)
+
+			gomega.Expect(code).To(gomega.Equal(tc.Exit), "exit code for %s", tc.Name)
+			gomega.Expect(stdout.String()).To(
+				gomega.Equal(strings.ReplaceAll(tc.Stdout, "<TMP>", dir)),
+				"stdout for %s", tc.Name,
+			)
+			gomega.Expect(stderr.String()).To(
+				gomega.Equal(strings.ReplaceAll(tc.Stderr, "<TMP>", dir)),
+				"stderr for %s", tc.Name,
+			)
+		}
+	})
+})
+
+var _ = ginkgo.Describe("RunCLI", func() {
+	ginkgo.It("prints the human threshold and exits 0", func() {
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(
+			context.Background(),
+			&Deps{Now: time.Now, Store: &Store{Dir: ginkgo.GinkgoT().TempDir()}},
+			[]string{"threshold"},
+			&stdout,
+			&stderr,
+		)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.Equal("15m\n"))
+	})
+
+	ginkgo.It("prints raw seconds with --seconds", func() {
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(
+			context.Background(),
+			&Deps{Now: time.Now, Store: &Store{Dir: ginkgo.GinkgoT().TempDir()}},
+			[]string{"threshold", "--seconds"},
+			&stdout,
+			&stderr,
+		)
+		gomega.Expect(code).To(gomega.Equal(ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.Equal("900\n"))
+	})
+
+	ginkgo.It("refuses an unknown verb with exit 2", func() {
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(
+			context.Background(),
+			&Deps{Now: time.Now, Store: &Store{Dir: ginkgo.GinkgoT().TempDir()}},
+			[]string{"nonsense"},
+			&stdout,
+			&stderr,
+		)
+		gomega.Expect(code).To(gomega.Equal(ExitUsage))
+	})
+})
