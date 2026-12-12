@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -155,6 +156,26 @@ type HTTPVaultAPIClient struct {
 	HTTPClient *http.Client
 	// Timeout bounds one request. nil means DefaultVaultAPITimeout.
 	Timeout time.Duration
+	// listAllCalls counts the ListAll calls this instance made.
+	//
+	// ⚠️ It is incremented in ListAll itself, at the transport call, deliberately.
+	// A counter kept above a shared-fetch helper would report one logical fetch
+	// while two HTTP downloads still ran, and the keepalive's per-run measurement
+	// would read green on an unchanged daemon. nil means "not counting" — a
+	// zero-value client and every literal in a test keep working.
+	listAllCalls *atomic.Int64
+}
+
+// ListAllCalls reports how many ListAll calls this client made.
+//
+// It is the transport-level count a caller measures a window with: read it before
+// and after a keepalive run and the difference is the number of vault downloads
+// that run actually issued.
+func (c HTTPVaultAPIClient) ListAllCalls() int64 {
+	if c.listAllCalls == nil {
+		return 0
+	}
+	return c.listAllCalls.Load()
 }
 
 // GatewaySecretEnv names the environment variable carrying the shared gateway
@@ -171,6 +192,7 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 	return HTTPVaultAPIClient{
 		BaseURL:       baseURL,
 		GatewaySecret: os.Getenv(GatewaySecretEnv),
+		listAllCalls:  &atomic.Int64{},
 	}
 }
 
@@ -212,10 +234,55 @@ func (c HTTPVaultAPIClient) ListAll(
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
+	if c.listAllCalls != nil {
+		c.listAllCalls.Add(1)
+	}
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment, &payload); err != nil {
+		return nil, err
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
+// ListVault returns every row of one kind for a SINGLE vault.
+//
+// ListAll answers across every vault the local instance serves: measured
+// 2026-12-11, `GET /api/v1/tasks` returned 61,719 tasks over 10 vaults — 42 MB,
+// 2.4–3.9 s warm. A caller that already knows which vault it is reading pays all
+// of that for rows it then discards. The `vault` filter is a server-side
+// predicate, so the same question scoped to one vault costs 10.5 MB and
+// 0.19–0.77 s — the difference between a vault read that can replace a
+// filesystem scan and one that is slower than the scan it replaces.
+//
+// It is a method on the concrete client rather than a fourth entry on
+// VaultAPIClient on purpose: every existing consumer takes the whole interface,
+// so widening it would force a new method onto every test fake in the tree for a
+// call only the vault readers make. A caller that needs it declares the narrow
+// interface it wants where it uses it.
+func (c HTTPVaultAPIClient) ListVault(
+	ctx context.Context,
+	kind string,
+	vault string,
+) ([]VaultAPIRow, error) {
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	// An empty vault would send `?vault=`, which the server reads as "the
+	// default vault" rather than "no vault" — the caller would silently get a
+	// different vault's rows instead of an error.
+	if vault == "" {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
+	}
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	if err := c.get(ctx, segment+"?vault="+url.QueryEscape(vault), &payload); err != nil {
 		return nil, err
 	}
 	if payload.Items == nil {
