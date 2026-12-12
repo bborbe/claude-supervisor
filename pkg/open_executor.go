@@ -63,9 +63,12 @@ type OpenExecutorDeps struct {
 	// leaves the guard off, which is only correct in a test that does not exercise
 	// the park path; the daemon always wires one.
 	Park ParkReader
-	// Scripts runs the answer-path probe.
-	Scripts          ScriptRunner
-	AnswerPathScript string
+	// Scripts runs the answer-tier probe.
+	Scripts ScriptRunner
+	// AnswerPathCheck answers whether the caller has an answer path before a
+	// request-mode headless spawn. Nil means answerpath.Check — the in-process
+	// port of scripts/answer-path-check.py. A test sets it to a stub.
+	AnswerPathCheck AnswerPathChecker
 	// Stall resolves the progress clock a resume must clear. It is the SAME
 	// instance the row's vault family tick reads, so the reset is not undone by
 	// the tick's next write. Nil is legal — a test that does not exercise the
@@ -468,7 +471,7 @@ func (e *openExecutor) openHeadlessRow(
 ) OpenVerdict {
 	verdict := decision.Verdict
 	if mode == openModeRequest {
-		if refusal := e.answerPathProbe(ctx, callerSessionID); refusal != nil {
+		if refusal := e.answerPathProbe(callerSessionID); refusal != nil {
 			verdict.refuse(*refusal)
 			return verdict
 		}
@@ -588,9 +591,9 @@ func (e *openExecutor) readRoleMap(ctx context.Context) (map[string]RoleMapEntry
 	return e.deps.RoleMap.Read(ctx)
 }
 
-// answerPathProbe runs the probe that gates every request-mode headless spawn.
+// answerPathProbe answers whether the caller has an answer path, gating every
+// request-mode headless spawn.
 func (e *openExecutor) answerPathProbe(
-	ctx context.Context,
 	callerSessionID string,
 ) *OpenRefusal {
 	if callerSessionID == "" {
@@ -599,26 +602,18 @@ func (e *openExecutor) answerPathProbe(
 			"no X-Claude-Code-Session-Id header, so the answer-path probe has no session to check",
 		)
 	}
-	if e.deps.Scripts == nil {
-		return newOpenRefusal(OpenReasonAnswerPath, "the answer-path probe is not wired")
+	check := e.deps.AnswerPathCheck
+	if check == nil {
+		check = AnswerPathCheck
 	}
-	result, err := e.deps.Scripts.RunScript(
-		ctx, openPython, e.deps.AnswerPathScript, "--session-id", callerSessionID,
-	)
-	if err != nil {
-		return newOpenRefusal(OpenReasonAnswerPath, err.Error())
-	}
-	if result.ExitCode == 0 {
+	ok, detail := check(callerSessionID)
+	if ok {
 		return nil
 	}
-	message := strings.TrimSpace(result.Stdout)
-	if message == "" {
-		message = strings.TrimSpace(result.Stderr)
+	if strings.TrimSpace(detail) == "" {
+		detail = "answer-path-check reported no answer path without naming a condition"
 	}
-	if message == "" {
-		message = fmt.Sprintf("answer-path-check.py exited %d", result.ExitCode)
-	}
-	return newOpenRefusal(OpenReasonAnswerPath, message)
+	return newOpenRefusal(OpenReasonAnswerPath, detail)
 }
 
 // writeBack writes a defaulted or normalised task value. A failure is a
