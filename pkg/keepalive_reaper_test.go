@@ -225,9 +225,10 @@ var _ = ginkgo.Describe("TerminalTaskReaper", func() {
 // stubBulkResolver answers a whole batch from a fixed map, recording the calls so
 // a spec can prove the reaper made ONE.
 type stubBulkResolver struct {
-	tasks map[string]AnchoredTask
-	errs  map[string]error
-	calls int
+	tasks  map[string]AnchoredTask
+	errs   map[string]error
+	onCall func()
+	calls  int
 }
 
 func (r *stubBulkResolver) Resolve(context.Context, string) (AnchoredTask, error) {
@@ -239,6 +240,9 @@ func (r *stubBulkResolver) ResolveAll(
 	sessionIDs []string,
 ) (map[string]AnchoredTask, map[string]error) {
 	r.calls++
+	if r.onCall != nil {
+		r.onCall()
+	}
 	tasks := make(map[string]AnchoredTask, len(sessionIDs))
 	errs := map[string]error{}
 	for _, id := range sessionIDs {
@@ -302,5 +306,53 @@ var _ = ginkgo.Describe("TerminalTaskReaper with a batch resolver", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(results).To(gomega.BeEmpty())
 		gomega.Expect(sup.stopped).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("logs one line per pass with the downloads it issued", func() {
+		// This line is the measurement: `list_vault_calls` equal to
+		// sessions x vaults means the resolver still downloads per session, and
+		// equal to vaults means it reads each vault once.
+		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}, {ID: "s2"}}}
+		var calls int64
+		// Two vaults read for two sessions in one pass: the pass issues two
+		// downloads, not four, which is the whole point of the batch resolver.
+		resolver := &stubBulkResolver{
+			tasks:  map[string]AnchoredTask{},
+			onCall: func() { calls += 2 },
+		}
+		var lines []string
+		reaper := &TerminalTaskReaper{
+			Supervisor:     sup,
+			Resolver:       resolver,
+			Vaults:         []string{"private-personal", "seibert-personal"},
+			ListVaultCalls: func() int64 { return calls },
+			Logf:           func(line string) { lines = append(lines, line) },
+		}
+
+		_, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(lines).To(gomega.HaveLen(1))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("action=terminal-task"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("list_vault_calls=2"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("sessions=2"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("vaults=2"))
+	})
+
+	ginkgo.It("omits the count line when the reaper is not counting", func() {
+		// A reaper wired without a counter must not print a zero that reads as
+		// "no downloads" — silence is the honest answer.
+		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}}}
+		var lines []string
+		reaper := &TerminalTaskReaper{
+			Supervisor: sup,
+			Resolver:   &stubBulkResolver{tasks: map[string]AnchoredTask{}},
+			Logf:       func(line string) { lines = append(lines, line) },
+		}
+
+		_, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(lines).To(gomega.BeEmpty())
 	})
 })

@@ -164,6 +164,17 @@ type HTTPVaultAPIClient struct {
 	// would read green on an unchanged daemon. nil means "not counting" — a
 	// zero-value client and every literal in a test keep working.
 	listAllCalls *atomic.Int64
+	// listVaultCalls counts the ListVault calls this instance made.
+	//
+	// The same transport-level count as listAllCalls, for the same reason: the
+	// close-on-terminal reaper resolves one session per call, and each call lists
+	// every configured vault in full, so the number of downloads a pass issued is
+	// exactly the number of ListVault calls it made. Kept here rather than above
+	// the shared decode helper so a refactor that merges two logical fetches into
+	// one HTTP request cannot make the count read lower than the downloads.
+	// nil means "not counting" — a zero-value client and every test literal keep
+	// working.
+	listVaultCalls *atomic.Int64
 }
 
 // ListAllCalls reports how many ListAll calls this client made.
@@ -178,6 +189,18 @@ func (c HTTPVaultAPIClient) ListAllCalls() int64 {
 	return c.listAllCalls.Load()
 }
 
+// ListVaultCalls reports how many ListVault calls this client made.
+//
+// The close-on-terminal reaper reads it before and after one pass: the difference
+// is the number of whole-vault downloads that pass issued. Before the batch
+// resolver it was `sessions × vaults`; after, it is `vaults`.
+func (c HTTPVaultAPIClient) ListVaultCalls() int64 {
+	if c.listVaultCalls == nil {
+		return 0
+	}
+	return c.listVaultCalls.Load()
+}
+
 // GatewaySecretEnv names the environment variable carrying the shared gateway
 // secret vault-api checks on /api/v1/*.
 const GatewaySecretEnv = "GATEWAY_SECRET"
@@ -190,9 +213,10 @@ const GatewaySecretEnv = "GATEWAY_SECRET"
 // client's behaviour depend on when the environment happened to change.
 func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 	return HTTPVaultAPIClient{
-		BaseURL:       baseURL,
-		GatewaySecret: os.Getenv(GatewaySecretEnv),
-		listAllCalls:  &atomic.Int64{},
+		BaseURL:        baseURL,
+		GatewaySecret:  os.Getenv(GatewaySecretEnv),
+		listAllCalls:   &atomic.Int64{},
+		listVaultCalls: &atomic.Int64{},
 	}
 }
 
@@ -278,6 +302,9 @@ func (c HTTPVaultAPIClient) ListVault(
 	// different vault's rows instead of an error.
 	if vault == "" {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
+	}
+	if c.listVaultCalls != nil {
+		c.listVaultCalls.Add(1)
 	}
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`

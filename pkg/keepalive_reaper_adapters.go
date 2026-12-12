@@ -88,10 +88,30 @@ func (r *IdleCloseReaper) logf(line string) {
 type TerminalTaskReaper struct {
 	Supervisor Supervisor
 	Resolver   AnchoredTaskResolver
+	// Vaults is the configured vault list the resolver reads, quoted on the
+	// per-pass line so a call count can be judged against the work it implies.
+	Vaults []string
+	// ListVaultCalls reports the client's transport-level ListVault count. Read
+	// before and after one pass, the difference is the number of whole-vault
+	// downloads that pass issued — `sessions × vaults` before the batch resolver,
+	// `vaults` after. Nil means the line omits the count rather than printing a
+	// misleading zero.
+	ListVaultCalls func() int64
+	// Logf writes the per-pass line. Nil means log.Printf.
+	Logf func(line string)
 }
 
 // Kind is the `action=` value.
 func (r *TerminalTaskReaper) Kind() string { return "terminal-task" }
+
+// logf writes one line, defaulting to the standard logger.
+func (r *TerminalTaskReaper) logf(line string) {
+	if r.Logf == nil {
+		log.Printf("%s", line)
+		return
+	}
+	r.Logf(line)
+}
 
 // Reap scans the sessions, resolves each anchored task, and closes on a terminal
 // decision. A `notable` non-close is reported `kept` with its reason.
@@ -108,7 +128,20 @@ func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list sessions failed")
 	}
+	before := r.listVaultCalls()
 	anchors := r.anchors(ctx, sessions)
+	// One line per pass: the downloads this pass issued, against the sessions and
+	// vaults that produced them. This is the measurement the reaper's read cost is
+	// judged by — a count that is `sessions × vaults` means the resolver is still
+	// downloading per session, and `vaults` means it reads each vault once.
+	if r.ListVaultCalls != nil {
+		r.logf(JobLine(
+			ReaperJobName, r.Kind(),
+			"list_vault_calls", strconv.FormatInt(r.listVaultCalls()-before, 10),
+			"sessions", strconv.Itoa(len(sessions)),
+			"vaults", strconv.Itoa(len(r.Vaults)),
+		))
+	}
 	results := []ReaperResult{}
 	for _, session := range sessions {
 		status, resolveErr := anchors[session.ID].task, anchors[session.ID].err
@@ -129,6 +162,14 @@ func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
 		results = append(results, ReaperResult{Kind: r.Kind(), SessionID: session.ID, Reason: reason})
 	}
 	return results, nil
+}
+
+// listVaultCalls reads the counter, or 0 when the reaper is not counting.
+func (r *TerminalTaskReaper) listVaultCalls() int64 {
+	if r.ListVaultCalls == nil {
+		return 0
+	}
+	return r.ListVaultCalls()
 }
 
 // resolvedAnchor is one session's anchored-task answer, or the "cannot tell"
