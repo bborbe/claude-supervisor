@@ -8,15 +8,10 @@
 // live session into one of four buckets, groups the rows under their managers, and
 // emits a box-rendered table plus a JSON document. This package carries the same
 // contract, ported section by section.
-//
-// Every mode that is not yet ported returns ErrNotPorted rather than a plausible
-// empty answer: a board that renders nothing is indistinguishable from a quiet
-// fleet, which is the exact failure this board exists to prevent.
 package fleetboard
 
 import (
 	"context"
-	"io"
 
 	"github.com/bborbe/errors"
 )
@@ -49,22 +44,3 @@ type Options struct {
 // ErrNotPorted marks a mode whose behaviour has not been ported yet. It is an
 // explicit refusal, never a silent empty answer.
 var ErrNotPorted = errors.New(context.Background(), "fleet-board: mode not yet ported")
-
-// Run dispatches to the requested mode and writes its output to stdout.
-//
-// A non-nil error is a refusal: the caller must exit non-zero, because a board
-// that failed to render is not evidence that the fleet is quiet.
-func Run(ctx context.Context, opts Options, stdout, stderr io.Writer) error {
-	switch opts.Mode {
-	case ModeManagerCount:
-		return errors.Wrapf(ctx, ErrNotPorted, "manager-count")
-	case ModeMismatches:
-		return errors.Wrapf(ctx, ErrNotPorted, "mismatches")
-	case ModeJSON:
-		return errors.Wrapf(ctx, ErrNotPorted, "json")
-	case ModeBoard:
-		return errors.Wrapf(ctx, ErrNotPorted, "board")
-	default:
-		return errors.Errorf(ctx, "fleet-board: unknown mode %d", int(opts.Mode))
-	}
-}

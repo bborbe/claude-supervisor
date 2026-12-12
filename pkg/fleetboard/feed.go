@@ -84,7 +84,8 @@ func LoadEvents(stateDir string) []FeedRecord {
 }
 
 func loadOneEventLog(path string) []FeedRecord {
-	data, err := os.ReadFile(path)
+	// The path comes from a glob over the attention state dir, not from user input.
+	data, err := os.ReadFile(path) //nolint:gosec // glob-derived path under the state dir
 	if err != nil {
 		return nil
 	}
@@ -158,8 +159,14 @@ func trimCR(s string) string {
 func Load(suffix, stateDir, ownSession string, source func() []FeedRecord) []FeedRecord {
 	out := []FeedRecord{}
 	covered := map[string]bool{}
-	if suffix == "needs" && source != nil {
-		for _, rec := range source() {
+	if suffix == "needs" {
+		// The store wins when it answers; the event log is the fallback that keeps a
+		// stopped store from emptying the feed.
+		primary := LoadEvents(stateDir)
+		if source != nil {
+			primary = source()
+		}
+		for _, rec := range primary {
 			if ownSession != "" && rec.SessionID == ownSession {
 				continue
 			}
@@ -175,7 +182,7 @@ func loadSnapshots(stateDir, suffix, ownSession string, covered map[string]bool)
 	sort.Strings(paths)
 	var out []FeedRecord
 	for _, p := range paths {
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) //nolint:gosec // glob-derived path under the state dir
 		if err != nil {
 			continue
 		}

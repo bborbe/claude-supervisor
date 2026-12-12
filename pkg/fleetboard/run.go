@@ -1,0 +1,220 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetboard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+	"github.com/bborbe/errors"
+)
+
+// Sources supplies the board's inputs. Each function is called once per render.
+type Sources struct {
+	Registry   func() (Registry, bool)
+	TaskIndex  func() fleetsessions.Index
+	VaultIndex func() *VaultIndex
+	Colours    func() map[string]string
+	LoopSlugs  func() map[string]bool
+	Signals    func() Signals
+	Ages       func() map[string]*float64
+	ExitRecord func() any
+	Fresh      func() map[string]bool
+	Heartbeat  func() map[string]bool
+	Now        func() time.Time
+	// FromTranscript re-derives a session's live closer, or "" when unreadable.
+	FromTranscript func(FeedRecord) string
+}
+
+// ErrRegistryUnreadable is the refusal when the session registry cannot be read.
+// It is distinct from an empty registry: a failed read cannot prove a fleet is empty.
+var ErrRegistryUnreadable = errors.New(context.Background(), "fleet-board: session registry unreadable")
+
+// Run dispatches to the requested mode and writes its output.
+func Run(ctx context.Context, opts Options, src Sources, stdout, stderr io.Writer) error {
+	switch opts.Mode {
+	case ModeManagerCount:
+		return runManagerCount(src, stdout, stderr)
+	case ModeMismatches:
+		return runMismatches(src, stdout, stderr)
+	default:
+		return runBoard(ctx, opts, src, stdout, stderr)
+	}
+}
+
+func runManagerCount(src Sources, stdout, stderr io.Writer) error {
+	registry, ok := src.Registry()
+	if !ok {
+		fmt.Fprintln(stderr, "fleet-board: session registry unreadable — no manager count")
+		return ErrRegistryUnreadable
+	}
+	// The count does not pay the task walk: grouping is built with no task titles.
+	g := BuildGrouping(registry, src.VaultIndex(), src.Colours(), src.LoopSlugs(), map[string][]string{})
+	names := make(map[string]string, len(registry))
+	for sid, rec := range registry {
+		names[sid] = rec.Name
+	}
+	count := 0
+	for _, name := range ManagersOf(names, g) {
+		if pkg.StripStatusGlyph(name) != RootName {
+			count++
+		}
+	}
+	fmt.Fprintln(stdout, count)
+	return nil
+}
+
+func runMismatches(src Sources, stdout, stderr io.Writer) error {
+	registry, ok := src.Registry()
+	if !ok {
+		fmt.Fprintln(stderr, "fleet-board: session registry unreadable — refusing to render a table")
+		return ErrRegistryUnreadable
+	}
+	found := NameTitleMismatches(registry, src.TaskIndex().Titles)
+	for _, m := range found {
+		fmt.Fprintf(stdout, "MISMATCH\t%s\t%s\t%s\n", shortID(m.SessionID), cell(m.Name), cell(strings.Join(m.Titles, " | ")))
+	}
+	fmt.Fprintf(stderr, "mismatches: %d of %d sessions\n", len(found), len(registry))
+	return nil
+}
+
+func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.Writer) error {
+	registry, ok := src.Registry()
+	if !ok {
+		fmt.Fprintln(stderr, "fleet-board: session registry unreadable — refusing to render a table")
+		return ErrRegistryUnreadable
+	}
+	index := src.TaskIndex()
+	grouping := BuildGrouping(registry, src.VaultIndex(), src.Colours(), src.LoopSlugs(), index.Titles)
+	signals := src.Signals()
+
+	rows, details := BuildRows(ctx, BuildRowsInput{
+		Registry:             registry,
+		GateIDs:              signals.GateIDs,
+		StuckIDs:             signals.StuckIDs,
+		TaskTitles:           index.Titles,
+		Ages:                 src.Ages(),
+		Grouping:             grouping,
+		GateAttribution:      signals.Attribution,
+		TaskMeta:             taskMeta(index),
+		PanelIDs:             signals.PanelIDs,
+		DeclaredWait:         signals.WaitIDs,
+		CloserFromTranscript: closerFunc(src.FromTranscript),
+		Now:                  src.Now(),
+	})
+	tree, order, sids := BuildTree(rows, grouping)
+
+	doc := BuildDoc(BuildDocInput{
+		Registry:   registry,
+		Rows:       rows,
+		Tree:       tree,
+		Order:      order,
+		URLs:       sids,
+		Details:    details,
+		Fresh:      src.Fresh(),
+		Heartbeat:  src.Heartbeat(),
+		ExitRecord: src.ExitRecord(),
+	})
+
+	enc := json.NewEncoder(stdout)
+	if opts.Mode == ModeJSON {
+		if err := enc.Encode(doc); err != nil {
+			return err
+		}
+	} else {
+		if err := enc.Encode(map[string]any{
+			"header": doc.Header, "rows": doc.Rows, "widths": doc.Widths,
+		}); err != nil {
+			return err
+		}
+	}
+	if !doc.CoverageOK {
+		for _, e := range doc.CoverageErrors {
+			fmt.Fprintf(stderr, "fleet-board: COVERAGE FAILURE: %s\n", e)
+		}
+		return errors.New(ctx, "fleet-board: coverage failure")
+	}
+	return nil
+}
+
+// closerFunc adapts the record-level transcript reader to the sid-level one
+// BuildRows wants, using the record's own session id.
+func closerFunc(fromTranscript func(FeedRecord) string) func(sid string) string {
+	if fromTranscript == nil {
+		return nil
+	}
+	return func(sid string) string { return fromTranscript(FeedRecord{SessionID: sid}) }
+}
+
+func taskMeta(index fleetsessions.Index) map[string]*TaskMeta {
+	out := make(map[string]*TaskMeta, len(index.Meta))
+	for sid, m := range index.Meta {
+		out[sid] = &TaskMeta{
+			Status:    m.Status,
+			Phase:     m.Phase,
+			OpenBoxes: m.OpenBoxes,
+			DeferDate: m.DeferDate,
+		}
+	}
+	return out
+}
+
+// cell folds tabs and newlines to spaces — the only TAB-separated output path, so a
+// name carrying a tab would corrupt the row.
+func cell(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// Mismatch is a session whose registry name no longer names the task its id resolves to.
+type Mismatch struct {
+	SessionID string
+	Name      string
+	Titles    []string
+}
+
+// NameTitleMismatches returns the sessions whose registry name no longer names the
+// task their id resolves to. The second side is the point: a session whose name
+// matches no title is not evidence it owns nothing — its id may still resolve to a
+// task file, and that case is a mismatch, not an absence.
+func NameTitleMismatches(registry Registry, taskTitles map[string][]string) []Mismatch {
+	out := []Mismatch{}
+	for sid, rec := range registry {
+		name := strings.TrimSpace(rec.Name)
+		titles := taskTitles[sid]
+		if name == "" || len(titles) == 0 {
+			continue
+		}
+		normalized := make(map[string]string, len(titles))
+		for _, t := range titles {
+			normalized[NormSessionName(t)] = t
+		}
+		if MatchesOneTitle(NormSessionName(name), normalized) {
+			continue
+		}
+		out = append(out, Mismatch{SessionID: sid, Name: name, Titles: sortedUnique(titles)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
+	return out
+}
+
+func sortedUnique(titles []string) []string {
+	set := map[string]bool{}
+	for _, t := range titles {
+		set[t] = true
+	}
+	out := make([]string, 0, len(set))
+	for t := range set {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}

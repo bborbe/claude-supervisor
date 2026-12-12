@@ -41,7 +41,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
-	if err := fleetboard.Run(ctx, opts, os.Stdout, os.Stderr); err != nil {
+	if err := fleetboard.Run(ctx, opts, fleetboard.DefaultSources(ctx, *stuckMin), os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "fleet-board: %v\n", err)
 		os.Exit(1)
 	}
