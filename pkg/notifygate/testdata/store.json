@@ -1,0 +1,341 @@
+{
+  "escalating_session_id": [
+    {
+      "environ": "sess-9",
+      "label": "present",
+      "out": "sess-9"
+    },
+    {
+      "environ": null,
+      "label": "absent",
+      "out": ""
+    },
+    {
+      "environ": "",
+      "label": "empty",
+      "out": ""
+    }
+  ],
+  "gate_candidates": [
+    {
+      "gate": {
+        "owner": "o",
+        "session": "",
+        "text": "t"
+      },
+      "label": "no session",
+      "out": []
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s2",
+        "text": "third"
+      },
+      "label": "a session with one item",
+      "out": [
+        "c"
+      ]
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s1",
+        "text": "x"
+      },
+      "label": "a session with three items",
+      "out": [
+        "a",
+        "b",
+        "d"
+      ]
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s9",
+        "text": "x"
+      },
+      "label": "an unknown session",
+      "out": []
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "   ",
+        "text": "x"
+      },
+      "label": "a session that is only whitespace",
+      "out": []
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "  s2  ",
+        "text": "x"
+      },
+      "label": "a session needing normalisation",
+      "out": [
+        "c"
+      ]
+    }
+  ],
+  "gate_item": [
+    {
+      "gate": {
+        "owner": "o",
+        "session": "",
+        "text": "t"
+      },
+      "label": "no session",
+      "out": null
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s2",
+        "text": "third"
+      },
+      "label": "a session with one item",
+      "out": "c"
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s1",
+        "text": "x"
+      },
+      "label": "a session with three items",
+      "out": null
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s9",
+        "text": "x"
+      },
+      "label": "an unknown session",
+      "out": null
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "   ",
+        "text": "x"
+      },
+      "label": "a session that is only whitespace",
+      "out": null
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "  s2  ",
+        "text": "x"
+      },
+      "label": "a session needing normalisation",
+      "out": "c"
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s1",
+        "text": "first gate"
+      },
+      "label": "a text tiebreak that matches one item",
+      "out": "a"
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s1",
+        "text": "nothing like it"
+      },
+      "label": "a text tiebreak that matches none of several",
+      "out": null
+    },
+    {
+      "gate": {
+        "owner": "o",
+        "session": "s1",
+        "text": "spaced text"
+      },
+      "label": "a text tiebreak that matches after normalisation",
+      "out": "d"
+    }
+  ],
+  "stamp_item": [
+    {
+      "label": "ok",
+      "out": null,
+      "status": 200
+    },
+    {
+      "label": "a lost race",
+      "out": "lost the race to another session",
+      "status": 409
+    },
+    {
+      "label": "a server error",
+      "out": "store returned HTTP 500",
+      "status": 500
+    },
+    {
+      "label": "a 404",
+      "out": "store returned HTTP 404",
+      "status": 404
+    },
+    {
+      "label": "no item id",
+      "out": "no item id to stamp",
+      "status": 0
+    }
+  ],
+  "stamp_request": [
+    [
+      "POST",
+      "/api/1.0/attention/item-1/escalate",
+      "{\"escalated_by\": \"sess-1\"}"
+    ]
+  ],
+  "store_items": [
+    {
+      "body": "[{\"item_id\": \"a\", \"producer_id\": \"s1\"}]",
+      "label": "a list of items",
+      "out": [
+        {
+          "item_id": "a",
+          "producer_id": "s1"
+        }
+      ],
+      "status": 200
+    },
+    {
+      "body": "{\"items\": [{\"item_id\": \"a\", \"producer_id\": \"s1\"}]}",
+      "label": "an items envelope",
+      "out": [
+        {
+          "item_id": "a",
+          "producer_id": "s1"
+        }
+      ],
+      "status": 200
+    },
+    {
+      "body": "{\"items\": null}",
+      "label": "a null items envelope",
+      "out": [],
+      "status": 200
+    },
+    {
+      "body": "{\"other\": 1}",
+      "label": "an envelope with no items key",
+      "out": [],
+      "status": 200
+    },
+    {
+      "body": "{\"items\": \"nope\"}",
+      "label": "an items envelope holding a string",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "{\"items\": {\"a\": 1}}",
+      "label": "an items envelope holding an object",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "{\"items\": 7}",
+      "label": "an items envelope holding a number",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "",
+      "label": "an empty body",
+      "out": [],
+      "status": 200
+    },
+    {
+      "body": "\"nope\"",
+      "label": "a json string",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "7",
+      "label": "a json number",
+      "out": null,
+      "status": 200
+    },
+    {
+      "body": "[]",
+      "label": "an empty list",
+      "out": [],
+      "status": 200
+    },
+    {
+      "body": "boom",
+      "label": "a server error",
+      "out": null,
+      "status": 500
+    },
+    {
+      "body": "{}",
+      "label": "a 404",
+      "out": null,
+      "status": 404
+    }
+  ],
+  "store_stamp_of": [
+    {
+      "item": {
+        "item_id": "a"
+      },
+      "label": "no stamp",
+      "me": "me",
+      "out": null
+    },
+    {
+      "item": {
+        "escalated_by": "",
+        "item_id": "a"
+      },
+      "label": "an empty stamp",
+      "me": "me",
+      "out": null
+    },
+    {
+      "item": {
+        "escalated_by": "me",
+        "item_id": "a"
+      },
+      "label": "my own stamp",
+      "me": "me",
+      "out": null
+    },
+    {
+      "item": {
+        "escalated_by": "other",
+        "item_id": "a"
+      },
+      "label": "another session's stamp",
+      "me": "me",
+      "out": {
+        "item_id": "a",
+        "session_id": "other"
+      }
+    },
+    {
+      "item": {
+        "escalated_by": "other"
+      },
+      "label": "another's stamp with no item id",
+      "me": "me",
+      "out": {
+        "item_id": "",
+        "session_id": "other"
+      }
+    }
+  ]
+}
