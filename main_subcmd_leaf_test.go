@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -99,6 +101,45 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			out, code := run(runTaskStanddown, "--subject", "a probe subject", "--dry-run")
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out).To(gomega.ContainSubstring("task--a-probe-subject.stopped"))
+		})
+
+		// `--clear` is `task-standdown.py --clear`, which `commands/stop.md` still documents.
+		// It was dropped when the verb was ported: the flag did not exist, so the documented
+		// command failed with `flag provided but not defined: -clear`.
+		ginkgo.It("--clear answers `no-task` for a name no page resolves", func() {
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: "/tmp/probe-vault", TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "no such task anywhere")
+			gomega.Expect(code).To(gomega.Equal(1), "a refusal must not read as a release")
+			gomega.Expect(out).To(gomega.Equal("no-task\t\n"))
+		})
+
+		ginkgo.It("--clear names both candidates instead of picking one", func() {
+			// Two pages with the same stem is the state the Python called `ambiguous`, and
+			// releasing the wrong one would clear a stand-down the operator did not mean.
+			dir := ginkgo.GinkgoT().TempDir()
+			for _, v := range []string{"a", "b"} {
+				gomega.Expect(os.MkdirAll(filepath.Join(dir, v, "25 Tasks"), 0o755)).To(gomega.Succeed())
+				gomega.Expect(os.WriteFile(
+					filepath.Join(dir, v, "25 Tasks", "Twin.md"), []byte("---\n---\n"), 0o644),
+				).To(gomega.Succeed())
+			}
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{
+					{Path: filepath.Join(dir, "a"), TasksDir: "25 Tasks"},
+					{Path: filepath.Join(dir, "b"), TasksDir: "25 Tasks"},
+				}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "Twin")
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out).To(gomega.Equal("ambiguous\t\n"))
 		})
 	})
 })

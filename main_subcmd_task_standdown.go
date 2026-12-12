@@ -55,6 +55,8 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 	session := fs.String("session", "",
 		"stand the page this session stamped down (writes `stopped`/`stop_date` on it)")
+	clear := fs.Bool("clear", false,
+		"release a stand-down: remove `stopped`/`stop_date`/`running` and the marker")
 
 	// `--subject`, `--branch` and `--session` TAKE VALUES: without naming them here the
 	// hoist would move a following flag in front of the value and `--subject` would
@@ -67,8 +69,11 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	}
 	if *subject == "" {
 		fmt.Fprintln(errOut,
-			"usage: claude-wrapper task-standdown --subject <name> [--branch task] [--dry-run] [--json]")
+			"usage: claude-wrapper task-standdown --subject <name> [--branch task] [--dry-run] [--json] [--clear]")
 		return 2
+	}
+	if *clear {
+		return runTaskStanddownClear(context.Background(), *subject, out, errOut)
 	}
 
 	config := managerliveness.ConfigFromEnv(os.LookupEnv)
@@ -128,5 +133,65 @@ func runTaskStanddownSession(ctx context.Context, session string, out, errOut io
 		}
 	}
 	fmt.Fprintf(out, "stopped %s\n", meta.Title)
+	return 0
+}
+
+// runTaskStanddownClear is `task-standdown.py --clear`: release a stand-down.
+//
+// Three page fields go with the marker, and `running` goes with them because a
+// page left at `running: false` retires a subject the operator just released —
+// absent `running` plus no marker is the awake state.
+//
+// The verdict vocabulary is the Python's: `cleared`, or one of `no-task` /
+// `ambiguous` / `cannot-tell`, each of which is a failure verdict except `no-task`
+// (nothing to release). Every one of them exits non-zero, so a caller cannot read
+// a refusal as a release.
+func runTaskStanddownClear(
+	ctx context.Context, subject string, out, errOut io.Writer,
+) int {
+	vaults, err := leafVaultRefs(ctx)
+	if err != nil {
+		fmt.Fprintln(out, "cannot-tell\t")
+		fmt.Fprintf(errOut, "task-standdown: %v\n", err)
+		return 1
+	}
+	path, candidates := pkg.Resolve(subject, vaults)
+	if path == "" {
+		if len(candidates) > 1 {
+			fmt.Fprintln(out, "ambiguous\t")
+			fmt.Fprintf(errOut, "task-standdown: %s matches %d pages\n", subject, len(candidates))
+			return 1
+		}
+		fmt.Fprintln(out, "no-task\t")
+		fmt.Fprintf(errOut, "task-standdown: no page resolves %q\n", subject)
+		return 1
+	}
+
+	// `vault-cli` defaults to the cwd's vault, which is not the page's. The path is
+	// `<vault>/<tasks_dir>/<title>.md`, the shape `fleetsessions` walks.
+	vault := filepath.Base(filepath.Dir(filepath.Dir(path)))
+	title := strings.TrimSuffix(filepath.Base(path), ".md")
+
+	for _, key := range []string{"stopped", "stop_date", "running"} {
+		cmd := exec.CommandContext(ctx, "vault-cli", "--vault", vault, "task", "clear", title, key)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			fmt.Fprintf(out, "cannot-tell\t%s\n", path)
+			fmt.Fprintf(errOut, "task-standdown: clear %s on %q: %v: %s\n",
+				key, title, err, strings.TrimSpace(string(output)))
+			return 1
+		}
+	}
+
+	// The marker last: a page already released with the marker still standing reads
+	// as stood-down to the keep-alive, so the failure has to be reported, not hidden.
+	if err := pkg.NewStanddownMarkerWriter().
+		ClearStanddown(ctx, subject, "task"); err != nil {
+		fmt.Fprintf(out, "cannot-tell\t%s\n", path)
+		fmt.Fprintf(errOut, "task-standdown: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(out, "cleared %s\n", title)
 	return 0
 }

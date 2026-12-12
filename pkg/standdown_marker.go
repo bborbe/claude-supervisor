@@ -22,6 +22,15 @@ type StanddownMarkerWriter interface {
 	// slug. A refused or failed write is an error — the caller reports it and never
 	// undoes a close that already happened.
 	WriteStanddown(ctx context.Context, subject, branch string) (string, error)
+
+	// ClearStanddown removes the stand-off marker for one subject — the
+	// `--clear-standdown` verb that `task-standdown.py --clear` ran.
+	//
+	// ⚠️ It calls the runner rather than removing a path it composes itself: the
+	// runner resolves the prefixed record AND its legacy twin, and a local
+	// `<branch>--<slug>` guess would miss the twin, leaving a stand-down standing
+	// that the operator believes they released.
+	ClearStanddown(ctx context.Context, subject, branch string) error
 }
 
 // NewStanddownMarkerWriter builds the writer over the in-process manager-liveness
@@ -67,4 +76,28 @@ func (w *standdownMarkerWriter) WriteStanddown(
 		return "", errors.Wrap(ctx, err, "parse the stand-down marker view")
 	}
 	return view.Slug, nil
+}
+
+// ClearStanddown is `task-standdown.py --clear`'s marker half: `--clear-standdown`.
+//
+// A non-zero exit is an error, never a silent success — a marker left standing after
+// a reported clear is a subject the operator believes they released and the keep-alive
+// still treats as stood down.
+func (w *standdownMarkerWriter) ClearStanddown(
+	ctx context.Context,
+	subject, branch string,
+) error {
+	if strings.TrimSpace(subject) == "" || strings.TrimSpace(branch) == "" {
+		return errors.New(ctx, "clearing a stand-down marker needs a subject and a branch")
+	}
+	_, errOut, code, err := w.invoke(
+		ctx, "--clear-standdown", "--subject", subject, "--branch", branch)
+	if err != nil {
+		return errors.Wrap(ctx, err, "run manager-liveness --clear-standdown")
+	}
+	if code != 0 {
+		return errors.Errorf(ctx, "manager-liveness --clear-standdown %q (%s) exited %d: %s",
+			subject, branch, code, strings.TrimSpace(errOut))
+	}
+	return nil
 }
