@@ -67,6 +67,9 @@ type Result struct {
 // arms are unreachable in a test — the port would be verified only on a machine that happens to
 // have both binaries and a live core. `err` means the process could not be started at all (the
 // Python's `OSError`), which is a different thing from a non-zero exit.
+//
+// Not named `RunFunc`: that suffix is the adapter for an interface `Run`, and there is none here.
+// A name asserting a pattern that is not present sends the next reader looking for the interface.
 type Runner func(ctx context.Context, name string, args []string, stdin string) (Result, error)
 
 // ConfigPath is where the notify config lives.
