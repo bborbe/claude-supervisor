@@ -305,6 +305,37 @@ var _ = ginkgo.Describe("RunCLI", func() {
 		gomega.Expect(stdout.String()).To(gomega.Equal("900\n"))
 	})
 
+	ginkgo.It("exits 4 with an empty stderr when the store cannot be read", func() {
+		// ⚠️ `chmod 000` denies nobody root: under uid 0 the directory stays
+		// readable, the store resolves as readable, and the spec would assert
+		// exit 4 against a run that correctly exits 0. The reviewer's own
+		// container runs as root, which is where this surfaced.
+		if os.Geteuid() == 0 {
+			ginkgo.Skip("chmod 000 does not deny root; run this spec as a non-root user")
+		}
+		dir := ginkgo.GinkgoT().TempDir()
+		state := filepath.Join(dir, "state")
+		gomega.Expect(os.MkdirAll(state, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(state, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(state, 0o755) })
+
+		var stdout, stderr bytes.Buffer
+		code := RunCLI(
+			context.Background(),
+			&Deps{Now: time.Now, Store: &Store{Dir: state}},
+			[]string{"due"},
+			&stdout,
+			&stderr,
+		)
+		// The Python returns EXIT_STORE_UNREADABLE and prints its own UNREADABLE
+		// line on stdout; it never writes the REFUSED line every other refusal
+		// carries. Exit 2 here would be the usage-error code, which a caller
+		// reads as "bad arguments" rather than "the store is unreadable".
+		gomega.Expect(code).To(gomega.Equal(ExitStoreUnreadable))
+		gomega.Expect(stderr.String()).To(gomega.BeEmpty())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("UNREADABLE store="))
+	})
+
 	ginkgo.It("refuses an unknown verb with exit 2", func() {
 		var stdout, stderr bytes.Buffer
 		code := RunCLI(
