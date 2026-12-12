@@ -96,6 +96,14 @@ func (r *TerminalTaskReaper) Kind() string { return "terminal-task" }
 // Reap scans the sessions, resolves each anchored task, and closes on a terminal
 // decision. A `notable` non-close is reported `kept` with its reason.
 func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
+	// A nil resolver means the daemon serves no named vault, so there is nothing
+	// to scope a vault-api read to. That is a DISABLED reaper, not an error: it
+	// reports nothing and closes nothing. The alternative — letting the call
+	// below dereference nil — panics on the reaper goroutine, which has no
+	// recover, and takes the daemon down on its first tick.
+	if r.Resolver == nil {
+		return []ReaperResult{}, nil
+	}
 	sessions, err := r.Supervisor.List(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "list sessions failed")
