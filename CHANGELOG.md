@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.463.0
 
 - feat: **the keepalive page source lists through vault-api instead of parsing every page's frontmatter.** It walked each vault's task/topic folder and called `readFrontmatter` on every `*.md`; measured 2026-12-11 that read was the daemon's entire remaining 8.06 % CPU share once the anchored-task resolver was cached. It now asks vault-api for one kind's rows per vault and reads `status` and `claude_session_id` off the typed projection. A vault naming only a path derives its name from the directory basename — a daemon configured with `-vault <path>` carries no `Name`, and reading only the name made the whole enumeration empty; one naming neither is logged `result=none` and skipped. An outage is logged and skipped rather than returned: the lister only KEEPS sessions, so a returned error would stop the whole tick for every other vault. The spec that asserted the resolver and page source share one frontmatter cache is retired — the page source parses nothing now, so there is no cache to share — and asserts the direction that remains instead. Change set: `pkg/keepalive_page_source.go`, `pkg/keepalive_page_source_test.go`, `pkg/frontmatter_cache_test.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: 0613564a-202c-40b0-a378-7a98799ef6f9
 
