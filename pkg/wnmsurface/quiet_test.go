@@ -79,8 +79,6 @@ var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
 			gomega.Expect(os.WriteFile(
 				filepath.Join(dir, "session.jsonl"),
 				[]byte(transcriptJSONL(input.Blocks)), 0o600)).To(gomega.Succeed())
-			ginkgo.GinkgoT().Setenv("PROJECTS_DIR", projects)
-
 			// The same fixture vault the capture built.
 			obsidian := ginkgo.GinkgoT().TempDir()
 			taskDir := filepath.Join(obsidian, "private-personal", "25 Tasks")
@@ -90,7 +88,9 @@ var _ = ginkgo.Describe("TaskStatusFromCloser", func() {
 				[]byte("---\nstatus: completed\n---\n\n# Body\n"), 0o600)).To(gomega.Succeed())
 
 			got, found, err := wnmsurface.TaskStatusFromCloser(
-				context.Background(), wnmsurface.Record{SessionID: "session"}, obsidian)
+				context.Background(),
+				wnmsurface.Config{ProjectsDir: projects, ObsidianRoot: obsidian},
+				wnmsurface.Record{SessionID: "session"})
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 			if want == nil {

@@ -39,7 +39,7 @@ var _ = ginkgo.Describe("IsOpenGate", func() {
 			readJSON(filepath.Join(goldenRoot, "is_open_gate", name, "golden.json"), &want)
 
 			got := wnmsurface.IsOpenGate(
-				context.Background(), input.Rec, setOf(input.OpenPanes), nil, input.IncludePanels)
+				context.Background(), wnmsurface.Config{}, input.Rec, setOf(input.OpenPanes), nil, input.IncludePanels)
 			gomega.Expect(got).To(gomega.Equal(want), "case %s", name)
 		}
 	})
@@ -60,7 +60,7 @@ var _ = ginkgo.Describe("RenderedPanels", func() {
 			readJSON(filepath.Join(goldenRoot, "rendered_panels", name, "golden.json"), &want)
 
 			got := wnmsurface.RenderedPanels(
-				context.Background(), input.Records, nil, nil,
+				context.Background(), wnmsurface.Config{}, input.Records, nil, nil,
 				setOf(input.BusyIDs), setOf(input.ResumedIDs))
 
 			ids := make([]string, 0, len(got))
@@ -93,9 +93,8 @@ var _ = ginkgo.Describe("ReclassifyIdle", func() {
 			gomega.Expect(os.WriteFile(
 				filepath.Join(dir, input.Rec.SessionID+".jsonl"),
 				[]byte(transcriptJSONL(input.Blocks)), 0o600)).To(gomega.Succeed())
-			ginkgo.GinkgoT().Setenv("PROJECTS_DIR", projects)
-
-			got := wnmsurface.ReclassifyIdle(context.Background(), input.Rec, "")
+			got := wnmsurface.ReclassifyIdle(
+				context.Background(), wnmsurface.Config{ProjectsDir: projects}, input.Rec, "")
 			gomega.Expect(got.Kind).To(gomega.Equal(want.Kind), "case %s kind", name)
 			gomega.Expect(got.Detail).To(gomega.Equal(want.Detail), "case %s detail", name)
 			gomega.Expect(got.SessionID).To(gomega.Equal(want.SessionID), "case %s session", name)

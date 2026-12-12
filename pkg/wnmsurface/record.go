@@ -43,6 +43,19 @@ type Record struct {
 	TS int64 `json:"ts"`
 }
 
+// Config carries the roots the surface reads.
+//
+// Injected rather than read from the environment at the point of use: a caller that
+// silently depends on PROJECTS_DIR or a home directory is the defect this type
+// removes, and a test can then point the whole surface at a fixture tree without
+// touching global state.
+type Config struct {
+	// ProjectsDir holds `<encoded-cwd>/<session-id>.jsonl` transcripts.
+	ProjectsDir string
+	// ObsidianRoot holds one directory per vault.
+	ObsidianRoot string
+}
+
 // Pane is one entry of `wezterm cli list --format json`.
 type Pane struct {
 	PaneID int    `json:"pane_id"`

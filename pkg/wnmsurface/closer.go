@@ -44,8 +44,8 @@ var entity = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
 // It resolves the transcript by session id through PROJECTS_DIR, matching the
 // Python's own resolver, so a caller holding a record rather than a path does not
 // have to guess the layout.
-func CloserFromTranscript(ctx context.Context, sessionID string) (string, error) {
-	path, err := TranscriptPath(ctx, sessionID)
+func CloserFromTranscript(ctx context.Context, cfg Config, sessionID string) (string, error) {
+	path, err := TranscriptPath(ctx, cfg, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -134,19 +134,14 @@ func NormalizeCloser(text string) string {
 }
 
 // TranscriptPath resolves a session's transcript file, or "" when it is absent.
-func TranscriptPath(ctx context.Context, sessionID string) (string, error) {
+func TranscriptPath(ctx context.Context, cfg Config, sessionID string) (string, error) {
 	if sessionID == "" {
 		return "", nil
 	}
-	root := os.Getenv("PROJECTS_DIR")
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.Wrapf(ctx, err, "resolve home")
-		}
-		root = filepath.Join(home, ".claude", "projects")
+	if cfg.ProjectsDir == "" {
+		return "", errors.New(ctx, "config.ProjectsDir is empty")
 	}
-	matches, err := filepath.Glob(filepath.Join(root, "*", sessionID+".jsonl"))
+	matches, err := filepath.Glob(filepath.Join(cfg.ProjectsDir, "*", sessionID+".jsonl"))
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "glob transcripts")
 	}

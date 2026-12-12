@@ -30,12 +30,8 @@ var statusLine = regexp.MustCompile(`(?m)^status:\s*(\S+)`)
 //
 // `obsidianRoot` is the vaults' parent directory, injected rather than read from a
 // package constant so the rule is testable against a fixture tree.
-func TaskStatusFromCloser(
-	ctx context.Context,
-	rec Record,
-	obsidianRoot string,
-) (string, bool, error) {
-	blocks, err := assistantBlocksFor(ctx, rec)
+func TaskStatusFromCloser(ctx context.Context, cfg Config, rec Record) (string, bool, error) {
+	blocks, err := assistantBlocksFor(ctx, cfg, rec)
 	if err != nil {
 		return "", false, err
 	}
@@ -50,12 +46,12 @@ func TaskStatusFromCloser(
 	if err != nil {
 		return "", false, nil
 	}
-	vaults, err := os.ReadDir(obsidianRoot)
+	vaults, err := os.ReadDir(cfg.ObsidianRoot)
 	if err != nil {
 		return "", false, nil
 	}
 	for _, vault := range vaults {
-		path := filepath.Join(obsidianRoot, vault.Name(), rel+".md")
+		path := filepath.Join(cfg.ObsidianRoot, vault.Name(), rel+".md")
 		status, ok, err := readTaskStatus(ctx, path)
 		if err != nil {
 			return "", false, err
@@ -69,8 +65,8 @@ func TaskStatusFromCloser(
 
 // assistantBlocksFor resolves the record's transcript and returns its assistant
 // text blocks, oldest first. A record with no readable transcript yields none.
-func assistantBlocksFor(ctx context.Context, rec Record) ([]string, error) {
-	path, err := TranscriptPath(ctx, rec.SessionID)
+func assistantBlocksFor(ctx context.Context, cfg Config, rec Record) ([]string, error) {
+	path, err := TranscriptPath(ctx, cfg, rec.SessionID)
 	if err != nil {
 		return nil, err
 	}

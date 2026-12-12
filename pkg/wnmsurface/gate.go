@@ -87,6 +87,7 @@ func IsSuperseded(rec Record, busyIDs, resumedIDs map[string]struct{}) bool {
 // or the feed silently starts hiding panes.
 func IsOpenGate(
 	ctx context.Context,
+	cfg Config,
 	rec Record,
 	openPanes map[string]struct{},
 	taskStatus func(Record) string,
@@ -98,7 +99,7 @@ func IsOpenGate(
 	if IsParkedVerb(rec.Detail) {
 		return false
 	}
-	if isReapable(ctx, rec, taskStatus) {
+	if isReapable(ctx, cfg, rec, taskStatus) {
 		return false
 	}
 	if NamesPeerGate(rec, openPanes) {
@@ -118,6 +119,7 @@ func IsOpenGate(
 // pane.
 func RenderedPanels(
 	ctx context.Context,
+	cfg Config,
 	records []Record,
 	openPanes map[string]struct{},
 	taskStatus func(Record) string,
@@ -131,7 +133,7 @@ func RenderedPanels(
 		if IsSuperseded(rec, busyIDs, resumedIDs) {
 			continue
 		}
-		if !IsOpenGate(ctx, rec, openPanes, taskStatus, true) {
+		if !IsOpenGate(ctx, cfg, rec, openPanes, taskStatus, true) {
 			continue
 		}
 		panels = append(panels, rec)
@@ -148,11 +150,11 @@ func RenderedPanels(
 // ask this session already posted a card for; identity, not recency, decides —
 // a closer carrying a DIFFERENT ask than the one recorded must still reach the
 // board.
-func ReclassifyIdle(ctx context.Context, rec Record, postedCloser string) Record {
+func ReclassifyIdle(ctx context.Context, cfg Config, rec Record, postedCloser string) Record {
 	if rec.Kind != "idle" {
 		return rec
 	}
-	ask := currentCloser(ctx, rec)
+	ask := currentCloser(ctx, cfg, rec)
 	if ask == "" || strings.HasPrefix(ask, "nothing") || IsParkedVerb(ask) {
 		return rec
 	}
@@ -170,8 +172,8 @@ func ReclassifyIdle(ctx context.Context, rec Record, postedCloser string) Record
 // question record goes stale the moment its session clears one gate and raises
 // another. Falls back to `Detail` when no transcript is readable, so a record whose
 // session file is gone is classified on what the hook recorded rather than dropped.
-func currentCloser(ctx context.Context, rec Record) string {
-	if line, err := CloserFromTranscript(ctx, rec.SessionID); err == nil && line != "" {
+func currentCloser(ctx context.Context, cfg Config, rec Record) string {
+	if line, err := CloserFromTranscript(ctx, cfg, rec.SessionID); err == nil && line != "" {
 		return line
 	}
 	return rec.Detail
@@ -180,8 +182,8 @@ func currentCloser(ctx context.Context, rec Record) string {
 // isReapable reports a close gate whose anchored task already reads completed.
 //
 // Fails safe: no resolver, or an unresolvable task, leaves it an open gate.
-func isReapable(ctx context.Context, rec Record, taskStatus func(Record) string) bool {
-	if !isCloseGateCloser(currentCloser(ctx, rec)) {
+func isReapable(ctx context.Context, cfg Config, rec Record, taskStatus func(Record) string) bool {
+	if !isCloseGateCloser(currentCloser(ctx, cfg, rec)) {
 		return false
 	}
 	if taskStatus == nil {
