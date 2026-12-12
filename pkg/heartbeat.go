@@ -154,11 +154,46 @@ func NewHeartbeatPoster(
 	client HeartbeatClient,
 	ledger LedgerReader,
 	interval time.Duration,
+	opts ...HeartbeatPosterOption,
 ) HeartbeatPoster {
 	if interval <= 0 {
 		interval = DefaultHeartbeatInterval
 	}
-	return &heartbeatPoster{registry: registry, client: client, ledger: ledger, interval: interval}
+	p := &heartbeatPoster{registry: registry, client: client, ledger: ledger, interval: interval}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
+}
+
+// HeadlessSessionLookup reports whether a session id belongs to a headless child
+// this wrapper holds.
+type HeadlessSessionLookup interface {
+	// Headless reports whether the id is a headless child this process holds. An
+	// unknown id is false — the poster then behaves exactly as it did before this
+	// lookup existed.
+	Headless(ctx context.Context, sessionID string) bool
+}
+
+// HeartbeatPosterOption adjusts the poster at construction.
+type HeartbeatPosterOption func(*heartbeatPoster)
+
+// WithHeadlessLookup stops the poster stamping a headless child's heartbeat.
+//
+// ⚠️ **The record replaces it, and the two must not both speak.** The poster's row
+// carries a constant `idle` for every live pid, which is true of nothing but a
+// finished turn; a headless child's real state is derived from its own event
+// stream and written to the session record instead. Leaving the constant row in
+// place would let a reader see `idle` from the heartbeat and `busy` from the
+// record for one session, and the whole point of the record is that there is one
+// answer.
+//
+// A pid the wrapper does not hold as a headless child — a tab — is left exactly
+// as found.
+func WithHeadlessLookup(lookup HeadlessSessionLookup) HeartbeatPosterOption {
+	return func(p *heartbeatPoster) {
+		p.headless = lookup
+	}
 }
 
 type heartbeatPoster struct {
@@ -167,7 +202,10 @@ type heartbeatPoster struct {
 	// ledger says which sessions have ENDED. It is the only channel that can tell a
 	// worker whose turn finished from one whose turn is still running, because the
 	// registry answers about a pid and a headless worker's child outlives its turn.
-	ledger   LedgerReader
+	ledger LedgerReader
+	// headless identifies the children whose state the session record owns, so the
+	// poster stops stamping them. Nil keeps the old behaviour for every entry.
+	headless HeadlessSessionLookup
 	interval time.Duration
 }
 
@@ -239,6 +277,12 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 		// ⚠️ An INTERACTIVE session is never in this set, even with a terminal row —
 		// its turn ending does not end the session. See `endedSessions`.
 		if ended[entry.SessionID] {
+			continue
+		}
+		// A headless child's state is written to the session record from its own
+		// event stream, so the poster must not also stamp it with a constant
+		// `idle`: two answers for one session is the defect the record removes.
+		if p.headless != nil && p.headless.Headless(ctx, entry.SessionID) {
 			continue
 		}
 		if err := p.client.Post(ctx, HeartbeatRow{

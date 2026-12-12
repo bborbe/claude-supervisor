@@ -198,3 +198,67 @@ var _ = ginkgo.Describe("subcommand dispatch", func() {
 		gomega.Expect(code).To(gomega.Equal(2), "a missing argument is a usage error")
 	})
 })
+
+var _ = ginkgo.Describe("unknown subcommand guard", func() {
+	refuse := func(args ...string) (int, string, bool) {
+		ginkgo.GinkgoHelper()
+		var stderr bytes.Buffer
+		code, refused := refuseUnknownSubcommand(args, &stderr)
+		return code, stderr.String(), refused
+	}
+
+	ginkgo.It("refuses a mistyped subcommand with exit 2 and a usage line", func() {
+		code, stderr, refused := refuse("not-a-subcommand")
+		gomega.Expect(refused).To(gomega.BeTrue())
+		gomega.Expect(code).To(gomega.Equal(unknownSubcommandExit))
+		gomega.Expect(stderr).To(gomega.ContainSubstring(`unknown subcommand "not-a-subcommand"`))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("usage: claude-wrapper <command>"))
+	})
+
+	ginkgo.It("names every registered command so the typo is recoverable", func() {
+		_, stderr, _ := refuse("not-a-subcommand")
+		for _, name := range subcommandNames() {
+			gomega.Expect(stderr).To(gomega.ContainSubstring(name), "usage must list %q", name)
+		}
+	})
+
+	ginkgo.It("never refuses an empty argv, a flag, or a registered name", func() {
+		for _, args := range [][]string{nil, {}, {"-listen"}, {"--mcp-stdio"}, {"manager-liveness"}} {
+			code, stderr, refused := refuse(args...)
+			gomega.Expect(refused).To(gomega.BeFalse(), "args: %v", args)
+			gomega.Expect(code).To(gomega.Equal(0), "args: %v", args)
+			gomega.Expect(stderr).To(gomega.BeEmpty(), "args: %v", args)
+		}
+	})
+
+	// Every word another handler owns must survive the guard. The registries are the
+	// population, so a newly ported helper is covered without touching this test —
+	// and a handler added as an inline `if` rather than a registry entry is exactly
+	// the drift this catches.
+	ginkgo.It("never refuses a word another handler owns", func() {
+		for _, name := range subcommandNames() {
+			_, _, refused := refuse(name)
+			gomega.Expect(refused).To(gomega.BeFalse(), "registered subcommand %q", name)
+		}
+		for name := range preFlagCommands {
+			_, _, refused := refuse(name)
+			gomega.Expect(refused).To(gomega.BeFalse(), "pre-flag command %q", name)
+		}
+		for name := range helperCommands {
+			_, _, refused := refuse(name)
+			gomega.Expect(refused).To(gomega.BeFalse(), "positional helper %q", name)
+		}
+	})
+
+	ginkgo.It("keeps the three pre-flag commands and four positional helpers registered", func() {
+		// Dropping an entry is a behaviour change — the word becomes a refusal — so
+		// the names are asserted literally rather than through the map's length.
+		gomega.Expect(preFlagCommands).To(gomega.HaveKey("asked-ledger"))
+		gomega.Expect(preFlagCommands).To(gomega.HaveKey("check"))
+		gomega.Expect(preFlagCommands).To(gomega.HaveKey("send-delivery-drill"))
+		gomega.Expect(helperCommands).To(gomega.HaveKey("criterion-gate"))
+		gomega.Expect(helperCommands).To(gomega.HaveKey("stuck-idle"))
+		gomega.Expect(helperCommands).To(gomega.HaveKey("reap-line"))
+		gomega.Expect(helperCommands).To(gomega.HaveKey("keepalive-resumes"))
+	})
+})

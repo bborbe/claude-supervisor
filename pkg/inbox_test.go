@@ -374,7 +374,7 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 		gomega.Expect(f.state(ctx, item.ID)).To(gomega.Equal(AcceptedInboxItemState))
 		gomega.Expect(f.written()).To(gomega.BeEmpty())
 
-		f.child.clearQuestion("req-1")
+		f.child.clearQuestion("req-1", ObservedClosedByAnswer)
 		f.sup.SweepInbox(ctx)
 
 		gomega.Expect(f.state(ctx, item.ID)).To(gomega.Equal(DeliveredInboxItemState))
@@ -436,7 +436,7 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 	ginkgo.It("reports the inbox keep reason while an item is accepted, and stops once it is written", func() {
 		f.child.setQuestion(Question{RequestID: "req-1"})
 		f.enqueue(ctx, "/reload-plugins")
-		f.child.clearQuestion("req-1")
+		f.child.clearQuestion("req-1", ObservedClosedByAnswer)
 
 		f.child.mutex.Lock()
 		reason, keep := f.child.keepReasonLocked()
