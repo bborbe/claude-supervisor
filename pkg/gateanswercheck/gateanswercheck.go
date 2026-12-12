@@ -55,13 +55,37 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // tierRank orders the tiers, an unknown one ranking top (the strictest).
 var tierRank = map[string]int{"allowlist": 0, "manager": 1, "operator": 2}
 
-// LedgerDir is where the per-manager dedup ledgers live.
-func LedgerDir() string {
-	if dir := os.Getenv("SUPERVISOR_GATE_ANSWER_DIR"); dir != "" {
-		return dir
-	}
+// stateRoot is the only subtree an environment override may name.
+func stateRoot() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "gate-answer")
+	return filepath.Join(home, ".claude", "state")
+}
+
+// LedgerDir is where the per-manager dedup ledgers live.
+//
+// ⚠️ `SUPERVISOR_GATE_ANSWER_DIR` is honoured **only when it resolves under `~/.claude/state`**,
+// else the default stands — the Python's `confined()`. Both paths this package reads and
+// writes come from the process environment, so an unconfined override is a write anywhere the
+// user can write: a ledger pointed at `~/.claude` would overwrite `settings.json`.
+func LedgerDir() string {
+	root := stateRoot()
+	fallback := filepath.Join(root, "gate-answer")
+	value := os.Getenv("SUPERVISOR_GATE_ANSWER_DIR")
+	if value == "" {
+		return fallback
+	}
+	expanded := expandHome(value, mustHomeDir())
+	real := realOrSelf(expanded)
+	if real == root || strings.HasPrefix(real, root+string(os.PathSeparator)) {
+		return real
+	}
+	return fallback
+}
+
+// mustHomeDir is the home directory, or "" when it cannot be read.
+func mustHomeDir() string {
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 // LedgerPath is one manager's ledger. A session id that is not a UUID is refused, so the
@@ -443,7 +467,7 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		// ⚠️ An UNREADABLE ledger books everything. `Items == nil` is that state, and reading
 		// it as "nothing booked" would answer a card the ledger might already hold — the
 		// fail-open the lock exists to prevent. The Python's `_AllSeen` view does the same.
-		if ledger.Items == nil && !opts.answer {
+		if ledger.Items == nil {
 			_, _ = fmt.Fprintln(out, mustJSON(map[string]any{
 				"item_id": itemID, "verdict": Skip,
 				"why": "the dedup ledger is unreadable, so nothing can be proven unbooked",

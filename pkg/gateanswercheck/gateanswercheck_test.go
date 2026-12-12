@@ -593,3 +593,24 @@ var _ = ginkgo.Describe("the session-token arm", func() {
 			gomega.HaveKeyWithValue("item_id", "d")))
 	})
 })
+
+var _ = ginkgo.Describe("the ledger directory's confinement", func() {
+	ginkgo.It("honours an override under ~/.claude/state", func() {
+		root := filepath.Join(mustHome(), ".claude", "state", "elsewhere")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", root)
+		gomega.Expect(gateanswercheck.LedgerDir()).To(gomega.HaveSuffix(filepath.Join(".claude", "state", "elsewhere")))
+	})
+
+	ginkgo.It("refuses an override outside ~/.claude/state, so a ledger cannot overwrite settings.json", func() {
+		// The Python's confined(): an unconfined override is a write anywhere the user can
+		// write, and `~/.claude` is where settings.json lives.
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_GATE_ANSWER_DIR", filepath.Join(mustHome(), ".claude"))
+		gomega.Expect(gateanswercheck.LedgerDir()).To(gomega.HaveSuffix(filepath.Join(".claude", "state", "gate-answer")))
+	})
+})
+
+func mustHome() string {
+	home, err := os.UserHomeDir()
+	gomega.Expect(err).To(gomega.BeNil())
+	return home
+}
