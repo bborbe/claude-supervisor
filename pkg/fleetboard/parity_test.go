@@ -38,37 +38,48 @@ func stripAges(rows any) [][]any {
 	return out
 }
 
+// assertParity runs the board against a frozen fixture and compares it to the golden
+// captured from scripts/fleet-board.py.
+func assertParity(name string) {
+	dir, err := filepath.Abs(filepath.Join("../../testdata/fleet-board", name))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	t := ginkgo.GinkgoT()
+	t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+	t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
+	t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
+	t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
+	t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+
+	var out bytes.Buffer
+	ctx := context.Background()
+	err = fleetboard.Run(
+		ctx,
+		fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: 20},
+		fleetboard.DefaultSources(ctx, 20),
+		&out, &out,
+	)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+	var got map[string]any
+	gomega.Expect(json.Unmarshal(out.Bytes(), &got)).To(gomega.Succeed())
+
+	raw, err := os.ReadFile(filepath.Join(dir, "expected.json"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var want map[string]any
+	gomega.Expect(json.Unmarshal(raw, &want)).To(gomega.Succeed())
+
+	gomega.Expect(got["header"]).To(gomega.Equal(want["header"]))
+	gomega.Expect(got["widths"]).To(gomega.Equal(want["widths"]))
+	gomega.Expect(stripAges(got["rows"])).To(gomega.Equal(stripAges(want["rows"])))
+}
+
 var _ = ginkgo.Describe("Parity with the Python board", func() {
-	ginkgo.It("renders the frozen fixture exactly as scripts/fleet-board.py does", func() {
-		fix, err := filepath.Abs("../../testdata/fleet-board/fixture")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		t := ginkgo.GinkgoT()
-		t.Setenv("SESSIONS_DIR", filepath.Join(fix, "sessions"))
-		t.Setenv("OBSIDIAN_DIR", filepath.Join(fix, "obsidian"))
-		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(fix, "attention"))
-		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(fix, "sweep"))
-		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(fix, "hb"))
+	ginkgo.It("renders the base fixture — root, manager, worker, unmanaged, one gate", func() {
+		assertParity("fixture")
+	})
 
-		var out bytes.Buffer
-		ctx := context.Background()
-		err = fleetboard.Run(
-			ctx,
-			fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: 20},
-			fleetboard.DefaultSources(ctx, 20),
-			&out, &out,
-		)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-
-		var got map[string]any
-		gomega.Expect(json.Unmarshal(out.Bytes(), &got)).To(gomega.Succeed())
-
-		raw, err := os.ReadFile("../../testdata/fleet-board/expected.json")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		var want map[string]any
-		gomega.Expect(json.Unmarshal(raw, &want)).To(gomega.Succeed())
-
-		gomega.Expect(got["header"]).To(gomega.Equal(want["header"]))
-		gomega.Expect(got["widths"]).To(gomega.Equal(want["widths"]))
-		gomega.Expect(stripAges(got["rows"])).To(gomega.Equal(stripAges(want["rows"])))
+	ginkgo.It("renders all four buckets — running, needs-input, idle, problem", func() {
+		assertParity("buckets")
 	})
 })
