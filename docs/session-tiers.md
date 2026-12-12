@@ -210,8 +210,8 @@ that touches it points here and carries only its own commands, flags and thresho
 `agents/topic-drive-act.md`, `agents/goal-drive.md`,
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
-and the docstrings of `scripts/topic-keepalive.py`,
-`scripts/worker-keepalive.py` and `scripts/owner.py`.
+and the docstrings of `scripts/topic-keepalive.py`, the worker decider
+(`pkg/worker_keepalive_decider.go`) and `scripts/owner.py`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
 its keeper resumes the same `claude_session_id`.** It never opens a second session on that
@@ -224,12 +224,12 @@ subject — two sessions on one subject are a double writer.
 | **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
 | **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes stay Python: `scripts/owner.py`'s ownership verdict and `scripts/manager-liveness.py`'s loop state; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
 | **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
-| **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is `scripts/worker-keepalive.py` (the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; `worker-keepalive.py` returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
-| **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `scripts/worker-keepalive.py` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
+| **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is the native worker decider (`pkg/worker_keepalive_decider.go`, the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; the worker decider returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
+| **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `pkg/worker_keepalive_decider.go` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
 | **Background sub-agent** | its worker | **no keeper, by decision 2026-11-08** | — | it dies with its parent session, so a worker never parks a wait on one |
 
 ⚠️ **A worker crash loop is a manager decision, and no card reaches the operator.** A crash
-loop is by definition already stopped, so `scripts/worker-keepalive.py`'s card recommended
+loop is by definition already stopped, so the worker decider's card recommended
 `keep stopped` — the state the row is in — and asked the operator to ratify the no-op the
 system performs on its own: 189 cards in 24 h, not one answered. `post_card()` therefore
 refuses a card whose recommendation equals the row's current state, which suppresses the mint
@@ -255,9 +255,9 @@ The session is read with `scripts/session-liveness.py --check`, the loop with
 `scripts/manager-liveness.py --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
-resolves ownership through it.** `worker-keepalive.py`, `topic-keepalive.py`,
+resolves ownership through it.** The worker keep-alive, `topic-keepalive.py`,
 `gate-owner-filter.py` and `session-scope.py` each used to combine the two signals themselves,
-and they disagreed: `worker-keepalive.py` read the session alone, so a manager stood down with
+and they disagreed: the worker keep-alive read the session alone, so a manager stood down with
 `/supervisor:stop` (session `LIVE`, loop `STOPPED`) still counted as an owner there, its worker
 was deferred to a goal round that had stopped, and nothing kept it. The resolver returns one of
 three words — `owner`, `not-owner`, `cannot-tell` — and a caller chooses its ACTION from those,

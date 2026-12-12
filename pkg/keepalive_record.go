@@ -18,10 +18,11 @@ import (
 // source names that failure for the missing `--subject`: argparse exits 2 and the
 // cap silently never arms.
 //
-// ⚠️ **The two tiers record through DIFFERENT stores.** The manager tier records
-// on the Go resume ledger; the worker tier still records through
-// `worker-keepalive.py --vault <vault> --task <task> --record-resume <id>`. One
-// adapter cannot serve both, which is why there are two constructors here.
+// ⚠️ **The two tiers record through DIFFERENT stores, both now in Go.** The
+// manager tier records here, on the Go resume ledger; the worker tier records
+// through `pkg.RecordWorkerResume` (`worker_keepalive_record.go`), which keeps the
+// Python's progress-capped ledger shape. The worker's script-backed adapter is
+// gone with the script.
 
 // NewTopicKeepaliveRecordResume builds the MANAGER tier's record adapter.
 //
@@ -62,29 +63,5 @@ func NewTopicKeepaliveRecordResume(
 		}
 		store := NewTopicKeepaliveStore(vaultPath, subject, branch)
 		return store.RecordResume(ctx, sessionID)
-	}
-}
-
-// NewWorkerRecordResume builds the WORKER tier's record adapter.
-//
-// ⚠️ **It needs the vault AND the task**, because `worker-keepalive.py` selects
-// its population per task page (`--task` is `required=True`). A call missing
-// either exits 2 and the worker cap silently never arms.
-func NewWorkerRecordResume(run KeepaliveScriptRunner) func(ctx context.Context, vault, task, sessionID string) error {
-	return func(ctx context.Context, vault, task, sessionID string) error {
-		if run == nil {
-			return errors.New(ctx, "worker record-resume has no script runner")
-		}
-		if vault == "" || task == "" || sessionID == "" {
-			return errors.New(ctx, "worker record-resume needs a vault, a task and a session id")
-		}
-		_, code, err := run(ctx, "--vault", vault, "--task", task, "--record-resume", sessionID)
-		if err != nil {
-			return errors.Wrapf(ctx, err, "worker record-resume %s failed", sessionID)
-		}
-		if code != 0 {
-			return errors.Errorf(ctx, "worker record-resume %s exited %d — the resume did not take, so the cap must not arm", sessionID, code)
-		}
-		return nil
 	}
 }

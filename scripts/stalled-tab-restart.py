@@ -67,7 +67,7 @@ STATE_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_STALLED_TAB_STATE", "~/.claude/state/stalled-tab")
 )
 
-#: Two restarts with no progress is the cap — deliberately below `worker-keepalive.py`'s
+#: Two restarts with no progress is the cap — deliberately below the worker keep-alive's
 #: `RESUME_CAP` of 3, because a stalled tab is LIVE where a resume target is dead.
 RESTART_CAP = 2
 
@@ -169,7 +169,7 @@ def write_state(vault, task, state):
 
 
 def task_progress_stamp(vault, dirname, task):
-    """The task page's mtime — the reset signal, exactly `worker-keepalive.py`'s."""
+    """The task page's mtime — the reset signal, exactly the worker keep-alive's."""
     directory = os.path.join(vault, dirname)
     try:
         for entry in os.listdir(directory):
@@ -442,7 +442,7 @@ def act(args):
     stamp = task_progress_stamp(args.vault, args.dir, args.task)
     if stamp is not None and state.get("progress_at") is not None and stamp > state["progress_at"]:
         # Progress since the last restart resets the cap — the same reset condition
-        # `worker-keepalive.py` uses, and the reason a capped row is not capped forever.
+        # the worker keep-alive uses, and the reason a capped row is not capped forever.
         state["restarts"] = 0
         # ⚠️ A stale decline must not survive the generation change. Left in place, a
         # `leave it` recorded at generation N silences every later episode that reaches N

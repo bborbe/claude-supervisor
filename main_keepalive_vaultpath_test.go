@@ -51,16 +51,12 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 	}
 
 	var (
-		scriptName        string
-		gotArgs           []string
 		capturedVaultPath string
 		capturedSubject   string
 		capturedBranch    string
 	)
 
 	ginkgo.BeforeEach(func() {
-		scriptName = ""
-		gotArgs = nil
 		capturedVaultPath = ""
 		capturedSubject = ""
 		capturedBranch = ""
@@ -87,8 +83,6 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
-				scriptName = name
-				gotArgs = args
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
@@ -121,7 +115,7 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		gomega.Expect(capturedBranch).To(gomega.Equal("topic"))
 	})
 
-	ginkgo.It("hands worker-keepalive.py the vault PATH, never its name", func() {
+	ginkgo.It("carries the vault PATH on the worker decision, never its name", func() {
 		lister := &pkg.KeepaliveLister{
 			Source: func(context.Context) ([]pkg.KeepalivePage, error) {
 				return []pkg.KeepalivePage{{
@@ -136,16 +130,15 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 			Cap:    20,
 		}
 
-		decisions, err := newWorkerDecisions(lister, vaults)(ctx)
+		// A nil registry folds to an unanswerable owner probe, which keeps the row
+		// and never resumes — the safe direction for a fixture with no fleet.
+		decisions, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decisions).To(gomega.HaveLen(1))
 		// The claim and the pending record take the PATH, so the decision must carry it.
 		gomega.Expect(decisions[0].VaultPath).To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(scriptName).To(gomega.Equal("worker-keepalive.py"))
-		gomega.Expect(argValue(gotArgs, "--vault")).
-			To(gomega.Equal("/Users/x/Obsidian/private-personal"))
-		gomega.Expect(argValue(gotArgs, "--vault")).NotTo(gomega.Equal("private-personal"))
+		gomega.Expect(decisions[0].VaultPath).NotTo(gomega.Equal("private-personal"))
 	})
 })
 

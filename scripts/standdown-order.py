@@ -4,7 +4,8 @@
 `/supervisor:stop` writes `stopped: true` plus `stop_date` onto a task page through
 `scripts/task-standdown.py`. Two readers consult that marker: the open queue's
 `is_stopped()` (`scripts/open-queue.py`) and the keepalive's resume decision
-(`scripts/worker-keepalive.py`). Both tested the field for truthiness and nothing
+(the worker keep-alive, now `pkg/worker_keepalive_decider.go`). Both tested
+the field for truthiness and nothing
 else, so a row the operator re-flagged after stopping it stayed shut.
 
 The rule is ORDERING, not presence: a row is stopped only when its `stop_date` is
@@ -33,7 +34,7 @@ operator's retirement stands unless the page carries a comparison that overrides
 ⚠️ **Why a shared module rather than two identical literals.** The readers cannot
 import each other — they are loaded by path, so `scripts/` is not on `sys.path`.
 This module is loaded by path too (`importlib.util.spec_from_file_location`, the
-same way `worker-keepalive.py` loads `topic-keepalive.py`), so the rule lives in
+same way the keep-alive legs share one reader), so the rule lives in
 one file and the two readers cannot drift apart.
 """
 from __future__ import annotations
@@ -92,7 +93,7 @@ def is_stopped(block, scalar) -> bool:
     """True when the stand-down marker still stands for this row.
 
     `scalar(block, key)` is the reader's own frontmatter accessor — `field` in
-    `open-queue.py`, `topic-keepalive.scalar` in `worker-keepalive.py` — so this
+    `open-queue.py`, `topic-keepalive.scalar` in the worker keep-alive — so this
     module never parses frontmatter itself and each reader keeps its own rules.
 
     True (skip the row) when `stopped` is truthy AND any of: the stop has no readable
@@ -103,7 +104,7 @@ def is_stopped(block, scalar) -> bool:
     ⚠️ **The re-flag must be operator-set to reopen anything.** Ordering alone is not
     enough: `flag_set_at` is written for an agent-set flag too, and an agent-set flag
     opens nothing anywhere in this repo (`flag_provenance.flag_admits`). Without this
-    gate `worker-keepalive` — which has no admission check of its own — would resume a
+    gate the worker keep-alive — which has no admission check of its own — would resume a
     row the operator stopped, on the strength of an agent's flag. An agent-set or
     unattributed flag therefore reads as absent evidence, and the presence-only skip
     stands.

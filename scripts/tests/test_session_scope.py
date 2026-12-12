@@ -609,7 +609,7 @@ class KeeperOf(unittest.TestCase):
 
         A topic manager that declares the FIRST goal is live too, so the two readings differ:
         the whole list answers `goal`, and `goals[0]` alone would walk up to the topic. The
-        answer is also compared with the call `worker-keepalive.py` makes for the same task
+        answer is also compared with the call the worker keep-alive makes for the same task
         — the keep-alive and the gate route must not disagree about one row.
         """
         self.live.discard(GOAL_MANAGER)

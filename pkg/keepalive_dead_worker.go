@@ -13,7 +13,7 @@ import (
 	libtime "github.com/bborbe/time"
 )
 
-// DeadWorkerDecision is one `worker-keepalive.py` verdict for one task page.
+// DeadWorkerDecision is one worker keep-alive verdict for one task page.
 // The script decides per TASK (`--vault <vault> --task <task>`), not per session
 // on a liveness list: its first stdout line is one verdict word — `jump` /
 // `resume` / `crash-loop` / `cannot-tell` — and the session to resume is the
@@ -37,13 +37,13 @@ type DeadWorkerDecision struct {
 // DeadWorkerProcedure resumes a worker whose session is gone.
 //
 // ⚠️ **The decision is the SCRIPT's, not a liveness re-derivation.**
-// `worker-keepalive.py --vault <vault> --task <task>` carries both signals the
+// The native decider (`pkg.WorkerKeepaliveDecider`) carries both signals the
 // act needs — is the session there, and has its resume budget been spent — and
 // prints the verdict word. Reading the liveness list alone (the superseded shape)
 // could not arm the script's cycle cap, so a worker would be resumed past its
 // budget forever.
 type DeadWorkerProcedure struct {
-	// Decisions runs `worker-keepalive.py` per task page and returns one decision
+	// Decisions runs the worker decider per task page and returns one decision
 	// each. The population and the script run live in the caller; this procedure
 	// only maps the words and acts.
 	Decisions func(ctx context.Context) ([]DeadWorkerDecision, error)
@@ -63,7 +63,7 @@ type DeadWorkerProcedure struct {
 	// nil means no check; the wiring MUST set it for this procedure.
 	Hold KeepaliveHold
 	// Pending is where a successful `resume` enqueues its later-tick record (the
-	// worker tier records via `worker-keepalive.py --vault --task --record-resume`,
+	// worker tier records via `pkg.RecordWorkerResume`,
 	// so the record carries Vault and Task). nil means no enqueue; the wiring MUST
 	// set it for this procedure.
 	Pending PendingRecordStore
@@ -215,7 +215,7 @@ func (p *DeadWorkerProcedure) tryResume(
 		return false, nil, errors.Wrapf(ctx, actErr, "resume %s failed", decision.SessionID)
 	}
 	// The worker tier enqueues a later-tick record carrying Vault + Task, so the
-	// drain records through `worker-keepalive.py --vault --task --record-resume`.
+	// drain records through `pkg.RecordWorkerResume`.
 	// Vault is the PATH here: the script resolves it as a directory.
 	if p.Pending != nil {
 		record := PendingRecord{

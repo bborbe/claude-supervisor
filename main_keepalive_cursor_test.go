@@ -33,15 +33,13 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 	}
 
 	var (
-		saved      map[string]string
-		saveCalls  int
-		scriptName string
+		saved     map[string]string
+		saveCalls int
 	)
 
 	ginkgo.BeforeEach(func() {
 		saved = nil
 		saveCalls = 0
-		scriptName = ""
 		// The topic tier decides in Go now; its two probes are stubbed and the
 		// page it reads is written into a temp vault, so the fixture exercises the
 		// REAL decider (page read → loop probe → verdict) without a live fleet.
@@ -74,7 +72,6 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
-				scriptName = name
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
@@ -126,10 +123,9 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults)(ctx)
+		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(scriptName).To(gomega.Equal("worker-keepalive.py"))
 		gomega.Expect(saveCalls).To(gomega.Equal(1))
 		gomega.Expect(saved).To(gomega.Equal(map[string]string{"private-personal": "Task B"}))
 	})

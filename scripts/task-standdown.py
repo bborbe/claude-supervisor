@@ -31,7 +31,7 @@ task stop, for three reasons:
     `<base_slug>` would let two same-titled tasks in different vaults share one marker —
     the exact reason `/supervisor:stop`'s own docs make `--vault` mandatory.
   * **The row is the record.** Both readers that must honour a stop (`open-queue.py`'s
-    `guards()`, `worker-keepalive.py`'s park check) already hold the task's frontmatter and
+    `guards()`, the worker keep-alive's park check) already hold the task's frontmatter and
     read nothing else. A page field is one read they already do.
 
 `stopped: true` is a NEW key, and `status` is deliberately not reused: `hold`/`blocked`
@@ -267,7 +267,7 @@ def stamp(args):
     ⚠️ **Both entry points reach this function.** The bare form passes `--session` (the
     caller's own anchor); the by-name form passes `--subject`, because
     `/supervisor:stop "<task>"` writes the `task--<base>.stopped` state marker and
-    **neither `open-queue.py` nor `worker-keepalive.py` reads that file** — without this
+    **neither `open-queue.py` nor the worker keep-alive reads that file** — without this
     second write a task stopped by name was still reopened and resumed, which is the
     half-merge the by-name PR's own SC3 deferred to this change.
     """

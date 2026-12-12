@@ -15,13 +15,13 @@ four scripts each answered "who owns this" from their own combination of a page'
 
 | Site | What it called an owner (read 2026-11-08) |
 |---|---|
-| `worker-keepalive.py` `goal_manager_live()` | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
+| the worker keep-alive's `goal_manager_live()` (then Python, now `pkg/worker_keepalive_decider.go`) | a goal page whose `claude_session_id` reads `LIVE` — session only, loop never read |
 | `topic-keepalive.py` | session liveness **and** `manager-liveness --state` cadence, combined inline |
 | `gate-owner-filter.py` § GOAL SCOPE | the goal page's `claude_session_id` plus task-page stamps, from the vault |
 | `session-scope.py` | a page's `claude_session_id` stamp taken as ownership, loop liveness never read |
 
 The disagreement was a live hole, not a tidiness complaint: a goal manager that ran
-`/supervisor:stop` keeps its session with its loop `STOPPED`. `worker-keepalive.py` deferred to
+`/supervisor:stop` keeps its session with its loop `STOPPED`. The worker keep-alive deferred to
 it — *"the goal tier resumes it"* — but the goal round is exactly what stopped, so the worker had
 no keeper and nothing said so. Zero instances on 2026-11-08, and the code allowed it.
 
@@ -203,7 +203,7 @@ class Ownership:
         ⚠️ **Callers embed this verbatim in the line they print, and a round log is grepped for
         it.** A caller's report of an owner has to carry the evidence the verdict rests on, so a
         reader — or a later audit of a round log — can tell an owner-by-definition from a jump
-        taken for some other reason. `worker-keepalive.py` prints `goal manager <id> is an owner
+        taken for some other reason. The worker keep-alive prints `goal manager <id> is an owner
         (session LIVE, loop OK)` for exactly that reason.
         """
         return f"session {self.session}, loop {self.loop}"
@@ -467,7 +467,7 @@ def page_session_id(fm: str) -> str:
     lowercase prefix *by design* (it must accept the 12-char recovery prefix its own
     `AMBIGUOUS` verdict hands back). The probe therefore answers `ABSENT`, and `ABSENT` is the
     one verdict that licenses a resume, so a page carrying `null` was resumed as if it named a
-    dead session. Measured 2026-11-08: `worker-keepalive.py` printed `resume` for a row whose
+    dead session. Measured 2026-11-08: the worker keep-alive printed `resume` for a row whose
     id was the string `null`.
 
     ⚠️ **Folded here, never inside `scalar()`.** `scalar()` reads every key on the page —
@@ -755,7 +755,7 @@ def _page_ownership(vault: str, subject: str, branch: str, directory: str) -> Ow
     page with `verdict_of(NONE, loop)` — `not-owner` when the loop is readable — and a keeper
     walk must record that rung so the caller can NAME the dangling link it walked past. A
     `None` here would make a declared parent whose page is missing vanish from the report,
-    which is the defect `worker-keepalive.py` was fixed for when it dropped unopenable pages.
+    which is the defect the worker keep-alive was fixed for when it dropped unopenable pages.
     """
     path, why = locate(vault, subject, branch, directory)
     if why or not path:

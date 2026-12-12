@@ -30,9 +30,9 @@ const DefaultPendingRecordMaxAge = 45 * time.Minute
 // the entry. This type is the entry that spans those two ticks.
 type PendingRecord struct {
 	SessionID string `json:"session_id"`
-	// Vault and Task are the WORKER tier's subject — `worker-keepalive.py --vault
-	// <vault> --task <task> --record-resume <id>`. For the MANAGER tier they carry
-	// the subject the resume ledger is keyed on.
+	// Vault and Task are the WORKER tier's subject — `pkg.RecordWorkerResume`
+	// takes the vault path and the task page. For the MANAGER tier they carry the
+	// subject the resume ledger is keyed on.
 	Vault string `json:"vault,omitempty"`
 	// VaultPath is the vault's ROOT PATH. The decision-park resume store is keyed
 	// on the vault's realpath basename, and a record carrying only the NAME would
@@ -44,7 +44,7 @@ type PendingRecord struct {
 	// dropped it would arm a cap against a file the claim never wrote.
 	Branch string `json:"branch,omitempty"`
 	// Kind selects the record writer: `manager` (the topic tier's resume store),
-	// `worker` (worker-keepalive.py --vault --task --record-resume), or
+	// `worker` (`pkg.RecordWorkerResume`), or
 	// `decision-park` (pkg.RecordDecisionPark, the Go decision-park leg). The
 	// drain's record action dispatches on it.
 	Kind string `json:"kind"`

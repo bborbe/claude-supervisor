@@ -1,0 +1,227 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+// This is the record-resume half of the worker keep-alive, ported to Go.
+//
+// ⚠️ **The on-disk shape is the Python's, byte for byte** — `{"resumes": [...],
+// "progress": {open_boxes, progress_hash, head_sha, recorded_at}}` — because the
+// verdict half reads it (`pkg/worker_keepalive_decider.go`). A state file this
+// writer produces must be one the Python `load_state` reads and `made_progress`
+// compares against.
+//
+// ⚠️ **The cap counts close→resume cycles since the last PROGRESS, not a time
+// window.** Progress is an open box ticked, a new `# Progress` entry, or a new
+// commit on the task's `repo:` branch. A resume that made progress RESETS the
+// count; one that did not APPENDS.
+//
+// ⚠️ **The liveness gate is the caller's.** The Python script refused to
+// record a session the liveness instrument does not read LIVE; the drain
+// (`newPendingDrain`) already applies that gate before calling this, so this
+// writer trusts its input and does not re-probe.
+
+// workerResumePath is where the worker-tier resume ledger lives — the same path
+// `topic-keepalive.py`'s `state_path(vault, task, "worker")` derives, which
+// `TopicKeepaliveStore` already reproduces.
+func workerResumePath(vaultPath, task string) string {
+	return NewTopicKeepaliveStore(vaultPath, task, "worker").ResumePath()
+}
+
+// workerOpenBoxes counts unchecked `- [ ]` / `- [/]` boxes.
+func workerOpenBoxes(text string) int {
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "- [ ]") || strings.HasPrefix(trimmed, "- [/]") {
+			n++
+		}
+	}
+	return n
+}
+
+// workerProgressSection is the body of the `# Progress` section, or "".
+func workerProgressSection(text string) string {
+	var out []string
+	inside := false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "# ") {
+			inside = strings.EqualFold(strings.TrimSpace(line), "# progress")
+			continue
+		}
+		if inside {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// workerProgressSignature is (open boxes, sha256 of the `# Progress` body).
+func workerProgressSignature(text string) (int, string) {
+	sum := sha256.Sum256([]byte(workerProgressSection(text)))
+	return workerOpenBoxes(text), hex.EncodeToString(sum[:])
+}
+
+// workerState is the resume ledger as the Python writes it.
+type workerState struct {
+	Resumes  []float64              `json:"resumes"`
+	Progress map[string]interface{} `json:"progress"`
+}
+
+// loadWorkerState reads the ledger, treating a missing/corrupt file as empty and
+// a legacy `{"resumes": [...]}`-only file as `progress: nil`.
+func loadWorkerState(path string) workerState {
+	state := workerState{Resumes: []float64{}, Progress: nil}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return state
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return state
+	}
+	if resumes, ok := doc["resumes"].([]interface{}); ok {
+		for _, item := range resumes {
+			if f, ok := item.(float64); ok {
+				state.Resumes = append(state.Resumes, f)
+			}
+		}
+	}
+	if progress, ok := doc["progress"].(map[string]interface{}); ok {
+		state.Progress = progress
+	}
+	return state
+}
+
+// saveWorkerState writes the ledger atomically.
+func saveWorkerState(path string, state workerState) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// workerRepoHead is HEAD of the task's `repo:` checkout, or "" when it names none
+// or cannot be read. The commit signal requires a local checkout path.
+func workerRepoHead(block string) string {
+	repo := topicScalar(block, "repo")
+	if repo == "" {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", expandedDir(repo), "rev-parse", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// workerMadeProgress reports whether the task advanced since the last record.
+// A first record (no prev) is NOT progress — it only sets the baseline.
+func workerMadeProgress(prev map[string]interface{}, openBoxes int, progressHash, head string) bool {
+	if prev == nil {
+		return false
+	}
+	if prevBoxes, ok := prev["open_boxes"].(float64); ok && float64(openBoxes) < prevBoxes {
+		return true
+	}
+	if prevHash, ok := prev["progress_hash"].(string); ok && prevHash != progressHash {
+		return true
+	}
+	if prevHead, ok := prev["head_sha"].(string); ok && head != "" && head != prevHead {
+		return true
+	}
+	return false
+}
+
+// RecordWorkerResume is the native record-resume: it arms
+// the worker cap for a resume that landed, resetting the count on progress and
+// appending when there was none.
+//
+// `vaultPath` is the vault ROOT path (the script resolves it as a directory).
+func RecordWorkerResume(
+	ctx context.Context,
+	vaultPath, task, sessionID string,
+	now time.Time,
+) error {
+	if task == "" {
+		return errors.New(ctx, "worker record-resume needs a task")
+	}
+	path := workerResumePath(vaultPath, task)
+	state := loadWorkerState(path)
+	stamp := float64(now.UnixNano()) / float64(time.Second)
+
+	text, block, found := readWorkerTaskPage(vaultPath, task)
+	if !found {
+		// No page to measure progress against: count the resume, no progress signal.
+		state.Resumes = append(state.Resumes, stamp)
+		if err := saveWorkerState(path, state); err != nil {
+			return errors.Wrapf(ctx, err, "save worker ledger %s failed", path)
+		}
+		return nil
+	}
+
+	openBoxes, progressHash := workerProgressSignature(text)
+	head := workerRepoHead(block)
+	if workerMadeProgress(state.Progress, openBoxes, progressHash, head) {
+		state.Resumes = []float64{stamp}
+	} else {
+		state.Resumes = append(state.Resumes, stamp)
+	}
+	state.Progress = map[string]interface{}{
+		"open_boxes":    openBoxes,
+		"progress_hash": progressHash,
+		"head_sha":      head,
+		"recorded_at":   stamp,
+	}
+	if err := saveWorkerState(path, state); err != nil {
+		return errors.Wrapf(ctx, err, "save worker ledger %s failed", path)
+	}
+	return nil
+}
+
+// readWorkerTaskPage returns the task page text, its frontmatter block, and
+// whether it was found. The lookup is case-insensitive, like the script's
+// `read_task`, and the directory defaults to `25 Tasks`.
+func readWorkerTaskPage(vaultPath, task string) (text, block string, found bool) {
+	directory := filepath.Join(vaultPath, "25 Tasks")
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", "", false
+	}
+	want := strings.ToLower(task) + ".md"
+	for _, entry := range entries {
+		if strings.ToLower(entry.Name()) != want {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if readErr != nil {
+			return "", "", false
+		}
+		full := string(raw)
+		return full, topicFrontmatter(full), true
+	}
+	return "", "", false
+}

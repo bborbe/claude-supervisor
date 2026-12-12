@@ -741,7 +741,7 @@ class PageResolutionTest(unittest.TestCase):
         pinned here rather than only at the scripts that call it. Measured 2026-11-08:
         `scalar()` returned the four characters `null`, `session-liveness.py` accepted it as
         a legal id (it admits any lowercase prefix by design), the probe answered `ABSENT`,
-        and `worker-keepalive.py` printed `resume` for a session that was never named.
+        and the worker keep-alive printed `resume` for a session that was never named.
         """
         for fm in (
             "status: in_progress\n",
@@ -887,7 +887,7 @@ class PageResolutionTest(unittest.TestCase):
         self.assertEqual("tm-1", o.session_id)
 
     def test_a_goal_caller_passing_the_goals_folder_as_directory_still_resolves(self):
-        """`worker-keepalive` resolves a goal against its GOALS folder passed as `directory`.
+        """The worker keep-alive resolves a goal against its GOALS folder passed as `directory`.
         `directory` must keep meaning the subject's folder, and the declaring topic must still
         resolve from the default topics folder."""
         self._live_only("tm-1")

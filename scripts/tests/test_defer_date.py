@@ -223,51 +223,6 @@ class TestOrphanCandidates(unittest.TestCase):
         self.assertIsNone(self.oc.is_parked(block, "2026-11-02"))
 
 
-class TestWorkerKeepalive(unittest.TestCase):
-    """scripts/worker-keepalive.py — a snoozed task is not a dead worker."""
-
-    def setUp(self):
-        self.wk = load("worker-keepalive.py")
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.vault = pathlib.Path(self.tmp.name) / "vault"
-        (self.vault / "25 Tasks").mkdir(parents=True)
-        self.kp = self.wk._keepalive()
-        self.state = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: __import__("shutil").rmtree(self.state, ignore_errors=True))
-        self._orig = (self.kp.session_verdict, self.kp.state_path)
-        self.kp.state_path = lambda vault, subject, branch="goal": str(
-            self.state / f"{branch}--{self.kp.base_slug(subject)}.json"
-        )
-        self.kp.session_verdict = lambda sid: "ABSENT"
-        self.addCleanup(self._restore)
-
-    def _restore(self):
-        self.kp.session_verdict, self.kp.state_path = self._orig
-
-    def run_it(self, defer):
-        (self.vault / "25 Tasks" / "A Task.md").write_text(
-            "---\nstatus: in_progress\nphase: execution\n"
-            f'claude_session_id: "sid-1"\ndefer_date: "{defer}"\n---\n\n# Tasks\n\n- [ ] one\n',
-            encoding="utf-8",
-        )
-        out = StringIO()
-        with redirect_stdout(out):
-            rc = self.wk.main(["--vault", str(self.vault), "--task", "A Task",
-                               "--now", str(NOW.timestamp())])
-        return rc, out.getvalue().splitlines()
-
-    def test_a_defer_later_today_is_not_resumed(self):
-        rc, out = self.run_it(LATER)
-        self.assertEqual(0, rc)
-        self.assertEqual("jump", out[0])
-        self.assertIn("deferred", out[1])
-
-    def test_a_date_only_defer_today_still_resumes(self):
-        rc, out = self.run_it("2026-11-02")
-        self.assertEqual("resume", out[0])
-
-
 class TestManagerQuiet(unittest.TestCase):
     """scripts/manager-quiet.py — `classify()` is what stands a manager down."""
 
@@ -353,7 +308,7 @@ class TestNoReaderTruncatesOrDefaultsToADate(unittest.TestCase):
     """
 
     READERS = ["open-queue.py", "flagged-rows.py", "next-focus.py",
-               "orphan-candidates.py", "worker-keepalive.py",
+               "orphan-candidates.py",
                "manager-quiet.py", "close-worker.py"]
 
     def source(self, name):
