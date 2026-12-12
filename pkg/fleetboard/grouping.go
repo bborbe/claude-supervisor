@@ -68,72 +68,98 @@ func LoopSlugs(stateDir string) map[string]bool {
 	for _, e := range entries {
 		name := e.Name()
 		i := strings.LastIndex(name, ".")
-		if i < 0 {
-			continue
-		}
-		if containsStr(LoopExts, name[i+1:]) {
+		if i >= 0 && containsStr(LoopExts, name[i+1:]) {
 			out[name[:i]] = true
 		}
 	}
 	return out
 }
 
-// ManagerSubject returns the subject a manager's name covers, or ok=false when
-// neither source resolves.
-//
-// Source 1 is the manager loop's own record (its slug names the subject). Source 2
-// is the registry name against a topic or goal title, exactly and
-// case-insensitively, with a `<X> Manager` suffix allowed. Source 3 is a truncated
-// registry name — the normal shape for a long title — accepted only when exactly
-// one hit exists across both tables.
+// subjectHit is one (kind, title) a truncated name resolved to.
+type subjectHit struct{ kind, title string }
+
+// ManagerSubject returns the subject a manager's name covers, or ok=false when no
+// source resolves it. Three sources are tried in order: the manager loop's own
+// record, the exact name, then a truncated name accepted only when exactly one page
+// matches.
 func ManagerSubject(name string, index *VaultIndex, slugs map[string]bool) (kind, title string, ok bool) {
-	if slugs[SubjectSlug(name, "topic")] || slugs[SubjectSlug(name, "goal")] {
-		for _, branch := range []string{"topic", "goal"} {
-			for _, candidate := range index.table(branch) {
-				if slugs[SubjectSlug(candidate, branch)] && Slug(candidate) == Slug(name) {
-					if k, t, found := index.Subject(candidate); found {
-						return k, t, true
-					}
-				}
+	if k, t, found := managerSubjectFromLoop(name, index, slugs); found {
+		return k, t, true
+	}
+	if k, t, found := managerSubjectFromName(name, index); found {
+		return k, t, true
+	}
+	return managerSubjectFromPrefix(name, index)
+}
+
+// managerSubjectFromLoop matches the name against the manager loop's own record.
+// The slug is lossy and not invertible, so the page is matched, never decoded.
+func managerSubjectFromLoop(name string, index *VaultIndex, slugs map[string]bool) (string, string, bool) {
+	if !slugs[SubjectSlug(name, "topic")] && !slugs[SubjectSlug(name, "goal")] {
+		return "", "", false
+	}
+	for _, branch := range []string{"topic", "goal"} {
+		for _, candidate := range index.table(branch) {
+			if !slugs[SubjectSlug(candidate, branch)] || Slug(candidate) != Slug(name) {
+				continue
+			}
+			if k, t, found := index.Subject(candidate); found {
+				return k, t, true
 			}
 		}
 	}
+	return "", "", false
+}
+
+// managerSubjectFromName matches a candidate name against a topic or goal title,
+// exactly and case-insensitively, with a `<X> Manager` suffix allowed.
+func managerSubjectFromName(name string, index *VaultIndex) (string, string, bool) {
 	for _, candidate := range NameCandidates(name) {
 		if k, t, found := index.Subject(candidate); found {
 			return k, t, true
 		}
 	}
+	return "", "", false
+}
+
+// managerSubjectFromPrefix accepts a truncated registry name — the normal shape for
+// a long title — only when exactly one hit exists across both tables.
+func managerSubjectFromPrefix(name string, index *VaultIndex) (string, string, bool) {
 	keys := map[string]bool{}
 	for _, c := range NameCandidates(name) {
 		keys[NormSessionName(c)] = true
 	}
-	type hit struct{ kind, title string }
-	var hits []hit
+	var hits []subjectHit
 	for _, kind := range []string{"goal", "topic"} {
 		normalized := map[string]string{}
 		for _, t := range index.table(kind) {
 			normalized[NormSessionName(t)] = t
 		}
-		for key := range keys {
-			h, found := PrefixTitle(key, normalized)
-			if !found {
-				continue
-			}
-			seen := false
-			for _, x := range hits {
-				if x.kind == kind && x.title == h {
-					seen = true
-				}
-			}
-			if !seen {
-				hits = append(hits, hit{kind, h})
-			}
-		}
+		hits = appendUniqueHits(hits, kind, keys, normalized)
 	}
 	if len(hits) == 1 {
 		return hits[0].kind, hits[0].title, true
 	}
 	return "", "", false
+}
+
+func appendUniqueHits(hits []subjectHit, kind string, keys map[string]bool, normalized map[string]string) []subjectHit {
+	for key := range keys {
+		title, found := PrefixTitle(key, normalized)
+		if !found {
+			continue
+		}
+		seen := false
+		for _, h := range hits {
+			if h.kind == kind && h.title == title {
+				seen = true
+			}
+		}
+		if !seen {
+			hits = append(hits, subjectHit{kind, title})
+		}
+	}
+	return hits
 }
 
 // BuildGrouping assigns roles and parents to every registry entry, per the design's
@@ -146,6 +172,18 @@ func BuildGrouping(
 	slugs map[string]bool,
 	taskTitles map[string][]string,
 ) *Grouping {
+	names, root := buildNames(registry)
+	roles := map[string]Role{}
+	parents := map[string]string{}
+	subjects := map[string]Subject{}
+
+	assignManagers(names, root, index, colours, slugs, roles, parents, subjects)
+	assignWorkers(names, root, index, taskTitles, roles, parents, subjects)
+
+	return &Grouping{Root: root, Roles: roles, Parents: parents, Subjects: subjects}
+}
+
+func buildNames(registry Registry) (map[string]string, string) {
 	names := make(map[string]string, len(registry))
 	root := ""
 	for sid, rec := range registry {
@@ -155,14 +193,22 @@ func BuildGrouping(
 			root = sid
 		}
 	}
+	return names, root
+}
 
-	roles := map[string]Role{}
-	parents := map[string]string{}
-	subjects := map[string]Subject{}
-
-	// Rule 1 — managers. Detection is by colour OR by a page the name resolves to,
-	// so a manager whose subject cannot be resolved is still a manager; it simply
-	// has no subject, and nothing nests under it.
+// assignManagers applies rule 1: a manager is detected by colour OR by a page the
+// name resolves to, so a manager whose subject cannot be resolved is still a
+// manager — it simply has no subject, and nothing nests under it.
+func assignManagers(
+	names map[string]string,
+	root string,
+	index *VaultIndex,
+	colours map[string]string,
+	slugs map[string]bool,
+	roles map[string]Role,
+	parents map[string]string,
+	subjects map[string]Subject,
+) {
 	for sid, name := range names {
 		if sid == root {
 			roles[sid] = RoleManager
@@ -171,38 +217,58 @@ func BuildGrouping(
 			continue
 		}
 		kind, title, found := ManagerSubject(name, index, slugs)
-		if found || strings.ToLower(strings.TrimSpace(colours[sid])) == ManagerColour {
-			roles[sid] = RoleManager
-			parents[sid] = root
-			if found {
-				subjects[sid] = Subject{Kind: kind, Title: title}
-			}
+		if !found && strings.ToLower(strings.TrimSpace(colours[sid])) != ManagerColour {
+			continue
+		}
+		roles[sid] = RoleManager
+		parents[sid] = root
+		if found {
+			subjects[sid] = Subject{Kind: kind, Title: title}
 		}
 	}
+}
 
+func assignWorkers(
+	names map[string]string,
+	root string,
+	index *VaultIndex,
+	taskTitles map[string][]string,
+	roles map[string]Role,
+	parents map[string]string,
+	subjects map[string]Subject,
+) {
 	for sid, name := range names {
 		if _, done := roles[sid]; done {
 			continue
 		}
-		titles := taskTitles[sid]
-		// Rule 4 — no task file at all.
-		if len(titles) == 0 && !index.HasTaskFile(name) {
-			roles[sid] = RoleUnmanaged
-			parents[sid] = ParentUnmanaged
-			continue
-		}
-		// Rule 2 — the goal chain; rule 3's fallback to the root is the default.
-		roles[sid] = RoleWorker
-		parents[sid] = root
-		for _, title := range titles {
-			managedBy, _ := index.ManagedByOf(title)
-			if manager := ManagerOnChain(index.GoalsOf(title), index, roles, subjects, managedBy, title); manager != "" {
-				parents[sid] = manager
-				break
-			}
+		assignWorker(sid, name, root, index, taskTitles[sid], roles, parents, subjects)
+	}
+}
+
+func assignWorker(
+	sid, name, root string,
+	index *VaultIndex,
+	titles []string,
+	roles map[string]Role,
+	parents map[string]string,
+	subjects map[string]Subject,
+) {
+	// Rule 4 — no task file at all.
+	if len(titles) == 0 && !index.HasTaskFile(name) {
+		roles[sid] = RoleUnmanaged
+		parents[sid] = ParentUnmanaged
+		return
+	}
+	// Rule 2 — the goal chain; rule 3's fallback to the root is the default.
+	roles[sid] = RoleWorker
+	parents[sid] = root
+	for _, title := range titles {
+		managedBy, _ := index.ManagedByOf(title)
+		if manager := ManagerOnChain(index.GoalsOf(title), index, roles, subjects, managedBy, title); manager != "" {
+			parents[sid] = manager
+			return
 		}
 	}
-	return &Grouping{Root: root, Roles: roles, Parents: parents, Subjects: subjects}
 }
 
 // ManagerOnChain returns the live manager covering a task, or "".
@@ -241,10 +307,7 @@ func managerBySubject(wanted []string, roles map[string]Role, subjects map[strin
 	sort.Strings(sids)
 	for _, want := range wanted {
 		for _, sid := range sids {
-			if roles[sid] != RoleManager {
-				continue
-			}
-			if strings.EqualFold(subjects[sid].Title, want) {
+			if roles[sid] == RoleManager && strings.EqualFold(subjects[sid].Title, want) {
 				return sid
 			}
 		}
@@ -268,25 +331,24 @@ func ManagerForGoal(
 		return "", ""
 	}
 	g := BuildGrouping(registry, index, colours, slugs, taskTitles)
-	for _, sid := range sortedSubjectIDs(g.Subjects) {
-		if g.Roles[sid] != RoleManager {
-			continue
-		}
-		if strings.EqualFold(g.Subjects[sid].Title, wanted) {
-			return registry[sid].Name, "goal"
-		}
+	if name, found := managerNamed(g, registry, wanted); found {
+		return name, "goal"
 	}
 	for _, topic := range index.TopicsOf(wanted) {
-		for _, sid := range sortedSubjectIDs(g.Subjects) {
-			if g.Roles[sid] != RoleManager {
-				continue
-			}
-			if strings.EqualFold(g.Subjects[sid].Title, topic) {
-				return registry[sid].Name, "topic"
-			}
+		if name, found := managerNamed(g, registry, topic); found {
+			return name, "topic"
 		}
 	}
 	return "", ""
+}
+
+func managerNamed(g *Grouping, registry Registry, wanted string) (string, bool) {
+	for _, sid := range sortedSubjectIDs(g.Subjects) {
+		if g.Roles[sid] == RoleManager && strings.EqualFold(g.Subjects[sid].Title, wanted) {
+			return registry[sid].Name, true
+		}
+	}
+	return "", false
 }
 
 func sortedSubjectIDs(subjects map[string]Subject) []string {

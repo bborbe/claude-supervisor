@@ -137,6 +137,20 @@ func ageLess(a, b Row) bool {
 	return a1 < b1
 }
 
+func kidLess(a, b Row) bool {
+	am, bm := a.Role == RoleManager, b.Role == RoleManager
+	if am != bm {
+		return am
+	}
+	if ageLess(a, b) {
+		return true
+	}
+	if ageLess(b, a) {
+		return false
+	}
+	return strings.ToLower(a.Label) < strings.ToLower(b.Label)
+}
+
 func subjectSuffix(g *Grouping, sid string) string {
 	s, ok := g.SubjectOf(sid)
 	if !ok {
@@ -146,6 +160,23 @@ func subjectSuffix(g *Grouping, sid string) string {
 		return " (" + s.Kind + ")"
 	}
 	return ""
+}
+
+func glyph(last bool) string {
+	if last {
+		return TreeLast
+	}
+	return TreeBranch
+}
+
+func childPrefix(prefix string, last, top bool) string {
+	if top {
+		return ""
+	}
+	if last {
+		return prefix + TreeBlank
+	}
+	return prefix + TreePipe
 }
 
 // BuildTree returns the drawable rows: group headers plus one row per session, in
@@ -158,83 +189,81 @@ func subjectSuffix(g *Grouping, sid string) string {
 // spine but stays complete. That is the honest degradation — inventing a root row
 // would put a session in the table that does not exist.
 func BuildTree(rows []Row, g *Grouping) (renderRows [][]string, ordered []string, sids []*string) {
+	d := &treeDrawer{byParent: groupByParent(rows), g: g}
+	d.drawRoots(rows, g)
+	d.drawUnmanaged()
+	return d.render, d.ordered, d.sids
+}
+
+type treeDrawer struct {
+	byParent map[string][]Row
+	g        *Grouping
+	render   [][]string
+	ordered  []string
+	sids     []*string
+}
+
+func groupByParent(rows []Row) map[string][]Row {
 	byParent := map[string][]Row{}
 	for _, r := range rows {
 		byParent[r.Parent] = append(byParent[r.Parent], r)
 	}
 	for k, kids := range byParent {
-		sort.SliceStable(kids, func(i, j int) bool {
-			a, b := kids[i], kids[j]
-			am, bm := a.Role == RoleManager, b.Role == RoleManager
-			if am != bm {
-				return am
-			}
-			if ageLess(a, b) {
-				return true
-			}
-			if ageLess(b, a) {
-				return false
-			}
-			return strings.ToLower(a.Label) < strings.ToLower(b.Label)
-		})
+		sort.SliceStable(kids, func(i, j int) bool { return kidLess(kids[i], kids[j]) })
 		byParent[k] = kids
 	}
+	return byParent
+}
 
-	var draw func(row Row, prefix string, last, top bool)
-	draw = func(row Row, prefix string, last, top bool) {
-		cells := append([]string(nil), row.Cells...)
-		if top {
-			cells[0] = row.Label
-		} else {
-			glyph := TreeBranch
-			if last {
-				glyph = TreeLast
-			}
-			cells[0] = prefix + glyph + row.Label + subjectSuffix(g, row.SessionID)
-		}
-		renderRows = append(renderRows, cells)
-		ordered = append(ordered, row.SessionID)
-		sid := row.SessionID
-		sids = append(sids, &sid)
-
-		childPrefix := ""
-		if !top {
-			bar := TreePipe
-			if last {
-				bar = TreeBlank
-			}
-			childPrefix = prefix + bar
-		}
-		kids := byParent[row.SessionID]
-		for i, kid := range kids {
-			draw(kid, childPrefix, i == len(kids)-1, false)
+func findRoot(rows []Row, g *Grouping) *Row {
+	if g == nil || g.Root == "" {
+		return nil
+	}
+	for i := range rows {
+		if rows[i].SessionID == g.Root {
+			return &rows[i]
 		}
 	}
+	return nil
+}
 
-	var rootRow *Row
-	if g != nil && g.Root != "" {
-		for i := range rows {
-			if rows[i].SessionID == g.Root {
-				rootRow = &rows[i]
-				break
-			}
-		}
+func (d *treeDrawer) drawRoots(rows []Row, g *Grouping) {
+	if root := findRoot(rows, g); root != nil {
+		d.draw(*root, "", true, true)
+		return
 	}
-	if rootRow != nil {
-		draw(*rootRow, "", true, true)
+	tops := d.byParent[""]
+	for i, r := range tops {
+		d.draw(r, "", i == len(tops)-1, true)
+	}
+}
+
+func (d *treeDrawer) drawUnmanaged() {
+	unmanaged := d.byParent[ParentUnmanaged]
+	if len(unmanaged) == 0 {
+		return
+	}
+	d.render = append(d.render, []string{UnmanagedLabel, "", "", "", ""})
+	d.sids = append(d.sids, nil) // a group header, not a session — nothing to link
+	for i, r := range unmanaged {
+		d.draw(r, "", i == len(unmanaged)-1, false)
+	}
+}
+
+func (d *treeDrawer) draw(row Row, prefix string, last, top bool) {
+	cells := append([]string(nil), row.Cells...)
+	if top {
+		cells[0] = row.Label
 	} else {
-		tops := byParent[""]
-		for i, r := range tops {
-			draw(r, "", i == len(tops)-1, true)
-		}
+		cells[0] = prefix + glyph(last) + row.Label + subjectSuffix(d.g, row.SessionID)
 	}
+	d.render = append(d.render, cells)
+	d.ordered = append(d.ordered, row.SessionID)
+	sid := row.SessionID
+	d.sids = append(d.sids, &sid)
 
-	if unmanaged := byParent[ParentUnmanaged]; len(unmanaged) > 0 {
-		renderRows = append(renderRows, []string{UnmanagedLabel, "", "", "", ""})
-		sids = append(sids, nil) // a group header, not a session — nothing to link
-		for i, r := range unmanaged {
-			draw(r, "", i == len(unmanaged)-1, false)
-		}
+	kids := d.byParent[row.SessionID]
+	for i, kid := range kids {
+		d.draw(kid, childPrefix(prefix, last, top), i == len(kids)-1, false)
 	}
-	return renderRows, ordered, sids
 }
