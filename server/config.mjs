@@ -237,6 +237,10 @@ export const config = Object.freeze({
   // sets for the suite; production resolves `claude-wrapper` from PATH. Read here, not in
   // `permission-tier.mjs`, so the whole configuration surface stays enumerable.
   permissionTierCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
+  // The binary the drill server's answer-path probe spawns. Same resolution as
+  // `permissionTierCommand`, read here for the same reason: the whole configuration
+  // surface stays enumerable, and no other module reads the environment.
+  answerPathCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
 
   // Where the spawn default comes from. Three fields rather than one resolved answer:
   // the PATH is what a refusal message has to name so the operator knows which file to

@@ -29,20 +29,19 @@
 // check for every session at once.
 
 import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+
+import { config } from './config.mjs'
 
 // The probe is the Go subcommand, not a script. `claude-wrapper answer-path-check` is the
 // same verdict the Python computed — `pkg/answerpath` is its parity-pinned port — and the
 // subcommand is what the daemon already runs, so the drill surface and the live spawn path
 // ask the same question of the same code instead of two implementations that can drift.
 //
-// ⚠️ `CLAUDE_WRAPPER_BIN` is honoured first, matching `pkg/answerpath`'s own resolution, so
-// a test or a non-standard install can point the probe somewhere else without editing the
-// module. The fallback is the installed binary, never a path inside this repo — the repo
-// ships no `claude-wrapper` file, and a relative default would resolve to nothing.
-export const PROBE_BIN =
-  process.env.CLAUDE_WRAPPER_BIN || join(homedir(), '.local', 'bin', 'claude-wrapper')
+// ⚠️ The binary comes from `config`, never from `process.env` here: `config.test.mjs` asserts
+// that no module but `config.mjs` reads the environment, so the configuration surface stays
+// enumerable. `answerPathCommand` resolves `CLAUDE_WRAPPER_BIN` first and falls back to
+// `claude-wrapper` on PATH, the same resolution `permissionTierCommand` uses.
+export const PROBE_BIN = config.answerPathCommand
 
 /** The subcommand and its arguments, as one list so the test and the module cannot drift. */
 export function probeArgv(sessionId) {
