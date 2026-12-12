@@ -246,8 +246,8 @@ var _ = ginkgo.Describe("question close tracking", func() {
 	// that emits this value.
 	ginkgo.It("records the closed question as rejected when the park cannot be persisted", func() {
 		ctx := context.Background()
-		// The store holds no record for "abc", so persistQuestion's Update fails —
-		// which is exactly the path that refuses the park.
+		// The sessions root does not exist, so persistQuestion's Update fails at
+		// Load with ENOENT — which is exactly the path that refuses the park.
 		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
 		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
 		s := &supervisor{
@@ -258,12 +258,22 @@ var _ = ginkgo.Describe("question close tracking", func() {
 			pending:  NewPending(),
 		}
 
-		gomega.Expect(s.RegisterQuestion(ctx, "abc", park("req-1", "toolu_01"))).NotTo(gomega.Succeed())
+		err := s.RegisterQuestion(ctx, "abc", park("req-1", "toolu_01"))
 
+		// Only persistQuestion can fail in this setup, so the wrapped text pins the
+		// branch rather than leaving "it errored somehow" as the assertion.
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("persist question for abc failed")))
 		gomega.Expect(c.session.Question).To(gomega.BeNil())
 		gomega.Expect(c.closed).NotTo(gomega.BeNil())
 		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
 		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByRejected))
+		// A refused park leaves no waiter behind: a resolvable entry here would
+		// let a later answer land against a question the record already closed.
+		// Peek reports a forgotten request as a zero value rather than an error,
+		// so an empty Question is the observable.
+		left, peekErr := s.pending.Peek("req-1")
+		gomega.Expect(peekErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(left.Question.RequestID).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("keeps the last close across the next park", func() {
