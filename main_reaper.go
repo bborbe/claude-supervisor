@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"log"
-	"path/filepath"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -59,23 +58,27 @@ func newReaperJob(
 	}
 	// The terminal-task reaper reads through vault-api like the daemon's own
 	// close-on-terminal path: a reaper that scanned task directories would be
-	// the second definition of a vault page this conversion removes. The dirs
-	// are still built, because the vault list is what names the vaults the
-	// resolver is scoped to — a vault named only by path derives its name from
-	// the basename.
-	taskDirs := make([]string, 0, len(configured))
+	// the second definition of a vault page this conversion removes. The names
+	// are deduped, because two families may serve the same vault and a repeated
+	// name would list the same vault twice per tick.
 	vaultNames := make([]string, 0, len(configured))
+	seenVault := map[string]bool{}
 	for _, vault := range configured {
-		taskDirs = append(taskDirs, filepath.Join(vault.Path, "25 Tasks"))
-		if name := vaultNameOf(vault.Name, vault.Path); name != "" {
-			vaultNames = append(vaultNames, name)
+		name := vaultNameOf(vault.Name, vault.Path)
+		if name == "" || seenVault[name] {
+			continue
 		}
+		seenVault[name] = true
+		vaultNames = append(vaultNames, name)
 	}
 	var terminalResolver pkg.AnchoredTaskResolver
 	if len(vaultNames) > 0 {
 		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(
 			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), vaultNames,
 		)
+	} else {
+		log.Printf("terminal-task reaper: disabled — no vault name is configured, " +
+			"so there is nothing to scope a vault-api read to")
 	}
 
 	idle := &pkg.IdleReaperJob{Supervisor: supervisor, Now: func() time.Time { return now.Now().Time() }}
