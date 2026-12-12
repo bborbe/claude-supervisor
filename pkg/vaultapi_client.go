@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -155,6 +156,26 @@ type HTTPVaultAPIClient struct {
 	HTTPClient *http.Client
 	// Timeout bounds one request. nil means DefaultVaultAPITimeout.
 	Timeout time.Duration
+	// listAllCalls counts the ListAll calls this instance made.
+	//
+	// ⚠️ It is incremented in ListAll itself, at the transport call, deliberately.
+	// A counter kept above a shared-fetch helper would report one logical fetch
+	// while two HTTP downloads still ran, and the keepalive's per-run measurement
+	// would read green on an unchanged daemon. nil means "not counting" — a
+	// zero-value client and every literal in a test keep working.
+	listAllCalls *atomic.Int64
+}
+
+// ListAllCalls reports how many ListAll calls this client made.
+//
+// It is the transport-level count a caller measures a window with: read it before
+// and after a keepalive run and the difference is the number of vault downloads
+// that run actually issued.
+func (c HTTPVaultAPIClient) ListAllCalls() int64 {
+	if c.listAllCalls == nil {
+		return 0
+	}
+	return c.listAllCalls.Load()
 }
 
 // GatewaySecretEnv names the environment variable carrying the shared gateway
@@ -171,6 +192,7 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 	return HTTPVaultAPIClient{
 		BaseURL:       baseURL,
 		GatewaySecret: os.Getenv(GatewaySecretEnv),
+		listAllCalls:  &atomic.Int64{},
 	}
 }
 
@@ -211,6 +233,9 @@ func (c HTTPVaultAPIClient) ListAll(
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	if c.listAllCalls != nil {
+		c.listAllCalls.Add(1)
 	}
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
