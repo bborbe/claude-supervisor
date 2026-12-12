@@ -104,6 +104,17 @@ type deferDateRequest struct {
 	// AsNow asks for `AsNow(value)` instead of a defer-state evaluation — the
 	// caller is parsing its own `--now` argument, not a page's `defer_date`.
 	AsNow bool `json:"as_now"`
+	// Parse asks for `ParseDeferDate(value)` — the raw `(instant, reason)` the
+	// Python exposes and `close-worker.py` uses, not the defer-state vocabulary.
+	Parse bool `json:"parse"`
+}
+
+// deferParseResult is one `parse` answer: `ok` mirrors the Python's "did it parse",
+// and `error` carries the reason when it did not.
+type deferParseResult struct {
+	OK      bool   `json:"ok"`
+	Instant string `json:"instant,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // runDeferDateBatch evaluates every request on stdin and writes one result per
@@ -124,6 +135,22 @@ func runDeferDateBatch(in io.Reader, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "defer-date: %v\n", err)
 			return 1
 		}
+		if request.Parse {
+			parsed, ok, err := pkg.ParseDeferDate(ctx, request.Value)
+			result := deferParseResult{OK: ok}
+			switch {
+			case err != nil:
+				result.Error = err.Error()
+			case ok:
+				result.Instant = parsed.Format(time.RFC3339)
+			}
+			if err := encoder.Encode(result); err != nil {
+				fmt.Fprintf(errOut, "defer-date: %v\n", err)
+				return 1
+			}
+			continue
+		}
+
 		if request.AsNow {
 			// An empty value is the caller's "now" — the Python's `as_now()` took no
 			// argument for that case, so a caller repointed at this verb keeps it.

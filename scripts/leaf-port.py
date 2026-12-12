@@ -44,6 +44,10 @@ def _now(today):
     """
     if today is None:
         return datetime.datetime.now().astimezone().isoformat()
+    # A `(y, m, d)` tuple is the suite's clock injection; `str()` of it is not a date.
+    if isinstance(today, (tuple, list)):
+        parts = [int(part) for part in today] + [1, 1, 0, 0, 0][len(today) - 1:]
+        return datetime.datetime(*parts[:6]).isoformat()
     return today.isoformat() if hasattr(today, "isoformat") else str(today)
 
 
@@ -154,7 +158,52 @@ def defer_state(value, today):
     if cached is None:
         cached = _batch("defer-date", [{"value": key[0], "now": now}])[0]
         _DEFER[key] = cached
-    return cached.get("state", "none"), cached.get("error", "")
+    state = cached.get("state", "none")
+    # The Python returns the parsed INSTANT for `deferred`/`due`, the reason for
+    # `invalid`, and None for `none` — not the error in every non-deferred case.
+    if state in ("deferred", "due") and cached.get("instant"):
+        return state, datetime.datetime.fromisoformat(cached["instant"])
+    if state == "invalid":
+        return state, cached.get("error")
+    return state, None
+
+
+def parse_defer_date(value):
+    """`defer_date.parse_defer_date(value)` → (datetime|None, reason|None).
+
+    The raw parse, not the defer-state vocabulary — `close-worker.py` compares the
+    instant itself against its own clock.
+    """
+    result = _batch("defer-date", [{"value": _text(value), "parse": True}])[0]
+    if result.get("ok"):
+        return datetime.datetime.fromisoformat(result["instant"]), None
+    return None, result.get("error")
+
+
+_STANDDOWN_TRUTHY = None
+
+
+def standdown_truthy():
+    """`standdown_order.TRUTHY` — the set the ordering rule treats as true."""
+    global _STANDDOWN_TRUTHY
+    if _STANDDOWN_TRUTHY is None:
+        proc = subprocess.run(
+            [LEAF_BIN, "standdown-order", "--constants"],
+            capture_output=True, text=True)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            raise RuntimeError("standdown-order --constants: %s" % (
+                detail[-1] if detail else "exit %d" % proc.returncode))
+        _STANDDOWN_TRUTHY = set(json.loads(proc.stdout)["truthy"])
+    return _STANDDOWN_TRUTHY
+
+
+def parse_instant(value):
+    """`standdown_order.parse_instant(value)` → datetime|None."""
+    result = _batch("standdown-order", [{"value": _text(value), "parse_instant": True}])[0]
+    if result.get("ok"):
+        return datetime.datetime.fromisoformat(result["instant"])
+    return None
 
 
 def display(value):

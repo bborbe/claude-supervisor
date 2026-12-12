@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -44,12 +45,21 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 	file := fs.String("file", "", "page whose frontmatter block is read")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 	batch := fs.Bool("batch", false, "read newline-delimited JSON requests from stdin")
+	constants := fs.Bool("constants", false, "emit the rule's own truthy set")
 
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
 	if *batch {
 		return runStanddownOrderBatch(os.Stdin, out, errOut)
+	}
+	if *constants {
+		if err := json.NewEncoder(out).Encode(
+			map[string]any{"truthy": pkg.StanddownTruthy()}); err != nil {
+			fmt.Fprintf(errOut, "standdown-order: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if *file == "" {
 		fmt.Fprintln(errOut, "usage: claude-wrapper standdown-order --file <path> [--json]")
@@ -73,6 +83,17 @@ func runStanddownOrder(argv []string, out, errOut io.Writer) int {
 // standdownOrderRequest is one line of a `--batch` stream.
 type standdownOrderRequest struct {
 	Block string `json:"block"`
+	Value string `json:"value"`
+	// ParseInstant asks for `ParseInstant(value)` instead of a stop verdict —
+	// `close-worker.py` applies the ordering rule to its own flat dict and needs
+	// the instant parse, not `IsStopped` on a block.
+	ParseInstant bool `json:"parse_instant"`
+}
+
+// standdownParseResult is one `parse_instant` answer.
+type standdownParseResult struct {
+	OK      bool   `json:"ok"`
+	Instant string `json:"instant,omitempty"`
 }
 
 // runStanddownOrderBatch evaluates every request on stdin and writes one result
@@ -92,6 +113,18 @@ func runStanddownOrderBatch(in io.Reader, out, errOut io.Writer) int {
 		if err := json.Unmarshal([]byte(line), &request); err != nil {
 			fmt.Fprintf(errOut, "standdown-order: %v\n", err)
 			return 1
+		}
+		if request.ParseInstant {
+			instant, ok := pkg.ParseInstant(request.Value)
+			parsed := standdownParseResult{OK: ok}
+			if ok {
+				parsed.Instant = instant.Format(time.RFC3339)
+			}
+			if err := encoder.Encode(parsed); err != nil {
+				fmt.Fprintf(errOut, "standdown-order: %v\n", err)
+				return 1
+			}
+			continue
 		}
 		block := request.Block
 		if err := encoder.Encode(standdownOrderResult{Skip: pkg.IsStopped(&block)}); err != nil {

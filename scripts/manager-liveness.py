@@ -915,11 +915,11 @@ def _load_sibling(filename: str):
     return mod
 
 
-#: The one `defer_date` parser (`defer-date.py`) and the one flat frontmatter reader
-#: (`close-worker.py`'s). Loaded rather than re-implemented: a second slice of the scalar
-#: is exactly the class `defer-date.py` exists to prevent, and `close-worker.py` is
-#: import-safe (module constants only, `main` behind a `__name__` guard).
-_defer_date = _load_sibling("defer-date.py")
+#: The one `defer_date` parser (`claude-wrapper defer-date`) and the one flat frontmatter
+#: reader (`close-worker.py`'s). Loaded rather than re-implemented: a second slice of the
+#: scalar is exactly the class the shared parser exists to prevent, and `close-worker.py`
+#: is import-safe (module constants only, `main` behind a `__name__` guard).
+_defer_date = _load_sibling("leaf-port.py")
 _close_worker = _load_sibling("close-worker.py")
 #: The fleet tier's registration writer. `--arm --branch fleet` writes the record
 #: `answer-path-check.py` gates every headless spawn on, so an arm can no longer leave a
