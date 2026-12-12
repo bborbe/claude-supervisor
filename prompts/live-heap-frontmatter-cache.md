@@ -12,7 +12,7 @@ status: draft
 - Under the daemon's memory limit that retention drags the GC target down to the live set, so the runtime collects continuously instead of on allocation growth.
 - The cache stays; only what it retains changes.
 - A page served from the cache returns the same shape as a page read fresh, so a caller cannot see whether it hit or missed.
-- A future caller that needs a fourth key gets a compile-time-free but test-visible failure rather than a silent empty value.
+- A future caller that needs a fourth key fails a test naming the missing key, instead of silently reading an empty value — the scan covers the two known consumers, so a consumer added in a third file still needs the key added here.
 - Existing behaviour, timing and hit-rate are unchanged.
 </summary>
 
@@ -55,10 +55,11 @@ Measured on the live daemon (2026-12-12, `inuse_space` heap profile, pid 578): t
 
 7. Tests, in `pkg/frontmatter_cache_test.go` (Ginkgo/Gomega, matching the existing specs):
    - A page carrying a key outside the retained set returns that key as absent — both on the first (miss) read and on the second (hit) read, asserted in one spec so a divergence between the two paths fails.
+   - A retained key the page does not carry is **absent** from the returned map, not present with an empty string — that is the distinction `retainFrontmatterKeys` introduces and nothing else pins it.
    - The three retained keys still return their values on both reads.
    - The existing specs must pass unchanged; they assert `fields["status"]`, which stays retained.
 
-8. Boundary test — the cache sits between `readFrontmatter` and two consumers, and the compiler cannot see that a consumer's key is missing from `cachedFrontmatterKeys`. Add one spec that pins the contract mechanically: parse the two consumer files for the frontmatter keys they index (`fields["..."]`) and assert every key found is in `cachedFrontmatterKeys`. Read the files from the repo relative paths `pkg/terminal_task.go` and `pkg/keepalive_page_source.go`; fail with the missing key named. A future consumer that reads a new key then fails a test instead of silently reading "".
+8. Boundary test — the cache sits between `readFrontmatter` and two consumers, and the compiler cannot see that a consumer's key is missing from `cachedFrontmatterKeys`. Add one spec that pins the contract mechanically: parse the two consumer files for the frontmatter keys they index (`fields["..."]`) and assert every key found is in `cachedFrontmatterKeys`. Read the files as `terminal_task.go` and `keepalive_page_source.go` — **relative to the package directory, not `pkg/…`**: `go test` runs a package's specs with the package dir as the working directory, so a `pkg/`-prefixed path fails on open. Fail with the missing key named. A future consumer that reads a new key then fails a test instead of silently reading "".
 
 9. Before finishing: re-run `<verification>` and confirm it passes, and walk requirements 1–8 against the change.
 </requirements>
@@ -73,5 +74,7 @@ Measured on the live daemon (2026-12-12, `inuse_space` heap profile, pid 578): t
 </constraints>
 
 <verification>
-ROOTDIR=/workspace make precommit
+make precommit-go
 </verification>
+
+Note for the reader: `make precommit` does NOT run the Go suite in this repo — `go-test` is folded into `precommit-go` only, so a `precommit` here would pass whatever `pkg/` does. `precommit-go` runs `tidy` / `format` / `lint` / `go test -count=1 ./...`.
