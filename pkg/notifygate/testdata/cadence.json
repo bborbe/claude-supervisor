@@ -1,0 +1,372 @@
+{
+  "commit": [
+    {
+      "current": {
+        "mine-open": {
+          "owner": "o",
+          "session": "s",
+          "text": "t"
+        }
+      },
+      "file": "{\n  \"foreign\": {\n    \"deliveries\": 1,\n    \"escalatedBy\": \"other\",\n    \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"\n  },\n  \"fresh\": {\n    \"deliveries\": 1,\n    \"escalatedBy\": \"me\",\n    \"firstRaisedAt\": \"2026-12-12T05:00:00Z\"\n  },\n  \"mine-open\": {\n    \"deliveries\": 2,\n    \"escalatedBy\": \"me\",\n    \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"\n  },\n  \"ownerless\": {\n    \"deliveries\": 1,\n    \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"\n  }\n}",
+      "kept": {
+        "foreign": {
+          "deliveries": 1,
+          "escalatedBy": "other",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        },
+        "fresh": {
+          "deliveries": 1,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T05:00:00Z"
+        },
+        "mine-open": {
+          "deliveries": 2,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        },
+        "ownerless": {
+          "deliveries": 1,
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      },
+      "label": "prunes this sweep's cleared gate, keeps the foreign and ownerless ones",
+      "ledger": {
+        "foreign": {
+          "deliveries": 1,
+          "escalatedBy": "other",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        },
+        "mine-cleared": {
+          "deliveries": 2,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        },
+        "mine-open": {
+          "deliveries": 1,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        },
+        "ownerless": {
+          "deliveries": 1,
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      },
+      "me": "me",
+      "updates": {
+        "fresh": {
+          "deliveries": 1,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T05:00:00Z"
+        },
+        "mine-open": {
+          "deliveries": 2,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      }
+    },
+    {
+      "current": {},
+      "file": "{}",
+      "kept": {},
+      "label": "an empty sweep writes an empty ledger",
+      "ledger": {},
+      "me": "me",
+      "updates": {}
+    }
+  ],
+  "decide": [
+    {
+      "entry": null,
+      "label": "first sight",
+      "out": true
+    },
+    {
+      "entry": {
+        "deliveries": 1,
+        "firstRaisedAt": "2026-12-12T04:59:00Z"
+      },
+      "label": "1 delivery, 60s elapsed",
+      "out": false
+    },
+    {
+      "entry": {
+        "deliveries": 1,
+        "firstRaisedAt": "2026-12-12T03:59:00Z"
+      },
+      "label": "1 delivery, 3660s elapsed",
+      "out": true
+    },
+    {
+      "entry": {
+        "deliveries": 1,
+        "firstRaisedAt": "2026-12-12T03:00:00Z"
+      },
+      "label": "1 delivery, exactly 7200s",
+      "out": true
+    },
+    {
+      "entry": {
+        "deliveries": 2,
+        "firstRaisedAt": "2026-12-12T01:00:00Z"
+      },
+      "label": "2 deliveries, 14400s elapsed",
+      "out": true
+    },
+    {
+      "entry": {
+        "deliveries": 2,
+        "firstRaisedAt": "2026-12-12T01:00:01Z"
+      },
+      "label": "2 deliveries, 14399s elapsed",
+      "out": false
+    },
+    {
+      "entry": {
+        "deliveries": 3,
+        "firstRaisedAt": "2026-01-01T00:00:00Z"
+      },
+      "label": "3 deliveries, capped",
+      "out": false
+    }
+  ],
+  "gate_key": [
+    {
+      "out": "sess-1\u001fthe gate is open",
+      "owner": "sess-1",
+      "text": "the gate is open"
+    },
+    {
+      "out": "sess-1\u001fthe gate is open",
+      "owner": "  sess-1  ",
+      "text": "the  gate\tis open"
+    },
+    {
+      "out": "pane:3\u001fx",
+      "owner": "pane:3",
+      "text": "x"
+    },
+    {
+      "out": "\u001f",
+      "owner": "",
+      "text": ""
+    }
+  ],
+  "ledger_path": [
+    {
+      "layer": "fleet",
+      "out": "/Users/bborbe/.claude/state/gate-notifications-fleet.json",
+      "override": null
+    },
+    {
+      "layer": "worker",
+      "out": "/Users/bborbe/.claude/state/gate-notifications-worker.json",
+      "override": null
+    },
+    {
+      "layer": "fleet",
+      "out": "/tmp/custom.json",
+      "override": "/tmp/custom.json"
+    }
+  ],
+  "load_ledger": [
+    {
+      "body": null,
+      "label": "missing file",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "not json",
+      "label": "corrupt json",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "[1, 2, 3]",
+      "label": "a json list",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "\"hello\"",
+      "label": "a json string",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k1\": {\"deliveries\": 1, \"firstRaisedAt\": \"2026-12-12T01:00:00Z\", \"escalatedBy\": \"me\"}}",
+      "label": "a good ledger",
+      "ok": true,
+      "out": {
+        "k1": {
+          "deliveries": 1,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      }
+    },
+    {
+      "body": "{\"k1\": {\"deliveries\": 1, \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"}, \"bad\": {\"deliveries\": 0, \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"}, \"worse\": {\"deliveries\": 2, \"firstRaisedAt\": \"nope\"}}",
+      "label": "shape-malformed entries dropped",
+      "ok": true,
+      "out": {
+        "k1": {
+          "deliveries": 1,
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      }
+    },
+    {
+      "body": "{\"k\": {\"deliveries\": \"1\", \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"}}",
+      "label": "a deliveries that is a string",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": {\"deliveries\": true, \"firstRaisedAt\": \"2026-12-12T01:00:00Z\"}}",
+      "label": "a deliveries that is a bool",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": {\"firstRaisedAt\": \"2026-12-12T01:00:00Z\"}}",
+      "label": "a missing deliveries",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": {\"deliveries\": 1}}",
+      "label": "a missing firstRaisedAt",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": [1, 2]}",
+      "label": "an entry that is a list",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": \"nope\"}",
+      "label": "an entry that is a string",
+      "ok": true,
+      "out": {}
+    },
+    {
+      "body": "{\"k\": {\"deliveries\": 2, \"firstRaisedAt\": \"2026-12-12T01:00:00Z\", \"escalatedBy\": \"me\"}}",
+      "label": "an escalatedBy-only entry",
+      "ok": true,
+      "out": {
+        "k": {
+          "deliveries": 2,
+          "escalatedBy": "me",
+          "firstRaisedAt": "2026-12-12T01:00:00Z"
+        }
+      }
+    }
+  ],
+  "normalise": [
+    {
+      "in": "plain text",
+      "out": "plain text"
+    },
+    {
+      "in": "  leading and trailing  ",
+      "out": "leading and trailing"
+    },
+    {
+      "in": "two\tspaces\tand\ttabs",
+      "out": "two spaces and tabs"
+    },
+    {
+      "in": "line\nbreaks\r\nand\nruns",
+      "out": "line breaks and runs"
+    },
+    {
+      "in": "",
+      "out": ""
+    },
+    {
+      "in": "   ",
+      "out": ""
+    },
+    {
+      "in": "a  b   c",
+      "out": "a b c"
+    },
+    {
+      "in": "an em dash \u2014 and a quote",
+      "out": "an em dash \u2014 and a quote"
+    }
+  ],
+  "owned_by_this_sweep": [
+    {
+      "entry": {
+        "escalatedBy": "me"
+      },
+      "me": "me",
+      "out": true
+    },
+    {
+      "entry": {
+        "escalatedBy": "other"
+      },
+      "me": "me",
+      "out": false
+    },
+    {
+      "entry": {},
+      "me": "me",
+      "out": false
+    },
+    {
+      "entry": {
+        "escalatedBy": ""
+      },
+      "me": "me",
+      "out": false
+    },
+    {
+      "entry": {
+        "escalatedBy": ""
+      },
+      "me": "",
+      "out": false
+    },
+    {
+      "entry": {
+        "escalatedBy": "me"
+      },
+      "me": "",
+      "out": false
+    }
+  ],
+  "parse_time": [
+    {
+      "epoch": 1797037200,
+      "formatted": "2026-12-12T01:00:00Z",
+      "in": "2026-12-12T01:00:00Z",
+      "ok": true
+    },
+    {
+      "epoch": 1767225600,
+      "formatted": "2026-01-01T00:00:00Z",
+      "in": "2026-01-01T00:00:00Z",
+      "ok": true
+    },
+    {
+      "in": "not a time",
+      "ok": false
+    },
+    {
+      "in": "",
+      "ok": false
+    },
+    {
+      "in": "2026-12-12 01:00:00",
+      "ok": false
+    }
+  ]
+}
