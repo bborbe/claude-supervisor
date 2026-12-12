@@ -7,24 +7,15 @@ package pkg
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// answerPathTestScript is the probe path the fixtures wire. It matches no real
-// file: the runner is a fake, and a real path would invite a spec that silently
-// depends on the operator's marketplace clone.
-const answerPathTestScript = "/scripts/answer-path-check.py"
-
-// withAnswerPath wires the answer-path guard to a probe that PASSES, so a spec
+// withAnswerPath wires the answer-path guard to a checker that PASSES, so a spec
 // about some other headless guard is not refused by this one.
 func withAnswerPath(server *RosterToolServer) *RosterToolServer {
-	server.Scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-		answerPathTestScript: {ExitCode: 0},
-	}}
-	server.AnswerPathScript = answerPathTestScript
+	server.AnswerPathCheck = func(string) (bool, string) { return true, "" }
 	return server
 }
 
@@ -45,21 +36,18 @@ var _ = ginkgo.Describe("RosterToolServer answer-path guard on the live spawn pa
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		supervisor = &toolSupervisor{live: make(chan Event, 64)}
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			answerPathTestScript: {ExitCode: 0},
-		}}
-		server = &RosterToolServer{
-			Supervisor:       supervisor,
-			Spawner:          &fakeSpawner{},
-			Scripts:          scripts,
-			AnswerPathScript: answerPathTestScript,
-		}
+		scripts = &fakeScriptRunner{results: map[string]ScriptResult{}}
+		server = withAnswerPath(&RosterToolServer{
+			Supervisor: supervisor,
+			Spawner:    &fakeSpawner{},
+			Scripts:    scripts,
+		})
 	})
 
 	// SC1 — a session whose probe reads non-OK is refused, and the refusal names
 	// the condition. Before the guard existed this same call returned a session id.
 	ginkgo.It("refuses a headless spawn when the probe reads LAPSED", func() {
-		scripts.results[answerPathTestScript] = ScriptResult{ExitCode: 1, Stdout: lapsedProbe}
+		server.AnswerPathCheck = func(string) (bool, string) { return false, lapsedProbe }
 
 		_, err := server.spawnAgent(ctx,
 			json.RawMessage(`{"interactive":false,"cwd":"/tmp","prompt":"go"}`),
@@ -85,20 +73,24 @@ var _ = ginkgo.Describe("RosterToolServer answer-path guard on the live spawn pa
 		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
 	})
 
-	// SC3 — it calls the probe, with the caller's session id, never a
-	// re-implementation of the verdict.
-	ginkgo.It("invokes the configured probe with the caller's session id", func() {
+	// SC3 — it asks the checker with the caller's session id, and never
+	// re-implements the verdict itself.
+	ginkgo.It("asks the checker with the caller's session id", func() {
+		var asked []string
+		server.AnswerPathCheck = func(sessionID string) (bool, string) {
+			asked = append(asked, sessionID)
+			return true, ""
+		}
+
 		_, err := server.spawnAgent(ctx,
 			json.RawMessage(`{"interactive":false,"cwd":"/tmp","prompt":"go"}`),
 			"armed-session")
 		gomega.Expect(err).To(gomega.BeNil())
-
-		gomega.Expect(scripts.calls).To(gomega.ContainElement(
-			[]string{openPython, answerPathTestScript, "--session-id", "armed-session"},
-		))
+		gomega.Expect(asked).To(gomega.Equal([]string{"armed-session"}))
 	})
 
-	// Every branch refuses: an unwired probe must not open an unguarded worker.
+	// Every branch refuses: a checker that answers "no" — or answers nothing —
+	// must not open an unguarded worker.
 	ginkgo.DescribeTable("refuses rather than opening an unguarded worker",
 		func(sessionID string, mutate func(*RosterToolServer)) {
 			mutate(server)
@@ -108,18 +100,15 @@ var _ = ginkgo.Describe("RosterToolServer answer-path guard on the live spawn pa
 			gomega.Expect(err).NotTo(gomega.BeNil())
 			gomega.Expect(supervisor.spawned).To(gomega.BeEmpty())
 		},
-		ginkgo.Entry("probe not wired", "armed-session",
-			func(s *RosterToolServer) { s.Scripts = nil }),
-		ginkgo.Entry("probe path empty", "armed-session",
-			func(s *RosterToolServer) { s.AnswerPathScript = "" }),
+		ginkgo.Entry("checker refuses with a reason", "armed-session",
+			func(s *RosterToolServer) {
+				s.AnswerPathCheck = func(string) (bool, string) { return false, lapsedProbe }
+			}),
+		ginkgo.Entry("checker refuses without naming a condition", "armed-session",
+			func(s *RosterToolServer) {
+				s.AnswerPathCheck = func(string) (bool, string) { return false, "  " }
+			}),
 		ginkgo.Entry("no caller session id", "",
 			func(s *RosterToolServer) {}),
-		ginkgo.Entry("probe cannot run", "armed-session",
-			func(s *RosterToolServer) {
-				s.Scripts = &fakeScriptRunner{
-					results: map[string]ScriptResult{answerPathTestScript: {}},
-					errs:    map[string]error{answerPathTestScript: stderrors.New("boom")},
-				}
-			}),
 	)
 })
