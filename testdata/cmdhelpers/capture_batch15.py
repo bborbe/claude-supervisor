@@ -123,7 +123,12 @@ def build_case(name, tasks, records, verdicts, extra_args=None, registry_missing
                 # registry. Only the seeded ids can ever match a task in this temp tree,
                 # so the rest is machine state and must not enter the fixture.
                 seeded = {sid.lower() for sid, _ in records}
-                live = [row for row in json.loads(oracle.stdout)
+                # ⚠️ Projected to the two fields the port actually reads. The oracle's
+                # record carries a dozen more (pid, status, cwd, degraded, …), and storing
+                # them would imply a consumption that does not exist — the Go seam decodes
+                # `sessionId` and `alive` and nothing else.
+                live = [{"sessionId": row.get("sessionId"), "alive": row.get("alive")}
+                        for row in json.loads(oracle.stdout)
                         if (row.get("sessionId") or "").lower() in seeded]
             except ValueError:
                 live = []

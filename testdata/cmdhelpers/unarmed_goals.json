@@ -16,17 +16,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -54,17 +44,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -91,17 +71,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -128,17 +98,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -165,17 +125,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -202,17 +152,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {},
@@ -237,17 +177,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {},
@@ -272,17 +202,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -310,17 +230,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -350,17 +260,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -388,17 +288,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
@@ -465,17 +355,7 @@
     "live": [
       {
         "sessionId": "11111111-1111-4111-8111-111111111111",
-        "pid": 9805,
-        "status": "busy",
-        "name": "capture",
-        "formerNames": [],
-        "cwd": "/Users/bborbe/Documents/workspaces/claude-supervisor-unarmed-goals",
-        "nameSource": "",
-        "alive": true,
-        "source": "none",
-        "state": "unstamped",
-        "age_seconds": null,
-        "degraded": true
+        "alive": true
       }
     ],
     "state": {
