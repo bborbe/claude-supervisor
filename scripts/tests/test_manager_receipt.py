@@ -1504,11 +1504,30 @@ class KeepAliveVerdicts(unittest.TestCase):
         # A topic round owes TOPIC_STEPS (no `drive`), so it is judged with `--tier topic`.
         return self.cli("--check", "--topic", self.topic, "--tier", "topic")
 
+    def ledger_path(self):
+        """Where `pkg.TopicKeepaliveStore` keeps this vault's goal ledger."""
+        return os.path.join(self.resumes.name, "private-personal",
+                            "goal--auto-merge-trust-gated-prs.json")
+
     def resume_stamp(self, epoch, session="sid-1"):
-        """The stamp `topic-keepalive.py --record-resume` writes — via its own `record()`."""
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], epoch, session)
+        """The ledger `pkg.TopicKeepaliveStore.RecordResume` writes — its own JSON shape.
+
+        Written directly at the store path, appending like the store does: the Python module
+        that used to write it is gone, and `manager-receipt.py` proves the stamp through
+        `claude-wrapper keepalive-resumes`, so the fixture is the Go store's document rather
+        than a second copy of its writer.
+        """
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        try:
+            with open(p, encoding="utf-8") as fh:
+                document = json.load(fh)
+        except (OSError, ValueError):
+            document = {"resumes": [], "sessions": []}
+        document.setdefault("resumes", []).append(epoch)
+        document.setdefault("sessions", []).append([epoch, session])
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(document, fh)
 
     def spawn_line(self, session, epoch):
         """The `kind=spawn` line `session-exit-record.py` writes for a relaunched pane."""
@@ -1569,18 +1588,11 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.full_round()
         self.verdict()
         self.outcome("executed")
-        p = self.m.keepalive_module().state_path(self.VAULT, self.GOAL, "goal")
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             json.dump({"resumes": [time.time()]}, fh)
         self.assertEqual(self.check()[0], self.m.EXIT_SKIPPED)
-
-    def test_the_cap_still_reads_the_resumes_list(self):
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], time.time() - 10, "a")
-        km.record(p, km.load_resumes(p), time.time(), "b")
-        self.assertEqual(len(km.load_resumes(p)), 2)
-        self.assertEqual([s for _t, s in km.load_sessions(p)], ["a", "b"])
 
     def test_a_stamp_from_before_the_round_does_not_count(self):
         self.full_round()
@@ -1785,9 +1797,14 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.assertIn("not recorded", err.getvalue())
 
     def test_probe_and_receipt_agree_on_the_resume_path(self):
+        # The Python probe writes at `state_path`; the receipt proves the stamp through the
+        # Go helper. One store, one path — a stamp the probe wrote must be the one the
+        # receipt reads.
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        self.assertEqual(k.state_path(self.VAULT, self.GOAL, "goal"),
-                         self.m.keepalive_module().resume_path(self.VAULT, self.GOAL, "goal"))
+        p = k.state_path(self.VAULT, self.GOAL, "goal")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"resumes": [1.0], "sessions": [[1.0, "sid-1"]]}, fh)
+        self.assertEqual(self.m.keepalive_resume_rows(self.VAULT, self.GOAL), [(1.0, "sid-1")])
 
     def test_a_symlinked_vault_spelling_is_the_same_store(self):
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
