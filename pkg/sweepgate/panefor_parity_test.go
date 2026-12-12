@@ -102,19 +102,18 @@ var _ = ginkgo.Describe("PaneForMaps", func() {
 		registry, registryOK := paneForRegistryNames()
 		gomega.Expect(registryOK).To(gomega.BeTrue())
 
-		mutated := paneForMutatedListing(ginkgo.GinkgoT().TempDir(), "7", "42", "◐ Sample Task")
+		mutated := paneForMutatedListing("7", "42", "◐ Sample Task")
 		pane, reason := PaneForMaps("bbbbbbbb", registry, true, mutated, PaneReadOK, nil)
 		gomega.Expect(reason).To(gomega.BeEmpty())
 		gomega.Expect(pane).To(gomega.Equal("42"))
 	})
 
 	ginkgo.It("tracks a renamed session and a renamed pane title", func() {
-		dir := ginkgo.GinkgoT().TempDir()
 		registry, registryOK := paneForRegistryNames()
 		gomega.Expect(registryOK).To(gomega.BeTrue())
 		registry["bbbbbbbb-2222-4000-8000-000000000002"] = "Fresh Name"
 
-		mutated := paneForMutatedListing(dir, "7", "55", "◐ Fresh Name")
+		mutated := paneForMutatedListing("7", "55", "◐ Fresh Name")
 		pane, reason := PaneForMaps("bbbbbbbb", registry, true, mutated, PaneReadOK, nil)
 		gomega.Expect(reason).To(gomega.BeEmpty())
 		gomega.Expect(pane).To(gomega.Equal("55"))
@@ -123,7 +122,7 @@ var _ = ginkgo.Describe("PaneForMaps", func() {
 	ginkgo.It("refuses a session whose pane title moved and whose records are gone", func() {
 		registry, registryOK := paneForRegistryNames()
 		gomega.Expect(registryOK).To(gomega.BeTrue())
-		mutated := paneForMutatedListing(ginkgo.GinkgoT().TempDir(), "7", "42", "◐ Somewhere Else")
+		mutated := paneForMutatedListing("7", "42", "◐ Somewhere Else")
 		pane, reason := PaneForMaps("bbbbbbbb", registry, true, mutated, PaneReadOK, nil)
 		gomega.Expect(pane).To(gomega.BeEmpty())
 		gomega.Expect(reason).To(gomega.ContainSubstring("no pane resolves"))
@@ -132,7 +131,7 @@ var _ = ginkgo.Describe("PaneForMaps", func() {
 
 // paneForMutatedListing rewrites the captured listing with one row's id and title
 // replaced, and returns it parsed — the mutation the anti-laziness control reads.
-func paneForMutatedListing(dir, fromID, toID, toTitle string) map[string]Pane {
+func paneForMutatedListing(fromID, toID, toTitle string) map[string]Pane {
 	raw, err := os.ReadFile(filepath.Join(paneForGoldenDir, "panes.json"))
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -151,8 +150,6 @@ func paneForMutatedListing(dir, fromID, toID, toTitle string) map[string]Pane {
 
 	rewritten, err := json.Marshal(rows)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	path := filepath.Join(dir, "panes.json")
-	gomega.Expect(os.WriteFile(path, rewritten, 0o600)).To(gomega.Succeed())
 	panes, failure := ParseWeztermListing(rewritten)
 	gomega.Expect(failure).To(gomega.Equal(PaneReadOK))
 	return panes

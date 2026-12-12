@@ -27,6 +27,7 @@ package sweepgate
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,7 +212,7 @@ func PaneForMaps(
 	}
 
 	if name == "" {
-		return "", "pane-for: session " + first8(full) + " is live but carries no name, " +
+		return "", "pane-for: session " + shortSessionID(full) + " is live but carries no name, " +
 			"and its recorded pane " + orNone(recorded) + " is gone"
 	}
 	hits := make([]string, 0, 1)
@@ -225,11 +226,11 @@ func PaneForMaps(
 		return hits[0], ""
 	}
 	if len(hits) == 0 {
-		return "", "pane-for: session " + first8(full) + " is live but no pane resolves — " +
+		return "", "pane-for: session " + shortSessionID(full) + " is live but no pane resolves — " +
 			"recorded pane " + orNone(recorded) + " is gone and no WezTerm pane is titled " +
 			pyRepr(name)
 	}
-	return "", "pane-for: session " + first8(full) + " is live but " + strconv.Itoa(len(hits)) +
+	return "", "pane-for: session " + shortSessionID(full) + " is live but " + strconv.Itoa(len(hits)) +
 		" WezTerm panes are titled " + pyRepr(name) + " — ambiguous"
 }
 
@@ -316,7 +317,10 @@ func weztermPanesOnce(
 		runCtx, weztermBinary(), "cli", "list", "--format", "json",
 	).Output()
 	if err != nil {
-		if runCtx.Err() != nil {
+		// Only OUR budget expiring is a timeout. A cancelled parent is not the mux
+		// being slow, and reporting it as such would send the operator to restart a
+		// healthy GUI.
+		if stderrors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return nil, PaneReadTimeout
 		}
 		return nil, PaneReadUnreadable
@@ -407,16 +411,6 @@ func (r *PaneResolver) Pane(ctx context.Context, sessionID string) (string, stri
 		r.panes, r.failure = list(ctx)
 	})
 	return PaneForMaps(sessionID, r.registry, r.registryOK, r.panes, r.failure, r.Records)
-}
-
-// first8 is the Python's `full[:8]`, used so a refusal names the session without
-// printing a full uuid.
-func first8(sessionID string) string {
-	runes := []rune(sessionID)
-	if len(runes) <= 8 {
-		return sessionID
-	}
-	return string(runes[:8])
 }
 
 // orNone renders an absent recorded pane the way the Python's `or "(none)"` does.
