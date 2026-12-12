@@ -102,7 +102,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	// recovery is the caller running the head. Synthesising a window here would describe a
 	// round that already ran — the exact false green the receipt exists to close.
 	if *requireReceipt {
-		if started, found := roundreadings.RoundStartedAt(*subject); !found || started <= 0 {
+		if _, open := roundreadings.RoundHeadOpen(*subject); !open {
 			fmt.Fprintf(errOut, "REFUSED: no receipt window open for %q — the round head "+
 				"(manager-receipt.py --start --topic %q) did not run this tick, so this "+
 				"leg's output could not be recorded against any round. Run the head, then "+

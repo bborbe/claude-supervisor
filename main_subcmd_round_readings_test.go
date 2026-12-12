@@ -153,6 +153,38 @@ var _ = ginkgo.Describe("round-readings head guard", func() {
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
 	})
 
+	// The stale-receipt shape the first cut of this guard missed (review 2026-12-12): the
+	// receipt persists across rounds, so a manager that skips `--start` on any tick after
+	// its first still finds the PREVIOUS round's positive `round_started_at`. Checking that
+	// number alone therefore passes on exactly the round the guard exists to catch. The
+	// discriminator is that `--start` clears `fields`, so a non-empty map is positive
+	// evidence no head ran this tick.
+	ginkgo.It("refuses on a stale receipt carrying a previous round's start", func() {
+		root, tracked, outPath := fixture()
+		receipts := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("MANAGER_RECEIPT_STATE_DIR", receipts)
+
+		stale := filepath.Join(receipts, roundreadings.Slug("head-guard-spec")+".json")
+		gomega.Expect(os.WriteFile(stale, []byte(
+			`{"round_started_at": 1797104722.43, "window_started_at": 1797104000.0,`+
+				` "fields": {"sweep": "/tmp/x.sweep", "drive": "/tmp/x.drive"}}`), 0o600)).
+			To(gomega.Succeed())
+
+		var stdout, stderr bytes.Buffer
+		code := runRoundReadings([]string{
+			"--subject", "head-guard-spec",
+			"--tracked", tracked,
+			"--vault", root,
+			"--out", outPath,
+			"--require-receipt",
+		}, &stdout, &stderr)
+
+		gomega.Expect(code).To(gomega.Equal(roundreadings.ExitRefused))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("REFUSED: no receipt window open"))
+		_, err := os.Stat(outPath)
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("writes the document once the round's head has opened the window", func() {
 		root, tracked, outPath := fixture()
 		receipts := ginkgo.GinkgoT().TempDir()
