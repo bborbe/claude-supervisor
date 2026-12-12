@@ -231,9 +231,15 @@ func keepaliveLister(
 	require, kind, cursorPath string,
 	logf func(string),
 ) *pkg.KeepaliveLister {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
+	// `require` and folderFor are no longer consulted: the page source lists
+	// through vault-api by KIND, which is the same vocabulary the endpoint uses,
+	// so there is no folder to resolve. The parameter stays because the caller
+	// still selects the folder and its absence is a real per-vault answer.
+	_ = require
 	return &pkg.KeepaliveLister{
-		Source: pkg.NewKeepalivePageSource(filtered, folderFor, logf, frontmatterCache),
+		Source: pkg.NewKeepalivePageSource(
+			filtered, kind, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), logf,
+		),
 		Cursor: pkg.NewKeepaliveCursorFile(cursorPath),
 		Kind:   kind,
 		Cap:    20,

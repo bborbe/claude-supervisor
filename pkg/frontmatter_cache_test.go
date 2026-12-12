@@ -151,7 +151,7 @@ var _ = ginkgo.Describe("FrontmatterCache", func() {
 	// parses nothing. Measured 2026-12-11: with the resolver alone cached,
 	// `readFrontmatter` was still 8.06 % of the daemon's CPU and 100 % of it came
 	// from the page source — this spec is what keeps the two on one cache.
-	ginkgo.It("shares one cache between the resolver and the page source", func() {
+	ginkgo.It("caches the resolver's reads; the page source parses nothing", func() {
 		write("a.md", "---\nstatus: completed\nclaude_session_id: "+sid+"\n---\n")
 		write("b.md", "---\nstatus: in_progress\nclaude_session_id: other\n---\n")
 		shared := NewFrontmatterCache(reader.read)
@@ -161,16 +161,19 @@ var _ = ginkgo.Describe("FrontmatterCache", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(reader.count()).To(gomega.Equal(2))
 
-		source := NewKeepalivePageSource(
-			[]Vault{{Name: "v"}},
-			func(context.Context, Vault) (string, error) { return dir, nil },
-			nil,
-			shared,
-		)
-		pages, err := source(ctx)
+		// The page source now lists through vault-api, so it reads no page at
+		// all — the shared cache it used to contend for is moot. This spec
+		// therefore asserts the direction that remains: a second resolve is
+		// served from the cache and parses nothing more.
+		_, err = resolver.Resolve(ctx, sid)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(pages).To(gomega.HaveLen(2))
-		// Served from the resolver's reads — no second parse of either page.
+		gomega.Expect(reader.count()).To(gomega.Equal(2))
+
+		pages, err := NewKeepalivePageSource(
+			[]Vault{{Name: "v"}}, "task", &fakeTaskLister{}, nil,
+		)(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(pages).To(gomega.BeEmpty())
 		gomega.Expect(reader.count()).To(gomega.Equal(2))
 	})
 })
