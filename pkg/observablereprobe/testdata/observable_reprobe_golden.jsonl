@@ -1,0 +1,41 @@
+{"case": "obs-empty", "fn": "observables", "text": "", "repo": "", "want": []}
+{"case": "obs-whitespace", "fn": "observables", "text": "   ", "repo": "", "want": []}
+{"case": "obs-url-full", "fn": "observables", "text": "see https://github.com/bborbe/nuke/pull/786", "repo": "", "want": [{"kind": "pr", "repo": "bborbe/nuke", "number": 786}]}
+{"case": "obs-url-schemeless", "fn": "observables", "text": "github.com/o/r/pull/12", "repo": "", "want": [{"kind": "pr", "repo": "o/r", "number": 12}]}
+{"case": "obs-url-fragment", "fn": "observables", "text": "github.com/o/r/pull/786#issuecomment-1", "repo": "", "want": [{"kind": "pr", "repo": "o/r", "number": 786}]}
+{"case": "obs-url-query-fragment", "fn": "observables", "text": "github.com/o/r/pull/786?diff=split#5", "repo": "", "want": [{"kind": "pr", "repo": "o/r", "number": 786}]}
+{"case": "obs-qualified", "fn": "observables", "text": "bborbe/claude-supervisor#786 MERGED", "repo": "", "want": [{"kind": "pr", "repo": "bborbe/claude-supervisor", "number": 786}]}
+{"case": "obs-bare-with-repo", "fn": "observables", "text": "PR #786 merged", "repo": "bborbe/nuke", "want": [{"kind": "pr", "repo": "", "number": 786}]}
+{"case": "obs-bare-no-repo", "fn": "observables", "text": "PR #786 merged", "repo": "", "want": [{"kind": "pr", "repo": "", "number": 786}]}
+{"case": "obs-mixed-bare-qualified", "fn": "observables", "text": "PR #786 merged and bborbe/nuke#536 reviewed", "repo": "", "want": [{"kind": "pr", "repo": "bborbe/nuke", "number": 536}, {"kind": "pr", "repo": "", "number": 786}]}
+{"case": "obs-dedup-resolved-target", "fn": "observables", "text": "PR #536 and bborbe/nuke#536", "repo": "bborbe/nuke", "want": [{"kind": "pr", "repo": "bborbe/nuke", "number": 536}]}
+{"case": "obs-same-number-two-repos", "fn": "observables", "text": "bborbe/nuke#536 and bborbe/claude-supervisor#536", "repo": "", "want": [{"kind": "pr", "repo": "bborbe/nuke", "number": 536}, {"kind": "pr", "repo": "bborbe/claude-supervisor", "number": 536}]}
+{"case": "obs-bare-hash", "fn": "observables", "text": "the fix landed at #123", "repo": "", "want": [{"kind": "pr", "repo": "", "number": 123}]}
+{"case": "obs-date-and-sha-not-observables", "fn": "observables", "text": "2026-11-11 head ee0fd9c", "repo": "", "want": []}
+{"case": "obs-pull-request-word", "fn": "observables", "text": "pull request 42 needs review", "repo": "o/r", "want": [{"kind": "pr", "repo": "", "number": 42}]}
+{"case": "obs-two-urls", "fn": "observables", "text": "a https://github.com/o/a/pull/1 b https://github.com/o/b/pull/2", "repo": "", "want": [{"kind": "pr", "repo": "o/a", "number": 1}, {"kind": "pr", "repo": "o/b", "number": 2}]}
+{"case": "field-present", "fn": "field", "data": {"state": "merged"}, "key": "state", "want": "MERGED", "want_error": false}
+{"case": "field-lower-and-padded", "fn": "field", "data": {"state": "  open  "}, "key": "state", "want": "OPEN", "want_error": false}
+{"case": "field-missing", "fn": "field", "data": {"state": "OPEN"}, "key": "reviewDecision", "want": "", "want_error": false}
+{"case": "field-none", "fn": "field", "data": {"state": null}, "key": "state", "want": "", "want_error": false}
+{"case": "field-int-raises", "fn": "field", "data": {"state": 123}, "key": "state", "want_error": true, "want_err": "non-string state in probe payload"}
+{"case": "field-dict-raises", "fn": "field", "data": {"state": {"x": 1}}, "key": "state", "want_error": true, "want_err": "non-string state in probe payload"}
+{"case": "one-merged", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": "MERGED"}}}, "repo": "", "want_verdict": "resumed", "want_reason": "o/r#1 MERGED"}
+{"case": "one-closed", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": "CLOSED"}}}, "repo": "", "want_verdict": "resumed", "want_reason": "o/r#1 CLOSED without merging"}
+{"case": "one-open-full", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": "OPEN", "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}}}, "repo": "", "want_verdict": "still-blocked", "want_reason": "o/r#1 OPEN · review APPROVED · merge CLEAN"}
+{"case": "one-open-missing-fields", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": "OPEN"}}}, "repo": "", "want_verdict": "still-blocked", "want_reason": "o/r#1 OPEN · review none · merge unknown"}
+{"case": "one-empty-state", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": ""}}}, "repo": "", "want_verdict": "still-blocked", "want_reason": "o/r#1 UNKNOWN · review none · merge unknown"}
+{"case": "one-no-repo-no-default", "fn": "one", "obs": {"kind": "pr", "repo": "", "number": 7}, "probe": {}, "repo": "", "want_verdict": "unprobeable", "want_reason": "PR #7 names no repo and none was given"}
+{"case": "one-probe-raises", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"error": "boom"}}, "repo": "", "want_verdict": "unprobeable", "want_reason": "o/r#1: probe failed (boom)"}
+{"case": "one-probe-raises-stderr", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"error": "boom", "stderr": "detail"}}, "repo": "", "want_verdict": "unprobeable", "want_reason": "o/r#1: probe failed (boom: detail)"}
+{"case": "one-non-string-state", "fn": "one", "obs": {"kind": "pr", "repo": "o/r", "number": 1}, "probe": {"o/r#1": {"data": {"state": 123}}}, "repo": "", "want_verdict": "unprobeable", "want_reason": "o/r#1: probe failed (non-string state in probe payload)"}
+{"case": "one-bare-resolved-by-default-repo", "fn": "one", "obs": {"kind": "pr", "repo": "", "number": 9}, "probe": {"o/r#9": {"data": {"state": "MERGED"}}}, "repo": "o/r", "want_verdict": "resumed", "want_reason": "o/r#9 MERGED"}
+{"case": "verdict-empty", "fn": "verdict", "observables": [], "probe": {}, "repo": "", "want_verdict": "unprobeable", "want_reason": "no probeable observable in the declaration"}
+{"case": "verdict-one-merged", "fn": "verdict", "observables": [{"kind": "pr", "repo": "o/r", "number": 1}], "probe": {"o/r#1": {"data": {"state": "MERGED"}}}, "repo": "", "want_verdict": "resumed", "want_reason": "o/r#1 MERGED"}
+{"case": "verdict-two-merged", "fn": "verdict", "observables": [{"kind": "pr", "repo": "o/a", "number": 1}, {"kind": "pr", "repo": "o/b", "number": 2}], "probe": {"o/a#1": {"data": {"state": "MERGED"}}, "o/b#2": {"data": {"state": "MERGED"}}}, "repo": "", "want_verdict": "resumed", "want_reason": "o/a#1 MERGED · o/b#2 MERGED"}
+{"case": "verdict-merged-then-open", "fn": "verdict", "observables": [{"kind": "pr", "repo": "o/a", "number": 1}, {"kind": "pr", "repo": "o/b", "number": 2}], "probe": {"o/a#1": {"data": {"state": "MERGED"}}, "o/b#2": {"data": {"state": "OPEN", "reviewDecision": "REVIEW_REQUIRED", "mergeStateStatus": "BLOCKED"}}}, "repo": "", "want_verdict": "still-blocked", "want_reason": "o/a#1 MERGED · o/b#2 OPEN · review REVIEW_REQUIRED · merge BLOCKED"}
+{"case": "verdict-merged-then-error", "fn": "verdict", "observables": [{"kind": "pr", "repo": "o/a", "number": 1}, {"kind": "pr", "repo": "o/b", "number": 2}], "probe": {"o/a#1": {"data": {"state": "MERGED"}}, "o/b#2": {"error": "boom"}}, "repo": "", "want_verdict": "unprobeable", "want_reason": "o/b#2: probe failed (boom)"}
+{"case": "verdict-open-then-error", "fn": "verdict", "observables": [{"kind": "pr", "repo": "o/a", "number": 1}, {"kind": "pr", "repo": "o/b", "number": 2}], "probe": {"o/a#1": {"data": {"state": "OPEN"}}, "o/b#2": {"error": "boom"}}, "repo": "", "want_verdict": "unprobeable", "want_reason": "o/b#2: probe failed (boom)"}
+{"case": "run-bad-repo", "fn": "run", "ends": "PR #1", "repo": "not-a-repo", "want_error": true, "want_rc": 2}
+{"case": "run-no-observable", "fn": "run", "ends": "nothing here", "repo": "", "want_error": false, "want_rc": 0, "want_verdict": "unprobeable", "want_reason": "no probeable observable in the declaration"}
+{"case": "run-bare-no-repo", "fn": "run", "ends": "PR #1", "repo": "", "want_error": false, "want_rc": 0, "want_verdict": "unprobeable", "want_reason": "PR #1 names no repo and none was given"}
