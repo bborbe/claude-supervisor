@@ -513,6 +513,7 @@ type answerPendingArgs struct {
 	RequestID string            `json:"request_id"`
 	Behavior  string            `json:"behavior"`
 	Answers   map[string]string `json:"answers"`
+	Message   string            `json:"message"`
 }
 
 // answerPending posts the caller's decision through the same Supervisor.Answer
@@ -525,9 +526,27 @@ func (s *MCPToolServer) answerPending(ctx context.Context, args json.RawMessage)
 	if body.SessionID == "" || body.RequestID == "" {
 		return "", errors.Errorf(ctx, "session_id and request_id are required")
 	}
-	answer := Answer{Kind: AnswerKindPermission, Behavior: body.Behavior}
-	if len(body.Answers) > 0 {
-		answer = Answer{Kind: AnswerKindQuestion, Answers: body.Answers}
+	// The park decides the kind, not the body's shape. A deny on a question park
+	// must carry the question kind or the registry refuses the mismatch, and a
+	// question park's deny is delivered as text — so a body-shaped kind would drop
+	// the answer exactly where `answer_permission` used to drop it.
+	var question *Question
+	if session, getErr := s.Supervisor.Get(ctx, body.SessionID); getErr == nil && session != nil {
+		question = session.Question
+	}
+	kind := answerKindFor(question)
+	if len(body.Answers) > 0 && question == nil {
+		// No readable park: fall back to the body's own shape, as before.
+		kind = AnswerKindQuestion
+	}
+	if refusal := QuestionSelectionRefusal(kind, body.Behavior, body.Answers, body.Message); refusal != "" {
+		return "", errors.Errorf(ctx, "answer_pending refused: %s", refusal)
+	}
+	answer := Answer{
+		Kind:     kind,
+		Behavior: body.Behavior,
+		Answers:  body.Answers,
+		Message:  QuestionDenyMessage(kind, body.Behavior, body.Answers, body.Message),
 	}
 	if answer.Kind == AnswerKindPermission && answer.Behavior == "" {
 		answer.Behavior = "allow"
@@ -541,13 +560,11 @@ func (s *MCPToolServer) answerPending(ctx context.Context, args json.RawMessage)
 	// A session this process cannot read is left to the answer path, which reports
 	// the missing request; a park it CAN read is classified, and a refusal stops the
 	// answer before it lands.
-	if answer.Kind == AnswerKindPermission {
-		if session, getErr := s.Supervisor.Get(ctx, body.SessionID); getErr == nil && session != nil {
-			if refusal := RefuseSettledAnswer(
-				ctx, s.TierGuard, session.Question, body.RequestID, body.SessionID,
-			); refusal != "" {
-				return "", errors.Errorf(ctx, "answer_pending refused: %s", refusal)
-			}
+	if answer.Kind == AnswerKindPermission && question != nil {
+		if refusal := RefuseSettledAnswer(
+			ctx, s.TierGuard, question, body.RequestID, body.SessionID,
+		); refusal != "" {
+			return "", errors.Errorf(ctx, "answer_pending refused: %s", refusal)
 		}
 	}
 	if err := s.Supervisor.Answer(ctx, body.SessionID, body.RequestID, answer); err != nil {
@@ -793,12 +810,18 @@ func toolDefinitions() []any {
 			"session_id"),
 		toolDef(ToolAnswerPending,
 			"Answer the request get_pending returned. Supply behavior (allow|deny) for a "+
-				"permission request, or answers (question text -> chosen label) for an AskUserQuestion.",
+				"permission request, or answers (question text -> chosen label) for an AskUserQuestion. "+
+				"On a question park a deny is delivered as text, so supply message as well or the "+
+				"worker receives the bare `denied by claude-wrapper`.",
 			map[string]any{
 				"session_id": stringProp("id of the session to answer"),
 				"request_id": stringProp("the pending request's id, from get_pending"),
 				"behavior":   stringProp("allow or deny, for a permission request"),
 				"answers":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+				"message": stringProp(
+					"Text the deny delivers to the worker, e.g. " +
+						"`Manager answer, via supervisor: <option>`.",
+				),
 			},
 			"session_id", "request_id"),
 		toolDef(ToolSetModel,

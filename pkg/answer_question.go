@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 	"log"
+	"sort"
+	"strings"
 )
 
 // answerKindFor reports the kind of the park a session holds, defaulting to a
@@ -18,27 +20,93 @@ func answerKindFor(question *Question) AnswerKind {
 	return AnswerKindPermission
 }
 
-// questionSelectionRefusal reports why an allow on a question park cannot be
+// QuestionSelectionRefusal reports why an answer to a question park cannot be
 // delivered, or "" when it can.
 //
-// A question allow with no selection is the defect this route exists to remove,
-// one step later: the child-side `questionVerdict` would marshal
+// Two shapes are refused, and both would otherwise report success for an answer
+// the child can never consume.
+//
+// An allow with no selection: the child-side `questionVerdict` would marshal
 // `{"answers": null}`, the child's schema check would reject it, and the worker
-// would stay parked while this call reported success. Refusing here makes that
-// visible to the manager instead of silently re-creating it.
-func questionSelectionRefusal(
+// would stay parked.
+//
+// A deny with neither a selection nor a message: a question park's deny is
+// delivered by `verdictForMessage`, not `questionVerdict`, so the answers map
+// never reaches the child — an empty message becomes the fixed
+// `denied by claude-wrapper`, and the worker is told it was refused with no
+// option and no provenance. That is the shape a manager's answer took before
+// this existed (measured 2026-12-11: a manager answered an AskUserQuestion with
+// `behavior: deny` plus `answers`, and the worker's tool_result was exactly
+// `denied by claude-wrapper`).
+func QuestionSelectionRefusal(
 	kind AnswerKind,
 	behavior string,
 	answers map[string]string,
+	message string,
 ) string {
-	if kind != AnswerKindQuestion || behavior != "allow" {
+	if kind != AnswerKindQuestion {
 		return ""
 	}
-	if len(answers) == 0 {
-		return "a question park needs `answers` keyed by question text — an allow " +
-			"without a selection delivers `answers: null` and the worker stays parked"
+	if behavior == "allow" {
+		if len(answers) == 0 {
+			return "a question park needs `answers` keyed by question text — an allow " +
+				"without a selection delivers `answers: null` and the worker stays parked"
+		}
+		return ""
+	}
+	if behavior == "deny" && QuestionDenyMessage(kind, behavior, answers, message) == "" {
+		return "a question park answered `deny` needs `answers` (the chosen label) or " +
+			"`message` (the text the worker reads) — a bare deny delivers " +
+			"`denied by claude-wrapper` with no option and no provenance prefix"
 	}
 	return ""
+}
+
+// QuestionDenyMessage is the text a question park's deny delivers.
+//
+// A question park answered `deny` takes the message arm: `verdictForAnswer`
+// sends every deny to `verdictForMessage`, so `answers` is dropped there. The
+// selection is therefore folded into the message, which is the only field the
+// child's tool_result can carry.
+//
+// An explicit message wins, because a caller that supplied the text has already
+// chosen its voice — the board path writes `Manager answer, via supervisor: …`
+// itself and must not gain a second prefix. The synthesized form carries the
+// manager prefix because `answer_permission` and `answer_pending` are
+// manager-only surfaces: a worker cannot reach them, and the operator answers on
+// the board instead.
+func QuestionDenyMessage(
+	kind AnswerKind,
+	behavior string,
+	answers map[string]string,
+	message string,
+) string {
+	if kind != AnswerKindQuestion || behavior != "deny" {
+		return message
+	}
+	if strings.TrimSpace(message) != "" {
+		return message
+	}
+	if len(answers) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(answers))
+	for key := range answers {
+		keys = append(keys, key)
+	}
+	// Sorted so a multi-question park renders the same labels in the same order
+	// on every answer, rather than in Go's map iteration order.
+	sort.Strings(keys)
+	labels := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if label := strings.TrimSpace(answers[key]); label != "" {
+			labels = append(labels, label)
+		}
+	}
+	if len(labels) == 0 {
+		return ""
+	}
+	return ManagerPrefix + " " + strings.Join(labels, ", ")
 }
 
 // recordQuestionAnswerer writes the answer marker a child's hook reads to
