@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the daemon now names the signal that ends it, and its pid at startup, so a restart is attributable from its own log.** `launchctl print` reports `last exit code = 0` for every graceful exit, so it cannot separate a deploy restart from a crash-free self-exit; establishing the cause meant reading the unified log, and when the sender left no trace the restart stayed unexplained (measured 2026-12-12: `runs = 31`, `last exit code = 0`, pid churn `10643 → 90923 → 62883`). `main` now builds its context from `signalContext`, which logs `claude-wrapper received signal SIGTERM (15) pid=<pid> — stopping` before draining, and the listener line carries `pid=` and `version=`. The sender is not exposed to a process, so naming the caller stays out of scope rather than being guessed at. Change set: `main.go`, `main_signal_test.go`, `CHANGELOG.md`. Task: 42ac6075-8fad-44e6-8d22-5bdbc943ce83
+
 ## v0.467.0
 
 - feat: port `owner.py`'s `_page_ownership` to `pkg` as `PageOwnership`, parity-pinned against 7 rows captured from the Python (own page, no session, missing page, sleeping loop, unreadable folder, unreadable page, topic page)
