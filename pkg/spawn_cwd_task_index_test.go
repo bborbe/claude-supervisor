@@ -101,7 +101,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, index, "s-1")
+			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Status).To(gomega.Equal("completed"))
 		})
@@ -119,7 +119,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "s-1"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, index, "s-1")
+			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Title).To(gomega.Equal("Later"))
 			gomega.Expect(ref.Vault).To(gomega.Equal("v2"))
@@ -135,7 +135,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, index, "s-1")).To(gomega.BeNil())
+			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")).To(gomega.BeNil())
 		})
 
 		ginkgo.It("falls back to the scan for an id the index does not hold", func() {
@@ -146,7 +146,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Other", Status: "in_progress", Vault: "v1", SessionID: "s-9"},
 			})
 
-			ref := TaskBySessionIDWithIndex(ctx, vaults, index, "s-1")
+			ref := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-1")
 			gomega.Expect(ref).NotTo(gomega.BeNil())
 			gomega.Expect(ref.Title).To(gomega.Equal("Anchored"))
 		})
@@ -163,7 +163,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 			})
 
 			scanned := TaskBySessionID(ctx, vaults, "dup")
-			indexed := TaskBySessionIDWithIndex(ctx, vaults, index, "dup")
+			indexed := TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "dup")
 			gomega.Expect(indexed).To(gomega.Equal(scanned))
 			gomega.Expect(indexed).NotTo(gomega.BeNil())
 			gomega.Expect(indexed.Title).To(gomega.Equal("Earlier"))
@@ -177,7 +177,7 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Ghost", Status: "in_progress", Vault: "v1", SessionID: "s-ghost"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, index, "s-ghost")).To(gomega.BeNil())
+			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "s-ghost")).To(gomega.BeNil())
 			gomega.Expect(TaskBySessionID(ctx, vaults, "s-ghost")).To(gomega.BeNil())
 		})
 
@@ -188,7 +188,15 @@ var _ = ginkgo.Describe("the session-id task index", func() {
 				{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 			})
 
-			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, index, "  ")).To(gomega.BeNil())
+			gomega.Expect(TaskBySessionIDWithIndex(ctx, vaults, holderFrom(index), "  ")).To(gomega.BeNil())
 		})
 	})
 })
+
+// holderFrom wraps an index in a fresh holder, so the slice-1 specs keep passing
+// a plain index while the production path passes the holder that also counts.
+func holderFrom(index TaskIndex) *TaskIndexHolder {
+	holder := &TaskIndexHolder{}
+	holder.Set(index)
+	return holder
+}
