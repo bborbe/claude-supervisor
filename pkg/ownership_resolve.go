@@ -248,6 +248,9 @@ func (p OwnershipProbes) withDefaults() OwnershipProbes {
 	if p.Registration == nil {
 		p.Registration = defaults.Registration
 	}
+	if p.PageLister == nil {
+		p.PageLister = defaults.PageLister
+	}
 	return p
 }
 

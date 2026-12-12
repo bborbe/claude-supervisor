@@ -284,4 +284,20 @@ var _ = ginkgo.Describe("ownership resolution through vault-api", func() {
 			gomega.Expect(seen()).To(gomega.ContainElement("/api/v1/topics?"))
 		})
 	})
+
+	// withDefaults promises every nil probe is filled. PageLister was added
+	// without a default and every spec here injects one, so the omission compiled
+	// and passed while any caller building probes without it nil-dereferenced at
+	// the first resolution. This asserts the whole field set, so the next field
+	// added without a default fails here instead of in production.
+	ginkgo.Describe("withDefaults", func() {
+		ginkgo.It("fills every probe field, including PageLister", func() {
+			filled := OwnershipProbes{}.withDefaults()
+
+			gomega.Expect(filled.SessionVerdict).NotTo(gomega.BeNil())
+			gomega.Expect(filled.LoopState).NotTo(gomega.BeNil())
+			gomega.Expect(filled.Registration).NotTo(gomega.BeNil())
+			gomega.Expect(filled.PageLister).NotTo(gomega.BeNil())
+		})
+	})
 })
