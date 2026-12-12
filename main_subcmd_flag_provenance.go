@@ -51,12 +51,16 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 	kind := fs.String("kind", "task", "row kind: task, goal or topic")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 	batch := fs.Bool("batch", false, "read newline-delimited JSON requests from stdin")
+	constants := fs.Bool("constants", false, "emit the rule's own sets instead of a verdict")
 
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
 	if *batch {
 		return runFlagProvenanceBatch(os.Stdin, out, errOut)
+	}
+	if *constants {
+		return emitFlagProvenanceConstants(out, errOut)
 	}
 	if *file == "" {
 		fmt.Fprintln(errOut,
@@ -87,6 +91,27 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 
 	fmt.Fprintf(out, "flag_set=%t admits=%t approved=%t\n",
 		result.FlagSet, result.Admits, result.Approved)
+	return 0
+}
+
+// flagProvenanceConstants is the rule's own sets, for a caller that needs the
+// vocabulary rather than a verdict — `flagged-rows.py` and `topic-keepalive.py` read
+// `FLAG_TRUTHY` and `OPENING_ACTORS` to build their own error text.
+type flagProvenanceConstants struct {
+	OpeningActors []string `json:"opening_actors"`
+	FlagTruthy    []string `json:"flag_truthy"`
+}
+
+// emitFlagProvenanceConstants writes the sets as one JSON object.
+func emitFlagProvenanceConstants(out, errOut io.Writer) int {
+	payload := flagProvenanceConstants{
+		OpeningActors: pkg.OpeningActors,
+		FlagTruthy:    pkg.FlagTruthyValues(),
+	}
+	if err := json.NewEncoder(out).Encode(payload); err != nil {
+		fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
+		return 1
+	}
 	return 0
 }
 
