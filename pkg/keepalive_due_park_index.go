@@ -1,0 +1,139 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"strings"
+
+	"github.com/bborbe/errors"
+)
+
+// DueParkIndex is one keepalive run's single read of the subject index.
+//
+// Both answers the due-park procedure needs — a task's status and its unresolved
+// blockers — used to be their own download: the status reader listed every task
+// per due row, and the blocker reader listed every task AND every goal per due
+// row, so a run with N due rows paid 3N downloads. The chain was the daemon's
+// largest allocator (2 579.64 MB of 4 892.57 MB in a 60 s window, 2026-12-12).
+// One read per kind answers every due row instead.
+//
+// ⚠️ **The index is loaded once per run, never cached across runs.** A park watch
+// is resumed or released on this answer, so a stale status could release a watch
+// that has since reopened. `Run` loads a fresh index on every tick.
+type DueParkIndex struct {
+	// TaskRows is the unfiltered task projection this run read.
+	TaskRows []VaultAPIRow
+	// GoalStatus maps vault+kind+lower(title) to status, for the blocker rule.
+	GoalStatus map[string]string
+	// Calls is how many ListAll calls this load issued, read from the client's
+	// own transport counter rather than counted here — the count must describe the
+	// HTTP calls, not the logical fetches this function believes it made.
+	Calls int64
+	// Counted reports whether the client exposed a transport counter at all. A
+	// client that does not (a fixture, a hand-built literal) leaves Calls at 0,
+	// and a run must report "not counted" rather than a false zero.
+	Counted bool
+}
+
+// listAllCallCounter is the transport counter HTTPVaultAPIClient carries.
+type listAllCallCounter interface {
+	ListAllCalls() int64
+}
+
+// listAllCalls reads the client's transport counter, if it has one.
+func listAllCalls(client VaultAPIClient) (int64, bool) {
+	counter, ok := client.(listAllCallCounter)
+	if !ok {
+		return 0, false
+	}
+	return counter.ListAllCalls(), true
+}
+
+// LoadDueParkIndex reads every kind the due-park procedure answers from, once.
+//
+// Two kinds, two downloads, whatever the due depth. The task list is read
+// unfiltered because a blocker's status is asked of rows that are not themselves
+// due, and the goal list because a blocker may name an open goal.
+func LoadDueParkIndex(
+	ctx context.Context,
+	client VaultAPIClient,
+) (DueParkIndex, error) {
+	if client == nil {
+		return DueParkIndex{}, errors.New(ctx, "due-park index has no vault-api client")
+	}
+	before, counted := listAllCalls(client)
+	tasks, err := client.ListAll(ctx, "task")
+	if err != nil {
+		return DueParkIndex{}, errors.Wrap(ctx, err, "list tasks failed")
+	}
+	goals, err := client.ListAll(ctx, "goal")
+	if err != nil {
+		return DueParkIndex{}, errors.Wrap(ctx, err, "list goals failed")
+	}
+	after, _ := listAllCalls(client)
+	return DueParkIndex{
+		TaskRows:   tasks,
+		GoalStatus: statusIndexFromRows(goals, "goal"),
+		Calls:      after - before,
+		Counted:    counted,
+	}, nil
+}
+
+// TaskStatus answers a task's status from the index, with the rule the per-row
+// reader applied: the first same-titled row that is NOT terminal answers its own
+// status — a same-titled row in another vault is not terminal, and releasing on
+// its behalf would drop a live watch — while a terminal row is remembered and a
+// row the index does not carry answers "" (the resume then reports missing-row).
+func (i DueParkIndex) TaskStatus(task string) (string, error) {
+	want := strings.ToLower(strings.TrimSpace(task))
+	var terminal string
+	matched := false
+	for _, item := range i.TaskRows {
+		if strings.ToLower(item.Title) != want {
+			continue
+		}
+		matched = true
+		if !isTerminalTaskStatus(item.Status) {
+			return item.Status, nil
+		}
+		terminal = item.Status
+	}
+	if !matched {
+		return "", nil
+	}
+	return terminal, nil
+}
+
+// Blockers answers a task's UNRESOLVED `blocked_by` entries from the index.
+//
+// ⚠️ **The rule is not restated here.** `openBlockersOf` is the single home of
+// "is this blocker still open", so the tick and the keepalive cannot drift. A row
+// the index does not carry answers no blockers: it cannot be proven gated, and
+// answering "blocked" there would suppress a row on a read failure.
+func (i DueParkIndex) Blockers(task string) ([]string, error) {
+	want := strings.ToLower(strings.TrimSpace(task))
+	tasks := make(map[string]string, len(i.TaskRows))
+	var vault string
+	var blockedBy []string
+	found := false
+	for _, item := range i.TaskRows {
+		tasks[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
+		if !found && strings.ToLower(item.Title) == want {
+			vault = item.Vault
+			blockedBy = item.BlockedBy
+			found = true
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	open := openBlockersOf(blockedBy, vault, "task", blockerStatus{tasks: tasks, goals: i.GoalStatus})
+	names := make([]string, 0, len(open))
+	for _, blocker := range open {
+		names = append(names, wikilinkTitle(blocker))
+	}
+	return names, nil
+}
