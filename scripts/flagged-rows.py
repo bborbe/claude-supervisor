@@ -190,7 +190,7 @@ def eligible(block, kind, today):
     status = (open_queue.field(block, "status") or "").strip()
     if status != "in_progress":
         return "status is %s" % (status or "<none>")
-    state, detail = open_queue.defer_date.defer_state(
+    state, detail = open_queue.leaf_defer_state(
         open_queue.field(block, "defer_date"), today
     )
     if state == "invalid":
@@ -1266,7 +1266,7 @@ def collect(args):
     ctx = {
         # The CURRENT INSTANT, not today's date: a date reads as local midnight, which
         # would park a defer that already came due today for another full day.
-        "today": open_queue.defer_date.as_now(),
+        "today": open_queue.leaf_as_now(),
         "role_map": role_map(args.role_map),
         "template_root": args.template_root,
         "no_liveness": args.no_liveness,

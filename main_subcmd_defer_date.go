@@ -101,6 +101,9 @@ func runDeferDate(argv []string, out, errOut io.Writer) int {
 type deferDateRequest struct {
 	Value string `json:"value"`
 	Now   string `json:"now"`
+	// AsNow asks for `AsNow(value)` instead of a defer-state evaluation — the
+	// caller is parsing its own `--now` argument, not a page's `defer_date`.
+	AsNow bool `json:"as_now"`
 }
 
 // runDeferDateBatch evaluates every request on stdin and writes one result per
@@ -121,6 +124,28 @@ func runDeferDateBatch(in io.Reader, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "defer-date: %v\n", err)
 			return 1
 		}
+		if request.AsNow {
+			// An empty value is the caller's "now" — the Python's `as_now()` took no
+			// argument for that case, so a caller repointed at this verb keeps it.
+			instant := time.Now()
+			if request.Value != "" {
+				parsed, err := pkg.AsNow(ctx, request.Value)
+				if err != nil {
+					fmt.Fprintf(errOut, "defer-date: %v\n", err)
+					return 2
+				}
+				instant = parsed
+			}
+			if err := encoder.Encode(deferDateResult{
+				State:   string(pkg.DeferNone),
+				Instant: instant.Format(time.RFC3339),
+			}); err != nil {
+				fmt.Fprintf(errOut, "defer-date: %v\n", err)
+				return 1
+			}
+			continue
+		}
+
 		now, err := resolveDeferNow(ctx, request.Now)
 		if err != nil {
 			fmt.Fprintf(errOut, "defer-date: %v\n", err)
