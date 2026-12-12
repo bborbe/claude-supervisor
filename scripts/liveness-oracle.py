@@ -194,7 +194,7 @@ def main(argv=None):
         known = rows is not None and any(
             key.lower() == sid or key.lower().startswith(sid) for key in rows
         )
-        if code == UNKNOWN and not known:
+        if code == UNKNOWN:
             # ⚠️ **The bridge, and it is deliberate.** The wrapper oracle is a
             # different service from the attention store this CLI has always read,
             # and the suites exercise the REAL script against a fixture STORE whose
@@ -202,12 +202,24 @@ def main(argv=None):
             # turns every store-backed test into a false "cannot tell", which reads
             # as a behaviour change rather than a missing fixture.
             #
-            # So a session the oracle holds NO VERDICT for falls back to the
-            # original implementation. It is not silent — the caller gets the
-            # original's own answer and message — and it is scoped to ids the
-            # wrapper does not know, so a live fleet never takes this path. PR 4
-            # deletes both this shim and the original, and the suites then stub the
-            # wrapper endpoint instead.
+            # So an UNKNOWN verdict falls back to the original implementation. It is
+            # not silent — the caller gets the original's own answer and message.
+            #
+            # ⚠️ **The test is the VERDICT, not whether a row exists.** It used to be
+            # `code == UNKNOWN and not known`, on the assumption that the oracle listed
+            # only sessions it had measured. The Go port answers a verdict for EVERY id
+            # it is asked about — including the non-licensing ones, deliberately, so a
+            # reader cannot confuse "not live" with "not measured" (`OracleVerdicts`).
+            # A row therefore exists for every id, `known` is always True, and the
+            # fallback was dead: every store-backed case read UNKNOWN, which is the
+            # false "cannot tell" this bridge exists to prevent (measured 2026-12-12:
+            # six failures in `scripts/tests/test_subject_reap.py`, all
+            # `liveness: UNKNOWN` where the fixture store says live).
+            #
+            # Keying on UNKNOWN alone restores the intent: the wrapper's own decided
+            # verdicts (live, not-live, ambiguous, malformed) are returned as-is, and
+            # only the "cannot tell" case asks the store. PR 4 deletes both this shim
+            # and the original, and the suites then stub the wrapper endpoint instead.
             return original_check(session_id, endpoint, registry_dir=registry_dir, **kwargs)
         return code, message, None
 
