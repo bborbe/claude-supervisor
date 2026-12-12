@@ -163,12 +163,7 @@ func PaneForMaps(
 	if !registryOK {
 		return "", "pane-for: session registry unreadable — cannot decide liveness"
 	}
-	matches := make([]string, 0, len(registry))
-	for id := range registry {
-		if strings.HasPrefix(strings.ToLower(id), sid) {
-			matches = append(matches, id)
-		}
-	}
+	matches := prefixMatches(registry, sid)
 	sort.Strings(matches)
 	if len(matches) == 0 {
 		return "", "pane-for: no live session id matches " + sid
@@ -187,40 +182,16 @@ func PaneForMaps(
 		return "", "pane-for: " + PaneReadRefusal(
 			failure, "pane can be proven live", "answer")
 	}
-
-	// A session holds several records at once — the store returns one item per
-	// open item — so take the first that carries a pane rather than the first
-	// record outright, which may have none while a sibling does.
-	recorded := ""
-	for _, rec := range records {
-		if rec.SessionID == full && rec.Pane != "" {
-			recorded = rec.Pane
-			break
-		}
-	}
-	if recorded != "" {
-		if pane, ok := panes[recorded]; ok {
-			// Existence is not ownership. A pane id is recycled across tab moves
-			// and WezTerm restarts, so an existing pane can be ANOTHER session's —
-			// the wrong answer wearing the appearance of a resolved one, which is
-			// strictly worse than a blank. Ask for the title as well.
-			title := StripStatusGlyph(pane.Title)
-			if name == "" || title == "" || title == name {
-				return recorded, ""
-			}
-		}
+	recorded := firstRecordedPane(records, full)
+	if pane, ok := recordedPaneIfOwned(panes, recorded, name); ok {
+		return pane, ""
 	}
 
 	if name == "" {
 		return "", "pane-for: session " + shortSessionID(full) + " is live but carries no name, " +
 			"and its recorded pane " + orNone(recorded) + " is gone"
 	}
-	hits := make([]string, 0, 1)
-	for id, pane := range panes {
-		if StripStatusGlyph(pane.Title) == name {
-			hits = append(hits, id)
-		}
-	}
+	hits := panesTitled(panes, name)
 	sort.Strings(hits)
 	if len(hits) == 1 {
 		return hits[0], ""
@@ -232,6 +203,67 @@ func PaneForMaps(
 	}
 	return "", "pane-for: session " + shortSessionID(full) + " is live but " + strconv.Itoa(len(hits)) +
 		" WezTerm panes are titled " + pyRepr(name) + " — ambiguous"
+}
+
+// prefixMatches returns every registry key whose lowercased form starts with the
+// already-lowercased `sid`. Unsorted: the caller sorts so the ambiguity refusal
+// counts a stable set.
+func prefixMatches(registry map[string]string, sid string) []string {
+	matches := make([]string, 0, len(registry))
+	for id := range registry {
+		if strings.HasPrefix(strings.ToLower(id), sid) {
+			matches = append(matches, id)
+		}
+	}
+	return matches
+}
+
+// firstRecordedPane returns the first recorded pane the session holds.
+//
+// A session holds several records at once — the store returns one item per open
+// item — so take the first that carries a pane rather than the first record
+// outright, which may have none while a sibling does.
+func firstRecordedPane(records []RecordedPane, full string) string {
+	for _, rec := range records {
+		if rec.SessionID == full && rec.Pane != "" {
+			return rec.Pane
+		}
+	}
+	return ""
+}
+
+// recordedPaneIfOwned reports whether the recorded pane still exists AND still
+// belongs to this session, and returns it when it does.
+//
+// Existence is not ownership. A pane id is recycled across tab moves and WezTerm
+// restarts, so an existing pane can be ANOTHER session's — the wrong answer
+// wearing the appearance of a resolved one, which is strictly worse than a
+// blank. Ask for the title as well, and accept the recorded pane when either
+// side carries no name to compare.
+func recordedPaneIfOwned(panes map[string]Pane, recorded, name string) (string, bool) {
+	if recorded == "" {
+		return "", false
+	}
+	pane, ok := panes[recorded]
+	if !ok {
+		return "", false
+	}
+	title := StripStatusGlyph(pane.Title)
+	if name == "" || title == "" || title == name {
+		return recorded, true
+	}
+	return "", false
+}
+
+// panesTitled returns every pane id whose stripped title equals `name`.
+func panesTitled(panes map[string]Pane, name string) []string {
+	hits := make([]string, 0, 1)
+	for id, pane := range panes {
+		if StripStatusGlyph(pane.Title) == name {
+			hits = append(hits, id)
+		}
+	}
+	return hits
 }
 
 // ReadRegistryNames reads a session registry directory as session id -> the name
