@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/bborbe/errors"
 )
@@ -559,7 +560,61 @@ func itoa(n int) string { return fmt.Sprintf("%d", n) }
 // key order, and only the map order matches the oracle. The parity fixtures
 // compare bytes, so the ordering is load-bearing rather than cosmetic.
 func encodeJSON(payload any) ([]byte, error) {
-	return json.MarshalIndent(payload, "", "  ")
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	// ⚠️ Python's `json.dumps` escapes neither `<`/`>`/`&` (Go's default does) nor
+	// leaves non-ASCII bare (Python escapes it to `\uXXXX`, Go does not). Both
+	// divergences were measured against the live store on 2026-12-12: 58 due
+	// records, identical except every em dash in an event name.
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(payload); err != nil {
+		return nil, err
+	}
+	encoded := bytes.TrimRight(buffer.Bytes(), "\n")
+	return escapeNonASCII(encoded), nil
+}
+
+// escapeNonASCII renders every rune outside ASCII as `\uXXXX`, which is what
+// Python's `json.dumps` does by default (`ensure_ascii=True`). A rune above the
+// BMP becomes a surrogate pair, matching Python.
+func escapeNonASCII(encoded []byte) []byte {
+	if isASCII(encoded) {
+		return encoded
+	}
+	var out bytes.Buffer
+	out.Grow(len(encoded))
+	for _, r := range string(encoded) {
+		switch {
+		case r < 0x80:
+			out.WriteByte(byte(r))
+		case r > 0xFFFF:
+			high, low := utf16.EncodeRune(r)
+			writeUnicodeEscape(&out, high)
+			writeUnicodeEscape(&out, low)
+		default:
+			writeUnicodeEscape(&out, r)
+		}
+	}
+	return out.Bytes()
+}
+
+func isASCII(encoded []byte) bool {
+	for _, b := range encoded {
+		if b >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func writeUnicodeEscape(out *bytes.Buffer, r rune) {
+	const hexDigits = "0123456789abcdef"
+	out.WriteString(`\u`)
+	out.WriteByte(hexDigits[(r>>12)&0xf])
+	out.WriteByte(hexDigits[(r>>8)&0xf])
+	out.WriteByte(hexDigits[(r>>4)&0xf])
+	out.WriteByte(hexDigits[r&0xf])
 }
 
 func watchMaps(records []*Watch) []map[string]any {

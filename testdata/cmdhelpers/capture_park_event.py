@@ -106,6 +106,16 @@ def cases():
         {"name": "due_member_with_task", "args": ["due"], "store": past_with_task},
         {"name": "due_no_members", "args": ["due"], "store": {"lonely": watch("lonely", PAST, [])}},
         {"name": "due_json", "args": ["due", "--json"], "store": past_with_task},
+        # Non-ASCII in an event name: the vault's parks are full of em dashes, and
+        # Python's json.dumps escapes them (ensure_ascii) while Go's does not. This
+        # case was found against the live store on 2026-12-12, where 58 due records
+        # differed only in that escaping.
+        {
+            "name": "due_json_non_ascii",
+            "args": ["due", "--json"],
+            "store": {"defer \u2014 operator time-boxed": watch(
+                "defer \u2014 operator time-boxed", PAST, ["session-a"])},
+        },
         # register
         {
             "name": "register_creates",
