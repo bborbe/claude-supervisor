@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- docs: the manager tier now carries the operator-work rule — `commands/goal-loop.md`, `topic-loop.md` and `topic-drive.md` point at `docs/attention-and-delegation.md` § 4, which gains the third way to ask (`phase: human_review` for a verdict on finished work) and the order of the test; `docs/closer-classes.md` states that a `review:` closer asks for a verdict on an existing artefact and never hands the operator work.
+
 ## v0.459.0
 
 - feat: port `owner.py`'s `declaring_topic` to `pkg/ownership`, parity-pinned against 14 rows captured from the Python
