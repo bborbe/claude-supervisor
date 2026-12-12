@@ -91,7 +91,7 @@ class TestQuestionAgeSeconds(unittest.TestCase):
 class TestHelperFilter(unittest.TestCase):
     def test_mcp_and_stdio_helpers_are_helpers(self):
         for args in (
-            "/Users/x/.local/bin/claude-wrapper --mcp-stdio -",
+            "/opt/homebrew/bin/claude-wrapper --mcp-stdio -",
             "/Users/x/.local/bin/uv tool uvx mcp-obsidian",
             "npm exec @playwright/mcp@latest",
             "/Users/x/.bun/bin/bun run --cwd /w/claude-supervisor/server",
