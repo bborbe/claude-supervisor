@@ -613,6 +613,17 @@ class Receipt(unittest.TestCase):
         self.assertIn("recorded no artifact", out)
         self.assertEqual(out.count(self.m.SENTINEL), 1, out)
 
+    def test_a_complete_round_inside_its_window_is_unchanged(self):
+        # THE CONTROL for the blast-radius claim: a round already judged COMPLETE must
+        # stay COMPLETE, and must take the UNCHANGED path. The new verdict is additive —
+        # it may only turn a false INCOMPLETE into COMPLETE, never the reverse — so a
+        # healthy round must not start printing the new line either.
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn("ROUND COMPLETE", out)
+
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,
         # which is the whole question — refuse rather than invent a window.
