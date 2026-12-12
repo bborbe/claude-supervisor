@@ -96,7 +96,16 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	// one runs as a pod on another machine — so a row set built from the registry
 	// alone omits both, and an omitted session is the exact failure this board exists
 	// to prevent.
-	merged := mergeHeartbeats(registry, src.Heartbeat())
+	//
+	// ⚠️ Read ONCE and used for both the merge and the coverage assertion. The store
+	// is live and its TTL is measured against `now`, so a second read seconds later
+	// can drop a stamp the first one kept — and a row built from read #1 then has no
+	// entry in read #2, which the coverage control reports as `rows from neither the
+	// registry nor the heartbeat store` and the board exits 1. Measured 2026-12-12: a
+	// healthy fleet failed twice in a row, with a different id each time, while the
+	// Python (which reads `read_live()` once into `beat_ids`) rendered normally.
+	heartbeats := src.Heartbeat()
+	merged := mergeHeartbeats(registry, heartbeats)
 
 	index := src.TaskIndex()
 	grouping := BuildGrouping(merged, src.VaultIndex(), src.Colours(), src.LoopSlugs(), index.Titles)
@@ -142,7 +151,7 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		URLs:       sids,
 		Details:    details,
 		Fresh:      src.Fresh(),
-		Heartbeat:  src.Heartbeat(),
+		Heartbeat:  heartbeats,
 		ExitRecord: exitRecord,
 	})
 
