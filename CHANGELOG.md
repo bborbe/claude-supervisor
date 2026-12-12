@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.470.0
 
 - fix: **the spawn cap no longer admits over itself when two checks race.** `CheckWorker` read the live count and admitted, but a spawn only becomes countable once it is **live**, and liveness is a separate channel from the ledger row: on the headless path the row is filed straight after the process starts (`open_headless.go:106`) while registration and the first heartbeat come later, so `countWorkersByMode` skipped the row at `spawn_limits.go:488` and the next check admitted anyway. Measured on `55701dcb1`: eight headless spawns racing one guard against a cap of 2 admitted **7**. `admit()` now runs the worker axes and records an in-flight reservation in one critical section, and `census` folds unexpired reservations into its live set, so a spawn is countable before the lock is released whatever channel would eventually make it live; the reservation expires after 60 s, so a spawn that neither registers nor errors cannot hold a slot. Both guards route through it — `enforceSpawnCaps` (its four `enforceCaps` callers) and `enforceWorkerCaps` (the A2A path, which bypasses the shared guard). `ReserveStart` is untouched: all three pacer call sites still resolve and the start-rate suite still passes. Change set: `pkg/spawn_limits.go`, `pkg/spawn_guards.go`, `pkg/roster_mcp.go`, `pkg/spawn_limits_test.go`, `pkg/spawn_admission_race_test.go`, `CHANGELOG.md`. Task: c8a914db-3aa7-4bf7-a300-9a876b172ebb
 
