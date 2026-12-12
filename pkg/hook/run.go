@@ -27,6 +27,9 @@ func Run(ctx context.Context, registry *Registry, stdin io.Reader, stdout io.Wri
 		return err
 	}
 	decision := registry.Evaluate(input)
+	// A PreToolUse denial leaves no other trace: ToolLogGuard records PostToolUse,
+	// where the call has already run. Best-effort — see AppendDenial.
+	AppendDenial(input, decision)
 	if input.HookEventName != EventPreToolUse {
 		return nil
 	}

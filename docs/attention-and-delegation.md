@@ -33,8 +33,23 @@ The test the **manager** applies when it finds operator work inside a row it dri
 | **Attention card** | one answer, ~2 min, no artifact to cite later | `scripts/attention-ask.py post` | approve a merge window; pick between two named options |
 | **`role: human` row** | more than one answer, longer than ~2 min, **or** leaves an artifact (account, credential, registration, document) | a new task with `role: human`, listed in the agent row's `blocked_by` | Billomat re-registration; creating the Discord app |
 | **`role: agent` row** | the remainder an agent finishes with commands | already exists — the row the manager drives | the invoice routing; the TeamVault wiring |
+| **`phase: human_review`** on the row itself | the row's own work is finished and only the operator's verdict on the result is left | the worker's `/vault-cli:complete-task` (see below) — never a card, never a new row | a finished PR the operator decides to merge or send back |
 
 A fragment that fails the test is **split out** of the agent row — never kept inside it as a `(BLOCKING)` checkbox nobody owns.
+
+### Three ways to ask — which one
+
+Operator work reaches the operator in exactly one of three ways. Ask in this order:
+
+1. **Is the row's own work finished, with only the operator's verdict left?** → the row goes to `phase: human_review`.
+2. **Otherwise, does it pass the test above?** → an attention card.
+3. **Otherwise** → its own `role: human` row.
+
+Operator ruling, 2026-12-12: *"If it's only review, then the human review. If there is work, then the human task."* A review that is itself work — play-testing levels, reading a batch of generated images — is a `role: human` row, not the phase: the phase is a verdict on output that already exists, the row is work still to do.
+
+**Who raises the phase.** The worker does, by running `/vault-cli:complete-task`: its non-interactive path sets `phase: human_review` when boxes stay open (vault-cli `commands/complete-task.md`), so a row left with only the operator's verdict open lands there. A manager never writes the phase. It reads it — [`manager-census.md`](manager-census.md) counts a raised review gate as waiting on the operator — and puts nothing on top: no card and no `role: human` row for the same verdict.
+
+**Read the boxes before trusting the phase.** That path fires on *any* open box, so the phase means "verdict only" when the worker's own boxes are all ticked. A row at `human_review` with work boxes still open is unfinished work under a review label; the manager drives it as unfinished and does not present it to the operator as a verdict.
 
 The manager mid-drive is one of three places the test runs. It also runs **before** the work starts — when a goal's tasks are planned and when a task is created, so the `role: human` row exists up front (vault-cli `plan-goal`, `task-creator`; row shape in vault-cli `docs/task-writing.md` § Human review task) — and **inside a worker's own row**, where the worker does the split bookkeeping below for itself (`commands/worker-drive.md` § Operator work found in the task).
 

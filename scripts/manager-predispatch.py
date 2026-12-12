@@ -780,6 +780,16 @@ def read_task(path: str) -> dict | None:
         # the digest through that blocker row's own `status` (it is tracked too).
         "blocked_by": fm_list_body(fm, "blocked_by") or "",
         "met": checkbox_count(text),
+        # ⚠️ The four inputs that CREATE work without changing anything a sweep classifies:
+        # an operator flagging or approving a row, or reassigning it. They are read here so
+        # `digest_of` can hash them — a gate that skipped a newly-flagged row would hide
+        # exactly the work the manager exists to start, and no age bound can make that safe
+        # (a bound that fires on a steady-state quiet goal also re-sweeps every quiet goal,
+        # which is the cost the gate exists to remove).
+        "flag": fm_scalar(fm, "flag"),
+        "flag_set_by": fm_scalar(fm, "flag_set_by"),
+        "approved_at": fm_scalar(fm, "approved_at"),
+        "assignee": fm_scalar(fm, "assignee"),
         "mtime": mtime,
     }
 
@@ -1055,17 +1065,35 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
     # is named rather than folded into `live_stable` so the predicate can say WHICH row's
     # defer moved instead of only that something did.
+    #
+    # ⚠️ **An absent stored set is NOT a movement of every live row.** A subject whose
+    # record was never written (the topic tier, until it gained a `--save` leg) has
+    # `stored_deferred = None`; diffing `None` against the live set yields the WHOLE live
+    # set, so the message read as one real change per deferred row, every tick, forever —
+    # measured 2026-12-12 on `trading-strategy-factory`: 11 `defer moved for` lines on a
+    # tree whose defers were all still in the future. The verdict stays NOT-FROZEN
+    # (fail-open: one sweep, self-healed by the next `--save`), but the REASON names the
+    # missing record once instead of inventing movement. The same branch covers a record
+    # written before the field existed, which the save path heals on its own write.
     stored_deferred = snapshot["prev"].get("deferred")
+    deferred_known = isinstance(stored_deferred, list)
     deferred_now = sorted(
         deferred_names(tracked, datetime.fromtimestamp(now).astimezone())
     )
     deferred_stable = (
-        isinstance(stored_deferred, list)
-        and sorted(str(n) for n in stored_deferred) == deferred_now
+        deferred_known and sorted(str(n) for n in stored_deferred) == deferred_now
     )
-    stored_deferred = stored_deferred if isinstance(stored_deferred, list) else []
-    deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
+    deferred_moved = (
+        sorted(set(deferred_now) ^ set(stored_deferred)) if deferred_known else []
+    )
     defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
+    # `load_state` answers `{}` for both an absent file and an unparseable one, so the two
+    # must be told apart here — reporting a corrupt record as "no stored record" is the
+    # same misdiagnosis this change removes one layer down. `load_stored` already draws
+    # that line; this is the predicate's copy of it.
+    record_path = state_path(subject)
+    record_present = bool(snapshot["prev"])
+    record_unreadable = not record_present and os.path.exists(record_path)
     return {
         "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
@@ -1076,6 +1104,13 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "live_stable": live_stable,
         "digest_stable": digest_stable,
         "render_current": render_current,
+        # Both halves of "can this record be diffed at all", so `predicate` can say
+        # *missing record* (or *unreadable one*) rather than reporting a diff it never had
+        # a baseline for.
+        "record_present": record_present,
+        "record_unreadable": record_unreadable,
+        "deferred_known": deferred_known,
+        "state_path": record_path,
         "deferred_moved": deferred_moved,
         "defer_map": defer_map,
         "now": now,
@@ -1104,14 +1139,35 @@ def predicate(vault: str, subject: str) -> int:
         )
         return 0
     why = []
-    if not v.get("digest_stable"):
+    if not v.get("record_present"):
+        # Name the missing record once. The per-name movement lines below are derived from
+        # a diff against a stored set that does not exist, so printing them would invent
+        # one real change per deferred row — the failure this branch removes. An
+        # unreadable record is a different fact from an absent one: `load_state` answers
+        # `{}` for both, and calling a corrupt record "absent" is the same misdiagnosis.
+        if v.get("record_unreadable"):
+            why.append(
+                f"the stored record at {v.get('state_path')} is unreadable (corrupt or "
+                "not JSON) — nothing to diff against"
+            )
+        else:
+            why.append(
+                f"no stored record at {v.get('state_path')} — nothing to diff against "
+                "(first run for this subject, or its tier never saves)"
+            )
+    elif not v.get("digest_stable"):
         why.append(
             "digest differs (a classification input moved: status, phase, defer_date, "
             "blocked_by, liveness, stuck, hold or membership)"
         )
+    if v.get("record_present") and not v.get("deferred_known"):
+        why.append(
+            "the stored record carries no deferred set (written before that field) — "
+            "cannot say which defers moved"
+        )
     if v["open_asks"]:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
-    if not v["live_stable"]:
+    if not v["live_stable"] and v.get("record_present"):
         why.append(
             "the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership)"
         )
@@ -2077,6 +2133,8 @@ def digest_of(tracked: list[dict]) -> str:
             (
                 f"{t['name']}|{t['status']}|{t['phase']}|{t['session']}"
                 f"|{t.get('defer_date', '')}|{t.get('blocked_by', '')}|{t.get('met', '')}"
+                f"|{t.get('flag', '')}|{t.get('flag_set_by', '')}"
+                f"|{t.get('approved_at', '')}|{t.get('assignee', '')}"
                 f"|{liveness_change_term(t)}"
                 f"|{int(bool(t.get('stuck')))}|{int(is_held(t['session']))}\n"
             ).encode()
@@ -3346,6 +3404,19 @@ def main(argv: list[str]) -> int:
         ),
     )
     ap.add_argument(
+        "--payload",
+        metavar="PATH",
+        default="",
+        help=(
+            "with --save: read the rendered table from PATH instead of "
+            "`payload_path(subject)`. The topic tier renders into "
+            "`~/.claude/state/manager-receipts/<slug>.sweep`, a different store from the "
+            "goal tier's `<slug>.table`, so without this the topic tier could not save at "
+            "all — its record was never written, and the frozen-tree predicate then diffed "
+            "every tick against nothing"
+        ),
+    )
+    ap.add_argument(
         "--buckets",
         default=None,
         help="with --save: path to the staged bucket JSON (see --write-buckets)",
@@ -3901,11 +3972,17 @@ def main(argv: list[str]) -> int:
     changed, reason, payload, stored_table = evaluate(args.vault, args.subject)
 
     if args.save:
+        # The payload is the render's own artifact, so its path is the caller's to name
+        # when the tier renders somewhere else: the goal tier writes `payload_path()`, the
+        # topic tier writes `manager-receipts/<slug>.sweep`. Defaulting keeps every
+        # existing caller unchanged; naming one is what lets a tier that never saved start
+        # saving (and thus lets its predicate ever answer FROZEN).
+        payload_file = args.payload or payload_path(args.subject)
         table = read_stdin_bounded()
         if table is None:
             print(
                 f"refusing to wait on stdin: no EOF within {STDIN_WAIT_SECONDS} s. `--save` "
-                f"reads the payload the render wrote ({payload_path(args.subject)}), so it "
+                f"reads the payload the render wrote ({payload_file}), so it "
                 "does not need a table on stdin — re-run it with `< /dev/null`, or with no "
                 "redirect at all.",
                 file=sys.stderr,
@@ -3930,9 +4007,10 @@ def main(argv: list[str]) -> int:
         if table.strip():
             print(
                 "refusing a table on stdin: `--save` reads the payload the render wrote "
-                f"({payload_path(args.subject)}) so the record is dated from its mtime, not "
-                "from save time. Write the table with `--write-payload`, then re-run "
-                "`--save` with no stdin.",
+                f"({payload_file}) so the record is dated from its mtime, not "
+                "from save time. Write the table to that path with `--write-payload` — "
+                "when the render wrote somewhere else, name that file with `--payload` — "
+                "then re-run `--save` with no stdin.",
                 file=sys.stderr,
             )
             return EXIT_USAGE
@@ -3940,13 +4018,13 @@ def main(argv: list[str]) -> int:
         # refuses rather than clobbering a good snapshot.
         rendered_at = None
         try:
-            with open(payload_path(args.subject), encoding="utf-8") as fh:
+            with open(payload_file, encoding="utf-8") as fh:
                 table = fh.read()
         except OSError:
             table = ""
         else:
             rendered_at = (
-                datetime.fromtimestamp(os.path.getmtime(payload_path(args.subject)))
+                datetime.fromtimestamp(os.path.getmtime(payload_file))
                 .astimezone()
                 .isoformat(timespec="seconds")
             )
@@ -3980,7 +4058,7 @@ def main(argv: list[str]) -> int:
         if staged and not payload_shares_tracked_name(table, staged):
             print(
                 "⛔ PAYLOAD wrong-subject — the payload at "
-                f"{payload_path(args.subject)} shares no name with the staged tracked set "
+                f"{payload_file} shares no name with the staged tracked set "
                 f"for {args.subject!r}; refusing to save a record whose table belongs to "
                 "another subject. The snapshot is left unchanged.",
                 file=sys.stderr,
