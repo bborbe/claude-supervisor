@@ -57,6 +57,14 @@ func NewVaultIndex(in VaultIndexInput) *VaultIndex {
 	}
 }
 
+// table returns the lowered title map for a kind ("topic" or "goal").
+func (v *VaultIndex) table(kind string) map[string]string {
+	if kind == "topic" {
+		return v.topics
+	}
+	return v.goals
+}
+
 func lowerMap(titles []string) map[string]string {
 	out := make(map[string]string, len(titles))
 	for _, t := range titles {
