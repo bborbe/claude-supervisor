@@ -49,8 +49,9 @@ type Route struct {
 }
 
 // SessionExtras carries the collaborators the activity, pane and jump routes
-// need. A zero value leaves those three routes answering 503, so a caller that
-// serves only the child actions (a test, or an embedder) need not wire them.
+// need — including the batched activity read, which shares them with the
+// per-session route. A zero value leaves those routes answering 503, so a caller
+// that serves only the child actions (a test, or an embedder) need not wire them.
 type SessionExtras struct {
 	// Registry reads Claude Code's session registry, the source of a session's
 	// pid, cwd, name and registry-file location.
