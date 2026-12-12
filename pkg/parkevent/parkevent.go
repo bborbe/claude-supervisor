@@ -34,7 +34,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
 )
 
 // Exit codes, identical to the Python's.
@@ -94,10 +93,10 @@ type Watch struct {
 	ReparkCount int `json:"repark_count"`
 }
 
-// WatchMissing reports that no watch file exists for a key. Distinct from an
+// WatchMissingError reports that no watch file exists for a key. Distinct from an
 // unreadable one: absence is the normal first-register case, while an unreadable
 // record holds live memberships that must never be silently replaced.
-type WatchMissing struct {
+type WatchMissingError struct {
 	Key   string
 	Known []string
 }
@@ -105,7 +104,7 @@ type WatchMissing struct {
 // Error renders the Python's message, including the keys that DO exist — the
 // commonest miss is a caller holding a slug or a wrong identifier, and a bare
 // "no watch" reads as "nothing is parked" rather than "you passed the wrong key".
-func (w WatchMissing) Error() string {
+func (w WatchMissingError) Error() string {
 	known := strings.Join(w.Known, ", ")
 	if known == "" {
 		known = "none"
