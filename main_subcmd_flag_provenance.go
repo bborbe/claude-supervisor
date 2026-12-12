@@ -34,12 +34,16 @@ func init() {
 // flagProvenanceResult is the JSON shape a caller parses. `refusal` is omitted
 // when the flag admits the row; `approval_instant` is omitted when it is not
 // approved — the Python's `None` in both cases.
+// `refusal` and `approval_instant` are pointers WITHOUT `omitempty`: the Python
+// returns `None` for absent and `""` for present-but-empty, and a legacy flag's
+// approval instant IS the empty string. Collapsing those two into one JSON null
+// reads a legacy approval as no approval at all.
 type flagProvenanceResult struct {
-	FlagSet         bool   `json:"flag_set"`
-	Admits          bool   `json:"admits"`
-	Approved        bool   `json:"approved"`
-	Refusal         string `json:"refusal,omitempty"`
-	ApprovalInstant string `json:"approval_instant,omitempty"`
+	FlagSet         bool    `json:"flag_set"`
+	Admits          bool    `json:"admits"`
+	Approved        bool    `json:"approved"`
+	Refusal         *string `json:"refusal"`
+	ApprovalInstant *string `json:"approval_instant"`
 }
 
 // runFlagProvenance dispatches one invocation:
@@ -70,15 +74,11 @@ func runFlagProvenance(argv []string, out, errOut io.Writer) int {
 
 	block := readFrontmatterBlock(*file)
 	result := flagProvenanceResult{
-		FlagSet:  pkg.FlagSet(deref(block), *kind),
-		Admits:   pkg.FlagAdmits(deref(block), *kind),
-		Approved: pkg.IsApproved(block, *kind),
-	}
-	if refusal := pkg.FlagRefusal(block, *kind); refusal != nil {
-		result.Refusal = *refusal
-	}
-	if instant := pkg.ApprovalInstant(block, *kind); instant != nil {
-		result.ApprovalInstant = *instant
+		FlagSet:         pkg.FlagSet(deref(block), *kind),
+		Admits:          pkg.FlagAdmits(deref(block), *kind),
+		Approved:        pkg.IsApproved(block, *kind),
+		Refusal:         pkg.FlagRefusal(block, *kind),
+		ApprovalInstant: pkg.ApprovalInstant(block, *kind),
 	}
 
 	if *asJSON {
@@ -149,15 +149,11 @@ func runFlagProvenanceBatch(in io.Reader, out, errOut io.Writer) int {
 		}
 		block := request.Block
 		result := flagProvenanceResult{
-			FlagSet:  pkg.FlagSet(block, kind),
-			Admits:   pkg.FlagAdmits(block, kind),
-			Approved: pkg.IsApproved(&block, kind),
-		}
-		if refusal := pkg.FlagRefusal(&block, kind); refusal != nil {
-			result.Refusal = *refusal
-		}
-		if instant := pkg.ApprovalInstant(&block, kind); instant != nil {
-			result.ApprovalInstant = *instant
+			FlagSet:         pkg.FlagSet(block, kind),
+			Admits:          pkg.FlagAdmits(block, kind),
+			Approved:        pkg.IsApproved(&block, kind),
+			Refusal:         pkg.FlagRefusal(&block, kind),
+			ApprovalInstant: pkg.ApprovalInstant(&block, kind),
 		}
 		if err := encoder.Encode(result); err != nil {
 			fmt.Fprintf(errOut, "flag-provenance: %v\n", err)
