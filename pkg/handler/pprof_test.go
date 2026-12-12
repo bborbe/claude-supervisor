@@ -91,5 +91,13 @@ var _ = Describe("Pprof", func() {
 			recorder := serve(":18090", "/debug/pprof/")
 			Expect(recorder.Code).To(Equal(http.StatusNotFound))
 		})
+
+		// /debug/vars is the expvar surface, mounted on the same loopback branch as
+		// pprof. Its body is not asserted: the expvar registry belongs to package pkg,
+		// and this is a different test binary.
+		It("mounts /debug/vars on a loopback address and withholds it otherwise", func() {
+			Expect(serve("127.0.0.1:18090", "/debug/vars").Code).To(Equal(http.StatusOK))
+			Expect(serve("0.0.0.0:18090", "/debug/vars").Code).To(Equal(http.StatusNotFound))
+		})
 	})
 })
