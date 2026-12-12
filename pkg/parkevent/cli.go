@@ -36,8 +36,8 @@ type Deps struct {
 }
 
 // DefaultDeps wires the real clock, store, liveness probe and vault-cli.
-func DefaultDeps() (*Deps, error) {
-	store, err := NewStore()
+func DefaultDeps(ctx context.Context) (*Deps, error) {
+	store, err := NewStore(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func RunCLI(ctx context.Context, deps *Deps, argv []string, stdout io.Writer, st
 	var err error
 	switch verb {
 	case "threshold":
-		err = cmdThreshold(rest, stdout)
+		err = cmdThreshold(ctx, rest, stdout)
 	case "register":
 		err = cmdRegister(ctx, deps, rest, stdout)
 	case "list":
@@ -159,12 +159,12 @@ func RunCLI(ctx context.Context, deps *Deps, argv []string, stdout io.Writer, st
 	return ExitOK
 }
 
-func cmdThreshold(argv []string, stdout io.Writer) error {
+func cmdThreshold(ctx context.Context, argv []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("threshold", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	seconds := flags.Bool("seconds", false, "raw seconds instead of 15m")
 	if err := flags.Parse(argv); err != nil {
-		return errors.Wrap(context.Background(), err, "parse threshold flags")
+		return errors.Wrap(ctx, err, "parse threshold flags")
 	}
 	if *seconds {
 		fmt.Fprintln(stdout, ThresholdSeconds)
@@ -419,7 +419,7 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 		record.Sessions = remaining
 		delete(record.Tasks, member)
 		if len(remaining) == 0 {
-			return deps.Store.Remove(key)
+			return deps.Store.Remove(ctx, key)
 		}
 		kept = len(remaining)
 		_, writeErr := deps.Store.Write(ctx, key, record)

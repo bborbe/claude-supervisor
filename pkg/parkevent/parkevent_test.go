@@ -260,7 +260,7 @@ var _ = ginkgo.Describe("parity with scripts/park-event.py", func() {
 				ginkgo.GinkgoT().Setenv(name, value)
 			}
 
-			deps, depsErr := DefaultDeps()
+			deps, depsErr := DefaultDeps(context.Background())
 			gomega.Expect(depsErr).NotTo(gomega.HaveOccurred())
 			var stdout, stderr bytes.Buffer
 			code := RunCLI(context.Background(), deps, tc.Args, &stdout, &stderr)

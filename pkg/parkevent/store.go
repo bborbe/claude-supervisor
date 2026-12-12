@@ -24,13 +24,13 @@ type Store struct {
 
 // NewStore resolves the state directory from `$PARK_EVENT_STATE_DIR`, falling
 // back to `~/.claude/state/park-events`.
-func NewStore() (*Store, error) {
+func NewStore(ctx context.Context) (*Store, error) {
 	if raw := strings.TrimSpace(os.Getenv("PARK_EVENT_STATE_DIR")); raw != "" {
 		return &Store{Dir: raw}, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, errors.Wrap(context.Background(), err, "resolve home directory")
+		return nil, errors.Wrap(ctx, err, "resolve home directory")
 	}
 	return &Store{Dir: filepath.Join(home, ".claude", "state", "park-events")}, nil
 }
@@ -162,13 +162,13 @@ func (s *Store) Write(ctx context.Context, key string, record *Watch) (string, e
 }
 
 // Remove deletes a watch file, ignoring absence.
-func (s *Store) Remove(key string) error {
+func (s *Store) Remove(ctx context.Context, key string) error {
 	path, err := s.Path(key)
 	if err != nil {
 		return err
 	}
 	if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
-		return errors.Wrap(context.Background(), rmErr, "remove watch "+path)
+		return errors.Wrap(ctx, rmErr, "remove watch "+path)
 	}
 	return nil
 }

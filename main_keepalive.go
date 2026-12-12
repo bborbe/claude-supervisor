@@ -227,7 +227,7 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 // A package VAR, like keepaliveScript, so a fixture can substitute a runner and
 // assert the exact arguments a decide step hands it.
 var parkEventRunner = func() pkg.KeepaliveScriptRunner {
-	deps, err := parkevent.DefaultDeps()
+	deps, err := parkevent.DefaultDeps(context.Background())
 	if err != nil {
 		return func(context.Context, ...string) (string, int, error) {
 			return "", parkevent.ExitUsage, err

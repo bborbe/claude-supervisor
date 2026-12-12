@@ -27,15 +27,14 @@
 package parkevent
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	stderrors "errors"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/bborbe/errors"
 )
 
 // Exit codes, identical to the Python's.
@@ -114,6 +113,28 @@ func (w WatchMissing) Error() string {
 	return "no watch for event key '" + w.Key + "' (known: " + known + ")"
 }
 
+// ErrEmptyEventKey is returned by Slugify for a blank key. A sentinel rather than
+// a `context.Background()`-built error: this is a pure function, and inventing a
+// context to build a static message is the defect the `no-context-background-in-business-logic`
+// rule exists to catch.
+var ErrEmptyEventKey = stderrors.New("event key is empty — name the event, not 'waiting'")
+
+// InstantError reports a re-check value that is not a full ISO-8601 instant.
+//
+// ⚠️ Date-only input is REFUSED rather than defaulted to midnight: the whole point
+// of the park re-check is its time of day, and a silent midnight default is the
+// truncation this store exists to remove — reintroduced at the write side, where
+// it would be invisible.
+type InstantError struct {
+	// What names the flag or field being parsed, so the message is actionable.
+	What string
+	// Detail carries the value and the expected shape.
+	Detail string
+}
+
+// Error renders `<what> <detail>`.
+func (e InstantError) Error() string { return e.What + " " + e.Detail }
+
 // DueWatch is one due watch as `due --json` prints it.
 type DueWatch struct {
 	Watch
@@ -158,7 +179,7 @@ func Humanize(seconds int) string {
 func Slugify(key string) (string, error) {
 	norm := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(key))), " ")
 	if norm == "" {
-		return "", errors.New(context.Background(), "event key is empty — name the event, not 'waiting'")
+		return "", ErrEmptyEventKey
 	}
 	readable := strings.Trim(nonSlugPattern.ReplaceAllString(norm, "-"), "-")
 	if len(readable) > 48 {
@@ -180,20 +201,19 @@ func Slugify(key string) (string, error) {
 func ParseInstant(raw string, what string) (time.Time, error) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
-		return time.Time{}, errors.New(context.Background(), what+" is empty")
+		return time.Time{}, InstantError{What: what, Detail: "is empty"}
 	}
 	if dateOnlyPattern.MatchString(text) {
-		return time.Time{}, errors.New(context.Background(),
-			what+" is date-only ('"+text+"') — a park re-check needs a time and "+
-				"an offset, e.g. "+text+"T02:00:00+01:00")
+		return time.Time{}, InstantError{What: what, Detail: "is date-only ('" + text + "') — a park re-check " +
+			"needs a time and an offset, e.g. " + text + "T02:00:00+01:00"}
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
 		if parsed, err := time.Parse(layout, text); err == nil {
 			return parsed, nil
 		}
 	}
-	return time.Time{}, errors.New(context.Background(),
-		what+" is not ISO-8601 ('"+text+"') — expected e.g. 2026-11-02T02:00:00+01:00")
+	return time.Time{}, InstantError{What: what, Detail: "is not ISO-8601 ('" + text + "') — expected " +
+		"e.g. 2026-11-02T02:00:00+01:00"}
 }
 
 // Iso renders an instant the way the Python's `isoformat(timespec="seconds")`

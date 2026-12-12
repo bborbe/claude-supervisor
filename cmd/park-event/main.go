@@ -18,7 +18,7 @@ import (
 )
 
 func main() {
-	deps, err := parkevent.DefaultDeps()
+	deps, err := parkevent.DefaultDeps(context.Background())
 	if err != nil {
 		_, _ = os.Stderr.WriteString("REFUSED\t" + err.Error() + "\n")
 		os.Exit(parkevent.ExitUsage)
