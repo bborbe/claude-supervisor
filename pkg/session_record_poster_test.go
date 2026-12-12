@@ -1,0 +1,257 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// recordingSessionRecordWriter records every record it is handed.
+type recordingSessionRecordWriter struct {
+	mutex   sync.Mutex
+	records []ObservedRecord
+	tokens  []string
+	seen    chan struct{}
+}
+
+func (w *recordingSessionRecordWriter) Post(
+	_ context.Context, token string, record ObservedRecord,
+) error {
+	w.mutex.Lock()
+	w.records = append(w.records, record)
+	w.tokens = append(w.tokens, token)
+	w.mutex.Unlock()
+	if w.seen != nil {
+		select {
+		case w.seen <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (w *recordingSessionRecordWriter) snapshot() []ObservedRecord {
+	w.mutex.Lock()
+	defer w.mutex.Unlock()
+	out := make([]ObservedRecord, len(w.records))
+	copy(out, w.records)
+	return out
+}
+
+// headlessLookup is a set of session ids the test declares headless.
+type headlessLookup map[string]bool
+
+func (l headlessLookup) Headless(_ context.Context, sessionID string) bool {
+	return l[sessionID]
+}
+
+var _ = ginkgo.Describe("publishRecord", func() {
+	ginkgo.It("does nothing without a writer", func() {
+		c := &child{
+			session:     Session{ID: "abc", State: StateIdle},
+			recordQueue: make(chan ObservedRecord, 1),
+		}
+
+		c.publishRecord()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(0))
+	})
+
+	// No token means the store would answer 403. Publishing anyway would fill the
+	// log with refusals for a child that is simply unrecorded.
+	ginkgo.It("does nothing without a token", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateIdle},
+			recordWriter: writer,
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		c.publishRecord()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(0))
+	})
+
+	// The queue is size one and a publish REPLACES: the reader needs the latest
+	// state, and an intermediate busy between two busy samples carries nothing.
+	ginkgo.It("replaces an unposted record rather than blocking or growing", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateIdle},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		c.publishRecord()
+		c.session.State = StateGenerating
+		c.publishRecord()
+		c.session.State = StateExited
+		c.publishRecord()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(1))
+		gomega.Expect((<-c.recordQueue).Activity).To(gomega.Equal(ObservedActivityExited))
+	})
+
+	ginkgo.It("carries the child's session identity and mode", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateGenerating, Mode: "headless", Role: "agent"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		c.publishRecord()
+
+		record := <-c.recordQueue
+		gomega.Expect(record.SessionID).To(gomega.Equal("abc"))
+		gomega.Expect(record.SessionType).To(gomega.Equal("headless"))
+		gomega.Expect(record.Role).To(gomega.Equal("worker"))
+		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
+	})
+})
+
+var _ = ginkgo.Describe("runRecordPoster", func() {
+	ginkgo.It("posts a queued record with the child's token", func() {
+		writer := &recordingSessionRecordWriter{seen: make(chan struct{}, 4)}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := &child{
+			id:           "abc",
+			ctx:          ctx,
+			session:      Session{ID: "abc", State: StateGenerating},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		done := make(chan struct{})
+		go func() { defer close(done); c.runRecordPoster() }()
+		c.publishRecord()
+
+		gomega.Eventually(func() int { return len(writer.snapshot()) }).Should(gomega.Equal(1))
+		gomega.Expect(writer.tokens).To(gomega.ConsistOf("tok"))
+		gomega.Expect(writer.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityBusy))
+
+		cancel()
+		gomega.Eventually(done).Should(gomega.BeClosed())
+	})
+
+	ginkgo.It("stops when the child's lifetime ends", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c := &child{
+			id:           "abc",
+			ctx:          ctx,
+			recordWriter: &recordingSessionRecordWriter{},
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		done := make(chan struct{})
+		go func() { defer close(done); c.runRecordPoster() }()
+
+		gomega.Eventually(done).Should(gomega.BeClosed())
+	})
+
+	// The last record is the one carrying `exited`, and no further event will
+	// refresh it. A poster that exited without draining would lose exactly the
+	// state a reader most needs.
+	ginkgo.It("posts the last queued record and stops when the tailer ends", func() {
+		writer := &recordingSessionRecordWriter{seen: make(chan struct{}, 4)}
+		tailDone := make(chan struct{})
+		c := &child{
+			id:           "abc",
+			ctx:          context.Background(),
+			tailDone:     tailDone,
+			session:      Session{ID: "abc", State: StateExited},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		done := make(chan struct{})
+		go func() { defer close(done); c.runRecordPoster() }()
+		c.publishRecord()
+		close(tailDone)
+
+		gomega.Eventually(done).Should(gomega.BeClosed())
+		gomega.Expect(writer.snapshot()).To(gomega.HaveLen(1))
+		gomega.Expect(writer.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityExited))
+	})
+})
+
+var _ = ginkgo.Describe("supervisor.Headless", func() {
+	ginkgo.It("reports a headless child this wrapper holds", func() {
+		s := &supervisor{sessions: map[string]*child{
+			"abc": {id: "abc", session: Session{Mode: "headless"}},
+		}}
+
+		gomega.Expect(s.Headless(context.Background(), "abc")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("reports false for a tab", func() {
+		s := &supervisor{sessions: map[string]*child{
+			"tab": {id: "tab", session: Session{Mode: "interactive"}},
+		}}
+
+		gomega.Expect(s.Headless(context.Background(), "tab")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports false for an unknown id", func() {
+		s := &supervisor{sessions: map[string]*child{}}
+
+		gomega.Expect(s.Headless(context.Background(), "nope")).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("HeartbeatPoster with a headless lookup", func() {
+	ginkgo.It("skips a headless child whose state the record owns", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(dir, registryFile{
+			PID: os.Getpid(), SessionID: "headless-one", Status: "idle", Cwd: "/tmp",
+		})
+
+		client := &recordingHeartbeatClient{seen: make(chan struct{}, 8)}
+		poster := NewHeartbeatPoster(
+			NewSessionRegistry(dir), client, nil, time.Hour,
+			WithHeadlessLookup(headlessLookup{"headless-one": true}),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _ = poster.Run(ctx) }()
+
+		// Give the immediate first round room to run, then assert nothing landed.
+		gomega.Consistently(func() int { return len(client.snapshot()) }, 200*time.Millisecond).
+			Should(gomega.Equal(0))
+	})
+
+	ginkgo.It("still stamps a session the lookup does not claim", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(dir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-one", Status: "idle", Cwd: "/tmp",
+		})
+
+		client := &recordingHeartbeatClient{seen: make(chan struct{}, 8)}
+		poster := NewHeartbeatPoster(
+			NewSessionRegistry(dir), client, nil, time.Hour,
+			WithHeadlessLookup(headlessLookup{}),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _ = poster.Run(ctx) }()
+
+		gomega.Eventually(func() int { return len(client.snapshot()) }).Should(gomega.Equal(1))
+	})
+})
