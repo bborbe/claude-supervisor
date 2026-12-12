@@ -173,7 +173,7 @@ func (s *RosterToolServer) planRestart(
 	sessionID string,
 	callerSessionID string,
 ) (restartPlan, error) {
-	entries, err := s.Registry.Entries(ctx)
+	entries, err := freshEntries(ctx, s.Registry)
 	if err != nil {
 		return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
 	}
@@ -296,7 +296,7 @@ func (s *RosterToolServer) planAbsentRestart(
 	// absence — a held session can have exited and left no registry entry — so it is
 	// checked separately below rather than assumed.
 	if s.Registry != nil {
-		entries, err := s.Registry.Entries(ctx)
+		entries, err := freshEntries(ctx, s.Registry)
 		if err != nil {
 			return restartPlan{}, errors.Wrapf(ctx, err, "read the session registry failed")
 		}
