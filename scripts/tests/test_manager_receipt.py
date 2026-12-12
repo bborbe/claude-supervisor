@@ -576,9 +576,14 @@ class Receipt(unittest.TestCase):
         for step in self.m.STEPS:
             self.assertIn(f"skipped: {step}", out)
 
-    def test_stale_round_window_is_flagged_once_not_per_step(self):
+    def test_a_lapsed_cadence_window_does_not_condemn_a_complete_round(self):
+        # The cadence limit (`observed_period() + 180`) is a STALENESS bound on the
+        # round's START, not a budget on its duration. A round that wrote every step is
+        # complete however old its start is; reading the lapse as "every field is
+        # unjudgeable" reported completed goal rounds as INCOMPLETE ROUND purely because
+        # they began before the current cadence window (measured 2026-12-12: a round that
+        # finished 14:10:58 still read INCOMPLETE at 17:15).
         self.full_round()
-        # Age the whole round past its limit: every field is unjudgeable at once.
         p = self.m.path(self.m.slug(self.topic))
         with open(p) as fh:
             d = json.load(fh)
@@ -586,8 +591,27 @@ class Receipt(unittest.TestCase):
         with open(p, "w") as fh:
             fh.write(json.dumps(d))
         rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ROUND COMPLETE", out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_a_lapsed_window_with_no_artifact_is_still_flagged_once(self):
+        # The one case where a lapsed window really does mean "nothing to judge": the
+        # round recorded no artifact at all. It must read as ONE line, not one per step —
+        # there is nothing to attribute to a step.
+        self.full_round()
+        p = self.m.path(self.m.slug(self.topic))
+        with open(p) as fh:
+            d = json.load(fh)
+        d["round_started_at"] = time.time() - 100000
+        d["fields"] = {}
+        with open(p, "w") as fh:
+            fh.write(json.dumps(d))
+        rc, out = self.check()
         self.assertEqual(rc, self.m.EXIT_SKIPPED)
         self.assertIn("skipped: receipt", out)
+        self.assertIn("recorded no artifact", out)
+        self.assertEqual(out.count(self.m.SENTINEL), 1, out)
 
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,
