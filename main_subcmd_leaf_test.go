@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -38,10 +39,22 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).To(gomega.Equal("No Such Task xyzzy\t\n"))
 		})
 
+		ginkgo.It("reads names from stdin with --stdin, one `<name>\\t<path>` line each", func() {
+			// The sweep reader's form: every name on one stream, one call per round.
+			previous := leafStdin
+			leafStdin = strings.NewReader("No Such Task a\nNo Such Task b\n")
+			defer func() { leafStdin = previous }()
+
+			out, _ := run(runResolveTaskFile, "--stdin", "--tsv")
+			gomega.Expect(out).To(gomega.ContainSubstring("No Such Task a\t"))
+			gomega.Expect(out).To(gomega.ContainSubstring("No Such Task b\t"))
+		})
+
 		ginkgo.It("refuses with a usage error when given no name at all", func() {
-			// `--stdin` cannot be driven here — the verb reads `os.Stdin` — so the
-			// assertable half of its contract is the empty-name refusal, which is what a
-			// caller that forgot both the positional and `--stdin` hits.
+			previous := leafStdin
+			leafStdin = strings.NewReader("")
+			defer func() { leafStdin = previous }()
+
 			_, code := run(runResolveTaskFile)
 			gomega.Expect(code).To(gomega.Equal(2))
 		})

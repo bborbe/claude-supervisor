@@ -51,6 +51,10 @@ type vaultConfigRow struct {
 	GoalsDir string `json:"goals_dir"`
 }
 
+// leafStdin is where `--stdin` reads names. A package variable so the spec can drive
+// the mode — the sweep reader's contract — without a subprocess.
+var leafStdin io.Reader = os.Stdin
+
 // runResolveTaskFile dispatches one invocation:
 // `resolve-task-file --subject <name> [--json]`.
 func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
@@ -74,7 +78,7 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 		names = append([]string{*subject}, names...)
 	}
 	if *fromStdin {
-		scanner := bufio.NewScanner(os.Stdin)
+		scanner := bufio.NewScanner(leafStdin)
 		for scanner.Scan() {
 			if line := strings.TrimSpace(scanner.Text()); line != "" {
 				names = append(names, line)
