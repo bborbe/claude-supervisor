@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import types
 import unittest
@@ -1034,6 +1035,57 @@ class OperatorOnlyRegression(unittest.TestCase):
         out = run(item=item, scope=types.SimpleNamespace(self_goals=["My Goal"]))
         self.assertEqual(out["verdict"], gac.ESCALATE)
         self.assertIn("operator-only class", out["why"])
+
+
+class ContractKindCoverageTest(unittest.TestCase):
+    """The contract's documented kinds must cover every kind the checker can emit.
+
+    This is the drift guard, not a behaviour test: `decide()` gained the `question` kind while
+    `agents/gate-answerer.md` still said "three kinds", so every `answerable` question verdict
+    fell through the contract to "leave the card for the operator" — measured 2026-12-12 as
+    10 `via: gate-answerer` rows, all `Bash`, and 0 `AskUserQuestion`. A doc edit alone cannot
+    prevent the next one; this test fails when the two lists diverge.
+    """
+
+    CHECKER = os.path.join(_SCRIPTS, "gate-answer-check.py")
+    CONTRACT = os.path.join(os.path.dirname(_SCRIPTS), "agents", "gate-answerer.md")
+
+    def _emitted(self):
+        with open(self.CHECKER, encoding="utf-8") as fh:
+            return set(re.findall(r'out\["kind"\] = "([a-z]+)"', fh.read()))
+
+    def _documented(self):
+        """The kinds named in the contract's `kind` (`a` / `b` / …) list."""
+        with open(self.CONTRACT, encoding="utf-8") as fh:
+            for line in fh:
+                if "`kind` (`" in line:
+                    # Split on "`kind` (" — NOT "`kind` (`", which would swallow the first
+                    # kind's opening backtick and silently drop it from the parsed set.
+                    tail = line.split("`kind` (", 1)[1].split(")", 1)[0]
+                    return set(re.findall(r"`([a-z]+)`", tail))
+        self.fail("agents/gate-answerer.md carries no `kind` (`…`) list to compare against")
+
+    def test_contract_documents_every_emitted_kind(self):
+        emitted = self._emitted()
+        # Prove the probe can see a kind at all before trusting a comparison against it.
+        self.assertIn("permission", emitted, "checker probe found no kinds — the regex is blind")
+        self.assertEqual(
+            emitted - self._documented(), set(),
+            "the checker emits kinds the gate-answerer contract does not document: %s"
+            % sorted(emitted - self._documented()))
+
+    def test_contract_documents_no_unemitted_kind(self):
+        emitted = self._emitted()
+        documented = self._documented()
+        self.assertEqual(
+            documented - emitted, set(),
+            "the contract documents kinds the checker never emits: %s"
+            % sorted(documented - emitted))
+
+    def test_question_kind_is_documented(self):
+        # The specific regression: `decide()` emits `question`, the contract listed three kinds.
+        self.assertIn("question", self._emitted())
+        self.assertIn("question", self._documented())
 
 
 if __name__ == "__main__":
