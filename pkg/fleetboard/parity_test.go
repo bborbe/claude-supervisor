@@ -120,6 +120,35 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		}
 	})
 
+	// R3: an unreadable pane list keeps every row and says so.
+	ginkgo.It("keeps every row and warns when wezterm is unreadable", func() {
+		dir, err := filepath.Abs("../../testdata/fleet-board/buckets")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		t := ginkgo.GinkgoT()
+		t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+		t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
+		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
+		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
+		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+		// An empty PATH makes the wezterm exec fail deterministically.
+		t.Setenv("PATH", "/nonexistent-fleetboard")
+
+		var out, errBuf bytes.Buffer
+		ctx := context.Background()
+		gomega.Expect(fleetboard.Run(
+			ctx,
+			fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: 20},
+			fleetboard.DefaultSources(ctx, 20),
+			&out, &errBuf,
+		)).To(gomega.Succeed())
+
+		gomega.Expect(errBuf.String()).To(gomega.ContainSubstring("`wezterm cli list` unreadable"))
+
+		var got map[string]any
+		gomega.Expect(json.Unmarshal(out.Bytes(), &got)).To(gomega.Succeed())
+		gomega.Expect(got["rows"]).To(gomega.HaveLen(5), "every row is kept")
+	})
+
 	// R1 and R2: an unreadable registry is a refusal, not an empty fleet.
 	ginkgo.It("refuses an unreadable registry in both modes, as the Python does", func() {
 		t := ginkgo.GinkgoT()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/errors"
 )
@@ -125,6 +126,13 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		paneMap[p] = ""
 	}
 	exitRecord := src.ExitRecord(managers, paneMap, signals.Panes != nil)
+	// R3: a failed pane read cannot prove a pane is gone, so every row is kept on the
+	// registry's verdict alone — but the board must say so, or a board whose pane
+	// filter never ran looks identical to one that ran.
+	if signals.Panes == nil {
+		fmt.Fprintln(stderr, "fleet-board: ⚠️ `wezterm cli list` unreadable — pane data withheld. Every row is kept on the session registry's verdict alone: a pane that cannot be checked is UNKNOWN, not gone. The table below is not evidence that the fleet is quiet.")
+		printExitRecord(stderr, exitRecord)
+	}
 
 	doc := BuildDoc(BuildDocInput{
 		Registry:   registry,
@@ -260,4 +268,19 @@ func namesOf(registry Registry) map[string]string {
 		out[sid] = rec.Name
 	}
 	return out
+}
+
+// printExitRecord writes the exit-record warnings beside the table: a manager whose
+// death would leave no end line, and the unknown line when panes could not be read.
+func printExitRecord(stderr io.Writer, record any) {
+	cov, ok := record.(exitrecord.Coverage)
+	if !ok {
+		return
+	}
+	for _, row := range cov.Unrecorded {
+		fmt.Fprintln(stderr, row.Line)
+	}
+	if line, found := exitrecord.UnknownLine(cov); found {
+		fmt.Fprintln(stderr, line)
+	}
 }
