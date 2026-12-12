@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // ErrVaultAPIUnavailable reports that the local vault-api could not be reached,
@@ -257,7 +258,17 @@ func (c HTTPVaultAPIClient) ListFields(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
-		return nil, err
+		// A vault-api that predates the projection answers 400 unknown_filter.
+		// Falling back keeps the tick reading while the two services roll out
+		// independently — the cost is exactly the whole-row decode this change
+		// exists to remove, which is the right trade against a dead tick. A genuine
+		// outage fails the fallback too, so its error still reaches the caller.
+		glog.V(2).Infof(
+			"vault-api projection unsupported for %s, falling back to the full list: %v",
+			kind,
+			err,
+		)
+		return c.ListAll(ctx, kind)
 	}
 	if payload.Items == nil {
 		return []VaultAPIRow{}, nil
@@ -283,12 +294,38 @@ func (c HTTPVaultAPIClient) ListRunning(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
-		return nil, err
+		// Same rollout guard as ListFields: an older vault-api refuses the
+		// parameter, so filter the full list here instead of losing the union.
+		glog.V(2).Infof(
+			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
+			kind,
+			err,
+		)
+		return c.runningFromFullList(ctx, kind)
 	}
 	if payload.Items == nil {
 		return []VaultAPIRow{}, nil
 	}
 	return payload.Items, nil
+}
+
+// runningFromFullList applies the `running: true` predicate client-side, for a
+// vault-api that does not serve the filter yet.
+func (c HTTPVaultAPIClient) runningFromFullList(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, error) {
+	rows, err := c.ListAll(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
 // List returns the eligible rows of one kind.
