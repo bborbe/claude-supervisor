@@ -221,3 +221,86 @@ var _ = ginkgo.Describe("TerminalTaskReaper", func() {
 		gomega.Expect(sup.stopped).To(gomega.BeEmpty())
 	})
 })
+
+// stubBulkResolver answers a whole batch from a fixed map, recording the calls so
+// a spec can prove the reaper made ONE.
+type stubBulkResolver struct {
+	tasks map[string]AnchoredTask
+	errs  map[string]error
+	calls int
+}
+
+func (r *stubBulkResolver) Resolve(context.Context, string) (AnchoredTask, error) {
+	return AnchoredTask{}, nil
+}
+
+func (r *stubBulkResolver) ResolveAll(
+	_ context.Context,
+	sessionIDs []string,
+) (map[string]AnchoredTask, map[string]error) {
+	r.calls++
+	tasks := make(map[string]AnchoredTask, len(sessionIDs))
+	errs := map[string]error{}
+	for _, id := range sessionIDs {
+		if task, ok := r.tasks[id]; ok {
+			tasks[id] = task
+		}
+		if err, ok := r.errs[id]; ok {
+			errs[id] = err
+		}
+	}
+	return tasks, errs
+}
+
+var _ = ginkgo.Describe("TerminalTaskReaper with a batch resolver", func() {
+	ctx := context.Background()
+
+	ginkgo.It("asks the resolver once for the whole session list", func() {
+		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}, {ID: "s2"}, {ID: "s3"}}}
+		resolver := &stubBulkResolver{tasks: map[string]AnchoredTask{
+			"s1": {Status: "completed", Matches: 1},
+			"s2": {Status: "in_progress", Matches: 1},
+			"s3": {Status: "aborted", Matches: 1},
+		}}
+		reaper := &TerminalTaskReaper{Supervisor: sup, Resolver: resolver}
+
+		results, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(resolver.calls).To(gomega.Equal(1))
+		gomega.Expect(sup.stopped).To(gomega.Equal([]string{"s1", "s3"}))
+		gomega.Expect(results).To(gomega.HaveLen(2))
+	})
+
+	// A batch resolver must answer every id. One it omits must read as "cannot
+	// tell", never as "no anchored task" — the latter would let the sweep close on
+	// the opposite of the truth.
+	ginkgo.It("treats a session the batch left unanswered as cannot-tell, not as no task", func() {
+		sup := &reaperSupervisor{sessions: []Session{{ID: "answered"}, {ID: "dropped"}}}
+		resolver := &stubBulkResolver{tasks: map[string]AnchoredTask{
+			"answered": {Status: "completed", Matches: 1},
+		}}
+		reaper := &TerminalTaskReaper{Supervisor: sup, Resolver: resolver}
+
+		results, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(sup.stopped).To(gomega.Equal([]string{"answered"}))
+		gomega.Expect(results).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("reports a per-session batch error the way a single Resolve error is reported", func() {
+		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}}}
+		resolver := &stubBulkResolver{
+			tasks: map[string]AnchoredTask{},
+			errs:  map[string]error{"s1": ErrVaultAPIUnavailable},
+		}
+		reaper := &TerminalTaskReaper{Supervisor: sup, Resolver: resolver}
+
+		results, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(results).To(gomega.BeEmpty())
+		gomega.Expect(sup.stopped).To(gomega.BeEmpty())
+	})
+})

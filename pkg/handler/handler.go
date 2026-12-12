@@ -668,6 +668,7 @@ type answerRequest struct {
 	RequestID string            `json:"request_id"`
 	Behavior  string            `json:"behavior"`
 	Answers   map[string]string `json:"answers"`
+	Message   string            `json:"message"`
 }
 
 // answerFrom reads the caller's body as one of the two answer shapes.
@@ -679,13 +680,36 @@ type answerRequest struct {
 // A permission answer must name `allow` or `deny` explicitly. An omitted or
 // unknown verdict used to default to allow, which made a malformed request an
 // authorisation — the same fail-open class as an unanswered prompt.
-func answerFrom(ctx context.Context, body answerRequest) (pkg.Answer, error) {
+//
+// ⚠️ `pendingKind` is what a DENY on a question park needs. A question park's
+// deny is delivered as text (`verdictForMessage`), so the answers map never
+// reaches the child; deriving the kind from the body alone would make every such
+// deny a permission-kind answer, which the registry refuses as a shape mismatch —
+// the park stays open while the caller is told it was answered.
+func answerFrom(
+	ctx context.Context,
+	body answerRequest,
+	pendingKind pkg.AnswerKind,
+) (pkg.Answer, error) {
 	if len(body.Answers) > 0 {
-		return pkg.Answer{Kind: pkg.AnswerKindQuestion, Answers: body.Answers}, nil
+		return pkg.Answer{
+			Kind:     pkg.AnswerKindQuestion,
+			Answers:  body.Answers,
+			Behavior: body.Behavior,
+			Message:  pkg.QuestionDenyMessage(pkg.AnswerKindQuestion, body.Behavior, body.Answers, body.Message),
+		}, nil
 	}
 	switch body.Behavior {
 	case "allow", "deny":
-		return pkg.Answer{Kind: pkg.AnswerKindPermission, Behavior: body.Behavior}, nil
+		kind := pkg.AnswerKindPermission
+		if body.Behavior == "deny" && pendingKind == pkg.AnswerKindQuestion {
+			kind = pkg.AnswerKindQuestion
+		}
+		return pkg.Answer{
+			Kind:     kind,
+			Behavior: body.Behavior,
+			Message:  pkg.QuestionDenyMessage(kind, body.Behavior, body.Answers, body.Message),
+		}, nil
 	}
 	return pkg.Answer{}, errors.Wrapf(
 		ctx,
@@ -721,26 +745,24 @@ func handleAnswer(
 		writeError(resp, http.StatusBadRequest, errors.Wrapf(ctx, err, "decode body failed"))
 		return
 	}
-	// ⚠️ The tier gate sits on the ANSWER, before Supervisor.Answer settles the
-	// park, and it applies on THIS route exactly as it does on answer_permission
-	// and answer_pending. Before this check a manager that reached the park over
-	// REST settled an operator-tier gate with no tier check at all.
-	//
-	// A session this process cannot read is left to the answer path, which reports
-	// the missing request; a park it CAN read is classified, and a refusal stops the
-	// answer before it lands.
-	if body.RequestID != "" {
-		if session, getErr := supervisor.Get(ctx, id); getErr == nil && session != nil {
-			if refusal := pkg.RefuseSettledAnswer(
-				ctx, guard, session.Question, body.RequestID, id,
-			); refusal != "" {
-				writeError(resp, http.StatusForbidden,
-					errors.Errorf(ctx, "answer refused: %s", refusal))
-				return
-			}
-		}
+	// The park decides the kind a deny must carry, and it decides whether the
+	// answer is this tier's to give. Both reads are the same one.
+	pendingKind, tierRefusal := pendingAnswerKindAndTierRefusal(
+		ctx, supervisor, guard, id, body.RequestID,
+	)
+	if tierRefusal != "" {
+		writeError(resp, http.StatusForbidden,
+			errors.Errorf(ctx, "answer refused: %s", tierRefusal))
+		return
 	}
-	answer, err := answerFrom(ctx, body)
+	if refusal := pkg.QuestionSelectionRefusal(
+		pendingKind, body.Behavior, body.Answers, body.Message,
+	); refusal != "" {
+		writeError(resp, http.StatusUnprocessableEntity,
+			errors.Errorf(ctx, "answer refused: %s", refusal))
+		return
+	}
+	answer, err := answerFrom(ctx, body, pendingKind)
 	if err != nil {
 		writeError(resp, statusFor(err), err)
 		return
@@ -750,6 +772,41 @@ func handleAnswer(
 		return
 	}
 	writeJSON(resp, http.StatusOK, map[string]string{"status": "answered"})
+}
+
+// pendingAnswerKindAndTierRefusal reads the park an answer targets.
+//
+// It returns the kind a deny must carry — a question park's deny is delivered as
+// text, so it must keep the question kind or the registry refuses the mismatch —
+// and any tier refusal that must stop the answer before it lands.
+//
+// ⚠️ The tier gate sits on the ANSWER, before Supervisor.Answer settles the park,
+// and it applies on THIS route exactly as it does on answer_permission and
+// answer_pending. Before this check a manager that reached the park over REST
+// settled an operator-tier gate with no tier check at all.
+//
+// A session this process cannot read is left to the answer path, which reports
+// the missing request; a park it CAN read is classified, and a refusal stops the
+// answer before it lands.
+func pendingAnswerKindAndTierRefusal(
+	ctx context.Context,
+	supervisor pkg.Supervisor,
+	guard pkg.PermissionTierGuard,
+	id string,
+	requestID string,
+) (pkg.AnswerKind, string) {
+	if requestID == "" {
+		return "", ""
+	}
+	session, err := supervisor.Get(ctx, id)
+	if err != nil || session == nil {
+		return "", ""
+	}
+	var kind pkg.AnswerKind
+	if session.Question != nil {
+		kind = session.Question.Kind
+	}
+	return kind, pkg.RefuseSettledAnswer(ctx, guard, session.Question, requestID, id)
 }
 
 // statusFor maps the supervisor's sentinels onto the documented status contract.

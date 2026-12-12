@@ -68,7 +68,7 @@ func (s *Store) Path(key string) (string, error) {
 	return filepath.Join(s.Dir, slug+".json"), nil
 }
 
-// Read returns one watch, or WatchMissing naming the keys that DO exist.
+// Read returns one watch, or WatchMissingError naming the keys that DO exist.
 func (s *Store) Read(ctx context.Context, key string) (*Watch, error) {
 	path, err := s.Path(key)
 	if err != nil {
@@ -92,7 +92,7 @@ func (s *Store) Read(ctx context.Context, key string) (*Watch, error) {
 			known = append(known, name)
 		}
 		sort.Strings(known)
-		return nil, WatchMissing{Key: key, Known: known}
+		return nil, WatchMissingError{Key: key, Known: known}
 	}
 	var record Watch
 	if unmarshalErr := json.Unmarshal(payload, &record); unmarshalErr != nil {
@@ -147,7 +147,7 @@ func (s *Store) Write(ctx context.Context, key string, record *Watch) (string, e
 	if err != nil {
 		return "", err
 	}
-	if mkErr := os.MkdirAll(s.Dir, 0o755); mkErr != nil {
+	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return "", errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
 	payload, marshalErr := json.MarshalIndent(record, "", "  ")
@@ -215,11 +215,11 @@ func (s *Store) WithLock(ctx context.Context, key string, fn func() error) error
 	if err != nil {
 		return err
 	}
-	if mkErr := os.MkdirAll(s.Dir, 0o755); mkErr != nil {
+	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
 	lockPath := filepath.Join(s.Dir, slug+".lock")
-	handle, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	handle, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if openErr != nil {
 		return errors.Wrap(ctx, openErr, "open lock "+lockPath)
 	}
