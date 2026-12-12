@@ -208,6 +208,7 @@ Everything else a worker can reach is **excluded on purpose**:
 | `Agent`, `Task` | No operator form at all, and an entry would escape the one-task-one-session contract. |
 | `SlashCommand` | No operator form at all, so an entry is an unconditional allow of **every** slash command, lifecycle verbs included. |
 | `TodoWrite`, `BashOutput`, `KillShell` | No operator form at all, and no value to the worker's job. |
+| `mcp__*` (any MCP tool) | Not expressible as one entry — this list holds literal tool names — and the guard's operator form varies per MCP tool: live-trade verbs on `trading-prod`, any `send` / `post` / `publish` / `merge` / `delete` verb, or an input touching a settings or secret path. Admitting one would need its own named entry with its own tier evidence; none is on the list. |
 
 **The operator owns this list.** Adding, removing or narrowing an entry is the operator's decision, taken on an attention card: a worker proposes with the tier-guard evidence for each entry and never writes it itself.
 
