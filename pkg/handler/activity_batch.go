@@ -83,6 +83,15 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 
 		activities := make([]sessionActivity, 0, len(ids))
 		for _, id := range ids {
+			// Up to maxActivityBatchSessions registry resolutions and transcript
+			// stats, so a caller that has gone away must stop the walk rather than
+			// be answered into a closed connection.
+			if err := ctx.Err(); err != nil {
+				writeError(resp, http.StatusRequestTimeout,
+					errors.Wrapf(ctx, err, "activity batch cancelled after %d of %d sessions",
+						len(activities), len(ids)))
+				return
+			}
 			lastActivity, err := sessionLastActivity(ctx, extras, id)
 			if err != nil {
 				writeError(resp, http.StatusInternalServerError, err)

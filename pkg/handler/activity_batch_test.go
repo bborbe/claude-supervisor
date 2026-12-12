@@ -120,16 +120,14 @@ var _ = Describe("ActivityBatch", func() {
 	It("refuses a request past the batch ceiling rather than truncating it", func() {
 		// Truncating would publish "no activity" for every id past the cut, which a
 		// caller cannot tell from a real absence.
-		var target strings.Builder
-		target.WriteString("/api/1.0/activity?session=s0")
-		for i := 1; i <= 500; i++ {
-			target.WriteString("&session=s")
-			target.WriteString(strconv.Itoa(i))
+		params := make([]string, 0, 501)
+		for i := 0; i <= 500; i++ {
+			params = append(params, "session=s"+strconv.Itoa(i))
 		}
 		rec := serve(handler.SessionExtras{
 			Registry:    &fakeSessionRegistry{},
 			Transcripts: &fakeTranscripts{},
-		}, http.MethodGet, target.String())
+		}, http.MethodGet, "/api/1.0/activity?"+strings.Join(params, "&"))
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 	})
 
