@@ -251,3 +251,68 @@ var _ = ginkgo.Describe("the --max-tier ceiling", func() {
 			map[string]any{"tier": "allowlist"}, "allowlist", "", ""),
 	)
 })
+
+var _ = ginkgo.Describe("the permission path", func() {
+	base := func() gateanswercheck.PermissionInput {
+		return gateanswercheck.PermissionInput{
+			Item:      map[string]any{"payload": "Bash: git status"},
+			Question:  map[string]any{"kind": "permission", "tool_name": "Bash", "input": map[string]any{"command": "git status"}},
+			Why:       "spawned by this session",
+			MaxTier:   "operator",
+			TaskFiles: []string{"/vault/25 Tasks/T.md"},
+			Producer:  "11111111-1111-4111-8111-111111111111",
+		}
+	}
+
+	ginkgo.DescribeTable("refuses what it cannot judge",
+		func(mutate func(*gateanswercheck.PermissionInput), wantVerdict, wantWhy string) {
+			in := base()
+			mutate(&in)
+			out := gateanswercheck.DecidePermission(in)
+			gomega.Expect(out["verdict"]).To(gomega.Equal(wantVerdict))
+			gomega.Expect(out["why"]).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("a park that is not a permission",
+			func(in *gateanswercheck.PermissionInput) { in.Question["kind"] = "question" },
+			gateanswercheck.Escalate, "wrapper park is a question, not a permission"),
+		ginkgo.Entry("a typeless park",
+			func(in *gateanswercheck.PermissionInput) { delete(in.Question, "kind") },
+			gateanswercheck.Escalate, "wrapper park is a typeless, not a permission"),
+		ginkgo.Entry("a tool a manager may not settle",
+			func(in *gateanswercheck.PermissionInput) { in.Question["tool_name"] = "mcp__jira__search" },
+			gateanswercheck.Escalate, "tool not unattended-answerable: mcp__jira__search"),
+		ginkgo.Entry("a card naming a different tool than the park",
+			func(in *gateanswercheck.PermissionInput) { in.Item["payload"] = "Write: /tmp/x" },
+			gateanswercheck.Escalate, "card names tool Write but the park is Bash"),
+		ginkgo.Entry("a Bash command that runs a script file",
+			func(in *gateanswercheck.PermissionInput) {
+				in.Question["input"] = map[string]any{"command": "bash ./deploy.sh"}
+			},
+			gateanswercheck.Escalate, "Bash runs a script file — unseen code"),
+		ginkgo.Entry("an unreadable brief",
+			func(in *gateanswercheck.PermissionInput) { in.TaskFiles = nil },
+			gateanswercheck.Escalate, "brief unreadable: vault pages could not be walked"),
+		ginkgo.Entry("two vault pages stamping the producer",
+			func(in *gateanswercheck.PermissionInput) {
+				in.TaskFiles = []string{"/vault/25 Tasks/A.md", "/vault/25 Tasks/B.md"}
+			},
+			gateanswercheck.Escalate, "brief unreadable: 2 vault pages stamp 11111111"),
+	)
+
+	ginkgo.It("answers a manager-tier Bash card, naming the tier's reason", func() {
+		out := gateanswercheck.DecidePermission(base())
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["tier"]).To(gomega.Equal("manager"))
+		gomega.Expect(out["task_file"]).To(gomega.Equal("/vault/25 Tasks/T.md"))
+		gomega.Expect(out["expect"]).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("refuses a re-check whose expect hash no longer matches", func() {
+		in := base()
+		in.Answering = true
+		in.Expect = "stale"
+		out := gateanswercheck.DecidePermission(in)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Skip))
+		gomega.Expect(out["why"]).To(gomega.Equal("expect mismatch: the parked call changed since it was judged"))
+	})
+})
