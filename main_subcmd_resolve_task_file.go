@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/bborbe/errors"
 
@@ -55,13 +57,35 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 	fs := flag.NewFlagSet("resolve-task-file", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	subject := fs.String("subject", "", "task or goal name to resolve")
+	fromStdin := fs.Bool("stdin", false, "read names from stdin, one per line")
+	tsv := fs.Bool("tsv", false, "emit `<name>\\t<path>` per name — the Python CLI's shape")
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 
-	if err := fs.Parse(argv); err != nil {
+	// `flag` stops at the first non-flag token, and the documented shape is
+	// `resolve-task-file <name> --tsv` — so the flags are hoisted in front of it.
+	if err := fs.Parse(flagsFirst(argv)); err != nil {
 		return 2
 	}
-	if *subject == "" {
-		fmt.Fprintln(errOut, "usage: claude-wrapper resolve-task-file --subject <name> [--json]")
+
+	names := fs.Args()
+	if *subject != "" {
+		names = append([]string{*subject}, names...)
+	}
+	if *fromStdin {
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			if line := strings.TrimSpace(scanner.Text()); line != "" {
+				names = append(names, line)
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
+			return 1
+		}
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(errOut,
+			"usage: claude-wrapper resolve-task-file <name>… | --subject <name> | --stdin [--tsv] [--json]")
 		return 2
 	}
 
@@ -72,28 +96,35 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 		return 1
 	}
 
-	path, candidates := pkg.Resolve(*subject, vaults)
-	result := resolveTaskFileResult{Path: path, Candidates: candidates}
-
-	if *asJSON {
-		if err := json.NewEncoder(out).Encode(result); err != nil {
-			fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
-			return 1
+	status := 0
+	for _, name := range names {
+		path, candidates := pkg.Resolve(name, vaults)
+		switch {
+		case *asJSON:
+			result := resolveTaskFileResult{Path: path, Candidates: candidates}
+			if err := json.NewEncoder(out).Encode(result); err != nil {
+				fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
+				return 1
+			}
+		case *tsv:
+			// The Python printed `<name>\t<path>` — and `UNKNOWN` rather than an empty
+			// path when the vault list could not be read, so a `| cut -f2` caller never
+			// renders an unresolved row as unowned.
+			fmt.Fprintf(out, "%s\t%s\n", name, path)
+		case path != "":
+			fmt.Fprintln(out, path)
 		}
-	} else if path != "" {
-		fmt.Fprintln(out, path)
+		switch {
+		case path != "":
+		case len(candidates) > 0:
+			fmt.Fprintf(errOut, "resolve-task-file: ambiguous — %d candidates\n", len(candidates))
+			status = 1
+		default:
+			fmt.Fprintf(errOut, "resolve-task-file: no page named %q\n", name)
+			status = 1
+		}
 	}
-
-	switch {
-	case path != "":
-		return 0
-	case len(candidates) > 0:
-		fmt.Fprintf(errOut, "resolve-task-file: ambiguous — %d candidates\n", len(candidates))
-		return 1
-	default:
-		fmt.Fprintf(errOut, "resolve-task-file: no page named %q\n", *subject)
-		return 1
-	}
+	return status
 }
 
 // readVaultRefs reads the configured vaults through vault-cli.
