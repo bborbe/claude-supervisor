@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -150,7 +151,7 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 		}
 	}
 
-	return renderBoxWithURLs(FrameHeader, rows, HeaderWidths, linkResolver(ctx)), nil
+	return renderBoxWithURLs(FrameHeader, rows, HeaderWidths, linkResolver(ctx, cfg, prepared)), nil
 }
 
 // topicRow renders the topic root row.
@@ -231,14 +232,21 @@ func Frame(ctx context.Context, cfg Config, prepared Prepared, changed bool) (st
 
 // linkResolver returns the per-cell jump-link resolver for one render.
 //
-// It resolves each `[<sid8>]` prefix at most once, and every failure — a
-// non-zero exit, a non-numeric pane, a URL that is not http — yields no link, so
-// the cell renders plain. BOX_TABLE_NO_LINKS disables the whole thing.
-func linkResolver(ctx context.Context) func(string) string {
+// It resolves each `[<sid8>]` prefix at most once, and every failure — an
+// unresolved pane, a non-numeric pane, a URL that is not http — yields no link,
+// so the cell renders plain. BOX_TABLE_NO_LINKS disables the whole thing.
+//
+// The session-to-pane resolution is ONE read per render (PaneResolver), not one
+// `wezterm cli list` per cell: a table of N live sessions used to pay N spawns.
+func linkResolver(ctx context.Context, cfg Config, prepared Prepared) func(string) string {
 	if noLinksValues[strings.ToLower(strings.TrimSpace(os.Getenv("BOX_TABLE_NO_LINKS")))] {
 		return func(string) string { return "" }
 	}
 	runner := ExecRunner{}
+	resolver := &PaneResolver{
+		RegistryDir: cfg.RegistryDir,
+		Records:     recordedPanes(prepared.Feed),
+	}
 	cache := map[string]string{}
 	return func(cell string) string {
 		match := sessionCellRe.FindStringSubmatch(strings.TrimSpace(StripLinks(cell)))
@@ -249,26 +257,44 @@ func linkResolver(ctx context.Context) func(string) string {
 		if url, ok := cache[sid]; ok {
 			return url
 		}
-		url := resolveJumpURL(ctx, runner, sid)
+		url := resolveJumpURL(ctx, runner, resolver, sid)
 		cache[sid] = url
 		return url
 	}
 }
 
-// resolveJumpURL turns a session-id prefix into a jump URL in two hops:
-// who-needs-me.py --pane-for, then jump-link.py <pane>.
-func resolveJumpURL(ctx context.Context, runner ExitRunner, sid string) string {
-	scripts := scriptsDir()
-	paneOut, paneExit, err := runner.Run(ctx,
-		filepath.Join(scripts, "who-needs-me.py"), "--pane-for", sid)
-	if err != nil || paneExit != 0 {
+// recordedPanes narrows the feed to the (session, pane) pairs a jump link prefers.
+//
+// The feed keeps one record per session, so this is one pair per session and
+// carries no ordering question.
+func recordedPanes(feed map[string]FeedRecord) []RecordedPane {
+	out := make([]RecordedPane, 0, len(feed))
+	for _, rec := range feed {
+		if rec.Pane == "" || rec.SessionID == "" {
+			continue
+		}
+		out = append(out, RecordedPane{SessionID: rec.SessionID, Pane: rec.Pane})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
+	return out
+}
+
+// resolveJumpURL turns a session-id prefix into a jump URL in two hops: the
+// ported pane resolution, then jump-link.py <pane>.
+func resolveJumpURL(
+	ctx context.Context,
+	runner ExitRunner,
+	resolver *PaneResolver,
+	sid string,
+) string {
+	pane, _ := resolver.Pane(ctx, sid)
+	if pane == "" {
 		return ""
 	}
-	pane := strings.TrimSpace(string(paneOut))
 	if _, convErr := strconv.Atoi(pane); convErr != nil {
 		return ""
 	}
-	linkOut, linkExit, err := runner.Run(ctx, filepath.Join(scripts, "jump-link.py"), pane)
+	linkOut, linkExit, err := runner.Run(ctx, filepath.Join(scriptsDir(), "jump-link.py"), pane)
 	if err != nil || linkExit != 0 {
 		return ""
 	}
