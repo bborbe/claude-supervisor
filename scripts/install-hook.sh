@@ -106,7 +106,7 @@ rc=0
 printf 'not json' | "$NEW" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "install-hook: malformed payload exited $rc, want 2" >&2; rm -f "$NEW"; exit 1; }
 
-echo "install-hook: smoke passed (6 allow, 3 pass, 5 deny, 1 malformed)"
+echo "install-hook: smoke passed (6 allow, 4 pass, 5 deny, 1 malformed)"
 
 [ -n "${DRY_RUN:-}" ] && { rm -f "$NEW"; echo "install-hook: DRY_RUN, nothing installed"; exit 0; }
 
