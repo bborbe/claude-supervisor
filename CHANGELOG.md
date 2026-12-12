@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a flagged-blocker row card leads with the rows it frees, not with the row's scheduling status.** `scripts/flagged-blockers.py`'s `row_card_payload` opened every per-row card with `<name> — <action>: <why>.`, so a `decide` row's first line read `status next; scheduling it is yours` — the card explained how to schedule and buried the causal fact that starting this row is what frees the flagged rows waiting on it, which sat in the second sentence after the recommendation. Measured 2026-12-11 on the `flagged-row-card:` item for `vault-api Serves Every Task Page With a Status` (attention item `9a426cec5998aa7c08af445b4361f726`): the operator could not tell from the first line why the decision mattered. The first line is now `Start <name> to unblock <n> row(s): <names>.` (the same form for an `approve` row — its `approve and open` option is a start too), and the row's own state moves into the option line as `` `<option>` <effect> — <why> ``. `action_for`'s `decide` reason no longer reads `scheduling it is yours`; it reads `nothing is running it`. ⚠️ **The option labels are unchanged** (`start now` / `leave as <status or phase>`, `approve and open` / `not now`), so `flagged-blockers.py act` answer-matching still holds. Change set: `scripts/flagged-blockers.py`, `scripts/tests/test_flagged_blockers.py`, `CHANGELOG.md`. Task: 3b3af2d7-fb8f-451c-996d-af99dbe3d20d
+
 ## v0.467.0
 
 - feat: port `owner.py`'s `_page_ownership` to `pkg` as `PageOwnership`, parity-pinned against 7 rows captured from the Python (own page, no session, missing page, sleeping loop, unreadable folder, unreadable page, topic page)
