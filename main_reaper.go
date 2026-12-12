@@ -72,10 +72,12 @@ func newReaperJob(
 		vaultNames = append(vaultNames, name)
 	}
 	var terminalResolver pkg.AnchoredTaskResolver
+	// The client is built once so the reaper can read its transport-level
+	// ListVault count: the per-pass line is what proves the resolver reads each
+	// vault once instead of once per session.
+	terminalClient := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	if len(vaultNames) > 0 {
-		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(
-			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL), vaultNames,
-		)
+		terminalResolver = pkg.NewVaultAPIAnchoredTaskResolver(terminalClient, vaultNames)
 	} else {
 		log.Printf("terminal-task reaper: disabled — no vault name is configured, " +
 			"so there is nothing to scope a vault-api read to")
@@ -85,8 +87,11 @@ func newReaperJob(
 	reapers := []pkg.Reaper{
 		&pkg.IdleCloseReaper{Job: idle},
 		&pkg.TerminalTaskReaper{
-			Supervisor: supervisor,
-			Resolver:   terminalResolver,
+			Supervisor:     supervisor,
+			Resolver:       terminalResolver,
+			Vaults:         vaultNames,
+			ListVaultCalls: terminalClient.ListVaultCalls,
+			Logf:           func(line string) { log.Printf("%s", line) },
 		},
 		newStoodDownReaper(supervisor, configured, verdicts),
 		pkg.NewManagerReapReaper(verdicts, roleFor, supervisor),
