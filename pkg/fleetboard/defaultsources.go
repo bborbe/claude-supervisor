@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
+	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetcolours"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/liveworkers"
@@ -41,10 +42,12 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
 		Signals:    func() Signals { return defaultSignals(ctx, reg, ages, stateDir, own, stuckMin) },
 		Ages:       func() map[string]*float64 { return defaultAges(reg, ages) },
-		ExitRecord: func() any { return nil },
-		Fresh:      func() map[string]bool { return map[string]bool{} },
-		Heartbeat:  defaultHeartbeat,
-		Now:        time.Now,
+		ExitRecord: func(managers map[string]string, panes map[string]string, panesRead bool) any {
+			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, time.Now())
+		},
+		Fresh:     func() map[string]bool { return map[string]bool{} },
+		Heartbeat: defaultHeartbeat,
+		Now:       time.Now,
 	}
 }
 

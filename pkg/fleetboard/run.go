@@ -27,7 +27,7 @@ type Sources struct {
 	LoopSlugs  func() map[string]bool
 	Signals    func() Signals
 	Ages       func() map[string]*float64
-	ExitRecord func() any
+	ExitRecord func(managers map[string]string, panes map[string]string, panesRead bool) any
 	Fresh      func() map[string]bool
 	Heartbeat  func() map[string]bool
 	Now        func() time.Time
@@ -59,10 +59,7 @@ func runManagerCount(src Sources, stdout, stderr io.Writer) error {
 	}
 	// The count does not pay the task walk: grouping is built with no task titles.
 	g := BuildGrouping(registry, src.VaultIndex(), src.Colours(), src.LoopSlugs(), map[string][]string{})
-	names := make(map[string]string, len(registry))
-	for sid, rec := range registry {
-		names[sid] = rec.Name
-	}
+	names := namesOf(registry)
 	count := 0
 	for _, name := range ManagersOf(names, g) {
 		if pkg.StripStatusGlyph(name) != RootName {
@@ -120,6 +117,15 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	})
 	tree, order, sids := BuildTree(rows, grouping)
 
+	// The exit-record check: which managers would leave no end line. It is a side
+	// check and never takes the board down — a failure degrades to all-unknown.
+	managers := ManagersOf(namesOf(merged), grouping)
+	paneMap := make(map[string]string, len(signals.Panes))
+	for p := range signals.Panes {
+		paneMap[p] = ""
+	}
+	exitRecord := src.ExitRecord(managers, paneMap, signals.Panes != nil)
+
 	doc := BuildDoc(BuildDocInput{
 		Registry:   registry,
 		Rows:       rows,
@@ -129,7 +135,7 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		Details:    details,
 		Fresh:      src.Fresh(),
 		Heartbeat:  src.Heartbeat(),
-		ExitRecord: src.ExitRecord(),
+		ExitRecord: exitRecord,
 	})
 
 	enc := json.NewEncoder(stdout)
@@ -244,5 +250,14 @@ func sortedUnique(titles []string) []string {
 		out = append(out, t)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// namesOf is `session id -> registry name`.
+func namesOf(registry Registry) map[string]string {
+	out := make(map[string]string, len(registry))
+	for sid, rec := range registry {
+		out[sid] = rec.Name
+	}
 	return out
 }
