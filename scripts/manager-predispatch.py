@@ -1087,6 +1087,13 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         sorted(set(deferred_now) ^ set(stored_deferred)) if deferred_known else []
     )
     defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
+    # `load_state` answers `{}` for both an absent file and an unparseable one, so the two
+    # must be told apart here — reporting a corrupt record as "no stored record" is the
+    # same misdiagnosis this change removes one layer down. `load_stored` already draws
+    # that line; this is the predicate's copy of it.
+    record_path = state_path(subject)
+    record_present = bool(snapshot["prev"])
+    record_unreadable = not record_present and os.path.exists(record_path)
     return {
         "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
@@ -1098,10 +1105,12 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "digest_stable": digest_stable,
         "render_current": render_current,
         # Both halves of "can this record be diffed at all", so `predicate` can say
-        # *missing record* rather than reporting a diff it never had a baseline for.
-        "record_present": bool(snapshot["prev"]),
+        # *missing record* (or *unreadable one*) rather than reporting a diff it never had
+        # a baseline for.
+        "record_present": record_present,
+        "record_unreadable": record_unreadable,
         "deferred_known": deferred_known,
-        "state_path": state_path(subject),
+        "state_path": record_path,
         "deferred_moved": deferred_moved,
         "defer_map": defer_map,
         "now": now,
@@ -1133,11 +1142,19 @@ def predicate(vault: str, subject: str) -> int:
     if not v.get("record_present"):
         # Name the missing record once. The per-name movement lines below are derived from
         # a diff against a stored set that does not exist, so printing them would invent
-        # one real change per deferred row — the failure this branch removes.
-        why.append(
-            f"no stored record at {v.get('state_path')} — nothing to diff against "
-            "(first run for this subject, or its tier never saves)"
-        )
+        # one real change per deferred row — the failure this branch removes. An
+        # unreadable record is a different fact from an absent one: `load_state` answers
+        # `{}` for both, and calling a corrupt record "absent" is the same misdiagnosis.
+        if v.get("record_unreadable"):
+            why.append(
+                f"the stored record at {v.get('state_path')} is unreadable (corrupt or "
+                "not JSON) — nothing to diff against"
+            )
+        else:
+            why.append(
+                f"no stored record at {v.get('state_path')} — nothing to diff against "
+                "(first run for this subject, or its tier never saves)"
+            )
     elif not v.get("digest_stable"):
         why.append(
             "digest differs (a classification input moved: status, phase, defer_date, "
@@ -3991,8 +4008,9 @@ def main(argv: list[str]) -> int:
             print(
                 "refusing a table on stdin: `--save` reads the payload the render wrote "
                 f"({payload_file}) so the record is dated from its mtime, not "
-                "from save time. Write the table with `--write-payload`, then re-run "
-                "`--save` with no stdin.",
+                "from save time. Write the table to that path with `--write-payload` — "
+                "when the render wrote somewhere else, name that file with `--payload` — "
+                "then re-run `--save` with no stdin.",
                 file=sys.stderr,
             )
             return EXIT_USAGE

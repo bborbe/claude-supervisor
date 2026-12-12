@@ -4266,6 +4266,43 @@ class TestFrozenTree(Base):
         self.assertNotIn("defer moved for", out)
         self.assertIn("no stored record", out)
 
+    def test_a_record_without_a_deferred_set_is_named_not_diffed(self):
+        """A record written before the field existed cannot say which defers moved.
+
+        It is neither an absent record nor a movement of every live row — the third state,
+        and the one a naive `stored_deferred or []` would report as movement.
+        """
+        future = (datetime.now().astimezone() + timedelta(days=30)).isoformat()
+        self.task("AGoalTask", defer=future)
+        self.age(4 * 3600)
+        self.save("ATopic")
+        path = self.m.state_path("ATopic")
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        del rec["deferred"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(rec, fh)
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("defer moved for", out)
+        self.assertIn("carries no deferred set", out)
+
+    def test_a_corrupt_record_is_named_unreadable_not_absent(self):
+        """`load_state` answers `{}` for a corrupt file as well as a missing one.
+
+        Reporting the corrupt case as "no stored record" is the same misdiagnosis this
+        change removes one layer down: the operator would look for a missing file that is
+        present on disk.
+        """
+        path = self.m.state_path("ATopic")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        rc, out = self.run_gate("--subject", "ATopic", "--predicate")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unreadable", out)
+        self.assertNotIn("no stored record", out)
+
 
 class TestSaveReadsANamedPayload(Base):
     """SC1 — `--save` must be able to read the payload the TOPIC tier renders.
@@ -4287,6 +4324,14 @@ class TestSaveReadsANamedPayload(Base):
         rec = json.loads(self.read_state("ATopic"))
         self.assertIn("ATask", rec["table"])
         self.assertEqual(rec["deferred"], [])
+        # The property that justifies reading a file rather than accepting a table on
+        # stdin: `recorded_at` is the NAMED payload's mtime, not save time.
+        expected = (
+            datetime.fromtimestamp(os.path.getmtime(other))
+            .astimezone()
+            .isoformat(timespec="seconds")
+        )
+        self.assertEqual(rec["recorded_at"], expected)
 
     def test_the_default_payload_path_still_applies_without_the_flag(self):
         """The negative control: naming a path must not become mandatory."""
