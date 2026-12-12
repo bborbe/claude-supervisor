@@ -115,8 +115,12 @@ type Stopper struct {
 	// VaultCLI runs vault-cli for the `running` write and the session read.
 	VaultCLI pkg.CommandRunner
 	// Closer closes the page's recorded session when it is not one of this
-	// daemon's own children.
+	// daemon's own children. `CloseGuarded`, the flagged tick's auto-close, uses it.
 	Closer SessionCloser
+	// OperatorStopCloser is Closer for the operator's Stop click: the same guards
+	// minus the task gate, because a stop ends a live session on a page that stays
+	// live. Nil falls back to Closer, which keeps the gate.
+	OperatorStopCloser SessionCloser
 	// Children is this daemon's own child table. A recorded session it holds is
 	// closed here, behind the same guards close-worker.py applies, because
 	// close-worker.py reads only the supervisor registry and refuses every
@@ -321,9 +325,10 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 		return result
 	}
 
-	// 3. The close: this daemon's own child here, anything else behind
-	// close-worker.py's own guards.
-	result.Result, result.Detail = s.close(ctx, kind, result.SessionID)
+	// 3. The close: this daemon's own child here, anything else behind the closer's
+	// own guards. The operator's Stop uses the permissive closer, which skips the
+	// task gate — a stop ends a live session on a page that stays live.
+	result.Result, result.Detail = s.close(ctx, kind, result.SessionID, s.stopCloser())
 	result.Steps = append(result.Steps, StopStep{
 		Step:   StopStepClose,
 		OK:     result.Result == StopClosed,
@@ -332,17 +337,28 @@ func (s *Stopper) stop(ctx context.Context, vault, kind, name string) StopResult
 	return result
 }
 
+// stopCloser is the closer the operator's Stop uses: the permissive one when it is
+// wired, the plain one otherwise.
+func (s *Stopper) stopCloser() SessionCloser {
+	if s.OperatorStopCloser != nil {
+		return s.OperatorStopCloser
+	}
+	return s.Closer
+}
+
 // close closes the session and maps the answer onto a result token and detail.
 // A session in this daemon's own child table is closed here; any other goes to
-// close-worker.py.
-func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, string) {
+// the given closer.
+func (s *Stopper) close(
+	ctx context.Context, kind, sessionID string, closer SessionCloser,
+) (string, string) {
 	if result, detail, handled := s.closeOwnChild(ctx, kind, sessionID); handled {
 		return result, detail
 	}
-	if s.Closer == nil {
+	if closer == nil {
 		return StopRefusedCloseUnrunnable, "close-worker.py is not configured"
 	}
-	refusal, detail, err := s.Closer.Close(ctx, sessionID)
+	refusal, detail, err := closer.Close(ctx, sessionID)
 	if err != nil {
 		return StopRefusedCloseUnrunnable, err.Error()
 	}
@@ -360,6 +376,10 @@ func (s *Stopper) close(ctx context.Context, kind, sessionID string) (string, st
 // stays set and the row reopens when the defer passes or the hold is lifted. It
 // returns the StopResult token (`closed`, or `refused:<token>`) and the detail.
 //
+// ⚠️ It uses the plain closer, never the operator-stop one: the tick closes a row
+// that is already parked, and its task gate is what keeps it from closing work in
+// progress.
+//
 // It takes the same one-at-a-time slot Stop does, so the auto-close never
 // closes a session a drive is typing into or a park is closing.
 func (s *Stopper) CloseGuarded(ctx context.Context, kind, sessionID string) (string, string) {
@@ -369,7 +389,7 @@ func (s *Stopper) CloseGuarded(ctx context.Context, kind, sessionID string) (str
 		}
 		defer s.Driver.release()
 	}
-	return s.close(ctx, kind, sessionID)
+	return s.close(ctx, kind, sessionID, s.Closer)
 }
 
 // runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
