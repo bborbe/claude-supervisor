@@ -102,7 +102,7 @@ var _ = Describe("Open caller mode", func() {
 			plain := newOpenJumpFixture(plainDir)
 			plainRec := surface(plain.surface, openJumpRows)
 			Expect(plainRec.Code).To(Equal(http.StatusOK))
-			Expect(plain.scripts.probeCalls()).To(Equal(1))
+			Expect(plain.answerPathCalls).To(Equal(1))
 			Expect(plain.tabs.activated).To(Equal([]string{"pane-9"}))
 
 			// With `"mode": "tick"` on every row.
@@ -110,7 +110,7 @@ var _ = Describe("Open caller mode", func() {
 			tick := newOpenJumpFixture(tickDir)
 			tickRec := surface(tick.surface, openTickRows)
 			Expect(tickRec.Code).To(Equal(http.StatusOK))
-			Expect(tick.scripts.probeCalls()).To(Equal(1),
+			Expect(tick.answerPathCalls).To(Equal(1),
 				"a request-carried mode must not skip the probe")
 			Expect(tick.tabs.activated).To(Equal([]string{"pane-9"}),
 				"a request-carried mode must not skip pane activation")
