@@ -34,6 +34,24 @@ func (f fakeVault) ListAll(_ context.Context, kind string) ([]pkg.VaultAPIRow, e
 	return f.rows[kind], nil
 }
 
+func (f fakeVault) ListFields(_ context.Context, kind string, _ []string) ([]pkg.VaultAPIRow, error) {
+	return f.ListAll(context.Background(), kind)
+}
+
+func (f fakeVault) ListRunning(_ context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (f fakeVault) Page(_ context.Context, _, id string) (pkg.VaultAPIPage, error) {
 	return f.pages[id], nil
 }
