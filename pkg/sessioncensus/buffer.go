@@ -71,7 +71,7 @@ func (b *Buffer) Save(ctx context.Context, body string) (Entry, error) {
 		Stamp: stamp,
 		Hash:  hash,
 	}
-	if err := os.WriteFile(entry.Path, []byte(body), 0o600); err != nil {
+	if err := writeAtomic(ctx, entry.Path, []byte(body)); err != nil {
 		return Entry{}, errors.Wrapf(ctx, err, "write buffer entry %s", entry.Path)
 	}
 	if err := b.evict(ctx); err != nil {
@@ -165,6 +165,35 @@ func (b *Buffer) limit() int {
 		return DefaultBufferLimit
 	}
 	return b.Limit
+}
+
+// writeAtomic writes the payload to a temp file, syncs it, and renames it into
+// place, so a crash can never leave a truncated entry that would replay a
+// partial body. A leftover `.tmp` is invisible to Entries, which reads only
+// `*.prom`.
+func writeAtomic(ctx context.Context, path string, body []byte) error {
+	tmp := path + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return errors.Wrap(ctx, err, "create buffer tmp")
+	}
+	if _, err := out.Write(body); err != nil {
+		_ = out.Close()
+		return errors.Wrap(ctx, err, "write buffer tmp")
+	}
+	// fsync before the rename: without it a crash can leave the entry empty
+	// while the rename already happened.
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return errors.Wrap(ctx, err, "sync buffer tmp")
+	}
+	if err := out.Close(); err != nil {
+		return errors.Wrap(ctx, err, "close buffer tmp")
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return errors.Wrap(ctx, err, "replace buffer entry")
+	}
+	return nil
 }
 
 // hashOf is the hex sha256 of a payload body.

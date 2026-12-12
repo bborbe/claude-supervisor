@@ -58,6 +58,18 @@ var _ = ginkgo.Describe("Buffer", func() {
 		gomega.Expect(entry.Hash).To(gomega.Equal(hashOf(body)))
 	})
 
+	ginkgo.It("writes through a temp file so no partial entry is ever listed", func() {
+		buffer := &Buffer{Dir: dir}
+		entry, err := buffer.Save(ctx, payloadWith(1000))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		names, err := os.ReadDir(dir)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(names).To(gomega.HaveLen(1), "the temp file must be renamed away, never left beside the entry")
+		gomega.Expect(names[0].Name()).To(gomega.Equal(filepath.Base(entry.Path)))
+		gomega.Expect(strings.HasSuffix(names[0].Name(), ".tmp")).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("lists entries oldest first and reports its length", func() {
 		buffer := &Buffer{Dir: dir}
 		for _, epoch := range []int64{3000, 1000, 2000} {
