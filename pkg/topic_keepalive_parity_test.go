@@ -157,8 +157,16 @@ sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.envir
 		// The copied `owner.py` reads the loop through the Go `claude-wrapper
 		// manager-liveness` subcommand, so the harness supplies a fake binary that
 		// prints the fixture's loop state in the `--state` shape.
+		// The fixture binary answers `manager-liveness`; every OTHER subcommand is a ported
+		// leaf verb, so it delegates to the real binary. Without that, `topic-keepalive`'s
+		// flag read gets the loop line back and `json.loads` fails on it.
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "claude-wrapper"), []byte(`#!/usr/bin/env python3
 import os, sys
+if sys.argv[1:2] != ["manager-liveness"]:
+    real = os.environ.get("LEAF_WRAPPER_BIN")
+    if real:
+        os.execv(real, [real] + sys.argv[1:])
+    sys.exit(2)
 sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.environ.get("FIXTURE_LOOP_DETAIL", "") + "\n")
 `), 0o755)).To(gomega.Succeed())
 		pythonHarnessBin = pythonBin
@@ -251,6 +259,7 @@ sys.stdout.write(os.environ.get("FIXTURE_LOOP", "OK") + "\tfixture\t" + os.envir
 			}
 			cmd.Env = append(os.Environ(),
 				"CLAUDE_WRAPPER_BIN="+pythonHarnessWrapper,
+				"LEAF_WRAPPER_BIN="+os.Getenv("CLAUDE_WRAPPER_BIN"),
 				"FIXTURE_SESSION="+fixture.Session,
 				"FIXTURE_LOOP="+fixture.Loop,
 				"FIXTURE_LOOP_DETAIL="+fixture.LoopDetail,
