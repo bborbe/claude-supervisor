@@ -11,7 +11,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -41,8 +40,9 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	// Run prints its own diagnostics: every refusal names itself on stderr before
+	// returning, so the caller must not add a second line.
 	if err := fleetboard.Run(ctx, opts, fleetboard.DefaultSources(ctx, *stuckMin), os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "fleet-board: %v\n", err)
 		os.Exit(1)
 	}
 }

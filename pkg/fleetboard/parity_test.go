@@ -82,4 +82,31 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 	ginkgo.It("renders all four buckets — running, needs-input, idle, problem", func() {
 		assertParity("buckets")
 	})
+
+	// R1 and R2: an unreadable registry is a refusal, not an empty fleet.
+	ginkgo.It("refuses an unreadable registry in both modes, as the Python does", func() {
+		t := ginkgo.GinkgoT()
+		t.Setenv("SESSIONS_DIR", "/tmp/fleetboard-no-such-registry")
+
+		cases := []struct {
+			mode fleetboard.Mode
+			want string
+		}{
+			{fleetboard.ModeManagerCount, "session registry unreadable — no manager count"},
+			{fleetboard.ModeBoard, "session registry unreadable — refusing to render a table"},
+		}
+		for _, c := range cases {
+			var out, errBuf bytes.Buffer
+			ctx := context.Background()
+			err := fleetboard.Run(
+				ctx,
+				fleetboard.Options{Mode: c.mode, StuckMin: 20},
+				fleetboard.DefaultSources(ctx, 20),
+				&out, &errBuf,
+			)
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(errBuf.String()).To(gomega.ContainSubstring(c.want))
+			gomega.Expect(out.String()).To(gomega.BeEmpty(), "a refusal writes no table")
+		}
+	})
 })

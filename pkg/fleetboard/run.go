@@ -135,12 +135,14 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	enc := json.NewEncoder(stdout)
 	if opts.Mode == ModeJSON {
 		if err := enc.Encode(doc); err != nil {
+			fmt.Fprintf(stderr, "fleet-board: %v\n", err)
 			return err
 		}
 	} else {
 		if err := enc.Encode(map[string]any{
 			"header": doc.Header, "rows": doc.Rows, "widths": doc.Widths,
 		}); err != nil {
+			fmt.Fprintf(stderr, "fleet-board: %v\n", err)
 			return err
 		}
 	}
