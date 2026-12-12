@@ -410,7 +410,7 @@ func (s *RosterToolServer) restartPrompt(
 		// unanchored one.
 		return "", RestartRefusalNoTaskAnchor
 	}
-	if ref := TaskBySessionID(ctx, vaults, body.SessionID); ref != nil &&
+	if ref := TaskBySessionIDWithIndex(ctx, vaults, s.TaskIndex, body.SessionID); ref != nil &&
 		strings.TrimSpace(ref.Title) != "" {
 		return `/vault-cli:work-on-task "` + ref.Title + `"`, ""
 	}

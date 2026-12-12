@@ -83,6 +83,10 @@ type VaultAPIFlaggedRowsSource struct {
 	// Now supplies the clock the defer check reads. nil means wall-clock, which is
 	// what a caller with no injected clock (a test, a one-shot probe) expects.
 	Now libtime.CurrentDateTimeGetter
+	// TaskIndex receives the session-id index built from this snapshot's task
+	// rows. nil means "nobody wants it" and the publish is skipped, which is what
+	// every caller that has no resume guard in front of it gets.
+	TaskIndex *TaskIndexHolder
 }
 
 // subjectIndex is what one scan of a vault's subject pages yields: the goal →
@@ -126,6 +130,13 @@ type FlaggedRowSnapshot struct {
 	DeferredRows []FlaggedRow
 	DeferredRead bool
 	DeferredErr  error
+	// TaskRows is the unfiltered task projection this snapshot read, kept so a
+	// consumer can answer "which task does this session hold" without a second
+	// request. It is the UNFILTERED list, deliberately: the resume guard's only
+	// question is whether a session's task is already finished, and the eligible
+	// set has terminal rows filtered out — an index built from Rows could never
+	// answer it.
+	TaskRows []VaultAPIRow
 }
 
 // FlaggedRowSnapshotter is a source that can answer every per-tick read from one
@@ -153,7 +164,14 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 		Rows:         rows,
 		DeferredRows: deferredRowsFrom(allByKind),
 		DeferredRead: true,
+		TaskRows:     allByKind["task"],
 	}
+	// The index is published here, from the same read, so the resume guard stops
+	// opening every task file in every vault to learn one field. It is built from
+	// the UNFILTERED task rows because the guard's question — is this session's
+	// task finished — is exactly the one the eligible set has already answered by
+	// dropping the terminal rows.
+	s.TaskIndex.Set(NewTaskIndexFromRows(snap.TaskRows))
 	// A close-pass read failure is recorded, never returned: the eligible read is
 	// the tick's primary answer and a liveness-store outage must not blind it. The
 	// tick logs the error and skips the close pass, exactly as it did when it called

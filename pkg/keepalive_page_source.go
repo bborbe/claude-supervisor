@@ -13,7 +13,7 @@ import (
 )
 
 // KeepaliveFolderFor resolves a vault's topics/tasks directory via
-// `resolve-folders.py --vault <root path> --require topics_dir|tasks_dir`. A
+// `claude-wrapper resolve-folders --vault <root path> --require topics_dir|tasks_dir`. A
 // failure or empty result skips that vault.
 type KeepaliveFolderFor func(ctx context.Context, vault Vault) (string, error)
 

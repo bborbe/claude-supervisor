@@ -142,6 +142,11 @@ type RosterToolServer struct {
 	// Vaults resolves a headless spawn's `vault` to its directory. Nil means a
 	// headless spawn must pass `cwd`.
 	Vaults VaultLister
+	// TaskIndex answers "which task does this session hold" from the rows the
+	// flagged tick has already read, so a resume does not open every task file in
+	// every vault. Nil is legal and falls back to the scan, which is what a daemon
+	// whose tick has not run yet does.
+	TaskIndex *TaskIndexHolder
 	// OwnVault is the vault family this daemon serves. A spawn into another family
 	// is refused before any side effect, so a worker cannot be held by a daemon
 	// whose manager never queries its parks. The zero value disables the guard.
