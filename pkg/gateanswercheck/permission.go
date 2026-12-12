@@ -107,6 +107,9 @@ func DecidePermission(in PermissionInput) map[string]any {
 	if truncated, _ := out["command_truncated"].(bool); truncated {
 		return done(Escalate, fmt.Sprintf("%s input truncated at %d chars — not judgeable in full", tool, CommandCap))
 	}
+	if outside := WriteTargetRefusal(tool, questionInput, in.Cwd); outside != "" {
+		return done(Escalate, outside)
+	}
 	if tool == "Bash" && runsScriptFile(text) {
 		return done(Escalate, "Bash runs a script file — unseen code")
 	}
@@ -124,6 +127,20 @@ func DecidePermission(in PermissionInput) map[string]any {
 	out["expect"] = QuestionHash(in.Question)
 	if in.Answering && in.Expect != out["expect"] {
 		return done(Skip, "expect mismatch: the parked call changed since it was judged")
+	}
+	// ⚠️ LAST gate, deliberately. Everything above joins on the producer and the tool NAME;
+	// one producer runs many parks over its life, and a card carrying no `request_id` has
+	// nothing else to join on. Without these two an answer for an EARLIER park releases THIS
+	// one. Placed after the reason-bearing gates so a card that is also operator-tier,
+	// truncated or a script still reports THAT reason; either way it is refused.
+	parkRequestID, _ := in.Question["request_id"].(string)
+	cardRequestID, _ := in.Item["request_id"].(string)
+	if mismatch := RequestIDMismatch(cardRequestID, parkRequestID); mismatch != "" {
+		return done(Escalate, mismatch)
+	}
+	cardToolParsed, cardInput := permissiontier.ParsePayload(payloadOf(in.Item))
+	if mismatch := CommandMismatch(cardToolParsed, cardInput, questionInput, payloadOf(in.Item)); mismatch != "" {
+		return done(Escalate, mismatch)
 	}
 	return done(Answerable, fmt.Sprintf("%s; %v", in.Why, reading["reason"]))
 }

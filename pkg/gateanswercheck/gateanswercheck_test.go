@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -314,5 +315,48 @@ var _ = ginkgo.Describe("the permission path", func() {
 		out := gateanswercheck.DecidePermission(in)
 		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Skip))
 		gomega.Expect(out["why"]).To(gomega.Equal("expect mismatch: the parked call changed since it was judged"))
+	})
+})
+
+var _ = ginkgo.Describe("the write target and the last gates", func() {
+	ginkgo.It("refuses a write outside the worker's cwd and /tmp", func() {
+		why := gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": "/etc/passwd"}, "/Users/x/work")
+		gomega.Expect(why).To(gomega.Equal("write target /etc/passwd is outside the worker's cwd and /tmp"))
+	})
+
+	ginkgo.It("refuses a write into ~/.claude for everyone", func() {
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
+		why := gateanswercheck.WriteTargetRefusal("Edit",
+			map[string]any{"file_path": filepath.Join(home, ".claude", "settings.json")}, home)
+		gomega.Expect(why).To(gomega.Equal("write into ~/.claude is operator-only"))
+	})
+
+	ginkgo.It("allows a write inside the worker's cwd", func() {
+		gomega.Expect(gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": "/Users/x/work/a.go"}, "/Users/x/work")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses a card whose command is not the park's", func() {
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": "go test ./..."},
+			map[string]any{"command": "git ls-remote origin"}, "Bash: go test ./...")
+		gomega.Expect(why).To(gomega.Equal(
+			`card shows "go test ./..." but the park asks "git ls-remote origin" — refusing an answer for a different call`))
+	})
+
+	ginkgo.It("refuses a truncated payload rather than guessing", func() {
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": "a"}, map[string]any{"command": "b"},
+			strings.Repeat("x", gateanswercheck.CardPayloadCap))
+		gomega.Expect(why).To(gomega.Equal(
+			"card payload truncated at 200 runes — cannot verify it names this park's command"))
+	})
+
+	ginkgo.It("refuses a card bound to a different gate", func() {
+		gomega.Expect(gateanswercheck.RequestIDMismatch("req-a", "req-b")).To(gomega.Equal(
+			"card names gate req-a but the park is req-b — refusing an answer for a different call"))
+		gomega.Expect(gateanswercheck.RequestIDMismatch("", "req-b")).To(gomega.BeEmpty())
 	})
 })
