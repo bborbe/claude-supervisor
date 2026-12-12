@@ -55,6 +55,14 @@ type vaultConfigRow struct {
 // the mode — the sweep reader's contract — without a subprocess.
 var leafStdin io.Reader = os.Stdin
 
+// leafVaultRefs resolves the configured vaults. A package variable for the same reason
+// as `leafStdin`, and one more: CI has no `vault-cli` on PATH, so a spec that lets the
+// verb shell out passes on a developer's machine and fails in CI — measured 2026-12-12,
+// where three specs went red for exactly that.
+var leafVaultRefs = func(ctx context.Context) ([]pkg.VaultRef, error) {
+	return readVaultRefs(ctx)
+}
+
 // runResolveTaskFile dispatches one invocation:
 // `resolve-task-file --subject <name> [--json]`.
 func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
@@ -96,7 +104,7 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 	}
 
 	ctx := context.Background()
-	vaults, err := readVaultRefs(ctx)
+	vaults, err := leafVaultRefs(ctx)
 	if err != nil {
 		fmt.Fprintf(errOut, "resolve-task-file: %v\n", err)
 		return 1

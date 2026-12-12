@@ -6,11 +6,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // The CLI contracts the deleted Python carried and the Go verbs reproduce:
@@ -28,6 +31,19 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 	}
 
 	ginkgo.Describe("resolve-task-file", func() {
+		// ⚠️ CI has no `vault-cli`, so the verb's own vault read fails there and these
+		// specs went red on the PR while passing locally. Inject a fixed list: the
+		// contract under test is the CLI SHAPE, not which vaults this host configures.
+		ginkgo.BeforeEach(func() {
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{
+					{Path: "/tmp/probe-vault", TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+				}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+		})
+
 		ginkgo.It("emits `<name>\\t<path>` per name, which is what `| cut -f2` reads", func() {
 			out, code := run(runResolveTaskFile, "--tsv", "No Such Task xyzzy")
 			gomega.Expect(code).To(gomega.Equal(1), "an unresolved name is a non-zero exit")
