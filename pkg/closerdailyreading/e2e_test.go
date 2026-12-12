@@ -58,3 +58,34 @@ func TestSubcommandEndToEnd(t *testing.T) {
 		t.Fatalf("stderr = %q, want the coverage-floor refusal", stderr.String())
 	}
 }
+
+// TestSubcommandHonoursTheHooksStateDirOverride runs the subcommand with NO `--root`,
+// so the records directory comes from the hook's own override through
+// DefaultRootDir — the production path, which every fixture run bypasses by passing an
+// absolute `--root`.
+func TestSubcommandHonoursTheHooksStateDirOverride(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("repo root: %v", err)
+	}
+	binary := filepath.Join(t.TempDir(), "claude-wrapper")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = root
+	if output, buildErr := build.CombinedOutput(); buildErr != nil {
+		t.Fatalf("go build: %v\n%s", buildErr, output)
+	}
+
+	records := filepath.Join(root, "scripts", "tests", "testdata", "closer-daily-reading", "clean", "root")
+	var stdout, stderr bytes.Buffer
+	command := exec.Command(binary, "closer-daily-reading",
+		"--date", "2026-11-24", "--census-sessions", "1")
+	command.Env = append(os.Environ(), "SUPERVISOR_CLOSER_GATE_LINT_STATE_DIR="+records)
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if runErr := command.Run(); runErr != nil {
+		t.Fatalf("run: %v (stderr %q)", runErr, stderr.String())
+	}
+	const want = "2026-11-24 closers=2 session-bound=0 sessions=1 coverage=1/1\n"
+	if stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
