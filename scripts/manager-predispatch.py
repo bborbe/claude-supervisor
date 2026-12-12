@@ -1082,7 +1082,7 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     }
 
 
-def predicate(vault: str, subject: str) -> int:
+def predicate(vault: str, subject: str, max_age_seconds: int | None = None) -> int:
     """Print the verdict and its two reads; exit 0 only when frozen.
 
     ⚠️ **There is no `--persist` settle any more, and that is a deliberate removal.** The
@@ -1098,6 +1098,28 @@ def predicate(vault: str, subject: str) -> int:
     """
     snapshot = gate_snapshot(vault, subject)
     v = frozen_tree(vault, subject, now=snapshot["now"], snapshot=snapshot)
+    # ⚠️ **The staleness bound is what keeps a `FROZEN` verdict from becoming permanent.**
+    # `digest_of` hashes the inputs a manager ACTS on, but not every input that can create
+    # work: a `flag`, `flag_set_by` or `approved_at` landing on a tracked task, or an
+    # `assignee` change, leaves the digest identical. A goal in that state would read
+    # FROZEN indefinitely — an unbounded skip, not a one-tick one. The caller therefore
+    # passes a bound and the record is swept at least that often, whatever the digest says.
+    # Omitted (the goal tier's own callers), the behaviour is unchanged.
+    stale = None
+    if max_age_seconds is not None and snapshot["recorded_at"]:
+        try:
+            recorded = datetime.fromisoformat(snapshot["recorded_at"]).timestamp()
+        except ValueError:
+            recorded = None
+        if recorded is not None:
+            stale = int(snapshot["now"] - recorded)
+    if stale is not None and stale > max_age_seconds:
+        print(
+            f"NOT-FROZEN — the stored record is {stale}s old, past the "
+            f"{max_age_seconds}s bound; a digest the bound cannot age out is a skip that "
+            "never ends, so this tick sweeps"
+        )
+        return 1
     if v["frozen"]:
         print(
             f"FROZEN — digest unchanged, 0 open asked-of-you, {v['tracked']} tracked"
@@ -3301,6 +3323,18 @@ def main(argv: list[str]) -> int:
             "itself"
         ),
     )
+    ap.add_argument(
+        "--max-age-seconds",
+        type=int,
+        default=None,
+        help=(
+            "with --predicate: sweep whatever the digest says once the stored record is "
+            "older than this many seconds. The digest hashes what a manager acts on, not "
+            "every input that creates work (a `flag`, `approved_at` or `assignee` change "
+            "does not move it), so an unbounded caller would skip such a goal forever. "
+            "Omitted, the verdict is digest-only."
+        ),
+    )
     mode.add_argument(
         "--predicate",
         action="store_true",
@@ -3376,7 +3410,7 @@ def main(argv: list[str]) -> int:
         return EXIT_USAGE
 
     if args.predicate:
-        return predicate(args.vault, args.subject)
+        return predicate(args.vault, args.subject, args.max_age_seconds)
 
     if args.content_keys:
         # The single home of the derivation clause (1) used to carry as prose. The leg is an

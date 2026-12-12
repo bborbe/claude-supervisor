@@ -126,6 +126,17 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 			topicActGateAct, topicActGateReportToken))
 	}
 
+	// (g) the staleness bound is present. The digest does not hash `flag`, `approved_at`
+	// or `assignee`, so a gate without a bound skips such a goal forever — an unbounded
+	// skip, which is worse than the cost it saves.
+	if !strings.Contains(body, "--max-age-seconds") {
+		failures = append(failures, fmt.Sprintf(
+			"%s's gate passes no `--max-age-seconds` -- the digest does not hash `flag`, "+
+				"`approved_at` or `assignee`, so a goal whose only change is one of those "+
+				"reads FROZEN forever and is never swept",
+			topicActGateAct))
+	}
+
 	if len(failures) > 0 {
 		fmt.Fprintln(stderr, "check-topic-act-predicate-gate: FAIL")
 		for _, failure := range failures {
@@ -136,8 +147,8 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 
 	fmt.Fprintf(stdout,
 		"topic-act-predicate-gate ok: scripts/%s exists, %s passes `%s` before the "+
-			"`%s` dispatch, all %d branch tokens survive, the gate is per `--subject`, and "+
-			"the report carries `%s`\n",
+			"`%s` dispatch, all %d branch tokens survive, the gate is per `--subject`, "+
+			"it passes `--max-age-seconds`, and the report carries `%s`\n",
 		topicActGateScript, topicActGateAct, topicActGateMode, topicActGateDispatch,
 		len(topicActGateBranches), topicActGateReportToken)
 	return 0

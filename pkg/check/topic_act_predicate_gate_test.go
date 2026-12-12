@@ -19,7 +19,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 		writeFixture(root, "scripts/manager-predispatch.py", "# the gate\n")
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
-				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
+				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate --max-age-seconds 1800`\n\n"+
 				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
 				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
@@ -34,7 +34,22 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 			"topic-act-predicate-gate ok: scripts/manager-predispatch.py exists, " +
 				"agents/topic-drive-act.md passes `--predicate` before the " +
 				"`supervisor:goal-sweep-reader` dispatch, all 3 branch tokens survive, " +
-				"the gate is per `--subject`, and the report carries `gated`\n"))
+				"the gate is per `--subject`, it passes `--max-age-seconds`, and the " +
+				"report carries `gated`\n"))
+	})
+
+	ginkgo.It("fails when the gate passes no staleness bound", func() {
+		writeFixture(root, "agents/topic-drive-act.md",
+			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
+				"     `manager-predispatch.py --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the block and report the goal in `Sweep` as `gated`.\n"+
+				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
+				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
+				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
+				"   - **Sweep** — dispatch `supervisor:goal-sweep-reader` for the goal.\n")
+		_, stderr, code := runCheck(runTopicActPredicateGate, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("no `--max-age-seconds`"))
 	})
 
 	ginkgo.It("fails when the script is missing even though the mode is named", func() {

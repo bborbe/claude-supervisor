@@ -102,8 +102,15 @@ tier down. The sweep is the product; everything else is delegated.
 
      ```bash
      python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-predispatch.py" \
-       --vault "<vault-root>" --subject "<goal>" --predicate
+       --vault "<vault-root>" --subject "<goal>" --predicate --max-age-seconds 1800
      ```
+
+     ⚠️ **`--max-age-seconds 1800` is not optional.** The digest hashes what a manager
+     acts on, not every input that creates work — a `flag`, `flag_set_by`, `approved_at`
+     or `assignee` change on a tracked task leaves it identical. Without the bound such a
+     goal would read `FROZEN` indefinitely, which is an unbounded skip rather than a
+     one-tick one. With it, every goal is swept at least every two cadence intervals
+     whatever the verdict says.
 
      Act on its exit code, never on its prose:
 
