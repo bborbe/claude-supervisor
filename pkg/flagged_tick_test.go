@@ -440,7 +440,7 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 
 		ginkgo.DescribeTable("each guard",
 			func(row FlaggedRow, wantOpened bool, wantReason string) {
-				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, false, nil)
+				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, nil)
 				ginkgo.GinkgoWriter.Printf(
 					"case=%s reason=%s opened=%t\n", row.Name, reason, !refused && !skipped,
 				)
@@ -1115,10 +1115,10 @@ var _ = ginkgo.Describe("flagged tick log line", func() {
 			cache.store([]FlaggedRow{rowWith("agent", "headless", "good-row")}, nil, 0, time.Now())
 			cache.store(nil, killed, 0, time.Now())
 
-			rows, _, ok, stale := cache.snapshot()
-			ginkgo.GinkgoWriter.Printf("rows=%d stale=%v ok=%t\n", len(rows), stale, ok)
+			snap, _, ok, stale := cache.snapshot()
+			ginkgo.GinkgoWriter.Printf("rows=%d stale=%v ok=%t\n", len(snap.Rows), stale, ok)
 			gomega.Expect(ok).To(gomega.BeTrue())
-			gomega.Expect(rows).To(gomega.HaveLen(1))
+			gomega.Expect(snap.Rows).To(gomega.HaveLen(1))
 			gomega.Expect(stale).NotTo(gomega.BeNil())
 		})
 

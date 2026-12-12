@@ -81,7 +81,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESSION_LIVENESS = os.path.join(HERE, "session-liveness.py")
+SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 
 # The scheduling states that make a subject a reap candidate. `hold` is deliberately NOT
@@ -243,7 +243,7 @@ def subjects(roots):
 
 
 def probe(session_id, endpoint=None, registry_dir=None):
-    """`session-liveness.py --check`'s exit code, or None when the probe could not run."""
+    """`liveness-oracle.py --check`'s exit code, or None when the probe could not run."""
     cmd = [sys.executable, SESSION_LIVENESS, "--check", session_id]
     if endpoint:
         cmd += ["--endpoint", endpoint]
@@ -260,7 +260,7 @@ def probe(session_id, endpoint=None, registry_dir=None):
 
 
 def roster(endpoint=None, registry_dir=None):
-    """`{session id: roster name}` from `session-liveness.py --list --json`, or None.
+    """`{session id: roster name}` from `liveness-oracle.py --list --json`, or None.
 
     ⚠️ **This is what makes the reap ADDRESSABLE.** `SendMessage` takes the exact roster
     name, not the session id, and a manager's name is not derivable from its subject page —
@@ -403,9 +403,9 @@ def main(argv=None):
     parser.add_argument("--vault-root", action="append", default=[],
                         help="a vault root to scan (repeatable); default: every configured vault")
     parser.add_argument("--endpoint", default=None,
-                        help="override the attention store base URL (passed to session-liveness.py)")
+                        help="override the attention store base URL (passed to liveness-oracle.py)")
     parser.add_argument("--registry-dir", default=None,
-                        help="override the identity registry path (passed to session-liveness.py)")
+                        help="override the identity registry path (passed to liveness-oracle.py)")
     parser.add_argument("--post-cards", action="store_true",
                         help="post the one ack card per reaped subject")
     parser.add_argument("--producer-id", default=None, help="with --post-cards: the card's producer")

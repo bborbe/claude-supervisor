@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -194,5 +195,45 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		_, err := client.Page(ctx, "goal", "some-goal")
 		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
 		gomega.Expect(requests).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("sends X-Gateway-Secret when the client carries one", func() {
+		var seen string
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = r.Header.Get("X-Gateway-Secret")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1", GatewaySecret: "s3cr3t"}
+
+		_, err := client.List(ctx, "task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(seen).To(gomega.Equal("s3cr3t"))
+	})
+
+	ginkgo.It("omits X-Gateway-Secret when the client carries none", func() {
+		var present bool
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, present = r.Header["X-Gateway-Secret"]
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		_, err := client.List(ctx, "task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(present).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reads GATEWAY_SECRET into VaultAPIClientFromEnv", func() {
+		ginkgo.DeferCleanup(func() { _ = os.Unsetenv(GatewaySecretEnv) })
+		gomega.Expect(os.Setenv(GatewaySecretEnv, "from-env")).To(gomega.Succeed())
+
+		built := VaultAPIClientFromEnv("http://localhost:9091/api/v1")
+		gomega.Expect(built.GatewaySecret).To(gomega.Equal("from-env"))
+
+		gomega.Expect(os.Unsetenv(GatewaySecretEnv)).To(gomega.Succeed())
+		gomega.Expect(VaultAPIClientFromEnv("http://localhost:9091/api/v1").GatewaySecret).
+			To(gomega.BeEmpty())
 	})
 })

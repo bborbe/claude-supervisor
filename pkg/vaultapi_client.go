@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -87,6 +88,13 @@ type VaultAPIRow struct {
 	// answers `unknown_filter`), so the source reads it off the unfiltered list and
 	// unions those rows into the eligible set.
 	Running bool `json:"running"`
+	// RunningSet reports whether the page carries a `running` key at all. vault-api
+	// serves it on the goal and topic projections, so an explicit `running: false`
+	// — the operator's stand-down — is distinguishable from a page never marked
+	// running. Before it existed, every goal and topic row reported
+	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
+	// fallback after the task path dropped one.
+	RunningSet bool `json:"running_set"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -139,11 +147,39 @@ func vaultAPIKindPath(kind string) (string, bool) {
 type HTTPVaultAPIClient struct {
 	// BaseURL is the API root, e.g. http://localhost:9091/api/v1.
 	BaseURL string
+	// GatewaySecret is sent as X-Gateway-Secret on every request when non-empty.
+	// Empty means "this vault-api carries no gate", which is the pre-gate default,
+	// so the header stays off and a secret-free vault-api keeps answering.
+	GatewaySecret string
 	// HTTPClient defaults to a client bounded by Timeout.
 	HTTPClient *http.Client
 	// Timeout bounds one request. nil means DefaultVaultAPITimeout.
 	Timeout time.Duration
 }
+
+// GatewaySecretEnv names the environment variable carrying the shared gateway
+// secret vault-api checks on /api/v1/*.
+const GatewaySecretEnv = "GATEWAY_SECRET"
+
+// VaultAPIClientFromEnv builds a client pointed at baseURL, carrying the gateway
+// secret from GatewaySecretEnv when it is set.
+//
+// The secret is read once, here, rather than per request: it is fixed for the
+// process lifetime, and a per-tick lookup would both repeat the read and make the
+// client's behaviour depend on when the environment happened to change.
+func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
+	return HTTPVaultAPIClient{
+		BaseURL:       baseURL,
+		GatewaySecret: os.Getenv(GatewaySecretEnv),
+	}
+}
+
+// DefaultVaultAPIURL is the local index's API root — the value the daemon's
+// `--vault-api-url` defaults to, and what a standalone caller uses when no URL is
+// configured. It is exported so the two cannot drift: a client built with an
+// EMPTY base URL fails every read, which the close path reports as
+// `task-unresolved` for every target.
+const DefaultVaultAPIURL = "http://localhost:9091/api/v1"
 
 // DefaultVaultAPITimeout bounds one request to the local index.
 //
@@ -294,6 +330,11 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
 	if err != nil {
 		return errors.Wrap(ctx, ErrVaultAPIUnavailable, "build vault-api request")
+	}
+	// Send the secret only when this process carries one: an unset value leaves
+	// the header off, so a vault-api with its gate disabled keeps answering.
+	if c.GatewaySecret != "" {
+		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
 	}
 	response, err := client.Do(request)
 	if err != nil {

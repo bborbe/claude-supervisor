@@ -193,54 +193,21 @@ func isoWithMicros(t time.Time) string {
 
 // ---- live spawned workers ----
 
-type pythonLiveWorkers struct{ scriptsDir string }
-
-// loadLiveWorkers imports `close-worker.py` by path and prints its
-// `read_live_spawned_workers` answer as JSON (`null` = could not be counted).
-const loadLiveWorkers = `import importlib.util, json, sys
-spec = importlib.util.spec_from_file_location("close_worker", sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-print(json.dumps(module.read_live_spawned_workers(sys.argv[2])))
-`
-
-// NewPythonLiveWorkers counts a manager's live workers through
-// `close-worker.py`'s `read_live_spawned_workers`.
+// notWiredLister is the default when no caller injects a lister.
 //
-// ⚠️ **Python exec:** that join (spawn ledger + registry ∪ heartbeat) belongs to
-// the close-worker port. Re-deriving it here would put two definitions of "live
-// worker" in the fleet, so this execs the one that exists until it is ported.
-func NewPythonLiveWorkers(scriptsDir string) LiveWorkerLister {
-	return &pythonLiveWorkers{scriptsDir: scriptsDir}
+// It reports UNKNOWN, never "none live": the guard that reads it must refuse a
+// stand-down it could not check, and an empty answer would let one through. Every
+// production caller passes the Go lister with WithWorkers.
+type notWiredLister struct{}
+
+func (notWiredLister) LiveWorkers(context.Context, string) ([]string, bool) {
+	return nil, false
 }
 
-func (l *pythonLiveWorkers) LiveWorkers(
-	ctx context.Context,
-	managerSessionID string,
-) ([]string, bool) {
-	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	command := exec.CommandContext(
-		runCtx, pythonBinary(), "-c", loadLiveWorkers,
-		filepath.Join(l.scriptsDir, "close-worker.py"), managerSessionID,
-	)
-	output, err := command.Output()
-	if err != nil {
-		return nil, false
-	}
-	text := strings.TrimSpace(string(output))
-	if idx := strings.LastIndex(text, "\n"); idx >= 0 {
-		text = strings.TrimSpace(text[idx+1:])
-	}
-	if text == "null" {
-		return nil, false
-	}
-	var workers []string
-	if err := decodeJSON([]byte(text), &workers); err != nil {
-		return nil, false
-	}
-	return workers, true
-}
+// NewNotWiredLiveWorkers is the fail-closed default. A caller that can supply the
+// Go lister should pass it with WithWorkers; one that cannot gets a refusal rather
+// than a silent "no workers".
+func NewNotWiredLiveWorkers() LiveWorkerLister { return notWiredLister{} }
 
 // defaultPython is the interpreter the daemon's other script ticks use.
 const defaultPython = "/opt/homebrew/bin/python3"

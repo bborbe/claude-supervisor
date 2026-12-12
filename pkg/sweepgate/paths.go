@@ -6,6 +6,8 @@ package sweepgate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -94,24 +96,58 @@ func CardPath(ctx context.Context, cfg Config, subject string) (string, error) {
 // would answer 503 for every subject on a consolidated daemon, and a consumer that
 // gets 503 re-derives the classification — the defect this cache exists to remove.
 //
-// So: the primary path when it exists, else the newest match under the per-vault
-// roots. A subject belongs to one vault, so the newest match is that vault's.
+// So: the NEWEST existing candidate across the flat primary and the per-vault
+// roots. It used to return the primary whenever that file existed at all,
+// however old, and that ordering was the whole bug (measured 2026-12-11): the
+// legacy flat files stopped being written when the per-family split landed, yet
+// they shadowed every fresh per-family file, so the route answered 503 with a
+// four-day-old age while a fresh copy sat one directory away.
+//
+// A config that carries its own OutputDir is already family-scoped and reads only
+// its own file — that is what `?vault=` selects, and it is how a duplicated slug
+// stops cross-serving.
 func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, error) {
-	primary, err := RowsPath(ctx, cfg, subject)
+	return newestForRead(ctx, cfg, subject, ".rows.json")
+}
+
+// StatePathForRead returns the state file a READER should open for a subject.
+//
+// It is the same reader/writer split RowsPathForRead exists for, and the same
+// defect appears without it: a consolidated daemon gives each gate its own
+// `<StateDir>/vaults/<vault>` root, while /api/1.0/sweep/verdict is built from
+// the flags alone and knows no family.
+//
+// Same ordering as RowsPathForRead — the newest candidate wins — because a
+// primary-first short-circuit here leaves the verdict route (the one every live
+// 503 came from) answering from the flat directory.
+func StatePathForRead(ctx context.Context, cfg Config, subject string) (string, error) {
+	return newestForRead(ctx, cfg, subject, ".json")
+}
+
+// newestForRead is the one reader-side resolution both ForRead functions use.
+//
+// Candidates are the flat primary and every `<StateDir>/vaults/<vault>/` match;
+// the newest existing one wins. When none exists it returns the primary path, so
+// the caller's own stat fails and its "nothing has written this" reason survives
+// instead of being replaced by an empty success.
+func newestForRead(ctx context.Context, cfg Config, subject, suffix string) (string, error) {
+	primary, err := sluggedPath(ctx, cfg.outputDir(), subject, suffix)
 	if err != nil {
 		return "", err
 	}
-	if _, statErr := os.Stat(primary); statErr == nil {
+	// An explicit OutputDir means the reader already knows its family: serve that
+	// family's file and never fall through to another family's copy of the slug.
+	if strings.TrimSpace(cfg.OutputDir) != "" {
 		return primary, nil
 	}
-	matches, globErr := filepath.Glob(
+	candidates := []string{primary}
+	if matches, globErr := filepath.Glob(
 		filepath.Join(cfg.StateDir, "vaults", "*", filepath.Base(primary)),
-	)
-	if globErr != nil || len(matches) == 0 {
-		return primary, nil
+	); globErr == nil {
+		candidates = append(candidates, matches...)
 	}
-	newest, newestMod := matches[0], time.Time{}
-	for _, candidate := range matches {
+	newest, newestMod := "", time.Time{}
+	for _, candidate := range candidates {
 		info, statErr := os.Stat(candidate)
 		if statErr != nil {
 			continue
@@ -120,7 +156,79 @@ func RowsPathForRead(ctx context.Context, cfg Config, subject string) (string, e
 			newest, newestMod = candidate, info.ModTime()
 		}
 	}
+	if newest == "" {
+		return primary, nil
+	}
 	return newest, nil
+}
+
+// GateOutputDirName turns a vault name into the directory name a gate writes its
+// per-family files under.
+//
+// Anything outside the safe alphabet becomes a dash, and a name that had to be
+// changed gets a short suffix of its original, so two vault names can never
+// sanitize onto one directory and share a digest.
+//
+// It lives here rather than in the daemon's wiring because the READER needs the
+// same mapping as the writer: `?vault=<family>` resolves to this directory, and a
+// second copy of the rule would let the selector name a directory the gates never
+// write to.
+func GateOutputDirName(vaultName string) string {
+	trimmed := strings.TrimSpace(vaultName)
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		case r == '-', r == '_', r == '.':
+			return r
+		default:
+			return '-'
+		}
+	}, trimmed)
+	if safe == "" || safe == "." || safe == ".." {
+		return "unknown-vault"
+	}
+	if safe == trimmed {
+		return safe
+	}
+	digest := sha256.Sum256([]byte(trimmed))
+	return safe + "-" + hex.EncodeToString(digest[:3])
+}
+
+// WithFamilyOutput scopes a reader config to one family's output directory.
+//
+// It is what `?vault=<family>` applies, and it exists so a subject slug that two
+// families both track cannot be answered with the other family's rows: the
+// scoped config reads exactly one file.
+func WithFamilyOutput(ctx context.Context, cfg Config, family string) (Config, error) {
+	name := strings.TrimSpace(family)
+	if name == "" {
+		return cfg, errors.Errorf(ctx, "family name is empty")
+	}
+	if err := RefuseUnsafeSubject(ctx, name); err != nil {
+		return cfg, err
+	}
+	cfg.OutputDir = filepath.Join(cfg.StateDir, "vaults", GateOutputDirName(name))
+	return cfg, nil
+}
+
+// FamilyFromPath names the family a resolved reader path belongs to, or "" when
+// the path is the flat primary.
+//
+// The flat primary is `<StateDir>/<slug>.<suffix>`, whose directory is the PARENT
+// of `<StateDir>/vaults`, so `filepath.Rel` answers `..` for it. That is not a
+// family name and must not be reported as one: a caller echoing the answer would
+// name a family that does not exist, and a caller scoping a second read by it
+// would resolve `<StateDir>/vaults/..`, i.e. the flat directory again.
+func FamilyFromPath(cfg Config, path string) string {
+	rel, err := filepath.Rel(filepath.Join(cfg.StateDir, "vaults"), filepath.Dir(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	if strings.ContainsRune(rel, filepath.Separator) {
+		return ""
+	}
+	return rel
 }
 
 // SettledPath is `<SettledDir>/<slug>.json` — the settled-ask memory.
