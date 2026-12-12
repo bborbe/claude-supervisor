@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`/debug/task-index` serves the resume path's lookup counters, so the fix can be proven rather than inferred.** A working index hit allocates almost nothing, so `taskRefIn` reads ZERO pprof samples exactly when the index is doing its job — and a zero-sample window is indistinguishable from one in which no resume happened. Measured 2026-12-12 on 0.458.0: the chain was absent from a 150 s profile while the total had fallen only 3%, which proves nothing either way. `GET /debug/task-index` returns `index_hits` and `scan_fallbacks` behind the same `IsLoopbackListen` gate the pprof surface uses. Change set: `pkg/handler/task_index_stats.go`, `main.go`, `CHANGELOG.md`. Task: a5161b4f-c9d5-47e9-9798-667b87c03ce4
+
 ## v0.460.1
 
 - fix: **the liveness shim's store fallback was dead, so every store-backed check read UNKNOWN and master's suite was red.** The bridge keyed on `code == UNKNOWN and not known`, assuming the oracle listed only sessions it had measured; the Go port answers a verdict for EVERY id it is asked about — deliberately, so a reader cannot confuse "not live" with "not measured" — so a row exists for every id, `known` is always True, and the fallback never ran. Six cases in `scripts/tests/test_subject_reap.py` failed with `liveness: UNKNOWN` where their fixture store says live, taking `make precommit` red on master for every branch. Keying on the verdict alone restores the intent: the wrapper's decided verdicts are returned as-is, and only "cannot tell" asks the store. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee

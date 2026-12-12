@@ -497,6 +497,7 @@ func main() {
 		*f.fleetPusher.interval, *f.fleetPusher.watchInterval, *f.fleetPusher.watchMaxAge,
 		*f.fleetPusher.heartbeat, parkedGate, *f.stateDir, *f.keepalive,
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
+		*f.listen,
 	)
 
 	startDaemonJobs(ctx, supervisor, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
@@ -1065,6 +1066,7 @@ func startFleetFaces(
 	openPaths openScriptPaths,
 	daemonVault string,
 	sweepVaultPath string,
+	listen string,
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
@@ -1106,6 +1108,9 @@ func startFleetFaces(
 	// guard from it. Created here because this is the only scope that constructs
 	// both; either end works without it, falling back to the full scan.
 	taskIndex := &pkg.TaskIndexHolder{}
+	// Same loopback gate as the pprof surface: a debug route is withheld when
+	// the listener cannot be proven loopback.
+	handler.RegisterTaskIndexStatsIfLoopback(mux, listen, taskIndex)
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
