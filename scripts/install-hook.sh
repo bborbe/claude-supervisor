@@ -79,12 +79,34 @@ PUSH="pu""sh"
 check deny "$(bash_payload 'kubectlnukeprod -n prod delete pod x')"
 check deny "$(bash_payload "git $PUSH origin install-hook-smoke")"
 
+# 3 deny: a loop with no bound on its iteration count, in all three shapes. Assembled
+# for the same reason as PUSH above.
+WHILE="whi""le"
+UNTIL="unt""il"
+check deny "$(bash_payload "$WHILE true; do ls; done")"
+check deny "$(bash_payload "$UNTIL [ -n x ]; do ls; done")"
+check deny "$(bash_payload 'for ((;;)); do ls; done')"
+
+# 3 allow: the forms the loop rule deliberately leaves alone — a bounded word-list
+# for, and two commands that only mention the words. An over-broad guard that denied
+# the words, or every command whose first token is `while`/`until`/`for`, prints deny
+# here instead.
+check allow "$(bash_payload 'for f in a b; do ls; done')"
+check allow "$(bash_payload "echo '$WHILE true'")"
+check allow "$(bash_payload "grep -n '$WHILE true' README.md")"
+
+# 1 pass: a clause with no loop in it. This is the guard's own panic regression —
+# `IfClause.Else` is a typed nil, and a walker that does not nil-check each node
+# crashes the binary, which `hook || exit 2` turns into a machine-wide refusal. A
+# panic exits 2, which decide() reads as deny, so this line fails the smoke.
+check pass "$(bash_payload 'if [ -f x ]; then ls; fi')"
+
 # 1 malformed payload: must exit 2 (fail closed), never crash-allow.
 rc=0
 printf 'not json' | "$NEW" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "install-hook: malformed payload exited $rc, want 2" >&2; rm -f "$NEW"; exit 1; }
 
-echo "install-hook: smoke passed (3 allow, 3 pass, 2 deny, 1 malformed)"
+echo "install-hook: smoke passed (6 allow, 4 pass, 5 deny, 1 malformed)"
 
 [ -n "${DRY_RUN:-}" ] && { rm -f "$NEW"; echo "install-hook: DRY_RUN, nothing installed"; exit 0; }
 
@@ -95,3 +117,10 @@ if [ -e "$TARGET" ]; then
 fi
 mv -f "$NEW" "$TARGET"
 echo "install-hook: installed $COMMIT -> $TARGET (previous: $TARGET.prev)"
+
+# The guard's denial text names the bounded wait, so installing the guard without it
+# leaves a refusal pointing at a script that does not exist. Same tree, same swap.
+SCRIPTS_DIR="${CLAUDE_SCRIPTS_DIR:-$HOME/.claude/scripts}"
+mkdir -p "$SCRIPTS_DIR"
+install -m 0755 scripts/wait-bounded.sh "$SCRIPTS_DIR/wait-bounded.sh"
+echo "install-hook: installed scripts/wait-bounded.sh -> $SCRIPTS_DIR/wait-bounded.sh"
