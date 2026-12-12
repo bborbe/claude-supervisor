@@ -1359,7 +1359,7 @@ class TestPageVerdict(unittest.TestCase):
         self.assertEqual(refusal, "task-not-terminal")
         self.assertIn("still holds it", detail)
 
-    def test_hold_is_a_goal_end_state(self):
+    def test_hold_closes_for_goal_and_topic(self):
         """A goal or topic on `hold` closes: it is the operator's park, not live work.
 
         The row keeps its flag and its `running` field, so the flagged tick reopens it when
