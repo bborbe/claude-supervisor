@@ -536,6 +536,14 @@ const (
 
 // Run executes one invocation. argv is the argument list after the subcommand name.
 func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
+	// argparse answers `-h`/`--help` on stdout with exit 0 before any validation, so a
+	// manager asking what the flags are never gets a refusal.
+	for _, arg := range argv {
+		if arg == "-h" || arg == "--help" {
+			_, _ = fmt.Fprint(out, helpText)
+			return ExitOK
+		}
+	}
 	opts, err := parseArgs(argv)
 	if err != "" {
 		writeUsageError(errOut, err)
@@ -568,6 +576,14 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 	if opts.release {
 		itemID := stripHST(opts.items[0])
 		ledger.Forget(itemID)
+		// ⚠️ The save is CHECKED here, not left to the deferred Close. The Python's
+		// `with Ledger(...)` saves on exit and an OSError propagates out of the block, so a
+		// release whose write did not land is never reported as success — and the deferred
+		// close cannot report anything at all, because `return` has already happened.
+		if closeErr := ledger.Close(); closeErr != nil {
+			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", closeErr)
+			return ExitRefused
+		}
 		_, _ = fmt.Fprintln(out, mustJSON(map[string]any{"item_id": itemID, "released": true}))
 		return ExitOK
 	}
@@ -665,6 +681,7 @@ type options struct {
 // parseArgs reads the Python's flag set and its four usage refusals.
 func parseArgs(argv []string) (options, string) {
 	opts := options{by: DefaultAnsweredBy, maxTier: "operator"}
+	argv = expandEquals(argv)
 	for i := 0; i < len(argv); i++ {
 		switch argv[i] {
 		case "--self":
@@ -738,11 +755,50 @@ const usageText = "usage: gate-answer-check.py [-h] [--self SELF_ID] [--item ITE
 	"                            [--max-tier {allowlist,manager,operator}]\n" +
 	"                            [--release]\n"
 
+// helpText is argparse's `-h` body, byte for byte — the usage block, the description and the
+// option table. It goes to STDOUT with exit 0, where a refusal goes to stderr with exit 2;
+// a manager that types `-h` is asking, not mis-invoking.
+const helpText = usageText +
+	"\nMay THIS manager answer this gate card — and if so, what is it asking?\n" +
+	"\noptions:\n" +
+	"  -h, --help            show this help message and exit\n" +
+	"  --self SELF_ID\n" +
+	"  --item ITEM\n" +
+	"  --answer              re-check ONE item and, only when answerable, answer it\n" +
+	"  --expect EXPECT       with --answer: the `expect` hash the check printed\n" +
+	"  --dry                 classify WITHOUT recording a ledger entry — the pre-\n" +
+	"                        answer probe\n" +
+	"  --by BY               with --answer: the provenance the store records (must\n" +
+	"                        be supervisor:*)\n" +
+	"  --max-tier {allowlist,manager,operator}\n" +
+	"                        refuse (without booking) any card above this tier — a\n" +
+	"                        caller that may only settle the mechanical tier passes\n" +
+	"                        `allowlist`\n" +
+	"  --release             drop this item's ledger entry, returning the card to\n" +
+	"                        other answerers\n"
+
 // writeUsageError prints the refusal the way argparse did: the usage block, then
 // `<prog>: error: <message>` on stderr, exit 2.
 func writeUsageError(errOut io.Writer, message string) {
 	_, _ = fmt.Fprint(errOut, usageText)
 	_, _ = fmt.Fprintf(errOut, "gate-answer-check.py: error: %s\n", message)
+}
+
+// expandEquals rewrites `--flag=value` into two tokens, which argparse accepts for every
+// option that takes a value. Without it a caller using the equals form is refused as an
+// unknown flag — a refusal the Python never made.
+func expandEquals(argv []string) []string {
+	expanded := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		if strings.HasPrefix(arg, "--") {
+			if flag, value, found := strings.Cut(arg, "="); found {
+				expanded = append(expanded, flag, value)
+				continue
+			}
+		}
+		expanded = append(expanded, arg)
+	}
+	return expanded
 }
 
 // stripHST drops the feed's `hst:` prefix.

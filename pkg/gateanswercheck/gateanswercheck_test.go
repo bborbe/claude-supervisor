@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -232,6 +233,42 @@ var _ = ginkgo.Describe("gate-answer-check slice (a)", func() {
 		data, err := os.ReadFile(ledger)
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(string(data)).To(gomega.Equal(`{"items":{}}`))
+	})
+
+	ginkgo.It("refuses a release whose ledger write did not land", func() {
+		// The Python's `with Ledger(...)` saves on exit and the OSError propagates, so a
+		// release that did not write is never reported as success. A deferred Close cannot
+		// carry that — `return` has already happened — so the arm saves and checks itself.
+		// `.tmp` is pre-created as a DIRECTORY, so the atomic write's temp file cannot be
+		// written and Save fails for a reason the run cannot paper over.
+		// The atomic write's temp name is `<ledger>.<pid>.tmp`; pre-creating THAT as a
+		// directory makes the write fail for a reason the run cannot paper over.
+		tmp := filepath.Join(dir, fmt.Sprintf("%s.%d.tmp", sessionID+".json", os.Getpid()))
+		gomega.Expect(os.MkdirAll(tmp, 0o750)).To(gomega.Succeed())
+		code := run([]string{"--self", sessionID, "--item", "abc123", "--release"}, &fakeDecider{})
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitRefused))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("REFUSED:"))
+		gomega.Expect(stdout.String()).NotTo(gomega.ContainSubstring(`"released":true`))
+	})
+
+	ginkgo.It("answers -h with argparse's own help on stdout", func() {
+		// `-h` goes to STDOUT with exit 0, where a refusal goes to stderr with exit 2 — a
+		// manager asking what the flags are is not mis-invoking. Pinned against the Python's
+		// own output, captured in testdata/help.txt.
+		expected, err := os.ReadFile("testdata/help.txt")
+		gomega.Expect(err).To(gomega.BeNil())
+		code := run([]string{"-h"}, &fakeDecider{})
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.Equal(string(expected)))
+		gomega.Expect(stderr.String()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("accepts argparse's --flag=value form", func() {
+		// argparse takes `--item=a` as `--item a`; a parser that only splits on whitespace
+		// refuses the equals form as an unknown flag, which the Python never did.
+		code := run([]string{"--self=" + sessionID, "--item=hst:abc123", "--release"}, &fakeDecider{})
+		gomega.Expect(code).To(gomega.Equal(gateanswercheck.ExitOK))
+		gomega.Expect(stdout.String()).To(gomega.Equal("{\"item_id\":\"abc123\",\"released\":true}\n"))
 	})
 
 	ginkgo.It("keeps the ledger under the session id and drops it on release", func() {
