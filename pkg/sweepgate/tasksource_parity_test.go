@@ -114,9 +114,13 @@ func rowKeys(tasks []Task) []string {
 var _ = ginkgo.Describe("task-row parity between the text reader and the index reader", func() {
 	ctx := context.Background()
 
-	// The fixture carries every case the criterion names: a terminal task, a
-	// blocked one, a parked one, a flagged one, a deferred one, a declared wait,
-	// a goal with members, a topic, and pages with and without frontmatter.
+	// The shared fixture carries a terminal task, a blocked one, a parked one, a
+	// deferred one, a declared wait, a multi-goal task, a goal with members, a
+	// topic, a page with no frontmatter and a page whose `# Progress` fingerprint
+	// is non-zero. It does NOT carry a flagged task or a task whose own body has
+	// checkboxes — the separate `parity-fields` fixture below does, because those
+	// two fields would otherwise be vacuous on both paths and a port that dropped
+	// them would still diff to empty.
 	ginkgo.It("produces the same rows for a topic", func() {
 		vault := fixtureVault()
 		members, err := DeclaredMembers(filepath.Join(vault, "23 Topics", "Parity Topic.md"))
@@ -141,8 +145,7 @@ var _ = ginkgo.Describe("task-row parity between the text reader and the index r
 		gomega.Expect(rowKeys(fromIndex)).To(gomega.Equal(rowKeys(fromText)))
 	})
 
-	ginkgo.It("keeps a blocker that sits outside the subject's tracked set unmet", func() {
-		// BlockerStatuses is vault-wide on purpose: a blocker may sit outside this
+	ginkgo.It("keeps a blocker that sits outside the subject's tracked set unmet", func() { // BlockerStatuses is vault-wide on purpose: a blocker may sit outside this
 		// topic's set, and a port that reused the tracked set as the status map
 		// would read every outside blocker as missing. The fixture's blocked task
 		// names a blocker that is not one of the topic's members.
@@ -217,5 +220,101 @@ var _ = ginkgo.Describe("index staleness is a decided tolerance", func() {
 			return rowKeys(tasks)
 		}
 		gomega.Expect(rows(120)).To(gomega.Equal(rows(0)))
+	})
+})
+
+var _ = ginkgo.Describe("the fields a vacuous fixture cannot test", func() {
+	ctx := context.Background()
+
+	// `parity-fields` exists because the shared fixture carries neither a flagged
+	// task nor a task whose own body holds checkboxes. On that fixture
+	// `OperatorFlagged` is false and `Met` is "—" on BOTH readers, so a port that
+	// dropped either field from the map path would diff to empty — the vacuous
+	// pass this fixture exists to remove.
+	fieldsVault := func() string {
+		return filepath.Join("..", "..", "testdata", "sweepgate", "parity-fields")
+	}
+
+	ginkgo.It("agrees on the operator flag", func() {
+		vault := fieldsVault()
+		fromText, err := ResolveTracked(ctx, diskTaskSource{}, vault, []string{"Field Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		fromIndex, err := ResolveTracked(ctx, yamlTaskSource{}, vault, []string{"Field Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		flagged := 0
+		for _, task := range fromText {
+			if task.OperatorFlagged {
+				flagged++
+			}
+		}
+		gomega.Expect(flagged).To(gomega.Equal(1),
+			"the fixture must carry exactly one flagged task, or this test is vacuous")
+		gomega.Expect(rowKeys(fromIndex)).To(gomega.Equal(rowKeys(fromText)),
+			"the index reader must carry flag and flag_set_by, not just the text reader")
+	})
+
+	ginkgo.It("agrees on a task's own checkbox tally, struck rows excluded", func() {
+		vault := fieldsVault()
+		fromText, err := ResolveTracked(ctx, diskTaskSource{}, vault, []string{"Field Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		fromIndex, err := ResolveTracked(ctx, yamlTaskSource{}, vault, []string{"Field Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		met := map[string]string{}
+		for _, task := range fromText {
+			met[task.Name] = task.Met
+		}
+		gomega.Expect(met["Checkbox Task"]).To(gomega.Equal("1/2"),
+			"one ticked and one unticked box count; the struck row does not")
+		gomega.Expect(rowKeys(fromIndex)).To(gomega.Equal(rowKeys(fromText)),
+			"the index reader must carry met, not just the text reader")
+	})
+})
+
+var _ = ginkgo.Describe("the source is authoritative, not the disk", func() {
+	ctx := context.Background()
+
+	// SC1's greps cannot see a read whose path arrives as a parameter, so this is
+	// the behavioural half: the fixture page on disk says `next`, the source says
+	// `completed`, and the row must read `completed`. A residual disk read returns
+	// the disk's answer and fails here — which is the only thing that can catch it,
+	// because the bytes are otherwise identical and the row diff is empty.
+	ginkgo.It("answers from the source when the source and the disk disagree", func() {
+		vault := fixtureVault()
+		shallow := Task{
+			ID:     "disagree",
+			Name:   "Next Task",
+			Status: "completed",
+			Goals:  []string{"Parity Goal"},
+		}
+		source := &stubTaskSource{
+			rows: []Task{shallow},
+			pages: map[string]TaskPage{
+				"disagree": {
+					Frontmatter: map[string]any{
+						"status": "completed",
+						"phase":  "done",
+						"goals":  []any{"[[Parity Goal]]"},
+					},
+					Body: "---\n---\n",
+				},
+			},
+		}
+
+		// Precondition: the disk really does say something else, so a disk read is
+		// observable rather than merely possible.
+		onDisk, ok, err := ReadTask(ctx, filepath.Join(vault, "25 Tasks", "Next Task.md"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(onDisk.Status).To(gomega.Equal("next"),
+			"the fixture page must disagree with the source for this test to mean anything")
+
+		tracked, err := ResolveTracked(ctx, source, vault, []string{"Parity Goal"})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(tracked).To(gomega.HaveLen(1))
+		gomega.Expect(tracked[0].Status).To(gomega.Equal("completed"),
+			"the source's answer must win; a disk read would return `next`")
+		gomega.Expect(tracked[0].Phase).To(gomega.Equal("done"))
 	})
 })
