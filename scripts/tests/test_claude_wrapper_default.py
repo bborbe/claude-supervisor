@@ -1,8 +1,8 @@
 """Every script that resolves the claude-wrapper binary must resolve the installed one.
 
-The stale dev build under `~/.local/bin` registered no `manager-liveness`
-subcommand, so `claude-wrapper manager-liveness …` fell through to daemon mode: the
-daemon booted, its liveness tick spawned a child, and the caller's
+The stale dev build registered no `manager-liveness` subcommand, so
+`claude-wrapper manager-liveness …` fell through to daemon mode: the daemon
+booted, its liveness tick spawned a child, and the caller's
 `subprocess.run(timeout=…)` killed the daemon and orphaned the child to ppid 1
 (2026-12-10).
 
