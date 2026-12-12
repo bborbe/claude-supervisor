@@ -441,7 +441,7 @@ value is "not this vault", so the loop continues and an unmatched subject still 
 
 `UNRESOLVED` means the subject has no page in any registered vault — report it as unread and
 **do not** run the quiet check. Otherwise the printed path is the vault root the check needs.
-(`scripts/resolve-folders.py` resolves the **current session's** vault, not a subject's.)
+(`claude-wrapper resolve-folders` resolves the **current session's** vault, not a subject's.)
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-quiet.py" \
