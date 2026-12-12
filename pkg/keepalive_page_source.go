@@ -6,93 +6,114 @@ package pkg
 
 import (
 	"context"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bborbe/errors"
 )
 
-// KeepaliveFolderFor resolves a vault's topics/tasks directory via
-// `resolve-folders.py --vault <root path> --require topics_dir|tasks_dir`. A
-// failure or empty result skips that vault.
+// KeepaliveFolderFor resolves a vault's topics/tasks directory. It stays because
+// the keepalive script path still resolves folders; the page source itself no
+// longer reads them.
 type KeepaliveFolderFor func(ctx context.Context, vault Vault) (string, error)
 
-// NewKeepalivePageSource builds the filesystem page source: it lists `*.md` files
-// DIRECTLY in each vault's folder (no recursion) and reads `status` and
-// `claude_session_id` with the same `readFrontmatter` the open reader uses.
+// NewKeepalivePageSource builds the vault-api page source: it lists one kind's
+// rows per vault and reads `status` and `claude_session_id` off the typed
+// projection, so the lister no longer parses frontmatter itself.
 //
-// ⚠️ A `folderFor` failure or empty result skips that vault (logged as
-// `result=error`, then continue); an unreadable directory skips it; an unparseable
-// page is skipped like a missing session id. None of these fail the whole
-// enumeration — a broken page must not blind the tick to the rest of the fleet.
+// ⚠️ A vault whose name cannot be derived is skipped (logged as `result=none`);
+// a single vault's outage is skipped and logged (`result=error`) so one broken
+// vault does not blind the tick to the rest of the fleet.
+//
+// A TOTAL outage — every vault that could be listed failed — IS returned as an
+// error, never as an empty page set. The two directions are not symmetric: an
+// empty set means "nothing to keep alive", which the lister acts on by doing
+// nothing, so a total outage would read as a quiet fleet and no session would be
+// kept alive with nothing on the daemon saying why. A partial outage keeps the
+// skip-and-continue shape, because there the healthy vaults still tick.
 func NewKeepalivePageSource(
 	vaults []Vault,
-	folderFor KeepaliveFolderFor,
+	kind string,
+	client VaultScopedTaskLister,
 	logf func(line string),
 ) KeepalivePageSource {
 	return func(ctx context.Context) ([]KeepalivePage, error) {
 		pages := make([]KeepalivePage, 0, len(vaults))
+		attempted, failed := 0, 0
+		var lastErr error
 		for _, vault := range vaults {
-			pages = append(pages, pagesForVault(ctx, vault, folderFor, logf)...)
+			got, tried, err := pagesForVault(ctx, vault, kind, client, logf)
+			if tried {
+				attempted++
+			}
+			if err != nil {
+				failed++
+				lastErr = err
+			}
+			pages = append(pages, got...)
+		}
+		if attempted > 0 && failed == attempted {
+			return nil, errors.Wrapf(ctx, lastErr,
+				"every vault (%d) failed to list — refusing to report an empty fleet", attempted)
 		}
 		return pages, nil
 	}
 }
 
+// vaultNameForSource is the vault name a list call is scoped to: the configured
+// name, or the directory basename when the daemon named only a path. Every vault
+// here is registered under its directory name, and vault-api answers 404 for
+// anything else — an error, never a silently different vault.
+func vaultNameForSource(vault Vault) string {
+	if name := strings.TrimSpace(vault.Name); name != "" {
+		return name
+	}
+	path := strings.TrimSpace(vault.Path)
+	if path == "" {
+		return ""
+	}
+	if base := filepath.Base(path); base != "." && base != string(filepath.Separator) {
+		return base
+	}
+	return ""
+}
+
 // pagesForVault lists and reads one vault's pages, skipping (and logging) a vault
-// whose folder cannot be resolved or read.
+// whose name cannot be derived or whose list call fails.
+//
+// tried reports whether a list call was attempted at all: a vault naming neither
+// a name nor a usable path has nothing to list and is not an outage. err is the
+// list failure, and is nil for both a skip and a success.
 func pagesForVault(
 	ctx context.Context,
 	vault Vault,
-	folderFor KeepaliveFolderFor,
+	kind string,
+	client VaultScopedTaskLister,
 	logf func(line string),
-) []KeepalivePage {
-	dir, err := folderFor(ctx, vault)
-	if err != nil {
-		logListerError(logf, vault, err)
-		return nil
-	}
-	if dir == "" {
-		// The vault does not configure this folder (resolve-folders' own
-		// `UNKNOWN … does not configure …`). That is a real answer, not a
-		// failure — logging it as `result=error` made nine vaults read as a
-		// broken tick on the first live run (2026-11-20).
+) (pages []KeepalivePage, tried bool, err error) {
+	name := vaultNameForSource(vault)
+	if name == "" {
+		// The vault names neither a name nor a usable path. That is a real
+		// answer, not a failure — logging it as `result=error` made nine vaults
+		// read as a broken tick on the first live run (2026-11-20).
 		logListerNone(logf, vault)
-		return nil
+		return nil, false, nil
 	}
-	entries, readErr := os.ReadDir(dir)
-	if readErr != nil {
-		logListerError(logf, vault, readErr)
-		return nil
+	rows, listErr := client.ListVault(ctx, kind, name)
+	if listErr != nil {
+		logListerError(logf, vault, listErr)
+		return nil, true, listErr
 	}
-	return readPagesFromDir(ctx, vault, dir, entries)
-}
-
-// readPagesFromDir reads the *.md entries directly in dir into pages. A directory
-// entry or a non-.md file is skipped; an unparseable page is skipped.
-func readPagesFromDir(
-	ctx context.Context,
-	vault Vault,
-	dir string,
-	entries []fs.DirEntry,
-) []KeepalivePage {
-	pages := make([]KeepalivePage, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		fields, fmErr := readFrontmatter(ctx, filepath.Join(dir, entry.Name()))
-		if fmErr != nil {
-			continue
-		}
+	pages = make([]KeepalivePage, 0, len(rows))
+	for _, row := range rows {
 		pages = append(pages, KeepalivePage{
-			Vault:     vault.Name,
-			Name:      strings.TrimSuffix(entry.Name(), ".md"),
-			SessionID: fields["claude_session_id"],
-			Status:    fields["status"],
+			Vault:     name,
+			Name:      row.Title,
+			SessionID: row.SessionID,
+			Status:    row.Status,
 		})
 	}
-	return pages
+	return pages, true, nil
 }
 
 // logListerError logs a per-vault listing failure (nil logf is a no-op).
@@ -104,8 +125,8 @@ func logListerError(logf func(line string), vault Vault, err error) {
 		"reason", err.Error(), "vault", vault.Name))
 }
 
-// logListerNone logs a vault that configures no such folder — a real answer,
-// reported as `none` rather than `error`.
+// logListerNone logs a vault whose name cannot be derived — a real answer, not a
+// failure (nil logf is a no-op).
 func logListerNone(logf func(line string), vault Vault) {
 	if logf == nil {
 		return

@@ -1,0 +1,32 @@
+{
+  "args": [
+    "--dry-run",
+    "ffffffff-0000-0000-0000-000000000005"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "ffffffff-0000-0000-0000-000000000005",
+        "pid": "{{PID}}",
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    },
+    "vault_config": [
+      {
+        "path": "{root}/vaults/v1",
+        "tasks_dir": "25 Tasks"
+      }
+    ],
+    "vaults": {
+      "vaults/v1/25 Tasks/A Running Task.md": "---\nclaude_session_id: ffffffff-0000-0000-0000-000000000005\nstatus: in_progress\nphase: execution\n---\n"
+    }
+  },
+  "stdout_first_line": "task-not-terminal",
+  "stdout_tokens": [
+    "task-not-terminal"
+  ],
+  "exit_code": 1
+}

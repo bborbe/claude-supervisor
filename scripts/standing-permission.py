@@ -14,7 +14,7 @@ proceeds without a second card.
     show    [--key <key>]
 
 **The guard is the existing classifier, never a second one.** The target action
-is classified through `scripts/permission-tier.py`, whose verdict is the same
+is classified through `claude-wrapper permission-tier`, whose verdict is the same
 `{tier, form}` the manager and operator tiers are built on. Two things follow:
 
   - A request whose action classifies `operator` is REFUSED and nothing is
@@ -55,7 +55,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TIER_SCRIPT = HERE / "permission-tier.py"
+#: The classifier is the installed binary, not a script file. `CLAUDE_WRAPPER_BIN` is what the
+#: Makefile sets for the suite; production resolves `claude-wrapper` from PATH.
+TIER_COMMAND = os.environ.get("CLAUDE_WRAPPER_BIN", "claude-wrapper")
 #: The asking half. Overridable so a test can stand in a stub; production always
 #: resolves to the shipped script.
 ASK_SCRIPT = Path(os.environ.get("STANDING_PERMISSION_ASK", str(HERE / "attention-ask.py")))
@@ -96,13 +98,13 @@ def fail(message: str, code: int = EXIT_REFUSED) -> int:
 def classify(tool: str, value: str) -> dict:
     """The target call's `{tier, form, reason}`, or `operator` on any failure.
 
-    Any failure — a missing script, a timeout, unparseable output — reads as
+    Any failure — a missing binary, a timeout, unparseable output — reads as
     `operator`, the class a standing grant never covers. A classifier that
     could not run must not grant anything.
     """
     try:
         out = subprocess.run(
-            [sys.executable, str(TIER_SCRIPT), "--tool", tool, "--input", value],
+            [TIER_COMMAND, "permission-tier", "--tool", tool, "--input", value],
             capture_output=True,
             text=True,
             timeout=20,

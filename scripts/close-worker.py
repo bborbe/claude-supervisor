@@ -246,7 +246,7 @@ ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
 #: stand-down marker read/write. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 #: How recent an open tool marker must be to mean "mid-call right now". The same window
@@ -1357,6 +1357,20 @@ def main():
                 "decision, not a restart." % (sid, int(age))
             )
             return 1
+        # A stale transcript with no registry entry is proof the session already
+        # ended: there is no pane to kill and no work to lose, so the answer is a
+        # settled `gone` the caller can act on (clear the stale session marker),
+        # never a refusal nobody can resolve. `unknown-session-id` stays for the
+        # case this verb genuinely cannot answer — no transcript at all, which is
+        # a pod session or one this host never ran.
+        if age is not None and age != float("inf"):
+            print("gone")
+            print(
+                "✅ gone: no registry entry carries session id %s and its transcript "
+                "was last written %ds ago — the session already ended; nothing was "
+                "closed because nothing is running." % (sid, int(age))
+            )
+            return 0
         return refuse("unknown-session-id", f"no registry entry carries session id {sid}")
 
     # A hold outranks every other consideration: `busy` says the moment is wrong, a hold

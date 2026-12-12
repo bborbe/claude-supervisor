@@ -1504,11 +1504,30 @@ class KeepAliveVerdicts(unittest.TestCase):
         # A topic round owes TOPIC_STEPS (no `drive`), so it is judged with `--tier topic`.
         return self.cli("--check", "--topic", self.topic, "--tier", "topic")
 
+    def ledger_path(self):
+        """Where `pkg.TopicKeepaliveStore` keeps this vault's goal ledger."""
+        return os.path.join(self.resumes.name, "private-personal",
+                            "goal--auto-merge-trust-gated-prs.json")
+
     def resume_stamp(self, epoch, session="sid-1"):
-        """The stamp `topic-keepalive.py --record-resume` writes — via its own `record()`."""
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], epoch, session)
+        """The ledger `pkg.TopicKeepaliveStore.RecordResume` writes — its own JSON shape.
+
+        Written directly at the store path, appending like the store does: the Python module
+        that used to write it is gone, and `manager-receipt.py` proves the stamp through
+        `claude-wrapper keepalive-resumes`, so the fixture is the Go store's document rather
+        than a second copy of its writer.
+        """
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        try:
+            with open(p, encoding="utf-8") as fh:
+                document = json.load(fh)
+        except (OSError, ValueError):
+            document = {"resumes": [], "sessions": []}
+        document.setdefault("resumes", []).append(epoch)
+        document.setdefault("sessions", []).append([epoch, session])
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(document, fh)
 
     def spawn_line(self, session, epoch):
         """The `kind=spawn` line `session-exit-record.py` writes for a relaunched pane."""
@@ -1569,18 +1588,11 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.full_round()
         self.verdict()
         self.outcome("executed")
-        p = self.m.keepalive_module().state_path(self.VAULT, self.GOAL, "goal")
+        p = self.ledger_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as fh:
             json.dump({"resumes": [time.time()]}, fh)
         self.assertEqual(self.check()[0], self.m.EXIT_SKIPPED)
-
-    def test_the_cap_still_reads_the_resumes_list(self):
-        km = self.m.keepalive_module()
-        p = km.state_path(self.VAULT, self.GOAL, "goal")
-        km.record(p, [], time.time() - 10, "a")
-        km.record(p, km.load_resumes(p), time.time(), "b")
-        self.assertEqual(len(km.load_resumes(p)), 2)
-        self.assertEqual([s for _t, s in km.load_sessions(p)], ["a", "b"])
 
     def test_a_stamp_from_before_the_round_does_not_count(self):
         self.full_round()
@@ -1785,9 +1797,14 @@ class KeepAliveVerdicts(unittest.TestCase):
         self.assertIn("not recorded", err.getvalue())
 
     def test_probe_and_receipt_agree_on_the_resume_path(self):
+        # The Python probe writes at `state_path`; the receipt proves the stamp through the
+        # Go helper. One store, one path — a stamp the probe wrote must be the one the
+        # receipt reads.
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
-        self.assertEqual(k.state_path(self.VAULT, self.GOAL, "goal"),
-                         self.m.keepalive_module().resume_path(self.VAULT, self.GOAL, "goal"))
+        p = k.state_path(self.VAULT, self.GOAL, "goal")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"resumes": [1.0], "sessions": [[1.0, "sid-1"]]}, fh)
+        self.assertEqual(self.m.keepalive_resume_rows(self.VAULT, self.GOAL), [(1.0, "sid-1")])
 
     def test_a_symlinked_vault_spelling_is_the_same_store(self):
         k = load_module("topic_keepalive", os.path.join(SCRIPTS, "topic-keepalive.py"))
@@ -2157,12 +2174,20 @@ class SpendReadout(unittest.TestCase):
             sys.argv = old
         return rc, out.getvalue()
 
-    def open_round(self):
-        """The receipt for a round whose PREVIOUS round is the measured window."""
+    def open_round(self, gap=0):
+        """The receipt for a round whose PREVIOUS round is the measured window.
+
+        `gap` is idle time between the previous round's end and this round's head. The
+        measured window must stop at `previous_round_ended_at`, so a record inside the
+        gap is outside it however long the gap is.
+        """
         p = os.path.join(self.tmp.name, self.slug + ".json")
         with open(p, "w", encoding="utf-8") as fh:
-            json.dump({"topic": self.topic, "round_started_at": self.ended,
-                       "previous_round_started_at": self.started, "fields": {}}, fh)
+            json.dump({"topic": self.topic,
+                       "round_started_at": self.ended + gap,
+                       "previous_round_started_at": self.started,
+                       "previous_round_ended_at": self.ended,
+                       "fields": {}}, fh)
         return p
 
     def first_tick(self):
@@ -2255,6 +2280,35 @@ class SpendReadout(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(out.strip(), "42")
 
+    def test_tokens_excludes_the_inter_round_gap(self):
+        # The defect this window closes: `previous_round_started_at → round_started_at`
+        # spans the idle gap between rounds, so on a manager woken every couple of
+        # hours a 33 s round was reported as a 118 min figure — and then compared
+        # against a per-round baseline. A record written while the manager idled must
+        # not count towards the round's spend.
+        self.open_round(gap=7000)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60),
+                         self.rec("msg_idle_gap", 100000, self.ended + 3500)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), "42")
+
+    def test_tokens_without_a_previous_round_end_refuses(self):
+        # No `previous_round_ended_at` means the receipt cannot express a round's end.
+        # Refuse rather than silently fall back to the head: a proxy here is the same
+        # defect one layer down — a number reported as a round's spend that no round
+        # produced.
+        p = os.path.join(self.tmp.name, self.slug + ".json")
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump({"topic": self.topic, "round_started_at": self.ended,
+                       "previous_round_started_at": self.started, "fields": {}}, fh)
+        self.transcript(self.session + ".jsonl",
+                        [self.rec("msg_round", 42, self.started + 60)])
+        rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+
     def test_tokens_first_tick_is_baseline(self):
         # No previous round: `n/a (baseline)`, never `0`.
         self.first_tick()
@@ -2292,16 +2346,51 @@ class SpendReadout(unittest.TestCase):
         self.assertEqual(second["previous_round_ended_at"], finished["round_ended_at"])
         self.assertEqual(second["previous_round_started_at"], finished["round_started_at"])
 
-    def test_an_abandoned_round_keeps_the_last_completed_window(self):
-        # start -> finish -> start -> start: the second start replaces a receipt that has
-        # no `round_ended_at` but DOES hold the completed pair; that pair must survive.
+    def test_start_carries_the_previous_round_end_for_a_goal_round(self):
+        # A goal/topic round is never `--finish`ed, so `round_ended_at` never appears on
+        # that path. Without the receipt's own last write as the end, the pair is written
+        # HALF — a start with no end — and `--tokens` refuses from the second round
+        # onward. Caught in review 2026-12-11; the end is the same value `window_started_at`
+        # already takes on this path.
+        self.cli("--start", "--topic", self.topic)
+        first = self.receipt()
+        self.assertNotIn("round_ended_at", first)
+        first_mtime = os.path.getmtime(os.path.join(self.tmp.name, self.slug + ".json"))
+        self.cli("--start", "--topic", self.topic)
+        second = self.receipt()
+        self.assertEqual(second["previous_round_started_at"], first["round_started_at"])
+        self.assertIn("previous_round_ended_at", second)
+        self.assertAlmostEqual(second["previous_round_ended_at"], first_mtime, places=2)
+        self.assertLessEqual(second["previous_round_ended_at"], second["round_started_at"])
+
+    def test_an_abandoned_round_advances_the_window(self):
+        # start -> finish -> start -> start. The pair must describe the round that
+        # IMMEDIATELY precedes, i.e. the abandoned one — never a stale earlier window.
+        # Carrying the older pair forward was the pre-fix behaviour, and once every round
+        # has an end it turned into a permanent stale window: from the third round the
+        # carry matched every time and `--tokens` reported round 1's spend forever.
         self.cli("--start", "--topic", self.topic)
         self.cli("--finish", "--topic", self.topic)
         finished = self.receipt()
         self.cli("--start", "--topic", self.topic)   # round that never finishes
+        abandoned = self.receipt()
         self.cli("--start", "--topic", self.topic)   # abandoned, started again
         third = self.receipt()
-        self.assertEqual(third["previous_round_ended_at"], finished["round_ended_at"])
+        self.assertEqual(third["previous_round_started_at"], abandoned["round_started_at"])
+        self.assertGreaterEqual(third["previous_round_ended_at"],
+                                abandoned["round_started_at"])
+
+    def test_the_window_advances_on_every_round(self):
+        # The regression the carry caused: round 3 must NOT report round 1's pair.
+        self.cli("--start", "--topic", self.topic)
+        r1 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r2 = self.receipt()
+        self.cli("--start", "--topic", self.topic)
+        r3 = self.receipt()
+        self.assertEqual(r2["previous_round_started_at"], r1["round_started_at"])
+        self.assertEqual(r3["previous_round_started_at"], r2["round_started_at"])
+        self.assertGreaterEqual(r3["previous_round_ended_at"], r2["round_started_at"])
 
     def test_tokens_without_a_round_refuses(self):
         rc, out = self.cli("--tokens", "--topic", self.topic, "--session", self.session)

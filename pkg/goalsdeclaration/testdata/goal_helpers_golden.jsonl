@@ -1,0 +1,54 @@
+{"helper": "strip", "name": "plain-name", "input": "X", "want": "X"}
+{"helper": "strip", "name": "block-marker-and-wikilink", "input": "  - '[[X]]'  ", "want": "X"}
+{"helper": "strip", "name": "nested-list-of-list", "input": "- - '[[X]]'", "want": "X"}
+{"helper": "strip", "name": "hyphen-prefixed-name-survives", "input": "-x", "want": "-x"}
+{"helper": "strip", "name": "wikilink-heading-split", "input": "'[[Page#Heading]]'", "want": "Page"}
+{"helper": "strip", "name": "wikilink-alias-split", "input": "'[[Page|Alias]]'", "want": "Page"}
+{"helper": "strip", "name": "inline-comment-dropped", "input": "'[[X]]' # note", "want": "X"}
+{"helper": "strip", "name": "bare-hash-not-truncated", "input": "A#B", "want": "A#B"}
+{"helper": "strip", "name": "bare-pipe-not-truncated", "input": "A|B", "want": "A|B"}
+{"helper": "strip", "name": "empty-string", "input": "", "want": ""}
+{"helper": "strip", "name": "lone-list-marker", "input": "-", "want": ""}
+{"helper": "strip", "name": "quoted-empty", "input": "''", "want": ""}
+{"helper": "strip", "name": "flow-list-item", "input": "'[[X]]'", "want": "X"}
+{"helper": "opens_quote", "name": "blank-prefix", "input": "", "want": true}
+{"helper": "opens_quote", "name": "block-marker-prefix", "input": "    - ", "want": true}
+{"helper": "opens_quote", "name": "flow-list-bracket-prefix", "input": "[", "want": true}
+{"helper": "opens_quote", "name": "block-marker-then-bracket", "input": "  - [", "want": true}
+{"helper": "opens_quote", "name": "content-before-quote", "input": "x", "want": false}
+{"helper": "opens_quote", "name": "lone-hyphen", "input": "-", "want": true}
+{"helper": "opens_quote", "name": "content-after-bracket", "input": " [ 'X", "want": false}
+{"helper": "strip_comment", "name": "trailing-comment", "input": "'[[X]]' # note", "want": "'[[X]]'"}
+{"helper": "strip_comment", "name": "empty-flow-list-with-comment", "input": "[] # note", "want": "[]"}
+{"helper": "strip_comment", "name": "comment-after-flow-list", "input": "['[[A]]', 'B'] # note", "want": "['[[A]]', 'B']"}
+{"helper": "strip_comment", "name": "hash-inside-quoted-item", "input": "['[[A]]', 'B#C']", "want": "['[[A]]', 'B#C']"}
+{"helper": "strip_comment", "name": "hash-without-preceding-space", "input": "X#Y", "want": "X#Y"}
+{"helper": "strip_comment", "name": "hash-after-space", "input": "X #Y", "want": "X"}
+{"helper": "strip_comment", "name": "apostrophe-inside-name", "input": "The Manager Loop's Coverage Step, Part 2", "want": "The Manager Loop's Coverage Step, Part 2"}
+{"helper": "strip_comment", "name": "hash-at-index-zero", "input": "# only", "want": ""}
+{"helper": "strip_comment", "name": "hash-inside-wikilink-in-flow-list", "input": "['[[A#B]]']", "want": "['[[A#B]]']"}
+{"helper": "strip_comment", "name": "no-comment", "input": "X", "want": "X"}
+{"helper": "split_outside_quotes", "name": "two-quoted-items", "input": "'[[X]]', 'Y'", "want": ["'[[X]]'", " 'Y'"]}
+{"helper": "split_outside_quotes", "name": "comma-inside-quoted-item", "input": "'[[Name, With Comma]]'", "want": ["'[[Name, With Comma]]'"]}
+{"helper": "split_outside_quotes", "name": "bare-items", "input": "A, B", "want": ["A", " B"]}
+{"helper": "split_outside_quotes", "name": "doubled-apostrophe-escape", "input": "'[[Bob''s Goal, Part 2]]'", "want": ["'[[Bob''s Goal, Part 2]]'"]}
+{"helper": "split_outside_quotes", "name": "empty-string", "input": "", "want": [""]}
+{"helper": "split_outside_quotes", "name": "three-bare-items", "input": "a,b,c", "want": ["a", "b", "c"]}
+{"helper": "inline_names", "name": "quoted-wikilink", "input": "'[[X]]'", "want": ["X"]}
+{"helper": "inline_names", "name": "bare-double-bracket-wikilink", "input": "[[X]]", "want": ["X"]}
+{"helper": "inline_names", "name": "two-links-side-by-side", "input": "[[A]] [[B]]", "want": ["A", "B"]}
+{"helper": "inline_names", "name": "flow-list", "input": "['[[X]]', 'Y']", "want": ["X", "Y"]}
+{"helper": "inline_names", "name": "scalar-with-comma", "input": "A, B", "want": ["A, B"]}
+{"helper": "inline_names", "name": "plain-scalar", "input": "X", "want": ["X"]}
+{"helper": "inline_names", "name": "flow-item-with-own-comma", "input": "['[[Digest Watcher Judges File Arrival, So a Late-Landing Digest Trips a False Report on a Timely Round]]']", "want": ["Digest Watcher Judges File Arrival, So a Late-Landing Digest Trips a False Report on a Timely Round"]}
+{"helper": "inline_names", "name": "empty-flow-list", "input": "[]", "want": [""]}
+{"helper": "block_items", "name": "two-items", "input": "\n    - X\n    - Y", "want": ["", "    - X", "    - Y"]}
+{"helper": "block_items", "name": "blank-line-inside-block", "input": "\n    - X\n\n    - Y", "want": ["", "    - X", "", "    - Y"]}
+{"helper": "block_items", "name": "full-line-comment-dropped", "input": "\n    - X\n    # note\n    - Y", "want": ["", "    - X", "    - Y"]}
+{"helper": "block_items", "name": "stops-at-next-key", "input": "\n    - X\nnext: Y", "want": ["", "    - X"]}
+{"helper": "block_items", "name": "flush-left-item", "input": "\n- X", "want": ["", "- X"]}
+{"helper": "block_items", "name": "no-leading-newline", "input": "  - X", "want": ["  - X"]}
+{"helper": "block_items", "name": "only-newline", "input": "\n", "want": [""]}
+{"helper": "block_items", "name": "empty-string", "input": "", "want": []}
+{"helper": "strip_comment", "name": "hash-inside-unquoted-flow-item", "input": "[A, B #C]", "want": "[A, B #C]"}
+{"helper": "split_outside_quotes", "name": "apostrophe-inside-name-is-not-a-quote", "input": "The Manager Loop's Coverage Step, Part 2", "want": ["The Manager Loop's Coverage Step", " Part 2"]}

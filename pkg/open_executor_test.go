@@ -200,7 +200,13 @@ type openExecutorFixture struct {
 	scripts   *fakeScriptRunner
 	logs      *logCapture
 	park      *fakeParkReader
-	executor  OpenExecutor
+	// answerPath is the in-process answer-path check the executor gates on. It
+	// PASSES by default so a spec about some other open decision is not refused
+	// by this one, and it counts its calls so a spec can assert the probe ran —
+	// or did not — without a script.
+	answerPath     func(sessionID string) (bool, string)
+	answerPathCall int
+	executor       OpenExecutor
 }
 
 func newOpenExecutorFixture() *openExecutorFixture {
@@ -230,24 +236,28 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		logs:      &logCapture{},
 		park:      &fakeParkReader{},
 	}
+	f.answerPath = func(string) (bool, string) {
+		f.answerPathCall++
+		return true, ""
+	}
 	f.executor = f.build()
 	return f
 }
 
 func (f *openExecutorFixture) deps() OpenExecutorDeps {
 	return OpenExecutorDeps{
-		Vaults:           f.vaults,
-		Registry:         f.registry,
-		Panes:            f.joiner,
-		RoleMap:          f.roleMap,
-		Tabs:             f.tabs,
-		TabOpener:        f.tabOpener,
-		Headless:         f.headless,
-		Runner:           f.runner,
-		Scripts:          f.scripts,
-		Park:             f.park,
-		AnswerPathScript: openAnswerPathScript,
-		Logf:             f.logs.logf,
+		Vaults:          f.vaults,
+		Registry:        f.registry,
+		Panes:           f.joiner,
+		RoleMap:         f.roleMap,
+		Tabs:            f.tabs,
+		TabOpener:       f.tabOpener,
+		Headless:        f.headless,
+		Runner:          f.runner,
+		Scripts:         f.scripts,
+		Park:            f.park,
+		AnswerPathCheck: f.answerPath,
+		Logf:            f.logs.logf,
 	}
 }
 
@@ -317,12 +327,13 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 	})
 
 	ginkgo.It("AC10: the answer-path probe gates every request-mode headless spawn", func() {
-		// Exit 1 refuses with the probe's stdout.
+		// A refusal refuses with the checker's own text, and never runs a script.
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTaskTestFolder, "A", "role: agent")
-		f.scripts.results[openAnswerPathScript] = ScriptResult{
-			ExitCode: 1, Stdout: "no manager loop armed for this session\n",
+		f.answerPath = func(string) (bool, string) {
+			return false, "no manager loop armed for this session"
 		}
+		f.executor = f.build()
 		verdict := f.executor.OpenRequest(ctx, []OpenRow{openTaskRow("A")}, "caller-1")[0]
 		gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(verdict.Reason).To(gomega.Equal(OpenReasonAnswerPath))
@@ -330,19 +341,17 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(verdict.Remedy).To(gomega.Equal(OpenAnswerPathRemedy))
 		gomega.Expect(verdict.Remedy).NotTo(gomega.ContainSubstring("interactive"))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
-		gomega.Expect(f.scripts.calls).To(gomega.ContainElement([]string{
-			"python3", openAnswerPathScript, "--session-id", "caller-1",
-		}))
+		// The switch: the guard is in process, so no python3 is spawned for it.
+		gomega.Expect(probeCalls(f.scripts)).To(gomega.Equal(0))
 
-		// A run error refuses with its own text, never a pass.
+		// A refusal that names no condition still refuses, with a readable line.
 		f = newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTaskTestFolder, "A", "role: agent")
-		f.scripts.errs = map[string]error{
-			openAnswerPathScript: stderrors.New("probe crashed"),
-		}
+		f.answerPath = func(string) (bool, string) { return false, "  " }
+		f.executor = f.build()
 		verdict = f.executor.OpenRequest(ctx, []OpenRow{openTaskRow("A")}, "caller-1")[0]
 		gomega.Expect(verdict.Reason).To(gomega.Equal(OpenReasonAnswerPath))
-		gomega.Expect(verdict.Message).To(gomega.Equal("probe crashed"))
+		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("without naming a condition"))
 		gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
 
 		// No caller session refuses before the probe is run.
@@ -806,7 +815,7 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(f.tabs.activated).To(gomega.BeEmpty())
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(1))
 		gomega.Expect(f.headless.requests[0].CallerSessionID).To(gomega.BeEmpty())
-		gomega.Expect(probeCalls(f.scripts)).To(gomega.Equal(0))
+		gomega.Expect(f.answerPathCall).To(gomega.Equal(0))
 		gomega.Expect(f.logs.lines).To(gomega.HaveLen(2))
 		gomega.Expect(f.runner.argvs).NotTo(gomega.BeEmpty())
 
@@ -815,7 +824,7 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		gomega.Expect(request[0].Branch).To(gomega.Equal(OpenBranchJump))
 		gomega.Expect(f.tabs.activated).To(gomega.Equal([]string{"p9"}))
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(2))
-		gomega.Expect(probeCalls(f.scripts)).To(gomega.Equal(1))
+		gomega.Expect(f.answerPathCall).To(gomega.Equal(1))
 		gomega.Expect(f.logs.lines).To(gomega.HaveLen(4))
 	})
 })

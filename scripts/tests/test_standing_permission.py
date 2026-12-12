@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "standing-permission.py"
-TIER = Path(__file__).resolve().parents[1] / "permission-tier.py"
+TIER = os.environ.get("CLAUDE_WRAPPER_BIN", "claude-wrapper")
 
 
 def run(*args, store: Path, poll: str | None = None):
@@ -289,7 +289,7 @@ class ClassifierPremiseTest(unittest.TestCase):
 
     def test_execute_goal_is_a_manager_tier_call(self):
         out = subprocess.run(
-            [sys.executable, str(TIER), "--tool", "Skill",
+            [TIER, "permission-tier", "--tool", "Skill",
              "--input", '{"skill":"vault-cli:execute-goal"}'],
             capture_output=True,
             text=True,

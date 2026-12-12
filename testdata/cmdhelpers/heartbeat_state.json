@@ -1,0 +1,158 @@
+[
+  {
+    "name": "records busy",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "state": "busy",
+        "at": "<TS>"
+      }
+    }
+  },
+  {
+    "name": "records idle",
+    "args": [
+      "idle"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "state": "idle",
+        "at": "<TS>"
+      }
+    }
+  },
+  {
+    "name": "records waiting-on-operator",
+    "args": [
+      "waiting-on-operator"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json": {
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "state": "waiting-on-operator",
+        "at": "<TS>"
+      }
+    }
+  },
+  {
+    "name": "clear removes the record",
+    "args": [
+      "clear"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "clear with no record is silent",
+    "args": [
+      "clear"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "an unknown state writes nothing",
+    "args": [
+      "nonsense"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "no argument writes nothing",
+    "args": [],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "a traversal id writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "a dot id writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "an id with a slash writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "no session id writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "the kill switch writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "unparseable stdin writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  },
+  {
+    "name": "an empty payload writes nothing",
+    "args": [
+      "busy"
+    ],
+    "stdout": "",
+    "stderr": "",
+    "exit": 0,
+    "records": {}
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "args": [
+    "--dry-run",
+    "55555555-0000-0000-0000-00000000000a"
+  ],
+  "env": {
+    "registry": {},
+    "projects": {
+      "proj1/55555555-0000-0000-0000-00000000000a.jsonl": "{\"type\":\"user\",\"sessionId\":\"55555555-0000-0000-0000-00000000000a\"}\n"
+    }
+  },
+  "stdout_first_line": "unregistered-live",
+  "stdout_tokens": [
+    "unregistered-live"
+  ],
+  "exit_code": 1
+}

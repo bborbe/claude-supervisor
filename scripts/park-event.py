@@ -150,7 +150,7 @@ def store_state() -> tuple[str, str]:
     a wake that could not see the store was indistinguishable from a wake with nothing
     to do. Measured 2026-11-15 on `Nine Sessions Sit Parked Past the Fifteen-Minute
     Bound and Nothing Exits Them`: its `sample-15-window-opens` fired into an empty
-    read and the row's session was recorded dead while `session-liveness.py --check`
+    read and the row's session was recorded dead while `liveness-oracle.py --check`
     read LIVE.
 
     The three values are deliberately distinct rather than folded:
@@ -174,7 +174,7 @@ def store_state() -> tuple[str, str]:
 
 def liveness_script() -> str:
     """The liveness probe `due` asks, overridable so a test can drive it."""
-    return os.environ.get("PARK_EVENT_LIVENESS") or os.path.join(HERE, "session-liveness.py")
+    return os.environ.get("PARK_EVENT_LIVENESS") or os.path.join(HERE, "liveness-oracle.py")
 
 
 def live_word(session_id: str) -> str:

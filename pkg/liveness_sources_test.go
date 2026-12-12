@@ -143,23 +143,23 @@ var _ = ginkgo.Describe("the liveness oracle's gathering sources", func() {
 			writeTranscript(dir, "p1", "aaaa1111-2222.jsonl", time.Hour)
 			writeTranscript(dir, "p2", "aaaa1111-2222.jsonl", time.Minute)
 			source := NewTranscriptSource(dir, fixedNow(time.Now()))
-			idle := source.Idle(ctx, "aaaa1111")
+			idle := source.Snapshot(ctx).Idle("aaaa1111")
 			gomega.Expect(idle).ToNot(gomega.BeNil())
 			gomega.Expect(*idle).To(gomega.BeNumerically("<", 5*time.Minute))
 		})
 
 		ginkgo.It("returns nil when no transcript matches", func() {
 			source := NewTranscriptSource(ginkgo.GinkgoT().TempDir(), fixedNow(time.Now()))
-			gomega.Expect(source.Idle(ctx, "aaaa1111")).To(gomega.BeNil())
+			gomega.Expect(source.Snapshot(ctx).Idle("aaaa1111")).To(gomega.BeNil())
 		})
 
 		ginkgo.It("refuses a glob metacharacter rather than widening the match", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			writeTranscript(dir, "p1", "aaaa1111-2222.jsonl", time.Minute)
 			source := NewTranscriptSource(dir, fixedNow(time.Now()))
-			gomega.Expect(source.Idle(ctx, "*")).To(gomega.BeNil())
-			gomega.Expect(source.Idle(ctx, "..")).To(gomega.BeNil())
-			gomega.Expect(source.Idle(ctx, "")).To(gomega.BeNil())
+			gomega.Expect(source.Snapshot(ctx).Idle("*")).To(gomega.BeNil())
+			gomega.Expect(source.Snapshot(ctx).Idle("..")).To(gomega.BeNil())
+			gomega.Expect(source.Snapshot(ctx).Idle("")).To(gomega.BeNil())
 		})
 	})
 })
