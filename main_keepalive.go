@@ -641,14 +641,33 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf fu
 		}
 		decisions := make([]pkg.DeadWorkerDecision, 0, len(refs))
 		lastEvaluated := make(map[string]string, len(refs))
+		// ⚠️ Resolve each vault's folders ONCE per tick, not once per page. The lister
+		// already resolved `tasks_dir` to enumerate these pages, but it does not expose
+		// the result, and `resolve-folders.py` shells out to `vault-cli` — so resolving
+		// per page would add two subprocess calls for EVERY page, up to 40 a tick at the
+		// 20-per-vault cap, for an answer that cannot change within one tick.
+		//
+		// `--goals-dir` feeds the OWNERSHIP walk, not the page lookup: with the default
+		// `24 Goals` a vault whose goals live in `23 Goals` reads as goal-less, so the
+		// row falls to the fleet leg and is resumed even though its own goal manager
+		// owns it. Forwarding `--dir` alone leaves that in place.
+		type vaultFolders struct{ tasks, goals string }
+		resolved := make(map[string]vaultFolders, len(vaults))
+		foldersFor := func(vaultName string) vaultFolders {
+			if f, ok := resolved[vaultName]; ok {
+				return f
+			}
+			f := vaultFolders{
+				tasks: keepaliveResolvedFolder(ctx, tasksFolderFor, vaults, vaultName, "worker-decide"),
+				goals: keepaliveResolvedFolder(ctx, goalsFolderFor, vaults, vaultName, "worker-decide"),
+			}
+			resolved[vaultName] = f
+			return f
+		}
 		for _, ref := range refs {
 			vaultPath := keepaliveVaultPath(vaults, ref.Vault)
-			tasksDir := keepaliveResolvedFolder(ctx, tasksFolderFor, vaults, ref.Vault, "worker-decide")
-			// `--goals-dir` feeds the OWNERSHIP walk, not the page lookup: with the
-			// default `24 Goals` a vault whose goals live in `23 Goals` reads as
-			// goal-less, so the row falls to the fleet leg and is resumed even though
-			// its own goal manager owns it. Forwarding `--dir` alone leaves that in place.
-			goalsDir := keepaliveResolvedFolder(ctx, goalsFolderFor, vaults, ref.Vault, "worker-decide")
+			folders := foldersFor(ref.Vault)
+			tasksDir, goalsDir := folders.tasks, folders.goals
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir, "goals", keepaliveFolderLabel(goalsDir))
 			args := []string{"--vault", vaultPath, "--task", ref.Name}
 			if tasksDir != "" {
