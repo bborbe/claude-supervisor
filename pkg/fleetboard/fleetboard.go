@@ -46,15 +46,6 @@ type Options struct {
 	StuckMin int
 }
 
-// Doc is the JSON document the board emits. Only the three keys the default
-// (non-JSON) path prints are modelled here; the full document gains its remaining
-// fields as the sections are ported.
-type Doc struct {
-	Header []string   `json:"header"`
-	Rows   [][]string `json:"rows"`
-	Widths []int      `json:"widths"`
-}
-
 // ErrNotPorted marks a mode whose behaviour has not been ported yet. It is an
 // explicit refusal, never a silent empty answer.
 var ErrNotPorted = errors.New(context.Background(), "fleet-board: mode not yet ported")
