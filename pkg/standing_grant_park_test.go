@@ -23,7 +23,6 @@ var _ = ginkgo.Describe("applyPolicy with a standing grant", func() {
 		ctx         context.Context
 		dir         string
 		store       string
-		scripts     *fakeScriptRunner
 		log         *capturingPermissionLog
 		sup         *supervisor
 		parkedChild *child
@@ -33,9 +32,6 @@ var _ = ginkgo.Describe("applyPolicy with a standing grant", func() {
 		ctx = context.Background()
 		dir = ginkgo.GinkgoT().TempDir()
 		store = ginkgo.GinkgoT().TempDir()
-		scripts = &fakeScriptRunner{results: map[string]ScriptResult{
-			permissionTierTestScript: managerTierProbe(),
-		}}
 		log = &capturingPermissionLog{}
 		sup = &supervisor{
 			ctx:      ctx,
@@ -46,10 +42,7 @@ var _ = ginkgo.Describe("applyPolicy with a standing grant", func() {
 			policy: SupervisorPolicy{
 				Decider:        &PermissionDecider{Log: log, Now: libtime.NewCurrentDateTime()},
 				StandingGrants: NewStandingGrantStore(dir),
-				TierGuard: PermissionTierGuard{
-					Scripts:              scripts,
-					PermissionTierScript: permissionTierTestScript,
-				},
+				TierGuard:      PermissionTierGuard{},
 			},
 		}
 		parkedChild = &child{id: "s1", now: libtime.NewCurrentDateTime(), session: Session{ID: "s1"}}
@@ -94,11 +87,21 @@ var _ = ginkgo.Describe("applyPolicy with a standing grant", func() {
 
 	// SC2: a store file cannot release an operator-tier park.
 	ginkgo.It("leaves an operator-tier park parked even with a store file", func() {
-		scripts.results[permissionTierTestScript] = operatorTierProbe()
-		writeGrant("abc123")
-		gomega.Expect(sup.applyPolicy(ctx, "s1", parkedChild, park())).To(gomega.BeFalse())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(dir, "secret.json"),
+			[]byte(`{"key":"secret","tool":"Bash","input":"cat ~/.netrc","card_id":"abc123"}`),
+			0o600,
+		)).To(gomega.Succeed())
+		question := Question{
+			RequestID: "r-bash",
+			Kind:      AnswerKindPermission,
+			ToolName:  "Bash",
+			Input:     map[string]any{"command": "cat ~/.netrc"},
+		}
+		sup.pending.Register(question.RequestID, question)
+		gomega.Expect(sup.applyPolicy(ctx, "s1", parkedChild, question)).To(gomega.BeFalse())
 
-		pending, err := sup.pending.Peek("r1")
+		pending, err := sup.pending.Peek("r-bash")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(pending.Answered).To(gomega.BeFalse())
 		gomega.Expect(log.records).To(gomega.HaveLen(1))

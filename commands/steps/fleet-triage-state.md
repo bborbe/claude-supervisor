@@ -142,7 +142,7 @@ just policy.** Two reasons, both measured 2026-10-29 by the manager that owns th
 - `answer_permission` is **server-scoped**: it answers only a park this server holds, and a
   park raised by another manager's server is refused with a message naming the worker and its
   owner. A "fleet may answer routine gates" path here would be **dead code**.
-- `attention-answer.py answer <item_id> --decision allow` is **store-side and unscoped** — it
+- `claude-wrapper attention-answer answer <item_id> --decision allow` is **store-side and unscoped** — it
   would actually run. **Do not use it.** It strips the owning manager of the signal it is
   waiting on, and only that manager holds the task context needed to judge "within policy" for
   that specific worker. The tool exists and looks available; that is exactly the trap.
@@ -441,7 +441,7 @@ value is "not this vault", so the loop continues and an unmatched subject still 
 
 `UNRESOLVED` means the subject has no page in any registered vault — report it as unread and
 **do not** run the quiet check. Otherwise the printed path is the vault root the check needs.
-(`scripts/resolve-folders.py` resolves the **current session's** vault, not a subject's.)
+(`claude-wrapper resolve-folders` resolves the **current session's** vault, not a subject's.)
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/manager-quiet.py" \

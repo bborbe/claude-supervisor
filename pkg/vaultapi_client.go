@@ -174,6 +174,13 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 	}
 }
 
+// DefaultVaultAPIURL is the local index's API root — the value the daemon's
+// `--vault-api-url` defaults to, and what a standalone caller uses when no URL is
+// configured. It is exported so the two cannot drift: a client built with an
+// EMPTY base URL fails every read, which the close path reports as
+// `task-unresolved` for every target.
+const DefaultVaultAPIURL = "http://localhost:9091/api/v1"
+
 // DefaultVaultAPITimeout bounds one request to the local index.
 //
 // It is deliberately short: the service answers an in-memory index in

@@ -2482,7 +2482,7 @@ async function spawnAgent({ prompt, cwd, label, interactive, resume, decision, p
   // ~90 minutes). Nothing asked at the spawn site until now.
   //
   // REFUSED rather than warned: a warning cannot block a spawn, and the caller reads the
-  // returned text as the reply. The probe is `scripts/answer-path-check.py` — this server
+  // returned text as the reply. The probe is `claude-wrapper answer-path-check` — this server
   // owns no second observable (see `answer-path.mjs`'s header for why).
   //
   // ⚠️ **Placement is a cost decision, and it is a real one.** `parentSessionId` walks the
@@ -3972,7 +3972,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         // ⚠️ **This reply IS the MCP reach**, and it is the only place it can be recorded.
         // Reaching here means this session's `answer_permission` call actually arrived at the
         // answer route, was consulted against both sources, and was refused harmlessly —
-        // nothing was settled and no gate moved. `scripts/answer-path-check.py` reads this
+        // nothing was settled and no gate moved. `claude-wrapper answer-path-check` reads this
         // record instead of trusting an armed loop, because an armed loop is not a channel
         // (measured 2026-11-09: 27 workers, 56 store-released parks, 0 by the spawner, exit 0).
         // ⚠️ Written BEFORE the reply and never on an error path: a call that never arrived —

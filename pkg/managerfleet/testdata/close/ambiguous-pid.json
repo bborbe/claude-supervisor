@@ -1,0 +1,32 @@
+{
+  "args": [
+    "--sessions-dir",
+    "{root}/registry",
+    "aaaaaaaa-0000-0000-0000-000000000001"
+  ],
+  "env": {
+    "registry": {
+      "a.json": {
+        "sessionId": "aaaaaaaa-0000-0000-0000-000000000001",
+        "pid": 999991,
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      },
+      "b.json": {
+        "sessionId": "aaaaaaaa-0000-0000-0000-000000000001",
+        "pid": 999992,
+        "kind": "interactive",
+        "entrypoint": "sdk-cli",
+        "status": "idle",
+        "name": "w1"
+      }
+    }
+  },
+  "stdout_first_line": "ambiguous-pid",
+  "stdout_tokens": [
+    "ambiguous-pid"
+  ],
+  "exit_code": 1
+}
