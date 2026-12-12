@@ -65,7 +65,7 @@ GUARD = os.path.join(HERE, "pane-wake-guard.py")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
 #: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 # The three state paths below are Claude Code's per-user state, expanded per user at run
 # time — the same location on every install, not a path on one author's machine.
