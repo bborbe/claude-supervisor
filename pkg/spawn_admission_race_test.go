@@ -149,4 +149,52 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 			"the cap bounds the population, so concurrent admissions must not exceed it")
 		gomega.Expect(ledger.count()).To(gomega.Equal(cap))
 	})
+
+	// The A2A path does not go through enforceSpawnCaps — enforceWorkerCaps calls
+	// the axes itself — so the shared guard's fix does not reach it. This is the
+	// second site SC1/SC2 require, raced the same way.
+	ginkgo.It("admits exactly the cap on the A2A path too", func() {
+		const cap = 2
+		const racers = 8
+
+		ledger := &raceLedger{}
+		caps := testCaps(
+			ledger,
+			&raceHeartbeats{ledger: ledger},
+			writeSpawnConfig(raceConfig(cap, cap+1)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		server := &RosterToolServer{Caps: caps}
+
+		var (
+			mu       sync.Mutex
+			admitted int
+			wg       sync.WaitGroup
+		)
+		start := make(chan struct{})
+
+		for i := 0; i < racers; i++ {
+			wg.Add(1)
+			go func(n int) {
+				defer wg.Done()
+				<-start
+				if err := server.enforceWorkerCaps(ctx, spawnAgentArgs{}, ""); err != nil {
+					return
+				}
+				mu.Lock()
+				admitted++
+				mu.Unlock()
+				_ = ledger.Post(ctx, "", LedgerRow{
+					SessionID: fmt.Sprintf("a2a-%d", n),
+				})
+			}(i)
+		}
+
+		close(start)
+		wg.Wait()
+
+		gomega.Expect(admitted).To(gomega.Equal(cap),
+			"the A2A path admits the same population, so it must respect the same cap")
+		gomega.Expect(ledger.count()).To(gomega.Equal(cap))
+	})
 })
