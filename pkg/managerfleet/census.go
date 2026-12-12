@@ -321,7 +321,7 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	if err := r.shared.CheckTasks(ctx, vault); err != nil {
 		return unreadable("tasks of vault " + manager.Vault + " could not be read: " + err.Error())
 	}
-	branch, _, err := sweepgate.ResolveSubject(ctx, vault, manager.Subject)
+	branch, _, err := sweepgate.ResolveSubject(ctx, r.cfg.SubjectPages, vault, manager.Subject)
 	if err != nil {
 		return unreadable("subject does not resolve in vault " + manager.Vault + ": " + err.Error())
 	}

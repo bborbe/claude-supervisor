@@ -45,4 +45,21 @@ type SubjectSource interface {
 	// would turn an outage into "no page here", which is a refusal that names the
 	// wrong cause.
 	ListSubjects(ctx context.Context, vaultPath, kind string) ([]string, error)
+
+	// Page returns one page's raw markdown by its vault-relative path (for
+	// example `23 Topics/Echo Sky Run.md`). found is false when the vault has no
+	// such page.
+	//
+	// It exists because the sweep reads three things off a goal or topic page that
+	// are BODY content — a `# Success Criteria` tally, a `# Completion Gate`
+	// tally, and a topic's `## Goals` section — and the index serves the whole
+	// file. That is a disk read removed, not a parse removed: the caller still
+	// splits the frontmatter fence itself, which is why this does not by itself
+	// satisfy a "zero direct frontmatter parsing" criterion.
+	//
+	// ⚠️ A page that does not exist is found=false, NOT an error. A missing page is
+	// a legitimate answer for a goal that no longer exists; an outage must stay
+	// distinguishable, because reading one as the other is how a subject silently
+	// loses its rows.
+	Page(ctx context.Context, vaultPath, relPath string) (content string, found bool, err error)
 }

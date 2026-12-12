@@ -54,7 +54,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	if shared != nil {
 		cfg.transcripts = shared.transcriptIndex(cfg.TranscriptDir)
 		if cfg.Source == nil {
-			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault}
+			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault, subjects: cfg.SubjectPages}
 		}
 	}
 	snapshot, err := snapshotBounded(ctx, cfg)

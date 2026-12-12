@@ -254,12 +254,15 @@ func (s *SharedReads) tracked(
 type sharedSnapshotter struct {
 	shared *SharedReads
 	vault  string
+	// subjects answers the subject existence and page reads this snapshotter
+	// needs; the shared scan covers TASKS only.
+	subjects SubjectSource
 }
 
 // Snapshot resolves one subject, scanning the vault only if no subject of this
 // pass has yet.
 func (s *sharedSnapshotter) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
-	branch, members, err := ResolveSubject(ctx, s.vault, subject)
+	branch, members, err := ResolveSubject(ctx, s.subjects, s.vault, subject)
 	if err != nil {
 		return Snapshot{}, errors.Wrapf(ctx, err, "resolve subject page")
 	}

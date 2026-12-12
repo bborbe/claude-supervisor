@@ -123,7 +123,7 @@ var _ = ginkgo.Describe("task-row parity between the text reader and the index r
 	// them would still diff to empty.
 	ginkgo.It("produces the same rows for a topic", func() {
 		vault := fixtureVault()
-		members, err := DeclaredMembers(filepath.Join(vault, "23 Topics", "Parity Topic.md"))
+		members, err := declaredMembersFromFile(filepath.Join(vault, "23 Topics", "Parity Topic.md"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(members).NotTo(gomega.BeEmpty(), "the fixture topic must declare members")
 
@@ -150,7 +150,7 @@ var _ = ginkgo.Describe("task-row parity between the text reader and the index r
 		// would read every outside blocker as missing. The fixture's blocked task
 		// names a blocker that is not one of the topic's members.
 		vault := fixtureVault()
-		members, err := DeclaredMembers(filepath.Join(vault, "23 Topics", "Parity Topic.md"))
+		members, err := declaredMembersFromFile(filepath.Join(vault, "23 Topics", "Parity Topic.md"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		tracked, err := ResolveTracked(ctx, diskTaskSource{}, vault, members)

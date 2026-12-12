@@ -7,7 +7,7 @@ package sweepgate
 import (
 	"context"
 	"os"
-	"path/filepath"
+
 	"sort"
 
 	"github.com/bborbe/errors"
@@ -36,7 +36,7 @@ type vaultSnapshotter struct {
 
 // Snapshot resolves one subject against the configured vault.
 func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
-	branch, members, err := ResolveSubject(ctx, s.cfg.Vault, subject)
+	branch, members, err := ResolveSubject(ctx, s.cfg.SubjectPages, s.cfg.Vault, subject)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -51,38 +51,53 @@ func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapsh
 //
 // A goal resolves by folder alone. A topic additionally requires `page_type:
 // topic`. Both-match and no-match are refusals, never a silent preference.
-func ResolveSubject(ctx context.Context, vault, subject string) (
+func ResolveSubject(ctx context.Context, subjects SubjectSource, vault, subject string) (
 	branch string, members []string, err error,
 ) {
-	// The subject is joined straight into a vault path and then STAT-ED and READ,
-	// so an unvalidated one is a file-read oracle outside the vault. Slug refuses
-	// this shape for state-dir paths; the same refusal belongs here.
+	// The subject is still refused before it reaches a path, even though no path
+	// is joined from it any more: it becomes a page path on the next line, and a
+	// `../` in it would address a page outside the vault just as surely.
 	if err := RefuseUnsafeSubject(ctx, subject); err != nil {
 		return "", nil, err
 	}
-	goalPath := filepath.Join(vault, "24 Goals", subject+".md")
-	topicPath := filepath.Join(vault, "23 Topics", subject+".md")
-	isGoal := fileExists(goalPath)
-	// ⚠️ The topic page is read ONCE and both answers come from that one read: its
-	// `page_type` decides whether it is a topic at all, and its `## Goals` section
-	// is the member list. Reading it twice was the shape before — a `pageTypeOf`
-	// call and a `DeclaredMembers` call over the same bytes — and on a page read
-	// per subject per tick that is the one cost this function can still avoid.
-	//
-	// The body read stays on disk: vault-api serves a body only for
-	// `GET /api/v1/tasks/{id}`, so a topic's `## Goals` section has no index
-	// source yet. That residual is named in the task's SC1.
-	topicText, topicErr := readOptionalErr(topicPath)
-	isTopic := topicErr == nil && pageTypeOfText(topicText) == "topic"
+	if subjects == nil {
+		return "", nil, errors.Wrapf(ctx, ErrNoSubjectSource, "resolve subject %q", subject)
+	}
+	// ⚠️ Existence comes from the index's own listings, not from a stat on
+	// `24 Goals/<subject>.md` and `23 Topics/<subject>.md`. Two consequences, both
+	// wanted: no vault path is opened or stat-ed to answer "does this page exist",
+	// and `page_type` no longer has to be read to tell a topic from a goal — the
+	// kind the listing came from already says which it is.
+	goals, err := subjects.ListSubjects(ctx, vault, SubjectKindGoal)
+	if err != nil {
+		return "", nil, errors.Wrapf(ctx, err, "list goals of %s", vault)
+	}
+	topics, err := subjects.ListSubjects(ctx, vault, SubjectKindTopic)
+	if err != nil {
+		return "", nil, errors.Wrapf(ctx, err, "list topics of %s", vault)
+	}
+	isGoal, isTopic := containsName(goals, subject), containsName(topics, subject)
 	if isGoal && isTopic {
 		return "", nil, errors.Errorf(ctx,
-			"ambiguous subject: both %s and %s resolve", goalPath, topicPath)
+			"ambiguous subject: both %q and %q resolve",
+			"24 Goals/"+subject+".md", "23 Topics/"+subject+".md")
 	}
 	if isGoal {
 		return "goal", []string{subject}, nil
 	}
 	if isTopic {
-		members, err := declaredMembersFrom(topicText)
+		// The page is read ONCE and both answers come from it: the `## Goals`
+		// section is the member list. It is read through the index now, which is a
+		// disk read removed — the caller still splits the frontmatter fence, so
+		// this is not a frontmatter parse removed.
+		text, found, err := subjects.Page(ctx, vault, "23 Topics/"+subject+".md")
+		if err != nil {
+			return "", nil, errors.Wrapf(ctx, err, "read topic page %q", subject)
+		}
+		if !found {
+			return "", nil, errors.Errorf(ctx, "no topic page for %q", subject)
+		}
+		members, err := declaredMembersFrom(text)
 		if err != nil {
 			return "", nil, err
 		}
@@ -92,15 +107,14 @@ func ResolveSubject(ctx context.Context, vault, subject string) (
 		"no subject page for %q in 24 Goals/ or 23 Topics/", subject)
 }
 
-// readOptionalErr reads a page, reporting a read failure rather than swallowing
-// it: the caller is deciding whether the page exists, and "unreadable" must not
-// be answered as "absent" without the caller knowing.
-func readOptionalErr(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
+// containsName reports whether a listing holds the name.
+func containsName(names []string, name string) bool {
+	for _, candidate := range names {
+		if candidate == name {
+			return true
+		}
 	}
-	return string(raw), nil
+	return false
 }
 
 // pageTypeOfText returns a page's `page_type:` from text already read.

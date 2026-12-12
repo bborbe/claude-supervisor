@@ -123,7 +123,7 @@ func armedSubject(
 	if stopped {
 		return "", ""
 	}
-	resolved, _, err := ResolveSubject(ctx, cfg.Vault, subject)
+	resolved, _, err := ResolveSubject(ctx, cfg.SubjectPages, cfg.Vault, subject)
 	if err != nil || resolved != branch {
 		return "", "no " + branch + " page in this vault"
 	}

@@ -75,6 +75,12 @@ func (diskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 	}
 	entries, err := os.ReadDir(filepath.Join(vault, folder))
 	if err != nil {
+		// A vault with no `23 Topics/` folder has no topics; that is an empty
+		// list, not a fault. The index source keeps erroring on an unreachable
+		// service, because there the answer genuinely is unknown.
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
 		return nil, err
 	}
 	names := make([]string, 0, len(entries))
@@ -85,6 +91,18 @@ func (diskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 		names = append(names, strings.TrimSuffix(entry.Name(), ".md"))
 	}
 	return names, nil
+}
+
+// Page reads one page's raw markdown from the fixture vault.
+func (diskSubjectSource) Page(_ context.Context, vault, relPath string) (string, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(relPath)))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return string(raw), true, nil
 }
 
 // withDiskSources fills the two index seams with fixture-backed readers.
@@ -140,4 +158,18 @@ func (s *stubTaskSource) TaskByID(
 		return Task{}, false, nil
 	}
 	return TaskFromPage(shallow.Name, page.Frontmatter, page.Body, shallow.Mtime), true, nil
+}
+
+// declaredMembersFromFile reads a topic page and returns its declared members.
+//
+// The production path never does this: ResolveSubject gets the page text through
+// the index and calls declaredMembersFrom on it. The helper exists so a test can
+// seed an expectation from the same fixture without reopening a disk reader in
+// the package.
+func declaredMembersFromFile(path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return declaredMembersFrom(string(raw))
 }

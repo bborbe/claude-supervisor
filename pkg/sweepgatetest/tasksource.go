@@ -85,6 +85,12 @@ func (DiskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 	}
 	entries, err := os.ReadDir(filepath.Join(vault, folder))
 	if err != nil {
+		// A vault with no `23 Topics/` folder has no topics; that is an empty
+		// list, not a fault. The index source keeps erroring on an unreachable
+		// service, because there the answer genuinely is unknown.
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
 		return nil, err
 	}
 	names := make([]string, 0, len(entries))
@@ -95,6 +101,21 @@ func (DiskSubjectSource) ListSubjects(_ context.Context, vault, kind string) ([]
 		names = append(names, strings.TrimSuffix(entry.Name(), ".md"))
 	}
 	return names, nil
+}
+
+// Page reads one page's raw markdown from disk.
+func (DiskSubjectSource) Page(
+	_ context.Context,
+	vault, relPath string,
+) (string, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(vault, filepath.FromSlash(relPath)))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return string(raw), true, nil
 }
 
 // WithDiskSources fills the two index seams with fixture-backed readers.

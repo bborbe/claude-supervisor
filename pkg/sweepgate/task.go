@@ -301,20 +301,6 @@ func CheckboxCount(text, section string) string {
 	return fmt.Sprintf("%d/%d", ticked, len(boxes))
 }
 
-// DeclaredMembers reads a topic page's `## Goals` list — declared membership,
-// never inferred.
-//
-// Only `- [[...]]` list items count. A `###` sub-heading does NOT end the section;
-// the next `##` or `#` does. No `## Goals` section is an error.
-func DeclaredMembers(topicPath string) ([]string, error) {
-	ctx := context.Background()
-	raw, err := os.ReadFile(topicPath)
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "read topic page %s", topicPath)
-	}
-	return declaredMembersFrom(string(raw))
-}
-
 // declaredMembersFrom returns a topic page's declared members from text already
 // read.
 //

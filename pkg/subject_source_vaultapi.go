@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"strings"
 
 	"github.com/bborbe/errors"
 
@@ -74,5 +75,26 @@ func filterRowsByVault(rows []VaultAPIRow, vault string) []VaultAPIRow {
 	return out
 }
 
-// compile-time assertion: the index-backed lister satisfies the subject seam.
+// Page returns one page's raw markdown by its vault-relative path.
+//
+// The vault path is checked but not used in the request: `/pages/{path}` is
+// addressed by the path relative to the vault root, and the index resolves which
+// vault from the path's own first segment's siblings. Passing the vault keeps the
+// signature uniform with ListSubjects and catches an empty vault path, which
+// would otherwise send a request for a page in whichever vault the index
+// defaults to.
+func (s *VaultAPISubjectSource) Page(
+	ctx context.Context,
+	vaultPath, relPath string,
+) (string, bool, error) {
+	if _, err := vaultNameFromPath(ctx, vaultPath); err != nil {
+		return "", false, err
+	}
+	if strings.TrimSpace(relPath) == "" {
+		return "", false, errors.Wrapf(ctx, sweepgate.ErrNoSubjectSource, "page path is empty")
+	}
+	return s.Client.PageText(ctx, relPath)
+}
+
+// compile-time assertion: the index-backed lister also serves subject pages.
 var _ sweepgate.SubjectSource = (*VaultAPISubjectSource)(nil)

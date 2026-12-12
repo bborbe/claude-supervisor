@@ -469,3 +469,99 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 func (c HTTPVaultAPIClient) String() string {
 	return fmt.Sprintf("vault-api %s", strings.TrimRight(c.BaseURL, "/"))
 }
+
+// PageText returns one page's raw markdown through the link index.
+//
+// It is `GET /api/v1/pages/{path}`, which serves the WHOLE file — frontmatter
+// fence included — not a body-only field. That is what makes it usable for the
+// reads the sweep makes of a goal or topic page: a checkbox tally and a
+// `## Goals` section are body content, and the caller already knows how to split
+// the fence.
+//
+// ⚠️ It removes the DISK read, not the frontmatter PARSE: the caller still splits
+// `---` itself. The goal's "zero direct frontmatter parsing" criterion is
+// therefore NOT satisfied by this call, which is why the typed `/content` route
+// stays justified.
+//
+// found is false for a 404, which here is a legitimate answer — "this vault has
+// no such page" — and not an outage. Every other non-200 stays an error, because
+// a 5xx that read as "no page" would silently drop a subject.
+func (c HTTPVaultAPIClient) PageText(
+	ctx context.Context,
+	relPath string,
+) (content string, found bool, err error) {
+	var payload struct {
+		Content string `json:"content"`
+	}
+	ok, err := c.getOptional(ctx, "pages/"+escapePathKeepingSlashes(relPath), &payload)
+	if err != nil {
+		return "", false, err
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return payload.Content, true, nil
+}
+
+// escapePathKeepingSlashes percent-encodes each segment of a vault-relative path
+// but leaves the separators alone.
+//
+// `url.PathEscape` on the whole string would escape the slashes too, and the
+// `/pages/{path:.+}` route needs them to match. A path segment carrying a space
+// or an apostrophe — which vault filenames routinely do — must still be encoded,
+// or the request reaches a different page.
+func escapePathKeepingSlashes(relPath string) string {
+	segments := strings.Split(relPath, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
+}
+
+// getOptional is `get` with 404 reported as "not found" rather than as an outage.
+//
+// It exists for the one route where a missing page is a normal answer. Everything
+// else — transport failure, 5xx, an undecodable body — is still
+// ErrVaultAPIUnavailable, so a caller cannot mistake a broken index for an empty
+// vault.
+func (c HTTPVaultAPIClient) getOptional(ctx context.Context, path string, out any) (bool, error) {
+	base := strings.TrimRight(c.BaseURL, "/")
+	if base == "" {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "vault-api base url is empty")
+	}
+	client := c.HTTPClient
+	if client == nil {
+		timeout := c.Timeout
+		if timeout == 0 {
+			timeout = DefaultVaultAPITimeout
+		}
+		client = &http.Client{Timeout: timeout}
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+path, nil)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "build vault-api request")
+	}
+	if c.GatewaySecret != "" {
+		request.Header.Set("X-Gateway-Secret", c.GatewaySecret)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "call vault-api")
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	if response.StatusCode != http.StatusOK {
+		return false, errors.Wrapf(ctx, ErrVaultAPIUnavailable,
+			"vault-api answered %d for %s", response.StatusCode, path)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "read vault-api body")
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return false, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api body")
+	}
+	return true, nil
+}
