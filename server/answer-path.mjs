@@ -7,7 +7,7 @@
 // minutes.` Measured 2026-09-20: two workers stranded, four gates expired in ~90 minutes,
 // because the spawners had no answer path and nothing at the spawn site asked.
 //
-// ⚠️ **ONE PROBE, AND IT IS NOT NEW.** `scripts/answer-path-check.py` resolves this
+// ⚠️ **ONE PROBE, AND IT IS NOT NEW.** `claude-wrapper answer-path-check` resolves this
 // session's own subject and branch from `~/.claude/state/worker-manager/<session-id>.json`
 // and asks `manager-liveness --state` — the instrument the fleet already runs at
 // every manager re-arm. A second lock file written here would be the two-counters defect
@@ -29,11 +29,24 @@
 // check for every session at once.
 
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 
-// Resolved from this module's own location, so the probe is found whatever the server's cwd
-// is. `scripts/` sits beside `server/` in the repo and in the installed plugin.
-export const PROBE_PATH = fileURLToPath(new URL('../scripts/answer-path-check.py', import.meta.url))
+import { config } from './config.mjs'
+
+// The probe is the Go subcommand, not a script. `claude-wrapper answer-path-check` is the
+// same verdict the Python computed — `pkg/answerpath` is its parity-pinned port — and the
+// subcommand is what the daemon already runs, so the drill surface and the live spawn path
+// ask the same question of the same code instead of two implementations that can drift.
+//
+// ⚠️ The binary comes from `config`, never from `process.env` here: `config.test.mjs` asserts
+// that no module but `config.mjs` reads the environment, so the configuration surface stays
+// enumerable. `answerPathCommand` resolves `CLAUDE_WRAPPER_BIN` first and falls back to
+// `claude-wrapper` on PATH, the same resolution `permissionTierCommand` uses.
+export const PROBE_BIN = config.answerPathCommand
+
+/** The subcommand and its arguments, as one list so the test and the module cannot drift. */
+export function probeArgv(sessionId) {
+  return ['answer-path-check', '--session-id', sessionId, '--json']
+}
 
 const PROBE_TIMEOUT_MS = 20_000
 
@@ -65,8 +78,8 @@ export const ANSWER_PATH_REMEDY_AGENT =
 // Run the probe. Never throws: a missing interpreter, a timeout, a non-JSON body and a
 // non-zero exit all come back as a refusal with the reason, because the caller must be able
 // to quote why it was refused and a thrown error would reach it as a crash instead.
-export function runProbe(sessionId, { path = PROBE_PATH, exec = spawnSync } = {}) {
-  const done = exec('python3', [path, '--session-id', sessionId, '--json'], {
+export function runProbe(sessionId, { bin = PROBE_BIN, exec = spawnSync } = {}) {
+  const done = exec(bin, probeArgv(sessionId), {
     encoding: 'utf8',
     timeout: PROBE_TIMEOUT_MS,
   })
@@ -84,7 +97,7 @@ export function runProbe(sessionId, { path = PROBE_PATH, exec = spawnSync } = {}
   // whose contract changed, and reading it as a pass would fail open on the one check whose
   // whole job is to refuse.
   //
-  // ⚠️ **The exit status is read too, and only where it can disagree.** `answer-path-check.py`
+  // ⚠️ **The exit status is read too, and only where it can disagree.** The probe
   // exits 1 on a refusal *and* prints the structured body, so a blanket `status !== 0 → refuse`
   // would throw away the reason the caller is meant to quote. The dangerous case is narrower:
   // a probe that exits non-zero while reporting `ok`, i.e. its two halves contradicting each
@@ -116,9 +129,9 @@ export function runProbe(sessionId, { path = PROBE_PATH, exec = spawnSync } = {}
 export function answerPathRefusal({ opensInteractive, sessionId, probe = runProbe }) {
   if (opensInteractive) return null
   if (!sessionId) {
-    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: scripts/answer-path-check.py (manager-liveness --state). ${ANSWER_PATH_REMEDY_AGENT}.`
+    return `refusing a headless spawn: this server cannot name the session that asked for it, so it cannot prove an answer path exists for the worker's parked prompts. Probe: claude-wrapper answer-path-check (manager-liveness --state). ${ANSWER_PATH_REMEDY_AGENT}.`
   }
   const { ok, detail } = probe(sessionId)
   if (ok) return null
-  return `refusing a headless spawn: ${detail}. Probe: scripts/answer-path-check.py (manager-liveness --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
+  return `refusing a headless spawn: ${detail}. Probe: claude-wrapper answer-path-check (manager-liveness --state), session ${sessionId}. A headless worker's permission prompts park with this session and die unanswered after 15 minutes. ${ANSWER_PATH_REMEDY_AGENT}.`
 }
