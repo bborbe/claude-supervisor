@@ -55,6 +55,18 @@ func (c *countingVaultAPI) ListAllCount(kind string) int {
 	return c.all[kind]
 }
 
+// ListAllCalls reports every unfiltered list this client served, the shape
+// LoadDueParkIndex reads from a real client's transport counter.
+func (c *countingVaultAPI) ListAllCalls() int64 {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	var total int64
+	for _, count := range c.all {
+		total += int64(count)
+	}
+	return total
+}
+
 // snapshotFixture is one flagged task plus a goal and a topic, so every kind the
 // snapshot reads is exercised and a per-kind count is meaningful.
 func snapshotFixture() fakeVaultAPI {
