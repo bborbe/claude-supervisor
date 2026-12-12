@@ -85,6 +85,27 @@ var _ = ginkgo.Describe("question deny message", func() {
 				To(gomega.ContainSubstring("answers"))
 		})
 
+		// An omitted behavior with answers is the long-standing `answers`-only
+		// shape and must keep working; with no answers it delivers `answers: null`
+		// and the worker stays parked while the caller is told it answered.
+		ginkgo.It("refuses an omitted behavior with no selection", func() {
+			gomega.Expect(QuestionSelectionRefusal(AnswerKindQuestion, "", nil, "")).
+				To(gomega.ContainSubstring("answers"))
+		})
+
+		ginkgo.It("admits an answers-only answer", func() {
+			gomega.Expect(QuestionSelectionRefusal(
+				AnswerKindQuestion, "", map[string]string{"q": "a"}, "",
+			)).To(gomega.BeEmpty())
+		})
+
+		// An unknown verdict carries no selection either — left through, it settles
+		// the park and reports success.
+		ginkgo.It("refuses an unknown behavior with no selection", func() {
+			gomega.Expect(QuestionSelectionRefusal(AnswerKindQuestion, "maybe", nil, "")).
+				To(gomega.ContainSubstring("maybe"))
+		})
+
 		ginkgo.It("never refuses a permission park", func() {
 			gomega.Expect(QuestionSelectionRefusal(AnswerKindPermission, "deny", nil, "")).
 				To(gomega.BeEmpty())

@@ -47,19 +47,31 @@ func QuestionSelectionRefusal(
 	if kind != AnswerKindQuestion {
 		return ""
 	}
-	if behavior == "allow" {
+	switch behavior {
+	case "allow", "":
+		// An omitted behavior is the long-standing shape of an `answers`-only
+		// answer: `verdictForAnswer` routes a question answer to `questionVerdict`
+		// unless the behavior is `deny`, so the map is the selection. With no map
+		// there is nothing to deliver, and the child's schema rejects
+		// `answers: null` while this call reports success.
 		if len(answers) == 0 {
-			return "a question park needs `answers` keyed by question text — an allow " +
+			return "a question park needs `answers` keyed by question text — an answer " +
 				"without a selection delivers `answers: null` and the worker stays parked"
 		}
 		return ""
+	case "deny":
+		if QuestionDenyMessage(kind, behavior, answers, message) == "" {
+			return "a question park answered `deny` needs `answers` (the chosen label) or " +
+				"`message` (the text the worker reads) — a bare deny delivers " +
+				"`denied by claude-wrapper` with no option and no provenance prefix"
+		}
+		return ""
+	default:
+		// An unknown verdict carries no selection. Left through, it settles the
+		// park and reports success while the child receives `answers: null`.
+		return "a question park accepts `behavior` allow or deny (or `answers` alone) — " +
+			"`" + behavior + "` carries no selection and the worker would stay parked"
 	}
-	if behavior == "deny" && QuestionDenyMessage(kind, behavior, answers, message) == "" {
-		return "a question park answered `deny` needs `answers` (the chosen label) or " +
-			"`message` (the text the worker reads) — a bare deny delivers " +
-			"`denied by claude-wrapper` with no option and no provenance prefix"
-	}
-	return ""
 }
 
 // QuestionDenyMessage is the text a question park's deny delivers.

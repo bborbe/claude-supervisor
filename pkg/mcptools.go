@@ -539,6 +539,18 @@ func (s *MCPToolServer) answerPending(ctx context.Context, args json.RawMessage)
 		// No readable park: fall back to the body's own shape, as before.
 		kind = AnswerKindQuestion
 	}
+	if question != nil && kind == AnswerKindPermission && len(body.Answers) > 0 {
+		// A question-shaped body sent at a permission park. Deriving the kind from
+		// the park must not turn this into a grant: with the behavior omitted the
+		// answer would default to `allow` and settle a gate the caller never
+		// approved. The registry used to refuse this as a kind mismatch, and that
+		// refusal is preserved here rather than lost to the park-derived kind.
+		return "", errors.Errorf(
+			ctx,
+			"answer_pending refused: the parked request is a permission request — "+
+				"supply `behavior` allow or deny, not `answers`",
+		)
+	}
 	if refusal := QuestionSelectionRefusal(kind, body.Behavior, body.Answers, body.Message); refusal != "" {
 		return "", errors.Errorf(ctx, "answer_pending refused: %s", refusal)
 	}
