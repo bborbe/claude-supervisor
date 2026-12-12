@@ -36,8 +36,8 @@ is churn *with respect to this block* (it moves every tick and no leg acts on it
 
 | Source | Hashed as |
 |---|---|
-| task pages | `name`, the frontmatter block (minus `metrics_sessions`/`progress_hash`/`updated`), the whole session-id set, the approval age bucket |
-| goal / topic / objective pages | frontmatter block (minus churn keys) + a topic's `## Goals` section |
+| task pages | `name`, the frontmatter block (minus `metrics_sessions`/`progress_hash`/`updated`/**`defer_date`**), the whole session-id set, the approval age bucket |
+| goal / topic / objective pages | frontmatter block (minus churn keys, **keeping `defer_date`** — `keeper-census` reads a goal's defer through `flagged-ticks.eligible`) + a topic's `## Goals` section |
 | the four current periodic plans | file content |
 | manager-liveness records (`~/.claude/state/sweep-gate/*.cadence|*.stopped`) | subject → (cadence session live?, stopped?) — **never** the cadence epoch, which every arm rewrites |
 | `~/.claude/state/next-focus-dismissed/` | file content |
@@ -66,6 +66,13 @@ that list without any field moving, so an approved, non-terminal, not-live row
 contributes `min(age//1800, 1)`. A legacy row whose instant falls back to the file mtime
 is not bucketed (mtime churns on every write); the tick for such a row is re-rendered on
 the next change round.
+
+⚠️ **A TASK's `defer_date` is excluded; a GOAL's is not.** No skippable reading renders a
+task's defer (`approved-not-started` counts a future-deferred row all the same; the keeper
+census reads defer only on a goal page), and `next-focus` — which does read it — always
+runs, so a task defer move is noise for the skip and is stripped from the task term. A
+goal page's `defer_date` IS read, by `keeper-census` through `flagged-ticks.eligible`, so
+it stays hashed on the page term.
 
 ⚠️ **The frozen-file threshold rides BESIDE the digest, never inside it.** A row crossing
 the "no write for N intervals" threshold changes no hashed input, so the caller keeps
@@ -120,6 +127,12 @@ EXIT_FAILED = 2
 TERMINAL_STATUSES = ("completed", "aborted")
 #: Frontmatter keys whose value churns on every write without changing any reading.
 CHURN_FM_KEYS = ("metrics_sessions", "progress_hash", "updated", "last_updated")
+#: A TASK's `defer_date` is noise for the six skippable readings — none of them renders it
+#: (`approved-not-started` explicitly does not filter on a future defer; `keeper-census`
+#: reads defer only on a GOAL page, via `flagged-ticks.eligible`). Only `next-focus` reads
+#: it, and `next-focus` always runs, so a task defer move must not fire the gate. A GOAL's
+#: defer is a real `keeper-census` input and stays hashed on the page term.
+TASK_CHURN_KEYS = CHURN_FM_KEYS + ("defer_date",)
 TICK_SECONDS = 1800
 
 
@@ -156,20 +169,21 @@ def _file_sha_or_absent(path: str) -> str:
     return _sha(_read(path))
 
 
-def _strip_churn(fm: str) -> str:
+def _strip_churn(fm: str, keys=CHURN_FM_KEYS) -> str:
     """Drop the frontmatter keys that churn on every write, keeping the rest verbatim.
 
     `metrics_sessions` is a multi-line block: its continuation lines are indented (or
     start `- `), so a key change ends the block. Everything else is kept, which is what
     makes this conservative — an unexpected key changing fires the gate rather than
-    slipping past it.
+    slipping past it. `keys` lets the task term drop `defer_date` (noise for the six)
+    while the page term keeps it (a real `keeper-census` input on a goal page).
     """
     out: list[str] = []
     skipping = False
     for line in fm.splitlines():
         if line and not line[0].isspace():
             key = line.partition(":")[0].strip()
-            skipping = key in CHURN_FM_KEYS
+            skipping = key in keys
             if skipping:
                 continue
             out.append(line)
@@ -269,7 +283,7 @@ def _task_terms(tasks_dir: str, mp, now_dt: datetime, alive: set[str]) -> list[s
             continue
         ids = ",".join(sorted(mp.session_id_set(fm)))
         terms.append(
-            f"task|{entry[:-3]}|{_sha(_strip_churn(fm))}|{ids}"
+            f"task|{entry[:-3]}|{_sha(_strip_churn(fm, TASK_CHURN_KEYS))}|{ids}"
             f"|{_approval_bucket(fm, mp, fp, now_dt, alive)}"
         )
     return terms

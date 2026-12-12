@@ -274,6 +274,22 @@ class InputTests(unittest.TestCase):
         )
         self.assertEqual(early, later)
 
+    def test_task_defer_does_not_move(self):
+        """A TASK's `defer_date` is noise for the six skippable readings — only the
+        always-run `next-focus` reads it, so moving it must not fire the gate."""
+        write_task(self.fx.tasks, "A Row", extra="defer_date: 2026-12-20\n")
+        before = self.fx.digest()
+        write_task(self.fx.tasks, "A Row", extra="defer_date: 2026-12-25\n")
+        self.assertEqual(before, self.fx.digest())
+
+    def test_goal_defer_moves(self):
+        """A GOAL's `defer_date` IS read — `keeper-census` reads it through
+        `flagged-ticks.eligible` — so it must move the digest."""
+        self.fx.write_page(self.fx.goals, "G", fm="status: in_progress\ndefer_date: 2026-12-20\n")
+        before = self.fx.digest()
+        self.fx.write_page(self.fx.goals, "G", fm="status: in_progress\ndefer_date: 2026-12-25\n")
+        self.assertNotEqual(before, self.fx.digest())
+
     def test_goal_page_moves(self):
         self.fx.write_page(self.fx.goals, "G", fm="status: in_progress\n")
         before = self.fx.digest()
