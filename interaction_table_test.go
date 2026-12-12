@@ -49,6 +49,7 @@ var otherNamespace = []string{
 // classified rather than shipping undocumented.
 var ownRouteAllowList = []string{
 
+	"/api/1.0/activity",
 	"/api/1.0/flagged-states",
 	"/api/1.0/fleet-slash-command",
 	"/api/1.0/liveness",
