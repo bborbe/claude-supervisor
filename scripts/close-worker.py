@@ -246,7 +246,7 @@ ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand owns the
 #: stand-down marker read/write. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 #: How recent an open tool marker must be to mean "mid-call right now". The same window
