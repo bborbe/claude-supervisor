@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.467.0
 
 - feat: port `owner.py`'s `_page_ownership` to `pkg` as `PageOwnership`, parity-pinned against 7 rows captured from the Python (own page, no session, missing page, sleeping loop, unreadable folder, unreadable page, topic page)
 
