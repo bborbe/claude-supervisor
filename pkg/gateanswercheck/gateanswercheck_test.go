@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -226,5 +227,369 @@ var _ = ginkgo.Describe("the expect hashes", func() {
 		}
 		gomega.Expect(gateanswercheck.PickHash(item)).
 			To(gomega.Equal("f70241f64869c091ccd1e24c891a881b223175d61c36dc3f60bc879afbac223b"))
+	})
+})
+
+var _ = ginkgo.Describe("the --max-tier ceiling", func() {
+	ginkgo.DescribeTable("reads a tier against the path's ceiling",
+		func(reading map[string]any, maxTier, wantVerdict, wantWhy string) {
+			verdict, why := gateanswercheck.TierCeiling(reading, maxTier)
+			gomega.Expect(verdict).To(gomega.Equal(wantVerdict))
+			gomega.Expect(why).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("an operator-tier card is escalated, never settled",
+			map[string]any{"tier": "operator", "reason": "writes outside the worktree"}, "manager",
+			gateanswercheck.Escalate, "operator tier: writes outside the worktree"),
+		ginkgo.Entry("an unknown tier reads as operator",
+			map[string]any{"tier": "sorcery"}, "manager",
+			gateanswercheck.Escalate, `unknown tier "sorcery" reads as operator`),
+		ginkgo.Entry("a manager card is above an allowlist-only caller's ceiling",
+			map[string]any{"tier": "manager"}, "allowlist",
+			gateanswercheck.Skip, `tier "manager" is above this path's ceiling "allowlist" — left for the gate-answerer`),
+		ginkgo.Entry("a manager card is inside the default ceiling",
+			map[string]any{"tier": "manager"}, "operator", "", ""),
+		ginkgo.Entry("an allowlist card is inside an allowlist ceiling",
+			map[string]any{"tier": "allowlist"}, "allowlist", "", ""),
+	)
+})
+
+var _ = ginkgo.Describe("the permission path", func() {
+	base := func() gateanswercheck.PermissionInput {
+		return gateanswercheck.PermissionInput{
+			Item:      map[string]any{"payload": "Bash: git status"},
+			Question:  map[string]any{"kind": "permission", "tool_name": "Bash", "input": map[string]any{"command": "git status"}},
+			Why:       "spawned by this session",
+			MaxTier:   "operator",
+			TaskFiles: []string{"/vault/25 Tasks/T.md"},
+			Producer:  "11111111-1111-4111-8111-111111111111",
+		}
+	}
+
+	ginkgo.DescribeTable("refuses what it cannot judge",
+		func(mutate func(*gateanswercheck.PermissionInput), wantVerdict, wantWhy string) {
+			in := base()
+			mutate(&in)
+			out := gateanswercheck.DecidePermission(in)
+			gomega.Expect(out["verdict"]).To(gomega.Equal(wantVerdict))
+			gomega.Expect(out["why"]).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("a park that is not a permission",
+			func(in *gateanswercheck.PermissionInput) { in.Question["kind"] = "question" },
+			gateanswercheck.Escalate, "wrapper park is a question, not a permission"),
+		ginkgo.Entry("a typeless park",
+			func(in *gateanswercheck.PermissionInput) { delete(in.Question, "kind") },
+			gateanswercheck.Escalate, "wrapper park is a typeless, not a permission"),
+		ginkgo.Entry("a tool a manager may not settle",
+			func(in *gateanswercheck.PermissionInput) { in.Question["tool_name"] = "mcp__jira__search" },
+			gateanswercheck.Escalate, "tool not unattended-answerable: mcp__jira__search"),
+		ginkgo.Entry("a card naming a different tool than the park",
+			func(in *gateanswercheck.PermissionInput) { in.Item["payload"] = "Write: /tmp/x" },
+			gateanswercheck.Escalate, "card names tool Write but the park is Bash"),
+		ginkgo.Entry("a Bash command that runs a script file",
+			func(in *gateanswercheck.PermissionInput) {
+				in.Question["input"] = map[string]any{"command": "bash ./deploy.sh"}
+			},
+			gateanswercheck.Escalate, "Bash runs a script file — unseen code"),
+		ginkgo.Entry("an unreadable brief",
+			func(in *gateanswercheck.PermissionInput) { in.TaskFiles = nil },
+			gateanswercheck.Escalate, "brief unreadable: vault pages could not be walked"),
+		ginkgo.Entry("two vault pages stamping the producer",
+			func(in *gateanswercheck.PermissionInput) {
+				in.TaskFiles = []string{"/vault/25 Tasks/A.md", "/vault/25 Tasks/B.md"}
+			},
+			gateanswercheck.Escalate, "brief unreadable: 2 vault pages stamp 11111111"),
+	)
+
+	ginkgo.It("answers a manager-tier Bash card, naming the tier's reason", func() {
+		out := gateanswercheck.DecidePermission(base())
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["tier"]).To(gomega.Equal("manager"))
+		gomega.Expect(out["task_file"]).To(gomega.Equal("/vault/25 Tasks/T.md"))
+		gomega.Expect(out["expect"]).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("refuses a re-check whose expect hash no longer matches", func() {
+		in := base()
+		in.Answering = true
+		in.Expect = "stale"
+		out := gateanswercheck.DecidePermission(in)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Skip))
+		gomega.Expect(out["why"]).To(gomega.Equal("expect mismatch: the parked call changed since it was judged"))
+	})
+})
+
+var _ = ginkgo.Describe("the write target and the last gates", func() {
+	ginkgo.It("refuses a write outside the worker's cwd and /tmp", func() {
+		why := gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": "/etc/passwd"}, "/Users/x/work")
+		gomega.Expect(why).To(gomega.Equal("write target /etc/passwd is outside the worker's cwd and /tmp"))
+	})
+
+	ginkgo.It("refuses a write into ~/.claude for everyone", func() {
+		home, err := os.UserHomeDir()
+		gomega.Expect(err).To(gomega.BeNil())
+		why := gateanswercheck.WriteTargetRefusal("Edit",
+			map[string]any{"file_path": filepath.Join(home, ".claude", "settings.json")}, home)
+		gomega.Expect(why).To(gomega.Equal("write into ~/.claude is operator-only"))
+	})
+
+	ginkgo.It("allows a write inside the worker's cwd", func() {
+		gomega.Expect(gateanswercheck.WriteTargetRefusal("Write",
+			map[string]any{"file_path": "/Users/x/work/a.go"}, "/Users/x/work")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses a card whose command is not the park's", func() {
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": "go test ./..."},
+			map[string]any{"command": "git ls-remote origin"}, "Bash: go test ./...")
+		gomega.Expect(why).To(gomega.Equal(
+			`card shows "go test ./..." but the park asks "git ls-remote origin" — refusing an answer for a different call`))
+	})
+
+	ginkgo.It("refuses a truncated payload rather than guessing", func() {
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": "a"}, map[string]any{"command": "b"},
+			strings.Repeat("x", gateanswercheck.CardPayloadCap))
+		gomega.Expect(why).To(gomega.Equal(
+			"card payload truncated at 200 runes — cannot verify it names this park's command"))
+	})
+
+	ginkgo.It("refuses a card bound to a different gate", func() {
+		gomega.Expect(gateanswercheck.RequestIDMismatch("req-a", "req-b")).To(gomega.Equal(
+			"card names gate req-a but the park is req-b — refusing an answer for a different call"))
+		gomega.Expect(gateanswercheck.RequestIDMismatch("", "req-b")).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("the pick branch", func() {
+	pick := func(mutate func(map[string]any)) map[string]any {
+		item := map[string]any{
+			"interrupt_class": "pick",
+			"producer_kind":   "session",
+			"payload":         "pick — 1. split the helper (recommended) · 2. leave it",
+			"options": []any{
+				map[string]any{"label": "split the helper", "recommended": true},
+				map[string]any{"label": "leave it"},
+			},
+		}
+		if mutate != nil {
+			mutate(item)
+		}
+		return item
+	}
+
+	ginkgo.DescribeTable("refuses a card that is not a pick this path may take",
+		func(mutate func(map[string]any), want string) {
+			gomega.Expect(gateanswercheck.PickShapeRefusal(pick(mutate))).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("an unclassed message card",
+			func(m map[string]any) { delete(m, "interrupt_class") }, "message card is unclassed, not a pick"),
+		ginkgo.Entry("a pick raised by something that is not a session",
+			func(m map[string]any) { m["producer_kind"] = "cron" }, "pick raised by cron, not a worker session"),
+		ginkgo.Entry("a hook modal menu",
+			func(m map[string]any) { m["provenance_class"] = "hook" },
+			"a hook menu (modal) card — answered by keystroke, not by this path"),
+		ginkgo.Entry("a card carrying questions",
+			func(m map[string]any) { m["questions"] = []any{map[string]any{"q": "x"}} },
+			"a hook menu (modal) card — answered by keystroke, not by this path"),
+	)
+
+	ginkgo.It("answers a plain pick and names the recommended label", func() {
+		out := gateanswercheck.DecidePick(pick(nil), "11111111-1111-4111-8111-111111111111",
+			"spawned by this session", []string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("split the helper"))
+	})
+
+	ginkgo.It("escalates a pick whose label offers an operator-only action", func() {
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["options"] = []any{
+				map[string]any{"label": "push to origin", "recommended": true},
+				map[string]any{"label": "leave it"},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+		gomega.Expect(out["why"]).To(gomega.Equal("pick offers an operator-only action: outbound"))
+	})
+
+	ginkgo.It("does not escalate a payload that merely mentions an outbound word", func() {
+		// The split that matters: `push` in prose is answerable, `push` as an option is not.
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["payload"] = "pick — the worker already pushed its branch; 1. continue 2. stop"
+			m["options"] = []any{
+				map[string]any{"label": "continue", "recommended": true},
+				map[string]any{"label": "stop"},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+	})
+
+	ginkgo.It("escalates a pick with no single recommended option", func() {
+		out := gateanswercheck.DecidePick(pick(func(m map[string]any) {
+			m["options"] = []any{
+				map[string]any{"label": "a", "recommended": true},
+				map[string]any{"label": "b", "recommended": true},
+			}
+		}), "11111111-1111-4111-8111-111111111111", "spawned by this session",
+			[]string{"/vault/25 Tasks/T.md"})
+		gomega.Expect(out["why"]).To(gomega.Equal("no single recommended option"))
+	})
+})
+
+var _ = ginkgo.Describe("the approve branch", func() {
+	card := func(mutate func(map[string]any)) map[string]any {
+		item := map[string]any{
+			"answer_mechanism": "message",
+			"interrupt_class":  "approve",
+			"dedup_key":        "command-approval:abc",
+			"target":           "goal:My Goal",
+			"payload":          "Run:\n```\ngit status\n```\ncwd: `/work`\n",
+			"options":          []any{map[string]any{"label": "run it", "recommended": true}, map[string]any{"label": "no"}},
+		}
+		if mutate != nil {
+			mutate(item)
+		}
+		return item
+	}
+	in := func(item map[string]any) gateanswercheck.ApproveInput {
+		return gateanswercheck.ApproveInput{
+			Item: item, GoalTitles: []string{"My Goal"}, MaxTier: "operator",
+			Why: "spawned by this session", Producer: "11111111-1111-4111-8111-111111111111",
+			TaskFiles: []string{"/vault/25 Tasks/T.md"},
+		}
+	}
+
+	ginkgo.It("recognises an approve card only by its command-approval key", func() {
+		gomega.Expect(gateanswercheck.IsApproveCard(card(nil))).To(gomega.BeTrue())
+		gomega.Expect(gateanswercheck.IsApproveCard(card(func(m map[string]any) { m["dedup_key"] = "other" }))).
+			To(gomega.BeFalse(), "interrupt_class alone is self-report")
+	})
+
+	ginkgo.It("extracts the fenced command and excludes the cwd line", func() {
+		command, cwd, ok := gateanswercheck.ApproveCommand("Run:\n```bash\ngit status\n```\ncwd: `/work`\n")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(command).To(gomega.Equal("git status"))
+		gomega.Expect(cwd).To(gomega.Equal("/work"))
+	})
+
+	ginkgo.It("refuses a payload with no fenced command", func() {
+		_, _, ok := gateanswercheck.ApproveCommand("no fence here")
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("answers a manager-tier approve card for its own subject", func() {
+		out := gateanswercheck.DecideApprove(in(card(nil)))
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable))
+		gomega.Expect(out["tier"]).To(gomega.Equal("manager"))
+		gomega.Expect(out["recommended"]).To(gomega.Equal("run it"))
+	})
+
+	ginkgo.It("escalates a card targeted at another subject", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) { m["target"] = "goal:Someone Else" })))
+		gomega.Expect(out["why"]).To(gomega.Equal("target 'goal:Someone Else' is not this manager's subject"))
+	})
+
+	ginkgo.It("escalates a fleet-targeted card, which no manager owns", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) { m["target"] = "fleet" })))
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+	})
+
+	ginkgo.It("escalates a command that runs a script file", func() {
+		out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) {
+			m["payload"] = "Run:\n```\nbash ./deploy.sh\n```\n"
+		})))
+		gomega.Expect(out["why"]).To(gomega.Equal("Bash runs a script file — unseen code"))
+	})
+
+	ginkgo.It("refuses when this manager has no subject at all", func() {
+		input := in(card(nil))
+		input.GoalTitles = nil
+		out := gateanswercheck.DecideApprove(input)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+	})
+})
+
+var _ = ginkgo.Describe("the ownership decision", func() {
+	base := func() gateanswercheck.OwnershipInput {
+		return gateanswercheck.OwnershipInput{
+			SelfID:    "11111111-1111-4111-8111-111111111111",
+			Producer:  "22222222-2222-4222-8222-222222222222",
+			SpawnEdge: func(_, _ string) (bool, string) { return true, "spawned by this session" },
+		}
+	}
+
+	ginkgo.DescribeTable("refuses what it may not answer for",
+		func(mutate func(*gateanswercheck.OwnershipInput), wantWhy string) {
+			in := base()
+			mutate(&in)
+			owned, why := gateanswercheck.DecideOwnership(in)
+			gomega.Expect(owned).To(gomega.BeFalse())
+			gomega.Expect(why).To(gomega.Equal(wantWhy))
+		},
+		ginkgo.Entry("a card naming no producer",
+			func(in *gateanswercheck.OwnershipInput) { in.Producer = "" },
+			"card names no producing session"),
+		ginkgo.Entry("the operator's own workspace",
+			func(in *gateanswercheck.OwnershipInput) { in.RoleHuman = true },
+			"role: human — the operator's own workspace, never a manager's"),
+		ginkgo.Entry("a session under an operator hold",
+			func(in *gateanswercheck.OwnershipInput) { in.Holds = []string{in.Producer} },
+			"session carries an operator hold"),
+		ginkgo.Entry("no spawn-edge probe at all",
+			func(in *gateanswercheck.OwnershipInput) { in.SpawnEdge = nil },
+			"spawn-edge probe unavailable — ownership cannot be established"),
+		ginkgo.Entry("a session another manager spawned",
+			func(in *gateanswercheck.OwnershipInput) {
+				in.SpawnEdge = func(_, _ string) (bool, string) { return false, "" }
+			},
+			"not spawned by this session (22222222-2222-4222-8222-222222222222)"),
+	)
+
+	ginkgo.It("accepts a session it spawned", func() {
+		owned, why := gateanswercheck.DecideOwnership(base())
+		gomega.Expect(owned).To(gomega.BeTrue())
+		gomega.Expect(why).To(gomega.Equal("spawned by this session"))
+	})
+
+	ginkgo.It("accepts a session it adopted by claim, without a spawn edge", func() {
+		in := base()
+		in.SpawnEdge = nil
+		in.Claims = map[string]string{in.Producer: in.SelfID}
+		owned, why := gateanswercheck.DecideOwnership(in)
+		gomega.Expect(owned).To(gomega.BeTrue())
+		gomega.Expect(why).To(gomega.Equal("adopted by this session (ownership claim)"))
+	})
+})
+
+var _ = ginkgo.Describe("the session-token arm", func() {
+	items := []map[string]any{
+		{"item_id": "a", "producer_id": "abcdef12-3456-4789-8abc-def012345678"},
+		{"item_id": "b", "producer_id": "abcdef12-9999-4999-8999-999999999999"},
+		{"item_id": "c", "producer_id": "99999999-3456-4789-8abc-def012345678"},
+		{"item_id": "d"},
+	}
+
+	ginkgo.It("resolves an 8-hex prefix to every item that session produced", func() {
+		got := gateanswercheck.ExpandSessionToken("abcdef12", items)
+		gomega.Expect(got).To(gomega.HaveLen(2))
+		gomega.Expect(got[0]["item_id"]).To(gomega.Equal("a"))
+		gomega.Expect(got[1]["item_id"]).To(gomega.Equal("b"))
+	})
+
+	ginkgo.It("resolves a full session id to exactly that session's items", func() {
+		got := gateanswercheck.ExpandSessionToken("abcdef12-9999-4999-8999-999999999999", items)
+		gomega.Expect(got).To(gomega.HaveLen(1))
+		gomega.Expect(got[0]["item_id"]).To(gomega.Equal("b"))
+	})
+
+	ginkgo.It("returns nothing for a pane id, so the tab-gate skip is unchanged", func() {
+		gomega.Expect(gateanswercheck.ExpandSessionToken("117", items)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("ignores an item with no producer", func() {
+		gomega.Expect(gateanswercheck.ExpandSessionToken("abcdef12", items)).NotTo(gomega.ContainElement(
+			gomega.HaveKeyWithValue("item_id", "d")))
 	})
 })

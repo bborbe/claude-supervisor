@@ -462,6 +462,15 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 			_, _ = fmt.Fprintf(out, "REFUSED: %v\n", decideErr)
 			return ExitRefused
 		}
+		// `--max-tier` is enforced here as well as inside the verdict's own producer, for the
+		// same reason the Python re-reads the tier on the answer call: a caller that may only
+		// settle the mechanical tier must not be handed a higher one by a stale decision.
+		if tier, ok := verdict["tier"].(string); ok && tier != "" {
+			if overrideVerdict, why := TierCeiling(verdict, opts.maxTier); overrideVerdict != "" {
+				verdict["verdict"] = overrideVerdict
+				verdict["why"] = why
+			}
+		}
 		_, _ = fmt.Fprintln(out, mustJSON(verdict))
 		if opts.answer {
 			if verdict["verdict"] != Answerable {
