@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
@@ -230,7 +231,7 @@ func keepaliveLister(
 	require, kind, cursorPath string,
 	logf func(string),
 ) *pkg.KeepaliveLister {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), require)
+	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
 	return &pkg.KeepaliveLister{
 		Source: pkg.NewKeepalivePageSource(filtered, folderFor, logf, frontmatterCache),
 		Cursor: pkg.NewKeepaliveCursorFile(cursorPath),
@@ -579,7 +580,7 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault) func(co
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
@@ -630,7 +631,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 // newDueParkResume opens a due task by name, resolving its vault by first hit
 // (the tasks dir resolved per vault via resolve-folders).
 func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
 			dir, err := folderFor(ctx, vault)
@@ -873,7 +874,7 @@ func resolveStalledPagePath(
 	name string,
 ) (path string, vaultName string, found bool) {
 	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), require)
+		folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
 		for _, vault := range vaults {
 			dir, err := folderFor(ctx, vault)
 			if err != nil || dir == "" {
