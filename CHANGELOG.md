@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.462.0
 
 - test: **the `forget` close path has a spec of its own.** SC3 asks for one test per close path; `answer` and `replaced` were asserted, but `ObservedClosedByForget` appeared only in production code, so the third path was covered by inference rather than by a test. The new spec drives `ForgetQuestion` on a supervisor holding a parked child and asserts the close carries the open question's `question_id` and `closed.by = forget`. Change set: `pkg/session_record_writer_test.go`, `CHANGELOG.md`. Task: 15ebf228-cafe-4276-ae46-55afb7df8dae
 
