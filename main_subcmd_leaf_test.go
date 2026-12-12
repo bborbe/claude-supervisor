@@ -102,6 +102,32 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 				"AMBIGUOUS Alpha\t" + filepath.Join(root, "vault-b", "25 Tasks", "Alpha.md")))
 		})
 
+		ginkgo.It("dedupes a vault listed twice, so a duplicate entry is not an ambiguity", func() {
+			// `Resolve` reads two identical hits as a collision, so a config listing one
+			// vault twice would resolve NOTHING in it — every session in that vault unowned.
+			refs, err := vaultRefsFromConfig([]byte(`[
+				{"path":"/tmp/vault-a","tasks_dir":"25 Tasks","goals_dir":"24 Goals"},
+				{"path":"/tmp/vault-a","tasks_dir":"25 Tasks","goals_dir":"24 Goals"}
+			]`))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(refs).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("skips a row that is not an object rather than taking the whole list away", func() {
+			refs, err := vaultRefsFromConfig([]byte(`[
+				"nonsense",
+				{"path":"/tmp/vault-a","tasks_dir":"25 Tasks"}
+			]`))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(refs).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("degrades rather than answering with an empty vault list", func() {
+			// Zero vaults resolves every name to nothing, which reads as "owns no task".
+			_, err := vaultRefsFromConfig([]byte(`[]`))
+			gomega.Expect(err).To(gomega.HaveOccurred())
+		})
+
 		ginkgo.It("accepts the flag after the positional, the shape the docs use", func() {
 			out, _ := run(runResolveTaskFile, "No Such Task xyzzy", "--tsv")
 			gomega.Expect(out).To(gomega.Equal("No Such Task xyzzy\t\n"))

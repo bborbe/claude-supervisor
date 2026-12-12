@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -172,25 +173,71 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 const degradedResolveValue = "UNKNOWN"
 
 // readVaultRefs reads the configured vaults through vault-cli.
+//
+// Three behaviours here are the Python's and each of them prevents a false-*unowned*
+// reading, which is the defect this whole change exists to remove:
+//   - a row that is not an object is SKIPPED, not fatal — one malformed entry must not
+//     take the whole vault list away;
+//   - a vault listed twice (or twice through a symlink) is DEDUPED on its resolved path,
+//     because `Resolve` reads two identical hits as an ambiguity and every name in that
+//     vault would resolve to nothing;
+//   - an empty list is a DEGRADATION, not an empty answer — zero vaults resolves every
+//     name to nothing, which is indistinguishable from "this session owns no task".
 func readVaultRefs(ctx context.Context) ([]pkg.VaultRef, error) {
 	output, err := exec.CommandContext(ctx, "vault-cli", "config", "list", "--output", "json").
 		Output()
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "run vault-cli config list")
 	}
+	return vaultRefsFromConfig(output)
+}
 
-	var rows []vaultConfigRow
+// vaultRefsFromConfig turns `vault-cli config list --output json` into refs. Split out
+// from the exec so the dedupe / skip / empty-list rules can be pinned without a
+// `vault-cli` on PATH — CI has none, and a spec that shells out there measures the
+// host, not the rule.
+func vaultRefsFromConfig(output []byte) ([]pkg.VaultRef, error) {
+	var rows []json.RawMessage
 	if err := json.Unmarshal(output, &rows); err != nil {
-		return nil, errors.Wrap(ctx, err, "parse vault-cli config list")
+		return nil, errors.Wrap(context.Background(), err, "parse vault-cli config list")
 	}
 
 	vaults := make([]pkg.VaultRef, 0, len(rows))
-	for _, row := range rows {
+	seen := make(map[string]struct{}, len(rows))
+	for _, raw := range rows {
+		var row vaultConfigRow
+		if err := json.Unmarshal(raw, &row); err != nil {
+			continue
+		}
+		path := expandHome(row.Path)
+		if path == "" {
+			continue
+		}
+		key := resolvedPath(path)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
 		vaults = append(vaults, pkg.VaultRef{
-			Path:     row.Path,
+			Path:     path,
 			TasksDir: row.TasksDir,
 			GoalsDir: row.GoalsDir,
 		})
 	}
+	if len(vaults) == 0 {
+		return nil, errors.New(context.Background(), "vault-cli config list yielded no usable vault")
+	}
 	return vaults, nil
+}
+
+// resolvedPath is the dedupe key: the symlink-resolved absolute path when it can be
+// resolved, else the absolute path, else the raw value.
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
