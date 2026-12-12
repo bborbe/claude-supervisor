@@ -135,27 +135,22 @@ func registerFlaggedTickFlags() flaggedTickFlags {
 	}
 }
 
-// openFlags are the open endpoint's three script paths, registered together
-// so main stays inside its length budget.
+// openFlags are the open endpoint's script paths, registered together so main
+// stays inside its length budget.
 type openFlags struct {
-	answerPathCheckScript *string
 	managerLauncherScript *string
 }
 
 func registerOpenFlags() openFlags {
 	return openFlags{
-		answerPathCheckScript: flag.String("answer-path-check-script",
-			pkg.DefaultAnswerPathCheckScript,
-			"path to claude-supervisor's answer-path-check.py, run before every headless spawn the open endpoint makes for a caller"),
 		managerLauncherScript: flag.String("manager-launcher-script",
 			pkg.DefaultManagerLauncherScript,
 			"path to claude-supervisor's manager-launcher.py, which resolves a goal or topic manager's launcher"),
 	}
 }
 
-// openScriptPaths are the open endpoint's three script paths, expanded.
+// openScriptPaths are the open endpoint's script paths, expanded.
 type openScriptPaths struct {
-	answerPath      string
 	managerLauncher string
 }
 
@@ -163,7 +158,6 @@ type openScriptPaths struct {
 // expands a leading `~/` in a pre-quoted flag value.
 func openPathsFromFlags(flags openFlags) openScriptPaths {
 	return openScriptPaths{
-		answerPath:      expandHome(*flags.answerPathCheckScript),
 		managerLauncher: expandHome(*flags.managerLauncherScript),
 	}
 }
@@ -1107,9 +1101,14 @@ func startFleetFaces(
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
 	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now)
+	// One holder, two ends: the flagged tick publishes the session-id index from
+	// the task rows it already reads, and the roster server answers the resume
+	// guard from it. Created here because this is the only scope that constructs
+	// both; either end works without it, falling back to the full scan.
+	taskIndex := &pkg.TaskIndexHolder{}
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
-		vaults, ownVault, tabs, now, caps, registry, locks, openPaths,
+		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1145,7 +1144,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper,
+			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex,
 		)
 	}, ledgerSnapshot, registry, now)
 
@@ -1278,11 +1277,13 @@ func newRosterServer(
 	registry pkg.SessionRegistry,
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
+		TaskIndex:  taskIndex,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,
@@ -1308,8 +1309,10 @@ func newRosterServer(
 		// The append-only switch history; without it every reply says `recorded: false`.
 		PermissionModeLog: pkg.NewPermissionModeLog("", now),
 		// Answer-path guard on the live spawn path: spawn_agent refuses a headless
-		// spawn from a session whose probe reads non-OK (its parks would die).
-		Scripts: pkg.ExecScriptRunner{}, AnswerPathScript: openPaths.answerPath,
+		// spawn from a session whose probe reads non-OK (its parks would die). The
+		// check runs in process — answerpath.Check — so the guard spawns no Python.
+		Scripts:               pkg.ExecScriptRunner{},
+		AnswerPathCheck:       pkg.AnswerPathCheck,
 		PermissionTierEntries: loadPermissionTierAllowlist(),
 		// Persist an operator-tier refusal against the park it refused, so the timeout
 		// denial can name its cause rather than returning one sentence for a refused
@@ -1360,19 +1363,19 @@ func mountOpenSurface(
 		pkg.NewVaultCLIPageBinder(pkg.ExecCommandRunner{}),
 	)
 	executor := pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
-		Vaults:           vaults,
-		OwnVault:         rosterServer.OwnVault,
-		Registry:         registry,
-		Panes:            pkg.NewWeztermPaneJoiner(""),
-		RoleMap:          pkg.NewRoleMapReader(""),
-		Tabs:             tabs,
-		TabOpener:        opener,
-		Headless:         rosterServer,
-		Runner:           pkg.ExecCommandRunner{},
-		Park:             pkg.NewSweepGateParkReader("", now),
-		Scripts:          pkg.ExecScriptRunner{},
-		AnswerPathScript: paths.answerPath,
-		Stall:            stalls,
+		Vaults:          vaults,
+		OwnVault:        rosterServer.OwnVault,
+		Registry:        registry,
+		Panes:           pkg.NewWeztermPaneJoiner(""),
+		RoleMap:         pkg.NewRoleMapReader(""),
+		Tabs:            tabs,
+		TabOpener:       opener,
+		Headless:        rosterServer,
+		Runner:          pkg.ExecCommandRunner{},
+		Park:            pkg.NewSweepGateParkReader("", now),
+		Scripts:         pkg.ExecScriptRunner{},
+		AnswerPathCheck: pkg.AnswerPathCheck,
+		Stall:           stalls,
 	})
 	surface := &pkg.OpenSurface{Executor: executor, Vaults: vaults}
 	rosterServer.Open = surface

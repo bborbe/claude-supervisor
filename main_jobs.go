@@ -641,6 +641,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	taskIndex *pkg.TaskIndexHolder,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -651,6 +652,9 @@ func newFlaggedTick(
 		Source: pkg.VaultAPIFlaggedRowsSource{
 			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
+			// The same holder the roster server reads, so the tick's one task read
+			// is what answers the resume guard's lookup.
+			TaskIndex:  taskIndex,
 			Heartbeats: heartbeats,
 			Registry:   registry,
 			Now:        now,
