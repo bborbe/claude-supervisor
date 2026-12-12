@@ -54,25 +54,23 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 		gomega.Expect(lister.listVault).To(gomega.Equal("private-personal"))
 	})
 
-	ginkgo.It("skips a vault whose list call fails and continues", func() {
+	ginkgo.It("skips ONE failing vault, logs it, and keeps the healthy vault's pages", func() {
+		// Partial outage: the healthy vault still ticks. Only a TOTAL outage is
+		// an error (next spec), because there the empty set would read as a
+		// quiet fleet.
 		logged := &[]string{}
-		bad := &fakeTaskLister{listErr: ErrVaultAPIUnavailable}
-		good := &fakeTaskLister{rows: []VaultAPIRow{{Title: "task-a", Vault: "good"}}}
-
 		source := NewKeepalivePageSource(
-			[]Vault{{Name: "bad"}}, "task", bad,
+			[]Vault{{Name: "bad"}, {Name: "good"}}, "task",
+			&twoVaultLister{bad: ErrVaultAPIUnavailable, good: []VaultAPIRow{{Title: "task-a", Vault: "good"}}},
 			func(line string) { *logged = append(*logged, line) },
 		)
+
 		pages, err := source(ctx)
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(pages).To(gomega.BeEmpty())
+		gomega.Expect(pages).To(gomega.HaveLen(1))
+		gomega.Expect(pages[0].Vault).To(gomega.Equal("good"))
 		gomega.Expect(*logged).To(gomega.HaveLen(1))
 		gomega.Expect((*logged)[0]).To(gomega.ContainSubstring("result=error"))
-
-		healthy, err := NewKeepalivePageSource([]Vault{{Name: "good"}}, "task", good, nil)(ctx)
-		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-		gomega.Expect(healthy).To(gomega.HaveLen(1))
-		gomega.Expect(healthy[0].Vault).To(gomega.Equal("good"))
 	})
 
 	ginkgo.It("logs result=none and skips a vault that names neither name nor path", func() {
@@ -89,15 +87,52 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 		gomega.Expect((*logged)[0]).To(gomega.ContainSubstring("result=none"))
 	})
 
-	ginkgo.It("never treats an outage as an empty fleet by returning an error", func() {
-		// The lister only KEEPS sessions, so a skipped vault leaves them alone.
-		// Returning the error would stop the whole tick and skip every other
-		// vault — the direction that closes nothing but also keeps nothing.
+	ginkgo.It("fails closed on a TOTAL outage instead of reporting an empty fleet", func() {
+		// SC4/SC1d: an outage must not read as "no pages". An empty page set means
+		// "nothing to keep alive", so a total outage would leave every session
+		// unkept with nothing on the daemon saying why. The error is what makes
+		// the tick skip and log instead.
+		logged := &[]string{}
 		source := NewKeepalivePageSource(
-			[]Vault{{Name: "v"}}, "task",
-			&fakeTaskLister{listErr: stderrors.New("boom")}, nil,
+			[]Vault{{Name: "a"}, {Name: "b"}}, "task",
+			&fakeTaskLister{listErr: stderrors.New("boom")},
+			func(line string) { *logged = append(*logged, line) },
 		)
-		_, err := source(ctx)
+
+		pages, err := source(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("refusing to report an empty fleet"))
+		gomega.Expect(pages).To(gomega.BeNil())
+		gomega.Expect(*logged).To(gomega.HaveLen(2))
+	})
+
+	ginkgo.It("does not call a vault with no derivable name an outage", func() {
+		// A name-less vault has nothing to list; counting it as a failure would
+		// make a fleet of name-less vaults fail closed on no evidence.
+		source := NewKeepalivePageSource(
+			[]Vault{{}, {}}, "task", &fakeTaskLister{listErr: stderrors.New("boom")}, nil,
+		)
+		pages, err := source(ctx)
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(pages).To(gomega.BeEmpty())
 	})
 })
+
+// twoVaultLister answers per vault name, so one spec can hold a failing vault
+// and a healthy one in the same call — the partial-outage shape fakeTaskLister
+// cannot express, since it fails every vault or none.
+type twoVaultLister struct {
+	bad  error
+	good []VaultAPIRow
+}
+
+func (l *twoVaultLister) ListVault(_ context.Context, _, vault string) ([]VaultAPIRow, error) {
+	if vault == "bad" {
+		return nil, l.bad
+	}
+	return l.good, nil
+}
+
+func (l *twoVaultLister) Page(context.Context, string, string) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}
