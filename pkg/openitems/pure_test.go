@@ -67,3 +67,38 @@ var _ = Describe("open-items", func() {
 		}
 	})
 })
+
+var _ = Describe("Migrate", func() {
+	It("agrees with the Python on every captured case", func() {
+		raw, err := os.ReadFile("testdata/migrate.json")
+		Expect(err).To(BeNil())
+		var cases []struct {
+			Label    string         `json:"label"`
+			Input    map[string]any `json:"input"`
+			Changed  bool           `json:"changed"`
+			Expected map[string]any `json:"expected"`
+		}
+		Expect(json.Unmarshal(raw, &cases)).To(BeNil())
+		Expect(len(cases)).To(BeNumerically(">=", 3))
+
+		for _, c := range cases {
+			item := map[string]any{}
+			for key, value := range c.Input {
+				item[key] = value
+			}
+			Expect(openitems.Migrate(item)).To(Equal(c.Changed), c.Label+": changed")
+			Expect(item["state"]).To(Equal(c.Expected["state"]), c.Label+": state")
+			Expect(len(item)).To(Equal(len(c.Expected)), c.Label+": key count")
+		}
+	})
+
+	It("heals a legacy asked-of-you answered entry to closed", func() {
+		item := map[string]any{
+			"id": "a", "kind": "asked-of-you", "state": "answered", "answer": "yes",
+		}
+		Expect(openitems.Migrate(item)).To(BeTrue())
+		Expect(item["state"]).To(Equal("closed"),
+			"an answered asked-of-you is closed, never still answered")
+		Expect(item["closed_evidence"]).To(Equal("operator answered in session: yes"))
+	})
+})
