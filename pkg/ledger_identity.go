@@ -95,11 +95,18 @@ const ledgerIdentityPrealloc = 2048
 
 // readLedgerIdentities streams the ledger's identity array one row at a time.
 //
-// The whole-array decode materialised []LedgerIdentity through repeated
-// reallocation and then handed it to collapseLedgerRows, which copied it into a
-// second slice — two full copies of the same ~1 800 rows on the path that
-// authorises every spawn. Walking the array with a token reader lets this
-// function keep one row at a time and apply the last-wins collapse as it goes.
+// The whole-array decode grew []LedgerIdentity through repeated reallocation on
+// the path that authorises every spawn. Walking the array with a token reader
+// into a slice reserved once removes that growth.
+//
+// ⚠️ **It does NOT remove the caller's collapse.** readLedger still calls
+// collapseLedgerRows on what this returns, because that call is also the
+// fallback path's collapse — a reader that cannot serve IdentityRows hands back
+// uncollapsed Rows. So the collapse below is a SECOND pass over an
+// already-collapsed slice, not the elimination of one. It stays because it makes
+// this function's output well-defined on its own; removing the caller's instead
+// is a real follow-up (a full extra pass over ~1 800 rows per check), and this
+// change did not do it.
 //
 // The error discipline is readJSONArray's, deliberately: only a 200 is a read,
 // and a decode failure is "could not read it" rather than an empty list, because
