@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // ErrVaultAPIUnavailable reports that the local vault-api could not be reached,
@@ -96,6 +97,18 @@ type VaultAPIRow struct {
 	// `RunningSet == false`, which is why those kinds kept a `.stopped` marker
 	// fallback after the task path dropped one.
 	RunningSet bool `json:"running_set"`
+	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
+	// headless spawn honours, since its child is a bare `claude --print` and the
+	// launcher script is never executed. vault-api serves it as a typed TaskItem
+	// field; before it did, the spawn path read the task page off disk to find it.
+	Launcher string `json:"launcher"`
+	// MetricsSessions is the page's `metrics_sessions[].session_id` set, in page
+	// order and de-duplicated by vault-api. With SessionID it is a task's WHOLE id
+	// set — the answer both the handed-off check and `claude-wrapper session-ids`
+	// need, read by field rather than by shape so a `task_identifier` cannot reach
+	// it. Empty on a row with no recorded sessions, which is not the same as a row
+	// that has a session: SessionID carries that one.
+	MetricsSessions []string `json:"metrics_sessions"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -123,6 +136,13 @@ type VaultAPIClient interface {
 	// ListAll returns every row of one kind, unfiltered — the subject index needs
 	// the goals and topics that are not themselves eligible to open.
 	ListAll(ctx context.Context, kind string) ([]VaultAPIRow, error)
+	// ListFields returns every row of one kind narrowed to the named JSON fields.
+	// The row SET is identical to ListAll's; only the shape changes, which is what
+	// keeps a projection safe for a caller that resolves owners or blockers from it.
+	ListFields(ctx context.Context, kind string, fields []string) ([]VaultAPIRow, error)
+	// ListRunning returns every row of one kind carrying `running: true`, in full.
+	// Whole rows because the union hands them to rowForItem.
+	ListRunning(ctx context.Context, kind string) ([]VaultAPIRow, error)
 	// Page returns one record's frontmatter and body.
 	Page(ctx context.Context, kind, id string) (VaultAPIPage, error)
 }
@@ -164,6 +184,17 @@ type HTTPVaultAPIClient struct {
 	// would read green on an unchanged daemon. nil means "not counting" — a
 	// zero-value client and every literal in a test keep working.
 	listAllCalls *atomic.Int64
+	// listVaultCalls counts the ListVault calls this instance made.
+	//
+	// The same transport-level count as listAllCalls, for the same reason: the
+	// close-on-terminal reaper resolves one session per call, and each call lists
+	// every configured vault in full, so the number of downloads a pass issued is
+	// exactly the number of ListVault calls it made. Kept here rather than above
+	// the shared decode helper so a refactor that merges two logical fetches into
+	// one HTTP request cannot make the count read lower than the downloads.
+	// nil means "not counting" — a zero-value client and every test literal keep
+	// working.
+	listVaultCalls *atomic.Int64
 }
 
 // ListAllCalls reports how many ListAll calls this client made.
@@ -178,6 +209,18 @@ func (c HTTPVaultAPIClient) ListAllCalls() int64 {
 	return c.listAllCalls.Load()
 }
 
+// ListVaultCalls reports how many ListVault calls this client made.
+//
+// The close-on-terminal reaper reads it before and after one pass: the difference
+// is the number of whole-vault downloads that pass issued. Before the batch
+// resolver it was `sessions × vaults`; after, it is `vaults`.
+func (c HTTPVaultAPIClient) ListVaultCalls() int64 {
+	if c.listVaultCalls == nil {
+		return 0
+	}
+	return c.listVaultCalls.Load()
+}
+
 // GatewaySecretEnv names the environment variable carrying the shared gateway
 // secret vault-api checks on /api/v1/*.
 const GatewaySecretEnv = "GATEWAY_SECRET"
@@ -190,9 +233,10 @@ const GatewaySecretEnv = "GATEWAY_SECRET"
 // client's behaviour depend on when the environment happened to change.
 func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 	return HTTPVaultAPIClient{
-		BaseURL:       baseURL,
-		GatewaySecret: os.Getenv(GatewaySecretEnv),
-		listAllCalls:  &atomic.Int64{},
+		BaseURL:        baseURL,
+		GatewaySecret:  os.Getenv(GatewaySecretEnv),
+		listAllCalls:   &atomic.Int64{},
+		listVaultCalls: &atomic.Int64{},
 	}
 }
 
@@ -249,6 +293,102 @@ func (c HTTPVaultAPIClient) ListAll(
 	return payload.Items, nil
 }
 
+// ListFields returns every row of one kind narrowed to the named JSON fields.
+//
+// It is the projection the index needs: the subject index, the blocker statuses,
+// the deferred count, the task index and the close pass read eight or nine of the
+// nineteen fields a row carries, and the payload is the decode cost. The row SET
+// is identical to ListAll's — a projection changes the shape, never the
+// membership — which is what keeps this safe for a caller that resolves owners or
+// blockers from it.
+//
+// An empty field list falls back to ListAll rather than asking for nothing.
+func (c HTTPVaultAPIClient) ListFields(
+	ctx context.Context,
+	kind string,
+	fields []string,
+) ([]VaultAPIRow, error) {
+	if len(fields) == 0 {
+		return c.ListAll(ctx, kind)
+	}
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
+		// A vault-api that predates the projection answers 400 unknown_filter.
+		// Falling back keeps the tick reading while the two services roll out
+		// independently — the cost is exactly the whole-row decode this change
+		// exists to remove, which is the right trade against a dead tick. A genuine
+		// outage fails the fallback too, so its error still reaches the caller.
+		glog.V(2).Infof(
+			"vault-api projection unsupported for %s, falling back to the full list: %v",
+			kind,
+			err,
+		)
+		return c.ListAll(ctx, kind)
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
+// ListRunning returns every row of one kind whose frontmatter carries
+// `running: true`, in full.
+//
+// The union needs WHOLE rows for the running-but-unflagged set, which is why this
+// read is unprojected. Before vault-api served the filter, the tick downloaded
+// every row of every kind to find those few.
+func (c HTTPVaultAPIClient) ListRunning(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, error) {
+	segment, ok := vaultAPIKindPath(kind)
+	if !ok {
+		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+	}
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
+		// Same rollout guard as ListFields: an older vault-api refuses the
+		// parameter, so filter the full list here instead of losing the union.
+		glog.V(2).Infof(
+			"vault-api running filter unsupported for %s, falling back to a full scan: %v",
+			kind,
+			err,
+		)
+		return c.runningFromFullList(ctx, kind)
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
+// runningFromFullList applies the `running: true` predicate client-side, for a
+// vault-api that does not serve the filter yet.
+func (c HTTPVaultAPIClient) runningFromFullList(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, error) {
+	rows, err := c.ListAll(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 // ListVault returns every row of one kind for a SINGLE vault.
 //
 // ListAll answers across every vault the local instance serves: measured
@@ -278,6 +418,9 @@ func (c HTTPVaultAPIClient) ListVault(
 	// different vault's rows instead of an error.
 	if vault == "" {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
+	}
+	if c.listVaultCalls != nil {
+		c.listVaultCalls.Add(1)
 	}
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
