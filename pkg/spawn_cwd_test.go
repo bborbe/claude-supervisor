@@ -364,41 +364,50 @@ var _ = ginkgo.Describe("SessionRegistry.Named", func() {
 })
 
 var _ = ginkgo.Describe("TaskLauncher", func() {
+	var ctx context.Context
 	var dir string
 
 	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
 		var err error
 		dir, err = os.MkdirTemp("", "task-launcher-*")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.BeNil())
 	})
 
 	ginkgo.AfterEach(func() {
 		_ = os.RemoveAll(dir)
 	})
 
-	writeTask := func(name, body string) {
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "25 Tasks", name), []byte(body), 0o600)).
-			To(gomega.BeNil())
-	}
-
-	ginkgo.It("reads the launcher a task names in its frontmatter", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\nlauncher: cc-private-deepseek\n---\nbody\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.Equal("cc-private-deepseek"))
+	ginkgo.It("returns the launcher the row carries", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1", Launcher: "cc-private-deepseek"}},
+		}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.Equal("cc-private-deepseek"))
 	})
 
-	ginkgo.It("returns empty when the task names no launcher", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\n---\nbody\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.BeEmpty())
+	ginkgo.It("returns empty when the row names no launcher", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1"}},
+		}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("returns empty when the task file does not exist", func() {
-		gomega.Expect(TaskLauncher(dir, "Missing")).To(gomega.BeEmpty())
+	ginkgo.It("returns empty when no row carries the title", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{"v1": {}}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "Missing")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("does not read a launcher named in the body rather than the frontmatter", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\n---\nlauncher: cc-private-claude\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.BeEmpty())
+	ginkgo.It("fails closed when the index is unavailable", func() {
+		rows := &fakeVaultTaskRows{err: ErrVaultAPIUnavailable}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("resolves the task launcher's model through its own export", func() {
@@ -408,8 +417,11 @@ var _ = ginkgo.Describe("TaskLauncher", func() {
 				"# a launch that passes no --model inherits the ambient\n"+
 				"claude --model \"${ANTHROPIC_DEFAULT_OPUS_MODEL}\" \"$@\"\n"), 0o600)).
 			To(gomega.BeNil())
-		writeTask("A Task.md", "---\nlauncher: "+launcher+"\n---\nbody\n")
-		gomega.Expect(TaskLauncherModel(dir, "A Task")).To(gomega.Equal("deepseek-v4-flash-max[1m]"))
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Vault: "v1", Launcher: launcher}},
+		}}
+		gomega.Expect(TaskLauncherModel(ctx, rows, "v1", "A Task")).
+			To(gomega.Equal("deepseek-v4-flash-max[1m]"))
 	})
 })
 
@@ -625,32 +637,14 @@ var _ = ginkgo.Describe("CachingVaultLister", func() {
 	})
 })
 
-var _ = ginkgo.Describe("taskText", func() {
-	ginkgo.It("reads a task page from the lowercase tasks folder the older vaults use", func() {
-		vault := ginkgo.GinkgoT().TempDir()
-		const title = "Check Unassigned Tasks - 2026W48-mon"
-		gomega.Expect(os.MkdirAll(filepath.Join(vault, "tasks"), 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(
-			filepath.Join(vault, "tasks", title+".md"), []byte("body"), 0o600,
-		)).To(gomega.Succeed())
-
-		gomega.Expect(taskText(vault, title)).To(gomega.Equal("body"))
-	})
-
-	ginkgo.It("still reads the 25 Tasks and 24 Tasks folders", func() {
-		vault := ginkgo.GinkgoT().TempDir()
-		for _, folder := range []string{"25 Tasks", "24 Tasks"} {
-			gomega.Expect(os.MkdirAll(filepath.Join(vault, folder), 0o755)).To(gomega.Succeed())
-			gomega.Expect(os.WriteFile(
-				filepath.Join(vault, folder, folder+".md"), []byte(folder), 0o600,
-			)).To(gomega.Succeed())
-			gomega.Expect(taskText(vault, folder)).To(gomega.Equal(folder))
-		}
-	})
-
-	// The opener and the row lister must probe the same folders. They were two
-	// hand-kept lists and they drifted: `tasks` reached the lister but not the
-	// opener, so a row read from `tasks/` was refused `missing-row`.
+// The opener and the row lister must probe the same folders. They were two
+// hand-kept lists and they drifted: `tasks` reached the lister but not the
+// opener, so a row read from `tasks/` was refused `missing-row`.
+//
+// ⚠️ The readers that used to open a page by folder are converted to vault-api
+// rows, so this is the only spec left on `taskFolders` — it guards the list the
+// row lister still derives from, not a page read.
+var _ = ginkgo.Describe("taskFolders", func() {
 	ginkgo.It("probes exactly the folders the row lister probes", func() {
 		gomega.Expect(taskFolders).To(gomega.Equal(taskDirsFromKindDirs()))
 		gomega.Expect(taskFolders).To(gomega.ContainElement("tasks"))
