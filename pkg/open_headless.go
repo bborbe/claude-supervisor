@@ -123,6 +123,10 @@ func (s *RosterToolServer) startHeadless(
 	}
 	// Bound before the ledger row is filed, so the census releases the reservation
 	// on the first pass that sees this session live instead of counting it twice.
+	// ⚠️ `spawned` must be set BEFORE this point: the deferred release above fires
+	// on every return, and without this line it would delete the reservation on the
+	// success path too — silently disabling the admission protection this row adds.
+	spawned = true
 	bindReservation(s.Caps, reservation, session.ID)
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
