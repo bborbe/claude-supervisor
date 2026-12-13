@@ -1310,6 +1310,7 @@ func startFleetFaces(
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
+	mux.Handle("/api/1.0/fleet-set-goal", handler.FleetSetGoal(rosterServer))
 	// A wrapper-child manager is closed only with no live workers: the spawn
 	// ledger's edge against the same liveness verdicts the manager reapers read.
 	liveWorkers := pkg.NewLiveSpawnedWorkers(
