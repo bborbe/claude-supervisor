@@ -172,7 +172,7 @@ func crashedVaultName(
 	root string,
 ) (string, error) {
 	if lister == nil {
-		lister = NewVaultCLILister()
+		lister = NewVaultAPILister(VaultAPIClientFromEnv(DefaultVaultAPIURL))
 	}
 	listed, err := lister.List(ctx)
 	if err != nil {

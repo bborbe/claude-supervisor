@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -311,6 +312,58 @@ type BoardDelivery struct {
 	// IdleCheck is how often the park set is re-examined without an HTTP read.
 	IdleCheck time.Duration
 	Carrier   string
+	// mu guards refusals and terminal. tick runs on one goroutine, but the
+	// question-park path reaches deliver through runAsync, so the maps are shared.
+	mu sync.Mutex
+	// refusals counts, per item id, the deliveries this process refused because
+	// the card names a gate that is not the current park.
+	refusals map[string]int
+	// terminal marks item ids whose refusal budget is spent. tick rebuilds its
+	// watch set from the store's open list on every tick, so a card the store
+	// keeps serving has to be excluded there — dropping it once is not enough.
+	terminal map[string]bool
+}
+
+// MaxParkRefusals bounds how many times one card may be refused for naming a
+// gate that is not the current park before the arm marks it terminal.
+//
+// The mismatch is permanent — a card's gate never becomes the current park
+// again — so re-delivering it can only repeat the same log line. Measured
+// 2026-12-11: two stale cards were re-delivered every ~2 s, 68 lines in 5 s,
+// and ~/Library/Logs/claude-wrapper/stderr.log reached 1 GB. Five attempts
+// keeps the store's attempt trail (the evidence the arm tried) while bounding
+// the log growth. The budget is per process: a restart resets it, which is
+// bounded again by the same cap rather than an unbounded retry.
+const MaxParkRefusals = 5
+
+// noteRefusal counts one refusal of itemID and marks the item terminal once the
+// budget is spent. It returns the attempt number this call recorded.
+func (d *BoardDelivery) noteRefusal(itemID string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.refusals == nil {
+		d.refusals = map[string]int{}
+	}
+	if d.terminal == nil {
+		d.terminal = map[string]bool{}
+	}
+	d.refusals[itemID]++
+	n := d.refusals[itemID]
+	if n == MaxParkRefusals {
+		d.terminal[itemID] = true
+		log.Printf(
+			"board delivery: item %s refused %d times (cap %d) — marked terminal, no longer re-delivered",
+			itemID, n, MaxParkRefusals,
+		)
+	}
+	return n
+}
+
+// refusalBudgetSpent reports whether itemID's refusal budget is spent.
+func (d *BoardDelivery) refusalBudgetSpent(itemID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.terminal[itemID]
 }
 
 // Run polls until the context is cancelled.
@@ -358,6 +411,12 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 	}
 	for _, item := range items {
 		if item.AnswerMechanism == "permission" || item.AnswerMechanism == "message" {
+			// A card the arm already refused MaxParkRefusals times names a gate
+			// that can never be the current park again, and the store keeps
+			// serving it as open. Re-adding it would re-deliver it forever.
+			if d.refusalBudgetSpent(item.ItemID) {
+				continue
+			}
 			watching[item.ItemID] = item.AnswerMechanism
 		}
 	}
@@ -614,7 +673,10 @@ func viaForAnsweredBy(answeredBy string) string {
 //
 // The mismatch is permanent, so the refusal is recorded as a terminal attempt and
 // the caller drops the card: returning an error would re-watch it and retry it
-// forever.
+// forever. Dropping it once is not enough — tick re-populates its watch set from
+// the store's open list every tick and the store keeps serving the card — so each
+// refusal counts against MaxParkRefusals and the item is marked terminal when the
+// budget is spent.
 func (d *BoardDelivery) refusesOtherPark(
 	ctx context.Context,
 	item BoardItem,
@@ -626,9 +688,10 @@ func (d *BoardDelivery) refusesOtherPark(
 		if item.RequestID == question.RequestID {
 			return false
 		}
+		n := d.noteRefusal(item.ItemID)
 		log.Printf(
-			"board delivery: item %s names gate %s but the current park is %s — refusing to settle",
-			item.ItemID, item.RequestID, question.RequestID,
+			"board delivery: item %s names gate %s but the current park is %s — refusing to settle (attempt %d of %d)",
+			item.ItemID, item.RequestID, question.RequestID, n, MaxParkRefusals,
 		)
 		d.recordParkRefusal(ctx, item, targetSession, "park-gone", "expired",
 			fmt.Sprintf("answer names gate %s but the current park is %s", item.RequestID, question.RequestID))
@@ -642,9 +705,10 @@ func (d *BoardDelivery) refusesOtherPark(
 	}
 	// Never log the commands themselves: the card's copy is redacted but the
 	// park's is raw, and a credential must not reach the daemon log.
+	n := d.noteRefusal(item.ItemID)
 	log.Printf(
-		"board delivery: item %s names no gate and its displayed call is not the current %s park — refusing to settle",
-		item.ItemID, question.ToolName,
+		"board delivery: item %s names no gate and its displayed call is not the current %s park — refusing to settle (attempt %d of %d)",
+		item.ItemID, question.ToolName, n, MaxParkRefusals,
 	)
 	d.recordParkRefusal(ctx, item, targetSession, "park-mismatch", "failed",
 		fmt.Sprintf("card names no gate and its displayed call is not the current %s park", question.ToolName))
