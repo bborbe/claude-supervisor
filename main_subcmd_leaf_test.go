@@ -163,6 +163,15 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 	})
 
 	ginkgo.Describe("task-standdown", func() {
+		// A session path that finds no page asks the handed-off seam, whose real
+		// implementation goes through the vault-api reader. Default it to "not handed
+		// off" so no spec reaches a network call, and let the handed-off spec override.
+		ginkgo.BeforeEach(func() {
+			previous := leafHandedOff
+			leafHandedOff = func(context.Context, string) (bool, error) { return false, nil }
+			ginkgo.DeferCleanup(func() { leafHandedOff = previous })
+		})
+
 		ginkgo.It("--dry-run prints the marker path and writes nothing", func() {
 			out, code := run(runTaskStanddown, "--subject", "a probe subject", "--dry-run", "--json")
 			gomega.Expect(code).To(gomega.Equal(0))
@@ -574,6 +583,24 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			_, code = run(runTaskStanddown, "--session", "s", "--vault", "given-vault")
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(vaults).To(gomega.Equal([]string{"given-vault", "given-vault", "given-vault"}))
+		})
+
+		ginkgo.It("--session answers `handed-off` when the task moved to another session", func() {
+			// The Python answered `handed-off` and exited 1: the task belongs to a
+			// successor, so stopping it would stop someone else's work. `no-task` (exit 0)
+			// is a different answer, which is why this is asked for separately.
+			previousIndex := leafTaskIndex
+			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta { return nil }
+			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
+
+			previousHandedOff := leafHandedOff
+			leafHandedOff = func(context.Context, string) (bool, error) { return true, nil }
+			ginkgo.DeferCleanup(func() { leafHandedOff = previousHandedOff })
+
+			out, code := run(runTaskStanddown, "--session", "s")
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out).To(gomega.ContainSubstring("handed-off"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
 		})
 
 		ginkgo.It("--clear names both candidates instead of picking one", func() {

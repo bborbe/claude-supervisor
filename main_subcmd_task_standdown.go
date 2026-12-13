@@ -245,6 +245,21 @@ var leafMarkerClearer = func(ctx context.Context, subject, branch string) error 
 	return pkg.NewStanddownMarkerWriter().ClearStanddown(ctx, subject, branch)
 }
 
+// leafHandedOff reports whether the task this session stamped has since moved to another
+// session. A seam because the real check goes through the vault-api reader, and a spec
+// must not need a running service to assert a verdict.
+var leafHandedOff = func(ctx context.Context, session string) (bool, error) {
+	refs, err := leafVaultRefs(ctx)
+	if err != nil {
+		return false, err
+	}
+	vaults := make([]pkg.Vault, 0, len(refs))
+	for _, ref := range refs {
+		vaults = append(vaults, pkg.Vault{Path: ref.Path, TasksDir: ref.TasksDir})
+	}
+	return pkg.TaskHandedOffBySessionID(ctx, pkg.VaultAPIClientFromEnv(""), vaults, session)
+}
+
 // leafTaskIndex resolves the page a session stamped. A package variable for the same
 // reason as `leafFieldWriter`: `fleetsessions.BuildTaskIndex` walks the configured
 // vaults, so a spec that called it would read the real fleet rather than the case.
@@ -257,6 +272,16 @@ func runTaskStanddownSession(
 ) int {
 	meta, found := leafTaskIndex(ctx)[session]
 	if !found {
+		// ⚠️ `no-task` would otherwise cover BOTH "no task claims this session" and "the
+		// task moved to another session", and those are different answers: the Python
+		// reported `handed-off` and exited 1, because the task belongs to a successor and
+		// stopping it would stop someone else's work.
+		if handedOff, err := leafHandedOff(ctx, session); err == nil && handedOff {
+			fmt.Fprintf(out, "handed-off\t\n")
+			fmt.Fprintln(errOut,
+				"this session handed the task off; its current owner holds it as claude_session_id — refusing to stop a task this session no longer owns")
+			return 1
+		}
 		fmt.Fprintln(out, "no-task")
 		return 0
 	}
