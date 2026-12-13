@@ -224,5 +224,40 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(code).To(gomega.Equal(1))
 			gomega.Expect(out).To(gomega.Equal("ambiguous\t\n"))
 		})
+
+		ginkgo.It("--clear reports a failed field write as `cannot-tell`, never as `cleared`", func() {
+			// The Python case `test_a_failed_stop_write_is_reported_not_swallowed`, and the
+			// reason `leafFieldWriter` exists: a spec that ran the real `vault-cli` would
+			// mutate a real vault page. The verdict is the contract — a clear that cannot
+			// run must never read as a release.
+			dir := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(dir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: dir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			var written []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				written = append(written, key)
+				return "vault-cli: boom", stderrors.New("write failed")
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "Alpha")
+			gomega.Expect(code).NotTo(gomega.Equal(0), "a refusal must not exit 0")
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("cleared"))
+			gomega.Expect(written).To(gomega.Equal([]string{"stopped"}),
+				"the first failing key stops the run; the other two are not attempted")
+		})
 	})
 })

@@ -104,6 +104,26 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	return 0
 }
 
+// leafFieldWriter writes or clears one frontmatter field on a page, returning the
+// command's combined output for the caller's error message.
+//
+// A package variable for the reason the deleted Python suite injected `set_field` /
+// `remove_field` rather than running the CLI: a spec that ran the real `vault-cli`
+// would mutate a real vault page, and a spec that asserted a fake CLI's argv would
+// assert the shape of the call rather than the verdict. With this seam the 16
+// `test_task_standdown.py` cases — the by-name stamp, the vault-disagreement refusals
+// and the `cannot-tell` arms — can assert verdicts.
+var leafFieldWriter = func(
+	ctx context.Context, vault, title, key, value string, clear bool,
+) (string, error) {
+	args := []string{"--vault", vault, "task", "set", title, key, value}
+	if clear {
+		args = []string{"--vault", vault, "task", "clear", title, key}
+	}
+	output, err := exec.CommandContext(ctx, "vault-cli", args...).CombinedOutput()
+	return string(output), err
+}
+
 // runTaskStanddownSession is `task-standdown.py --session`: resolve the page this
 // session stamped, then write `stopped: true` + `stop_date` on it.
 //
@@ -123,12 +143,10 @@ func runTaskStanddownSession(ctx context.Context, session string, out, errOut io
 	vault := filepath.Base(filepath.Dir(filepath.Dir(meta.Path)))
 	now := time.Now().Format(time.RFC3339)
 	for _, pair := range [][2]string{{"stopped", "true"}, {"stop_date", now}} {
-		cmd := exec.CommandContext(ctx, "vault-cli", "--vault", vault,
-			"task", "set", meta.Title, pair[0], pair[1])
-		output, err := cmd.CombinedOutput()
+		output, err := leafFieldWriter(ctx, vault, meta.Title, pair[0], pair[1], false)
 		if err != nil {
 			fmt.Fprintf(errOut, "task-standdown: %s on %q: %v: %s\n",
-				pair[0], meta.Title, err, strings.TrimSpace(string(output)))
+				pair[0], meta.Title, err, strings.TrimSpace(output))
 			return 1
 		}
 	}
@@ -173,12 +191,11 @@ func runTaskStanddownClear(
 	title := strings.TrimSuffix(filepath.Base(path), ".md")
 
 	for _, key := range []string{"stopped", "stop_date", "running"} {
-		cmd := exec.CommandContext(ctx, "vault-cli", "--vault", vault, "task", "clear", title, key)
-		output, err := cmd.CombinedOutput()
+		output, err := leafFieldWriter(ctx, vault, title, key, "", true)
 		if err != nil {
 			fmt.Fprintf(out, "cannot-tell\t%s\n", path)
 			fmt.Fprintf(errOut, "task-standdown: clear %s on %q: %v: %s\n",
-				key, title, err, strings.TrimSpace(string(output)))
+				key, title, err, strings.TrimSpace(output))
 			return 1
 		}
 	}
