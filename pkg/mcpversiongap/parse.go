@@ -5,8 +5,12 @@
 package mcpversiongap
 
 import (
+	"context"
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ParseLsofListeners is the pids listening, from `lsof -nP -iTCP:<port> -sTCP:LISTEN`, in order.
@@ -178,4 +182,35 @@ func ReadReleases(repo, dump string, run func(repo string) (string, error)) ([]s
 		return nil, repo + " returned no releases"
 	}
 	return tags, ""
+}
+
+// CmdTimeout bounds one subprocess call.
+const CmdTimeout = 30 * time.Second
+
+// RunCmd is `(stdout, "")` or `("", reason)`.
+//
+// ⚠️ **An OSError or a non-zero exit is an error, NEVER empty output.** Returning `""` for a
+// failed command would make "lsof is not installed" and "lsof found no listener" the same answer,
+// and the caller would report the wrong one.
+//
+// ⚠️ **A non-zero exit carries the LAST stderr line**, not the first: a tool that prints a usage
+// banner before the real complaint would otherwise report the banner.
+func RunCmd(name string, args []string, exitCode int, stdout, stderr string, runErr error) (string, string) {
+	if runErr != nil {
+		if errors.Is(runErr, exec.ErrNotFound) {
+			return "", name + ": not found"
+		}
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			return "", name + ": timed out after " + CmdTimeout.String()
+		}
+		return "", name + ": " + runErr.Error()
+	}
+	if exitCode != 0 {
+		detail := "(no output)"
+		if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) > 0 && lines[0] != "" {
+			detail = lines[len(lines)-1]
+		}
+		return "", name + " exited " + strconv.Itoa(exitCode) + ": " + detail
+	}
+	return stdout, ""
 }

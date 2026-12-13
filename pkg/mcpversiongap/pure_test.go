@@ -5,8 +5,10 @@
 package mcpversiongap_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -221,5 +223,32 @@ var _ = ginkgo.Describe("the one-line render", func() {
 		gomega.Expect(unknown).To(gomega.ContainSubstring("gap unknown"))
 		gomega.Expect(unknown).NotTo(gomega.ContainSubstring("ahead"),
 			"'unknown' and 'ahead' are different facts")
+	})
+})
+
+var _ = ginkgo.Describe("the command runner", func() {
+	ginkgo.It("never returns empty output for a failed command", func() {
+		_, err := mcpversiongap.RunCmd("lsof", nil, 0, "", "", exec.ErrNotFound)
+		gomega.Expect(err).To(gomega.Equal("lsof: not found"),
+			"'not installed' and 'found nothing' must not be the same answer")
+
+		_, err = mcpversiongap.RunCmd("lsof", nil, 0, "", "", context.DeadlineExceeded)
+		gomega.Expect(err).To(gomega.ContainSubstring("timed out"))
+	})
+
+	ginkgo.It("carries the LAST stderr line, not the first", func() {
+		stderr := "usage: lsof [-...]\nlsof: unknown option\n"
+		_, err := mcpversiongap.RunCmd("lsof", nil, 1, "", stderr, nil)
+		gomega.Expect(err).To(gomega.Equal("lsof exited 1: lsof: unknown option"),
+			"a usage banner before the real complaint must not be reported")
+
+		_, err = mcpversiongap.RunCmd("lsof", nil, 1, "", "", nil)
+		gomega.Expect(err).To(gomega.Equal("lsof exited 1: (no output)"))
+	})
+
+	ginkgo.It("passes stdout through on success", func() {
+		out, err := mcpversiongap.RunCmd("gh", nil, 0, "v1.0.0\n", "", nil)
+		gomega.Expect(err).To(gomega.BeEmpty())
+		gomega.Expect(out).To(gomega.Equal("v1.0.0\n"))
 	})
 })
