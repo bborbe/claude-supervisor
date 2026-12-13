@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.485.1
 
 - fix: **a flagged tick's summary and detail lines now name the vault family that wrote them, so a consolidated daemon's two ticks are distinguishable in one log.** Both families' ticks write the same line shape into one `stderr.log`, so a `foreign-vault:174` line was read as the private tick's own count when it belonged to the seibert tick — whose 174 foreign rows ARE the private vault's — and a task was filed on a classification defect that did not exist. `FlaggedTickResult.Family` is set from the tick's own `OwnVault` (`familyLabel()` over `Families()`), emitted as `family=<name>` between `considered=` and `rows=` on the summary line and right after `flagged-tick detail` on the detail line. ⚠️ **Both documented prefixes are preserved** — `flagged-tick opened=` and `flagged-tick detail` are the evidence shape other tools and task criteria grep for — and the field is absent on a single-family daemon, whose line is byte-identical to before. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_family_label_test.go`, `CHANGELOG.md`. Task: 31a137eb-1aa7-4114-beab-b84a946fb189
 
