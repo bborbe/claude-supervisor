@@ -61,8 +61,8 @@ type fakeBoardStore struct {
 	attempts []string
 	// carriers records the carrier of each recorded attempt, so a spec can assert
 	// the reason suffix (`:park-gone`) rather than only the outcome.
-	carriers  []string
-	targets   []string
+	carriers []string
+	targets  []string
 	// reasons records each attempt's own words, so a spec can assert WHICH
 	// condition fired rather than only that one did.
 	reasons   []string
@@ -794,6 +794,56 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
 			gomega.Expect(store.attempts).To(gomega.BeEmpty())
 			gomega.Expect(watching).To(gomega.HaveKey("item-1"))
+		})
+
+		// ⚠️ A card whose gate is not the current park can never settle it, and
+		// the store keeps serving it as open, so tick re-added it on every pass.
+		// Without a budget the arm re-delivered it forever: measured 2026-12-11,
+		// two stale cards wrote 68 lines in 5 s and the daemon log reached 1 GB.
+		ginkgo.It("refuses a card naming another park at most MaxParkRefusals times, then marks it terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals+3; i++ {
+				watching := map[string]string{}
+				delivery.tick(context.Background(), watching)
+				gomega.Expect(watching).To(gomega.BeEmpty())
+			}
+
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.HaveLen(MaxParkRefusals))
+			gomega.Expect(store.carriers[0]).To(gomega.Equal("claude-wrapper:board:park-gone"))
+		})
+
+		// The budget is per item id: a terminal card must not stop a fresh one
+		// from being watched.
+		ginkgo.It("keeps watching a fresh card after another is marked terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			stale := permissionItem("")
+			stale.ItemID = "item-old"
+			stale.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{stale}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals; i++ {
+				delivery.tick(context.Background(), map[string]string{})
+			}
+
+			store.items = append(store.items, BoardItem{
+				ItemID:          "item-new",
+				State:           "open",
+				AnswerMechanism: "permission",
+				ProducerID:      "session-1",
+				Payload:         "Bash: ls -la",
+			})
+			watching := map[string]string{}
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.HaveKey("item-new"))
+			gomega.Expect(watching).ToNot(gomega.HaveKey("item-old"))
 		})
 	})
 })

@@ -12,10 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/closeline"
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
 
 // supervisorScriptsRel is the plugin clone's scripts directory, relative to the
@@ -59,60 +59,19 @@ func scriptsDir() string {
 	return filepath.Join(home, supervisorScriptsRel)
 }
 
-// pythonBin resolves the interpreter both plugin scripts are run through.
+// CloserOf returns the session's newest-closer verdict in the closer vocabulary:
+// closed / open / unreadable / parked.
 //
-// ⚠️ Two failure modes meet here, and both are fatal to a whole tick.
+// It is in-process — the port of `reap-closer.py` lives in pkg/reapcloser — so
+// the gate no longer spawns an interpreter per done-bucket row. The four
+// verdicts are the script's own; before the port this call site folded PARKED
+// into `unreadable`, which reaped a session parked on the operator's gate.
 //
-// First, the scripts are run as `python3 <script>` and never exec'd directly:
-// `close-line.py` is tracked **100644** in the supervisor repo, so a direct exec
-// fails with EACCES. Second, the interpreter must not be a bare `python3` looked
-// up in PATH: the daemon runs under launchd, whose PATH is not the shell's —
-// `which python3` here is a pyenv shim launchd does not have.
-//
-// Either failure surfaces as a spawn error that propagates CloseLine →
-// ActionLines → Frame → Tick, so the tick returns ExitFailed before writing its
-// tick file or its state, and every subject carrying a done row with a live
-// owner writes nothing, every tick. The reference has neither failure mode
-// because `sys.executable` is absolute by construction (`sweep-gate.py:2885`,
-// `:2918`); `reap-closer.py` happens to be 755, so a direct exec of that one
-// works only by accident.
-//
-// Resolved once, preferring the system interpreter over any PATH entry.
-var pythonBin = sync.OnceValue(func() string {
-	for _, candidate := range []string{
-		"/usr/bin/python3",
-		"/opt/homebrew/bin/python3",
-		"/usr/local/bin/python3",
-	} {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	if resolved, err := exec.LookPath("python3"); err == nil {
-		return resolved
-	}
-	return "python3"
-})
-
-// CloserOf returns the session's newest-closer read in close-line.py's
-// vocabulary: closed / open / unreadable.
-//
-// ⚠️ A failed read maps to `unreadable`, NEVER to `closed`: only CLOSED may
-// withhold a reap, so a broken read must not suppress a notice.
-func CloserOf(ctx context.Context, runner ExitRunner, cfg Config, sessionID string) string {
-	_, exitCode, err := runner.Run(ctx,
-		pythonBin(), filepath.Join(scriptsDir(), "reap-closer.py"), sessionID)
-	if err != nil {
-		return "unreadable"
-	}
-	switch exitCode {
-	case 0:
-		return "closed"
-	case 1:
-		return "open"
-	default:
-		return "unreadable"
-	}
+// ⚠️ A failed read maps to `unreadable`, NEVER to `closed`: only CLOSED and
+// PARKED may withhold a reap, so a broken read must not suppress a notice.
+func CloserOf(_ context.Context, cfg Config, sessionID string) string {
+	verdict, _ := reapcloser.Classify(sessionID, cfg.TranscriptDir)
+	return verdict
 }
 
 // CloseLine renders the stamped close line through its one producer.
@@ -235,7 +194,7 @@ func (c *actionCollector) lineFor(key string, task Task) (string, bool, error) {
 			return "", false, nil
 		}
 		line, err := CloseLine(c.ctx, c.runner, c.cfg, task.Name, task.Session,
-			task.Liveness, CloserOf(c.ctx, c.runner, c.cfg, task.Session))
+			task.Liveness, CloserOf(c.ctx, c.cfg, task.Session))
 		if err != nil {
 			return "", false, err
 		}

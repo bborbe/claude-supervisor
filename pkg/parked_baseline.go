@@ -38,6 +38,11 @@ type ParkedBaseline struct {
 	// CloserHash is the sha256 hex of the closer text, so a resumed session
 	// that parks again on different words starts a new baseline.
 	CloserHash string `json:"closer_hash"`
+	// ProgressHash is the task page's `# Progress` hash at first sighting. It is
+	// set only for a `held-no-park` baseline, where the page is the second
+	// movement signal: a sibling or the operator can move a page without the
+	// session's event stream growing at all.
+	ProgressHash string `json:"progress_hash,omitempty"`
 }
 
 // ParkedStore reads and writes one baseline per row.
@@ -48,6 +53,12 @@ type ParkedStore interface {
 	Load(ctx context.Context, key string) *ParkedBaseline
 	// Save writes the row's baseline.
 	Save(ctx context.Context, key string, baseline ParkedBaseline) error
+	// Delete removes the row's baseline. It exists for the `held-no-park` hold,
+	// whose release must re-arm from the POST-open transcript rather than keep an
+	// advanced fingerprint: the reopen itself appends to the event stream, so an
+	// advanced baseline would read that growth as movement and reopen on every
+	// tick. A missing file is not an error — absence is the post-condition.
+	Delete(ctx context.Context, key string) error
 }
 
 // NewParkedStore creates a store rooted at dir.
@@ -108,6 +119,15 @@ func (s *parkedStore) Save(ctx context.Context, key string, baseline ParkedBasel
 	}
 	if err := os.Rename(tmpName, parkedBaselinePath(s.dir, key)); err != nil {
 		return errors.Wrapf(ctx, err, "rename parked baseline failed")
+	}
+	return nil
+}
+
+// Delete removes one baseline. A file that is already gone is the post-condition,
+// so it is not an error.
+func (s *parkedStore) Delete(ctx context.Context, key string) error {
+	if err := os.Remove(parkedBaselinePath(s.dir, key)); err != nil && !os.IsNotExist(err) {
+		return errors.Wrapf(ctx, err, "remove parked baseline failed")
 	}
 	return nil
 }
