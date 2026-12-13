@@ -95,7 +95,7 @@ FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
-# The task-claim ledger, written only by `scripts/task-claim.py`. An absent file is the
+# The task-claim ledger, written only by `claude-wrapper task-claim`. An absent file is the
 # empty ledger; one that exists and will not parse is UNKNOWN, never "no claims".
 TASK_CLAIMS = os.environ.get("SUPERVISOR_TASK_CLAIMS") or os.path.expanduser(
     "~/.claude/state/task-claims.json"
