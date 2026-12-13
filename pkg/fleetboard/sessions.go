@@ -13,15 +13,21 @@ import "math"
 // a row that genuinely has no task — reading `label` alone, the two look
 // identical and the resolved one reads as unresolvable.
 type Session struct {
-	SessionID       string `json:"session_id"`
-	Label           string `json:"label"`
-	Role            Role   `json:"role"`
-	Subject         string `json:"subject"`
-	TaskTitle       string `json:"task_title"`
-	TaskTitleReason string `json:"task_title_reason"`
-	Parent          string `json:"parent"`
-	Bucket          Bucket `json:"bucket"`
-	Unblocks        string `json:"unblocks"`
+	SessionID string `json:"session_id"`
+	Label     string `json:"label"`
+	Role      Role   `json:"role"`
+	// Subject, TaskTitle and Parent are pointers because the Python emits `null`
+	// for an absent one and `""` is a different answer — a consumer testing
+	// truthiness sees both, but a consumer comparing the JSON to the frozen
+	// fixture sees only one. Measured 2026-12-13 by the chunked review: the
+	// fixture records null and the port emitted "", and the parity test compared
+	// only six top-level keys so nothing caught it.
+	Subject         *string `json:"subject"`
+	TaskTitle       *string `json:"task_title"`
+	TaskTitleReason string  `json:"task_title_reason"`
+	Parent          *string `json:"parent"`
+	Bucket          Bucket  `json:"bucket"`
+	Unblocks        string  `json:"unblocks"`
 	// Age is the raw seconds the Inactive cell was rendered from, rounded to
 	// three decimals so the sibling-group ordering is checkable against the
 	// value that decided it. nil for a missing or infinite age: an infinite age
@@ -37,16 +43,24 @@ func BuildSessions(rows []Row) []Session {
 			SessionID:       r.SessionID,
 			Label:           r.Label,
 			Role:            r.Role,
-			Subject:         r.Subject,
-			TaskTitle:       r.TaskTitle,
+			Subject:         nilIfEmpty(r.Subject),
+			TaskTitle:       nilIfEmpty(r.TaskTitle),
 			TaskTitleReason: r.TaskTitleReason,
-			Parent:          r.Parent,
+			Parent:          nilIfEmpty(r.Parent),
 			Bucket:          r.Bucket,
 			Unblocks:        r.Unblocks,
 			Age:             roundAge(r.Age),
 		})
 	}
 	return out
+}
+
+// nilIfEmpty renders an absent string as JSON null, the way the Python does.
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func roundAge(a *float64) *float64 {

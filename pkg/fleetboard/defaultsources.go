@@ -41,11 +41,18 @@ func DefaultSources(ctx context.Context, stuckMin int) Sources {
 		Colours:    func() map[string]string { return defaultColours(ctx) },
 		LoopSlugs:  func() map[string]bool { return LoopSlugs(SweepGateDir()) },
 		Signals:    func() Signals { return defaultSignals(ctx, reg, ages, stateDir, own, stuckMin) },
-		Ages:       func() map[string]*float64 { return defaultAges(reg, ages) },
+		Ages:       func(registry Registry) map[string]*float64 { return defaultAges(registry, ages) },
 		ExitRecord: func(managers map[string]string, panes map[string]string, panesRead bool) any {
 			return exitrecord.LiveCoverage(exitrecord.Config{}, managers, panes, panesRead, time.Now())
 		},
-		Fresh:     func() map[string]bool { return map[string]bool{} },
+		// The transcript-fresh set is the INDEPENDENT half of the coverage assertion,
+		// so it is read from the transcript tree and never from the registry. It was a
+		// hardcoded empty map until 2026-12-13, which made the control (and `residual`)
+		// permanently inert — the chunked review caught it against the Python's
+		// `transcript_fresh_ids()`.
+		Fresh: func() map[string]bool {
+			return ages.FreshIDs(time.Duration(LiveWindow) * time.Second)
+		},
 		Heartbeat: defaultHeartbeat,
 		Now:       time.Now,
 	}
@@ -90,11 +97,7 @@ func defaultSignals(
 	})
 }
 
-func defaultAges(reg *sessionidentity.Registry, ages *transcriptage.Reader) map[string]*float64 {
-	registry, ok := RegistryRecords(reg)
-	if !ok {
-		return nil
-	}
+func defaultAges(registry Registry, ages *transcriptage.Reader) map[string]*float64 {
 	out := make(map[string]*float64, len(registry))
 	for sid := range registry {
 		if a, found := ages.Age(sid); found {

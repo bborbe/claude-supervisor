@@ -121,6 +121,11 @@ var _ = ginkgo.Describe("Parity with the Python board", func() {
 		for _, key := range []string{
 			"counts", "unblocks_counts", "saturation",
 			"registry_count", "row_count", "tree_rows",
+			// The sessions projection is compared too. It was excluded, which is how a
+			// real divergence shipped: the fixture records `null` for an absent
+			// subject/task_title/parent and the port emitted "" — invisible to a
+			// six-key comparison (chunked review, 2026-12-13).
+			"sessions",
 		} {
 			gomega.Expect(got[key]).To(gomega.Equal(want[key]), "field %s", key)
 		}

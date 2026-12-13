@@ -27,7 +27,7 @@ type Sources struct {
 	Colours    func() map[string]string
 	LoopSlugs  func() map[string]bool
 	Signals    func() Signals
-	Ages       func() map[string]*float64
+	Ages       func(Registry) map[string]*float64
 	ExitRecord func(managers map[string]string, panes map[string]string, panesRead bool) any
 	Fresh      func() map[string]bool
 	Heartbeat  func() map[string]bool
@@ -116,7 +116,7 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 		GateIDs:              signals.GateIDs,
 		StuckIDs:             signals.StuckIDs,
 		TaskTitles:           index.Titles,
-		Ages:                 src.Ages(),
+		Ages:                 src.Ages(merged),
 		Grouping:             grouping,
 		GateAttribution:      signals.Attribution,
 		TaskMeta:             taskMeta(index),
@@ -140,8 +140,13 @@ func runBoard(ctx context.Context, opts Options, src Sources, stdout, stderr io.
 	// filter never ran looks identical to one that ran.
 	if signals.Panes == nil {
 		fmt.Fprintln(stderr, "fleet-board: ⚠️ `wezterm cli list` unreadable — pane data withheld. Every row is kept on the session registry's verdict alone: a pane that cannot be checked is UNKNOWN, not gone. The table below is not evidence that the fleet is quiet.")
-		printExitRecord(stderr, exitRecord)
 	}
+	// The exit-record lines are printed UNCONDITIONALLY, beside the table, exactly as
+	// the Python does. They were once nested inside the panes-unreadable branch, which
+	// made them a diagnostic for a different failure and hid them on every healthy
+	// render — the unrecorded/unknown action lines and the keeper line all went missing.
+	// Measured 2026-12-13 by the chunked review (chunk 10).
+	printExitRecord(stderr, exitRecord)
 
 	doc := BuildDoc(BuildDocInput{
 		Registry:   registry,
@@ -290,6 +295,14 @@ func printExitRecord(stderr io.Writer, record any) {
 		fmt.Fprintln(stderr, row.Line)
 	}
 	if line, found := exitrecord.UnknownLine(cov); found {
+		fmt.Fprintln(stderr, line)
+	}
+	// The keeper that re-arms dead writers has no other reader: if it dies, the cards
+	// stop and every pane above stays unrecorded. This board is what renders it, which
+	// is the whole reason the heartbeat is a file and not a probe. It was never emitted
+	// before 2026-12-13 — the port dropped the Python's `keeper_line(keeper_health())`.
+	state, age := exitrecord.KeeperHealth(exitrecord.Config{}, time.Now(), "")
+	if line, found := exitrecord.KeeperLine(state, age); found {
 		fmt.Fprintln(stderr, line)
 	}
 }

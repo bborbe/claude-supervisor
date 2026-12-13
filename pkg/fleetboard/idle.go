@@ -64,6 +64,15 @@ func TaskStatusFromCloser(rec FeedRecord, lastText func(FeedRecord) string, vaul
 	if err != nil {
 		rel = m[1]
 	}
+	// The link is transcript data — any session can write it — so a `..` segment must
+	// never walk out of the vault it is joined under. The Python joins the same value
+	// unguarded; this is a deliberate divergence, and it costs nothing because a real
+	// `📌 Task:` link is always vault-relative.
+	rel = filepath.Clean("/" + rel)
+	if strings.HasPrefix(rel, "/..") {
+		return ""
+	}
+	rel = strings.TrimPrefix(rel, "/")
 	for _, vault := range sortedCopy(vaultDirs) {
 		if status, ok := readStatus(filepath.Join(vault, rel+".md")); ok {
 			return status

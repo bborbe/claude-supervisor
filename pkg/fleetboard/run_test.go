@@ -12,6 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg/exitrecord"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 )
 
@@ -58,5 +59,46 @@ var _ = ginkgo.Describe("Run reads its sources once", func() {
 		)).To(gomega.Succeed())
 		gomega.Expect(calls).To(gomega.Equal(1), "the heartbeat store is read exactly once")
 		gomega.Expect(errBuf.String()).NotTo(gomega.ContainSubstring("COVERAGE FAILURE"))
+	})
+
+	// The exit-record action lines belong to every render, not only to a failed pane
+	// read. They were once nested inside the panes-unreadable branch, which hid the
+	// unrecorded/unknown lines on every healthy board and dropped the keeper line
+	// entirely (chunked review, 2026-12-13, chunk 10).
+	ginkgo.It("prints the exit-record lines even when the panes were read", func() {
+		dir, err := filepath.Abs("../../testdata/fleet-board/buckets")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		t := ginkgo.GinkgoT()
+		t.Setenv("SESSIONS_DIR", filepath.Join(dir, "sessions"))
+		t.Setenv("OBSIDIAN_DIR", filepath.Join(dir, "obsidian"))
+		t.Setenv("ATTENTION_STATE_DIR", filepath.Join(dir, "attention"))
+		t.Setenv("MANAGER_LIVENESS_STATE_DIR", filepath.Join(dir, "sweep"))
+		t.Setenv("SUPERVISOR_HEARTBEAT_DIR", filepath.Join(dir, "hb"))
+
+		ctx := context.Background()
+		src := fleetboard.DefaultSources(ctx, 20)
+		src.Signals = func() fleetboard.Signals {
+			s := fleetboard.Signals{}
+			// A readable pane list, so the R3 branch is NOT taken.
+			s.Panes = map[string]bool{"1": true}
+			return s
+		}
+		src.ExitRecord = func(map[string]string, map[string]string, bool) any {
+			return exitrecord.Coverage{
+				Unrecorded: []exitrecord.Row{{SessionID: "m1", Name: "A Goal Manager", Pane: "9", Line: "⚠️ UNRECORDED: A Goal Manager — pane 9"}},
+			}
+		}
+
+		var out, errBuf bytes.Buffer
+		gomega.Expect(fleetboard.Run(
+			ctx,
+			fleetboard.Options{Mode: fleetboard.ModeBoard, StuckMin: 20},
+			src,
+			&out, &errBuf,
+		)).To(gomega.Succeed())
+
+		gomega.Expect(errBuf.String()).To(gomega.ContainSubstring("⚠️ UNRECORDED: A Goal Manager"))
+		gomega.Expect(errBuf.String()).NotTo(gomega.ContainSubstring("wezterm"))
 	})
 })

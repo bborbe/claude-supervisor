@@ -33,8 +33,13 @@ var _ = ginkgo.Describe("BuildSessions", func() {
 		gomega.Expect(got).To(gomega.HaveLen(1))
 		gomega.Expect(got[0].SessionID).To(gomega.Equal("s1"))
 		gomega.Expect(got[0].Bucket).To(gomega.Equal(fleetboard.BucketNeedsInput))
-		gomega.Expect(got[0].TaskTitle).To(gomega.Equal("Some Task"))
-		gomega.Expect(got[0].Parent).To(gomega.Equal("m1"))
+		gomega.Expect(got[0].TaskTitle).NotTo(gomega.BeNil())
+		gomega.Expect(*got[0].TaskTitle).To(gomega.Equal("Some Task"))
+		gomega.Expect(got[0].Parent).NotTo(gomega.BeNil())
+		gomega.Expect(*got[0].Parent).To(gomega.Equal("m1"))
+		// An absent field is null, never "": the Python emits null and the frozen
+		// fixture records it, so "" is a divergence a JSON consumer can see.
+		gomega.Expect(got[0].Subject).To(gomega.BeNil())
 		gomega.Expect(*got[0].Age).To(gomega.Equal(12.346))
 	})
 
