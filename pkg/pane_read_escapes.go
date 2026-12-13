@@ -29,3 +29,15 @@ func ReadPaneWithEscapes(ctx context.Context, weztermBin, paneID string) *string
 	}
 	return &out
 }
+
+// NewPaneEscapesReader is `ReadPaneWithEscapes` as an injectable function, the same shape
+// `NewPaneTextReader` returns. The guard's pane read is a dependency of the wake decision,
+// so a test replaces it rather than spawning `wezterm`.
+func NewPaneEscapesReader(weztermBin string) func(context.Context, string) *string {
+	if weztermBin == "" {
+		weztermBin = DefaultWeztermBin
+	}
+	return func(ctx context.Context, paneID string) *string {
+		return ReadPaneWithEscapes(ctx, weztermBin, paneID)
+	}
+}

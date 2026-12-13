@@ -50,6 +50,7 @@ func NewWakeFunc(w WakeWiring) func(
 	pidTTY := NewPIDTTY()
 	sendText := NewPaneSender(w.WeztermBin)
 	paneText := NewPaneTextReader(w.WeztermBin)
+	paneEscapes := NewPaneEscapesReader(w.WeztermBin)
 
 	return func(ctx context.Context, subject, vault string) string {
 		_ = vault
@@ -72,7 +73,7 @@ func NewWakeFunc(w WakeWiring) func(
 					return isHeadlessSession(ctx, registryRecords, pidTTY, sessionID)
 				},
 				Guard: func(ctx context.Context, pane, subjectState string) string {
-					return runWakeGuard(ctx, w.GuardScript, guardTimeout, pane, subjectState)
+					return runWakeGuard(ctx, guardTimeout, pane, subjectState, paneEscapes)
 				},
 				ReadState: func(ctx context.Context, subject, branch string) string {
 					// One source of truth: the in-process manager-liveness runner, not a
@@ -136,15 +137,17 @@ func isHeadlessSession(
 // `allowMachineWait` is true because the Python call always passed
 // `--allow-machine-wait`, and `blockedReason` is empty because it never passed
 // `--blocked-reason` — preserving both keeps the verdict identical.
+//
+// `readPane` is injected so a test can drive the read → verdict → string path without a
+// terminal; production passes `NewPaneEscapesReader(w.WeztermBin)`.
 func runWakeGuard(
 	ctx context.Context,
-	script string,
 	timeout time.Duration,
 	pane, subjectState string,
+	readPane func(context.Context, string) *string,
 ) string {
 	guardCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	_ = script
-	text := ReadPaneWithEscapes(guardCtx, "", pane)
+	text := readPane(guardCtx, pane)
 	return PaneGuardVerdictWithReason(text, true, subjectState, "")
 }
