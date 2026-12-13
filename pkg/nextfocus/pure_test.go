@@ -131,3 +131,68 @@ var _ = ginkgo.Describe("the consume report", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the note editors", func() {
+	ginkgo.It("edits the weekly note the way the Python did", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			InsertBlock []struct {
+				Lines  []string `json:"lines"`
+				Number int      `json:"number"`
+				Name   string   `json:"name"`
+				Out    []string `json:"out"`
+				Err    string   `json:"err"`
+			} `json:"insert_block"`
+			InsertPickedRow []struct {
+				Lines []string          `json:"lines"`
+				Name  string            `json:"name"`
+				Why   string            `json:"why"`
+				Out   []json.RawMessage `json:"out"`
+				Err   string            `json:"err"`
+			} `json:"insert_picked_row"`
+			BumpPickedCount []struct {
+				Lines  []string `json:"lines"`
+				Number int      `json:"number"`
+				Out    []string `json:"out"`
+			} `json:"bump_picked_count"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.InsertBlock).NotTo(gomega.BeEmpty())
+
+		for _, c := range fixture.InsertBlock {
+			got, err := nextfocus.InsertBlock(c.Lines, c.Number, c.Name)
+			if c.Err != "" {
+				gomega.Expect(err).To(gomega.HaveOccurred(), "insert_block(%v)", c.Lines)
+				continue
+			}
+			gomega.Expect(err).To(gomega.BeNil(), "insert_block(%v)", c.Lines)
+			gomega.Expect(got).To(gomega.Equal(c.Out), "insert_block(%v)", c.Lines)
+		}
+		for _, c := range fixture.InsertPickedRow {
+			got, number, ok := nextfocus.InsertPickedRow(c.Lines, c.Name, c.Why)
+			if c.Out == nil {
+				gomega.Expect(ok).To(gomega.BeFalse(), "insert_picked_row(%v)", c.Lines)
+				continue
+			}
+			// The Python returns a `(lines, number)` tuple, so `out` is a two-element array.
+			gomega.Expect(c.Out).To(gomega.HaveLen(2), "insert_picked_row(%v)", c.Lines)
+			var wantLines []string
+			var wantNumber *int
+			gomega.Expect(json.Unmarshal(c.Out[0], &wantLines)).To(gomega.BeNil())
+			gomega.Expect(json.Unmarshal(c.Out[1], &wantNumber)).To(gomega.BeNil())
+			if wantNumber == nil {
+				// `(lines, None)` — a heading with no table under it: unchanged, nothing written.
+				gomega.Expect(ok).To(gomega.BeFalse(), "insert_picked_row(%v)", c.Lines)
+				gomega.Expect(got).To(gomega.Equal(wantLines), "insert_picked_row(%v)", c.Lines)
+				continue
+			}
+			gomega.Expect(ok).To(gomega.BeTrue(), "insert_picked_row(%v)", c.Lines)
+			gomega.Expect(got).To(gomega.Equal(wantLines), "insert_picked_row(%v)", c.Lines)
+			gomega.Expect(number).To(gomega.Equal(*wantNumber), "insert_picked_row(%v)", c.Lines)
+		}
+		for _, c := range fixture.BumpPickedCount {
+			gomega.Expect(nextfocus.BumpPickedCount(c.Lines, c.Number)).To(gomega.Equal(c.Out), "bump(%v)", c.Lines)
+		}
+	})
+})

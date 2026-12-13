@@ -48,6 +48,28 @@
    "out": 1
   }
  ],
+ "bump_picked_count": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "| 1 | A | x |"
+   ],
+   "number": 3,
+   "out": [
+    "## \u2705 Picked (3)",
+    "| 1 | A | x |"
+   ]
+  },
+  {
+   "lines": [
+    "no heading"
+   ],
+   "number": 3,
+   "out": [
+    "no heading"
+   ]
+  }
+ ],
  "consumed_path": [
   {
    "out": "/tmp/c/private-personal.jsonl",
@@ -60,6 +82,149 @@
   {
    "out": "/tmp/c/upper-case.jsonl",
    "vault": "/x/UPPER_case"
+  }
+ ],
+ "insert_block": [
+  {
+   "lines": [
+    "# W1",
+    "",
+    "### 1. A",
+    "",
+    "text",
+    "## Next",
+    "after"
+   ],
+   "name": "B",
+   "number": 2,
+   "out": [
+    "# W1",
+    "",
+    "### 1. A",
+    "",
+    "text",
+    "### 2. \ud83d\udccc B",
+    "",
+    "**Task:** [[B]]",
+    "",
+    "## Next",
+    "after"
+   ]
+  },
+  {
+   "lines": [
+    "# W1",
+    "### 1. A",
+    "### 3. C"
+   ],
+   "name": "D",
+   "number": 4,
+   "out": [
+    "# W1",
+    "### 1. A",
+    "### 3. C",
+    "### 4. \ud83d\udccc D",
+    "",
+    "**Task:** [[D]]",
+    ""
+   ]
+  },
+  {
+   "lines": [
+    "# W1",
+    "### 1. A"
+   ],
+   "name": "B",
+   "number": 2,
+   "out": [
+    "# W1",
+    "### 1. A",
+    "### 2. \ud83d\udccc B",
+    "",
+    "**Task:** [[B]]",
+    ""
+   ]
+  },
+  {
+   "err": "Refused",
+   "lines": [
+    "# W1",
+    "no blocks"
+   ],
+   "name": "B",
+   "number": 1
+  }
+ ],
+ "insert_picked_row": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|",
+    "| 1 | A | x |",
+    "| 2 | B | y |"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (2)",
+     "",
+     "| # | Item | Why |",
+     "|---|---|---|",
+     "| 1 | A | x |",
+     "| 2 | B | y |",
+     "| 3 | \ud83d\udccc C | why |"
+    ],
+    3
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (0)",
+     "",
+     "| # | Item | Why |",
+     "|---|---|---|",
+     "| 1 | \ud83d\udccc C | why |"
+    ],
+    1
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (0)"
+    ],
+    null
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "no table"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "no table"
+    ],
+    null
+   ],
+   "why": "why"
   }
  ],
  "kind_of_key": [
