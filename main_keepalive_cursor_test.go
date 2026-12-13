@@ -55,7 +55,7 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 		)).To(gomega.Succeed())
 
 		originalDecide := newTopicKeepaliveDecide
-		newTopicKeepaliveDecide = func(_, subject, branch string) *pkg.TopicKeepaliveDecider {
+		newTopicKeepaliveDecide = func(_, subject, branch, _ string) *pkg.TopicKeepaliveDecider {
 			return &pkg.TopicKeepaliveDecider{
 				VaultPath: vaultDir,
 				Subject:   subject,
@@ -79,6 +79,17 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			}
 		}
 		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
+
+		// The tick resolves a folder per vault through the in-process
+		// resolve-folders runner; a fixture that answered with a verdict line
+		// would hand the decide step a folder named after that word.
+		originalFolders := resolveFoldersRunner
+		resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+			return func(context.Context, ...string) (string, int, error) {
+				return vaultDir + "/23 Topics|" + vaultDir + "/24 Goals|" + vaultDir + "/25 Tasks|private-personal", 0, nil
+			}
+		}
+		ginkgo.DeferCleanup(func() { resolveFoldersRunner = originalFolders })
 	})
 
 	ginkgo.It("saves the evaluated topic page as the cursor, so the next tick starts after it", func() {
@@ -99,7 +110,7 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			Cap:    20,
 		}
 
-		decision, err := newManagerDecide(lister, vaults, "topic")(ctx)
+		decision, err := newManagerDecide(lister, vaults, "topic", nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
@@ -126,7 +137,7 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 			Cap:    20,
 		}
 
-		_, err := newWorkerDecisions(lister, vaults)(ctx)
+		_, err := newWorkerDecisions(lister, vaults, nil)(ctx)
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(scriptName).To(gomega.Equal("worker-keepalive.py"))

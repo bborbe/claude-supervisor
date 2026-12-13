@@ -361,6 +361,22 @@ install-fleet-board:
 	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.fleet-board "$(FLEET_BOARD_BIN).new"
 	codesign --verify --strict "$(FLEET_BOARD_BIN).new"
 	mv -f "$(FLEET_BOARD_BIN).new" "$(FLEET_BOARD_BIN)"
+# install-park-event builds cmd/park-event — the Go replacement for
+# scripts/park-event.py — into ~/.local/bin/park-event, signed like the daemon.
+# The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call
+# this binary, and a plugin update ships scripts, not binaries — so without this
+# they keep calling the Python until it runs.
+PARK_EVENT_BIN ?= $(HOME)/.local/bin/park-event
+
+.PHONY: install-park-event
+install-park-event:
+	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
+		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
+	mkdir -p "$(dir $(PARK_EVENT_BIN))"
+	go build -o "$(PARK_EVENT_BIN).new" ./cmd/park-event
+	codesign -f -s "$(CODESIGN_IDENTITY)" -i de.bborbe.park-event "$(PARK_EVENT_BIN).new"
+	codesign --verify --strict "$(PARK_EVENT_BIN).new"
+	mv -f "$(PARK_EVENT_BIN).new" "$(PARK_EVENT_BIN)"
 
 .PHONY: install-hook
 install-hook:

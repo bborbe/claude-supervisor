@@ -5,8 +5,12 @@
 package pkg
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -200,6 +204,76 @@ var _ = ginkgo.Describe("question close tracking", func() {
 		gomega.Expect(c.closed).NotTo(gomega.BeNil())
 		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
 		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByReplaced))
+	})
+
+	// The third close path: a child stopped waiting on a request, so the park is
+	// dropped without an answer. The record must carry the close like the answer
+	// and replace paths do, or a reader cannot tell a forgotten park from one
+	// still open.
+	ginkgo.It("records the closed question as forgotten when ForgetQuestion drops the park", func() {
+		ctx := context.Background()
+		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
+		gomega.Expect(os.MkdirAll(store.Dir("abc"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(store.Save(ctx, SessionRecord{ID: "abc"})).To(gomega.Succeed())
+		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
+		c.setQuestion(park("req-1", "toolu_01"))
+		pending := NewPending()
+		pending.Register("req-1", park("req-1", "toolu_01"))
+		s := &supervisor{
+			ctx:      ctx,
+			store:    store,
+			sessions: map[string]*child{"abc": c},
+			pending:  pending,
+		}
+
+		gomega.Expect(s.ForgetQuestion(ctx, "abc", "req-1")).To(gomega.Succeed())
+
+		gomega.Expect(c.session.Question).To(gomega.BeNil())
+		gomega.Expect(c.closed).NotTo(gomega.BeNil())
+		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByForget))
+	})
+
+	// The fourth close path: a park whose registration could not be persisted is
+	// refused rather than held, because a successor would find neither the question
+	// nor its timer. The record must carry the close like the answer, replaced and
+	// forget paths do, or a reader sees a park that vanished with no close at all.
+	//
+	// ⚠️ This drives RegisterQuestion — the entry point — rather than calling
+	// clearQuestion with the rejected word. A spec on the helper would pass while
+	// the persist-failure branch stayed unexercised: the branch is what decides
+	// that a park which cannot be persisted is refused, and it is the only caller
+	// that emits this value.
+	ginkgo.It("records the closed question as rejected when the park cannot be persisted", func() {
+		ctx := context.Background()
+		// The sessions root does not exist, so persistQuestion's Update fails at
+		// Load with ENOENT — which is exactly the path that refuses the park.
+		store := NewSessionStore(filepath.Join(ginkgo.GinkgoT().TempDir(), "sessions"))
+		c := &child{id: "abc", session: Session{ID: "abc", State: StateGenerating}}
+		s := &supervisor{
+			ctx:      ctx,
+			now:      libtime.NewCurrentDateTime(),
+			store:    store,
+			sessions: map[string]*child{"abc": c},
+			pending:  NewPending(),
+		}
+
+		err := s.RegisterQuestion(ctx, "abc", park("req-1", "toolu_01"))
+
+		// Only persistQuestion can fail in this setup, so the wrapped text pins the
+		// branch rather than leaving "it errored somehow" as the assertion.
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("persist question for abc failed")))
+		gomega.Expect(c.session.Question).To(gomega.BeNil())
+		gomega.Expect(c.closed).NotTo(gomega.BeNil())
+		gomega.Expect(c.closed.QuestionID).To(gomega.Equal("toolu_01"))
+		gomega.Expect(c.closed.By).To(gomega.Equal(ObservedClosedByRejected))
+		// A refused park leaves no waiter behind: a resolvable entry here would
+		// let a later answer land against a question the record already closed.
+		// Peek reports a forgotten request as a zero value rather than an error,
+		// so an empty Question is the observable.
+		left, peekErr := s.pending.Peek("req-1")
+		gomega.Expect(peekErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(left.Question.RequestID).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("keeps the last close across the next park", func() {

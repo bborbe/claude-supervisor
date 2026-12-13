@@ -50,6 +50,22 @@ func (o Ownership) Describe() string {
 	return fmt.Sprintf("session %s, loop %s", o.Session, o.Loop)
 }
 
+// OwnershipPageLister is the part of vault-api the ownership resolution reads:
+// one kind's rows across every vault the local instance serves, each carrying
+// the session id vault-api parsed from its page.
+//
+// It is `ListAll`, not `ListVault`: `?vault=` is a `/tasks`-only filter, and
+// `/goals` and `/topics` refuse it with 400 `unknown_filter`, which the client
+// wraps as ErrVaultAPIUnavailable. The vault filter is therefore applied here,
+// over VaultAPIRow.Vault.
+//
+// Declared where it is used, for the same reason VaultScopedTaskLister is
+// (pkg/terminal_task_vaultapi.go): a call only this resolver makes must not force
+// a method onto every test fake in the tree.
+type OwnershipPageLister interface {
+	ListAll(ctx context.Context, kind string) ([]VaultAPIRow, error)
+}
+
 // OwnershipProbes is the injectable surface the resolutions read. A nil field is
 // filled from DefaultOwnershipProbes.
 type OwnershipProbes struct {
@@ -60,6 +76,9 @@ type OwnershipProbes struct {
 	// Registration resolves a session id to its subject and branch. nil uses
 	// ManagerRegistration.
 	Registration func(sessionID string) (subject, branch, reason string)
+	// PageLister answers the session id a subject's page records. nil uses the
+	// local vault-api.
+	PageLister OwnershipPageLister
 }
 
 // DefaultOwnershipProbes wires the probes the daemon already runs.
@@ -68,6 +87,7 @@ func DefaultOwnershipProbes() OwnershipProbes {
 		SessionVerdict: NewSessionLivenessProbe(SessionLivenessScript),
 		LoopState:      NewLoopStateProbe(NewInProcessManagerLiveness()),
 		Registration:   ManagerRegistration,
+		PageLister:     VaultAPIClientFromEnv(DefaultVaultAPIURL),
 	}
 }
 
@@ -193,16 +213,20 @@ func OfSession(
 
 // OfPage resolves the manager a goal or topic page records, reading that
 // subject's loop.
+//
+// sessionID is the TYPED fact: vault-api parsed the page, and this module never
+// sees its text. It is "" when the page records no manager, which is the
+// no-session answer — a different fact from "the page could not be read", which
+// never reaches here.
 func OfPage(
 	ctx context.Context,
 	probes OwnershipProbes,
-	fm string,
+	sessionID string,
 	subject string,
 	branch string,
 	vault string,
 ) Ownership {
 	probes = probes.withDefaults()
-	sessionID := ownership.PageSessionID(fm)
 	loop, detail := runLoopState(ctx, probes, subject, branch, vault)
 	session := SessionVerdictNone
 	if sessionID != "" {
@@ -223,6 +247,9 @@ func (p OwnershipProbes) withDefaults() OwnershipProbes {
 	}
 	if p.Registration == nil {
 		p.Registration = defaults.Registration
+	}
+	if p.PageLister == nil {
+		p.PageLister = defaults.PageLister
 	}
 	return p
 }
@@ -255,4 +282,203 @@ func runLoopState(
 		return LoopStateUnreadable, ""
 	}
 	return state, detail
+}
+
+// handsUpReasons are the cannot-tell reasons whose CAUSE proves no keeper is
+// running, so the goal→topic walk may continue. loop-unarmed is a hole, not a
+// keeper; loop-wrong-branch is a record on another tier. Everything else stops
+// the walk — loop-sleeping is deliberately not running and will re-arm, and the
+// failed reads are the case "never hand over on a failed read" exists for.
+var handsUpReasons = []string{"loop-unarmed", "loop-wrong-branch"}
+
+// OfSubject resolves a subject named by the caller, reading its page and its
+// loop.
+//
+// "Could not read it" is cannot-tell, never not-owner, at both hops: not-owner
+// licenses handing the subject to another keeper, so answering it because a
+// folder or page would not open is precisely the second writer this module
+// withholds. Only a page that was READ and records no session is not-owner
+// (no-session), and only a folder that is genuinely absent is a known absence.
+func OfSubject(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+	topicsDir string,
+) Ownership {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" {
+		loop, _ := runLoopState(ctx, probes, subject, branch, vault)
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", why}
+	}
+	if path == "" {
+		loop, detail := runLoopState(ctx, probes, subject, branch, vault)
+		verdict, reason := VerdictOf(SessionVerdictNone, loop)
+		if detail == "" {
+			detail = fmt.Sprintf("no page for %s under %s", subject, branch)
+		}
+		own := Ownership{verdict, reason, SessionVerdictNone, loop, "", detail}
+		if branch == "goal" {
+			return goalFallback(ctx, probes, vault, subject, own, topicsDir)
+		}
+		return own
+	}
+	sessionID, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if why != "" {
+		loop, _ := runLoopState(ctx, probes, subject, branch, vault)
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", why}
+	}
+	own := OfPage(ctx, probes, sessionID, subject, branch, vault)
+	if branch == "goal" {
+		return goalFallback(ctx, probes, vault, subject, own, topicsDir)
+	}
+	return own
+}
+
+// goalFallback returns the goal's own answer, or the declaring topic's when the
+// goal has no live manager. The walk is goal manager → declaring topic → fleet,
+// and it stops at the first live tier.
+//
+// A goal manager that owns keeps the goal even when no topic manager is running
+// at all — that is the partial tree the operator made first-class, and it is why
+// the goal page is read before the topic rather than after it.
+//
+// cannot-tell falls through only when its cause proves no keeper is running
+// (handsUpReasons). Every other cannot-tell is an unmeasurable or
+// deliberately-not-running manager, and walking up would hand the subject to a
+// second keeper over a manager that may be live.
+func goalFallback(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goal string,
+	own Ownership,
+	topicsDir string,
+) Ownership {
+	if own.IsOwner() {
+		return own
+	}
+	if own.IsCannotTell() && !containsString(handsUpReasons, own.Reason) {
+		return own
+	}
+	topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+	if why != "" {
+		return Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, own.Loop, "", why}
+	}
+	if topic != "" {
+		return OfSubject(ctx, probes, vault, topic, "topic", topicsDir, "")
+	}
+	return own
+}
+
+// PageOwnership returns the subject's OWN page verdict, with no fallback walk.
+//
+// OfSubject(branch="goal") answers with the declaring topic when the goal's own
+// manager does not own, so it cannot tell a caller WHICH rung answered. The
+// keeper resolver needs that distinction, so it reads the page directly and
+// walks the rungs itself.
+//
+// A missing page is still an Ownership, never nil: a keeper walk must record
+// that rung so the caller can NAME the dangling link it walked past. A page that
+// exists but cannot be read is cannot-tell/page-unreadable, with the path in
+// detail.
+//
+// ⚠️ An unreadable FOLDER is NOT the same answer here: the source reads it as
+// `verdict_of(NONE, loop)` with the reason in detail — usually not-owner when
+// the loop is readable — because this helper only reports the rung, and the
+// keeper walk is what decides whether to continue. The port matches that.
+func PageOwnership(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+) Ownership {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" || path == "" {
+		loop, detail := runLoopState(ctx, probes, subject, branch, vault)
+		verdict, reason := VerdictOf(SessionVerdictNone, loop)
+		d := why
+		if d == "" {
+			d = detail
+		}
+		if d == "" {
+			d = fmt.Sprintf("no page for %s under %s", subject, branch)
+		}
+		return Ownership{verdict, reason, SessionVerdictNone, loop, "", d}
+	}
+	sessionID, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if why != "" {
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
+	}
+	return OfPage(ctx, probes, sessionID, subject, branch, vault)
+}
+
+// vaultAPIPageSessionID returns the session id vault-api records for the page at
+// path, or a reason that fact could not be read.
+//
+// vault-api owns the frontmatter parse. This module asks for the typed fact and
+// never sees the page text, so the four spellings of "no id" (`""`, `[]`, `null`,
+// `~`) are folded by the index rather than here.
+//
+// ⚠️ A page that exists on disk but has no row is NOT "no session". An index that
+// has not caught up, or that skipped a page it could not parse, is not evidence
+// that the page records none — and not-owner is the answer that licenses a second
+// keeper. It is page-unreadable, the same direction every other failed read in
+// this file takes.
+func vaultAPIPageSessionID(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	path string,
+	branch string,
+) (string, string) {
+	rows, err := probes.PageLister.ListAll(ctx, branch)
+	if err != nil {
+		return "", fmt.Sprintf("vault-api could not list %s rows (%v)", branch, err)
+	}
+	name := vaultAPIName(vault)
+	want := vaultRelativePath(vault, path)
+	for _, row := range rows {
+		// The vault filter is client-side because /goals and /topics refuse a
+		// `vault` query parameter; two vaults may hold a page of the same name.
+		if row.Vault != name {
+			continue
+		}
+		if filepath.ToSlash(row.Path) != want {
+			continue
+		}
+		return row.SessionID, ""
+	}
+	return "", fmt.Sprintf("%s has no row in the vault-api index", path)
+}
+
+// vaultAPIName is the vault NAME vault-api serves, derived from the vault the
+// caller passed.
+//
+// Callers hand this module a vault directory (`ownership.Locate` joins its
+// subject folders under it), while the index is keyed by the registered name.
+// Both spellings resolve to the same value: a directory is named after its
+// vault, and `filepath.Base` of a bare name is that name.
+func vaultAPIName(vault string) string {
+	return filepath.Base(filepath.Clean(vault))
+}
+
+// vaultRelativePath is the page path as the index reports it — relative to the
+// vault root, slash-separated.
+//
+// A `directory` override outside the vault cannot be expressed relative to it;
+// the absolute path is returned unchanged, which matches no row and therefore
+// answers page-unreadable rather than a guess.
+func vaultRelativePath(vault string, path string) string {
+	rel, err := filepath.Rel(vault, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
 }
