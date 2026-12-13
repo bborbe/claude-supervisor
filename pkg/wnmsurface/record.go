@@ -9,8 +9,15 @@
 // two scripts share: fleet-board does not merely import who-needs-me, it calls nine
 // of its functions. Each symbol here answers the same question as its Python
 // counterpart and is proved against goldens captured from that counterpart, never
-// from Go output — see `testdata/wnmsurface/capture.py`.
+// from Go output. The capture harness itself (`testdata/wnmsurface/capture.py`)
+// lands with the `WeztermPanes` chunk, because it reads that chunk's committed
+// `wezterm cli list` listing.
 package wnmsurface
+
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Record is one attention row, in the shape who-needs-me classifies.
 //
@@ -39,8 +46,65 @@ type Record struct {
 	// store — the log is not liveness-filtered, so a consumer must not treat it as
 	// the store's own verdict.
 	Replayed bool `json:"replayed"`
-	// TS is the row's own timestamp, used only for ordering.
-	TS int64 `json:"ts"`
+	// TS is the row's own timestamp, used only for ordering. It is a float
+	// because that is what the reference produces: `_parse_ts` returns
+	// `datetime.timestamp()`, and `_transcript_mtime` returns
+	// `os.path.getmtime` — an int64 field would fail to decode every real row.
+	TS float64 `json:"ts"`
+}
+
+// UnmarshalJSON decodes a row the way the reference reads one.
+//
+// Two fields are wider than their Go types suggest, and both would fail on real
+// data if decoded naively:
+//
+//   - `pane` is stringified by the Python — every reader does
+//     `str(rec.get("pane"))` — so a numeric pane id or a pane object must not
+//     abort the decode. This accepts a string, a number, or an object carrying
+//     `pane_id`, and renders each the way `str(...)` would.
+//   - `ts` is epoch seconds as a float (see TS), so it is decoded into float64
+//     rather than an integer.
+func (r *Record) UnmarshalJSON(data []byte) error {
+	type plain Record
+	var raw struct {
+		plain
+		Pane json.RawMessage `json:"pane"`
+	}
+	raw.plain = plain(*r)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	pane, err := stringifyPane(raw.Pane)
+	if err != nil {
+		return err
+	}
+	*r = Record(raw.plain)
+	r.Pane = pane
+	return nil
+}
+
+// stringifyPane renders a `pane` value the way Python's `str()` does for the
+// shapes the writers emit. An absent or null value is "", which IsLive reads as
+// "this row owns no pane".
+func stringifyPane(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text, nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err == nil {
+		return number.String(), nil
+	}
+	var object map[string]interface{}
+	if err := json.Unmarshal(raw, &object); err == nil {
+		if id, ok := object["pane_id"]; ok {
+			return fmt.Sprint(id), nil
+		}
+	}
+	return "", nil
 }
 
 // Config carries the roots the surface reads.
