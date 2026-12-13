@@ -87,3 +87,33 @@ var _ = ginkgo.Describe("the defer helpers", func() {
 		gomega.Expect(deferteardown.SectionLinks(body, "## Tasks")).To(gomega.Equal([]string{"A", "D"}))
 	})
 })
+
+var _ = ginkgo.Describe("the liveness verdict", func() {
+	ginkgo.It("reads the verdict from stderr as well as stdout", func() {
+		live, known := deferteardown.LivenessWord("LIVE\n", "")
+		gomega.Expect(live).To(gomega.BeTrue())
+		gomega.Expect(known).To(gomega.BeTrue())
+
+		// ⚠️ ABSENT goes to STDERR. Reading stdout alone would call this unknown and block the
+		// whole tree — a silent no-teardown that looks like caution.
+		live, known = deferteardown.LivenessWord("", "ABSENT no such session\n")
+		gomega.Expect(live).To(gomega.BeFalse())
+		gomega.Expect(known).To(gomega.BeTrue(), "a dead session must be known dead")
+	})
+
+	ginkgo.It("reports unknown for anything it cannot classify", func() {
+		for _, pair := range [][2]string{
+			{"", ""}, {"", "AMBIGUOUS two matches"}, {"UNKNOWN", ""}, {"garbage", "noise"},
+		} {
+			live, known := deferteardown.LivenessWord(pair[0], pair[1])
+			gomega.Expect(live).To(gomega.BeFalse(), "%v", pair)
+			gomega.Expect(known).To(gomega.BeFalse(), "%v", pair)
+		}
+	})
+
+	ginkgo.It("prefers stdout over stderr when both carry text", func() {
+		live, known := deferteardown.LivenessWord("LIVE", "ABSENT")
+		gomega.Expect(live).To(gomega.BeTrue(), "stdout wins")
+		gomega.Expect(known).To(gomega.BeTrue())
+	})
+})

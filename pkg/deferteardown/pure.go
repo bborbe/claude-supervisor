@@ -66,3 +66,31 @@ func SectionLinks(body, heading string) []string {
 	}
 	return out
 }
+
+// LivenessWord reads `liveness-oracle.py --check`'s verdict.
+//
+// ⚠️ **Only `LIVE` goes to stdout; `ABSENT`, `AMBIGUOUS` and `UNKNOWN` go to STDERR.** Reading
+// stdout alone turns every dead session into `unknown` and blocks the whole tree — a silent
+// no-teardown that looks like caution. The fallback to stderr is the whole point of this
+// function.
+//
+// The second return is whether the answer is *known*: `LIVE` and `ABSENT` are verdicts, anything
+// else is "could not tell", which the caller must not treat as alive or dead.
+func LivenessWord(stdout, stderr string) (live, known bool) {
+	text := strings.TrimSpace(stdout)
+	if text == "" {
+		text = strings.TrimSpace(stderr)
+	}
+	word := ""
+	if fields := strings.Fields(text); len(fields) > 0 {
+		word = fields[0]
+	}
+	switch word {
+	case "LIVE":
+		return true, true
+	case "ABSENT":
+		return false, true
+	default:
+		return false, false
+	}
+}
