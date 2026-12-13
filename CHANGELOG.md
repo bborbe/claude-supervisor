@@ -9,7 +9,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * PATCH version when you make backwards-compatible bug fixes.
 
 
-## Unreleased
+## v0.479.1
 
 - fix: **a flagged row whose closer declares no `⏰ Ends:` is held instead of reopened every tick.** The park gate covered only a closer that names an observable, so a row whose last session wrote a plain closer reopened on the resume-delay clock with nothing changed: measured 2026-11-19 over 1516 ticks in the pre-migration wrapper, five row keys recurred in consecutive `rows=` lists, the busiest four times in 15 minutes, on a 17.1 MB event stream. Such a row is now held under `held-no-park` — outside the `parked-on-*` family — until its session's `events.jsonl` size or its task page's `# Progress` hash differs from the baseline, or `noDeclarationHold` (one hour) has elapsed. `Opened` deletes the baseline so the reopen's own closer is absorbed by the next sighting instead of reading as movement; `Evaluate` mirrors the verdict without writing; a task row in execution with an open box is left to the progress-stall gate, which also escalates. Change set: `pkg/parked_closer.go`, `pkg/parked_baseline.go`, `pkg/parked_gate.go`, `pkg/parked_gate_test.go`, `pkg/openable_waiting_on.go`, `docs/parked-waits.md`, `CHANGELOG.md`. Task: 7b1f3c02-6a4e-4d21-9f88-2c5b7e0a91d4
 
