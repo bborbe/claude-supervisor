@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.481.0
 
 - feat: **the two liveness probes the topic tier and the round-readings leg read answer from the in-process oracle, so `session-liveness.py` no longer runs at tick time.** `NewInProcessSessionLivenessProbe` builds the same `OracleRequest` the `/liveness/oracle` route builds — registry, heartbeat store, process table, cluster marker, transcript — and maps the oracle's five states onto the words `SessionVerdict` speaks (`live`/`absent`/`unknown`/`ambiguous`/`malformed`), so `not-live` is the oracle's measured ABSENT and nothing else can reach it. `NewInProcessLiveSessionNamesProbe` answers the roster from the registry's live entries' names; an unreadable registry is `readable=false`, never an empty roster. ⚠️ **The mapping is total over `AllLivenessStates` and fails closed to `unknown`:** a state added without a word answers UNKNOWN, never ABSENT, because ABSENT is the one verdict that authorises a resume. ⚠️ **A nil or unreadable source degrades to `unknown`, never `absent`** — the oracle's own rule — and the tests pin it: an empty registry with no heartbeat store and no process table answers UNKNOWN, not ABSENT. Change set: `pkg/liveness_probe_inprocess.go`, `pkg/liveness_probe_inprocess_test.go`, `pkg/ownership_resolve.go`, `main_keepalive.go`, `main_subcmd_round_readings.go`, `CHANGELOG.md`. Task: 3e8680ff-28b7-4a5d-a26c-58a0badfe598
 
