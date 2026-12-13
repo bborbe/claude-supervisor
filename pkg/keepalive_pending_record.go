@@ -21,6 +21,13 @@ import (
 // a slow-starting resume, short enough that a dead one does not linger).
 const DefaultPendingRecordMaxAge = 45 * time.Minute
 
+// PendingKindRestartDeferral marks a record whose act (a keep-alive restart) hit a
+// busy composer. Its drain RE-ATTEMPTS the restart rather than recording a resume,
+// and it is keyed distinctly so it never overwrites a pending resume record for
+// the same session — a session just resumed and then wedged is exactly this
+// population.
+const PendingKindRestartDeferral = "restart-deferral"
+
 // PendingRecord is one session awaiting its LATER-TICK `--record-resume`.
 //
 // ⚠️ **The record cannot happen in the tick that acts.** A session opened this
@@ -52,6 +59,15 @@ type PendingRecord struct {
 	// DROPS an entry older than its max age whose id still does not read live —
 	// a resume that never came up must not sit on disk and be re-checked forever.
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// Key is this record's store key. A restart deferral is keyed distinctly so it
+// cannot overwrite a pending resume record for the same session.
+func (r PendingRecord) Key() string {
+	if r.Kind == PendingKindRestartDeferral {
+		return r.SessionID + "-" + PendingKindRestartDeferral
+	}
+	return r.SessionID
 }
 
 // PendingRecordStore persists pending records ACROSS ticks and across a daemon
@@ -90,7 +106,7 @@ func (s *pendingRecordDir) Add(ctx context.Context, record PendingRecord) error 
 	if err != nil {
 		return errors.Wrapf(ctx, err, "marshal pending record %s failed", record.SessionID)
 	}
-	path := s.path(record.SessionID)
+	path := s.path(record.Key())
 	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		return errors.Wrapf(ctx, err, "write pending record %s failed", path)
 	}
@@ -127,11 +143,11 @@ func (s *pendingRecordDir) List(ctx context.Context) ([]PendingRecord, error) {
 	return records, nil
 }
 
-// Remove deletes the pending record for a session. A missing file is not an error
-// — the record was already drained.
-func (s *pendingRecordDir) Remove(ctx context.Context, sessionID string) error {
-	if err := os.Remove(s.path(sessionID)); err != nil && !os.IsNotExist(err) {
-		return errors.Wrapf(ctx, err, "remove pending record %s failed", sessionID)
+// Remove deletes the pending record for a store key. A missing file is not an
+// error — the record was already drained.
+func (s *pendingRecordDir) Remove(ctx context.Context, key string) error {
+	if err := os.Remove(s.path(key)); err != nil && !os.IsNotExist(err) {
+		return errors.Wrapf(ctx, err, "remove pending record %s failed", key)
 	}
 	return nil
 }
@@ -199,7 +215,7 @@ func DrainPendingRecords(
 		// Stale first: an entry whose id never read live within maxAge is dropped,
 		// not retried forever.
 		if maxAge > 0 && now.Now().Time().Sub(entry.CreatedAt) > maxAge {
-			if removeErr := store.Remove(ctx, entry.SessionID); removeErr != nil {
+			if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {
 				return recorded, stale, removeErr
 			}
 			stale++
@@ -215,10 +231,78 @@ func DrainPendingRecords(
 		if recordErr := record(ctx, entry); recordErr != nil {
 			return recorded, stale, errors.Wrapf(ctx, recordErr, "record pending resume %s failed", entry.SessionID)
 		}
-		if removeErr := store.Remove(ctx, entry.SessionID); removeErr != nil {
+		if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {
 			return recorded, stale, removeErr
 		}
 		recorded++
 	}
 	return recorded, stale, nil
+}
+
+// DrainRestartDeferrals re-attempts every pending restart deferral whose composer
+// was busy when the act first ran, and removes the record on success. A record
+// still hitting a busy composer has its CreatedAt refreshed and is kept for a
+// later tick; any other act error is returned so the entry stays on disk and the
+// next tick retries. A successful re-attempt emits
+// `action=drain-pending result=restarted id=<uuid>` — the line SC2 reads to prove
+// the STORE path drained it, distinct from the act path's own result line.
+//
+// `restart` performs the act; it receives the record so the caller can rebuild the
+// decision from the subject fields.
+func DrainRestartDeferrals(
+	ctx context.Context,
+	store PendingRecordStore,
+	restart func(ctx context.Context, pending PendingRecord) error,
+	maxAge time.Duration,
+	now libtime.CurrentDateTimeGetter,
+	logf func(line string),
+) (restarted int, err error) {
+	if store == nil {
+		return 0, errors.New(ctx, "restart drain has no pending-record store")
+	}
+	if restart == nil {
+		return 0, errors.New(ctx, "restart drain has no restart action")
+	}
+	if now == nil {
+		return 0, errors.New(ctx, "restart drain has no clock")
+	}
+	pending, err := store.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range pending {
+		if entry.Kind != PendingKindRestartDeferral {
+			continue
+		}
+		// A deferral whose tick never runs again is dropped after maxAge; one the
+		// tick keeps re-attempting is refreshed below and bounded by the 72 h hand-off.
+		if maxAge > 0 && now.Now().Time().Sub(entry.CreatedAt) > maxAge {
+			if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {
+				return restarted, removeErr
+			}
+			continue
+		}
+		if restartErr := restart(ctx, entry); restartErr != nil {
+			if AsComposerBusy(restartErr) {
+				// Still busy: refresh so a persistently wedged pane is not dropped at
+				// maxAge, and keep the record for the next tick.
+				refreshed := entry
+				refreshed.CreatedAt = now.Now().Time()
+				if addErr := store.Add(ctx, refreshed); addErr != nil {
+					return restarted, errors.Wrapf(ctx, addErr, "refresh restart deferral %s failed", entry.SessionID)
+				}
+				continue
+			}
+			return restarted, errors.Wrapf(ctx, restartErr, "drain restart deferral %s failed", entry.SessionID)
+		}
+		if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {
+			return restarted, removeErr
+		}
+		if logf != nil {
+			logf(JobLine(KeepaliveJobName, "drain-pending",
+				"result", string(KeepaliveResultRestarted), "id", entry.SessionID))
+		}
+		restarted++
+	}
+	return restarted, nil
 }

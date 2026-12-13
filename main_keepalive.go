@@ -309,10 +309,39 @@ func newKeepaliveJob(
 	procedures := newKeepaliveProcedures(filtered, registry, base, topicLister, taskLister, act, hold, claim, store, tabs, paneResolver, now, logf)
 
 	return &pkg.KeepaliveJob{
-		PreSteps:   []func(context.Context) error{newPendingDrain(registry, store, now)},
+		PreSteps: []func(context.Context) error{
+			newPendingDrain(registry, store, now),
+			newRestartDeferralDrain(act, store, now, logf),
+		},
 		Procedures: procedures,
 		Logf:       logf,
 	}, nil
+}
+
+// newRestartDeferralDrain is the pre-step that re-attempts a restart whose pane
+// composer was busy when the act first ran. It is a PreStep, not a procedure,
+// because the deferral is work owed from a PRIOR tick — the same shape as the
+// pending-resume drain beside it. A successful re-attempt logs
+// `action=drain-pending result=restarted id=<uuid>`.
+func newRestartDeferralDrain(
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+	store pkg.PendingRecordStore,
+	now libtime.CurrentDateTimeGetter,
+	logf func(string),
+) func(context.Context) error {
+	return func(ctx context.Context) error {
+		restart := func(ctx context.Context, pending pkg.PendingRecord) error {
+			return act(ctx, "restart", pkg.LapsedManagerDecision{
+				Verdict:   "restart",
+				SessionID: pending.SessionID,
+				VaultPath: pending.Vault,
+				Name:      pending.Task,
+				Branch:    pending.Branch,
+			})
+		}
+		_, err := pkg.DrainRestartDeferrals(ctx, store, restart, pkg.DefaultPendingRecordMaxAge, now, logf)
+		return err
+	}
 }
 
 // newKeepaliveProcedures wires the seven keep-alive procedures.
