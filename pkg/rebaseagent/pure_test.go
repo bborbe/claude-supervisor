@@ -104,3 +104,45 @@ func prOf(m map[string]any) rebaseagent.PullRequest {
 		Mergeable:        field("mergeable"),
 	}
 }
+
+var _ = ginkgo.Describe("the rebase gates", func() {
+	ginkgo.It("passes and fails the placement assertion correctly", func() {
+		under := "## Unreleased\n\n- new bullet\n\n## v1\n\n- old\n"
+		gomega.Expect(rebaseagent.GatePlacement(under, []string{"- new bullet"})).To(gomega.BeEmpty())
+
+		folded := "## v1\n\n- new bullet\n"
+		gomega.Expect(rebaseagent.GatePlacement(folded, []string{"- new bullet"})).To(
+			gomega.ContainSubstring("sits under: ## v1"))
+
+		missing := "## Unreleased\n\n- other\n"
+		gomega.Expect(rebaseagent.GatePlacement(missing, []string{"- new bullet"})).To(
+			gomega.ContainSubstring("MISSING: - new bullet"))
+	})
+
+	ginkgo.It("counts a duplicate Unreleased even when the heading diff is silent", func() {
+		duplicate := "## Unreleased\n\n- a\n\n## Unreleased\n\n- b\n"
+		gomega.Expect(rebaseagent.GateHeadingGuard("")).To(gomega.BeEmpty(),
+			"an auto-merged fold changes no heading, so probe 2 prints nothing")
+		gomega.Expect(rebaseagent.GateSingleUnreleased(duplicate)).To(gomega.ContainSubstring("2 `## Unreleased` headings"))
+		gomega.Expect(rebaseagent.GateSingleUnreleased("## Unreleased\n- a\n")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("matches a removed bullet with two hyphens, not one", func() {
+		diff := "--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n-- - dropped bullet\n+- added\n"
+		gomega.Expect(rebaseagent.GateDroppedBullet(diff)).To(gomega.ContainSubstring("dropped 1 bullet(s)"))
+		// A removed line that is NOT a bullet must not be counted.
+		gomega.Expect(rebaseagent.GateDroppedBullet("--- a/CHANGELOG.md\n- a normal line\n")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("guards headings, size and noop", func() {
+		gomega.Expect(rebaseagent.GateHeadingGuard("+## Unreleased\n")).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.GateHeadingGuard("+## v1.2.3\n")).To(gomega.ContainSubstring("heading guard"))
+		gomega.Expect(rebaseagent.GateSize(10, 2, 5, 0)).To(gomega.ContainSubstring("additions over"))
+		gomega.Expect(rebaseagent.GateSize(1, 9, 0, 5)).To(gomega.ContainSubstring("files over"))
+		gomega.Expect(rebaseagent.GateSize(1, 1, 5, 5)).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.GateNoop("0")).To(gomega.ContainSubstring("no commits ahead"))
+		gomega.Expect(rebaseagent.GateNoop("3")).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.GateLinear("abc123 Merge branch")).To(gomega.ContainSubstring("merge commits present"))
+		gomega.Expect(rebaseagent.GateLinear("")).To(gomega.BeEmpty())
+	})
+})
