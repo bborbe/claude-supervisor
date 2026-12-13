@@ -307,6 +307,13 @@ class InputTests(unittest.TestCase):
         )
         self.assertNotEqual(before, self.fx.digest())
 
+    def test_objective_page_moves(self):
+        """The module docstring claims objective-page coverage; exercise it."""
+        self.fx.write_page(self.fx.objectives, "O", fm="stated_share: '35.0%'\n")
+        before = self.fx.digest()
+        self.fx.write_page(self.fx.objectives, "O", fm="stated_share: '40.0%'\n")
+        self.assertNotEqual(before, self.fx.digest())
+
     def test_topic_goals_section_moves(self):
         self.fx.write_page(self.fx.topics, "T", body="## Goals\n[[G]]\n")
         before = self.fx.digest()
@@ -319,6 +326,13 @@ class InputTests(unittest.TestCase):
         self.fx.write_plan("Weekly", "2026-W50", "## Plan\nB\n")
         self.assertNotEqual(before, self.fx.digest())
 
+    def _write_arm(self, subject, sid):
+        """The live producer's shape: the INTERVAL in `.cadence`, the id in `.session`."""
+        with open(os.path.join(self.fx.manager, f"{subject}.cadence"), "w") as fh:
+            fh.write("900\n")
+        with open(os.path.join(self.fx.manager, f"{subject}.session"), "w") as fh:
+            fh.write(f"{sid}\n")
+
     def test_manager_record_moves(self):
         """The manager term must move on the RECORD, not on the registry.
 
@@ -326,8 +340,7 @@ class InputTests(unittest.TestCase):
         term: a digest that only reacted to registry membership would pass a
         registry-only test and miss a manager stand-down entirely.
         """
-        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
-            fh.write("sid\n1700000000\n")
+        self._write_arm("goal--g", "sid")
         records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
         before = self.fx.digest(records=records)
         with open(os.path.join(self.fx.manager, "goal--g.stopped"), "w") as fh:
@@ -336,13 +349,35 @@ class InputTests(unittest.TestCase):
 
     def test_manager_sleeping_moves(self):
         """`.sleeping` is a hold `manager-liveness --state` classifies, so it must move."""
-        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
-            fh.write("sid\n1700000000\n")
+        self._write_arm("goal--g", "sid")
         records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
         before = self.fx.digest(records=records)
         with open(os.path.join(self.fx.manager, "goal--g.sleeping"), "w") as fh:
             fh.write("")
         self.assertNotEqual(before, self.fx.digest(records=records))
+
+    def test_manager_liveness_reads_the_session_file(self):
+        """`live` must come from `.session`, not `.cadence`.
+
+        The live producer writes the interval to `.cadence` and the id to `.session`;
+        a reader that took `.cadence`'s first line as the id would read `900`, never
+        match a live session, and pin `live=0` forever — so a stale-cadence re-arm
+        could never move the digest. A session that goes from dead to alive must move
+        it, with `.cadence` unchanged.
+        """
+        self._write_arm("goal--g", "sid")
+        before = self.fx.digest(records=[{"sessionId": "other", "pid": 1, "degraded": False}])
+        after = self.fx.digest(records=[{"sessionId": "sid", "pid": 1, "degraded": False}])
+        self.assertNotEqual(before, after)
+
+    def test_manager_interval_alone_does_not_move(self):
+        """The `.cadence` interval is not an input any reading acts on — it must not fire."""
+        self._write_arm("goal--g", "sid")
+        records = [{"sessionId": "sid", "pid": 1, "degraded": False}]
+        before = self.fx.digest(records=records)
+        with open(os.path.join(self.fx.manager, "goal--g.cadence"), "w") as fh:
+            fh.write("600\n")
+        self.assertEqual(before, self.fx.digest(records=records))
 
     def test_dismissal_moves(self):
         before = self.fx.digest()
@@ -499,10 +534,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("park: ", err)
 
     def test_saved_then_unchanged_reports_nochange(self):
-        self.run_gate("--save")
+        self.run_gate()            # check -> CHANGE, writes pending
+        self.run_gate("--save")    # promotes the pending digest
         rc, out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_NOCHANGE)
         self.assertEqual(out.strip(), "NOCHANGE")
+
+    def test_save_with_no_pending_refuses(self):
+        """A `--save` with no prior `--check` has nothing authorised to promote.
+
+        Re-collecting here would record the post-readings state as seen, so the next
+        round could skip a state the readings never rendered — the stale-skip class.
+        """
+        rc, out, err = self.run_gate("--save")
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertEqual(out, "")
+        self.assertIn("no pending", err)
 
     def test_check_then_save_records_the_check_digest(self):
         """A `--save` that re-derived would mark an input that moved mid-round as seen.
@@ -515,6 +562,20 @@ class CliTests(unittest.TestCase):
         self.run_gate("--save")  # must promote A, not re-derive B
         rc, _out, _err = self.run_gate()
         self.assertEqual(rc, self.mod.EXIT_CHANGE)
+
+    def test_save_ignores_a_stale_pending(self):
+        """A crashed round's pending must never be promoted as this round's baseline.
+
+        The pending carries its own check time; one older than the bound is ignored, the
+        baseline is not advanced, and the file is cleared so it cannot be picked up later.
+        """
+        self.run_gate("--save")  # establish a baseline
+        with open(self.state + ".pending", "w", encoding="utf-8") as fh:
+            json.dump({"digest": "deadbeef", "checked_at": "2020-01-01T00:00:00+00:00"}, fh)
+        rc, _out, err = self.run_gate("--save")
+        self.assertEqual(rc, self.mod.EXIT_NOCHANGE)
+        self.assertIn("stale pending", err)
+        self.assertFalse(os.path.exists(self.state + ".pending"))
 
     def test_a_refused_probe_is_a_failure(self):
         def boom():
@@ -549,10 +610,21 @@ class CliTests(unittest.TestCase):
                 self.assertIn("no readable stored digest", out)
 
     def test_frozen_crossing_forces_change_on_an_unchanged_tree(self):
-        self.run_gate("--save")
+        self.run_gate()            # check -> CHANGE, writes pending
+        self.run_gate("--save")    # promote the pending digest
         rc, out, _err = self.run_gate("--frozen-crossing")
         self.assertEqual(rc, self.mod.EXIT_CHANGE)
         self.assertIn("frozen-file threshold", out)
+
+    def test_unwritable_state_dir_is_exit_2(self):
+        """An unwritable state dir is a refusal (exit 2), never a traceback."""
+        blocker = os.path.join(self.tmp.name, "blocker")
+        open(blocker, "w").close()
+        self.state = os.path.join(blocker, "state.json")
+        rc, out, err = self.run_gate()
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertEqual(out, "")
+        self.assertIn("refused", err)
 
     def test_unreadable_tasks_dir_is_a_failure_with_nothing_on_stdout(self):
         argv = [

@@ -124,6 +124,11 @@ EXIT_NOCHANGE = 0
 EXIT_CHANGE = 10
 EXIT_FAILED = 2
 
+#: How long a `--check`'s pending digest stays promotable. A check→save pair lives
+#: inside one round (minutes); a pending older than this is a crashed round's
+#: leftover and must never be recorded as the baseline.
+PENDING_MAX_AGE = 30 * 60
+
 TERMINAL_STATUSES = ("completed", "aborted")
 #: Frontmatter keys whose value churns on every write without changing any reading.
 CHURN_FM_KEYS = ("metrics_sessions", "progress_hash", "updated", "last_updated")
@@ -330,10 +335,15 @@ def _plan_terms(vault: str, day: datetime) -> list[str]:
 def _manager_terms(records: list[dict]) -> list[str]:
     """Manager-liveness state as subject → (armed, stopped, sleeping).
 
-    ⚠️ The `.cadence` file carries an epoch the arm rewrites every round; hashing its
-    content would fire the gate on every manager tick. The first line is the session id,
-    and its LIVENESS — not merely its presence — is the armed fact `unarmed-goals` and
-    `keeper-census` read; a cadence naming a dead session is stale, not armed. `.sleeping`
+    ⚠️ The session id lives in `<slug>.session`, NOT in `.cadence`: the Go producer
+    writes the declared INTERVAL to `.cadence` (`"%d\\n"`) and the id to `.session`
+    (`pkg/managerliveness/commands.go` § arm). Reading the id from `.cadence` yields
+    the interval — never a live session — so `live` would be 0 for every subject and a
+    stale-cadence re-arm (the exact stale-skip class this digest exists to catch) would
+    never move the gate. The armed fact `unarmed-goals` and `keeper-census` read is the
+    `.session` id's LIVENESS, not its mere presence; a cadence naming a dead session is
+    stale, not armed. Neither file's raw content is hashed — only the derived `live` bit
+    — so a re-arm that keeps the same live session does not fire the gate. `.sleeping`
     is a hold `manager-liveness --state` classifies, so it moves the census too.
     """
     if not os.path.isdir(MANAGER_STATE):
@@ -342,7 +352,9 @@ def _manager_terms(records: list[dict]) -> list[str]:
     subjects: dict[str, dict] = {}
     for name in sorted(os.listdir(MANAGER_STATE)):
         if name.endswith(".cadence"):
-            subjects.setdefault(name[: -len(".cadence")], {})["cadence"] = os.path.join(
+            subjects.setdefault(name[: -len(".cadence")], {})["cadence"] = True
+        elif name.endswith(".session"):
+            subjects.setdefault(name[: -len(".session")], {})["session"] = os.path.join(
                 MANAGER_STATE, name
             )
         elif name.endswith(".stopped"):
@@ -353,9 +365,9 @@ def _manager_terms(records: list[dict]) -> list[str]:
     for subject in sorted(subjects):
         record = subjects[subject]
         live = 0
-        if "cadence" in record:
-            first = (_read(record["cadence"]).splitlines() or [""])[0].strip().strip("'\"")
-            live = 1 if first and first in alive else 0
+        if record.get("cadence") and "session" in record:
+            sid = _read(record["session"]).strip().strip("'\"")
+            live = 1 if sid and sid in alive else 0
         stopped = 1 if record.get("stopped") else 0
         sleeping = 1 if record.get("sleeping") else 0
         terms.append(
@@ -622,16 +634,46 @@ def _write_pending(state: str, digest: str) -> None:
     """
     os.makedirs(os.path.dirname(state), exist_ok=True)
     with open(_pending_path(state), "w", encoding="utf-8") as fh:
-        fh.write(digest)
+        json.dump(
+            {
+                "digest": digest,
+                "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            },
+            fh,
+            sort_keys=True,
+        )
+        fh.write("\n")
 
 
-def _pending_digest(state: str) -> str | None:
+def _pending_digest(state: str, now: datetime | None = None) -> str | None:
+    """The digest the last `--check` computed, or `None` when absent, unreadable or STALE.
+
+    ⚠️ **A stale pending is a crashed round's leftover, and promoting it records a
+    digest THIS round's readings never authorised** — the next round would then skip a
+    state nothing rendered. A pending older than `PENDING_MAX_AGE` is therefore ignored,
+    never promoted.
+    """
     try:
         with open(_pending_path(state), encoding="utf-8") as fh:
-            value = fh.read().strip()
+            raw = fh.read()
     except OSError:
         return None
-    return value or None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    digest = data.get("digest")
+    if not isinstance(digest, str) or not digest:
+        return None
+    checked_at = _parse_dt(str(data.get("checked_at", "")))
+    if checked_at is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if (now - checked_at).total_seconds() > PENDING_MAX_AGE:
+        return None
+    return digest
 
 
 def _clear_pending(state: str) -> None:
@@ -686,28 +728,34 @@ def main(argv: list[str]) -> int:
         return EXIT_FAILED
 
     if args.save:
-        # Promote the digest the `--check` invocation computed. A hand-run `--save` with
-        # no pending check re-collects, but the step's check→save pair always uses the
-        # check-time digest so an input that moved during the readings is not marked seen.
+        # Promote the digest the `--check` invocation computed. With no pending check
+        # there is nothing authorised to promote, so `--save` REFUSES rather than
+        # re-collecting — a re-collect would record a state the readings never rendered.
         digest = _pending_digest(state)
         basis = "check-time digest"
         if digest is None:
-            try:
-                terms = collect_inputs(
-                    args.tasks_dir,
-                    vault,
-                    now_dt,
-                    plugin_root=args.plugin_root,
-                    alerts_script=args.alerts_script,
-                )
-            except Exception as exc:  # noqa: BLE001 - a refusal, never a skip
+            if os.path.exists(_pending_path(state)):
+                # A pending that exists but is STALE is a crashed round's leftover:
+                # promoting it (or re-collecting in its place) would record a state
+                # this round never checked. Advance nothing; the next round's
+                # `--check` re-authorises the readings.
                 print(
-                    f"fleet-readings-gate: refused: {type(exc).__name__}: {exc}",
+                    "save: stale pending ignored — baseline not advanced",
                     file=sys.stderr,
                 )
-                return EXIT_FAILED
-            digest = digest_of(terms)
-            basis = f"{len(terms)} terms"
+                _clear_pending(state)
+                return EXIT_NOCHANGE
+            # ⚠️ No pending at all means the `--check` did not complete (it failed
+            # open). Re-collecting here would record the POST-readings state as seen,
+            # so the next round could skip a state those readings never rendered — the
+            # exact stale-skip class this gate exists to remove. Refuse instead; the
+            # next round's `--check` re-authorises the readings.
+            print(
+                "save: refused — no pending digest (the --check did not complete); "
+                "baseline not advanced",
+                file=sys.stderr,
+            )
+            return EXIT_FAILED
         _save(state, digest, basis)
         _clear_pending(state)
         print("saved")
@@ -727,7 +775,13 @@ def main(argv: list[str]) -> int:
 
     digest = digest_of(terms)
     basis = f"{len(terms)} terms"
-    _write_pending(state, digest)
+    try:
+        _write_pending(state, digest)
+    except OSError as exc:
+        # An unwritable state dir is a refusal on the documented exit-2 contract, never
+        # a traceback — the step treats exit 2 as fail-open and takes the readings.
+        print(f"fleet-readings-gate: refused: cannot write pending digest: {exc}", file=sys.stderr)
+        return EXIT_FAILED
     stored = _stored_digest(state)
 
     if stored is None:
