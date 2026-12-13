@@ -140,6 +140,11 @@ func Plan(rows []Row, live map[string]bool, caller string) []Row {
 // list item under a key, or an indented child), and reading it as a key would invent fields the
 // page never declared. A page with no frontmatter returns an empty map and the whole text as its
 // body — never an error, because a page without frontmatter is a page, not a failure.
+//
+// A nested line is **folded into its parent key's value** rather than dropped, so a list key
+// reads as its items: `topics:` followed by `- '[[AI Character Studio]]'` gives
+// `fm["topics"] == "[[AI Character Studio]]"`. Without the fold a list key reads as an empty
+// string and the topic discovery that matches on `topics:` would never match anything.
 func Frontmatter(text string) (map[string]string, string) {
 	if !strings.HasPrefix(text, "---\n") {
 		return map[string]string{}, text
@@ -150,17 +155,46 @@ func Frontmatter(text string) (map[string]string, string) {
 	}
 	end += 4
 	fm := map[string]string{}
+	current := ""
 	for _, line := range strings.Split(text[4:end], "\n") {
 		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-") {
+			if current == "" {
+				continue
+			}
+			item := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
+			item = strings.Trim(item, `'"`)
+			if item != "" {
+				fm[current] = strings.TrimSpace(fm[current] + " " + item)
+			}
 			continue
 		}
 		key, value, found := strings.Cut(line, ":")
 		if !found {
 			continue
 		}
-		fm[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `'"`)
+		current = strings.TrimSpace(key)
+		fm[current] = strings.Trim(strings.TrimSpace(value), `'"`)
 	}
 	return fm, text[end+4:]
+}
+
+// LinkTargets is the wikilink targets in a frontmatter value, trimmed.
+func LinkTargets(value string) []string {
+	var out []string
+	for _, match := range linkPattern.FindAllStringSubmatch(value, -1) {
+		out = append(out, strings.TrimSpace(match[1]))
+	}
+	return out
+}
+
+// NamesTopic reports whether a `topics:` value names the topic.
+func NamesTopic(value, topic string) bool {
+	for _, target := range LinkTargets(value) {
+		if target == topic {
+			return true
+		}
+	}
+	return false
 }
 
 // SubjectDirs are the vault directories each subject kind lives in.
@@ -194,12 +228,61 @@ type TreeNode struct {
 	ParentGoals map[string]bool
 }
 
+// topicGoals is a topic's member subjects: the `## Goals` links plus every goal whose frontmatter
+// `topics:` names the topic, each name once.
+//
+// The order is declared-first so a `## Goals` task link (a topic may name a task directly) keeps
+// its place ahead of the frontmatter-only goals.
+func topicGoals(
+	name, body string,
+	find func(kind, name string) string,
+	readPage func(path string) (map[string]string, string),
+	listPages func(kind string) []string,
+) []string {
+	declared := SectionLinks(body, "## Goals")
+	seen := make(map[string]bool, len(declared))
+	out := make([]string, 0, len(declared))
+	for _, link := range declared {
+		if seen[link] {
+			continue
+		}
+		seen[link] = true
+		out = append(out, link)
+	}
+	if listPages == nil {
+		return out
+	}
+	for _, candidate := range listPages("goal") {
+		if seen[candidate] {
+			continue
+		}
+		path := find("goal", candidate)
+		if path == "" {
+			continue
+		}
+		fm, _ := readPage(path)
+		if NamesTopic(fm["topics"], name) {
+			seen[candidate] = true
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
 // BuildTree is the subject's tree: every non-terminal page carrying a `claude_session_id`,
 // deduped by session. Liveness is not read here.
+//
+// ⚠️ **A topic's goals are found two ways, and both are load-bearing.** The `## Goals` links are
+// the declared membership; a goal whose frontmatter `topics:` names the topic is a member too,
+// and it is exactly the case that goes unclosed when only the links are read — measured
+// 2026-12-13, the VYRMA song goal kept a live manager working through a whole-topic park because
+// it is tagged in frontmatter and never listed under `## Goals`. A goal found both ways is in the
+// tree once. A nil listPages disables the frontmatter half.
 func BuildTree(
 	vaultRoot, branch, name string,
 	find func(kind, name string) string,
 	readPage func(path string) (map[string]string, string),
+	listPages func(kind string) []string,
 ) []TreeNode {
 	type raw struct {
 		tier, page, sid, parent string
@@ -232,7 +315,7 @@ func BuildTree(
 		goalTasks(name, add("goal", name, "goal-manager", ""))
 	case "topic":
 		body := add("topic", name, "topic-manager", "")
-		for _, link := range SectionLinks(body, "## Goals") {
+		for _, link := range topicGoals(name, body, find, readPage, listPages) {
 			if find("goal", link) != "" {
 				goalTasks(link, add("goal", link, "goal-manager", ""))
 			} else if find("task", link) != "" {
@@ -267,6 +350,16 @@ func BuildTree(
 // Closed are the verdicts that count as a successful close.
 var Closed = map[string]bool{"closed": true, "would-close": true, "unanchored-closed": true}
 
+// KeptVerdict is a row left up on purpose: shared with a parent outside this park that is still
+// active. It is not a failure, and it must not block the tiers above it.
+const KeptVerdict = "kept"
+
+// Settled are the verdicts that leave nothing blocking: a close, a would-close, or a deliberate
+// keep.
+func Settled(verdict string) bool {
+	return Closed[verdict] || verdict == KeptVerdict
+}
+
 // Result is one row of the teardown's report.
 type Result struct {
 	SessionID string
@@ -289,6 +382,7 @@ func Teardown(
 	rows []Row,
 	live map[string]bool,
 	caller string,
+	keep map[string]bool,
 	dryRun bool,
 	closer func(sid string, dryRun bool) (string, string),
 ) []Result {
@@ -296,6 +390,17 @@ func Teardown(
 	upUnder := map[string]bool{}
 	anyUp := false
 	for _, row := range Plan(rows, live, caller) {
+		// ⚠️ **A kept row is deliberately up and blocks nothing.** It is shared with a parent
+		// outside this park that is still active, so closing it would stop another subject's
+		// work; but its goal manager above it must still close, because the worker does not
+		// depend on that manager. Counting it as `anyUp` would strand every tier above it.
+		if keep[row.Page] {
+			results = append(results, Result{
+				SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
+				Verdict: KeptVerdict, Detail: "kept — shared with another parent",
+			})
+			continue
+		}
 		if row.Kind == "goal-manager" && upUnder[row.Page] {
 			results = append(results, Result{
 				SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
