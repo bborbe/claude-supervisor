@@ -235,11 +235,12 @@ func ApplyUnregisteredParks(
 	cfg Config,
 	tasks []Task,
 	feed map[string]FeedRecord,
+	records []FeedRecord,
 	registry map[string]RegistryRecord,
 	now time.Time,
 	parkSeconds int,
 ) {
-	gc := parkGateContext(tasks, feed)
+	gc := parkGateContext(tasks, records)
 	for i := range tasks {
 		sid := tasks[i].Session
 		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid], gc)
@@ -251,11 +252,11 @@ func ApplyUnregisteredParks(
 
 // parkGateContext carries the pane set and the task-status lookup the gate
 // predicate needs at the parks pass.
-func parkGateContext(tasks []Task, feed map[string]FeedRecord) GateContext {
-	records := make([]FeedRecord, 0, len(feed))
-	for _, rec := range feed {
-		records = append(records, rec)
-	}
+//
+// The pane set is built from the full record list, not from the collapsed feed:
+// the reference derives it from the records it read, and a pane whose gate record
+// lost the one-per-session collapse is invisible to names_peer_gate otherwise.
+func parkGateContext(tasks []Task, records []FeedRecord) GateContext {
 	status := make(map[string]string, len(tasks))
 	for _, task := range tasks {
 		if task.Session != "" {

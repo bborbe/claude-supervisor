@@ -199,6 +199,22 @@ func (p *PaneRef) UnmarshalJSON(raw []byte) error {
 // and only for sessions the primary did not cover. An unreachable store is not an
 // error: it falls through to the event log.
 func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRecord, error) {
+	feed, _, err := ReadFeedRecords(ctx, cfg, now)
+	return feed, err
+}
+
+// ReadFeedRecords is ReadFeed plus every record it considered, before the
+// one-per-session collapse.
+//
+// The reference derives its open-pane set from that full list, not from the
+// collapsed feed, so a caller building a GateContext needs the same population —
+// otherwise a pane whose gate record lost the collapse is invisible to
+// names_peer_gate.
+func ReadFeedRecords(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
 	byItem := make(map[string]FeedRecord, len(events))
 	for _, rec := range events {
@@ -206,6 +222,7 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 	}
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
+	all := make([]FeedRecord, 0, len(events))
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
 	if ok {
@@ -214,24 +231,27 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 			if !keep {
 				continue
 			}
+			all = append(all, rec)
 			keepRecord(out, rec)
 			covered[rec.SessionID] = true
 		}
 		for _, rec := range events {
 			if rec.Kind == "idle" {
+				all = append(all, rec)
 				keepRecord(out, rec)
 			}
 		}
 	} else {
 		for _, rec := range events {
 			rec.Replayed = true
+			all = append(all, rec)
 			keepRecord(out, rec)
 			covered[rec.SessionID] = true
 		}
 	}
 
-	mergeLegacyNeeds(cfg.FeedDir, out, covered)
-	return out, nil
+	all = append(all, mergeLegacyNeeds(cfg.FeedDir, out, covered)...)
+	return out, all, nil
 }
 
 // storeItems reads the attention store. Only a 200 is a read; every failure is
@@ -332,11 +352,14 @@ func foldEventLog(path string) []FeedRecord {
 
 // mergeLegacyNeeds merges the legacy `<sid>.needs.json` snapshot for sessions the
 // primary source did not cover.
-func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) {
+// mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
+// cover into out, and returns them so the caller's full-record list stays complete.
+func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) []FeedRecord {
 	entries, err := os.ReadDir(feedDir)
 	if err != nil {
-		return
+		return nil
 	}
+	merged := make([]FeedRecord, 0)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".needs.json") {
 			continue
@@ -353,7 +376,9 @@ func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[str
 			continue
 		}
 		keepRecord(out, rec)
+		merged = append(merged, rec)
 	}
+	return merged
 }
 
 // keepRecord keeps one record per session, preferring a raised gate.
