@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package mcpversiongap
+
+import (
+	"strconv"
+	"strings"
+)
+
+// ParseLsofListeners is the pids listening, from `lsof -nP -iTCP:<port> -sTCP:LISTEN`, in order.
+//
+// ⚠️ **The pid is the SECOND field, and the header is skipped by SHAPE, not by position.**
+// `awk 'NR==2{print $2}'` works only because a one-pid listener emits exactly one row; a
+// dual-stack listener emits two rows for one pid, and a second process sharing the port emits two
+// pids. Reading the whole output and requiring a numeric second field keeps both cases
+// answerable instead of silently taking whichever row happened to be second.
+func ParseLsofListeners(text string) []int {
+	var pids []int
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			continue
+		}
+		seen := false
+		for _, existing := range pids {
+			if existing == pid {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// BuildInfo is the `go version -m` reading.
+type BuildInfo struct {
+	Go       string
+	Module   string
+	Version  string
+	Revision string
+	VCSTime  string
+}
+
+// ParseBuildInfo is the `go version -m` reading: module, version, revision.
+//
+// ⚠️ **`mod` carries a real version when the binary was built from a module version, and
+// `(devel)` when it was built from a working tree** — the two are kept distinct, because only the
+// first can ever equal a tag. Folding them would make a working-tree build read as a release.
+func ParseBuildInfo(text string) BuildInfo {
+	var info BuildInfo
+	for index, line := range strings.Split(text, "\n") {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if index == 0 {
+			if at := strings.LastIndex(line, ": "); at >= 0 {
+				info.Go = strings.TrimSpace(line[at+2:])
+				continue
+			}
+		}
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "path":
+			info.Module = fields[1]
+		case "mod":
+			if len(fields) >= 3 {
+				info.Module = fields[1]
+				info.Version = fields[2]
+			}
+		case "build":
+			key, value, found := strings.Cut(fields[1], "=")
+			if !found {
+				continue
+			}
+			switch key {
+			case "vcs.revision":
+				info.Revision = value
+			case "vcs.time":
+				info.VCSTime = value
+			}
+		}
+	}
+	return info
+}

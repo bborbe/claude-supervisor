@@ -124,3 +124,28 @@ var _ = ginkgo.Describe("the reading", func() {
 		gomega.Expect(state).To(gomega.Equal(mcpversiongap.StateUnread))
 	})
 })
+
+var _ = ginkgo.Describe("the output parsers", func() {
+	ginkgo.It("reads every listener pid, not just the second row", func() {
+		// A dual-stack listener emits two rows for ONE pid; the header is not numeric.
+		text := "COMMAND PID USER\nmcp 4242 me\nmcp 4242 me\nother 5151 me\n"
+		gomega.Expect(mcpversiongap.ParseLsofListeners(text)).To(gomega.Equal([]int{4242, 5151}),
+			"deduped, and the header skipped by shape rather than position")
+		gomega.Expect(mcpversiongap.ParseLsofListeners("COMMAND PID USER\n")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps a module version distinct from a working-tree build", func() {
+		release := "go: go1.25.0\npath\tgithub.com/bborbe/x/cmd/y\nmod\tgithub.com/bborbe/x\tv1.2.3\th1:abc\nbuild\tvcs.revision=deadbeef\nbuild\tvcs.time=2026-01-01T00:00:00Z\n"
+		info := mcpversiongap.ParseBuildInfo(release)
+		gomega.Expect(info.Go).To(gomega.Equal("go1.25.0"))
+		gomega.Expect(info.Module).To(gomega.Equal("github.com/bborbe/x"))
+		gomega.Expect(info.Version).To(gomega.Equal("v1.2.3"))
+		gomega.Expect(info.Revision).To(gomega.Equal("deadbeef"))
+		gomega.Expect(info.VCSTime).To(gomega.Equal("2026-01-01T00:00:00Z"))
+
+		working := "path\tgithub.com/bborbe/x\nmod\tgithub.com/bborbe/x\t(devel)\t\n"
+		info = mcpversiongap.ParseBuildInfo(working)
+		gomega.Expect(info.Version).To(gomega.Equal("(devel)"),
+			"a working-tree build keeps its own version, which can never equal a tag")
+	})
+})
