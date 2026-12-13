@@ -1,0 +1,153 @@
+{
+  "read_gates": [
+    {
+      "label": "one-gate",
+      "stdin": "{\"gates\": [{\"owner\": \"session-a\", \"text\": \"answer it\", \"session\": \"session-b\"}]}",
+      "kind": "ok",
+      "value": [
+        {
+          "owner": "session-a",
+          "text": "answer it",
+          "session": "session-b"
+        }
+      ]
+    },
+    {
+      "label": "empty-sweep",
+      "stdin": "{\"gates\": []}",
+      "kind": "ok",
+      "value": []
+    },
+    {
+      "label": "two-gates",
+      "stdin": "{\"gates\": [{\"owner\": \"a\", \"text\": \"one\", \"session\": \"s1\"}, {\"owner\": \"b\", \"text\": \"two\", \"session\": \"s2\"}]}",
+      "kind": "ok",
+      "value": [
+        {
+          "owner": "a",
+          "text": "one",
+          "session": "s1"
+        },
+        {
+          "owner": "b",
+          "text": "two",
+          "session": "s2"
+        }
+      ]
+    },
+    {
+      "label": "alphabetical-keys",
+      "stdin": "{\"gates\": [{\"owner\": \"o\", \"session\": \"s\", \"text\": \"t\"}]}",
+      "kind": "ok",
+      "value": [
+        {
+          "owner": "o",
+          "session": "s",
+          "text": "t"
+        }
+      ]
+    },
+    {
+      "label": "broken-json",
+      "stdin": "{not json",
+      "kind": "exit",
+      "message": "notify-gate: stdin is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+    },
+    {
+      "label": "empty-stdin",
+      "stdin": "",
+      "kind": "exit",
+      "message": "notify-gate: stdin is not valid JSON: Expecting value: line 1 column 1 (char 0)"
+    },
+    {
+      "label": "list-top-level",
+      "stdin": "[1, 2]",
+      "kind": "exit",
+      "message": "notify-gate: stdin must be an object with a `gates` list, got list -- the call is '{\"gates\": [{\"owner\": \"...\", \"text\": \"...\"}]}'"
+    },
+    {
+      "label": "string-top-level",
+      "stdin": "\"hello\"",
+      "kind": "exit",
+      "message": "notify-gate: stdin must be an object with a `gates` list, got str -- the call is '{\"gates\": [{\"owner\": \"...\", \"text\": \"...\"}]}'"
+    },
+    {
+      "label": "null-top-level",
+      "stdin": "null",
+      "kind": "exit",
+      "message": "notify-gate: stdin must be an object with a `gates` list, got NoneType -- the call is '{\"gates\": [{\"owner\": \"...\", \"text\": \"...\"}]}'"
+    },
+    {
+      "label": "number-top-level",
+      "stdin": "7",
+      "kind": "exit",
+      "message": "notify-gate: stdin must be an object with a `gates` list, got int -- the call is '{\"gates\": [{\"owner\": \"...\", \"text\": \"...\"}]}'"
+    },
+    {
+      "label": "no-gates-key",
+      "stdin": "{\"other\": []}",
+      "kind": "exit",
+      "message": "notify-gate: stdin has no `gates` key. Pass an explicit {\"gates\": []} for a clean sweep -- a missing key is a typo, and reading it as empty would silently prune every open gate."
+    },
+    {
+      "label": "gates-null",
+      "stdin": "{\"gates\": null}",
+      "kind": "exit",
+      "message": "notify-gate: `gates` must be a list, got NoneType"
+    },
+    {
+      "label": "gates-object",
+      "stdin": "{\"gates\": {\"a\": 1}}",
+      "kind": "exit",
+      "message": "notify-gate: `gates` must be a list, got dict"
+    },
+    {
+      "label": "gates-string",
+      "stdin": "{\"gates\": \"nope\"}",
+      "kind": "exit",
+      "message": "notify-gate: `gates` must be a list, got str"
+    },
+    {
+      "label": "gate-not-object",
+      "stdin": "{\"gates\": [\"nope\"]}",
+      "kind": "exit",
+      "message": "notify-gate: each gate must be an object, got str: \"nope\""
+    },
+    {
+      "label": "gate-number",
+      "stdin": "{\"gates\": [7]}",
+      "kind": "exit",
+      "message": "notify-gate: each gate must be an object, got int: 7"
+    },
+    {
+      "label": "missing-owner",
+      "stdin": "{\"gates\": [{\"text\": \"t\", \"session\": \"s\"}]}",
+      "kind": "exit",
+      "message": "notify-gate: a gate is missing `owner`: {\"text\": \"t\", \"session\": \"s\"} -- each gate needs {\"owner\": \"...\", \"text\": \"...\", \"session\": \"...\"}, where `session` is the BLOCKED session and not the escalating one. It is the only key that resolves the store item, so without it the gate loses cross-layer dedup."
+    },
+    {
+      "label": "missing-text",
+      "stdin": "{\"gates\": [{\"owner\": \"o\", \"session\": \"s\"}]}",
+      "kind": "exit",
+      "message": "notify-gate: a gate is missing `text`: {\"owner\": \"o\", \"session\": \"s\"} -- each gate needs {\"owner\": \"...\", \"text\": \"...\", \"session\": \"...\"}, where `session` is the BLOCKED session and not the escalating one. It is the only key that resolves the store item, so without it the gate loses cross-layer dedup."
+    },
+    {
+      "label": "missing-session",
+      "stdin": "{\"gates\": [{\"owner\": \"o\", \"text\": \"t\"}]}",
+      "kind": "exit",
+      "message": "notify-gate: a gate is missing `session`: {\"owner\": \"o\", \"text\": \"t\"} -- each gate needs {\"owner\": \"...\", \"text\": \"...\", \"session\": \"...\"}, where `session` is the BLOCKED session and not the escalating one. It is the only key that resolves the store item, so without it the gate loses cross-layer dedup."
+    },
+    {
+      "label": "empty-owner",
+      "stdin": "{\"gates\": [{\"owner\": \"\", \"text\": \"t\", \"session\": \"s\"}]}",
+      "kind": "exit",
+      "message": "notify-gate: a gate is missing `owner`: {\"owner\": \"\", \"text\": \"t\", \"session\": \"s\"} -- each gate needs {\"owner\": \"...\", \"text\": \"...\", \"session\": \"...\"}, where `session` is the BLOCKED session and not the escalating one. It is the only key that resolves the store item, so without it the gate loses cross-layer dedup."
+    },
+    {
+      "label": "null-text",
+      "stdin": "{\"gates\": [{\"owner\": \"o\", \"text\": null, \"session\": \"s\"}]}",
+      "kind": "exit",
+      "message": "notify-gate: a gate is missing `text`: {\"owner\": \"o\", \"text\": null, \"session\": \"s\"} -- each gate needs {\"owner\": \"...\", \"text\": \"...\", \"session\": \"...\"}, where `session` is the BLOCKED session and not the escalating one. It is the only key that resolves the store item, so without it the gate loses cross-layer dedup."
+    }
+  ]
+}

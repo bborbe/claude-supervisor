@@ -1,0 +1,89 @@
+{
+  "valid_session_id": [
+    {
+      "in": "abc",
+      "out": true
+    },
+    {
+      "in": "a.b-c_d",
+      "out": true
+    },
+    {
+      "in": "0abc",
+      "out": true
+    },
+    {
+      "in": "-abc",
+      "out": false
+    },
+    {
+      "in": ".abc",
+      "out": false
+    },
+    {
+      "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "out": true
+    },
+    {
+      "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "out": false
+    },
+    {
+      "in": "",
+      "out": false
+    },
+    {
+      "in": "a b",
+      "out": false
+    },
+    {
+      "in": "\u00fcmlaut",
+      "out": false
+    },
+    {
+      "in": "a/b",
+      "out": false
+    }
+  ],
+  "dedup_key_with_nonce": [
+    {
+      "label": "with-tool-use",
+      "session": "sid-1",
+      "question": "what now?",
+      "tool_use_id": "tool-abc",
+      "out": "worker-question:7d20ea33afb641eb70e689c8f8eb5f9a"
+    },
+    {
+      "label": "no-tool-use",
+      "session": "sid-1",
+      "question": "what now?",
+      "tool_use_id": "",
+      "out": "worker-question:235eb1d3c87e944a75a022fc23e88840"
+    },
+    {
+      "label": "blank-tool-use",
+      "session": "sid-1",
+      "question": "what now?",
+      "tool_use_id": "   ",
+      "out": "worker-question:235eb1d3c87e944a75a022fc23e88840"
+    },
+    {
+      "label": "different-question",
+      "session": "sid-1",
+      "question": "other?",
+      "tool_use_id": "tool-abc",
+      "out": "worker-question:f1f1e9fa9f223a33b24ed100c5c26516"
+    },
+    {
+      "label": "different-session",
+      "session": "sid-2",
+      "question": "what now?",
+      "tool_use_id": "tool-abc",
+      "out": "worker-question:f8fc0582611c39e2cd9ceb78d4417ab3"
+    }
+  ],
+  "dedup_key_no_nonce_pinned": {
+    "epoch": 1765620000,
+    "out": "worker-question:0ee4a815720ae8f833ee63c75782cac5"
+  }
+}
