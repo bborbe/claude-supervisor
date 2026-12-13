@@ -211,3 +211,26 @@ var _ = ginkgo.Describe("the git layer", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("git fetch timed out after 300s"))
 	})
 })
+
+var _ = ginkgo.Describe("the changelog delta", func() {
+	ginkgo.It("collects added bullets and exempts headings and blanks", func() {
+		diff := "--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n+- a new bullet\n+- another\n+## Unreleased\n+\n"
+		added, other := rebaseagent.ParseChangelogDelta(diff)
+		gomega.Expect(added).To(gomega.Equal([]string{"- a new bullet", "- another"}))
+		gomega.Expect(other).To(gomega.BeFalse(), "a heading and a blank are not content to reconstruct")
+	})
+
+	ginkgo.It("flags any other edit as unreconstructable", func() {
+		_, other := rebaseagent.ParseChangelogDelta("+some prose the branch added\n")
+		gomega.Expect(other).To(gomega.BeTrue())
+
+		_, other = rebaseagent.ParseChangelogDelta("--- a/CHANGELOG.md\n- a removed line\n")
+		gomega.Expect(other).To(gomega.BeTrue(), "a removal is an edit the reconstruction cannot reproduce")
+	})
+
+	ginkgo.It("returns no bullets for a diff that adds none", func() {
+		added, other := rebaseagent.ParseChangelogDelta("--- a/CHANGELOG.md\n+++ b/CHANGELOG.md\n")
+		gomega.Expect(added).To(gomega.BeEmpty())
+		gomega.Expect(other).To(gomega.BeFalse())
+	})
+})
