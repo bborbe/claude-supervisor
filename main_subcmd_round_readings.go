@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
@@ -139,16 +141,18 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	// nil seam turns every tracked row UNVERIFIED. That is a regression from the Python,
 	// which wired all three.
 	//
-	// Liveness execs `session-liveness.py --check`, the same instrument the Python
-	// loaded, for the same reason `pkg`'s own probe does: re-deriving it in Go would
-	// put two definitions of one judgement in the fleet.
+	// Liveness answers from the in-process oracle — the same registry, heartbeat
+	// store, process table and transcript tree the `/liveness/oracle` route reads —
+	// so one definition of the judgement serves both, with no Python at runtime.
 	projectsDir := os.Getenv("PROJECTS_DIR")
 	if projectsDir == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			projectsDir = filepath.Join(home, ".claude", "projects")
 		}
 	}
-	livenessProbe := pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	livenessProbe := pkg.NewInProcessSessionLivenessProbe(
+		pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime()),
+	)
 	livenessSeam := func(sessionIDs []string) string {
 		if len(sessionIDs) == 0 {
 			return roundreadings.LivenessUnknown
