@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	libtime "github.com/bborbe/time"
+)
+
+// OracleProbeSources bundles the inputs the in-process liveness oracle reads.
+//
+// A nil field is left out of the request, which the oracle treats as unreadable
+// for that source — never as "nothing is live". That direction is load-bearing:
+// ABSENT is the one verdict that authorises a resume, so a source that did not
+// run must never manufacture it.
+type OracleProbeSources struct {
+	Registry   SessionRegistry
+	Heartbeats HeartbeatReader
+	PS         PsReader
+	Cluster    OracleClusterSource
+	Transcript OracleTranscriptSource
+}
+
+// DefaultOracleProbeSources builds the sources from the daemon's own defaults.
+//
+// attentionURL is the attention-controller base URL the daemon was started
+// with; an empty value leaves the heartbeat store unreadable, which is safe —
+// the oracle then answers from the registry and the process table and never
+// answers ABSENT from a store it could not read.
+func DefaultOracleProbeSources(
+	attentionURL string,
+	now libtime.CurrentDateTimeGetter,
+) OracleProbeSources {
+	return OracleProbeSources{
+		Registry:   NewSessionRegistry(""),
+		Heartbeats: NewHeartbeatClient(attentionURL, nil),
+		PS:         NewPsReader(OraclePsTimeout),
+		Cluster:    NewClusterSource(ClusterHeartbeatDir(), ClusterReachabilityTTL, now),
+		Transcript: NewTranscriptSource(DefaultProjectsDir(), now),
+	}
+}
+
+// livenessWordByState maps the oracle's state to the word SessionVerdict speaks.
+//
+// It is a total map over AllLivenessStates; the probe answers UNKNOWN for any
+// state missing here, so adding a state without a case fails closed.
+var livenessWordByState = map[LivenessState]string{
+	LivenessLive:      SessionVerdictLive,
+	LivenessNotLive:   SessionVerdictAbsent,
+	LivenessUnknown:   SessionVerdictUnknown,
+	LivenessAmbiguous: SessionVerdictAmbiguous,
+	LivenessMalformed: SessionVerdictMalformed,
+}
+
+// NewInProcessSessionLivenessProbe answers one session's liveness word from the
+// in-process oracle, replacing the `session-liveness.py --check` exec.
+//
+// The word it returns is the oracle's own answer, not a second judgement: the
+// state→word mapping is the only translation, and `not-live` is the oracle's
+// measured ABSENT (it can only be reached by a measurement that ran).
+func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe {
+	return func(ctx context.Context, sessionID string) (string, error) {
+		if s.Registry == nil {
+			return SessionVerdictUnknown, nil
+		}
+		live, err := s.Registry.Live(ctx)
+		if err != nil {
+			return SessionVerdictUnknown, nil
+		}
+		rowsReadable := true
+		var storeRows []HeartbeatRow
+		if s.Heartbeats != nil {
+			read, rowsErr := s.Heartbeats.Rows(ctx)
+			if rowsErr != nil {
+				rowsReadable = false
+				storeRows = nil
+			} else {
+				storeRows = read
+			}
+		} else {
+			rowsReadable = false
+		}
+		rows := OracleRows(storeRows)
+		registry := OracleRegistry{
+			Readable: true,
+			Entries:  make(map[string]OracleEntry, len(live)),
+		}
+		for _, entry := range live {
+			alive := true
+			registry.Entries[entry.SessionID] = OracleEntry{Alive: &alive}
+		}
+		var storeLiveIDs []string
+		for _, row := range rows {
+			if row.Live != nil && *row.Live {
+				storeLiveIDs = append(storeLiveIDs, row.SessionID)
+			}
+		}
+		var reachable *bool
+		if s.Cluster != nil {
+			reachable = s.Cluster.Reachable(ctx)
+		}
+		holder := OracleHolderUnreadable
+		if s.PS != nil {
+			if table, tableErr := s.PS.Table(ctx); tableErr == nil {
+				holder, _ = NewHolderIndex(table).Lookup(table, sessionID)
+			}
+		}
+		var idle *time.Duration
+		if s.Transcript != nil {
+			idle = s.Transcript.Snapshot(ctx).Idle(sessionID)
+		}
+		verdict := OracleVerdict(OracleInput{
+			SessionID:        sessionID,
+			Rows:             rows,
+			Readable:         rowsReadable,
+			Registry:         registry,
+			StoreLiveIDs:     storeLiveIDs,
+			StoreReadable:    rowsReadable,
+			ClusterReachable: reachable,
+			Holder:           holder,
+			TranscriptIdle:   idle,
+		})
+		word := livenessWordByState[verdict.State]
+		if word == "" {
+			return SessionVerdictUnknown, nil
+		}
+		return word, nil
+	}
+}
+
+// NewInProcessLiveSessionNamesProbe answers the names LIVE sessions carry from
+// the registry, replacing `session-liveness.py --list --json`.
+//
+// ⚠️ An unreadable registry is `readable=false`, never an empty list: "no live
+// session carries this name" is the answer that licenses an open, so a failed
+// read must be undecidable rather than empty.
+func NewInProcessLiveSessionNamesProbe(registry SessionRegistry) LiveSessionNamesProbe {
+	return func(ctx context.Context) ([]string, bool, error) {
+		if registry == nil {
+			return nil, false, nil
+		}
+		entries, err := registry.Live(ctx)
+		if err != nil {
+			return nil, false, nil
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if name := strings.TrimSpace(entry.Name); name != "" {
+				names = append(names, name)
+			}
+		}
+		return names, true, nil
+	}
+}
