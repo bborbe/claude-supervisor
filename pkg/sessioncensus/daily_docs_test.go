@@ -39,7 +39,7 @@ var _ = ginkgo.Describe("daily-docs: the entry contract names its instruments an
 		ginkgo.Entry("the hand-run flag", "--session-census-daily-once"),
 		ginkgo.Entry("the insertion heading", "# Results"),
 		ginkgo.Entry("the activity bound", "120 s"),
-		ginkgo.Entry("the closer bound", "30 s"),
+		ginkgo.Entry("the closer is in-process", "in-process (`pkg/reapcloser`)"),
 		ginkgo.Entry("the page-read bound", "45 s"),
 		ginkgo.Entry("the compare-and-swap bound", "3 attempts"),
 		ginkgo.Entry("the census source", "in-process snapshot"),
