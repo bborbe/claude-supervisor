@@ -22,6 +22,12 @@ builds:
     # from the embedded module info (`go version -m`). See docs/releasing-*.md.
     ldflags:
       - -s -w
+    # Sign the Darwin binary after its last modification and BEFORE the archive is
+    # built, so the tar.gz, checksums.txt and the cask sha256 all describe the
+    # signed bytes. The Linux targets exit 0 inside the script.
+    hooks:
+      post:
+        - cmd: 'sh scripts/sign-darwin.sh "{{ .Target }}" "{{ .Path }}"'
 
 archives:
   - id: claude-wrapper
