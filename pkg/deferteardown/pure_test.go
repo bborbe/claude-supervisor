@@ -5,6 +5,7 @@
 package deferteardown_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -274,5 +275,32 @@ var _ = ginkgo.Describe("the close verdict", func() {
 		v, d = deferteardown.ClassifyClose("", "", 2, false)
 		gomega.Expect(v).To(gomega.Equal("error"))
 		gomega.Expect(d).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("the entry point", func() {
+	deps := func(out *bytes.Buffer) deferteardown.MainDeps {
+		return deferteardown.MainDeps{
+			Stdout: out, Stderr: &bytes.Buffer{},
+			Env: func(string) string { return "" },
+			Now: func() time.Time { return time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC) },
+		}
+	}
+
+	ginkgo.It("resolves a future bare time and refuses a past one", func() {
+		var out bytes.Buffer
+		gomega.Expect(deferteardown.Main([]string{"time", "19:00"}, deps(&out))).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("2026-12-13T19:00:00+00:00"))
+
+		out.Reset()
+		gomega.Expect(deferteardown.Main([]string{"time", "18:00"}, deps(&out))).To(gomega.Equal(1))
+		gomega.Expect(out.String()).To(gomega.HavePrefix("past-time\t"))
+	})
+
+	ginkgo.It("reports a missing session rather than resolving nothing", func() {
+		var out bytes.Buffer
+		gomega.Expect(deferteardown.Main([]string{"subject", "--vault-root", "/v"}, deps(&out))).To(
+			gomega.Equal(1))
+		gomega.Expect(out.String()).To(gomega.HavePrefix("no-session\t"))
 	})
 })
