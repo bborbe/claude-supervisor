@@ -41,6 +41,17 @@ func startTickJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) {
+	// The topic tier's liveness probes answer from the in-process oracle, not
+	// `session-liveness.py`. The sources are the daemon's own — the same registry,
+	// heartbeat store, process table and transcript tree the `/liveness/oracle`
+	// route reads — so one definition of liveness serves both.
+	keepaliveOracleSources = pkg.OracleProbeSources{
+		Registry:   pkg.NewSessionIdentityRegistry(""),
+		Heartbeats: heartbeats,
+		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
+		Cluster:    pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
+		Transcript: pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
+	}
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
@@ -634,8 +645,12 @@ func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch st
 // newTopicKeepaliveSessionProbe builds the liveness instrument the topic tier's
 // decision and its later-tick record both read. A package var so a fixture can
 // substitute a verdict without a live fleet.
+// keepaliveOracleSources is set once in startTickJobs, which is the only place
+// the daemon's registry, heartbeat store and clock are all in scope.
+var keepaliveOracleSources pkg.OracleProbeSources
+
 var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
-	return pkg.NewSessionLivenessProbe(pkg.SessionLivenessScript)
+	return pkg.NewInProcessSessionLivenessProbe(keepaliveOracleSources)
 }
 
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
@@ -651,7 +666,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
-		pkg.NewLiveSessionNamesProbe(pkg.SessionLivenessScript),
+		pkg.NewInProcessLiveSessionNamesProbeDefault(),
 	)
 	decider.Dir = dir
 	return decider

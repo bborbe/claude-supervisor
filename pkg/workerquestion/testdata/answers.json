@@ -1,0 +1,228 @@
+{
+ "answer_text": [
+  {
+   "in": "option: feat/a",
+   "out": "feat/a"
+  },
+  {
+   "in": "text:  hello ",
+   "out": "hello"
+  },
+  {
+   "in": "values: a, b",
+   "out": "a, b"
+  },
+  {
+   "in": "skip",
+   "out": ""
+  },
+  {
+   "in": "feat/a",
+   "out": "feat/a"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "Option: X",
+   "out": "X"
+  },
+  {
+   "in": null,
+   "out": ""
+  }
+ ],
+ "pick_options": [
+  {
+   "answer": "option: feat/a",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a"
+   ]
+  },
+  {
+   "answer": "option: FEAT/B",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/b"
+   ]
+  },
+  {
+   "answer": "values: feat/a, feat/c",
+   "multi": true,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a",
+    "feat/c"
+   ]
+  },
+  {
+   "answer": "values: feat/a, feat/c",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a"
+   ]
+  },
+  {
+   "answer": "option: feat/a, feat/c",
+   "multi": true,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a",
+    "feat/c"
+   ]
+  },
+  {
+   "answer": "do not use feat/b",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": []
+  },
+  {
+   "answer": "feat/a, not feat/b",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a"
+   ]
+  },
+  {
+   "answer": "not sure, feat/b",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/b"
+   ]
+  },
+  {
+   "answer": "option: a",
+   "multi": false,
+   "options": [
+    "a",
+    "b"
+   ],
+   "out": [
+    "a"
+   ]
+  },
+  {
+   "answer": "text: a",
+   "multi": false,
+   "options": [
+    "a",
+    "b"
+   ],
+   "out": [
+    "a"
+   ]
+  },
+  {
+   "answer": "I prefer use the cache here",
+   "multi": false,
+   "options": [
+    "use the cache",
+    "skip the cache"
+   ],
+   "out": [
+    "use the cache"
+   ]
+  },
+  {
+   "answer": "never use the cache",
+   "multi": false,
+   "options": [
+    "use the cache",
+    "skip the cache"
+   ],
+   "out": []
+  },
+  {
+   "answer": "nothing matches",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": []
+  },
+  {
+   "answer": "",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": []
+  },
+  {
+   "answer": "option: feat/b. feat/a is worse",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": [
+    "feat/a"
+   ]
+  },
+  {
+   "answer": "option: xfeat/a",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": []
+  },
+  {
+   "answer": "option: feat/a-extra",
+   "multi": false,
+   "options": [
+    "feat/a",
+    "feat/b",
+    "feat/c"
+   ],
+   "out": []
+  }
+ ]
+}
