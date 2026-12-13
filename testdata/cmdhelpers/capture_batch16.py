@@ -45,7 +45,7 @@ exit "${STUB_VAULT_CLI_EXIT:-0}"
 VAULT = "/tmp/stubvault/private-personal"
 
 
-def build_case(name, args, managers=None, seed=None, vault_cli_exit=0):
+def build_case(name, args, managers=None, seed=None, vault_cli_exit=0, held_out=False):
     root = tempfile.mkdtemp(prefix="taskclaim-")
     bindir = os.path.join(root, "bin")
     os.makedirs(bindir)
@@ -93,6 +93,7 @@ def build_case(name, args, managers=None, seed=None, vault_cli_exit=0):
         "stderr": proc.stderr,
         "exit": proc.returncode,
         "ledger_after": after,
+        "held_out": held_out,
     }
     shutil.rmtree(root, ignore_errors=True)
     return case
@@ -146,6 +147,10 @@ CASES = [
                                                   "worker_session_id": None,
                                                   "round": "r-1",
                                                   "claimed_at": "2026-12-13T10:00:00Z"}}}),
+    build_case("claim with no manager session id records null",
+               ["claim", "--vault", VAULT, "--task", "Some Task", "--manager", "Goal Manager",
+                "--goal", "A Goal", "--round", "r-1"],
+               managers={"A Goal": "Goal Manager"}, held_out=True),
     build_case("a vault path and a vault name key the same entry",
                ["claim", "--vault", "private-personal", "--task", "Some  Task ",
                 "--manager", "Goal Manager", "--manager-session-id", "aaaa-1111",
