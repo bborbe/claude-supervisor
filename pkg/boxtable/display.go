@@ -218,3 +218,59 @@ func CellURL(value string, link bool, jumpURL func(string) string) string {
 	}
 	return jumpURL(match[1])
 }
+
+// WeztermDirs are the directories a resolver child needs on PATH.
+var WeztermDirs = []string{"/Applications/WezTerm.app/Contents/MacOS"}
+
+// ChildEnv is the caller's environment plus WezTerm's own directory, when it exists.
+func ChildEnv(environ map[string]string, dirExists func(string) bool) map[string]string {
+	out := make(map[string]string, len(environ)+1)
+	for k, v := range environ {
+		out[k] = v
+	}
+	var extra []string
+	for _, dir := range WeztermDirs {
+		if dirExists(dir) {
+			extra = append(extra, dir)
+		}
+	}
+	if len(extra) > 0 {
+		path := out["PATH"]
+		if path != "" {
+			path += ":"
+		}
+		out["PATH"] = path + strings.Join(extra, ":")
+	}
+	return out
+}
+
+// SessionPane is one row of the service's session→pane answer.
+type SessionPane struct {
+	SessionID string
+	Pane      string
+}
+
+// PaneFor is the live pane for a session-id prefix, or "" — the endpoint's answer, no spawn.
+//
+// ⚠️ **An ambiguous prefix resolves to "" rather than the first match:** two sessions sharing a
+// prefix are not interchangeable, and a guessed pane links the operator to the wrong tab. A
+// failed read is "" too, which is what keeps a dead link impossible.
+//
+// ⚠️ **This rule is deliberately duplicated from `pkg/driveunverifiable`** — both read
+// `/api/1.0/who-needs-me` and both must apply the same ambiguity test. If they ever need to
+// diverge, the divergence is the signal that one of them is wrong.
+func PaneFor(sessions []SessionPane, sid8 string) string {
+	hits := make([]string, 0, 2)
+	for _, row := range sessions {
+		if !strings.HasPrefix(row.SessionID, sid8) {
+			continue
+		}
+		if pane := strings.TrimSpace(row.Pane); pane != "" {
+			hits = append(hits, pane)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0]
+	}
+	return ""
+}

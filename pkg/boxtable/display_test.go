@@ -155,3 +155,30 @@ var _ = ginkgo.Describe("the link policy", func() {
 		gomega.Expect(boxtable.CellURL("[abc123]", false, jump)).To(gomega.BeEmpty(), "link=false wins")
 	})
 })
+
+var _ = ginkgo.Describe("the resolver seams", func() {
+	ginkgo.It("appends WezTerm's dir to PATH only when it exists", func() {
+		present := boxtable.ChildEnv(map[string]string{"PATH": "/usr/bin"}, func(string) bool { return true })
+		gomega.Expect(present["PATH"]).To(gomega.HavePrefix("/usr/bin:"))
+		gomega.Expect(present["PATH"]).To(gomega.ContainSubstring("WezTerm"))
+
+		absent := boxtable.ChildEnv(map[string]string{"PATH": "/usr/bin"}, func(string) bool { return false })
+		gomega.Expect(absent["PATH"]).To(gomega.Equal("/usr/bin"))
+
+		// A missing PATH must not gain a leading separator.
+		empty := boxtable.ChildEnv(map[string]string{}, func(string) bool { return true })
+		gomega.Expect(empty["PATH"]).NotTo(gomega.HavePrefix(":"))
+	})
+
+	ginkgo.It("never guesses between two sessions sharing a prefix", func() {
+		rows := []boxtable.SessionPane{
+			{SessionID: "abc1", Pane: "p1"},
+			{SessionID: "abc2", Pane: "p2"},
+		}
+		gomega.Expect(boxtable.PaneFor(rows, "abc")).To(gomega.BeEmpty(), "ambiguous prefix")
+		gomega.Expect(boxtable.PaneFor(rows, "abc1")).To(gomega.Equal("p1"))
+		gomega.Expect(boxtable.PaneFor(rows, "zzz")).To(gomega.BeEmpty())
+		gomega.Expect(boxtable.PaneFor([]boxtable.SessionPane{{SessionID: "a", Pane: "  "}}, "a")).To(
+			gomega.BeEmpty(), "a blank pane is no pane")
+	})
+})
