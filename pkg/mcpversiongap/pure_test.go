@@ -5,6 +5,7 @@
 package mcpversiongap_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -326,5 +327,33 @@ var _ = ginkgo.Describe("the probe", func() {
 		reading := mcpversiongap.Probe(mcpversiongap.ProbeArgs{Port: 9000}, d)
 		gomega.Expect(reading.State).To(gomega.Equal(mcpversiongap.StateUnread))
 		gomega.Expect(reading.Error).To(gomega.ContainSubstring("name one with --pid"))
+	})
+})
+
+var _ = ginkgo.Describe("the entry point", func() {
+	deps := func(out *bytes.Buffer, state string) mcpversiongap.MainDeps {
+		return mcpversiongap.MainDeps{
+			Stdout: out, Stderr: &bytes.Buffer{},
+			Probe: func(mcpversiongap.ProbeArgs, mcpversiongap.ProbeDeps) mcpversiongap.Reading {
+				return mcpversiongap.Reading{State: state, Running: "v1.0.0", Released: "v1.0.0"}
+			},
+		}
+	}
+
+	ginkgo.It("returns the state's exit code", func() {
+		var out bytes.Buffer
+		gomega.Expect(mcpversiongap.Main(nil, deps(&out, mcpversiongap.StateAgreement))).To(gomega.Equal(0))
+		gomega.Expect(mcpversiongap.Main(nil, deps(&out, mcpversiongap.StateDivergent))).To(gomega.Equal(1))
+		gomega.Expect(mcpversiongap.Main(nil, deps(&out, mcpversiongap.StateUnread))).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("reads a missing dump as unread, never as a divergence", func() {
+		var out bytes.Buffer
+		d := deps(&out, mcpversiongap.StateAgreement)
+		d.ReadDump = func(string) (string, error) { return "", os.ErrNotExist }
+		code := mcpversiongap.Main([]string{"--build-info", "/nope"}, d)
+		gomega.Expect(code).To(gomega.Equal(2),
+			"exit 1 is the DIVERGENT code, so a typo'd path must not reach it")
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("MCP SERVER VERSION: unread"))
 	})
 })
