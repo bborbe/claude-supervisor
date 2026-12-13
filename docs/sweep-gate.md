@@ -62,7 +62,7 @@ a loop that never runs while its liveness record keeps reading healthy. Before t
 armed set existed that was every manager armed outside the configured list.
 
 The walk starts from the arm markers, and a subject is armed when all five hold.
-Each is read from a store the arm itself writes (`manager-liveness.py --arm` in
+Each is read from a store the arm itself writes (`claude-wrapper manager-liveness --arm` in
 `bborbe/claude-supervisor`):
 
 | Condition | Read from | Why |

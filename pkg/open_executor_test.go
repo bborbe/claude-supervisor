@@ -686,8 +686,17 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		// The terminal-task guard refuses.
 		f = newOpenExecutorFixture()
 		supervisor = &headlessSupervisor{}
-		server = &RosterToolServer{Supervisor: supervisor, Vaults: f.vaults}
 		id := openExecTestUUID(30)
+		server = &RosterToolServer{
+			Supervisor: supervisor,
+			Vaults:     f.vaults,
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				f.vaults.vaults[0].Name: {{
+					Title: "T", Status: "completed", SessionID: id,
+					Vault: f.vaults.vaults[0].Name,
+				}},
+			}},
+		}
 		writeOpenPage(f.dir, openTaskTestFolder, "T",
 			"role: agent", "status: completed", "claude_session_id: "+id)
 		deps = f.deps()
