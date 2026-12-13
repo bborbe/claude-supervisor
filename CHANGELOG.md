@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.485.1
+## Unreleased
 
 - fix: **a card whose worker exited with the park unanswered is closed on the delivery tick.** `BoardDelivery.tick` now withdraws a card whose subject session this daemon spawned and which is gone from `Supervisor.List`. ⚠️ The scope is the per-session record under this daemon's own session root (`SessionStore.Dir`), never the fleet-wide ledger: a card's subject absent from the live list is either exited (ours) or foreign (another daemon's), and only a record written at spawn here separates them — so a foreign daemon's park is never closed. The subject is resolved through `subjectSessionID` (LivenessRef first, ProducerID fallback), so a relayed card closes when its **worker** exits, not its relaying manager. Change set: `pkg/board.go`, `pkg/attention_post.go`, `main_jobs.go`, `main.go`, `pkg/board_close_exited_test.go`, `CHANGELOG.md`. Task: d0b161b1-4377-4be8-bf8e-79068db28fab
+
+## v0.485.1
+
 - fix: **a flagged tick's summary and detail lines now name the vault family that wrote them, so a consolidated daemon's two ticks are distinguishable in one log.** Both families' ticks write the same line shape into one `stderr.log`, so a `foreign-vault:174` line was read as the private tick's own count when it belonged to the seibert tick — whose 174 foreign rows ARE the private vault's — and a task was filed on a classification defect that did not exist. `FlaggedTickResult.Family` is set from the tick's own `OwnVault` (`familyLabel()` over `Families()`), emitted as `family=<name>` between `considered=` and `rows=` on the summary line and right after `flagged-tick detail` on the detail line. ⚠️ **Both documented prefixes are preserved** — `flagged-tick opened=` and `flagged-tick detail` are the evidence shape other tools and task criteria grep for — and the field is absent on a single-family daemon, whose line is byte-identical to before. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_family_label_test.go`, `CHANGELOG.md`. Task: 31a137eb-1aa7-4114-beab-b84a946fb189
 
 ## v0.485.0
