@@ -78,6 +78,27 @@ def run(item=None, ledger=None, claims=None, holds=None, sessions=None, task_fil
     )
 
 
+class LedgerStates(unittest.TestCase):
+    """The dedup ledger must not claim a gate the store never settled.
+
+    Measured 2026-12-13: the arm returned `FAILED: store returned 400`, and the
+    script recorded `answered` regardless of the exit code — so the next run read
+    `skip | already handled (answered answerable)` for a card that was still open.
+    """
+
+    def test_a_failed_answer_stays_answerable(self):
+        first = run()
+        seen = {ITEM: {"state": "failed", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertNotEqual(out["verdict"], gac.SKIP, out)
+
+    def test_an_answered_entry_is_not_reanswerable(self):
+        first = run()
+        seen = {ITEM: {"state": "answered", "verdict": gac.ANSWERABLE, "expect": first["expect"]}}
+        out = run(seen=seen, answering=True, expect=first["expect"])
+        self.assertEqual(out["verdict"], gac.SKIP, out)
+
+
 class Answerable(unittest.TestCase):
     def test_allowlist_tier_own_worker(self):
         out = run()
