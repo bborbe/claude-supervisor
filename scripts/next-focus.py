@@ -120,7 +120,11 @@ TERMINAL = {"completed", "aborted"}
 # Where `next-focus-answer.py` records a `leave it out` answer. Reading this directory is
 # a READ, so it costs nothing of this script's read-only contract — the consumer is its
 # only writer. One file per card key, because the store's suppression is per key.
-DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
+DISMISSED_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "next-focus-dismissed",
+))
 
 FM_LINE = re.compile(r"^([a-z_]+):\s*(.*)$")
 # A block-style list entry under a key: `  - [[Some Task]]`. Column-0 keys never match
