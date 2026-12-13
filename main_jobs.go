@@ -820,6 +820,7 @@ func startHeartbeatPoster(
 	ledger pkg.LedgerReader,
 	heartbeatInterval time.Duration,
 	supervisor pkg.Supervisor,
+	tabRecords bool,
 ) {
 	// The lookup is what stops the poster stamping a constant `idle` over a
 	// headless child whose real state the session record carries. It is a type
@@ -829,12 +830,54 @@ func startHeartbeatPoster(
 	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
 		opts = append(opts, pkg.WithHeadlessLookup(lookup))
 	}
+	// A tab's activity is written to the session record by the tab arm below, so
+	// the poster must not also stamp it with a constant `idle`. Passed only when
+	// the tab writer actually started: without a writer, the heartbeat row is a
+	// tab's only published state.
+	if tabRecords {
+		opts = append(opts, pkg.WithTabRecords())
+	}
 	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
 		if err := poster.Run(ctx); err != nil {
 			log.Printf("heartbeat poster stopped: %v", err)
 		}
 	}()
+}
+
+// startTabRecordWriter starts the tab arm of the session-record writer.
+//
+// It returns false when there is no attention-controller endpoint to post to,
+// which is also the signal the heartbeat poster reads: with no tab writer the
+// poster must keep stamping tabs, because the heartbeat row is then their only
+// published state.
+func startTabRecordWriter(
+	ctx context.Context,
+	registry pkg.SessionRegistry,
+	supervisor pkg.Supervisor,
+	attentionURL string,
+) bool {
+	writer := sessionRecordWriter(attentionURL)
+	if writer == nil {
+		return false
+	}
+	var headless pkg.HeadlessSessionLookup
+	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
+		headless = lookup
+	}
+	tabWriter := pkg.NewTabRecordWriter(
+		registry, headless, writer,
+		func(ctx context.Context, sessionID string) (string, error) {
+			return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
+		},
+		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
+	)
+	go func() {
+		if err := tabWriter.Run(ctx); err != nil {
+			log.Printf("tab record writer stopped: %v", err)
+		}
+	}()
+	return true
 }
 
 // startDaemonJobs launches the background goroutines that have no HTTP surface.

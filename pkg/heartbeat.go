@@ -196,6 +196,25 @@ func WithHeadlessLookup(lookup HeadlessSessionLookup) HeartbeatPosterOption {
 	}
 }
 
+// WithTabRecords stops the poster stamping an interactive tab.
+//
+// ⚠️ **The tab arm of the session record owns a tab's activity now.** A tab's
+// own hooks write its activity, question and close, and the daemon's tab record
+// writer posts them; the poster's constant `idle` would be a second, wrong
+// answer for the same session — exactly the two-answers defect the record
+// removes. Skipping by the registry's `entrypoint` is deliberate: it is known
+// before the tab writer has adopted anything, so there is no window in which a
+// tab gets one `idle` row before its record takes over.
+//
+// ⚠️ It is passed only when the tab record writer is actually wired. Without a
+// writer, a tab's only published state is this row, and skipping it would make
+// the session invisible rather than correctly recorded.
+func WithTabRecords() HeartbeatPosterOption {
+	return func(p *heartbeatPoster) {
+		p.skipTabs = true
+	}
+}
+
 type heartbeatPoster struct {
 	registry SessionRegistry
 	client   HeartbeatClient
@@ -206,6 +225,9 @@ type heartbeatPoster struct {
 	// headless identifies the children whose state the session record owns, so the
 	// poster stops stamping them. Nil keeps the old behaviour for every entry.
 	headless HeadlessSessionLookup
+	// skipTabs stops the poster stamping an interactive tab, whose activity the
+	// tab record writer now owns. See WithTabRecords.
+	skipTabs bool
 	interval time.Duration
 }
 
@@ -283,6 +305,18 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 		// event stream, so the poster must not also stamp it with a constant
 		// `idle`: two answers for one session is the defect the record removes.
 		if p.headless != nil && p.headless.Headless(ctx, entry.SessionID) {
+			continue
+		}
+		// An interactive tab's activity is written to the session record from its
+		// own hook files, so the poster must not also stamp it with a constant
+		// `idle` — two answers for one session is the defect the record removes.
+		//
+		// ⚠️ The test is the registry's own `entrypoint`, not the tab writer's
+		// adopted set: the entrypoint is known on the first round, so a tab never
+		// gets even one `idle` row before its record takes over. An entry with an
+		// empty entrypoint (older than the field) is still stamped, which is the
+		// pre-existing behaviour for it.
+		if p.skipTabs && entry.Entrypoint == "cli" {
 			continue
 		}
 		if err := p.client.Post(ctx, HeartbeatRow{
