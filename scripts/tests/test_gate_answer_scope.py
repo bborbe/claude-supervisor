@@ -412,6 +412,20 @@ class AdoptionTest(unittest.TestCase):
         self.assertEqual(verdict["verdict"], gac.ESCALATE)
         self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
 
+    def test_its_own_card_is_never_adopted_even_with_a_dead_spawner(self):
+        """⚠️ THE GUARD SITS ABOVE BOTH ARMS, and this is the case that proves it.
+
+        A session's own ledger row names ITS spawner, so for its own card the spawn-edge check
+        fails ("spawned by X, not this session") and `Scope.admission()` refuses explicitly as
+        self-approval. If the dead-spawner arm could still fire there, a manager whose own row
+        names a spawner that has since died would adopt and answer its own card — the exact
+        self-approval the scope layer refuses.
+        """
+        verdict = self._decide({SELF: {"spawner_session_id": NO_PAGE}}, set(),
+                               producer=SELF, self_id=SELF)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
     def test_the_shipped_dead_spawner_arm_still_adopts(self):
         """The 2026-11-19 arm is extended, never re-implemented — it must still fire."""
         verdict = self._decide({PEER: {"spawner_session_id": NO_PAGE}}, set())

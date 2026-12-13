@@ -609,20 +609,28 @@ def decide(item_id, item, self_id, ledger, claims, holds, sessions, task_files,
             # ⚠️ **A producer with NO ledger row is the same case one step earlier.** It was
             # spawned outside the ledger path entirely, so no row will ever name a spawner and
             # no manager can ever be asked for it — escalating there is a wait with no
-            # responder. Adopted under the same rubric, and the same fail-closed guards: an
-            # unreadable ledger (`ledger is None`) still escalates, and so does the producer
-            # being THIS session (`producer == self_id`), which would otherwise be
-            # self-approval — `Scope.admission()` refuses that explicitly and this arm must
-            # not become the way around it.
+            # responder. Adopted under the same rubric.
+            #
+            # ⚠️ **`producer != self_id` guards BOTH arms, and it is the load-bearing one.**
+            # A session's own ledger row names ITS spawner, so for its own card the spawn-edge
+            # check fails ("spawned by X, not this session") and `Scope.admission()` refuses
+            # explicitly as self-approval. If either adopt arm could still fire there, a
+            # manager whose own row names a DEAD spawner would adopt and answer its own card —
+            # the exact self-approval the scope layer refuses. The guard therefore sits above
+            # both branches rather than inside the newer one, and the two fail-closed inputs
+            # are unchanged: an unreadable ledger (`ledger is None`) and an unreadable registry
+            # (`live is None`) escalate, never adopt.
             row = (ledger or {}).get(producer)
             spawner = own_mod.spawner_of(row)
-            if ledger is not None and row is None and self_id and live is not None \
-                    and producer != self_id:
-                why = "adopted: no ledger row for producer %s" % producer[:8]
-            elif spawner and self_id and live is not None and spawner not in live:
-                why = "adopted: spawner %s not live" % spawner[:8]
-            else:
+            adopted = ""
+            if producer != self_id and self_id and live is not None and ledger is not None:
+                if row is None:
+                    adopted = "adopted: no ledger row for producer %s" % producer[:8]
+                elif spawner and spawner not in live:
+                    adopted = "adopted: spawner %s not live" % spawner[:8]
+            if not adopted:
                 return done(ESCALATE, "not this session's worker: %s" % why)
+            why = adopted
 
     if out["kind"] == "approve":
         out["expect"] = approve_hash(item)
