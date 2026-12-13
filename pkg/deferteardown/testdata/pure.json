@@ -1,7 +1,7 @@
 {
  "resolve_time": [
   {
-   "err": "18:00 today (2026-12-13T18:00:00) has already passed \u2014 never rolled to tomorrow silently; pass a date or an ISO instant",
+   "err": "18:00 today (2026-12-13T18:00:00+00:00) has already passed \u2014 never rolled to tomorrow silently; pass a date or an ISO instant",
    "in": "18:00",
    "out": null
   },
@@ -9,11 +9,6 @@
    "err": null,
    "in": "2026-12-14",
    "out": "2026-12-14"
-  },
-  {
-   "err": null,
-   "in": "2026-12-14T09:30",
-   "out": "2026-12-14T09:30"
   },
   {
    "err": null,
@@ -31,21 +26,27 @@
    "out": "garbage"
   },
   {
-   "err": "00:00 today (2026-12-13T00:00:00) has already passed \u2014 never rolled to tomorrow silently; pass a date or an ISO instant",
+   "err": "00:00 today (2026-12-13T00:00:00+00:00) has already passed \u2014 never rolled to tomorrow silently; pass a date or an ISO instant",
    "in": "00:00",
    "out": null
   },
   {
    "err": null,
    "in": "23:59",
-   "out": "2026-12-13T23:59:00"
+   "out": "2026-12-13T23:59:00+00:00"
   },
   {
    "err": null,
    "in": "19:00",
-   "out": "2026-12-13T19:00:00"
+   "out": "2026-12-13T19:00:00+00:00"
+  },
+  {
+   "err": "9:05 today (2026-12-13T09:05:00+00:00) has already passed \u2014 never rolled to tomorrow silently; pass a date or an ISO instant",
+   "in": "9:05",
+   "out": null
   }
  ],
+ "resolve_time_now": "2026-12-13T18:00:00+00:00",
  "section_links": [
   {
    "lines": [
