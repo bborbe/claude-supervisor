@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.476.1
 
 - feat: **`notify-gate.py` slice (d), part 2f: the round's helper layer.** `ClassifyGates` resolves every gate against one store reading into three buckets, and ⚠️ **keeps the two `nil`-item causes apart**: no item at all is *unresolved* (the accepted cost of retiring the local stamp ledger), while two or more items the tiebreak could not pick between is *ambiguous* — a session that DOES hold items, whose de-dup loss would otherwise hide behind a clean-looking row. Alongside it: `RegistryLookup` adapts the name→session-id map to the `PaneLookup` seam so the Hold question is asked the same way in production and in a test, `Truncate` cuts on runes (a multi-byte em dash must not be halved), and `LossTail`/`JoinDelivered`/`OrUnknown` render the round's summary lines. Written as a separate, tested layer because a first attempt at `publish_round` referenced these and had to be reverted — the orchestration now has its dependencies in place. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
