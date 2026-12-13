@@ -480,3 +480,22 @@ var _ = ginkgo.Describe("the fetch helpers", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("refs/pull/521/head"))
 	})
 })
+
+var _ = ginkgo.Describe("the sweep report", func() {
+	ginkgo.It("says nothing is behind when there are no rows", func() {
+		gomega.Expect(rebaseagent.Render(nil)).To(gomega.Equal("no open PR is behind master — nothing to rebase"))
+	})
+
+	ginkgo.It("prints every row and counts the verdicts in the footer", func() {
+		out := rebaseagent.Render([]rebaseagent.Row{
+			{Repo: "bborbe/nuke", PR: 521, Branch: "fix/x", Verdict: "PUSH", Behind: 3, PushLine: "git push …"},
+			{Repo: "bborbe/cs", PR: "-", Branch: "-", Verdict: "UNKNOWN", Behind: nil, Reason: "queue unreadable"},
+			{Repo: "bborbe/x", PR: 7, Branch: "feat/y", Verdict: "REFUSED", Behind: 1, Reason: "prod pin"},
+		})
+		gomega.Expect(out).To(gomega.ContainSubstring("bborbe/nuke"))
+		gomega.Expect(out).To(gomega.ContainSubstring("└─ git push"))
+		gomega.Expect(out).To(gomega.ContainSubstring("└─ queue unreadable"))
+		gomega.Expect(out).To(gomega.ContainSubstring("1 push line(s), 2 refused/failed"))
+		gomega.Expect(out).To(gomega.ContainSubstring("every line is the operator's"))
+	})
+})
