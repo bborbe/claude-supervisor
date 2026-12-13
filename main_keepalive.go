@@ -46,7 +46,7 @@ func startTickJobs(
 	// heartbeat store, process table and transcript tree the `/liveness/oracle`
 	// route reads — so one definition of liveness serves both.
 	keepaliveOracleSources = pkg.OracleProbeSources{
-		Registry:   registry,
+		Registry:   pkg.NewSessionIdentityRegistry(""),
 		Heartbeats: heartbeats,
 		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
 		Cluster:    pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),

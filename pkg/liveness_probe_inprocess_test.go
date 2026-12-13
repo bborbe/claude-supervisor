@@ -11,19 +11,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
-// fakeProbeRegistry answers Live from a fixed slice, leaving every other method
-// to the embedded nil interface — the liveness probe calls only Live.
-type fakeProbeRegistry struct {
-	SessionRegistry
-	live []RegistryEntry
-	err  error
-}
-
-func (f fakeProbeRegistry) Live(context.Context) ([]RegistryEntry, error) {
-	return f.live, f.err
-}
-
-// fakeIdentityRegistry answers the roster probe's whole-registry read.
+// fakeIdentityRegistry answers the identity-registry read the probes use: the
+// whole record set (three-state liveness, names, former names) plus readability.
 type fakeIdentityRegistry struct {
 	entries map[string]sessionidentity.Entry
 	ok      bool
@@ -43,17 +32,20 @@ func TestInProcessLivenessWordByStateCoversEveryState(t *testing.T) {
 
 func TestInProcessSessionLivenessProbe(t *testing.T) {
 	ctx := context.Background()
+	alive := true
 
 	live := NewInProcessSessionLivenessProbe(OracleProbeSources{
-		Registry: fakeProbeRegistry{live: []RegistryEntry{{SessionID: "3e8680ff-28b7-4a5d-a26c-58a0badfe598"}}},
-		PS:       fakePsReader{table: PsTable{}},
+		Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+			"3e8680ff-28b7-4a5d-a26c-58a0badfe598": {Alive: &alive},
+		}},
+		PS: fakePsReader{table: PsTable{}},
 	})
 	if got, _ := live(ctx, "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); got != SessionVerdictLive {
 		t.Fatalf("live registry entry: verdict = %q, want %q", got, SessionVerdictLive)
 	}
 
 	unreadable := NewInProcessSessionLivenessProbe(OracleProbeSources{
-		Registry: fakeProbeRegistry{err: context.DeadlineExceeded},
+		Registry: fakeIdentityRegistry{ok: false},
 		PS:       fakePsReader{table: PsTable{}},
 	})
 	if got, _ := unreadable(ctx, "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); got != SessionVerdictUnknown {
@@ -64,7 +56,7 @@ func TestInProcessSessionLivenessProbe(t *testing.T) {
 	// answer ABSENT: ABSENT is the one verdict that authorises a resume, and a
 	// measurement that did not run cannot license it.
 	bare := NewInProcessSessionLivenessProbe(OracleProbeSources{
-		Registry: fakeProbeRegistry{},
+		Registry: fakeIdentityRegistry{ok: true},
 		PS:       fakePsReader{table: PsTable{}},
 	})
 	if got, _ := bare(ctx, "0f8fad5b-d9cb-469f-a165-70867728950e"); got != SessionVerdictUnknown {
@@ -86,7 +78,9 @@ func TestInProcessLiveSessionNamesProbe(t *testing.T) {
 			"a": {Name: "worker-a", Alive: &alive},
 			"b": {Name: "worker-b", Alive: &alive, FormerNames: []string{"worker-old"}},
 			"c": {Name: "worker-c", Alive: &dead},
-			"d": {Name: " "},
+			// "cannot tell" is NOT death: the session's names must still count.
+			"d": {Name: "worker-unproven"},
+			"e": {Name: " "},
 		},
 	})(ctx)
 	if err != nil || !readable {
@@ -94,7 +88,7 @@ func TestInProcessLiveSessionNamesProbe(t *testing.T) {
 	}
 	// A live session's FORMER name must be included: a manager renamed while live
 	// still answers to its spawn name, and dropping it reopens the duplicate path.
-	want := []string{"worker-a", "worker-b", "worker-old"}
+	want := []string{"worker-a", "worker-b", "worker-old", "worker-unproven"}
 	if len(names) != len(want) {
 		t.Fatalf("names = %v, want %v", names, want)
 	}
@@ -106,6 +100,9 @@ func TestInProcessLiveSessionNamesProbe(t *testing.T) {
 		if !seen[w] {
 			t.Fatalf("names = %v, missing %q", names, w)
 		}
+	}
+	if seen["worker-c"] {
+		t.Fatalf("names = %v, included a proven-dead session", names)
 	}
 
 	if _, readable, _ := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{ok: false})(ctx); readable {

@@ -21,7 +21,7 @@ import (
 // ABSENT is the one verdict that authorises a resume, so a source that did not
 // run must never manufacture it.
 type OracleProbeSources struct {
-	Registry   SessionRegistry
+	Registry   SessionIdentityReader
 	Heartbeats HeartbeatReader
 	PS         PsReader
 	Cluster    OracleClusterSource
@@ -39,7 +39,7 @@ func DefaultOracleProbeSources(
 	now libtime.CurrentDateTimeGetter,
 ) OracleProbeSources {
 	return OracleProbeSources{
-		Registry:   NewSessionRegistry(""),
+		Registry:   sessionidentity.NewRegistry(""),
 		Heartbeats: NewHeartbeatClient(attentionURL, nil),
 		PS:         NewPsReader(OraclePsTimeout),
 		Cluster:    NewClusterSource(ClusterHeartbeatDir(), ClusterReachabilityTTL, now),
@@ -70,8 +70,8 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 		if s.Registry == nil {
 			return SessionVerdictUnknown, nil
 		}
-		live, err := s.Registry.Live(ctx)
-		if err != nil {
+		entries, ok := s.Registry.Read()
+		if !ok {
 			return SessionVerdictUnknown, nil
 		}
 		rowsReadable := true
@@ -90,11 +90,14 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 		rows := OracleRows(storeRows)
 		registry := OracleRegistry{
 			Readable: true,
-			Entries:  make(map[string]OracleEntry, len(live)),
+			Entries:  make(map[string]OracleEntry, len(entries)),
 		}
-		for _, entry := range live {
-			alive := true
-			registry.Entries[entry.SessionID] = OracleEntry{Alive: &alive}
+		// The identity registry is THREE-state — true, false, nil ("cannot tell")
+		// — and the oracle needs all three: false is the exited shape, nil is a
+		// pid it cannot prove. Collapsing either into "no entry" would change which
+		// verdicts ABSENT is licensed for.
+		for sid, entry := range entries {
+			registry.Entries[sid] = OracleEntry{Alive: entry.Alive}
 		}
 		var storeLiveIDs []string
 		for _, row := range rows {
@@ -164,7 +167,10 @@ func NewInProcessLiveSessionNamesProbe(registry SessionIdentityReader) LiveSessi
 		}
 		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
-			if entry.Alive == nil || !*entry.Alive {
+			// `Alive == nil` is "cannot tell", not death. A session the registry
+			// cannot prove must still count its names: dropping it would let a
+			// second manager open under a name a live-but-unprovable one holds.
+			if entry.Alive != nil && !*entry.Alive {
 				continue
 			}
 			for _, name := range append([]string{entry.Name}, entry.FormerNames...) {
@@ -181,4 +187,10 @@ func NewInProcessLiveSessionNamesProbe(registry SessionIdentityReader) LiveSessi
 // environment's identity registry.
 func NewInProcessLiveSessionNamesProbeDefault() LiveSessionNamesProbe {
 	return NewInProcessLiveSessionNamesProbe(sessionidentity.NewRegistry(""))
+}
+
+// NewSessionIdentityRegistry builds the three-state identity registry the oracle
+// sources read, at dir (empty resolves the environment's directory).
+func NewSessionIdentityRegistry(dir string) SessionIdentityReader {
+	return sessionidentity.NewRegistry(dir)
 }
