@@ -92,6 +92,7 @@ class Fixture:
         self.sessions = os.path.join(root, "sessions")
         self.cache = os.path.join(root, "cache")
         self.installed = os.path.join(root, "installed_plugins.json")
+        self.episodes = os.path.join(root, "keeper-episodes.json")
         for d in (self.tasks, self.goals, self.topics, self.objectives,
                   self.manager, self.dismissed, self.sessions):
             os.makedirs(d)
@@ -102,6 +103,7 @@ class Fixture:
             ("SESSIONS_DIR", self.sessions),
             ("DEFAULT_CACHE", self.cache),
             ("DEFAULT_INSTALLED", self.installed),
+            ("KEEPER_EPISODES", self.episodes),
         ):
             self._saved[attr] = getattr(mod, attr)
             setattr(mod, attr, value)
@@ -355,6 +357,38 @@ class InputTests(unittest.TestCase):
         with open(os.path.join(self.fx.manager, "goal--g.sleeping"), "w") as fh:
             fh.write("")
         self.assertNotEqual(before, self.fx.digest(records=records))
+
+    def _write_episode(self, since, item="card-1", day=0):
+        with open(self.fx.episodes, "w", encoding="utf-8") as fh:
+            json.dump({"red": {"since": since, "item": item, "day": day}}, fh)
+
+    def test_keeper_episode_day_boundary_moves(self):
+        """The re-ask round is a rendered change with no field moving: only the clock.
+
+        `keeper-census` re-posts once per episode-day, so the digest must flip when the
+        day counter crosses — otherwise the skip swallows the round that re-asks.
+        """
+        since = NOW.timestamp() - 86400 - 1  # already one whole day past `since`
+        self._write_episode(since)
+        before = self.fx.digest()
+        self._write_episode(since - 86400)   # one day further back: day counter +1
+        self.assertNotEqual(before, self.fx.digest())
+
+    def test_keeper_episode_item_and_since_do_not_move(self):
+        """The card id and the raw `since` churn on every post, so neither is hashed."""
+        since = NOW.timestamp() - 3600
+        self._write_episode(since, item="card-1")
+        before = self.fx.digest()
+        self._write_episode(since, item="card-2")
+        self.assertEqual(before, self.fx.digest())
+
+    def test_keeper_episode_start_moves(self):
+        """A red episode starting is a render change (`none` → `day=0`), so it moves."""
+        before = self.fx.digest()
+        self._write_episode(NOW.timestamp(), item="card-1")
+        # A fresh episode's day counter is 0 on both sides, so only the term's presence
+        # changes — and `none` → `day=0` is a real render change (a red census started).
+        self.assertNotEqual(before, self.fx.digest())
 
     def test_manager_liveness_reads_the_session_file(self):
         """`live` must come from `.session`, not `.cadence`.

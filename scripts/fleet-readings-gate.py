@@ -44,7 +44,7 @@ is churn *with respect to this block* (it moves every tick and no leg acts on it
 | plugin state | installed version + per-live-session (loaded version, state) |
 | live membership | the live session ids + their `entrypoint` |
 | `service-guard.json` | per-service `OK`/`BREACH`/`UNKNOWN` — **never** the footprint/CPU numbers, which churn |
-| the vault alert script | its firing set (the lines `next-focus` reads) |
+| the vault alert script (or a `--alerts-script` override) | its rendered state + firing set (the lines `next-focus` reads) — the PATH is not hashed because only what it renders reaches the block, so an override that yields the same set is the same render |
 | capacity | `held` (live workers below target) — **never** the exact live count |
 | the calendar day | the date (defer/due/plan boundaries) |
 
@@ -59,6 +59,12 @@ reading's render: `keeper-census` reads pages + liveness + `episodes.json`,
 `approved-not-started` reads `task-claims.json`, `next-focus` reads
 `next-focus-dismissed`. The parent hashed it on a claim that did not hold, and that
 fired the gate on every card open/close.
+
+⚠️ **`keeper-census`'s `episodes.json` IS hashed, as its episode-day counter only.**
+A red census re-posts one card per episode-day, and that boundary is crossed by the
+clock rather than by any field — so without the counter a quiet round would skip the
+round that re-asks. The `item` id (new on every post) and `since` (rewritten on every
+re-arm) are never hashed.
 
 ⚠️ **The approval 30-min tick rides INSIDE the digest as an age bucket, not beside it.**
 `approved-not-started` lists rows older than one tick; a row crossing 30 min changes
@@ -112,6 +118,10 @@ MANAGER_STATE = os.path.expanduser(
     os.environ.get("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate")
 )
 DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
+KEEPER_EPISODES = os.path.join(
+    os.path.expanduser(os.environ.get("KEEPER_CENSUS_DIR") or "~/.claude/state/keeper-census"),
+    "episodes.json",
+)
 SESSIONS_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_SESSIONS_DIR", "~/.claude/sessions")
 )
@@ -527,6 +537,31 @@ def _capacity_term(plugin_root: str) -> str:
     return f"capacity|target={target}|below={below}"
 
 
+def _keeper_episode_term(now_dt: datetime) -> str:
+    """`keeper-census`'s re-ask clock, as an episode-day bucket.
+
+    ⚠️ A red census posts ONE card per episode-day: `keeper-census.py` stores the
+    episode's `since` and re-posts when `int((now - since) // 86400)` moves past the
+    stored day. That boundary is crossed by the CLOCK, not by any field, so without
+    this term a quiet round would skip the one round that re-asks — the same class as
+    the approval age bucket. Only the derived day counter is hashed, never the
+    episode's `item` id (it changes on every post) or `since` (it churns on every
+    re-arm), so the digest flips exactly on the re-ask round and holds still between.
+    """
+    try:
+        with open(KEEPER_EPISODES, encoding="utf-8") as fh:
+            episodes = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return "keeper-episode|unreadable"
+    red = episodes.get("red") if isinstance(episodes, dict) else None
+    if not isinstance(red, dict):
+        return "keeper-episode|none"
+    since = red.get("since")
+    if not isinstance(since, (int, float)):
+        return "keeper-episode|none"
+    return f"keeper-episode|day={int((now_dt.timestamp() - since) // 86400)}"
+
+
 def collect_inputs(
     tasks_dir: str,
     vault: str,
@@ -562,6 +597,7 @@ def collect_inputs(
     terms += list(service_probe())
     terms.append(alerts_probe())
     terms.append(capacity_probe())
+    terms.append(_keeper_episode_term(now_dt))
     terms.append(f"day|{now_dt.date().isoformat()}")
     return terms
 
