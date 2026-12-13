@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.477.0
 
 - feat: **`worker-question-router.py`, part 1: the id guard and the dedup key.** `ValidSessionID` is the file-name guard (a leading alphanumeric, then alphanumerics/dot/underscore/hyphen, up to 128); `DedupKey` is unique to ONE tool call, never to a repeated question — ⚠️ **keying on `(session, question)` alone made the second occurrence of the same question replay the first one's stored answer**, because the store returns the answered item for an existing key and the hook then denies with a stale option. `tool_use_id` is unique per call; with none, a 5-minute bucket keeps two separate calls apart while a retry stays deduped, and a whitespace-only id falls back to that bucket exactly as an absent one does. The clock is injected so the bucket arm is reproducible. 15 parity cases captured from the Python in `pkg/workerquestion/testdata/helpers.json`. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
