@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **a rejected child-token registration now reaches `~/Library/Logs/claude-wrapper/stderr.log`.** `pkg/child-token.go` emitted it through `glog.V(0)`, and glog's default sink is `os.TempDir()` — the line landed in `$TMPDIR/claude-wrapper.*.log.INFO.*`, which nothing reads, so a refused registration was invisible to the operator (1204 such lines on disk, 0 in the operator's log). It now goes through stdlib `log`, the sink the wrapper's other operational lines already use and which launchd captures into `stderr.log` via `StandardErrorPath`. Message and fields are unchanged: status and session id, never the token. Change set: `pkg/child-token.go`, `CHANGELOG.md`. Task: 092dbca8-88e7-4c1d-9ceb-c11675723d62
 
+## v0.482.1
+
+- test: add `testdata/wnmsurface/capture.py`, the harness that produces the surface's goldens by calling `scripts/who-needs-me.py` rather than writing expectations by hand. It lands as its own chunk because the file alone is 479 lines — enough on its own to push a code chunk past the auto-reviewer's budget. It reads the committed `wezterm cli list` listing, so it is only runnable once the `WeztermPanes` chunk is merged. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
+
 ## v0.482.0
 
 - fix: **the answer-path refusal no longer claims a loop state it has not checked, and names the remedy.** `pkg/answerpath` printed *"the loop is armed and the answer command has not been shown to reach its route"* on every refusal, including for a session that had run `fleet-register` and nothing else — measured 2026-12-13, where that wording sent a triage session down a bootstrap-deadlock path it spent three audit rounds on before arming the loop wrote the reach in 6 s. The message now states only the observed condition (*the answer route has not been shown to return 404/409 within %ds*) and names `claude-wrapper manager-liveness --arm`, the command that writes the reach. Golden case `chk-ok-noreach` carries the new text. Change set: `pkg/answerpath/answerpath.go`, `pkg/answerpath/testdata/answer_path_golden.jsonl`, `CHANGELOG.md`. Task: 7e2e01d7-f22e-46fc-bf40-aebafd8761ac
