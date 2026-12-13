@@ -55,19 +55,19 @@ var _ = ginkgo.Describe("taskStatusFromCloser", func() {
 			To(gomega.Succeed())
 		rec := FeedRecord{Detail: "👤 You: approve: /vault-cli:session-close\n" +
 			"📌 Task: [Example](obsidian://open?vault=v&file=25%20Tasks%2FExample)"}
-		got := taskStatusFromCloser(context.Background(), Config{Vault: dir})(rec)
+		got := taskStatusFromCloser(context.Background(), withDiskSources(Config{Vault: dir}))(rec)
 		gomega.Expect(got).To(gomega.Equal("completed"))
 	})
 
 	ginkgo.It("returns empty when the page is not on disk", func() {
 		rec := FeedRecord{Detail: "📌 Task: [Gone](obsidian://open?vault=v&file=25%20Tasks%2FGone)"}
-		got := taskStatusFromCloser(context.Background(), Config{Vault: ginkgo.GinkgoT().TempDir()})(rec)
+		got := taskStatusFromCloser(context.Background(), withDiskSources(Config{Vault: ginkgo.GinkgoT().TempDir()}))(rec)
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("returns empty when the closer names no task", func() {
 		rec := FeedRecord{Detail: "👤 You: approve: /vault-cli:session-close"}
-		got := taskStatusFromCloser(context.Background(), Config{Vault: ginkgo.GinkgoT().TempDir()})(rec)
+		got := taskStatusFromCloser(context.Background(), withDiskSources(Config{Vault: ginkgo.GinkgoT().TempDir()}))(rec)
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 })
