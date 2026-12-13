@@ -1,0 +1,148 @@
+{
+ "escalation_text": [
+  {
+   "out": "Unverifiable for 2 consecutive rounds: Task [sid-1] \u2014 why. Task: /p.md. Probe: probe. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look."
+  }
+ ],
+ "is_closer_line": [
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": true
+  },
+  {
+   "in": "\u23f0 Next: x",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udfe1 WAITING",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B",
+   "out": true
+  },
+  {
+   "in": "not a closer",
+   "out": false
+  },
+  {
+   "in": "",
+   "out": false
+  },
+  {
+   "in": "  \ud83d\udc64 You:  spaced  ",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing \u23f0 Next: y",
+   "out": true
+  },
+  {
+   "in": "**Disk probe (last): open-box count 47**",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": true
+  },
+  {
+   "in": "text",
+   "out": false
+  }
+ ],
+ "is_condensed_closer": [
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": false
+  },
+  {
+   "in": "\u23f0 Next: x",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udfe1 WAITING",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B",
+   "out": false
+  },
+  {
+   "in": "not a closer",
+   "out": false
+  },
+  {
+   "in": "",
+   "out": false
+  },
+  {
+   "in": "  \ud83d\udc64 You:  spaced  ",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing \u23f0 Next: y",
+   "out": false
+  },
+  {
+   "in": "**Disk probe (last): open-box count 47**",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": false
+  },
+  {
+   "in": "text",
+   "out": false
+  }
+ ],
+ "last_closer": [
+  {
+   "in": "\ud83d\udc64 You: nothing\n\u23f0 Next: x\n\ud83d\udfe1 WAITING\n\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B\nnot a closer\n\n  \ud83d\udc64 You:  spaced  \n\ud83d\udc64 You: nothing \u23f0 Next: y\n**Disk probe (last): open-box count 47**\n\ud83d\udc64 You: nothing\ntext",
+   "out": "\ud83d\udc64 You: nothing"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "no closers here",
+   "out": ""
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": "\ud83d\udc64 You: nothing"
+  }
+ ],
+ "nudge_text": [
+  {
+   "closer": "\ud83d\udc64 You: nothing",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 1 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 1
+  },
+  {
+   "closer": "\ud83d\udc64 You: pick",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: pick \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 2
+  },
+  {
+   "closer": "",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 3 consecutive rounds, so your pane was read this round. Its last closer line reads:  \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 3
+  }
+ ],
+ "strip_mirror": [
+  {
+   "in": "body",
+   "out": "body"
+  },
+  {
+   "in": "**Mirror:** x\nreal body",
+   "out": "**Mirror:** x\nreal body"
+  },
+  {
+   "in": "",
+   "out": ""
+  }
+ ]
+}
