@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.475.0
 
 - feat: **the reap closer is classified in-process, and a parked session no longer folds into `unreadable`.** The daemon exec'd `scripts/reap-closer.py` from two sites — the sweep gate's per-row closer read and the daily census's closer instrument — so every done-bucket row and every census tick paid an interpreter start. Both now call `pkg/reapcloser`, the port of the script: one bounded backward scan (4 MB, first chunk clamped to the remaining budget), realpath dedupe, assistant-only messages, and the partial-line salvage that keeps a half-written closer from being read as an older message. ⚠️ **The port also fixes a reap defect.** The script has four verdicts — closed 0, open 1, unreadable 2, parked 3 — and only closed and parked may withhold a reap; the sweep gate's switch handled 0 and 1 and mapped the rest to `unreadable`, which made `pkg/closeline`'s parked branch unreachable from `CloserOf` and reaped a session parked on the operator's own gate, contrary to the 2026-10-20 ruling. Parity is asserted against four goldens captured from the reference script **before** the port, so a golden cannot be regenerated from the code it checks. The script itself is not deleted here: `scripts/closer-gate-lint.py` imports it by path from the `Stop` hook, so its `git rm` waits on that importer's port. Task: 55253e3e-880e-45a9-8dd9-032bda84de92
 ## v0.474.1
