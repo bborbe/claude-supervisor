@@ -4,7 +4,7 @@
 A session that hits the same gate repeatedly costs one operator answer per hit.
 This is the asking half of the standing-grant pair: `request` posts ONE card for
 a permission key, and after `ANSWERED: yes, standing` writes the grant to
-`~/.claude/state/standing-permissions/<key>.json`. `check` is the consuming
+`$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming
 half — the rule that would refuse, or the caller that would park, reads it and
 proceeds without a second card.
 
@@ -28,7 +28,7 @@ is classified through `claude-wrapper permission-tier`, whose verdict is the sam
 
 **The store is outside the vault, deliberately.** A grant in task frontmatter
 would be auto-committed and pushed by the vault's sync with no review; a grant
-under `~/.claude/state/` is a session-surviving local fact and carries no
+under the service state root is a session-surviving local fact and carries no
 redaction risk. It is also NOT a `~/.claude/settings*.json` write, which the
 `permission-grant` form makes operator-only by itself.
 
@@ -65,7 +65,11 @@ ASK_SCRIPT = Path(os.environ.get("STANDING_PERMISSION_ASK", str(HERE / "attentio
 STATE_DIR = Path(
     os.environ.get(
         "STANDING_PERMISSION_DIR",
-        Path.home() / ".claude" / "state" / "standing-permissions",
+        os.path.expanduser(os.path.join(
+            os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+            "claude-supervisor",
+            "standing-permissions",
+        )),
     )
 )
 

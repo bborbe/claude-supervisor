@@ -20,7 +20,22 @@ import (
 // ⚠️ It is that script's directory, not a second store. The asking half writes
 // `<key>.json` here; this reader is the consuming half, so the shape is the
 // script's (`load_grant`) verbatim rather than a new schema.
-const DefaultStandingPermissionStoreDir = "~/.claude/state/standing-permissions"
+//
+// It resolves at init rather than as a const because the Python writer honours
+// `XDG_STATE_HOME`; a literal default would have the two halves read different
+// directories whenever that variable is set.
+var DefaultStandingPermissionStoreDir = defaultStandingPermissionStoreDir()
+
+func defaultStandingPermissionStoreDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "claude-supervisor", "standing-permissions")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "standing-permissions")
+}
 
 // StandingPermissionDirEnv overrides the store directory. It is the same
 // variable `standing-permission.py` reads, so a test or a relocated store points
