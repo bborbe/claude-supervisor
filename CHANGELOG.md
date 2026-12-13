@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.477.0
 
 - feat: **the released `claude-wrapper` binaries are code-signed on this Mac, so a cask upgrade keeps the daemon's Full Disk Access grant.** Releases are cut locally now, and the CI release workflow is deleted: this repo is public, so a release signing key must never live in its secrets, and an unsigned asset uploaded beside a signed one is worse than no release job at all. `scripts/release.sh` refuses to build when the login-keychain identity is absent and requires a tagged HEAD, then runs GoReleaser with `RELEASE_SIGN_ID` taken from the keychain; `scripts/sign-darwin.sh` runs as `builds[0].hooks.post`, so the Darwin binary is signed after its last modification and before archiving — the tar.gz, `checksums.txt` and the cask sha256 all describe the signed bytes. The designated requirement becomes `identifier "de.bborbe.claude-wrapper" and certificate leaf = H"…"` instead of a per-build `cdhash`, so TCC keeps matching the grant across versions. `make release-check` runs the same path with `--snapshot` and publishes nothing. Change set: `.github/workflows/release.yml` (deleted), `.goreleaser.yaml`, `Makefile`, `scripts/release.sh`, `scripts/sign-darwin.sh`, `CHANGELOG.md`. Task: 09b85cfb-c421-40d2-a8d1-f6613796e022
 
