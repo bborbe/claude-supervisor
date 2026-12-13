@@ -17,7 +17,7 @@ import (
 )
 
 // `claude-wrapper rebase-agent` — rebases every behind-master open PR in a scratch worktree,
-// verifies the result, and never pushes. Ported from `scripts/rebase-agent.py`.
+// verifies the result, and never pushes. Ported from the Python member it replaced.
 //
 // ⚠️ The `.py` stays until the SC2/SC3 evidence is quoted.
 
