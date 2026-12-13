@@ -199,7 +199,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		Now:            now,
 		RoundStartedAt: roundStartedAtOrZero(*subject),
 		// ⚠️ The MCP server's version probe is NOT wired yet: it lives in
-		// `mcp-version-gap.py`, which has its own port owner. The document carries
+		// the version-gap member, which has its own port owner. The document carries
 		// `unread` with the reason rather than a silently absent field, which is what
 		// Compute produces for a nil probe — the visible gap a reader needs until the
 		// probe lands.

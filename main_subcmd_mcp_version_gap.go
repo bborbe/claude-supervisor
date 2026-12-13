@@ -17,7 +17,7 @@ import (
 )
 
 // `claude-wrapper mcp-version-gap` — does the MCP server's binary match a release, ported from
-// `scripts/mcp-version-gap.py`.
+// the Python member it replaced.
 //
 // ⚠️ The `.py` stays until the SC2/SC3 evidence is quoted.
 

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package mcpversiongap is the Go port of `scripts/mcp-version-gap.py`.
+// Package mcpversiongap is the Go port of the MCP version-gap probe.
 package mcpversiongap
 
 import (
