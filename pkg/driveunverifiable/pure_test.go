@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -265,3 +266,36 @@ func decisionOf(raw any) driveunverifiable.Decision {
 		Text:     field("text"),
 	}
 }
+
+var _ = ginkgo.Describe("the digest mirror", func() {
+	ginkgo.It("writes, replaces in place, and reports a no-op", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "round.digest")
+		gomega.Expect(os.WriteFile(path, []byte("sweep body\n"), 0o644)).To(gomega.BeNil())
+
+		changed, err := driveunverifiable.WriteDigest(path, "BLOCK ONE")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(changed).To(gomega.BeTrue())
+		body, _ := os.ReadFile(path)
+		gomega.Expect(string(body)).To(gomega.ContainSubstring("sweep body"))
+		gomega.Expect(string(body)).To(gomega.ContainSubstring("BLOCK ONE"))
+
+		// A second write of the same block is a no-op, not a second copy.
+		changed, err = driveunverifiable.WriteDigest(path, "BLOCK ONE")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(changed).To(gomega.BeFalse())
+
+		// A different block REPLACES the first, leaving exactly one mirror.
+		changed, err = driveunverifiable.WriteDigest(path, "BLOCK TWO")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(changed).To(gomega.BeTrue())
+		body, _ = os.ReadFile(path)
+		gomega.Expect(string(body)).NotTo(gomega.ContainSubstring("BLOCK ONE"))
+		gomega.Expect(string(body)).To(gomega.ContainSubstring("BLOCK TWO"))
+		gomega.Expect(strings.Count(string(body), driveunverifiable.DigestBegin)).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("returns an error for a missing digest rather than succeeding quietly", func() {
+		_, err := driveunverifiable.WriteDigest(filepath.Join(ginkgo.GinkgoT().TempDir(), "absent"), "B")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
