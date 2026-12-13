@@ -21,14 +21,14 @@ import (
 // ⚠️ `--escapes` is NOT optional. `pkg.VisibleIsDim` parses SGR positionally, so a read
 // without the escapes cannot tell a dim suggestion from typed text — and this guard's
 // whole job is refusing to type into a composer that holds a human's words. The Python
-// (`pane-wake-guard.py`'s `read_pane`) passes the same flag for the same reason.
+// guard's `read_pane` passes the same flag for the same reason.
 const paneWakeGuardReadTimeout = 10 * time.Second
 
 func init() {
 	registerSubcommand("pane-wake-guard", runPaneWakeGuard)
 }
 
-// runPaneWakeGuard is `pane-wake-guard.py`'s CLI: one verdict on stdout, and an exit
+// Ported from `scripts/pane-wake-guard.py`: its CLI — one verdict on stdout, and an exit
 // code that is NOT a boolean — 0 wake, 1 skip, 2 anything else.
 //
 // ⚠️ The 2 is load-bearing: `manager-wake.py` treats an unreadable guard differently

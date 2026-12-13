@@ -8,7 +8,7 @@ import "strings"
 
 // VerdictSkipBlocked is the refusal for a subject whose every open row is parked on
 // something that names its own reopen — a future defer date, an explicit stand-down,
-// or a self-close. Ported from `pane-wake-guard.py`'s `blocked_reason` branch.
+// or a self-close.
 //
 // ⚠️ It is distinct from VerdictSkipStateUnreadable on purpose: a readable reason is
 // evidence, an unreadable one is the absence of evidence. Only the latter fails closed.
@@ -22,7 +22,7 @@ const VerdictSkipBlocked = "skip:blocked"
 // manager that is waiting on it, so that reason falls through to the screen verdict.
 var blockedReasonPrefixes = []string{"future-date:", "stood-down", "self-close"}
 
-// PaneGuardVerdictWithReason is `pane-wake-guard.py`'s `verdict()` in full: the subject's
+// Ported from `scripts/pane-wake-guard.py`: `verdict()` in full — the subject's
 // own blocked reason is considered BEFORE the screen, in the same order the Python uses.
 //
 // `blockedReason` is the subject's answer to "why is nothing moving", read from its rows

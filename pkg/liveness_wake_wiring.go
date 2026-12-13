@@ -25,7 +25,9 @@ type WakeWiring struct {
 	Vault string
 	// WeztermBin is the terminal the pane reads and writes go through.
 	WeztermBin string
-	// GuardScript is `pane-wake-guard.py`, still exec'd — it is its own port.
+	// GuardScript is no longer executed: `runWakeGuard` calls the ported verdict
+	// in-process. The field is retained only so `main_jobs.go` keeps compiling until
+	// it is removed; setting it has no effect.
 	GuardScript string
 	// GuardTimeout bounds one guard call.
 	GuardTimeout time.Duration
@@ -119,15 +121,15 @@ func isHeadlessSession(
 	return true
 }
 
-// runWakeGuard is `pane-wake-guard.py`'s verdict line for the pane.
+// Ported from `scripts/pane-wake-guard.py`: the pane's verdict line.
 //
 // Any failure is a SKIP, never a wake: a guard that could not answer must not licence
 // typing into a live pane.
 //
 // ⚠️ **The verdict is now in-process — this is the exec-path switch.** The Python used
-// to run here as `python3 scripts/pane-wake-guard.py --pane-id … --allow-machine-wait`,
+// to run here as the Python guard, `--pane-id … --allow-machine-wait`,
 // which is why `pane-wake-guard` was the one script this task could make fully
-// `python3`-free: its only other consumer is a `_load` from Python, and the caller here
+// interpreter-free: its only other consumer is a `_load` from Python, and the caller here
 // is Go. `script` is retained in the signature for the config surface (`GuardScript`)
 // until that field is removed; it is deliberately unused.
 //

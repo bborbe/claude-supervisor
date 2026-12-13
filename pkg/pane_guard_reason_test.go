@@ -15,8 +15,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// guardCase is one row of `testdata/panewakeguard/fixtures.json`, captured from
-// `scripts/pane-wake-guard.py` before it is ported. `module_verdict` is the Python's
+// guardCase is one row of `testdata/panewakeguard/fixtures.json`,
+// Ported from `scripts/pane-wake-guard.py`. `module_verdict` is the Python's
 // `verdict()` return for the same inputs; the CLI arm recorded in the same file is the
 // stdout/exit half, asserted by the subcommand's own test.
 //
