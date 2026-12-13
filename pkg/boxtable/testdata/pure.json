@@ -1,0 +1,121 @@
+{
+ "cwidth": [
+  {
+   "in": "a",
+   "out": 1
+  },
+  {
+   "in": "\u4e2d",
+   "out": 2
+  },
+  {
+   "in": "\ud83c\udfaf",
+   "out": 2
+  },
+  {
+   "in": "\u2014",
+   "out": 1
+  },
+  {
+   "in": "\u00e9",
+   "out": 1
+  },
+  {
+   "in": "\t",
+   "out": 1
+  },
+  {
+   "in": "\u0301",
+   "out": 0
+  }
+ ],
+ "dwidth": [
+  {
+   "in": "plain",
+   "out": 5
+  },
+  {
+   "in": "\u001b]8;;http://x\u001b\\linked\u001b]8;;\u001b\\",
+   "out": 6
+  },
+  {
+   "in": "\u001b]8;;http://x\u001b\\a\u001b]8;;\u001b\\ and \u001b]8;;http://y\u001b\\b\u001b]8;;\u001b\\",
+   "out": 7
+  },
+  {
+   "in": "",
+   "out": 0
+  },
+  {
+   "in": "abc",
+   "out": 3
+  },
+  {
+   "in": "\u4e2d\u6587",
+   "out": 4
+  }
+ ],
+ "osc8": [
+  {
+   "out": "\u001b]8;;http://x\u001b\\a\u001b]8;;\u001b\\",
+   "text": "a",
+   "url": "http://x"
+  },
+  {
+   "out": "b",
+   "text": "b",
+   "url": ""
+  },
+  {
+   "out": "\u001b]8;;http://y\u001b\\\u001b]8;;\u001b\\",
+   "text": "",
+   "url": "http://y"
+  }
+ ],
+ "rule": [
+  {
+   "left": "+",
+   "mid": "+",
+   "out": "+\u2500\u2500\u2500\u2500\u2500+\u2500\u2500\u2500\u2500\u2500\u2500+",
+   "right": "+",
+   "widths": [
+    3,
+    4
+   ]
+  },
+  {
+   "left": "|",
+   "mid": "|",
+   "out": "|\u2500\u2500\u2500|",
+   "right": "|",
+   "widths": [
+    1
+   ]
+  },
+  {
+   "left": "+",
+   "mid": "+",
+   "out": "++",
+   "right": "+",
+   "widths": []
+  }
+ ],
+ "strip_osc8": [
+  {
+   "in": "plain",
+   "out": "plain"
+  },
+  {
+   "in": "\u001b]8;;http://x\u001b\\linked\u001b]8;;\u001b\\",
+   "out": "linked"
+  },
+  {
+   "in": "\u001b]8;;http://x\u001b\\a\u001b]8;;\u001b\\ and \u001b]8;;http://y\u001b\\b\u001b]8;;\u001b\\",
+   "out": "a and b"
+  },
+  {
+   "in": "",
+   "out": ""
+  }
+ ]
+}

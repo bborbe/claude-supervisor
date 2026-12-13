@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
@@ -84,7 +86,7 @@ type OwnershipProbes struct {
 // DefaultOwnershipProbes wires the probes the daemon already runs.
 func DefaultOwnershipProbes() OwnershipProbes {
 	return OwnershipProbes{
-		SessionVerdict: NewSessionLivenessProbe(SessionLivenessScript),
+		SessionVerdict: NewInProcessSessionLivenessProbe(DefaultOracleProbeSources("", libtime.NewCurrentDateTime())),
 		LoopState:      NewLoopStateProbe(NewInProcessManagerLiveness()),
 		Registration:   ManagerRegistration,
 		PageLister:     VaultAPIClientFromEnv(DefaultVaultAPIURL),

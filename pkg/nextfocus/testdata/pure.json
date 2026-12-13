@@ -1,0 +1,470 @@
+{
+ "block_number": [
+  {
+   "lines": [
+    "# Note",
+    "### 1. First",
+    "### 2. Second"
+   ],
+   "out": 3
+  },
+  {
+   "lines": [
+    "no blocks"
+   ],
+   "out": 1
+  },
+  {
+   "lines": [],
+   "out": 1
+  },
+  {
+   "lines": [
+    "## Section",
+    "### 7. Seven",
+    "### 3. Three"
+   ],
+   "out": 8
+  },
+  {
+   "lines": [
+    "### 10. Ten",
+    "### 2. Two"
+   ],
+   "out": 11
+  },
+  {
+   "lines": [
+    "### 1. one",
+    "## not a block",
+    "### 4. four"
+   ],
+   "out": 5
+  },
+  {
+   "lines": [
+    "### 1.NoSpace"
+   ],
+   "out": 1
+  }
+ ],
+ "bump_picked_count": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "| 1 | A | x |"
+   ],
+   "number": 3,
+   "out": [
+    "## \u2705 Picked (3)",
+    "| 1 | A | x |"
+   ]
+  },
+  {
+   "lines": [
+    "no heading"
+   ],
+   "number": 3,
+   "out": [
+    "no heading"
+   ]
+  }
+ ],
+ "consumed_path": [
+  {
+   "out": "/tmp/c/private-personal.jsonl",
+   "vault": "/x/private-personal"
+  },
+  {
+   "out": "/tmp/c/my-vault.jsonl",
+   "vault": "/x/My Vault"
+  },
+  {
+   "out": "/tmp/c/upper-case.jsonl",
+   "vault": "/x/UPPER_case"
+  }
+ ],
+ "insert_block": [
+  {
+   "lines": [
+    "# W1",
+    "",
+    "### 1. A",
+    "",
+    "text",
+    "## Next",
+    "after"
+   ],
+   "name": "B",
+   "number": 2,
+   "out": [
+    "# W1",
+    "",
+    "### 1. A",
+    "",
+    "text",
+    "### 2. \ud83d\udccc B",
+    "",
+    "**Task:** [[B]]",
+    "",
+    "## Next",
+    "after"
+   ]
+  },
+  {
+   "lines": [
+    "# W1",
+    "### 1. A",
+    "### 3. C"
+   ],
+   "name": "D",
+   "number": 4,
+   "out": [
+    "# W1",
+    "### 1. A",
+    "### 3. C",
+    "### 4. \ud83d\udccc D",
+    "",
+    "**Task:** [[D]]",
+    ""
+   ]
+  },
+  {
+   "lines": [
+    "# W1",
+    "### 1. A"
+   ],
+   "name": "B",
+   "number": 2,
+   "out": [
+    "# W1",
+    "### 1. A",
+    "### 2. \ud83d\udccc B",
+    "",
+    "**Task:** [[B]]",
+    ""
+   ]
+  },
+  {
+   "err": "Refused",
+   "lines": [
+    "# W1",
+    "no blocks"
+   ],
+   "name": "B",
+   "number": 1
+  }
+ ],
+ "insert_picked_row": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|",
+    "| 1 | A | x |",
+    "| 2 | B | y |"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (2)",
+     "",
+     "| # | Item | Why |",
+     "|---|---|---|",
+     "| 1 | A | x |",
+     "| 2 | B | y |",
+     "| 3 | \ud83d\udccc C | why |"
+    ],
+    3
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (0)",
+     "",
+     "| # | Item | Why |",
+     "|---|---|---|",
+     "| 1 | \ud83d\udccc C | why |"
+    ],
+    1
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "## \u2705 Picked (0)"
+    ],
+    null
+   ],
+   "why": "why"
+  },
+  {
+   "lines": [
+    "no table"
+   ],
+   "name": "C",
+   "out": [
+    [
+     "no table"
+    ],
+    null
+   ],
+   "why": "why"
+  }
+ ],
+ "kind_of_key": [
+  {
+   "key": "a:b:card",
+   "out": "card"
+  },
+  {
+   "key": "a:b:question",
+   "out": "question"
+  },
+  {
+   "key": "single",
+   "out": ""
+  },
+  {
+   "key": "a:b",
+   "out": ""
+  },
+  {
+   "key": "a:b:c:d",
+   "out": "c"
+  },
+  {
+   "key": "",
+   "out": ""
+  },
+  {
+   "key": "::x",
+   "out": "x"
+  }
+ ],
+ "load_consumed": [
+  {
+   "file": "a.jsonl",
+   "notes": [
+    "consumed log line 4: unreadable"
+   ],
+   "seen": [
+    [
+     "k1",
+     "i1"
+    ],
+    [
+     "k2",
+     "i2"
+    ]
+   ]
+  },
+  {
+   "file": "missing.jsonl",
+   "notes": [],
+   "seen": []
+  }
+ ],
+ "picked_item_names": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|",
+    "| 1 | \ud83c\udfaf Alpha | because |",
+    "| 2 | Beta | x |"
+   ],
+   "out": [
+    "Alpha",
+    "Beta"
+   ]
+  },
+  {
+   "lines": [
+    "no table here"
+   ],
+   "out": []
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|"
+   ],
+   "out": []
+  }
+ ],
+ "render": [
+  {
+   "in": {
+    "consumed": [],
+    "notes": [],
+    "open_cards": 3,
+    "pending": 2
+   },
+   "out": "next-focus consume: nothing to consume (2 answered card(s) awaiting; 3 open)"
+  },
+  {
+   "in": {
+    "consumed": [],
+    "notes": [
+     "a note"
+    ],
+    "open_cards": 0,
+    "pending": 1
+   },
+   "out": "next-focus consume: nothing to consume (1 answered card(s) awaiting; 0 open)\n  note: a note"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 4,
+      "item_id": "1127462d-aaaa",
+      "name": "Task A",
+      "row": 7
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task A\" (block 4, picked row 7) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 4,
+      "item_id": "1127462d-aaaa",
+      "name": "Task B"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task B\" (block 4) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "item_id": "1127462d-aaaa",
+      "name": "Task C",
+      "row": 9
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task C\" (picked row 9) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "item_id": "1127462d-aaaa",
+      "name": "Task D"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task D\" (recorded) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "dismissed",
+      "item_id": "deadbeef-1111",
+      "name": "Task E"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: dismissed \"Task E\" \u2014 card deadbeef"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 1,
+      "item_id": "aaaabbbb-1",
+      "name": "A",
+      "row": 1
+     },
+     {
+      "action": "dismissed",
+      "item_id": "ccccdddd-2",
+      "name": "B"
+     }
+    ],
+    "notes": [
+     "n1",
+     "n2"
+    ],
+    "open_cards": 5,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"A\" (block 1, picked row 1) \u2014 card aaaabbbb\nnext-focus consume: dismissed \"B\" \u2014 card ccccdddd\n  note: n1\n  note: n2"
+  }
+ ],
+ "unquote_payload": [
+  {
+   "in": "A Worker's Gate",
+   "out": "A Worker's Gate"
+  },
+  {
+   "in": "'quoted whole payload'",
+   "out": "quoted whole payload"
+  },
+  {
+   "in": "A Worker'\"'\"'s Gate",
+   "out": "A Worker's Gate"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": null,
+   "out": ""
+  },
+  {
+   "in": "two words",
+   "out": "two words"
+  },
+  {
+   "in": "\"double quoted\"",
+   "out": "double quoted"
+  }
+ ]
+}
