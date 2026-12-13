@@ -442,3 +442,41 @@ var _ = ginkgo.Describe("the transfer configuration", func() {
 		gomega.Expect(a).To(gomega.Equal("/b/bborbe-claude-supervisor-pr-521.bundle"))
 	})
 })
+
+var _ = ginkgo.Describe("the fetch helpers", func() {
+	ginkgo.It("refreshes origin/master and refuses a failed fetch", func() {
+		var seen []string
+		ok := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			seen = cmd
+			return rebaseagent.Result{ExitCode: 0}, nil
+		}
+		gomega.Expect(rebaseagent.FetchMaster(ok, "/repo")).To(gomega.BeNil())
+		gomega.Expect(seen).To(gomega.ContainElement("+refs/heads/master:refs/remotes/origin/master"))
+
+		failing := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			return rebaseagent.Result{ExitCode: 1, Stderr: "no remote\n"}, nil
+		}
+		err := rebaseagent.FetchMaster(failing, "/repo")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("could not fetch origin/master"))
+	})
+
+	ginkgo.It("fetches a PR head into the scratch ref and returns its commit", func() {
+		runner := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			if len(cmd) > 3 && cmd[3] == "rev-parse" {
+				return rebaseagent.Result{Stdout: "deadbeef\n", ExitCode: 0}, nil
+			}
+			return rebaseagent.Result{ExitCode: 0}, nil
+		}
+		sha, err := rebaseagent.FetchHead(runner, "/repo", 521)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(sha).To(gomega.Equal("deadbeef"))
+
+		failing := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			return rebaseagent.Result{ExitCode: 1, Stderr: "not found\n"}, nil
+		}
+		_, err = rebaseagent.FetchHead(failing, "/repo", 521)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("refs/pull/521/head"))
+	})
+})
