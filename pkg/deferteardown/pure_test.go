@@ -117,3 +117,38 @@ var _ = ginkgo.Describe("the liveness verdict", func() {
 		gomega.Expect(known).To(gomega.BeTrue())
 	})
 })
+
+var _ = ginkgo.Describe("the close plan", func() {
+	rows := []rebaseRow{
+		{Kind: "topic-manager", SessionID: "t1"},
+		{Kind: "worker", SessionID: "w1"},
+		{Kind: "goal-manager", SessionID: "g1"},
+		{Kind: "worker", SessionID: "w2"},
+	}
+
+	ginkgo.It("orders workers first, then goal, then topic", func() {
+		got := deferteardown.Plan(toRows(rows), nil, "")
+		gomega.Expect(got).To(gomega.HaveLen(4))
+		gomega.Expect(got[0].Kind).To(gomega.Equal("worker"))
+		gomega.Expect(got[1].Kind).To(gomega.Equal("worker"))
+		gomega.Expect(got[2].Kind).To(gomega.Equal("goal-manager"))
+		gomega.Expect(got[3].Kind).To(gomega.Equal("topic-manager"))
+	})
+
+	ginkgo.It("skips only a KNOWN-dead session and never the caller", func() {
+		got := deferteardown.Plan(toRows(rows), map[string]bool{"w1": false}, "t1")
+		gomega.Expect(got).To(gomega.HaveLen(2), "w1 is known dead, t1 is the caller")
+		for _, row := range got {
+			gomega.Expect(row.SessionID).NotTo(gomega.Equal("w1"))
+			gomega.Expect(row.SessionID).NotTo(gomega.Equal("t1"))
+		}
+		// An unknown-liveness row is INCLUDED: "could not tell" is not "dead".
+		got = deferteardown.Plan(toRows(rows), map[string]bool{"w1": true}, "")
+		gomega.Expect(got).To(gomega.HaveLen(4))
+	})
+})
+
+// rebaseRow and toRows keep the spec's table readable.
+type rebaseRow = deferteardown.Row
+
+func toRows(rows []rebaseRow) []deferteardown.Row { return rows }

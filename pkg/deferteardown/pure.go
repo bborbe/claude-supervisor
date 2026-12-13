@@ -7,6 +7,7 @@ package deferteardown
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -93,4 +94,39 @@ func LivenessWord(stdout, stderr string) (live, known bool) {
 	default:
 		return false, false
 	}
+}
+
+// CloseOrder is the bottom-up close order: workers first, then their goal manager, then the
+// topic manager. Closing a manager before its workers would strand them.
+var CloseOrder = map[string]int{"worker": 0, "goal-manager": 1, "topic-manager": 2}
+
+// Row is one node of the tree to tear down.
+type Row struct {
+	Kind      string
+	SessionID string
+}
+
+// Plan is the close order over the rows not known to be idle, with the caller excluded.
+//
+// ⚠️ **A row is skipped only when liveness is KNOWN dead.** A `nil`/absent entry means "could not
+// tell", which must not be read as alive — the caller would tear down a running session — nor as
+// dead, which would leave it open. It is included, and the close itself decides.
+//
+// ⚠️ **The caller is never in the plan:** a session closing itself would kill the very process
+// driving the teardown.
+func Plan(rows []Row, live map[string]bool, caller string) []Row {
+	todo := make([]Row, 0, len(rows))
+	for _, row := range rows {
+		if known, ok := live[row.SessionID]; ok && !known {
+			continue
+		}
+		if row.SessionID == caller {
+			continue
+		}
+		todo = append(todo, row)
+	}
+	sort.SliceStable(todo, func(i, j int) bool {
+		return CloseOrder[todo[i].Kind] < CloseOrder[todo[j].Kind]
+	})
+	return todo
 }
