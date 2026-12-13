@@ -192,15 +192,16 @@ class ParkedFor(unittest.TestCase):
 
     def test_the_answer_is_cached_per_run(self):
         calls = []
-        original = fr.declared_wait.declared_wait
-        fr.declared_wait.declared_wait = lambda sid: calls.append(sid) or True
+        original = fr.declared_wait_set
+        fr.declared_wait_set = lambda: calls.append("read") or {"s1"}
         try:
             ctx = {}
             self.assertTrue(fr.parked_for(ctx, "s1"))
             self.assertTrue(fr.parked_for(ctx, "s1"))
+            self.assertFalse(fr.parked_for(ctx, "s2"))
         finally:
-            fr.declared_wait.declared_wait = original
-        self.assertEqual(calls, ["s1"])
+            fr.declared_wait_set = original
+        self.assertEqual(calls, ["read"], "one whole-store read per run")
 
 
 class BranchPartition(unittest.TestCase):
