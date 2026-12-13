@@ -499,3 +499,41 @@ var _ = ginkgo.Describe("the sweep report", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("every line is the operator's"))
 	})
 })
+
+var _ = ginkgo.Describe("the run record", func() {
+	ginkgo.It("emits one fixed-prefix line with sorted keys", func() {
+		payload := map[string]any{
+			"generated_at": "2026-12-13T18:00:00+00:00",
+			"trigger":      "manual",
+			"errors":       []any{},
+			"rows":         []any{map[string]any{"repo": "o/r", "verdict": "PUSH"}},
+		}
+		line := rebaseagent.RecordLine(payload, "/state/x.json")
+		gomega.Expect(line).To(gomega.HavePrefix(rebaseagent.RecordPrefix))
+		gomega.Expect(line).NotTo(gomega.ContainSubstring("\n"), "the readers are grep and kubectl logs")
+		gomega.Expect(line).To(gomega.ContainSubstring(`"agent":"rebase-agent"`))
+		gomega.Expect(line).To(gomega.ContainSubstring(`"trigger":"manual"`))
+		gomega.Expect(line).To(gomega.ContainSubstring(`"state":"/state/x.json"`))
+	})
+
+	ginkgo.It("prunes old runs but never latest.json", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		for _, name := range []string{
+			"2026-01-01T00-00-00Z.json", "2026-01-02T00-00-00Z.json",
+			"2026-01-03T00-00-00Z.json", "latest.json",
+		} {
+			gomega.Expect(os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o644)).To(gomega.BeNil())
+		}
+		gomega.Expect(rebaseagent.PruneState(dir, 2)).To(gomega.BeNil())
+
+		entries, err := os.ReadDir(dir)
+		gomega.Expect(err).To(gomega.BeNil())
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		gomega.Expect(names).To(gomega.ConsistOf(
+			"2026-01-02T00-00-00Z.json", "2026-01-03T00-00-00Z.json", "latest.json"),
+			"the newest two survive and latest.json is never pruned")
+	})
+})
