@@ -86,8 +86,15 @@ var _ = ginkgo.Describe("wiring: the census tick is started and does work", func
 			Fleet:  censusTestFleet{},
 			Kills:  func() *int { return nil },
 			Pusher: pusher,
+			// A real buffer here would be the operator's own state directory, and
+			// this test's pusher always succeeds — so the tick would replay and
+			// DELETE whatever the live daemon had buffered during an outage.
+			Buffer: &sessioncensus.Buffer{Dir: filepath.Join(ginkgo.GinkgoT().TempDir(), "buffer")},
 		})
 		gomega.Expect(tick).NotTo(gomega.BeNil())
+		gomega.Expect(tick.Buffer.Dir).NotTo(gomega.Equal(
+			expandHome("~/.claude/state/claude-wrapper/session-census-buffer"),
+		), "the wiring test must never drive the production buffer directory")
 		tick.LogPath = logPath
 
 		ctx, cancel := context.WithCancel(context.Background())

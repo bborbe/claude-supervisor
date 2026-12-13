@@ -779,9 +779,19 @@ class TestCliRefusals(unittest.TestCase):
         self.assertIn("nothing was closed because nothing is running", done.stdout)
 
     def test_ambiguous_pid(self):
-        """Two registry entries claiming one session id are refused, never guessed at."""
-        self._registry(pid=4242)
-        self._registry(pid=4343)
+        """Two registry entries claiming one session id are refused, never guessed at.
+
+        ⚠️ **The pids are above both platforms' `pid_max` on purpose.** `pid_alive` probes the
+        real process table, and `resolve_owned_target` returns the single LIVE claimant as the
+        owner — so a plausible-looking fixture pid that happens to exist on the host (a busy CI
+        runner has thousands) turns "two dead claimants" into "one live owner", and the verb
+        then fails at the pane join instead of refusing `ambiguous-pid`. Measured 2026-12-13:
+        this passed locally and failed on CI with `no single live pane maps to it (wezterm cli
+        list unavailable)`. A pid beyond `pid_max` (4194304 on Linux, 99999 on macOS) can never
+        be alive, so the fixture tests the ambiguity rather than the host's process table.
+        """
+        self._registry(pid=999999999)
+        self._registry(pid=999999998)
         done = self._run()
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout.splitlines()[0], "ambiguous-pid")
