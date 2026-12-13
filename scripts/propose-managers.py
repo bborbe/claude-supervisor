@@ -118,7 +118,7 @@ round 3. So an answered card re-asks on the very next round, for every answered 
 a card the operator has stopped reading carries no information.
 
 This branch therefore keeps its own **declined-ask state**, the same design the sibling
-under-target branch owns (`scripts/under-target-state.py`; the rule's one home is
+under-target branch owns (`pkg/undertargetstate`; the rule's one home is
 `commands/steps/goal-under-target.md` § under-target, its declined-ask bullet). The shape
 is mirrored rather than re-derived:
 
@@ -258,7 +258,7 @@ WORKER_MANAGER_DIR = os.path.expanduser(
     or "~/.claude/state/worker-manager"
 )
 
-# The three startability tokens, mirroring `scripts/under-target-state.py`. `unknown` is
+# The three startability tokens, mirroring `pkg/undertargetstate`. `unknown` is
 # its own value because a blank phase is neither startable nor unstartable, and reading it
 # as unstartable is what lets a degraded read withhold a card.
 STARTABLE = "startable"
@@ -826,7 +826,7 @@ def load_state(key):
 
     A corrupt file is a REFUSAL with a reason, never a traceback: `compare`'s exit code is
     the branch's decision input, and an uncaught `JSONDecodeError` exits **1**, a code the
-    step file does not enumerate. Same contract, same reason, as `under-target-state.py`.
+    step file does not enumerate. Same contract, same reason, as `pkg/undertargetstate`.
     """
     path = state_path(key)
     if not os.path.exists(path):
@@ -893,7 +893,7 @@ def clear_state(goal):
 def verdict(snapshot, rows, startability):
     """Does this tick's ask re-post? The four arms, and their ONE derivation.
 
-    Mirrors `under-target-state.py`'s `verdict()`. Never hand-roll this set-difference at a
+    Mirrors `pkg/undertargetstate`'s re-post verdict. Never hand-roll this set-difference at a
     call site: the two arms that must not drift are the `unknown` bit and a row that was
     unstartable in the snapshot and can start now. Returns `(token, reason)`.
     """
