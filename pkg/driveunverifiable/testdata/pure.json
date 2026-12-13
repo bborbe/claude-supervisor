@@ -276,6 +276,247 @@
    "streak": 3
   }
  ],
+ "plan": [
+  {
+   "acted": [],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 1,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "below threshold",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p1",
+      "pane": "p1",
+      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ]
+   ],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [
+     {
+      "session_id": "s1",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     }
+    ],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "at threshold acts",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_action": "",
+      "unverifiable_observation": "observation",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "",
+      "pane": "",
+      "pane_line": "wezterm cli get-text --pane-id \u2192 no pane resolved",
+      "text": "",
+      "why": "no pane resolves for the session"
+     }
+    ],
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p1",
+      "pane": "p1",
+      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p3",
+      "pane": "p3",
+      "pane_line": "wezterm cli get-text --pane-id p3 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ]
+   ],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "B",
+     "session_id": "s2",
+     "unverifiable_action": "",
+     "unverifiable_observation": "observation",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "C",
+     "session_id": "s3",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [
+     {
+      "session_id": "s1",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     },
+     {
+      "session_id": "s2",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     },
+     {
+      "session_id": "s3",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     }
+    ],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "observation not capped",
+   "panes": {
+    "s1": "p1",
+    "s2": "",
+    "s3": "p3"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing",
+    "p3": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [],
+   "entries": [
+    {
+     "name": "A",
+     "probe": "P",
+     "reprobe_probe": "RP",
+     "session_id": "s1",
+     "unverifiable_action": "",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 1,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "duplicate session merged",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  }
+ ],
  "strip_mirror": [
   {
    "in": "body",
