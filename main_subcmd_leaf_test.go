@@ -360,6 +360,63 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).NotTo(gomega.ContainSubstring("cleared"))
 		})
 
+		ginkgo.It("--clear removes exactly `stopped`, `stop_date` and `running`, and passes the stem", func() {
+			// Two Python cases in one: `test_clear_removes_the_stop_keys_and_running`
+			// (`running` goes with the pair, because a page left at `running: false`
+			// retires a subject the operator just released) and
+			// `test_the_writer_gets_the_stem_not_the_path` (the writer is addressed by
+			// title, so passing the path would name a page that does not exist).
+			dir := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(dir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: dir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			var keys, titles []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				keys = append(keys, key)
+				titles = append(titles, title)
+				gomega.Expect(clear).To(gomega.BeTrue(), "the clear path clears, it does not set")
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			previousClearer := leafMarkerClearer
+			leafMarkerClearer = func(context.Context, string, string) error { return nil }
+			ginkgo.DeferCleanup(func() { leafMarkerClearer = previousClearer })
+
+			_, code := run(runTaskStanddown, "--clear", "--subject", "Alpha")
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(keys).To(gomega.Equal([]string{"stopped", "stop_date", "running"}))
+			gomega.Expect(titles).To(gomega.Equal([]string{"Alpha", "Alpha", "Alpha"}),
+				"the writer is addressed by stem, never by path")
+		})
+
+		ginkgo.It("--clear reports an unreadable vault list as `cannot-tell`, not `no-task`", func() {
+			// The Python case `test_a_degraded_resolver_is_cannot_tell_not_no_task`: a failed
+			// read collapses to `no-task` unless it is distinguished, and `no-task` means
+			// "nothing to release" — the one verdict a caller acts on by doing nothing.
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return nil, stderrors.New("vault-cli config list: boom")
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "Alpha")
+			gomega.Expect(code).NotTo(gomega.Equal(0))
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
+		})
+
 		ginkgo.It("--clear names both candidates instead of picking one", func() {
 			// Two pages with the same stem is the state the Python called `ambiguous`, and
 			// releasing the wrong one would clear a stand-down the operator did not mean.
