@@ -205,3 +205,63 @@ var _ = ginkgo.Describe("the plan", func() {
 		gomega.Expect(string(acted[0].Decision.Action)).To(gomega.Equal("observation"))
 	})
 })
+
+var _ = ginkgo.Describe("the round render", func() {
+	ginkgo.It("renders every branch the Python did", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			Render []struct {
+				Name       string   `json:"name"`
+				Acted      [][2]any `json:"acted"`
+				Held       [][2]any `json:"held"`
+				MaxActions int      `json:"max_actions"`
+				Out        string   `json:"out"`
+			} `json:"render"`
+			DigestRender []struct {
+				In  string `json:"in"`
+				Out string `json:"out"`
+			} `json:"digest_render"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.Render).To(gomega.HaveLen(6))
+
+		for _, c := range fixture.Render {
+			acted := make([]driveunverifiable.PlanResult, 0, len(c.Acted))
+			for _, pair := range c.Acted {
+				acted = append(acted, driveunverifiable.PlanResult{
+					Entry:    pair[0].(map[string]any),
+					Decision: decisionOf(pair[1]),
+				})
+			}
+			held := make([]driveunverifiable.PlanResult, 0, len(c.Held))
+			for _, pair := range c.Held {
+				held = append(held, driveunverifiable.PlanResult{Entry: pair[0].(map[string]any)})
+			}
+			gomega.Expect(driveunverifiable.Render(acted, held, c.MaxActions)).To(
+				gomega.Equal(c.Out), "render(%s)", c.Name,
+			)
+		}
+		for _, c := range fixture.DigestRender {
+			gomega.Expect(driveunverifiable.DigestRender(c.In)).To(gomega.Equal(c.Out), "digest_render(%q)", c.In)
+		}
+	})
+})
+
+// decisionOf decodes one decision object from the fixture into the Go shape.
+func decisionOf(raw any) driveunverifiable.Decision {
+	m, _ := raw.(map[string]any)
+	field := func(key string) string {
+		value, _ := m[key].(string)
+		return value
+	}
+	return driveunverifiable.Decision{
+		Action:   driveunverifiable.Action(field("action")),
+		Pane:     field("pane"),
+		Link:     field("link"),
+		Closer:   field("closer"),
+		PaneLine: field("pane_line"),
+		Why:      field("why"),
+		Text:     field("text"),
+	}
+}

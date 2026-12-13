@@ -144,6 +144,20 @@
    "text": null
   }
  ],
+ "digest_render": [
+  {
+   "in": "body",
+   "out": "<!-- drive-unverifiable:begin -->\nbody\n<!-- drive-unverifiable:end -->"
+  },
+  {
+   "in": "body\n",
+   "out": "<!-- drive-unverifiable:begin -->\nbody\n<!-- drive-unverifiable:end -->"
+  },
+  {
+   "in": "",
+   "out": "<!-- drive-unverifiable:begin -->\n\n<!-- drive-unverifiable:end -->"
+  }
+ ],
  "escalation_text": [
   {
    "out": "Unverifiable for 2 consecutive rounds: Task [sid-1] \u2014 why. Task: /p.md. Probe: probe. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look."
@@ -515,6 +529,176 @@
    "texts": {
     "p1": "\ud83d\udc64 You: nothing"
    }
+  }
+ ],
+ "render": [
+  {
+   "acted": [],
+   "held": [],
+   "max_actions": 3,
+   "name": "empty",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  (none)\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "nudge",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: \ud83d\udc64 You: nothing\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "L",
+      "pane": "",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "observation",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  B [s2] \u00b7 streak 2 \u00b7 pane \u2014 \u00b7 observation\n      pane: PL\n      not actioned: no card, no cap slot\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "escalation",
+      "closer": "",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": "unreadable"
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "escalation",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  C [s3] \u00b7 streak 2 \u00b7 pane p1 \u00b7 escalation\n      pane: PL\n      why: unreadable\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  unverifiable for 2 or more consecutive rounds\n    C [s3] \u00b7 pane p1 \u00b7 L \u2014 PL \u2192 unreadable\n      card: T"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "c",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [
+    [
+     {
+      "name": "D",
+      "session_id": "s4",
+      "unverifiable_streak": 3
+     },
+     "s4"
+    ]
+   ],
+   "max_actions": 2,
+   "name": "held",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: c\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)\nUNVERIFIABLE HELD BACK \u2014 at the threshold, deferred to a later round by the per-round cap of 2; their streaks keep advancing\n  D [s4] \u00b7 streak 3"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "c",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "L",
+      "pane": "",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "escalation",
+      "closer": "",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": "w"
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 2,
+   "name": "all three",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: c\n  B [s2] \u00b7 streak 2 \u00b7 pane \u2014 \u00b7 observation\n      pane: PL\n      not actioned: no card, no cap slot\n  C [s3] \u00b7 streak 2 \u00b7 pane p1 \u00b7 escalation\n      pane: PL\n      why: w\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  unverifiable for 2 or more consecutive rounds\n    C [s3] \u00b7 pane p1 \u00b7 L \u2014 PL \u2192 w\n      card: T"
   }
  ],
  "strip_mirror": [
