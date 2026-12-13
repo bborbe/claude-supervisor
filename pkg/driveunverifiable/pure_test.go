@@ -5,6 +5,7 @@
 package driveunverifiable_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -386,5 +387,46 @@ var _ = ginkgo.Describe("the subprocess seams", func() {
 		}
 		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "p1")).To(gomega.Equal("wezterm://jump/42"))
 		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "")).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("the round command", func() {
+	ginkgo.It("refuses a payload with no entries list", func() {
+		var out, errOut bytes.Buffer
+		code := driveunverifiable.Main([]string{"--entries", "x.json"}, driveunverifiable.Deps{
+			Stdout: &out, Stderr: &errOut,
+			Runner:    func(string, []string) (string, string, int, error) { return `{"round":"r1"}`, "", 0, nil },
+			ReadFile:  func(string) ([]byte, error) { return []byte(`{"round":"r1"}`), nil },
+			WriteFile: func(string, []byte) error { return nil },
+		})
+		gomega.Expect(code).To(gomega.Equal(driveunverifiable.ExitRefused))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("no `entries` list"))
+	})
+
+	ginkgo.It("prints the block before mirroring, and reports a mirror failure separately", func() {
+		var out, errOut bytes.Buffer
+		text := "👤 You: nothing"
+		deps := driveunverifiable.Deps{
+			Stdout: &out, Stderr: &errOut,
+			Runner: func(string, []string) (string, string, int, error) {
+				return `{"round":"r1","entries":[]}`, "", 0, nil
+			},
+			ReadFile: func(string) ([]byte, error) {
+				return []byte(`{"round":"r1","entries":[{"session_id":"s1","name":"A","verdict":"unverifiable"}]}`), nil
+			},
+			WriteFile:   func(string, []byte) error { return nil },
+			ResolvePane: func(string) string { return "p1" },
+			PaneText:    func(string) *string { return &text },
+			RenderLink:  func(p string) string { return "L:" + p },
+		}
+		// A digest path that does not exist makes the mirror fail.
+		code := driveunverifiable.Main(
+			[]string{"--entries", "x.json", "--digest", filepath.Join(ginkgo.GinkgoT().TempDir(), "absent.digest")},
+			deps,
+		)
+		gomega.Expect(code).To(gomega.Equal(driveunverifiable.ExitMirrorFailed))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("UNVERIFIABLE"),
+			"the block must reach stdout even when the mirror fails")
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("digest not mirrored"))
 	})
 })
