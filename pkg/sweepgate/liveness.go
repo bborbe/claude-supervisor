@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -60,6 +62,27 @@ var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vau
 // scans every vault; this reads the cached Detail and the configured vault, the two
 // inputs this package holds.
 func taskStatusFromCloser(ctx context.Context, cfg Config) func(FeedRecord) string {
+	// ⚠️ The status comes from the index, not from a page read. The rows are
+	// listed ONCE per card build and cached here: this closure is called once per
+	// feed record, and a per-record read would put the filesystem back on the hot
+	// path the whole conversion removed.
+	var (
+		once     sync.Once
+		statuses map[string]string
+	)
+	load := func() {
+		statuses = map[string]string{}
+		if cfg.Tasks == nil || cfg.Vault == "" {
+			return
+		}
+		rows, err := cfg.Tasks.ListTasks(ctx, cfg.Vault)
+		if err != nil {
+			return
+		}
+		for _, task := range rows {
+			statuses[task.Name] = task.Status
+		}
+	}
 	return func(rec FeedRecord) string {
 		if cfg.Vault == "" {
 			return ""
@@ -72,11 +95,8 @@ func taskStatusFromCloser(ctx context.Context, cfg Config) func(FeedRecord) stri
 		if err != nil {
 			return ""
 		}
-		task, found, err := ReadTaskShallow(ctx, filepath.Join(cfg.Vault, rel+".md"))
-		if err != nil || !found {
-			return ""
-		}
-		return task.Status
+		once.Do(load)
+		return statuses[path.Base(rel)]
 	}
 }
 

@@ -106,7 +106,22 @@ type Config struct {
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
-	Source           Snapshotter
+	Source Snapshotter
+	// Tasks is the vault-index read every pass lists and resolves task rows
+	// through. Nil means "no source wired", which fails the tick closed rather
+	// than rendering a frame over zero tasks — see ErrNoTaskSource.
+	//
+	// It rides on Config rather than on TickRunner alone because the one-shot
+	// modes (check, render, tick) build their own snapshotter and their own
+	// blocker map from a Config with no runner around it, and two wiring points
+	// would let one mode keep reading the filesystem while the other read the
+	// index.
+	Tasks TaskSource
+	// SubjectPages lists a vault's goal and topic pages. Nil disables the two
+	// armed slug lookups that need it, which then report "no page" rather than
+	// reading the folder — the safe direction, because those lookups only ever
+	// REFUSE.
+	SubjectPages     SubjectSource
 	StateDir         string
 	SettledDir       string
 	FeedDir          string
