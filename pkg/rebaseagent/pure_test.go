@@ -175,3 +175,39 @@ var _ = ginkgo.Describe("the env readers", func() {
 		gomega.Expect(rebaseagent.ReaderPod(e)).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("the git layer", func() {
+	ginkgo.It("builds the git invocation with -C", func() {
+		var seen []string
+		runner := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			seen = cmd
+			return rebaseagent.Result{ExitCode: 0}, nil
+		}
+		_, err := rebaseagent.Git(runner, "/repo", false, "log", "--oneline")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(seen).To(gomega.Equal([]string{"git", "-C", "/repo", "log", "--oneline"}))
+	})
+
+	ginkgo.It("names the command in a failure, because the reason reaches the operator", func() {
+		failing := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			return rebaseagent.Result{ExitCode: 1, Stderr: "fatal: nope\n"}, nil
+		}
+		_, err := rebaseagent.Run(failing, []string{"git", "status"}, "", true)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("git status failed (1): fatal: nope"))
+
+		// Without `check`, a non-zero exit is a result, not an error.
+		result, err := rebaseagent.Run(failing, []string{"git", "status"}, "", false)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.ExitCode).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("turns a runner error into a timeout refusal", func() {
+		timeout := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			return rebaseagent.Result{}, os.ErrDeadlineExceeded
+		}
+		_, err := rebaseagent.Run(timeout, []string{"git", "fetch"}, "", false)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("git fetch timed out after 300s"))
+	})
+})
