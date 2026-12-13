@@ -114,6 +114,16 @@ type VaultAPIRow struct {
 	// idle clock is the one that does — reads it here instead of stat-ing the
 	// file, which is what keeps the page off its read path.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	// TargetVault, CreatedBy, Recurring, CreatedDate and JobStartedAt are the five
+	// fields the frontmatter conversions need, typed on vault-api's `TaskItem`
+	// since v0.73.0. CreatedDate/JobStartedAt are pointers because the page may
+	// carry neither, and their first ten characters are the window date the
+	// unclaimable scan reads.
+	TargetVault  string  `json:"target_vault"`
+	CreatedBy    string  `json:"created_by"`
+	Recurring    string  `json:"recurring"`
+	CreatedDate  *string `json:"created_date,omitempty"`
+	JobStartedAt *string `json:"job_started_at,omitempty"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
