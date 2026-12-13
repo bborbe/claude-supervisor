@@ -62,9 +62,11 @@ def run(transcript, tree, items, registry):
         replay.main(["--transcript", transcript, "--tree", tree,
                      "--items", items, "--registry", registry])
     lines = out.getvalue().strip().splitlines()
-    summary = lines[-1]
+    body, summary = lines[:-1], lines[-1]
     counts = dict(part.split("=") for part in summary.split() if "=" in part)
-    return lines, counts
+    dispatched = [ln.split(None, 1)[1] for ln in body if ln.startswith("dispatch")]
+    skipped = [ln.split(None, 1)[1] for ln in body if ln.startswith("skip")]
+    return counts, dispatched, skipped
 
 
 class TwoBuilds(unittest.TestCase):
@@ -80,21 +82,26 @@ class TwoBuilds(unittest.TestCase):
         """A tree with no admission command is the pre-guard build: every line dispatches."""
         empty = os.path.join(self.tmp.name, "pre")
         os.makedirs(empty)
-        _, counts = run(self.transcript, empty, self.items, self.registry)
+        counts, dispatched, skipped = run(self.transcript, empty, self.items, self.registry)
         self.assertEqual((counts["tokens"], counts["dispatches"]), ("2", "2"))
+        self.assertEqual(dispatched, [ITEM, UNKNOWN])
+        self.assertEqual(skipped, [])
 
     def test_post_guard_tree_skips_the_phantom(self):
-        _, counts = run(self.transcript, POST_GUARD_TREE, self.items, self.registry)
+        """Identity, not just the count: an inverted guard would score the same totals."""
+        counts, dispatched, skipped = run(self.transcript, POST_GUARD_TREE, self.items, self.registry)
         self.assertEqual((counts["tokens"], counts["dispatches"], counts["skipped"]), ("2", "1", "1"))
+        self.assertEqual(dispatched, [ITEM])
+        self.assertEqual(skipped, [UNKNOWN])
 
     def test_the_differential_is_the_guard(self):
-        """Same transcript, same driver, two trees — only the guard separates the counts."""
+        """Same transcript, same driver, two trees — only the guard separates the outcomes."""
         empty = os.path.join(self.tmp.name, "pre")
         os.makedirs(empty)
-        _, before = run(self.transcript, empty, self.items, self.registry)
-        _, after = run(self.transcript, POST_GUARD_TREE, self.items, self.registry)
-        self.assertEqual(before["tokens"], after["tokens"])
-        self.assertNotEqual(before["dispatches"], after["dispatches"])
+        _, before, _ = run(self.transcript, empty, self.items, self.registry)
+        _, after, _ = run(self.transcript, POST_GUARD_TREE, self.items, self.registry)
+        self.assertEqual(before, [ITEM, UNKNOWN])
+        self.assertEqual(after, [ITEM])
 
 
 if __name__ == "__main__":

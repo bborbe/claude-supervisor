@@ -138,10 +138,21 @@ def read_session_ids(registry=None):
 
 
 def admit(token, items, sessions):
-    """The admission verdict for one wake-line token."""
+    """The admission verdict for one wake-line token.
+
+    ⚠️ **An `hst:<item-id>` token carries its prefix, and the prefix is stripped here.** The
+    dispatch rule names both shapes — `hst:<item-id>` from an older feed line and a bare
+    `attention gate: <item-id>` from the wake job — so a token arriving with `hst:` still in it
+    is a real item id wearing a prefix. Admitting only the bare form would drop every legacy
+    gate, which is the same class of loss this program exists to prevent.
+    """
     if not isinstance(token, str) or not token.strip():
         return "skip | not a store item"
     want = token.strip().lower()
+    if want.startswith("hst:"):
+        want = want[len("hst:"):].strip()
+    if not want:
+        return "skip | not a store item"
 
     # Filtered here as well as in `read_open_items`, deliberately: a closed card is not a
     # gate, and a caller that hands this function a raw store response must not get an

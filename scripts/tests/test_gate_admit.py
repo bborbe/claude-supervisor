@@ -128,6 +128,27 @@ class Admitted(unittest.TestCase):
         self.assertEqual(dispatches, [ITEM])
         self.assertEqual(answers, [ITEM])
 
+    def test_hst_prefixed_item_admits(self):
+        """The rule names `hst:<item-id>` as well as a bare id; the prefix must not lose the gate."""
+        self.assertEqual(ga.admit("hst:" + ITEM, [item()], set()), "admit")
+
+    def test_hst_prefixed_unknown_still_skips(self):
+        self.assertEqual(ga.admit("hst:" + UNKNOWN, [item()], set()), "skip | not a store item")
+
+    def test_main_admits_end_to_end(self):
+        """The CLI path, not just the function — a wiring break would otherwise pass every case."""
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            items_path = os.path.join(tmp, "items.json")
+            with open(items_path, "w", encoding="utf-8") as handle:
+                json.dump([item()], handle)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = ga.main([ITEM, "--items", items_path])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue().strip(), "admit")
+
 
 class SetRelation(unittest.TestCase):
     """Membership is judged against the item set for THIS pass, not a constant."""
