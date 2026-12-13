@@ -1,0 +1,801 @@
+{
+ "advance": [
+  {
+   "entry": {
+    "verdict": "unverifiable"
+   },
+   "ledger_round": "r1",
+   "out": [
+    3,
+    "r2"
+   ],
+   "prior": {
+    "unverifiable_round": "r1",
+    "unverifiable_streak": 2
+   },
+   "round_tag": "r2"
+  },
+  {
+   "entry": {
+    "verdict": "unverifiable"
+   },
+   "ledger_round": "r1",
+   "out": [
+    1,
+    "r2"
+   ],
+   "prior": {
+    "unverifiable_round": "r0",
+    "unverifiable_streak": 5
+   },
+   "round_tag": "r2"
+  },
+  {
+   "entry": {
+    "verdict": "unverifiable"
+   },
+   "ledger_round": "r1",
+   "out": [
+    1,
+    "r2"
+   ],
+   "prior": {},
+   "round_tag": "r2"
+  },
+  {
+   "entry": {
+    "verdict": "verified"
+   },
+   "ledger_round": "r1",
+   "out": [
+    0,
+    ""
+   ],
+   "prior": {
+    "unverifiable_round": "r1",
+    "unverifiable_streak": 4
+   },
+   "round_tag": "r2"
+  },
+  {
+   "entry": {},
+   "ledger_round": "",
+   "out": [
+    0,
+    ""
+   ],
+   "prior": {},
+   "round_tag": ""
+  }
+ ],
+ "decide": [
+  {
+   "entry": {
+    "name": "Task A",
+    "probe": "P",
+    "task_file": "/t.md",
+    "unverifiable_streak": 3
+   },
+   "out": {
+    "action": "observation",
+    "closer": "",
+    "link": "",
+    "pane": "",
+    "pane_line": "wezterm cli get-text --pane-id \u2192 no pane resolved",
+    "text": "",
+    "why": "no pane resolves for the session"
+   },
+   "pane": "",
+   "sid": "s1",
+   "text": null
+  },
+  {
+   "entry": {
+    "name": "Task B",
+    "probe": "",
+    "task_file": "",
+    "unverifiable_streak": 2
+   },
+   "out": {
+    "action": "nudge",
+    "closer": "\ud83d\udc64 You: nothing",
+    "link": "L:pane-1",
+    "pane": "pane-1",
+    "pane_line": "wezterm cli get-text --pane-id pane-1 \u2192 read",
+    "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+    "why": ""
+   },
+   "pane": "pane-1",
+   "sid": "s2",
+   "text": "\ud83d\udc64 You: nothing"
+  },
+  {
+   "entry": {
+    "name": "Task C"
+   },
+   "out": {
+    "action": "escalation",
+    "closer": "",
+    "link": "L:pane-2",
+    "pane": "pane-2",
+    "pane_line": "wezterm cli get-text --pane-id pane-2 \u2192 read, no closer line",
+    "text": "Unverifiable for 2 consecutive rounds: Task C [s3] \u2014 pane pane-2 renders no closer line. Task: no task file. Probe: no probe recorded. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look.",
+    "why": "the pane renders no closer line"
+   },
+   "pane": "pane-2",
+   "sid": "s3",
+   "text": "no closer here"
+  },
+  {
+   "entry": {
+    "name": "Task D"
+   },
+   "out": {
+    "action": "escalation",
+    "closer": "",
+    "link": "L:pane-3",
+    "pane": "pane-3",
+    "pane_line": "wezterm cli get-text --pane-id pane-3 \u2192 unreadable",
+    "text": "Unverifiable for 2 consecutive rounds: Task D [s4] \u2014 pane pane-3 unreadable. Task: no task file. Probe: no probe recorded. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look.",
+    "why": "the pane exists but could not be read"
+   },
+   "pane": "pane-3",
+   "sid": "s4",
+   "text": null
+  }
+ ],
+ "digest_render": [
+  {
+   "in": "body",
+   "out": "<!-- drive-unverifiable:begin -->\nbody\n<!-- drive-unverifiable:end -->"
+  },
+  {
+   "in": "body\n",
+   "out": "<!-- drive-unverifiable:begin -->\nbody\n<!-- drive-unverifiable:end -->"
+  },
+  {
+   "in": "",
+   "out": "<!-- drive-unverifiable:begin -->\n\n<!-- drive-unverifiable:end -->"
+  }
+ ],
+ "escalation_text": [
+  {
+   "out": "Unverifiable for 2 consecutive rounds: Task [sid-1] \u2014 why. Task: /p.md. Probe: probe. No nudge was sent because the session's own state could not be read from its pane, so a manager needs to look."
+  }
+ ],
+ "is_closer_line": [
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": true
+  },
+  {
+   "in": "\u23f0 Next: x",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udfe1 WAITING",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B",
+   "out": true
+  },
+  {
+   "in": "not a closer",
+   "out": false
+  },
+  {
+   "in": "",
+   "out": false
+  },
+  {
+   "in": "  \ud83d\udc64 You:  spaced  ",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing \u23f0 Next: y",
+   "out": true
+  },
+  {
+   "in": "**Disk probe (last): open-box count 47**",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": true
+  },
+  {
+   "in": "text",
+   "out": false
+  }
+ ],
+ "is_condensed_closer": [
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": false
+  },
+  {
+   "in": "\u23f0 Next: x",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udfe1 WAITING",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B",
+   "out": false
+  },
+  {
+   "in": "not a closer",
+   "out": false
+  },
+  {
+   "in": "",
+   "out": false
+  },
+  {
+   "in": "  \ud83d\udc64 You:  spaced  ",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing \u23f0 Next: y",
+   "out": false
+  },
+  {
+   "in": "**Disk probe (last): open-box count 47**",
+   "out": false
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": false
+  },
+  {
+   "in": "text",
+   "out": false
+  }
+ ],
+ "last_closer": [
+  {
+   "in": "\ud83d\udc64 You: nothing\n\u23f0 Next: x\n\ud83d\udfe1 WAITING\n\ud83d\udc64 You: pick \u2014 1. A \u00b7 2. B\nnot a closer\n\n  \ud83d\udc64 You:  spaced  \n\ud83d\udc64 You: nothing \u23f0 Next: y\n**Disk probe (last): open-box count 47**\n\ud83d\udc64 You: nothing\ntext",
+   "out": "\ud83d\udc64 You: nothing"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": "no closers here",
+   "out": ""
+  },
+  {
+   "in": "\ud83d\udc64 You: nothing",
+   "out": "\ud83d\udc64 You: nothing"
+  }
+ ],
+ "nudge_text": [
+  {
+   "closer": "\ud83d\udc64 You: nothing",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 1 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 1
+  },
+  {
+   "closer": "\ud83d\udc64 You: pick",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: pick \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 2
+  },
+  {
+   "closer": "",
+   "out": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 3 consecutive rounds, so your pane was read this round. Its last closer line reads:  \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+   "streak": 3
+  }
+ ],
+ "plan": [
+  {
+   "acted": [],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 1,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "below threshold",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p1",
+      "pane": "p1",
+      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ]
+   ],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [
+     {
+      "session_id": "s1",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     }
+    ],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "at threshold acts",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_action": "",
+      "unverifiable_observation": "observation",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "",
+      "pane": "",
+      "pane_line": "wezterm cli get-text --pane-id \u2192 no pane resolved",
+      "text": "",
+      "why": "no pane resolves for the session"
+     }
+    ],
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p1",
+      "pane": "p1",
+      "pane_line": "wezterm cli get-text --pane-id p1 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_action": "nudge",
+      "unverifiable_observation": "",
+      "unverifiable_round": "r2",
+      "unverifiable_streak": 2,
+      "verdict": "unverifiable"
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L:p3",
+      "pane": "p3",
+      "pane_line": "wezterm cli get-text --pane-id p3 \u2192 read",
+      "text": "Read-only context from the fleet drive leg \u2014 not a course correction, not a green light past any gate, and nothing was authorised on your behalf. Your session has been unverifiable for 2 consecutive rounds, so your pane was read this round. Its last closer line reads: \ud83d\udc64 You: nothing \u2014 If that line is still awaiting the operator, it still is. If it is stale, continue on your own next unchecked subtask under your own execution rules.",
+      "why": ""
+     }
+    ]
+   ],
+   "entries": [
+    {
+     "name": "A",
+     "session_id": "s1",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "B",
+     "session_id": "s2",
+     "unverifiable_action": "",
+     "unverifiable_observation": "observation",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "C",
+     "session_id": "s3",
+     "unverifiable_action": "nudge",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 2,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [
+     {
+      "session_id": "s1",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     },
+     {
+      "session_id": "s2",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     },
+     {
+      "session_id": "s3",
+      "unverifiable_round": "r1",
+      "unverifiable_streak": 1
+     }
+    ],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "observation not capped",
+   "panes": {
+    "s1": "p1",
+    "s2": "",
+    "s3": "p3"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing",
+    "p3": "\ud83d\udc64 You: nothing"
+   }
+  },
+  {
+   "acted": [],
+   "entries": [
+    {
+     "name": "A",
+     "probe": "P",
+     "reprobe_probe": "RP",
+     "session_id": "s1",
+     "unverifiable_action": "",
+     "unverifiable_observation": "",
+     "unverifiable_round": "r2",
+     "unverifiable_streak": 1,
+     "verdict": "unverifiable"
+    }
+   ],
+   "held": [],
+   "ledger": {
+    "entries": [],
+    "round": "r1"
+   },
+   "max_actions": 2,
+   "name": "duplicate session merged",
+   "panes": {
+    "s1": "p1"
+   },
+   "round_tag": "r2",
+   "texts": {
+    "p1": "\ud83d\udc64 You: nothing"
+   }
+  }
+ ],
+ "render": [
+  {
+   "acted": [],
+   "held": [],
+   "max_actions": 3,
+   "name": "empty",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  (none)\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "\ud83d\udc64 You: nothing",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "nudge",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: \ud83d\udc64 You: nothing\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "L",
+      "pane": "",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "observation",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  B [s2] \u00b7 streak 2 \u00b7 pane \u2014 \u00b7 observation\n      pane: PL\n      not actioned: no card, no cap slot\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "escalation",
+      "closer": "",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": "unreadable"
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 3,
+   "name": "escalation",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  C [s3] \u00b7 streak 2 \u00b7 pane p1 \u00b7 escalation\n      pane: PL\n      why: unreadable\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  (none)\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  unverifiable for 2 or more consecutive rounds\n    C [s3] \u00b7 pane p1 \u00b7 L \u2014 PL \u2192 unreadable\n      card: T"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "c",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ]
+   ],
+   "held": [
+    [
+     {
+      "name": "D",
+      "session_id": "s4",
+      "unverifiable_streak": 3
+     },
+     "s4"
+    ]
+   ],
+   "max_actions": 2,
+   "name": "held",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: c\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  (none)\nUNVERIFIABLE HELD BACK \u2014 at the threshold, deferred to a later round by the per-round cap of 2; their streaks keep advancing\n  D [s4] \u00b7 streak 3"
+  },
+  {
+   "acted": [
+    [
+     {
+      "name": "A",
+      "session_id": "s1",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "nudge",
+      "closer": "c",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "B",
+      "session_id": "s2",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "observation",
+      "closer": "",
+      "link": "L",
+      "pane": "",
+      "pane_line": "PL",
+      "text": "T",
+      "why": ""
+     }
+    ],
+    [
+     {
+      "name": "C",
+      "session_id": "s3",
+      "unverifiable_streak": 2
+     },
+     {
+      "action": "escalation",
+      "closer": "",
+      "link": "L",
+      "pane": "p1",
+      "pane_line": "PL",
+      "text": "T",
+      "why": "w"
+     }
+    ]
+   ],
+   "held": [],
+   "max_actions": 2,
+   "name": "all three",
+   "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: c\n  B [s2] \u00b7 streak 2 \u00b7 pane \u2014 \u00b7 observation\n      pane: PL\n      not actioned: no card, no cap slot\n  C [s3] \u00b7 streak 2 \u00b7 pane p1 \u00b7 escalation\n      pane: PL\n      why: w\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  unverifiable for 2 or more consecutive rounds\n    C [s3] \u00b7 pane p1 \u00b7 L \u2014 PL \u2192 w\n      card: T"
+  }
+ ],
+ "resolve_pane": [
+  {
+   "name": "one match",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc123"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "no match",
+   "out": "",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "xyz"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "two matches",
+   "out": "",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    },
+    {
+     "pane": "p2",
+     "session_id": "abc2"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "blank pane skipped",
+   "out": "p2",
+   "sessions": [
+    {
+     "pane": "  ",
+     "session_id": "abc1"
+    },
+    {
+     "pane": "p2",
+     "session_id": "abc2"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "empty sid matches all",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    }
+   ],
+   "sid": ""
+  },
+  {
+   "name": "non-dict row",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    },
+    "junk"
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "read fails",
+   "out": "",
+   "sessions": [],
+   "sid": "abc"
+  }
+ ],
+ "strip_mirror": [
+  {
+   "in": "body",
+   "out": "body"
+  },
+  {
+   "in": "**Mirror:** x\nreal body",
+   "out": "**Mirror:** x\nreal body"
+  },
+  {
+   "in": "",
+   "out": ""
+  }
+ ]
+}

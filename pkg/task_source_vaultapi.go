@@ -96,7 +96,7 @@ func taskRowFromAPIRow(row VaultAPIRow) sweepgate.TaskRow {
 		Role:              row.Role,
 		Mode:              row.Mode,
 		Session:           row.SessionID,
-		MetricsSessionIDs: row.MetricsSessionIDs,
+		MetricsSessionIDs: row.MetricsSessions,
 		Goals:             wikilinkNames(row.Goals),
 		BlockedBy:         wikilinkNames(row.BlockedBy),
 		DeferDate:         row.DeferDate,

@@ -229,17 +229,44 @@ func ApplyUnregisteredParks(
 	cfg Config,
 	tasks []Task,
 	feed map[string]FeedRecord,
+	records []FeedRecord,
 	registry map[string]RegistryRecord,
 	now time.Time,
 	parkSeconds int,
 ) {
+	gc := parkGateContext(tasks, records)
 	for i := range tasks {
 		sid := tasks[i].Session
-		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid])
+		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid], gc)
 		tasks[i].InFlight = SessionInFlight(ctx, cfg, sid, registry, now)
 		tasks[i].UnregisteredPark = ParkedOnUnregisteredGate(
 			tasks[i], now, parkSeconds, registry)
 	}
+}
+
+// parkGateContext carries the pane set and the task-status lookup the gate
+// predicate needs at the parks pass.
+//
+// The pane set is built from the full record list, not from the collapsed feed:
+// the reference derives it from the records it read, and a pane whose gate record
+// lost the one-per-session collapse is invisible to names_peer_gate otherwise.
+func parkGateContext(tasks []Task, records []FeedRecord) GateContext {
+	status := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		if task.Session != "" {
+			status[task.Session] = task.Status
+		}
+	}
+	gc := GateContext{
+		TaskStatus: func(rec FeedRecord) string {
+			return status[rec.SessionID]
+		},
+	}
+	// The pane set is the first pass, and it carries the same task-status lookup
+	// the second pass uses: the reference's first pass is not context-free, so a
+	// zero context here would suppress a live closer the reference shows.
+	gc.Panes = openPanes(records, gc)
+	return gc
 }
 
 // ApplyExternalWaits sets ExternalWait from the row's current owner.

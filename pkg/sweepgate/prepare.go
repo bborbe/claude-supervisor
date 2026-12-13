@@ -71,7 +71,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read registry")
 	}
-	feed, err := shared.readFeed(ctx, cfg, now)
+	feed, records, err := shared.readFeedRecords(ctx, cfg, now)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read feed")
 	}
@@ -83,7 +83,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	}
 	EnrichLiveness(ctx, cfg, tasks, registry, feed, nil)
 	parkSeconds, parkBasis, _ := ParkThreshold(cfg, branch, cfg.Subject, now)
-	ApplyUnregisteredParks(ctx, cfg, tasks, feed, registry, now, parkSeconds)
+	ApplyUnregisteredParks(ctx, cfg, tasks, feed, records, registry, now, parkSeconds)
 	ApplyExternalWaits(tasks, feed)
 	ApplyDeclaredWaits(tasks)
 

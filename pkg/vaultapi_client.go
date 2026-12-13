@@ -86,13 +86,6 @@ type VaultAPIRow struct {
 	// stand in for absence.
 	ProgressHash *string `json:"progress_hash,omitempty"`
 	Met          *string `json:"met,omitempty"`
-	// MetricsSessionIDs is every `metrics_sessions[].session_id`, in file order.
-	//
-	// ⚠️ Load-bearing, and it was the gap the attention-controller conversion hit:
-	// the list row originally carried only `claude_session_id`, so an index built
-	// from it silently dropped every session recorded ONLY in `metrics_sessions`.
-	// A row's whole id set is the union of the two.
-	MetricsSessionIDs []string `json:"metrics_sessions"`
 	// Stopped and StopDate are a goal's deliberate stand-down, served by vault-api
 	// on the goal projection. A task's stop lives on its record endpoint and is
 	// read through taskFields; a goal's is served here. Without them the tick had
@@ -135,6 +128,18 @@ type VaultAPIRow struct {
 	// the index recorded at its last build, so a stale index reports an older
 	// instant. That direction makes a page look stuck for longer, never shorter.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	// Launcher is the page's `launcher:` frontmatter — the per-task model choice a
+	// headless spawn honours, since its child is a bare `claude --print` and the
+	// launcher script is never executed. vault-api serves it as a typed TaskItem
+	// field; before it did, the spawn path read the task page off disk to find it.
+	Launcher string `json:"launcher"`
+	// MetricsSessions is the page's `metrics_sessions[].session_id` set, in page
+	// order and de-duplicated by vault-api. With SessionID it is a task's WHOLE id
+	// set — the answer both the handed-off check and `claude-wrapper session-ids`
+	// need, read by field rather than by shape so a `task_identifier` cannot reach
+	// it. Empty on a row with no recorded sessions, which is not the same as a row
+	// that has a session: SessionID carries that one.
+	MetricsSessions []string `json:"metrics_sessions"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -450,6 +455,25 @@ func (c HTTPVaultAPIClient) ListVault(
 	}
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
+	}
+	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
+	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
+	// no session. Read the unfiltered list and scope it here. The filter must stay
+	// inside this method rather than move to the caller: the keepalive topic lister
+	// takes this same call and stamps the vault it is iterating onto every row it
+	// receives, so an unscoped list would label one vault's topics as another's.
+	// Every row carries its own `vault`, so the scoping is exact.
+	if kind == "topic" {
+		if err := c.get(ctx, segment, &payload); err != nil {
+			return nil, err
+		}
+		out := make([]VaultAPIRow, 0, len(payload.Items))
+		for _, row := range payload.Items {
+			if row.Vault == vault {
+				out = append(out, row)
+			}
+		}
+		return out, nil
 	}
 	if err := c.get(ctx, segment+"?vault="+url.QueryEscape(vault), &payload); err != nil {
 		return nil, err

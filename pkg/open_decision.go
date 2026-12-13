@@ -41,8 +41,22 @@ const (
 	OpenRoleSourceKind      = "kind"
 )
 
-// OpenModeNoteNormalised is the only non-empty mode_note value.
+// OpenModeNoteNormalised is the non-empty mode_note value a normalised row
+// reports. OpenModeNoteOverridePrefix is the other one: an explicit override
+// records the requested mode after it.
 const OpenModeNoteNormalised = "normalised interactive->headless"
+
+// OpenModeNoteOverridePrefix prefixes the mode_note value an explicit mode
+// override records; the requested mode follows it.
+const OpenModeNoteOverridePrefix = "override -> "
+
+// The open verdict's own mode_source values. They are NOT the spawn ledger's
+// mode_source (argument|env|config|default) and not the restart verdict's
+// (carried|override) — three fields share the name and mean different things.
+const (
+	OpenVerdictModeSourceRow      = "row"
+	OpenVerdictModeSourceOverride = "override"
+)
 
 // Open refusal reasons.
 const (
@@ -51,6 +65,8 @@ const (
 	OpenReasonDaemonUnreadable    = "daemon-unreadable"
 	OpenReasonUndecidableRole     = "undecidable-role"
 	OpenReasonManagerModeHeadless = "manager-mode-headless"
+	OpenReasonOverrideConflict    = "override-conflict"
+	OpenReasonOverrideUnsupported = "override-unsupported-kind"
 	OpenReasonTruncatedID         = "truncated-id"
 	OpenReasonLivenessUnreadable  = "liveness-unreadable"
 	OpenReasonAnswerPath          = "answer-path"
@@ -85,6 +101,8 @@ var openRemedies = map[string]string{
 	OpenReasonDaemonUnreadable:    "restore the daemon's read access to its vault (macOS Full-Disk-Access), then re-run",
 	OpenReasonUndecidableRole:     "set role to agent, human or manager on the task, then re-run",
 	OpenReasonManagerModeHeadless: "remove mode: headless from the page — a manager opens as a tab — then re-run",
+	OpenReasonOverrideConflict:    "pass exactly one of --interactive or --headless, then re-run",
+	OpenReasonOverrideUnsupported: "the override opens task rows only — a goal or topic page opens as a tab",
 	OpenReasonTruncatedID:         "write the full 36-character claude_session_id on the page, or clear it, then re-run",
 	OpenReasonLivenessUnreadable:  "re-run once the session registry is readable",
 	OpenReasonAnswerPath:          OpenAnswerPathRemedy,
@@ -125,6 +143,12 @@ type OpenRow struct {
 	// Force opens a parked row anyway. It is per-row and explicit: a caller must
 	// ask for it by name, and the open records the override.
 	Force bool `json:"force,omitempty"`
+	// Interactive and Headless are the caller's explicit mode override. Exactly
+	// one may be set; both is a refusal (override-conflict) and neither means no
+	// override. They are two booleans rather than one string so the endpoint can
+	// refuse the both-set case itself, which a single value could never carry.
+	Interactive bool `json:"interactive,omitempty"`
+	Headless    bool `json:"headless,omitempty"`
 }
 
 // OpenVerdict is the one answer an open returns per row.
@@ -141,6 +165,10 @@ type OpenVerdict struct {
 	RoleSource string `json:"role_source"`
 	Mode       string `json:"mode"`
 	ModeNote   string `json:"mode_note"`
+	// ModeSource says what decided Mode: "row" when the row's role/mode did,
+	// "override" when the caller's flag did. It is the open verdict's own field,
+	// distinct from the spawn ledger's and the restart verdict's mode_source.
+	ModeSource string `json:"mode_source"`
 	Branch     string `json:"branch"`
 	Path       string `json:"path"`
 	WindowKey  string `json:"window_key"`
@@ -219,6 +247,11 @@ type OpenDecision struct {
 	// `vault-cli task set`; empty means no write.
 	WriteRole string
 	WriteMode string
+	// EffectiveRole is the role routing and both role guards use when a caller
+	// overrode the mode: "human" for --interactive, "agent" for --headless.
+	// Verdict.Role keeps the row-derived role, so the verdict stays attributable.
+	// Empty means no override — use Verdict.Role.
+	EffectiveRole string
 	// ParkOverride is the park a `force` open overrode; nil otherwise. The
 	// executor records it in the verdict message and one log line.
 	ParkOverride *OpenPark
@@ -270,11 +303,20 @@ func DecideOpen(facts OpenRowFacts) OpenDecision {
 	if !decideOpenRole(&decision, facts) {
 		return decision
 	}
-	if decision.Verdict.Branch == OpenBranchYours {
+	if !decideOpenOverride(&decision, facts) {
 		return decision
 	}
-	if !decideOpenMode(&decision, facts) {
+	// A `yours` row opens nothing — unless the caller overrode the mode, which is
+	// exactly the case the flag exists for (a task row declaring role: manager).
+	if decision.Verdict.Branch == OpenBranchYours && decision.EffectiveRole == "" {
 		return decision
+	}
+	// The override sets Mode itself; running decideOpenMode would overwrite it and
+	// re-arm the write-back this feature exists to prevent.
+	if decision.EffectiveRole == "" {
+		if !decideOpenMode(&decision, facts) {
+			return decision
+		}
 	}
 	if !unportedOpenFields(&decision, facts) {
 		return decision
@@ -395,6 +437,46 @@ func decideOpenMode(decision *OpenDecision, facts OpenRowFacts) bool {
 	}
 }
 
+// decideOpenOverride applies a caller's explicit mode override.
+//
+// It sets EffectiveRole — the role routing (openPathFor) and both role guards
+// use — while Verdict.Role keeps the row-derived role, so the verdict and the
+// ledger can still tell an override from a row-derived mode. It writes nothing:
+// WriteMode and WriteRole are cleared, because the page must stay unchanged.
+// That clear is load-bearing — decideAgentMode and decideOpenMode both arm a
+// write-back, and leaving one armed stamps `mode:` onto the row.
+func decideOpenOverride(decision *OpenDecision, facts OpenRowFacts) bool {
+	verdict := &decision.Verdict
+	interactive := facts.Row.Interactive
+	headless := facts.Row.Headless
+	if !interactive && !headless {
+		verdict.ModeSource = OpenVerdictModeSourceRow
+		return true
+	}
+	if interactive && headless {
+		return refuseOpen(decision, OpenReasonOverrideConflict,
+			"both --interactive and --headless were requested; they are mutually exclusive")
+	}
+	if verdict.Kind != OpenKindTask {
+		return refuseOpen(decision, OpenReasonOverrideUnsupported,
+			fmt.Sprintf(
+				"%s page %q cannot take a mode override; a manager page opens as a tab",
+				verdict.Kind, verdict.Name,
+			))
+	}
+	mode, role := SpawnModeHeadless, RoleAgent
+	if interactive {
+		mode, role = SpawnModeInteractive, RoleHuman
+	}
+	decision.EffectiveRole = role
+	verdict.Mode = mode
+	verdict.ModeSource = OpenVerdictModeSourceOverride
+	verdict.ModeNote = OpenModeNoteOverridePrefix + mode
+	decision.WriteMode = ""
+	decision.WriteRole = ""
+	return true
+}
+
 // decideAgentMode forces an agent headless and records the write-back the
 // executor needs. A stored `interactive` is normalised and reported; any other
 // unrecognised value is overwritten without the note, which names only the
@@ -491,7 +573,11 @@ func decideOpenBranch(decision *OpenDecision, facts OpenRowFacts) {
 	default:
 		verdict.Branch = OpenBranchCreate
 	}
-	verdict.Path = openPathFor(verdict.Role, verdict.Branch)
+	routingRole := verdict.Role
+	if decision.EffectiveRole != "" {
+		routingRole = decision.EffectiveRole
+	}
+	verdict.Path = openPathFor(routingRole, verdict.Branch)
 }
 
 // decideRecordedBranch picks jump, live or resume from the recorded id.

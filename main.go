@@ -1210,10 +1210,19 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
-// newCachedVaults wraps the vault-cli lister in a cache so a slow `vault-cli`
-// spawn never sits on the open request path (see VaultListCacheTTL).
+// newVaultAPILister reads the configured vaults from vault-api.
+//
+// It replaces the former lister that shelled `vault-cli config list`: the
+// endpoint serves the same seven fields in Go, so the daemon starts no process
+// and has no 2 s child bound to tune.
+func newVaultAPILister() pkg.VaultLister {
+	return pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL))
+}
+
+// newCachedVaults wraps the vault-api lister in a cache so a slow refresh never
+// sits on the open request path (see VaultListCacheTTL).
 func newCachedVaults() pkg.VaultLister {
-	return pkg.NewCachingVaultLister(pkg.NewVaultCLILister(), pkg.VaultListCacheTTL)
+	return pkg.NewCachingVaultLister(newVaultAPILister(), pkg.VaultListCacheTTL)
 }
 
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
@@ -1292,6 +1301,7 @@ func startFleetFaces(
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1461,14 +1471,25 @@ func newRosterServer(
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
 	taskIndex *pkg.TaskIndexHolder,
+	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
+	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
 		TaskIndex:  taskIndex,
+		// The resume guard, the restart prompt and the headless model chain read a
+		// task's status, launcher and session set from the index rather than by
+		// opening every task page in every vault. Left nil, each of them fails
+		// CLOSED — an unreadable index must never authorise a resume it could not
+		// verify — so it is wired here, once, for the whole fleet face.
+		VaultAPI: vaultAPI,
 		Decider:    decider,
-		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
+		Board:      board, // closes a settled answer's card
+		// The store's open set, unioned into pending_permissions so a park held
+		// by another daemon still lists. Cached briefly — a manager polls this.
+		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
 		A2A:        a2aManager,
 		Spawner:    tabSpawner,
 		// The operator's spawn mode: SUPERVISOR_SPAWN_MODE, then `spawn.mode` in
@@ -1536,7 +1557,8 @@ func mountOpenSurface(
 	// the other's in-memory copy writes the cleared entry straight back.
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
-		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
+		tabs, registry, vaults, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		caps, ledger, pkg.ExecScriptRunner{}, now,
 		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
@@ -1663,7 +1685,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

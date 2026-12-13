@@ -1,0 +1,18 @@
+{
+  "pmap": {
+    "134": {
+      "pane_id": 134
+    },
+    "6": {
+      "pane_id": 6
+    }
+  },
+  "quiet": [
+    "s6"
+  ],
+  "rec": {
+    "pane": "134",
+    "session_id": "s6",
+    "store_vouched": true
+  }
+}

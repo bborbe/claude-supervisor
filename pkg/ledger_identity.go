@@ -37,10 +37,25 @@ type LedgerIdentityReader interface {
 	IdentityRows(ctx context.Context) ([]LedgerIdentity, error)
 }
 
+// LedgerIdentityPath is the ledger list URL with the identity projection asked
+// for: the same row population, six fields per row.
+//
+// ⚠️ **The query string is load-bearing, and the server refuses anything else.**
+// attention-controller answers the whole ~22 MB array when no `fields` is given
+// (measured 2026-12-12: 9 019 rows, 22 180 604 bytes, of which `result` alone is
+// 75.39 %), and answers 400 when the value is not exactly these six names — so a
+// typo here is a loud failure rather than a silent fallback to the expensive body.
+const LedgerIdentityPath = LedgerPath + "?fields=session_id,agent_id,role,mode,cwd,label"
+
 // IdentityRows reads the ledger into the narrow identity shape.
+//
+// ⚠️ **It requests the projection, not the whole array.** The decode was already
+// narrowed when this type was introduced, but the BODY was not: the server still
+// sent every field and the caller still read them off the wire. Asking for six
+// fields is what makes the narrow decode pay.
 func (c *ledgerClient) IdentityRows(ctx context.Context) ([]LedgerIdentity, error) {
 	var rows []LedgerIdentity
-	if err := readJSONArray(ctx, c.httpClient, c.baseURL, LedgerPath, &rows); err != nil {
+	if err := readJSONArray(ctx, c.httpClient, c.baseURL, LedgerIdentityPath, &rows); err != nil {
 		return nil, err
 	}
 	return rows, nil

@@ -125,7 +125,7 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 			"vault-coverage-check: --served-vault-families is required, e.g. 'private,seibert'")
 		return 2
 	}
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
@@ -438,15 +438,18 @@ func snapshotQuarantinedCard(
 	}
 }
 
-// readConfiguredVaults returns vault-cli's configured vaults, or nil when the
-// list cannot be read.
+// readConfiguredVaults returns the configured vaults from vault-api, or nil
+// when the list cannot be read.
 //
 // A nil list widens nothing: every gate then keeps the vault-path-only cwd check,
-// which is the pre-existing behaviour rather than a guess at a directory.
+// which is the pre-existing behaviour rather than a guess at a directory. This
+// site deliberately keeps that nil (operator decision, 2026-12-13): the render
+// decision is not here — the sweep tick itself skips on an outage — so returning
+// the error from this helper would change gate behaviour this row does not own.
 func readConfiguredVaults(ctx context.Context) []pkg.Vault {
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
-		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
+		log.Printf("sweep gate: vault list unreadable, no session_project_dir: %v", err)
 		return nil
 	}
 	return vaults
@@ -461,7 +464,7 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, pkg.NewVaultCLILister(),
+		registry, newVaultAPILister(),
 		sweepgate.Config{
 			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
 			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
@@ -707,10 +710,14 @@ func newFlaggedTick(
 			Now:        now,
 		},
 		RowsSource: "vault-api",
-		Open:       open,
-		Reopener:   reopener,
-		Caps:       caps,
-		Chain:      pkg.NewRegistryChainProbe(registry),
+		// Stamped once, here: a resume whose stop predates this instant is
+		// restart-spanning, so it is reported in its own class rather than as
+		// could-continue latency that includes the restart.
+		ProcessStart: now.Now().Time(),
+		Open:         open,
+		Reopener:     reopener,
+		Caps:         caps,
+		Chain:        pkg.NewRegistryChainProbe(registry),
 		// The same registry, read once per tick, answers whether a no-session
 		// task row's spawn is still live — so the recently-spawned guard ends
 		// when the spawn it protects is gone instead of holding the row for the
@@ -981,7 +988,7 @@ func newSessionCensusDailyTickWith(
 			Script: expandHome("~/.local/bin/session-activity.py"),
 			Runner: sessioncensus.ExecCommandRunner{},
 		},
-		Closer: sessioncensus.CloserReader{Runner: sessioncensus.DailyExecRunner{}},
+		Closer: sessioncensus.CloserReader{},
 		Writer: sessioncensus.DailyWriter{
 			Path:    expandHome(*flags.goal),
 			TempDir: expandHome("~/.claude/state/idle-census"),
@@ -1022,6 +1029,11 @@ type sessionCensusDeps struct {
 	Fleet  sessioncensus.FleetSource
 	Kills  func() *int
 	Pusher sessioncensus.Pusher
+	// Buffer must be overridden by any test that drives a tick. The production
+	// value is the operator's own state directory, and a tick that reaches a
+	// working Pushgateway replays and DELETES every entry in it — so leaving the
+	// default in place lets `make go-test` drain real buffered payloads.
+	Buffer *sessioncensus.Buffer
 }
 
 // newSessionCensusTick builds the production tick from the flags, or nil when
@@ -1066,7 +1078,14 @@ func newSessionCensusTickWith(
 			},
 			Client: &http.Client{},
 		},
-		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		LogPath: expandHome("~/Library/Logs/claude-session-census.log"),
+		// The buffer holds every payload a failed push could not land, so an
+		// outage of the Pushgateway or of TeamVault costs no interval: the next
+		// tick that lands replays them and the FLUSH line names how many.
+		Buffer: &sessioncensus.Buffer{
+			Dir:   expandHome("~/.claude/state/claude-wrapper/session-census-buffer"),
+			Limit: sessioncensus.DefaultBufferLimit,
+		},
 		Now:              now,
 		Interval:         *flags.interval,
 		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
@@ -1092,6 +1111,9 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	}
 	if deps.Pusher != nil {
 		tick.Pusher = deps.Pusher
+	}
+	if deps.Buffer != nil {
+		tick.Buffer = deps.Buffer
 	}
 }
 

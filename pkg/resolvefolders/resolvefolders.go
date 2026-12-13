@@ -44,6 +44,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // The three keys, in the order the output line prints them.
@@ -68,13 +70,15 @@ const usage = "usage: resolve-folders.py [--vault <vault root path> [--require <
 // Deps is everything this package reads from outside itself. Zero values resolve
 // to the Python's own defaults.
 type Deps struct {
-	// VaultCLI is the binary the config is read through.
+	// VaultCLI is the command name the vault-list call is issued under. It is
+	// answered in process by vaultAPIListRunner; nothing is executed.
 	VaultCLI string
-	// Timeout bounds that call, as the Python's `timeout=10` does.
+	// Timeout bounds that read, as the Python's `timeout=10` does.
 	Timeout time.Duration
 	// Getwd reports the session's working directory; nil means os.Getwd.
 	Getwd func() (string, error)
-	// Run executes one child process; nil means the real exec.
+	// Run answers the one vault-list call. nil means vaultAPIListRunner, which
+	// reads vault-api in process and starts no child.
 	Run func(ctx context.Context, name string, args ...string) (stdout, stderr string, code int, err error)
 }
 
@@ -100,7 +104,7 @@ func (d Deps) resolved() Deps {
 		d.Getwd = defaults.Getwd
 	}
 	if d.Run == nil {
-		d.Run = execRun
+		d.Run = vaultAPIListRunner
 	}
 	return d
 }
@@ -503,42 +507,54 @@ func jsonType(value any) string {
 	}
 }
 
-// execRun is the real child-process runner.
+// vaultAPIListRunner answers the one child call this package makes —
+// `vault-cli --output json config list` — from vault-api, in process.
 //
-// ⚠️ **It logs nothing, on purpose.** The Python's `subprocess.run` logged nothing
-// either, and this package's contract is identical stdout — a log line per child
-// would be a behaviour change. The outcome is not lost: every failure becomes the
-// `UNKNOWN <reason>` line the caller prints, and `Probe` turns it into
-// `action=resolve-folders result=error`.
-func execRun(
+// The package's contract and its Python-parity fixtures are built on that call's
+// JSON, but the data source is vault-api: the daemon starts no vault-cli process
+// (operator ruling, 2026-12-13). Any other command is refused rather than
+// executed, so no child is ever started from here.
+func vaultAPIListRunner(
 	ctx context.Context, name string, args ...string,
 ) (string, string, int, error) {
-	command := exec.CommandContext(ctx, name, args...)
-	var stdout strings.Builder
-	var stderr strings.Builder
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	err := command.Run()
-	if err == nil {
-		return stdout.String(), stderr.String(), 0, nil
+	if name != "vault-cli" || !isConfigListArgs(args) {
+		return "", "", -1, errors.Wrapf(ctx, errNoChildProcess,
+			"resolvefolders runs no child process (%s %s)", name, strings.Join(args, " "))
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		// ⚠️ **The cancellation check must come BEFORE the exit-code return, or the
-		// documented timeout diagnostic is unreachable.** A cancelled context
-		// SIGKILLs the child, and `ExitCode()` reports -1 for a signal-terminated
-		// process — so returning `(…, -1, nil)` here made `configuredVaults` report
-		// `vault-cli config list exited -1` instead of the timeout line its own
-		// docstring promises. Surfacing the cancellation keeps that branch live.
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return stdout.String(), stderr.String(), -1,
-				errors.Wrapf(ctx, ctxErr, "run %s cancelled", name)
-		}
-		return stdout.String(), stderr.String(), exitErr.ExitCode(), nil
+	vaults, err := pkg.NewVaultAPILister(
+		pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL),
+	).List(ctx)
+	if err != nil {
+		return "", "", -1, err
 	}
-	return stdout.String(), stderr.String(), -1,
-		errors.Wrapf(ctx, err, "run %s failed: %s", name, strings.TrimSpace(stderr.String()))
+	entries := make([]map[string]any, 0, len(vaults))
+	for _, vault := range vaults {
+		entries = append(entries, map[string]any{
+			"name":                vault.Name,
+			"path":                vault.Path,
+			"tasks_dir":           vault.TasksDir,
+			"goals_dir":           vault.GoalsDir,
+			"claude_script":       vault.ClaudeScript,
+			"worker_launcher":     vault.WorkerLauncher,
+			"manager_launcher":    vault.ManagerLauncher,
+			"session_project_dir": vault.SessionProjectDir,
+		})
+	}
+	payload, err := json.Marshal(entries)
+	if err != nil {
+		return "", "", -1, errors.Wrap(ctx, err, "encode vault list")
+	}
+	return string(payload), "", 0, nil
 }
+
+// isConfigListArgs matches the one invocation this package makes.
+func isConfigListArgs(args []string) bool {
+	return len(args) == 4 && args[0] == "--output" && args[1] == "json" &&
+		args[2] == "config" && args[3] == "list"
+}
+
+// errNoChildProcess is returned for any command this package will not answer.
+var errNoChildProcess = errors.New(context.Background(), "no child process")
 
 // NewRunner builds the in-process `KeepaliveScriptRunner` the listers use, so the
 // daemon resolves folders without starting a Python interpreter per vault.
