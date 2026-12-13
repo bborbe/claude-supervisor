@@ -14,7 +14,7 @@ wrapper executes those rules. It does not re-decide them.
 ## Request
 
 ```json
-{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>"}]}
+{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>", "interactive": true}]}
 ```
 
 - `kind` is `task`, `goal` or `topic`.
@@ -22,6 +22,11 @@ wrapper executes those rules. It does not re-decide them.
 - `name` is the page title. It must contain no path separator and no control character.
 - `first_step` is typed in front of the work command, separated by a blank line. It mirrors
   `/supervisor:open --first-step`.
+- `interactive` / `headless` are the caller's explicit mode override. Exactly one may be true;
+  both is `override-conflict`, neither means no override. The override sets an **effective
+  role** for routing and both role guards (`interactive` → `human`, `headless` → `agent`) and
+  writes nothing to the page. **Task rows only** — a goal or topic row is refused
+  `override-unsupported-kind`. It mirrors `/supervisor:open --interactive` / `--headless`.
 - One row is a single open. Many rows are a flagged batch, processed in request order.
 - The caller's own session id travels in `X-Claude-Code-Session-Id`. It is what the answer-path
   probe checks.
@@ -33,8 +38,9 @@ wrapper executes those rules. It does not re-decide them.
 | `kind`, `vault`, `name` | echoed from the request |
 | `role` | `agent` · `human` · `manager` |
 | `role_source` | `on-disk` · `defaulted` · `kind` (goal/topic) |
-| `mode` | `headless` · `interactive` |
-| `mode_note` | empty, or `normalised interactive->headless` |
+| `mode` | `headless` · `interactive` — the mode actually used |
+| `mode_note` | empty, `normalised interactive->headless`, or `override -> <mode>` |
+| `mode_source` | `row` · `override` — what decided `mode`. This is the **open verdict's own field**; it is not the spawn ledger's `mode_source` (`argument`/`env`/`config`/`default`) and not the restart verdict's (`carried`/`override`). |
 | `branch` | `jump` · `live` · `resume` · `create` · `yours` · `refused` |
 | `path` | `headless` · `tab` · `none` |
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
@@ -81,7 +87,8 @@ A resume-open therefore appends a second `metrics_sessions` row for a session id
 and is not new — `spawn_agent`'s resume path already produced it.
 
 `reason` tokens: `daemon-unreadable`, `missing-row`, `row-unreadable`, `undecidable-role`,
-`manager-mode-headless`, `truncated-id`, `liveness-unreadable`, `answer-path`,
+`manager-mode-headless`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
+`liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
 `spawn-refused`, `vault-mismatch`, `start-failed`.
 
