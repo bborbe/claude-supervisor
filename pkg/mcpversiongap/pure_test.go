@@ -96,3 +96,31 @@ var _ = ginkgo.Describe("the version helpers", func() {
 			gomega.Equal([]string{"v1.2.0"}))
 	})
 })
+
+var _ = ginkgo.Describe("the reading", func() {
+	ginkgo.It("takes the highest release by semver, never the list head", func() {
+		// A backport on an older minor, listed first because gh orders by creation date.
+		releases := []string{"v0.47.9", "v0.48.0", "v0.47.10"}
+		gomega.Expect(mcpversiongap.LatestRelease(releases)).To(gomega.Equal("v0.48.0"),
+			"the head is v0.47.9, which would read the backport as agreement")
+	})
+
+	ginkgo.It("agrees only on an exact release-tag match", func() {
+		state, latest, gap := mcpversiongap.Compare("v0.48.0", []string{"v0.48.0"})
+		gomega.Expect(state).To(gomega.Equal(mcpversiongap.StateAgreement))
+		gomega.Expect(latest).To(gomega.Equal("v0.48.0"))
+		gomega.Expect(gap).To(gomega.Equal("0"))
+
+		// A pseudo-version whose BASE is the latest release does not agree: it was built from a
+		// commit no tag points at.
+		state, _, _ = mcpversiongap.Compare("v0.48.0-0.20260101000000-abcdef123456", []string{"v0.48.0"})
+		gomega.Expect(state).To(gomega.Equal(mcpversiongap.StateDivergent))
+	})
+
+	ginkgo.It("reads unread rather than agreeing when there is nothing to compare", func() {
+		state, _, _ := mcpversiongap.Compare("v1.0.0", []string{"not-a-tag"})
+		gomega.Expect(state).To(gomega.Equal(mcpversiongap.StateUnread))
+		state, _, _ = mcpversiongap.Compare("", []string{"v1.0.0"})
+		gomega.Expect(state).To(gomega.Equal(mcpversiongap.StateUnread))
+	})
+})

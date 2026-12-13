@@ -120,3 +120,66 @@ func ClassifyVersion(version string) (kind, base string) {
 	}
 	return "unknown", ""
 }
+
+// The reading's two terminal states.
+const (
+	StateAgreement = "agreement"
+	StateDivergent = "divergent"
+	StateUnread    = "unread"
+)
+
+// LatestRelease is the highest release by SEMVER.
+//
+// ⚠️ **Never the list's head.** `gh release list` orders by creation date, so a backport cut on an
+// older minor after a newer minor appears first — taking the head would read a binary on the
+// backport as agreement while a newer release exists.
+func LatestRelease(releases []string) string {
+	latest := ""
+	var latestKey []int
+	for _, tag := range releases {
+		key := Semver(tag)
+		if key == nil {
+			continue
+		}
+		if latestKey == nil || semverGreater(key, latestKey) {
+			latest, latestKey = tag, key
+		}
+	}
+	return latest
+}
+
+// semverGreater reports whether a is a higher version than b.
+func semverGreater(a, b []int) bool {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
+}
+
+// Compare is the reading: state, both versions, and the gap.
+//
+// ⚠️ **Agreement is exact equality of a RELEASE tag with the latest release**, never a prefix or a
+// semver-ordering coincidence. A pseudo-version whose base happens to be the latest release does
+// NOT agree, because it was built from a commit no tag points at — which is the defect this
+// function exists to name.
+func Compare(running string, releases []string) (state, latest, gap string) {
+	latest = LatestRelease(releases)
+	if latest == "" {
+		return StateUnread, "", ""
+	}
+	if running == "" {
+		return StateUnread, latest, ""
+	}
+	kind, _ := ClassifyVersion(running)
+	if running == latest && kind == "release" {
+		return StateAgreement, latest, "0"
+	}
+	// ⚠️ **The gap COUNT is not yet computed.** The Python counts releases strictly newer than
+	// the version the running build derives from, but only when that base is inside the fetched
+	// window — outside it the distance is unknown, and a base newer than every fetched release is
+	// "ahead", not "0 behind". Those three arms are unported, so the gap is returned empty rather
+	// than as a number that would be wrong in two of the three cases.
+	return StateDivergent, latest, ""
+}
