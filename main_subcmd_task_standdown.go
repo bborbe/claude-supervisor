@@ -55,6 +55,8 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit one JSON object instead of plain text")
 	session := fs.String("session", "",
 		"stand the page this session stamped down (writes `stopped`/`stop_date` on it)")
+	vaultFlag := fs.String("vault", "",
+		"vault name; must agree with the resolved page's own vault")
 	clear := fs.Bool("clear", false,
 		"release a stand-down: remove `stopped`/`stop_date`/`running` and the marker")
 
@@ -65,7 +67,7 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if *session != "" {
-		return runTaskStanddownSession(context.Background(), *session, out, errOut)
+		return runTaskStanddownSession(context.Background(), *session, *vaultFlag, out, errOut)
 	}
 	if *subject == "" {
 		fmt.Fprintln(errOut,
@@ -107,7 +109,7 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 		if *asJSON {
 			pageOut = io.Discard
 		}
-		if code := stampPageByName(context.Background(), *subject, pageOut, errOut); code != 0 {
+		if code := stampPageByName(context.Background(), *subject, *vaultFlag, pageOut, errOut); code != 0 {
 			return code
 		}
 	}
@@ -131,7 +133,9 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 // ⚠️ `cannot-tell` is a FAILURE verdict, not a success: it covers an unreadable vault
 // config, a `--vault` that disagrees with the page's own vault, and a failed write, so
 // reporting it as a stamped page would claim a field that is not there.
-func stampPageByName(ctx context.Context, subject string, out, errOut io.Writer) int {
+func stampPageByName(
+	ctx context.Context, subject, explicitVault string, out, errOut io.Writer,
+) int {
 	vaults, err := leafVaultRefs(ctx)
 	if err != nil {
 		fmt.Fprintln(out, "cannot-tell")
@@ -151,6 +155,31 @@ func stampPageByName(ctx context.Context, subject string, out, errOut io.Writer)
 	}
 
 	vault := filepath.Base(filepath.Dir(filepath.Dir(path)))
+	if vault == "/" || vault == "." || vault == string(filepath.Separator) {
+		vault = ""
+	}
+	// `vault-cli task set` resolves the STEM against whichever vault it is given, so an
+	// explicit `--vault` must AGREE with the page's own vault rather than override it: a
+	// page resolved in vault A plus `--vault B` writes B's same-titled task — a
+	// wrong-target write reached through the very flag meant to prevent one. And a page
+	// this process cannot attribute is `cannot-tell`, never "the default is probably
+	// right", because a bare stem would land in vault-cli's configured default vault.
+	switch {
+	case explicitVault != "" && vault != "" && explicitVault != vault:
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut,
+			"task-standdown: %s belongs to vault %q but --vault names %q; refusing to write a stem into the wrong vault\n",
+			path, vault, explicitVault)
+		return 1
+	case explicitVault != "":
+		vault = explicitVault
+	case vault == "":
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut,
+			"task-standdown: cannot attribute %s to a configured vault; pass --vault (a bare stem would be written against vault-cli's default vault instead)\n",
+			path)
+		return 1
+	}
 	title := strings.TrimSuffix(filepath.Base(path), ".md")
 
 	// ⚠️ `running: false` FIRST — the key every current reader prefers. A `stopped: true`
@@ -223,7 +252,9 @@ var leafTaskIndex = func(ctx context.Context) map[string]fleetsessions.TaskMeta 
 	return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}).Meta
 }
 
-func runTaskStanddownSession(ctx context.Context, session string, out, errOut io.Writer) int {
+func runTaskStanddownSession(
+	ctx context.Context, session, explicitVault string, out, errOut io.Writer,
+) int {
 	meta, found := leafTaskIndex(ctx)[session]
 	if !found {
 		fmt.Fprintln(out, "no-task")
@@ -234,6 +265,27 @@ func runTaskStanddownSession(ctx context.Context, session string, out, errOut io
 	// carries the path, and a vault root is the tasks/goals folder's parent — the
 	// same `<vault>/<tasks_dir>/<title>.md` shape `fleetsessions` walked.
 	vault := filepath.Base(filepath.Dir(filepath.Dir(meta.Path)))
+	if vault == "/" || vault == "." || vault == string(filepath.Separator) {
+		vault = ""
+	}
+	// The same agreement rule as the by-name path: `--vault` may name the vault an
+	// unattributable path could not, but it may not contradict one the path resolves.
+	switch {
+	case explicitVault != "" && vault != "" && explicitVault != vault:
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut,
+			"task-standdown: %s belongs to vault %q but --vault names %q; refusing to write a stem into the wrong vault\n",
+			meta.Path, vault, explicitVault)
+		return 1
+	case explicitVault != "":
+		vault = explicitVault
+	case vault == "":
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut,
+			"task-standdown: cannot attribute %s to a configured vault; pass --vault (a bare stem would be written against vault-cli's default vault instead)\n",
+			meta.Path)
+		return 1
+	}
 	now := time.Now().Format(time.RFC3339)
 
 	// ⚠️ `running: false` is written FIRST, and it is written at all — both are the

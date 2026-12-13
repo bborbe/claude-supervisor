@@ -503,6 +503,79 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
 		})
 
+		ginkgo.It("--vault that disagrees with the page's own vault is `cannot-tell`, never a write", func() {
+			// `vault-cli task set` resolves the STEM against whichever vault it is given, so
+			// a page resolved in vault A plus `--vault B` writes B's same-titled task — a
+			// wrong-target write reached through the very flag meant to prevent one.
+			root := ginkgo.GinkgoT().TempDir()
+			vaultDir := filepath.Join(root, "vault-a")
+			gomega.Expect(os.MkdirAll(filepath.Join(vaultDir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(vaultDir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: vaultDir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			var wrote bool
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(context.Context, string, string, string, string, bool) (string, error) {
+				wrote = true
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			previousMarker := leafMarkerWriter
+			leafMarkerWriter = func(context.Context, string, string) (string, error) { return "slug", nil }
+			ginkgo.DeferCleanup(func() { leafMarkerWriter = previousMarker })
+
+			out, code := run(runTaskStanddown, "--subject", "Alpha", "--vault", "vault-b")
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(wrote).To(gomega.BeFalse(), "a disagreeing --vault must write nothing")
+		})
+
+		ginkgo.It("--vault supplies the vault when the path cannot be attributed", func() {
+			// `test_an_explicit_vault_overrides_the_path_detection`: an unattributable path
+			// is `cannot-tell` alone, and `--vault` is the way out — never a default.
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: ginkgo.GinkgoT().TempDir(), TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			previousIndex := leafTaskIndex
+			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
+				return map[string]fleetsessions.TaskMeta{"s": {Path: "/Alpha.md", Title: "Alpha"}}
+			}
+			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
+
+			var vaults []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				vaults = append(vaults, vault)
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			previousMarker := leafMarkerWriter
+			leafMarkerWriter = func(context.Context, string, string) (string, error) { return "slug", nil }
+			ginkgo.DeferCleanup(func() { leafMarkerWriter = previousMarker })
+
+			_, code := run(runTaskStanddown, "--session", "s")
+			gomega.Expect(code).To(gomega.Equal(1), "an unattributable path with no --vault refuses")
+			gomega.Expect(vaults).To(gomega.BeEmpty(), "and it writes nothing")
+
+			_, code = run(runTaskStanddown, "--session", "s", "--vault", "given-vault")
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(vaults).To(gomega.Equal([]string{"given-vault", "given-vault", "given-vault"}))
+		})
+
 		ginkgo.It("--clear names both candidates instead of picking one", func() {
 			// Two pages with the same stem is the state the Python called `ambiguous`, and
 			// releasing the wrong one would clear a stand-down the operator did not mean.
