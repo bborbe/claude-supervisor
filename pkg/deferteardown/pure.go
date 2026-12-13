@@ -366,3 +366,47 @@ func ClassifyClose(stdout, stderr string, exitCode int, dryRun bool) (verdict, d
 	}
 	return strings.Fields(first)[0], first
 }
+
+// ManagerDirEnv overrides where manager registrations live.
+const ManagerDirEnv = "SUPERVISOR_MANAGER_DIR"
+
+// ResolveSubject is `(branch, name, source)` or nil.
+//
+// ⚠️ **A manager registration wins over the vault scan**, and the scan runs only over the TASK
+// directories: a goal or topic page carrying the session id is not the subject the session
+// *owns*, it is a page it happened to write.
+//
+// ⚠️ **Two hits is nil, not the first.** Two anchored tasks means the session owns two subjects,
+// and guessing one would tear down the wrong tree.
+func ResolveSubject(
+	sessionID, vaultRoot string,
+	readRegistration func(sessionID string) map[string]any,
+	listTasks func(dir string) []string,
+	readPage func(path string) (map[string]string, string),
+) []string {
+	if readRegistration != nil {
+		if rec := readRegistration(sessionID); rec != nil {
+			branch, _ := rec["branch"].(string)
+			subject, _ := rec["subject"].(string)
+			if subject != "" && (branch == "topic" || branch == "goal" || branch == "task") {
+				return []string{branch, subject, "manager registration"}
+			}
+		}
+	}
+	var hits []string
+	for _, dir := range SubjectDirs["task"] {
+		for _, file := range listTasks(vaultRoot + "/" + dir) {
+			if !strings.HasSuffix(file, ".md") {
+				continue
+			}
+			fm, _ := readPage(vaultRoot + "/" + dir + "/" + file)
+			if fm["claude_session_id"] == sessionID && !Terminal[fm["status"]] {
+				hits = append(hits, strings.TrimSuffix(file, ".md"))
+			}
+		}
+	}
+	if len(hits) == 1 {
+		return []string{"task", hits[0], "anchored task"}
+	}
+	return nil
+}

@@ -304,3 +304,34 @@ var _ = ginkgo.Describe("the entry point", func() {
 		gomega.Expect(out.String()).To(gomega.HavePrefix("no-session\t"))
 	})
 })
+
+var _ = ginkgo.Describe("the subject resolver", func() {
+	readPage := func(path string) (map[string]string, string) {
+		return deferteardown.Frontmatter(map[string]string{
+			"/v/25 Tasks/A.md": "---\nstatus: in_progress\nclaude_session_id: s1\n---\n",
+			"/v/25 Tasks/B.md": "---\nstatus: completed\nclaude_session_id: s1\n---\n",
+			"/v/25 Tasks/C.md": "---\nstatus: in_progress\nclaude_session_id: s2\n---\n",
+			"/v/25 Tasks/D.md": "---\nstatus: in_progress\nclaude_session_id: s1\n---\n",
+		}[path])
+	}
+	list := func(string) []string { return []string{"A.md", "B.md", "C.md", "D.md"} }
+
+	ginkgo.It("prefers a manager registration over the vault scan", func() {
+		reg := func(string) map[string]any {
+			return map[string]any{"branch": "topic", "subject": "T"}
+		}
+		gomega.Expect(deferteardown.ResolveSubject("s1", "/v", reg, list, readPage)).To(
+			gomega.Equal([]string{"topic", "T", "manager registration"}))
+	})
+
+	ginkgo.It("returns nil when two tasks are anchored, never the first", func() {
+		// s1 owns A (in_progress) and D (in_progress); B is completed and must not count.
+		gomega.Expect(deferteardown.ResolveSubject("s1", "/v", nil, list, readPage)).To(
+			gomega.BeNil(), "two hits is ambiguous, not a guess")
+	})
+
+	ginkgo.It("finds the single anchored task", func() {
+		gomega.Expect(deferteardown.ResolveSubject("s2", "/v", nil, list, readPage)).To(
+			gomega.Equal([]string{"task", "C", "anchored task"}))
+	})
+})
