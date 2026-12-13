@@ -42,6 +42,7 @@ type SharedReads struct {
 	registry     map[string]RegistryRecord
 	registryRead bool
 	feed         map[string]FeedRecord
+	records      []FeedRecord
 	feedRead     bool
 	holds        map[string]Hold
 	holdsRead    bool
@@ -295,23 +296,24 @@ func (s *SharedReads) readRegistry(
 	return s.registry, nil
 }
 
-// readFeed is ReadFeed, once per pass when shared.
-func (s *SharedReads) readFeed(
+// readFeedRecords is ReadFeedRecords, once per pass when shared. It returns the
+// collapsed feed and the full record list the pane set is derived from.
+func (s *SharedReads) readFeedRecords(
 	ctx context.Context,
 	cfg Config,
 	now time.Time,
-) (map[string]FeedRecord, error) {
+) (map[string]FeedRecord, []FeedRecord, error) {
 	if s == nil {
-		return ReadFeed(ctx, cfg, now)
+		return ReadFeedRecords(ctx, cfg, now)
 	}
 	if !s.feedRead {
-		feed, err := ReadFeed(ctx, cfg, now)
+		feed, records, err := ReadFeedRecords(ctx, cfg, now)
 		if err != nil {
-			return nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
+			return nil, nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
 		}
-		s.feed, s.feedRead = feed, true
+		s.feed, s.records, s.feedRead = feed, records, true
 	}
-	return s.feed, nil
+	return s.feed, s.records, nil
 }
 
 // readHolds is ReadHolds, once per pass when shared.

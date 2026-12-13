@@ -53,7 +53,11 @@ func (t *FlaggedTick) waitingOn(
 	case strings.HasPrefix(reason, string(ParkedUntil)),
 		strings.HasPrefix(reason, string(ParkedOnPR)),
 		strings.HasPrefix(reason, string(ParkedOnCard)),
-		strings.HasPrefix(reason, string(ParkedOnHost)):
+		strings.HasPrefix(reason, string(ParkedOnHost)),
+		strings.HasPrefix(reason, string(ParkedNoDeclaration)):
+		// `held-no-park` is not a park class, but it is the same question for the
+		// endpoint: the row is held and the reader wants to know on what. It has no
+		// declaration to quote, so parkedWaitingOn answers from the hold itself.
 		return t.parkedWaitingOn(ctx, row, reason)
 	case isNotAbsentReason(reason):
 		return notAbsentWaitingOn(row, reason)
@@ -104,6 +108,13 @@ func (t *FlaggedTick) parkedWaitingOn(
 	reason string,
 ) *OpenableWaitingOn {
 	waiting := &OpenableWaitingOn{Summary: "parked: " + reason}
+	if strings.HasPrefix(reason, string(ParkedNoDeclaration)) {
+		// Nothing was declared, so there is no declaration to quote. Say what the
+		// hold actually watches and when it lets go.
+		waiting.Summary = "held: the last closer declares no wait (released when the " +
+			"transcript or the page moves, or after " + noDeclarationHold.String() + ")"
+		return waiting
+	}
 	declarer, ok := t.Parked.(ParkedDeclarer)
 	if !ok {
 		return waiting

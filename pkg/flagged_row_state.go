@@ -260,6 +260,13 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 		return RowStateWaitingOnOperator, string(ParkedOnCard)
 	case string(ParkedOnPR), string(ParkedOnHost), string(ParkedUntil):
 		return RowStateWaiting, in.Reason
+	case string(ParkedNoDeclaration):
+		// Not a park, but the same question for the card: the row's own transcript and
+		// page are the observable, and both can move without an operator — a resumed
+		// turn appends to the event stream — while the hold also releases itself after
+		// noDeclarationHold. Nothing on the row needs a fix, so it is waiting, not
+		// broken.
+		return RowStateWaiting, in.Reason
 	case reasonAwaitingApproval:
 		// A non-operator flag on a `todo` row: the approval inbox is the operator's
 		// move, but only while a card actually names the row.
