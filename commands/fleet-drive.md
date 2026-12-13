@@ -71,7 +71,7 @@ Read a step file only when its **When** holds; re-read it if its text is not in 
 | 10 | Escalate | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/escalate.md` |
 | 11 | Needs-input batch + relay | hand-back reports `blocked` > 0, `parks-routed` > 0, or a routed spawn | `${CLAUDE_PLUGIN_ROOT}/commands/steps/needs-input.md` |
 | 12 | Covered-subject invariant | a covered subject's manager is live | `${CLAUDE_PLUGIN_ROOT}/commands/steps/covered-subject-invariant.md` |
-| 13 | Attention watchers | every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; dispatch the gate answerer on it | `${CLAUDE_PLUGIN_ROOT}/commands/steps/attention-watcher.md` |
+| 13 | Attention watchers | every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit each token (`scripts/gate-admit.py`), then dispatch the gate answerer on the ones that admit | `${CLAUDE_PLUGIN_ROOT}/commands/steps/attention-watcher.md` |
 | 14 | Auto-compaction | the hand-back reports `context70` > 0 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/auto-compaction.md` |
 | 15 | Readings | every tick — take all seven readings (commands in the step) | `${CLAUDE_PLUGIN_ROOT}/commands/steps/readings.md` |
 | 16 | Flagged batch card | every tick — after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/flagged-batch-card.md` |
