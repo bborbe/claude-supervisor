@@ -130,3 +130,50 @@ func Plan(rows []Row, live map[string]bool, caller string) []Row {
 	})
 	return todo
 }
+
+// Frontmatter is the page's top-level frontmatter keys and its body.
+//
+// ⚠️ **Only top-level keys count.** A line starting with a space, a tab or `-` is nested (a
+// list item under a key, or an indented child), and reading it as a key would invent fields the
+// page never declared. A page with no frontmatter returns an empty map and the whole text as its
+// body — never an error, because a page without frontmatter is a page, not a failure.
+func Frontmatter(text string) (map[string]string, string) {
+	if !strings.HasPrefix(text, "---\n") {
+		return map[string]string{}, text
+	}
+	end := strings.Index(text[4:], "\n---")
+	if end < 0 {
+		return map[string]string{}, text
+	}
+	end += 4
+	fm := map[string]string{}
+	for _, line := range strings.Split(text[4:end], "\n") {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "-") {
+			continue
+		}
+		key, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		fm[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `'"`)
+	}
+	return fm, text[end+4:]
+}
+
+// SubjectDirs are the vault directories each subject kind lives in.
+var SubjectDirs = map[string][]string{
+	"goal":  {"24 Goals", "23 Goals", "goals"},
+	"topic": {"23 Topics", "topics"},
+	"task":  {"25 Tasks", "24 Tasks", "tasks"},
+}
+
+// FindPage is the page path for a subject, or "" when no directory holds it.
+func FindPage(root, kind, name string, isFile func(string) bool) string {
+	for _, dir := range SubjectDirs[kind] {
+		path := root + "/" + dir + "/" + name + ".md"
+		if isFile(path) {
+			return path
+		}
+	}
+	return ""
+}
