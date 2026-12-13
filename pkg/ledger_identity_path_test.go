@@ -8,6 +8,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
@@ -68,5 +70,43 @@ var _ = ginkgo.Describe("ledger identity projection", func() {
 		gomega.Expect(LedgerIdentityPath).To(gomega.HaveSuffix(
 			"?fields=session_id,agent_id,role,mode,cwd,label",
 		))
+	})
+})
+
+// ⚠️ **SC2(a): freshness through the projection, not through the snapshot
+// reader.** The census must count a row written AFTER its previous read. A
+// snapshot-serving variant answers the same array twice and reads 1 on the
+// second call, so this spec is RED on that shape and GREEN on the live client —
+// which is the whole reason the census reads fresh rather than cached.
+var _ = ginkgo.Describe("census freshness through the projection", func() {
+	ginkgo.It("counts a row written after the previous read", func() {
+		var mutex sync.Mutex
+		rows := []string{`{"session_id":"w1","role":"agent","mode":"headless"}`}
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mutex.Lock()
+			defer mutex.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
+		}))
+		defer server.Close()
+
+		client := NewLedgerClient(server.URL, nil, libtime.NewCurrentDateTime())
+		caps := testCaps(client, &stubHeartbeats{}, "", ginkgo.GinkgoT().TempDir())
+		caps.registry = &capsRegistry{live: []RegistryEntry{
+			{SessionID: "w1"}, {SessionID: "w2"},
+		}}
+
+		first, err := caps.countWorkersByMode(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first.Headless).To(gomega.Equal(1))
+
+		mutex.Lock()
+		rows = append(rows, `{"session_id":"w2","role":"agent","mode":"headless"}`)
+		mutex.Unlock()
+
+		second, err := caps.countWorkersByMode(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second.Headless).To(gomega.Equal(2))
 	})
 })
