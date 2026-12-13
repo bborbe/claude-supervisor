@@ -82,3 +82,57 @@ func Rule(left, mid, right string, widths []int) string {
 	}
 	return left + strings.Join(parts, mid) + right
 }
+
+// Fmt is one cell: truncated to `w`, padded to `w`, optionally linked.
+//
+// ⚠️ **The link wraps the visible text only — the padding stays outside it**, so the escape
+// bytes never enter a width sum and a click on the trailing padding does nothing.
+//
+// ⚠️ **Truncation reserves one cell for the ellipsis** (`w-1`), so a truncated cell is exactly
+// `w` wide rather than `w+1`.
+func Fmt(s string, w int, url string) string {
+	s = StripOSC8(s)
+	if DisplayWidth(s) > w {
+		var out strings.Builder
+		used := 0
+		for _, r := range s {
+			if used+CharWidth(r) > w-1 {
+				break
+			}
+			out.WriteRune(r)
+			used += CharWidth(r)
+		}
+		s = out.String() + "…"
+	}
+	pad := strings.Repeat(" ", w-DisplayWidth(s))
+	if pad == "" && w-DisplayWidth(s) < 0 {
+		pad = ""
+	}
+	if url != "" {
+		return OSC8(s, url) + pad
+	}
+	return s + pad
+}
+
+// Line is one table row: `│ cell │ cell │`.
+//
+// `firstURL` overrides the first cell's link. ⚠️ **The Session cell holds a NAME in the fleet
+// table** — the operator-facing label, the thing `/rename` changes — so it cannot be resolved
+// from its own text and the producer supplies the id instead. Every other cell keeps the
+// whole-cell-token behaviour, so the manager tables sharing this renderer are unaffected.
+func Line(vals []string, widths []int, firstURL *string, cellURL func(string) string) string {
+	cells := make([]string, 0, len(vals))
+	for i, v := range vals {
+		if i >= len(widths) {
+			break
+		}
+		url := ""
+		if i == 0 && firstURL != nil {
+			url = *firstURL
+		} else if cellURL != nil {
+			url = cellURL(v)
+		}
+		cells = append(cells, Fmt(v, widths[i], url))
+	}
+	return "│ " + strings.Join(cells, " │ ") + " │"
+}

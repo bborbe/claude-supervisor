@@ -79,3 +79,28 @@ var _ = ginkgo.Describe("the display layer", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the table builder", func() {
+	ginkgo.It("pads to the width and truncates with one cell reserved for the ellipsis", func() {
+		gomega.Expect(boxtable.Fmt("ab", 4, "")).To(gomega.Equal("ab  "))
+		gomega.Expect(boxtable.Fmt("abcdef", 4, "")).To(gomega.Equal("abc…"))
+		// Wide characters: two CJK glyphs are 4 cells, so width 4 needs no padding.
+		gomega.Expect(boxtable.Fmt("中文", 4, "")).To(gomega.Equal("中文"))
+	})
+
+	ginkgo.It("keeps the padding outside the hyperlink", func() {
+		got := boxtable.Fmt("ab", 4, "http://x")
+		gomega.Expect(got).To(gomega.HaveSuffix("  "), "padding stays outside the escape")
+		gomega.Expect(got).To(gomega.ContainSubstring("http://x"))
+		gomega.Expect(boxtable.DisplayWidth(got)).To(gomega.Equal(4), "the escapes cost no width")
+	})
+
+	ginkgo.It("joins cells with the box-drawing bar", func() {
+		first := "http://jump"
+		line := boxtable.Line([]string{"a", "b"}, []int{1, 1}, &first,
+			func(string) string { return "" })
+		gomega.Expect(line).To(gomega.HavePrefix("│ "))
+		gomega.Expect(line).To(gomega.HaveSuffix(" │"))
+		gomega.Expect(line).To(gomega.ContainSubstring("http://jump"))
+	})
+})
