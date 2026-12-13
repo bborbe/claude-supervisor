@@ -16,6 +16,7 @@ import (
 type Pane struct {
 	PaneID   any `json:"pane_id"`
 	WindowID any `json:"window_id"`
+	Title    string `json:"title"`
 }
 
 // PaneWindow is the WezTerm window id owning this pane, or nil when the listing has none.
