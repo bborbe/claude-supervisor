@@ -264,3 +264,31 @@ var _ = ginkgo.Describe("the changelog resolution", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no upstream side"))
 	})
 })
+
+var _ = ginkgo.Describe("the gh output parsers", func() {
+	ginkgo.It("distinguishes an unreadable path list from an empty one", func() {
+		gomega.Expect(rebaseagent.ParseChangedPaths("a.go\nb.md\n", 0)).To(
+			gomega.Equal([]string{"a.go", "b.md"}))
+		gomega.Expect(rebaseagent.ParseChangedPaths("", 0)).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.ParseChangedPaths("", 1)).To(gomega.BeNil(),
+			"a failed read is nil, so the caller refuses rather than skipping the prod-pin check")
+	})
+
+	ginkgo.It("refuses an unparseable PR list rather than returning none", func() {
+		prs, err := rebaseagent.ParsePRList(`[{"number":1}]`, 0, "o/r")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(prs).To(gomega.HaveLen(1))
+
+		prs, err = rebaseagent.ParsePRList("", 0, "o/r")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(prs).To(gomega.BeEmpty(), "no open PRs is a legitimate empty answer")
+
+		_, err = rebaseagent.ParsePRList("not json", 0, "o/r")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("unparseable JSON"))
+
+		_, err = rebaseagent.ParsePRList("", 1, "o/r")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("gh pr list failed"))
+	})
+})

@@ -5,6 +5,7 @@
 package rebaseagent
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -43,4 +44,38 @@ func Run(run Runner, cmd []string, cwd string, check bool) (Result, error) {
 func Git(run Runner, repoPath string, check bool, args ...string) (Result, error) {
 	cmd := append([]string{"git", "-C", repoPath}, args...)
 	return Run(run, cmd, "", check)
+}
+
+// ParsePRList decodes `gh pr list --json` output.
+func ParsePRList(stdout string, exitCode int, repo string) ([]map[string]any, error) {
+	if exitCode != 0 {
+		return nil, ErrRefusal("gh pr list failed for " + repo)
+	}
+	if strings.TrimSpace(stdout) == "" {
+		return nil, nil
+	}
+	var prs []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &prs); err != nil {
+		return nil, ErrRefusal("gh pr list for " + repo + " emitted unparseable JSON: " + err.Error())
+	}
+	return prs, nil
+}
+
+// ParseChangedPaths is the PR's changed paths, or nil when the read failed.
+//
+// ⚠️ **nil, never an empty slice.** An empty list would silently skip the prod-pin path check
+// and leave the refusal resting on the title and branch hints alone — a PR that touches a prod
+// pin by path would then be rebased. nil says "could not read", which the caller must treat as
+// a refusal.
+func ParseChangedPaths(stdout string, exitCode int) []string {
+	if exitCode != 0 {
+		return nil
+	}
+	paths := make([]string, 0, 8)
+	for _, line := range strings.Split(stdout, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			paths = append(paths, trimmed)
+		}
+	}
+	return paths
 }
