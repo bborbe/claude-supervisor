@@ -385,3 +385,110 @@ func Render(r Reading) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// DefaultRepo is the fallback when the binary's module names no GitHub repo.
+const DefaultRepo = "bborbe/claude-supervisor"
+
+// ProbeDeps are the reads one probe needs.
+type ProbeDeps struct {
+	// ResolvePIDs is the port lookup, skipped when a pid is named.
+	ResolvePIDs func(port int) ([]int, string)
+	// ResolveBinary is the pid lookup, skipped when a binary is named.
+	ResolveBinary func(pid int) (string, string)
+	// ReadBuildInfo reads the module, version and revision of a binary.
+	ReadBuildInfo func(binary string) (BuildInfo, string)
+	// ReadReleases reads a repo's released tags.
+	ReadReleases func(repo string) ([]string, string)
+}
+
+// ProbeArgs are the caller's inputs.
+type ProbeArgs struct {
+	Port             int
+	Repo             string
+	PID              int
+	Binary           string
+	RunningOverride  string
+	ReleasedOverride string
+}
+
+// Probe is the whole reading, with every side's failure named rather than folded away.
+//
+// ⚠️ **The repo the releases are read from follows the BINARY, not this tool's default.** The
+// daemon and the plugin live in one repo but do not share a version stream: a binary built from
+// `bborbe/claude-wrapper` reports v0.94.x while `bborbe/claude-supervisor` tags v0.412.x, so
+// comparing the two reads as a permanent, meaningless DIVERGENT. `go version -m` already names
+// the module the binary was built from; that is the repo to compare against. An explicit `--repo`
+// still wins, and a module naming no GitHub repo falls back to the default.
+func Probe(args ProbeArgs, deps ProbeDeps) Reading {
+	reading := Reading{Port: args.Port, PID: args.PID}
+
+	running := args.RunningOverride
+	if running == "" {
+		binary := args.Binary
+		if binary == "" {
+			pids, reason := deps.ResolvePIDs(args.Port)
+			if reason != "" {
+				return unread(reading, reason)
+			}
+			// More than one listener is not a single reading; name it rather than pick one.
+			if len(pids) != 1 {
+				return unread(reading, "port "+strconv.Itoa(args.Port)+" has "+
+					strconv.Itoa(len(pids))+" listeners; name one with --pid")
+			}
+			reading.PID = pids[0]
+			path, reason := deps.ResolveBinary(pids[0])
+			if reason != "" {
+				return unread(reading, reason)
+			}
+			binary = path
+		}
+		reading.Binary = binary
+		info, reason := deps.ReadBuildInfo(binary)
+		if reason != "" {
+			return unread(reading, reason)
+		}
+		reading.Revision = info.Revision
+		running = info.Version
+		args.Repo = firstNonEmpty(args.Repo, ModuleRepo(info.Module))
+	}
+
+	repo := firstNonEmpty(args.Repo, DefaultRepo)
+
+	var tags []string
+	if args.ReleasedOverride != "" {
+		tags = []string{args.ReleasedOverride}
+		reading.Overrides = append(reading.Overrides, "released")
+	} else {
+		read, reason := deps.ReadReleases(repo)
+		if reason != "" {
+			return unread(reading, reason)
+		}
+		tags = read
+	}
+	if args.RunningOverride != "" {
+		reading.Overrides = append(reading.Overrides, "running")
+	}
+
+	state, latest, gap := Compare(running, tags)
+	reading.State, reading.Released, reading.Gap = state, latest, gap
+	reading.Running = running
+	reading.RunningKind, _ = ClassifyVersion(running)
+	return reading
+}
+
+// unread is a reading that could not be taken.
+func unread(reading Reading, reason string) Reading {
+	reading.State = StateUnread
+	reading.Error = reason
+	return reading
+}
+
+// firstNonEmpty is the first non-empty argument.
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}

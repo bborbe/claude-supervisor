@@ -287,3 +287,44 @@ var _ = ginkgo.Describe("the human report", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("released version was FED (--released-tag)"))
 	})
 })
+
+var _ = ginkgo.Describe("the probe", func() {
+	deps := func(repo *string) mcpversiongap.ProbeDeps {
+		return mcpversiongap.ProbeDeps{
+			ResolvePIDs:   func(int) ([]int, string) { return []int{42}, "" },
+			ResolveBinary: func(int) (string, string) { return "/usr/local/bin/mcp", "" },
+			ReadBuildInfo: func(string) (mcpversiongap.BuildInfo, string) {
+				return mcpversiongap.BuildInfo{
+					Module: "github.com/bborbe/claude-wrapper", Version: "v0.94.1",
+				}, ""
+			},
+			ReadReleases: func(r string) ([]string, string) {
+				*repo = r
+				return []string{"v0.94.1"}, ""
+			},
+		}
+	}
+
+	ginkgo.It("follows the BINARY's module for the release repo, not the default", func() {
+		var repo string
+		reading := mcpversiongap.Probe(mcpversiongap.ProbeArgs{Port: 9000}, deps(&repo))
+		gomega.Expect(repo).To(gomega.Equal("bborbe/claude-wrapper"),
+			"the daemon and the plugin share a repo but not a version stream")
+		gomega.Expect(reading.State).To(gomega.Equal(mcpversiongap.StateAgreement))
+		gomega.Expect(reading.Released).To(gomega.Equal("v0.94.1"))
+	})
+
+	ginkgo.It("still honours an explicit --repo", func() {
+		var repo string
+		mcpversiongap.Probe(mcpversiongap.ProbeArgs{Port: 9000, Repo: "bborbe/other"}, deps(&repo))
+		gomega.Expect(repo).To(gomega.Equal("bborbe/other"))
+	})
+
+	ginkgo.It("refuses to pick one of several listeners", func() {
+		d := deps(new(string))
+		d.ResolvePIDs = func(int) ([]int, string) { return []int{1, 2}, "" }
+		reading := mcpversiongap.Probe(mcpversiongap.ProbeArgs{Port: 9000}, d)
+		gomega.Expect(reading.State).To(gomega.Equal(mcpversiongap.StateUnread))
+		gomega.Expect(reading.Error).To(gomega.ContainSubstring("name one with --pid"))
+	})
+})
