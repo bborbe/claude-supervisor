@@ -8,7 +8,7 @@ user-invocable: false
 
 When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
-⚠️ **The gate runs FIRST and it ENFORCES the skip — of every reading whose only product is its render.** Run its `--check` (no `--save`) at the top of this step. Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)`, skip every reading below **except the next-focus consume and its block** (see below), and that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
+⚠️ **The gate runs FIRST and it ENFORCES the skip — of every reading whose output is a pure function of a hashed input, including the acting `service-guard --apply`, whose reopen is driven by the hashed per-service state.** Run its `--check` (no `--save`) at the top of this step. Exit `0` (`NOCHANGE`) → print `readings: skipped (digest unchanged)`, skip every reading below **except the next-focus consume and its block** (see below), and that is the saving. Any other exit (`10` `CHANGE <reason>`, `2` refused, or an unexpected code — all fail-open) → take every reading below, then run the gate again with `--save` to record the baseline. The baseline is written **after** the readings, so a round whose readings failed is never recorded as seen.
 
 ⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `next-focus-answer.py --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
 
@@ -20,7 +20,7 @@ When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
 ⚠️ **Pass `--frozen-crossing` when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
 
-⚠️ **`--save` is only ever passed on the SECOND invocation, after the readings.** Before this fix the step passed it at gate time (before the readings rendered), so the baseline advanced before the readings it had not taken; and the parent's advisory form forbade it entirely, which made `NOCHANGE` unreachable.
+⚠️ **`--save` is only ever passed on the SECOND invocation, after the readings.** Passing it at gate time would advance the baseline before the readings it authorised had rendered, and the parent's advisory form forbade it entirely, which made `NOCHANGE` unreachable.
 
 
 ## The plugin staleness reading — who is executing an old body
