@@ -115,7 +115,6 @@ DISMISSED_DIR = os.path.expanduser("~/.claude/state/next-focus-dismissed")
 SESSIONS_DIR = os.path.expanduser(
     os.environ.get("SUPERVISOR_SESSIONS_DIR", "~/.claude/sessions")
 )
-PLAN_DIR = "60 Periodic Notes"
 GOAL_DIRS = ("24 Goals", "23 Goals")
 TOPIC_DIRS = ("23 Topics", "22 Topics")
 OBJECTIVE_DIRS = ("22 Objectives",)
@@ -756,7 +755,18 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return EXIT_FAILED
-        _save(state, digest, basis)
+        try:
+            _save(state, digest, basis)
+        except OSError as exc:
+            # The same exit-2 contract as the pending write: a store that cannot be
+            # written is a refusal the step treats as fail-open, never a traceback. The
+            # pending is left in place so a retry within `PENDING_MAX_AGE` can promote
+            # the digest this round's readings were authorised against.
+            print(
+                f"fleet-readings-gate: refused: cannot write digest store: {exc}",
+                file=sys.stderr,
+            )
+            return EXIT_FAILED
         _clear_pending(state)
         print("saved")
         return EXIT_NOCHANGE

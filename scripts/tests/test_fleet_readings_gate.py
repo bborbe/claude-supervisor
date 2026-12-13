@@ -359,16 +359,23 @@ class InputTests(unittest.TestCase):
     def test_manager_liveness_reads_the_session_file(self):
         """`live` must come from `.session`, not `.cadence`.
 
-        The live producer writes the interval to `.cadence` and the id to `.session`;
-        a reader that took `.cadence`'s first line as the id would read `900`, never
-        match a live session, and pin `live=0` forever — so a stale-cadence re-arm
-        could never move the digest. A session that goes from dead to alive must move
-        it, with `.cadence` unchanged.
+        The live producer writes the interval to `.cadence` and the id to `.session`.
+        Assert on the manager term itself: with only the interval string alive the
+        subject must read `live=0`, and with only the `.session` id alive `live=1`. A
+        reader that took `.cadence`'s first line as the id inverts both. A digest
+        comparison cannot isolate this — varying the live set moves the membership and
+        plugin terms too, so a `.cadence`-reading regression would still change the
+        digest and pass.
         """
         self._write_arm("goal--g", "sid")
-        before = self.fx.digest(records=[{"sessionId": "other", "pid": 1, "degraded": False}])
-        after = self.fx.digest(records=[{"sessionId": "sid", "pid": 1, "degraded": False}])
-        self.assertNotEqual(before, after)
+        interval_alive = self.mod._manager_terms(
+            [{"sessionId": "900", "pid": 1, "degraded": False}]
+        )
+        session_alive = self.mod._manager_terms(
+            [{"sessionId": "sid", "pid": 1, "degraded": False}]
+        )
+        self.assertIn("manager|goal--g|live=0|stopped=0|sleeping=0", interval_alive)
+        self.assertIn("manager|goal--g|live=1|stopped=0|sleeping=0", session_alive)
 
     def test_manager_interval_alone_does_not_move(self):
         """The `.cadence` interval is not an input any reading acts on — it must not fire."""
@@ -625,6 +632,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rc, self.mod.EXIT_FAILED)
         self.assertEqual(out, "")
         self.assertIn("refused", err)
+
+    def test_save_store_write_failure_is_exit_2(self):
+        """The `--save` store write is the same refusal contract as the pending write.
+
+        An OSError there must exit 2 with nothing on stdout, never raise a traceback;
+        the pending is kept so a retry inside its window can still promote it.
+        """
+        self.run_gate()  # check -> writes the pending digest
+
+        def boom(path, digest, basis):
+            raise OSError("disk full")
+
+        self.mod._save = boom
+        rc, out, err = self.run_gate("--save")
+        self.assertEqual(rc, self.mod.EXIT_FAILED)
+        self.assertEqual(out, "")
+        self.assertIn("cannot write digest store", err)
+        self.assertTrue(os.path.exists(self.state + ".pending"))
 
     def test_unreadable_tasks_dir_is_a_failure_with_nothing_on_stdout(self):
         argv = [
