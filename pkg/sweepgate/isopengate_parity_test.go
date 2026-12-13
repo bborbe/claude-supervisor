@@ -186,3 +186,36 @@ var _ = ginkgo.Describe("per-call-site verdict diff", func() {
 		gomega.Expect(moved).To(gomega.Equal(map[string]bool{"peer": true, "reap": true}))
 	})
 })
+
+// closerLine is the reference's `_closer_line`: a `👤 You:` line wins and the verb is
+// everything after its first colon. Without it a production closer never matches the
+// `approve:` prefix — the defect a review caught on this port's first head.
+var _ = ginkgo.Describe("closerLine", func() {
+	ginkgo.It("strips the 👤 You: prefix", func() {
+		gomega.Expect(closerLine("👤 You: approve: /vault-cli:session-close")).
+			To(gomega.Equal("approve: /vault-cli:session-close"))
+		gomega.Expect(closerLine(
+			"👤 You: pick — 1. /vault-cli:session-close (recommended) · 2. keep working")).
+			To(gomega.Equal("pick — 1. /vault-cli:session-close (recommended) · 2. keep working"))
+	})
+
+	ginkgo.It("takes the last 👤 You: line in a multi-line panel", func() {
+		block := "prose\n👤 You: review: first\n👤 You: approve: /vault-cli:session-close"
+		gomega.Expect(closerLine(block)).To(gomega.Equal("approve: /vault-cli:session-close"))
+	})
+
+	ginkgo.It("falls back to the whole detail when no 👤 You: line exists", func() {
+		gomega.Expect(closerLine("approve: /vault-cli:session-close")).
+			To(gomega.Equal("approve: /vault-cli:session-close"))
+	})
+
+	ginkgo.It("makes isReapable fire on a production closer line", func() {
+		rec := FeedRecord{
+			Kind:   "question",
+			State:  "open",
+			Detail: "👤 You: approve: /vault-cli:session-close",
+		}
+		completed := func(FeedRecord) string { return "completed" }
+		gomega.Expect(IsOpenGate(rec, GateContext{TaskStatus: completed})).To(gomega.BeFalse())
+	})
+})

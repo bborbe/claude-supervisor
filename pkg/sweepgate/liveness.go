@@ -439,11 +439,16 @@ func isReapable(rec FeedRecord, taskStatus func(FeedRecord) string) bool {
 // isCloseGateCloser reports either sanctioned close form — the `approve:` line and
 // the `pick` menu whose first disposition is session-close.
 //
+// The closer is read the way the reference reads it: `_closer_line` takes the last
+// `👤 You:` line and keeps everything after its FIRST colon. Without that step a
+// production closer (`👤 You: approve: /vault-cli:session-close`) never matches the
+// `approve:` prefix, which is the defect this function exists to avoid.
+//
 // A `later (on …)` line that merely mentions session-close is a deferral, and a
 // `pick` menu whose first disposition is other work is not a close gate; both are
 // rejected on purpose.
 func isCloseGateCloser(detail string) bool {
-	text := normalizeDetail(detail)
+	text := closerLine(detail)
 	if text == "" || isParkedVerb(text) {
 		return false
 	}
@@ -452,6 +457,29 @@ func isCloseGateCloser(detail string) bool {
 	}
 	m := pickFirstRe.FindStringSubmatch(text)
 	return m != nil && strings.Contains(m[1], closeGateTarget)
+}
+
+// closerLine mirrors the reference's `_closer_line` over a record's Detail.
+//
+// A `👤 You:` line always wins, and the verb is everything after its first colon.
+// When the detail carries no such line the whole detail is used, which is the same
+// fallback `current_closer` takes when no transcript is readable.
+func closerLine(detail string) string {
+	last := ""
+	for _, line := range strings.Split(detail, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || !strings.HasPrefix(line, "👤 You:") {
+			continue
+		}
+		last = line
+	}
+	if last == "" {
+		return normalizeDetail(detail)
+	}
+	if i := strings.Index(last, ":"); i >= 0 {
+		return normalizeDetail(last[i+1:])
+	}
+	return normalizeDetail(last)
 }
 
 // namesPeerGate reports a closer that restates another pane's gate rather than
