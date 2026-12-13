@@ -664,6 +664,10 @@ func newFlaggedTick(
 			Now:        now,
 		},
 		RowsSource: "vault-api",
+		// Stamped once, here: a resume whose stop predates this instant is
+		// restart-spanning, so it is reported in its own class rather than as
+		// could-continue latency that includes the restart.
+		ProcessStart: now.Now().Time(),
 		Open:       open,
 		Reopener:   reopener,
 		Caps:       caps,
@@ -979,6 +983,11 @@ type sessionCensusDeps struct {
 	Fleet  sessioncensus.FleetSource
 	Kills  func() *int
 	Pusher sessioncensus.Pusher
+	// Buffer must be overridden by any test that drives a tick. The production
+	// value is the operator's own state directory, and a tick that reaches a
+	// working Pushgateway replays and DELETES every entry in it — so leaving the
+	// default in place lets `make go-test` drain real buffered payloads.
+	Buffer *sessioncensus.Buffer
 }
 
 // newSessionCensusTick builds the production tick from the flags, or nil when
@@ -1023,7 +1032,14 @@ func newSessionCensusTickWith(
 			},
 			Client: &http.Client{},
 		},
-		LogPath:          expandHome("~/Library/Logs/claude-session-census.log"),
+		LogPath: expandHome("~/Library/Logs/claude-session-census.log"),
+		// The buffer holds every payload a failed push could not land, so an
+		// outage of the Pushgateway or of TeamVault costs no interval: the next
+		// tick that lands replays them and the FLUSH line names how many.
+		Buffer: &sessioncensus.Buffer{
+			Dir:   expandHome("~/.claude/state/claude-wrapper/session-census-buffer"),
+			Limit: sessioncensus.DefaultBufferLimit,
+		},
 		Now:              now,
 		Interval:         *flags.interval,
 		VaultReadTimeout: sessioncensus.DefaultVaultReadTimeout,
@@ -1049,6 +1065,9 @@ func applySessionCensusDeps(tick *sessioncensus.Tick, deps sessionCensusDeps) {
 	}
 	if deps.Pusher != nil {
 		tick.Pusher = deps.Pusher
+	}
+	if deps.Buffer != nil {
+		tick.Buffer = deps.Buffer
 	}
 }
 
