@@ -565,3 +565,37 @@ var _ = ginkgo.Describe("the push line", func() {
 		gomega.Expect(line).To(gomega.ContainSubstring("kubectlprod cp pod-1:/b/o-r-pr-521.bundle"))
 	})
 })
+
+var _ = ginkgo.Describe("the board guard", func() {
+	env := func(vals map[string]string) rebaseagent.Env {
+		return func(k string) string { return vals[k] }
+	}
+
+	ginkgo.It("refuses an unauthenticated remote store and allows loopback", func() {
+		gomega.Expect(rebaseagent.BoardRefusal(env(map[string]string{}))).To(
+			gomega.ContainSubstring("is unset — no board write"))
+
+		loopback := env(map[string]string{rebaseagent.BoardStoreEnv: "http://localhost:18080"})
+		gomega.Expect(rebaseagent.BoardRefusal(loopback)).To(gomega.BeEmpty())
+
+		remote := env(map[string]string{rebaseagent.BoardStoreEnv: "https://board.example.com"})
+		gomega.Expect(rebaseagent.BoardRefusal(remote)).To(gomega.ContainSubstring("REFUSED"))
+
+		tokened := env(map[string]string{
+			rebaseagent.BoardStoreEnv: "https://board.example.com",
+			rebaseagent.BoardTokenEnv: "t",
+		})
+		gomega.Expect(rebaseagent.BoardRefusal(tokened)).To(gomega.BeEmpty(),
+			"a token makes a remote store safe to write")
+	})
+
+	ginkgo.It("keys the card on repo AND PR so a re-sweep refreshes one card", func() {
+		row := rebaseagent.Row{Repo: "bborbe/nuke", PR: 521, Branch: "fix/x", PushLine: "git push …"}
+		body := rebaseagent.BoardBody(row, "2026-12-13T20:00:00+00:00")
+		gomega.Expect(body["dedup_key"]).To(gomega.Equal("rebase-agent:bborbe/nuke#521"))
+		gomega.Expect(body["payload"]).To(gomega.ContainSubstring("git push …"),
+			"the operator's line is carried verbatim")
+		gomega.Expect(body["expires_at"]).To(gomega.Equal("2026-12-13T20:00:00+00:00"))
+		gomega.Expect(body["liveness_ref"]).To(gomega.Equal("owner:operator"))
+	})
+})
