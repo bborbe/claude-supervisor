@@ -1,0 +1,125 @@
+[
+  {
+    "exit": 0,
+    "kwargs": {},
+    "module_verdict": "wake",
+    "name": "wake-empty-composer",
+    "stderr": "",
+    "stdout": "wake\n",
+    "text": "some output\n\u276f \n"
+  },
+  {
+    "exit": 0,
+    "kwargs": {},
+    "module_verdict": "wake:suggestion",
+    "name": "wake-dim-suggestion",
+    "stderr": "",
+    "stdout": "wake:suggestion\n",
+    "text": "some output\n\u276f \u001b[0;2mcontinue the task\u001b[0m\n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:composer-not-empty",
+    "name": "skip-composer-not-empty",
+    "stderr": "",
+    "stdout": "skip:composer-not-empty\n",
+    "text": "some output\n\u276f fix the bug\n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:no-composer",
+    "name": "skip-no-composer",
+    "stderr": "",
+    "stdout": "skip:no-composer\n",
+    "text": "some output\nwith no prompt at all\n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:machine-wait",
+    "name": "skip-machine-wait",
+    "stderr": "",
+    "stdout": "skip:machine-wait\n",
+    "text": "working\n\ud83d\udfe1 WAITING\n\u276f \n"
+  },
+  {
+    "exit": 0,
+    "kwargs": {
+      "allow_machine_wait": true
+    },
+    "module_verdict": "wake",
+    "name": "wake-machine-wait-allowed",
+    "stderr": "",
+    "stdout": "wake\n",
+    "text": "working\n\ud83d\udfe1 WAITING\n\u276f \n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:operator-ask",
+    "name": "skip-operator-ask",
+    "stderr": "",
+    "stdout": "skip:operator-ask\n",
+    "text": "\u276f \n\ud83d\udc64 You: pick one of the three\n"
+  },
+  {
+    "exit": 0,
+    "kwargs": {},
+    "module_verdict": "wake",
+    "name": "wake-operator-ask-nothing",
+    "stderr": "",
+    "stdout": "wake\n",
+    "text": "\u276f \n\ud83d\udc64 You: nothing\n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:modal-select",
+    "name": "skip-modal-select",
+    "stderr": "",
+    "stdout": "skip:modal-select\n",
+    "text": "Choose\nEnter to select\n\u276f \n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {},
+    "module_verdict": "skip:option-list",
+    "name": "skip-option-list",
+    "stderr": "",
+    "stdout": "skip:option-list\n",
+    "text": "\u276f 1. first option\n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {
+      "subject_state": "SLEEPING"
+    },
+    "module_verdict": "skip:sleeping",
+    "name": "skip-sleeping-subject",
+    "stderr": "",
+    "stdout": "skip:sleeping\n",
+    "text": "\u276f \n"
+  },
+  {
+    "exit": 1,
+    "kwargs": {
+      "blocked_reason": "future-date:2026-12-20T00:00:00+01:00"
+    },
+    "module_verdict": "skip:blocked",
+    "name": "skip-blocked-future-date",
+    "stderr": "",
+    "stdout": "skip:blocked\n",
+    "text": "\u276f \n"
+  },
+  {
+    "exit": 2,
+    "kwargs": {},
+    "module_verdict": "error:unreadable",
+    "name": "unreadable-missing-file",
+    "stderr": "",
+    "stdout": "error:unreadable\n",
+    "text": null
+  }
+]
