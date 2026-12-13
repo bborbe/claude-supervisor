@@ -2,61 +2,72 @@
 status: draft
 ---
 
-# Stop retaining every feed record twice
+# Stop holding every feed record twice
 
 <summary>
 - The sweep-gate event-log cache folds every `.events.jsonl` file into records, then copies all of them into one sorted slice so a tick can answer every subject from a single pass.
-- That means the same ~160 000 `FeedRecord` structs are held twice: once in the per-file folds and once in the merged answer.
-- The merged copy is the answer; the per-file copies exist only so an unchanged file is not re-parsed on the next rebuild.
-- Holding both costs **37.6 MB** of the daemon's live set — `foldRecords` 20.43 MB plus `eventLogCache.rebuild` 17.17 MB in an `inuse_space` profile.
-- The per-file folds can keep their incrementality without owning their own slices: after a rebuild publishes a new merged slice, each file's records sit at a known offset inside it.
-- The answer `items` returns is identical before and after, so no consumer changes and no gate decision moves.
-- A file that changes is re-folded as it is today; a file that disappears still drops its items.
+- The same ~160 000 records are therefore held twice: once per file, once in the merged answer.
+- The merged slice is the answer; the per-file copy exists only so an unchanged file is not re-parsed on the next rebuild.
+- Holding both costs 20.43 MB of the daemon's live heap.
+- A per-file copy does not have to be a copy of the records — a file only needs to know which entries in the merged slice are its own.
+- The answer a caller receives is identical before and after, so no consumer changes.
+- A file that changes is re-folded as it is today; a file that disappears still drops its entries.
 </summary>
 
 <objective>
-Halve the sweep-gate event-log cache's retained record storage by keeping one copy of each `FeedRecord` instead of two, with the fold's answer unchanged, so the daemon's live heap falls by the measured duplicate.
+Cut the sweep-gate event-log cache's retained record storage by keeping one copy of each record instead of two, with the cache's answer unchanged, so the daemon's live heap falls by the measured per-file duplicate.
 </objective>
 
 <context>
 Read CLAUDE.md for project conventions.
 
-The cache is `pkg/sweepgate/event_log_cache.go` (267 lines at `v0.475.0`). Its shape today:
+The cache is `pkg/sweepgate/event_log_cache.go` (267 lines at `v0.475.0`):
 
 - `eventLogCache` (line 45) holds `files map[string]*eventLogFile` and `merged []FeedRecord` (line 55).
-- `eventLogFile` (line 77) holds `size`, `modTime` and `records []FeedRecord` (line 81) — that file's compact fold.
+- `eventLogFile` (line 77) holds `size`, `modTime` and `records []FeedRecord` (line 81).
 - `refresh` (line 174) re-folds one file when its size or mtime moved, and sets `dirty`.
-- `rebuild` (line 143) walks every file, appends every `records` entry into a fresh `out`, sorts by `ItemID`, and publishes it as `merged`.
-- `foldRecords` (line 226) produces one file's `records` via `compactRecord`.
+- `rebuild` (line 143) appends every file's `records` into a fresh slice and **sorts it globally by `ItemID`** (line 165) before publishing it as `merged`.
+- `foldRecords` (line 226) produces one file's records via `compactRecord`.
 - `items` returns `merged`; `snapshot` returns the last published `merged` on a cancelled read.
 
-The duplication is structural: `merged` holds a copy of every struct that `files[*].records` also holds, and both slices are live for the life of the process.
+**The constraint that shapes the change:** because `rebuild` sorts globally by `ItemID`, one file's records are **not contiguous** in `merged` — file A's `a`,`c` bracket file B's `b`. A file therefore cannot identify its entries by an offset and a count. It must hold the indices themselves.
 
-Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.474.0`): `sweepgate.foldRecords` **20.43 MB** flat and `sweepgate.(*eventLogCache).rebuild` **17.17 MB** flat, against a post-GC `HeapAlloc` of 228.75 MB. The row this prompt serves needs a 24.50 MB reduction to reach its 204.25 MB bar.
+Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.474.0`): `sweepgate.foldRecords` **20.43 MB** flat — the per-file copies — and `sweepgate.(*eventLogCache).rebuild` **17.17 MB** flat, the merged slice that stays. This change removes the first and keeps the second.
 </context>
 
 <requirements>
-1. Give `eventLogFile` the offset and length of its records inside the published `merged` slice, so a file whose records are already published keeps only `(start, n)` rather than owning a slice.
+1. Replace `eventLogFile.records []FeedRecord` with `indices []int32`, the positions of that file's records inside the published `merged`. Add `fresh []FeedRecord`, holding a just-folded file's records until the next publish and `nil` otherwise.
 
-2. Change `rebuild` to build the new `merged` from two sources: files whose fold changed since the last publish contribute their freshly folded records; files whose fold did not change contribute the range `merged[start:start+n]` from the *previous* merged slice. After publishing, record every file's `(start, n)` into the new slice and drop the per-file slices.
+2. `refresh` stores a changed file's records in `fresh` and leaves `indices` stale until the next rebuild. A file whose size and mtime are unchanged keeps its `indices` and is not opened.
 
-3. Preserve the cancellation behaviour exactly: a read cancelled mid-rebuild leaves the previously published `merged` intact and leaves the cache `dirty`, so the next call rebuilds. Never publish a half-built slice.
+3. `rebuild` assembles the new slice from two sources: a file with `fresh` set contributes those records; a file without contributes the records its `indices` name in the **current** `merged`. Sort the assembled slice by `ItemID`, then publish.
 
-4. Keep `items`, `snapshot` and the returned slice's "a caller must not write to it" contract unchanged. The answer must be identical — same records, same order, same `State`, same `Detail` compaction — for the same feed directory contents.
+4. After publishing, recompute every file's `indices` against the new slice and clear `fresh`. Do the recomputation by building one `ItemID`-to-position map from the new slice and mapping each file's entries through it — not by scanning the slice per file.
 
-5. `refresh` must still re-fold a changed file from byte zero and still drop a file's entry when it disappears, with its items gone from the next rebuild.
+5. **Cancellation must be atomic.** Build the new slice, the new per-file `indices` and the map entirely in locals, and assign `c.merged`, every `eventLogFile.indices` and `dirty = false` only once the whole result is complete. A read cancelled at any point before that must leave the previously published `merged`, every file's previous `indices` and `dirty` exactly as they were, so the next call rebuilds from a consistent state. Writing offsets before the publish is the specific bug to avoid: `snapshot` would then hand out the old slice while the files point into an abandoned one.
 
-6. Do not change `FeedRecord`, `compactRecord`, `foldLines`, or any consumer. This is a storage-layout change, not a schema change.
+6. `items`, `snapshot` and the returned slice's "a caller must not write to it" contract are unchanged. The answer must be identical — same records, same order, same `State`, same `Detail` compaction — for the same feed directory contents.
+
+7. `refresh` must still re-fold a changed file from byte zero and still drop a file's entry when it disappears, with its entries gone from the next rebuild.
+
+8. Do not change `FeedRecord`, `compactRecord`, `foldLines`, or any consumer. This is a storage-layout change, not a schema change.
 </requirements>
 
+<constraints>
+- Do not touch `pkg/sweepgate/liveness.go` (where `foldEventLog` lives), `card.go`, `runner.go`, or any consumer of `items`.
+- Do not add a retention window, eviction policy, or timestamp to the fold — that was attempted and withdrawn (PR #1557). This change alters where records live, never which records exist.
+- Do not change `Config.eventLogItems()` or the `logItems` fallback path.
+- Do not make `merged` unsorted to obtain contiguity. Its order is part of the contract in requirement 6.
+</constraints>
+
 <verification>
-- `cd pkg/sweepgate && go test -count=1 ./...` — the package's existing cache tests must pass unmodified; they are the parity check for requirement 4. A test that asserts on the internal `records` field may be adapted to the new fields, but no test's asserted behaviour may change.
-- Add one spec proving the answer is identical across a rebuild where one file changed and one did not, and one where a file was removed.
-- Record an `inuse_space` profile before and after on the running daemon (`curl -s 'http://localhost:18090/debug/pprof/heap?gc=1' -o /tmp/before.pb.gz`, then `go tool pprof -sample_index=inuse_space -top`), and quote the two `foldRecords` / `rebuild` figures side by side. The change is not done until the drop is measured, not merely expected.
+- `cd pkg/sweepgate && go test -count=1 ./...` — the package's existing cache tests must pass unmodified; they are the parity check for requirement 6.
+- Add a spec with **interleaved `ItemID`s across two files** (file A emits `a`,`c`; file B emits `b`) and assert the answer is identical across a rebuild where one file changed and the other did not. This is the case that a naive offset-based implementation gets wrong, so it must be present.
+- Add a spec that cancels a read mid-rebuild and asserts the published slice, every file's indices and `dirty` are unchanged, then that the next call rebuilds correctly.
+- Add a spec that removes a file and asserts its entries are gone.
+- Run `make precommit` from the repo root before committing — it carries the changelog and lint gates this repo enforces. Add a `## Unreleased` bullet describing the change.
 </verification>
 
 <boundaries>
-- Do not touch `pkg/sweepgate/liveness.go`, `card.go`, `runner.go` or any consumer of `items`.
-- Do not add a retention window, eviction policy, or timestamp to the fold — that was attempted and withdrawn (PR #1557); this change alters where records live, never which records exist.
-- Do not change `Config.eventLogItems()` or the `logItems` fallback path.
+The live-heap effect of this change is **not** verified by the container and is not claimed here: the before/after `inuse_space` comparison needs the running daemon and belongs to the consuming row's own measurement, not to this prompt's verification. What this prompt must prove is behavioural parity plus the removal of the per-file record copies.
 </boundaries>
