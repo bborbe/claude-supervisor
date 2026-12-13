@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,6 +48,37 @@ var pickFirstRe = regexp.MustCompile(`^pick\s*[—–-]\s*1\.\s*(.*?)(?:\s*·\s*
 
 // paneRefRe matches a `pane 285` / `pane #285` reference inside a closer.
 var paneRefRe = regexp.MustCompile(`(?i)\bpane\s*#?\s*(\d+)\b`)
+
+// taskLinkRe matches the anchored-task link a closer renders.
+var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
+
+// taskStatusFromCloser is the reference's `task_status_from_closer`: the `status:`
+// of the vault task the record's closer names.
+//
+// "" when there is no anchor or the page is not on disk, which keeps the record an
+// open gate rather than suppressing it. The reference reads the live transcript and
+// scans every vault; this reads the cached Detail and the configured vault, the two
+// inputs this package holds.
+func taskStatusFromCloser(ctx context.Context, cfg Config) func(FeedRecord) string {
+	return func(rec FeedRecord) string {
+		if cfg.Vault == "" {
+			return ""
+		}
+		m := taskLinkRe.FindStringSubmatch(rec.Detail)
+		if m == nil {
+			return ""
+		}
+		rel, err := url.PathUnescape(m[1])
+		if err != nil {
+			return ""
+		}
+		task, found, err := ReadTaskShallow(ctx, filepath.Join(cfg.Vault, rel+".md"))
+		if err != nil || !found {
+			return ""
+		}
+		return task.Status
+	}
+}
 
 // RegistryRecord is one session registry entry.
 type RegistryRecord struct {

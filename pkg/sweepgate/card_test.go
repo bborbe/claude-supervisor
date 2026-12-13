@@ -5,6 +5,10 @@
 package sweepgate
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -37,5 +41,33 @@ var _ = ginkgo.Describe("openGateRecords", func() {
 		}
 		gomega.Expect(openGateRecords(records, GateContext{})).To(gomega.BeEmpty())
 		gomega.Expect(openGateRecords(records, GateContext{IncludePanels: true})).To(gomega.HaveLen(1))
+	})
+})
+
+// The card surface now carries the task-status lookup the reference's first pass
+// carries, so a reapable close gate's pane no longer suppresses a real peer closer.
+var _ = ginkgo.Describe("taskStatusFromCloser", func() {
+	ginkgo.It("reads the status of the task the closer names", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "25 Tasks", "Example.md")
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte("---\nstatus: completed\n---\n"), 0o644)).
+			To(gomega.Succeed())
+		rec := FeedRecord{Detail: "👤 You: approve: /vault-cli:session-close\n" +
+			"📌 Task: [Example](obsidian://open?vault=v&file=25%20Tasks%2FExample)"}
+		got := taskStatusFromCloser(context.Background(), Config{Vault: dir})(rec)
+		gomega.Expect(got).To(gomega.Equal("completed"))
+	})
+
+	ginkgo.It("returns empty when the page is not on disk", func() {
+		rec := FeedRecord{Detail: "📌 Task: [Gone](obsidian://open?vault=v&file=25%20Tasks%2FGone)"}
+		got := taskStatusFromCloser(context.Background(), Config{Vault: ginkgo.GinkgoT().TempDir()})(rec)
+		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns empty when the closer names no task", func() {
+		rec := FeedRecord{Detail: "👤 You: approve: /vault-cli:session-close"}
+		got := taskStatusFromCloser(context.Background(), Config{Vault: ginkgo.GinkgoT().TempDir()})(rec)
+		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 })
