@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.482.1
 
 - test: add `testdata/wnmsurface/capture.py`, the harness that produces the surface's goldens by calling `scripts/who-needs-me.py` rather than writing expectations by hand. It lands as its own chunk because the file alone is 479 lines — enough on its own to push a code chunk past the auto-reviewer's budget. It reads the committed `wezterm cli list` listing, so it is only runnable once the `WeztermPanes` chunk is merged. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
