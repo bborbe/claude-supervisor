@@ -8,6 +8,8 @@ user-invocable: false
 
 When: every tick, **before** the sweep dispatch
 
+⚠️ **Read a task or goal page's state in-process — never an inline `awk`/`grep`/`sed` pipeline over the page.** A page's frontmatter fields, section headings, checkbox counts and a named section body are on `vault-cli task show <name>` / `vault-cli task get <name> <key>` / `vault-cli goal show <name>`; a raw page read is the `Read` tool. The ad-hoc shell pipeline is the round's largest inline cost (`inline/awk`+`inline/grep`+`inline/sed` = 37.5% of Bash, measured over 8 rounds of a topic-drive manager, `2026-12-08`). The drive commands keep `Bash(awk:*)` for the resolve step's own frontmatter read; a page's state is still read with `vault-cli task show` / `Read`. File mtimes are the one exception — one batched `stat`/`vault-cli task list --json` call, never a per-file loop.
+
 ⚠️ **A firing that lands while the previous round is still in flight is ABSORBED, never run — and that is a precondition on this whole step, not a reading within it.** When the previous round is still in flight, take **no** reading below, sweep nothing, dispatch nothing and write nothing: print one line naming the round still in flight — `ABSORBED  <subject>  in flight: <sweep reader|drive leg>  re-armed <n>s` — then re-arm for the next interval and end the turn. ⚠️ **The line is pinned to that shape, not left to the manager's phrasing** — the middle field names the leg that is *actually* in flight, so a reader and a `grep` can tell an absorbed firing from an ordinary quiet tick. **Never sweep anyway.** Rationale: runbook § Command rationale — maintained.
 
 ⚠️ **Each of the round's three writes belongs to the round that PRODUCED its input, never to the round that is current when the input arrives.**

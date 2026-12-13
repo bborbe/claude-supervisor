@@ -42,7 +42,12 @@ const (
 
 var (
 	chainColumns     = []string{"Level", "Opened by", "Kept alive by", "Mechanism", "Guard"}
-	artifactPrefixes = []string{"scripts/", "commands/", "agents/"}
+	// `pkg/` and `main_subcmd_` are here because the keepers are Go subcommands now:
+	// `scripts/fleet-keeper.py` was deleted and `claude-wrapper fleet-keeper` is the live
+	// keeper, whose implementation is `pkg/fleetkeeper/` behind
+	// `main_subcmd_fleet_keeper.go`. The existence check below still applies to every
+	// prefix, so a row naming a file that does not exist fails exactly as before.
+	artifactPrefixes = []string{"scripts/", "commands/", "agents/", "pkg/", "main_subcmd_"}
 	emptyCells       = map[string]bool{"": true, "—": true, "–": true, "-": true}
 	backtickToken    = regexp.MustCompile("`([^`]+)`")
 	separatorRow     = regexp.MustCompile(`^\|[\s:|-]+\|$`)

@@ -170,8 +170,17 @@ tier down. The sweep is the product; everything else is delegated.
      classification (`--write-buckets`) to the gate's own paths. ⚠️ **The bucket vocabulary
      comes from the vault's `65 Runbooks/Manager Session.md`** — a vault without it cannot
      classify, and the reader refuses by name rather than falling back.
-   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save`
-     (exit **10** is success; never feed it a table on stdin).
+   - **Save** — `manager-predispatch.py --vault "<vault-root>" --subject "<goal>" --save < /dev/null`
+     (exit **10** is success; never feed it a table on stdin). ⚠️ **Never leave its stdin open.**
+     `--save` needs no stdin at all — it reads the payload the render wrote — so a stdin that does
+     not reach EOF is abandoned after 5 s and exits **3** (`EXIT_STDIN_TIMEOUT`) having written
+     nothing: no record, no `recorded_at` advance. ⚠️ **A save that did not complete is not a
+     no-op.** The goal keeps the previous tick's record, the next tick's `--predicate` compares
+     against that stale digest and answers `NOT-FROZEN`, and the goal is re-swept in full — every
+     tick, forever, because a `FROZEN` goal never reaches this step to heal it. Run it with
+     `< /dev/null`, as the command above does. The goal-tier call sites carry the same warning —
+     `commands/steps/goal-sweep.md` and `commands/goal-status.md` — and this leg was the one
+     `--save` call site that did not.
    - **Drive** — dispatch the **goal-drive act leg** (`agents/goal-drive.md`) with that
      tracked-set path and classification, and **name the tier it must ask as: `tier: topic`.**
      Its takeover gate is the same script you ran, but a goal round's leg defaults to

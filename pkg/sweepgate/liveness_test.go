@@ -100,7 +100,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 		feed, err := ReadFeed(ctx, fallbackConfig(), fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed).To(gomega.HaveKey("feed-session-permission"))
-		gomega.Expect(IsOpenGate(feed["feed-session-permission"])).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(feed["feed-session-permission"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("degrades an unreachable store to a replayed feed", func() {
@@ -121,7 +121,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 			fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("degrades a malformed JSON record to no record", func() {
@@ -151,7 +151,7 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
 		gomega.Expect(feed["s1"].ItemID).To(gomega.Equal("i1"))
 		gomega.Expect(feed["s1"].Replayed).To(gomega.BeFalse())
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("drops a store item whose mechanism has no kind", func() {
@@ -193,43 +193,43 @@ var _ = ginkgo.Describe("reads the attention feed", func() {
 			fixedNow)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(feed["s1"].State).To(gomega.Equal("answered"))
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeFalse())
 	})
 })
 
 var _ = ginkgo.Describe("classifies a feed record", func() {
 	ginkgo.It("refuses an answered record as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{State: "answered", Kind: "permission"})).
+		gomega.Expect(IsOpenGate(FeedRecord{State: "answered", Kind: "permission"}, GateContext{})).
 			To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses an idle record as a gate", func() {
-		gomega.Expect(IsOpenGate(FeedRecord{State: "open", Kind: "idle"})).
+		gomega.Expect(IsOpenGate(FeedRecord{State: "open", Kind: "idle"}, GateContext{})).
 			To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a rendered Stop panel as a gate", func() {
 		gomega.Expect(IsOpenGate(FeedRecord{
 			State: "open", Kind: "question", Event: "Stop",
-		})).To(gomega.BeFalse())
+		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a later-on closer as a gate", func() {
 		gomega.Expect(IsOpenGate(FeedRecord{
 			State: "open", Kind: "question", Detail: "later (on CI)",
-		})).To(gomega.BeFalse())
+		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("normalises entities before the parked-verb test", func() {
 		gomega.Expect(IsOpenGate(FeedRecord{
 			State: "open", Kind: "question", Detail: "later&nbsp;(on CI)",
-		})).To(gomega.BeFalse())
+		}, GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("accepts a raised gate", func() {
 		gomega.Expect(IsOpenGate(FeedRecord{
 			State: "open", Kind: "permission", Detail: "Allow?",
-		})).To(gomega.BeTrue())
+		}, GateContext{})).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("detects an external wait only on a Stop closer", func() {

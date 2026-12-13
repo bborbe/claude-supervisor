@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,6 +34,51 @@ var kindFromMechanism = map[string]string{
 
 // entityRe matches the `&nbsp;` family of entities the closer panel emits.
 var entityRe = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
+
+const (
+	// closeGatePrefix is the `approve:` form of the session-close gate.
+	closeGatePrefix = "approve: /vault-cli:session-close"
+	// closeGateTarget is the verb both sanctioned close forms name.
+	closeGateTarget = "/vault-cli:session-close"
+)
+
+// pickFirstRe matches the first (recommended) disposition of a `pick` menu, up to
+// the `· 2.` separator.
+var pickFirstRe = regexp.MustCompile(`^pick\s*[—–-]\s*1\.\s*(.*?)(?:\s*·\s*2\.|$)`)
+
+// paneRefRe matches a `pane 285` / `pane #285` reference inside a closer.
+var paneRefRe = regexp.MustCompile(`(?i)\bpane\s*#?\s*(\d+)\b`)
+
+// taskLinkRe matches the anchored-task link a closer renders.
+var taskLinkRe = regexp.MustCompile(`📌 Task: \[[^\]]*\]\(obsidian://open\?vault=[^&]+&file=([^)]+)\)`)
+
+// taskStatusFromCloser is the reference's `task_status_from_closer`: the `status:`
+// of the vault task the record's closer names.
+//
+// "" when there is no anchor or the page is not on disk, which keeps the record an
+// open gate rather than suppressing it. The reference reads the live transcript and
+// scans every vault; this reads the cached Detail and the configured vault, the two
+// inputs this package holds.
+func taskStatusFromCloser(ctx context.Context, cfg Config) func(FeedRecord) string {
+	return func(rec FeedRecord) string {
+		if cfg.Vault == "" {
+			return ""
+		}
+		m := taskLinkRe.FindStringSubmatch(rec.Detail)
+		if m == nil {
+			return ""
+		}
+		rel, err := url.PathUnescape(m[1])
+		if err != nil {
+			return ""
+		}
+		task, found, err := ReadTaskShallow(ctx, filepath.Join(cfg.Vault, rel+".md"))
+		if err != nil || !found {
+			return ""
+		}
+		return task.Status
+	}
+}
 
 // RegistryRecord is one session registry entry.
 type RegistryRecord struct {
@@ -185,6 +231,22 @@ func (p *PaneRef) UnmarshalJSON(raw []byte) error {
 // and only for sessions the primary did not cover. An unreachable store is not an
 // error: it falls through to the event log.
 func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRecord, error) {
+	feed, _, err := ReadFeedRecords(ctx, cfg, now)
+	return feed, err
+}
+
+// ReadFeedRecords is ReadFeed plus every record it considered, before the
+// one-per-session collapse.
+//
+// The reference derives its open-pane set from that full list, not from the
+// collapsed feed, so a caller building a GateContext needs the same population —
+// otherwise a pane whose gate record lost the collapse is invisible to
+// names_peer_gate.
+func ReadFeedRecords(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
 	byItem := make(map[string]FeedRecord, len(events))
 	for _, rec := range events {
@@ -192,6 +254,7 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 	}
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
+	all := make([]FeedRecord, 0, len(events))
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
 	if ok {
@@ -200,24 +263,27 @@ func ReadFeed(ctx context.Context, cfg Config, now time.Time) (map[string]FeedRe
 			if !keep {
 				continue
 			}
+			all = append(all, rec)
 			keepRecord(out, rec)
 			covered[rec.SessionID] = true
 		}
 		for _, rec := range events {
 			if rec.Kind == "idle" {
+				all = append(all, rec)
 				keepRecord(out, rec)
 			}
 		}
 	} else {
 		for _, rec := range events {
 			rec.Replayed = true
+			all = append(all, rec)
 			keepRecord(out, rec)
 			covered[rec.SessionID] = true
 		}
 	}
 
-	mergeLegacyNeeds(cfg.FeedDir, out, covered)
-	return out, nil
+	all = append(all, mergeLegacyNeeds(cfg.FeedDir, out, covered)...)
+	return out, all, nil
 }
 
 // storeItems reads the attention store. Only a 200 is a read; every failure is
@@ -316,13 +382,14 @@ func foldEventLog(path string) []FeedRecord {
 	return foldRecords(opened, closed)
 }
 
-// mergeLegacyNeeds merges the legacy `<sid>.needs.json` snapshot for sessions the
-// primary source did not cover.
-func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) {
+// mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
+// cover into out, and returns them so the caller's full-record list stays complete.
+func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) []FeedRecord {
 	entries, err := os.ReadDir(feedDir)
 	if err != nil {
-		return
+		return nil
 	}
+	merged := make([]FeedRecord, 0)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".needs.json") {
 			continue
@@ -339,7 +406,9 @@ func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[str
 			continue
 		}
 		keepRecord(out, rec)
+		merged = append(merged, rec)
 	}
+	return merged
 }
 
 // keepRecord keeps one record per session, preferring a raised gate.
@@ -348,26 +417,162 @@ func keepRecord(out map[string]FeedRecord, rec FeedRecord) {
 		return
 	}
 	prev, ok := out[rec.SessionID]
-	if !ok || (!IsOpenGate(prev) && IsOpenGate(rec)) {
+	if !ok || (!IsOpenGate(prev, GateContext{}) && IsOpenGate(rec, GateContext{})) {
 		out[rec.SessionID] = rec
 	}
+}
+
+// GateContext carries the context the context-dependent gate classes need.
+//
+// The zero value degrades to the text-only rule, which is what a caller with no
+// task store and no pane set can honestly answer.
+type GateContext struct {
+	// Panes names the panes that are themselves open gates in this run. A closer
+	// that restates one of them is a relay, not a second decision.
+	Panes map[string]struct{}
+	// TaskStatus returns the vault `status:` of the task a record is anchored to,
+	// or "" when unknown. A nil func means the caller has no task store.
+	TaskStatus func(FeedRecord) string
+	// IncludePanels counts a rendered Stop panel as a gate. Callers pass true to
+	// enumerate the panel group through this same predicate, so the two surfaces
+	// cannot disagree about which rows are panels.
+	IncludePanels bool
 }
 
 // IsOpenGate reports whether a record is a raised gate the operator has not
 // answered. `state: open` alone is not a park: the dominant idle record is not a
 // gate.
-func IsOpenGate(rec FeedRecord) bool {
+//
+// This is `scripts/who-needs-me.py`'s `is_open_gate`, branch for branch. A case
+// that disagrees with the Python golden is this port's bug, never the golden's.
+func IsOpenGate(rec FeedRecord, gc GateContext) bool {
 	if rec.State == "answered" {
 		return false
 	}
 	if rec.Kind != "permission" && rec.Kind != "question" {
 		return false
 	}
-	// A rendered closer panel is not a parked gate.
-	if rec.Event == "Stop" {
+	if isParkedVerb(rec.Detail) {
 		return false
 	}
-	return !strings.HasPrefix(normalizeDetail(rec.Detail), "later (on ")
+	if isReapable(rec, gc.TaskStatus) {
+		return false
+	}
+	if namesPeerGate(rec, gc.Panes) {
+		return false
+	}
+	if isRenderedPanel(rec) && !gc.IncludePanels {
+		return false
+	}
+	return true
+}
+
+// isParkedVerb reports a closer that names the event that resumes the work.
+func isParkedVerb(detail string) bool {
+	return strings.HasPrefix(normalizeDetail(detail), "later (on ")
+}
+
+// isRenderedPanel reports a closer panel the Stop handler rendered.
+func isRenderedPanel(rec FeedRecord) bool {
+	return rec.Event == "Stop"
+}
+
+// isReapable reports a close gate whose anchored task already reads completed.
+//
+// The close stays the operator's call, but nothing is blocked, so it is not an
+// open gate. Fails safe: no task store, or an unresolvable task, leaves it a gate.
+func isReapable(rec FeedRecord, taskStatus func(FeedRecord) string) bool {
+	if !isCloseGateCloser(rec.Detail) {
+		return false
+	}
+	if taskStatus == nil {
+		return false
+	}
+	return taskStatus(rec) == "completed"
+}
+
+// isCloseGateCloser reports either sanctioned close form — the `approve:` line and
+// the `pick` menu whose first disposition is session-close.
+//
+// The closer is read the way the reference reads it: `_closer_line` takes the last
+// `👤 You:` line and keeps everything after its FIRST colon. Without that step a
+// production closer (`👤 You: approve: /vault-cli:session-close`) never matches the
+// `approve:` prefix, which is the defect this function exists to avoid.
+//
+// A `later (on …)` line that merely mentions session-close is a deferral, and a
+// `pick` menu whose first disposition is other work is not a close gate; both are
+// rejected on purpose.
+func isCloseGateCloser(detail string) bool {
+	text := closerLine(detail)
+	if text == "" || isParkedVerb(text) {
+		return false
+	}
+	if strings.HasPrefix(text, closeGatePrefix) {
+		return true
+	}
+	m := pickFirstRe.FindStringSubmatch(text)
+	return m != nil && strings.Contains(m[1], closeGateTarget)
+}
+
+// closerLine mirrors the reference's `_closer_line` over a record's Detail.
+//
+// A `👤 You:` line always wins, and the verb is everything after its first colon.
+// When the detail carries no such line the whole detail is used, which is the same
+// fallback `current_closer` takes when no transcript is readable.
+func closerLine(detail string) string {
+	last := ""
+	for _, line := range strings.Split(detail, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || !strings.HasPrefix(line, "👤 You:") {
+			continue
+		}
+		last = line
+	}
+	if last == "" {
+		return normalizeDetail(detail)
+	}
+	if i := strings.Index(last, ":"); i >= 0 {
+		return normalizeDetail(last[i+1:])
+	}
+	return normalizeDetail(last)
+}
+
+// namesPeerGate reports a closer that restates another pane's gate rather than
+// raising its own. Suppressed only when the named pane is itself an open gate in
+// this run, so a closer that merely mentions a pane id is left alone.
+func namesPeerGate(rec FeedRecord, panes map[string]struct{}) bool {
+	if len(panes) == 0 {
+		return false
+	}
+	for _, m := range paneRefRe.FindAllStringSubmatch(rec.Detail, -1) {
+		named := m[1]
+		if named == rec.Pane {
+			continue
+		}
+		if _, ok := panes[named]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// openPanes names the panes that are themselves open gates in this run.
+//
+// Computed from the text-only rule, the same first pass the Python makes: the
+// pane set is what the second pass suppresses against, so it cannot itself depend
+// on the suppression.
+func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
+	gc.IncludePanels = false
+	out := make(map[string]struct{})
+	for _, rec := range records {
+		if rec.Pane == "" {
+			continue
+		}
+		if IsOpenGate(rec, gc) {
+			out[rec.Pane] = struct{}{}
+		}
+	}
+	return out
 }
 
 // normalizeDetail resolves the `&nbsp;` family and collapses whitespace.
@@ -401,7 +606,7 @@ func LivenessOf(
 		return LivenessNone
 	}
 	if rec, ok := registry[sid]; ok && rec.Alive {
-		if IsOpenGate(feed[sid]) || rec.Status == "waiting" {
+		if IsOpenGate(feed[sid], GateContext{}) || rec.Status == "waiting" {
 			return LivenessParked
 		}
 		return LivenessLive
@@ -413,7 +618,7 @@ func LivenessOf(
 	if !live {
 		return LivenessNone
 	}
-	if IsOpenGate(feed[sid]) {
+	if IsOpenGate(feed[sid], GateContext{}) {
 		return LivenessParked
 	}
 	return LivenessLive
