@@ -1300,24 +1300,26 @@ def _session_identity():
     return _IDENTITY
 
 
-_DECLARED_WAIT = None
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run gate has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-def _declared_wait():
-    """Import declared-wait.py — the shared `⏰ Ends:` reader.
-
-    ⚠️ **Shared, not re-derived.** `agents/manager-drive.md:134` forbids *"a fourth
-    definition of 'idle'"*, and `scripts/fleet-board.py` reads the same slot through this
-    same module. A private copy here would be exactly the drift that rule names.
-    """
-    global _DECLARED_WAIT
-    if _DECLARED_WAIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-        spec = importlib.util.spec_from_file_location("declared_wait", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _DECLARED_WAIT = mod
-    return _DECLARED_WAIT
+def _read_declared_wait_ids(state_dir):
+    """The live `⏰ Ends:` ids from the shipped reader, one call per run."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--json"],
+        capture_output=True, text=True, env=env, timeout=120,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return set(json.loads(out.stdout or "[]"))
 
 
 _DEFER_DATE = None
@@ -1393,7 +1395,7 @@ def declared_wait_ids():
     """
     global _DECLARED_WAIT_IDS
     if _DECLARED_WAIT_IDS is None:
-        _DECLARED_WAIT_IDS = _declared_wait().declared_wait_ids(state_dir=FEED_DIR)
+        _DECLARED_WAIT_IDS = _read_declared_wait_ids(FEED_DIR)
     return _DECLARED_WAIT_IDS
 
 

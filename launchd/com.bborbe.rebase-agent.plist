@@ -47,11 +47,12 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/python3</string>
-        <string>/Users/bborbe/.claude/plugins/marketplaces/claude-supervisor/scripts/rebase-agent.py</string>
+        <string>/opt/homebrew/bin/claude-wrapper</string>
+        <string>rebase-agent</string>
         <!--
-          Absolute, because launchd expands nothing. The script's own default is the
-          cluster pod's `/config/repos.txt`, which does not exist on a Mac.
+          Absolute, because launchd expands nothing — the cask symlink is the same entry
+          point `com.bborbe.fleet-keeper` uses. The subcommand's own default is the
+          cluster pod's `/etc/rebase-agent/repos`, which does not exist on a Mac.
         -->
         <string>--repos-file</string>
         <string>/Users/bborbe/.config/rebase-agent/repos.txt</string>

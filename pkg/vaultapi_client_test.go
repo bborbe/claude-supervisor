@@ -119,6 +119,44 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		}))
 	})
 
+	ginkgo.It("reads topics without a vault filter and scopes them client-side", func() {
+		// `/topics` serves no `vault` filter — it answers 400 unknown_filter, which
+		// the tick logged as `spawn-refused: resolve the topic page`. The read is
+		// therefore unfiltered and the scoping happens here, inside the client: the
+		// keepalive topic lister takes this same call and stamps the vault it is
+		// iterating onto every row it receives, so the filter cannot move to a
+		// caller without labelling one vault's topics as another's.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Topic","vault":"private-personal"},
+			{"id":"b","title":"Shared Topic","vault":"seibert-personal"},
+			{"id":"c","title":"Only Here","vault":"private-personal"}]}`)
+
+		rows, err := client.ListVault(ctx, "topic", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(2))
+		for _, row := range rows {
+			gomega.Expect(row.Vault).To(gomega.Equal("private-personal"))
+		}
+		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/topics?"}))
+	})
+
+	ginkgo.It("resolves a same-titled topic to its own vault, not the first match", func() {
+		// One unfiltered read carries both vaults' topics. A title-only match would
+		// resolve whichever came first, which is the collision this goal keeps
+		// hitting; the vault comparison is what makes the answer exact.
+		serve(http.StatusOK, `{"items":[
+			{"id":"a","title":"Shared Topic","vault":"private-personal"},
+			{"id":"b","title":"Shared Topic","vault":"seibert-personal"}]}`)
+
+		ok, err := topicPageExists(ctx, client, "seibert-personal", "Shared Topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		ok, err = topicPageExists(ctx, client, "third-vault", "Shared Topic")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("counts every ListVault call at the transport, one per download", func() {
 		// The close-on-terminal reaper reads this counter before and after a pass,
 		// so the difference must be the number of whole-vault downloads that pass
