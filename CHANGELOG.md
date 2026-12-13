@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.478.0
 
 - feat: **a prompt stops the sweep-gate event-log cache holding every feed record twice.** `eventLogCache` keeps a per-file fold and copies all of it into the sorted `merged` answer, so the same ~160 000 `FeedRecord` structs live twice; `sweepgate.foldRecords` retains **17.46 MB** flat on the current profile, against a post-GC `HeapAlloc` of 228.75 MB. The prompt replaces the per-file slice with `[]int32` indices into the published slice. ⚠️ **The obvious `(start, n)` offset model is wrong and the prompt says so:** `rebuild` sorts globally by `ItemID`, so one file's records are not contiguous (`A: a,c` brackets `B: b`) and an offset would silently return another file's records. ⚠️ A `folded` flag, not `len(fresh) > 0`, is the discriminator between "not folded" and "folded to zero records" — the latter would resurrect a file's stale indices. Change set: `prompts/sweepgate-record-dedupe.md`, `CHANGELOG.md`. Task: 29ae5881-a3d7-47ed-b9fa-a15d9939fa16
 ## v0.477.0
