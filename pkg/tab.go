@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -547,13 +548,14 @@ func sendWhenReady(
 		}
 		sends++
 	}
-	return errors.Errorf(
-		ctx,
-		"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
-			"reached the pty but the message did not run, so it must not be reported as delivered",
-		paneID,
-		sends,
-	)
+	return &ComposerBusyError{
+		Detail: fmt.Sprintf(
+			"pane %s never showed the message as submitted after %d send attempts — the keystrokes "+
+				"reached the pty but the message did not run, so it must not be reported as delivered",
+			paneID,
+			sends,
+		),
+	}
 }
 
 // waitComposerWith polls a pane until ready reports its composer accepting input.
@@ -579,13 +581,14 @@ func waitComposerWith(
 					ctx, lastErr, "pane %s could not be read within %s", paneID, timeout,
 				)
 			}
-			return errors.Errorf(
-				ctx,
-				"pane %s showed no empty composer within %s, so nothing was typed — a "+
-					"message into a composer that is still booting is swallowed",
-				paneID,
-				timeout,
-			)
+			return &ComposerBusyError{
+				Detail: fmt.Sprintf(
+					"pane %s showed no empty composer within %s, so nothing was typed — a "+
+						"message into a composer that is still booting is swallowed",
+					paneID,
+					timeout,
+				),
+			}
 		}
 		select {
 		case <-ctx.Done():
