@@ -30,13 +30,13 @@ The cache is `pkg/sweepgate/event_log_cache.go` (267 lines at `v0.475.0`):
 - `foldRecords` (line 226) produces one file's records via `compactRecord`.
 - `items` returns `merged`; `snapshot` returns the last published `merged` on a cancelled read.
 
-**The constraint that shapes the change:** because `rebuild` sorts globally by `ItemID`, one file's records are **not contiguous** in `merged` — file A's `a`,`c` bracket file B's `b`. A file therefore cannot identify its entries by an offset and a count. It must hold the indices themselves.
+**Two invariants this change depends on.** First, `ItemID` is unique across files — `card.go` already keys `events[rec.ItemID]` on that assumption, so a duplicate would collapse two records in the position map below. Second, **the constraint that shapes the change:** because `rebuild` sorts globally by `ItemID`, one file's records are **not contiguous** in `merged` — file A's `a`,`c` bracket file B's `b`. A file therefore cannot identify its entries by an offset and a count. It must hold the indices themselves.
 
 Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.474.0`): `sweepgate.foldRecords` **20.43 MB** flat — the per-file copies — and `sweepgate.(*eventLogCache).rebuild` **17.17 MB** flat, the merged slice that stays. This change removes the first and keeps the second.
 </context>
 
 <requirements>
-1. Replace `eventLogFile.records []FeedRecord` with `indices []int32`, the positions of that file's records inside the published `merged`. Add `fresh []FeedRecord`, holding a just-folded file's records until the next publish and `nil` otherwise.
+1. Replace `eventLogFile.records []FeedRecord` with `indices []int32`, the positions of that file's records inside the published `merged`. Add `fresh []FeedRecord` plus `folded bool`, holding a just-folded file's records until the next publish. **`fresh` being nil must NOT be read as "not folded"**: a file with no complete line folds to a non-nil empty slice, so `len(fresh) > 0` would treat a file that now has zero records as unchanged and resurrect its stale `indices`. The `folded` flag is the discriminator; clear both on publish.
 
 2. `refresh` stores a changed file's records in `fresh` and leaves `indices` stale until the next rebuild. A file whose size and mtime are unchanged keeps its `indices` and is not opened.
 
@@ -58,6 +58,7 @@ Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.47
 - Do not add a retention window, eviction policy, or timestamp to the fold — that was attempted and withdrawn (PR #1557). This change alters where records live, never which records exist.
 - Do not change `Config.eventLogItems()` or the `logItems` fallback path.
 - Do not make `merged` unsorted to obtain contiguity. Its order is part of the contract in requirement 6.
+- **Do NOT commit.** dark-factory handles git; a commit from inside the run breaks its completion contract.
 </constraints>
 
 <verification>
@@ -65,7 +66,8 @@ Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.47
 - Add a spec with **interleaved `ItemID`s across two files** (file A emits `a`,`c`; file B emits `b`) and assert the answer is identical across a rebuild where one file changed and the other did not. This is the case that a naive offset-based implementation gets wrong, so it must be present.
 - Add a spec that cancels a read mid-rebuild and asserts the published slice, every file's indices and `dirty` are unchanged, then that the next call rebuilds correctly.
 - Add a spec that removes a file and asserts its entries are gone.
-- Run `make precommit` from the repo root before committing — it carries the changelog and lint gates this repo enforces. Add a `## Unreleased` bullet describing the change.
+- Run `make precommit` from the repo root — it carries the changelog and lint gates this repo enforces. Add a `## Unreleased` bullet describing the change.
+- Add a spec where one file folds to **zero** records while another stays unchanged, and assert the zero-record file's previous entries are gone.
 </verification>
 
 <boundaries>
