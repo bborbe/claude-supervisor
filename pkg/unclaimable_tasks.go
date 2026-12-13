@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -225,21 +224,13 @@ func RunUnclaimableTasks(
 func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(runCtx, "vault-cli", "--output", "json", "config", "list")
-	out, err := command.Output()
+	// The vault list comes from vault-api, never a `vault-cli config list`
+	// subprocess: this pass runs inside the daemon, and the daemon starts no
+	// vault-cli process (operator ruling, 2026-12-13).
+	vaults, err := NewVaultAPILister(VaultAPIClientFromEnv(DefaultVaultAPIURL)).List(runCtx)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err,
-			"no agent runtime vault resolved from vault-cli config; "+
-				"refusing to report 'none' for a pass that scanned nothing")
-	}
-	var vaults []struct {
-		Path     string `json:"path"`
-		TasksDir string `json:"tasks_dir"`
-		GoalsDir string `json:"goals_dir"`
-	}
-	if err := json.Unmarshal(out, &vaults); err != nil {
-		return nil, errors.Wrapf(ctx, err,
-			"no agent runtime vault resolved from vault-cli config; "+
+			"no agent runtime vault resolved from vault-api; "+
 				"refusing to report 'none' for a pass that scanned nothing")
 	}
 	roots := make([]string, 0)
