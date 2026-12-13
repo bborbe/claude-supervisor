@@ -410,3 +410,16 @@ func ResolveSubject(
 	}
 	return nil
 }
+
+// IsLive is the liveness oracle's verdict: `(live, answered)`.
+//
+// ⚠️ **`answered == false` is never folded into `false`.** An unreadable session may be running,
+// and skipping it as idle would close the manager above it — so the caller must see the
+// difference between "dead" and "could not tell".
+func IsLive(run func(sessionID string) (stdout, stderr string, err error), sessionID string) (bool, bool) {
+	stdout, stderr, err := run(sessionID)
+	if err != nil {
+		return false, false
+	}
+	return LivenessWord(stdout, stderr)
+}
