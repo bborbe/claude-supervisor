@@ -87,9 +87,14 @@ def read_waits(script=None):
     cannot be read is a refusal, never "no waits", and a single malformed element must
     not silently become a short list.
     """
-    path = script or os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
+    command = (
+        [sys.executable, str(script)]
+        if script
+        else [os.environ.get("CLAUDE_WRAPPER_BIN")
+              or os.path.expanduser("/opt/homebrew/bin/claude-wrapper"), "declared-wait"]
+    )
     out = subprocess.run(
-        [sys.executable, path, "--detail-json"],
+        command + ["--detail-json"],
         capture_output=True, text=True, check=True, timeout=180,
     ).stdout
     data = json.loads(out)
