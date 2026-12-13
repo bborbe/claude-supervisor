@@ -182,3 +182,45 @@ var _ = ginkgo.Describe("the resolver seams", func() {
 			gomega.BeEmpty(), "a blank pane is no pane")
 	})
 })
+
+var _ = ginkgo.Describe("the jump URL", func() {
+	ginkgo.It("links only an http(s) result, never the /supervisor:jump fallback", func() {
+		deps := func(out string) boxtable.JumpDeps {
+			return boxtable.JumpDeps{
+				PaneFor: func(string) string { return "42" },
+				Run:     func(string) (string, int, error) { return out, 0, nil },
+			}
+		}
+		gomega.Expect(boxtable.JumpURL("abc123", deps("https://jump/42\n"))).To(
+			gomega.Equal("https://jump/42"))
+		gomega.Expect(boxtable.JumpURL("abc123", deps("/supervisor:jump 42\n"))).To(
+			gomega.BeEmpty(), "a command is not a URI, so it must not become a hyperlink")
+		gomega.Expect(boxtable.JumpURL("abc123", deps(""))).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("resolves nothing when the pane is not a digit id", func() {
+		called := false
+		deps := boxtable.JumpDeps{
+			PaneFor: func(string) string { return "not-a-pane" },
+			Run:     func(string) (string, int, error) { called = true; return "", 0, nil },
+		}
+		gomega.Expect(boxtable.JumpURL("abc123", deps)).To(gomega.BeEmpty())
+		gomega.Expect(called).To(gomega.BeFalse(), "a non-digit pane must not be shelled out")
+	})
+
+	ginkgo.It("memoises per session prefix", func() {
+		calls := 0
+		cache := map[string]string{}
+		deps := boxtable.JumpDeps{
+			PaneFor: func(string) string { return "42" },
+			Run: func(string) (string, int, error) {
+				calls++
+				return "http://j/42", 0, nil
+			},
+			Cache: cache,
+		}
+		gomega.Expect(boxtable.JumpURL("abc123", deps)).To(gomega.Equal("http://j/42"))
+		gomega.Expect(boxtable.JumpURL("abc123", deps)).To(gomega.Equal("http://j/42"))
+		gomega.Expect(calls).To(gomega.Equal(1), "the second call must hit the cache")
+	})
+})

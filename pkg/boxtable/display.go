@@ -6,6 +6,8 @@
 package boxtable
 
 import (
+	"encoding/json"
+	"io"
 	"regexp"
 	"strings"
 	"unicode"
@@ -273,4 +275,77 @@ func PaneFor(sessions []SessionPane, sid8 string) string {
 		return hits[0]
 	}
 	return ""
+}
+
+// JumpDeps are the two hops `JumpURL` needs.
+type JumpDeps struct {
+	// PaneFor resolves a session prefix to a live pane.
+	PaneFor func(sid8 string) string
+	// Run invokes jump-link.py and returns its stdout, exit code and error.
+	Run func(paneID string) (stdout string, code int, err error)
+	// Cache memoises the answer per session prefix; nil means no caching.
+	Cache map[string]string
+}
+
+// JumpURL is the jump URL for a session prefix, or "" when nothing resolves.
+//
+// Two hops, because neither side does both: `PaneFor` asks the service for the live pane — the
+// only sound join, since the session registry carries no pane field and a title join breaks on
+// `/rename` — and `jump-link.py` turns a pane into the URL the jump server accepts.
+//
+// ⚠️ **Only an `http://` or `https://` result becomes a hyperlink.** `jump-link.py` prints its
+// `/supervisor:jump <pane>` fallback when the server or the token is missing, and that is a
+// *command*, not a URI — turning it into a hyperlink would render an unclickable instruction as
+// a dead link.
+//
+// ⚠️ **Every failure returns "" rather than raising**, so a cell that cannot be linked renders as
+// the plain text it was before this existed.
+func JumpURL(sid8 string, deps JumpDeps) string {
+	if deps.Cache != nil {
+		if cached, ok := deps.Cache[sid8]; ok {
+			return cached
+		}
+	}
+	url := ""
+	if deps.PaneFor != nil && deps.Run != nil {
+		if paneID := deps.PaneFor(sid8); isDigits(paneID) {
+			if out, code, err := deps.Run(paneID); err == nil && code == 0 {
+				trimmed := strings.TrimSpace(out)
+				if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+					url = trimmed
+				}
+			}
+		}
+	}
+	if deps.Cache != nil {
+		deps.Cache[sid8] = url
+	}
+	return url
+}
+
+// isDigits reports whether s is a non-empty run of ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Main renders the box read from `stdin`.
+func Main(stdin io.Reader, stdout io.Writer, env func(string) string) int {
+	raw, err := io.ReadAll(io.LimitReader(stdin, 16<<20))
+	if err != nil {
+		return 1
+	}
+	var doc Doc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return 1
+	}
+	_, _ = io.WriteString(stdout, Render(doc, LinksEnabled(env), nil, nil)+"\n")
+	return 0
 }
