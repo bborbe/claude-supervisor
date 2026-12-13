@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -55,13 +56,41 @@ func runOneShotMode(
 		os.Exit(runVaultCoverageCheck(ctx, *servedVaultFamiliesFlag))
 	}
 	if *sweepGate.mode != "" {
-		os.Exit(runSweepGateMode(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode))
+		os.Exit(runSweepGateModeProfiled(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode, *sweepGate.cpuprofile))
 	}
 	if !*fleetPusher.once {
 		return false
 	}
 	runFleetPusherOnce(ctx, attentionURL, *fleetPusher.sessions, *fleetPusher.send)
 	return true
+}
+
+// runSweepGateModeProfiled wraps the one-shot sweep-gate mode in a CPU profile
+// when profilePath is non-empty, so a perf investigation can attribute the
+// mode's cost by function. os.Exit skips deferred calls, so the profile is
+// stopped explicitly before the mode's exit code is returned. A profile that
+// cannot be started is logged and the mode still runs, so the diagnostic never
+// changes the mode's own result.
+func runSweepGateModeProfiled(ctx context.Context, cfg sweepgate.Config, mode, profilePath string) int {
+	if profilePath == "" {
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	f, err := os.Create(profilePath)
+	if err != nil {
+		log.Printf("cpuprofile: create %q: %v", profilePath, err)
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		log.Printf("cpuprofile: start: %v", err)
+		_ = f.Close()
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	code := runSweepGateMode(ctx, cfg, mode)
+	pprof.StopCPUProfile()
+	if err := f.Close(); err != nil {
+		log.Printf("cpuprofile: close %q: %v", profilePath, err)
+	}
+	return code
 }
 
 func runFleetPusherOnce(
@@ -345,6 +374,7 @@ func newWakeFunc(flags sweepGateFlags) func(context.Context, string, string) str
 
 func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 	interval := *flags.interval
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	cfg := sweepgate.Config{
 		Vault:       *flags.vault,
 		Subject:     *flags.topic,
@@ -354,6 +384,13 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Armed:       *flags.armed,
 		Interval:    interval,
 		Wake:        newWakeFunc(flags),
+		// The task rows and the goal/topic listings come from the index, not the
+		// filesystem. Wired here rather than in startSweepGate because the
+		// one-shot modes (check, render, tick) are built from this same
+		// constructor, and two wiring points would let a manual render keep
+		// reading the vault while the daemon read the index.
+		Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+		SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
 	}
 	resolved, err := cfg.WithDefaults(context.Background())
 	if err != nil {
@@ -425,8 +462,14 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // holds nothing between calls, so each face takes its own value and the two still
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
+	vaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry, newVaultAPILister(),
+		sweepgate.Config{
+			Tasks:        pkg.NewVaultAPITaskSource(vaultAPI),
+			SubjectPages: pkg.NewVaultAPISubjectSource(vaultAPI),
+		},
+		libtime.NewCurrentDateTime(),
 	)
 }
 

@@ -40,7 +40,7 @@ var _ = ginkgo.Describe("RefuseUnsafeSubject", func() {
 // one rule; this spec pins ResolveSubject's half.
 var _ = ginkgo.Describe("ResolveSubject", func() {
 	ginkgo.It("refuses a traversing subject before touching the filesystem", func() {
-		branch, members, err := ResolveSubject(context.Background(), "/nonexistent-vault", "../../../etc/passwd")
+		branch, members, err := ResolveSubject(context.Background(), diskSubjectSource{}, "/nonexistent-vault", "../../../etc/passwd")
 
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("path traversal"))

@@ -206,9 +206,11 @@ const (
 	// the race to every tick and the row was never opened by the daemon that
 	// could serve it.
 	reasonForeignVault = ReasonForeignVault
-	// reasonStopped marks a row the operator deliberately stood down: the page
-	// carries an explicit `running: false`. It is the only stand-down now that the
-	// stop mark is gone, and it outranks every derived state.
+	// reasonStopped names a deliberate stand-down. `decision` no longer produces it:
+	// a stopped row is either refused (its flag is not the operator's) or reopened
+	// (the tick re-marks it running), and the holds are `status: hold` and a future
+	// `defer_date`. The token stays because `flagged_row_state.go` maps it for a
+	// reason that arrives from a source other than this tick.
 	reasonStopped = "stopped"
 	// reasonSleeping marks a row whose sweep-gate `<branch>--<slug>.sleeping`
 	// marker names a FUTURE instant. The by-name open has always honoured that
@@ -1671,10 +1673,16 @@ func (t *FlaggedTick) openPending(
 // refused before the open batch, and an unflagged row is never here unless it
 // already carries `running`. Best-effort — a failure is logged and the open
 // proceeds.
+//
+// ⚠️ An explicit `running: false` is NOT skipped. Both stand-down writers set
+// that value (`scripts/task-standdown.py`, `scripts/goal-standdown.py`), so
+// reading it as "leave alone" made a stopped flagged row permanently
+// unreopenable: the one form Stop writes was the one form this reader ignored.
+// The operator's flag is the durable statement of intent, and it outlives the
+// stop click — the holds that outlast a Stop are `status: hold` and a future
+// `defer_date`, both applied by `decision`'s later rungs.
 func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
-	// An explicit `running: false` is the operator's stand-down and is left alone;
-	// only an ABSENT field is set, so the tick does not overwrite a stop.
-	if row.Running || (row.RunningSet && !row.Running) || t.Running == nil || !row.OperatorNamed() {
+	if row.Running || t.Running == nil || !row.OperatorNamed() {
 		return
 	}
 	if err := t.Running.SetRunning(ctx, row.Kind, row.Vault, row.Name); err != nil {
@@ -1863,13 +1871,19 @@ func decision(
 	if len(row.BlockedBy) > 0 {
 		return reasonBlocked, false, true
 	}
-	// The operator's stand-down: an explicit `running: false`. It outranks every
-	// derived state, exactly as `Park` orders it — running, then sleeping, then
-	// defer. Only an explicit false holds: an absent `running` reports
-	// `RunningSet == false`, which is what keeps a newly flagged row openable.
-	if row.RunningSet && !row.Running {
-		return reasonStopped, false, true
-	}
+	// There is deliberately NO `running: false` rung. A Stop is not a hold on this
+	// path: both stop writers set `running: false` and leave the flag alone, so the
+	// flag still says the row should be alive and `ensureRunning` re-marks it before
+	// the open. The holds that outrank the flag are `status: hold` (excluded by
+	// `reportable` before this function) and a future `defer_date` (the `held` rung
+	// below).
+	//
+	// The rung that used to sit here returned `reasonStopped` for every
+	// `RunningSet && !Running` row, which could only ever be an operator-flagged
+	// row: an unflagged or agent-set-flagged row carrying `running: false` is
+	// already refused at the rung above, because the source applies `refusalsFor`
+	// whenever the row is not running. So the rung held exactly the rows it was
+	// meant to reopen — measured 2026-12-13, a stopped flagged row never came back.
 	// A future `.sleeping` instant is the next rung, exactly as `Park` orders it:
 	// sleeping, then defer. A past instant falls through and the row is opened,
 	// which is what "a wait whose date has passed is not a wait" means.
