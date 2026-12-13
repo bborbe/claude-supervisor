@@ -222,7 +222,7 @@ the same as being harmless: it CAN start a second copy of a live conversation, w
 hazard. So it also refuses while any registry entry is unparseable, while a pane record names
 the session within the last 10 min with no end after it (a resume through another path
 heartbeats before it registers), and while another `--absent` of the same session holds its
-lock. Its only caller is `scripts/fleet-keeper.py`, and only behind the operator's `resume it`
+lock. Its only caller is `claude-wrapper fleet-keeper`, and only behind the operator's `resume it`
 answer on a dead-Fleet-Manager card.
 
 `wezterm` is resolved by absolute path (`SUPERVISOR_WEZTERM`, then `PATH`, then known install
