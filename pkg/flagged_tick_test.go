@@ -1625,6 +1625,38 @@ var _ = ginkgo.Describe("flagged tick resume-delay class split", func() {
 		gomega.Expect(result.ResumeDelays).To(gomega.BeEmpty(), "must not pollute the could-continue population")
 		gomega.Expect(result.Line()).To(gomega.ContainSubstring("resume_delay_waited="))
 	})
+
+	ginkgo.It("reports a restart-spanning row separately when its stop predates this process", func() {
+		// A restart empties the skip map, so a row stopped before it has no entry
+		// and would otherwise land in the could-continue population carrying the
+		// whole idle time. Its delay is still measured from ended_at, but it is
+		// reported in its own class so the graded p90 can exclude it by name.
+		tick := newSplitTick()
+		tick.ProcessStart = now
+
+		result, err := tick.Tick(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.GinkgoWriter.Printf("summary=%s\n", result.Line())
+
+		gomega.Expect(result.ResumeDelaysRestart).To(gomega.ConsistOf("abc-123=30m0s"))
+		gomega.Expect(result.ResumeDelays).To(gomega.BeEmpty(), "must not pollute the could-continue population")
+		gomega.Expect(result.Line()).To(gomega.ContainSubstring("resume_delay_restart="))
+	})
+
+	ginkgo.It("keeps a within-process row in the could-continue population", func() {
+		// The other direction: the process was already running when the row
+		// stopped, so the wait is genuinely this process's own latency.
+		tick := newSplitTick()
+		tick.ProcessStart = now.Add(-60 * time.Minute)
+
+		result, err := tick.Tick(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.GinkgoWriter.Printf("summary=%s\n", result.Line())
+
+		gomega.Expect(result.ResumeDelays).To(gomega.ConsistOf("abc-123=30m0s"))
+		gomega.Expect(result.ResumeDelaysRestart).To(gomega.BeEmpty())
+		gomega.Expect(result.Line()).NotTo(gomega.ContainSubstring("resume_delay_restart="))
+	})
 })
 
 // sequenceSource serves a different row set per call, so a test can drive a real
