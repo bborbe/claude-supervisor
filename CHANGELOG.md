@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: add `testdata/wnmsurface/capture.py`, the harness that produces the surface's goldens by calling `scripts/who-needs-me.py` rather than writing expectations by hand. It lands as its own chunk because the file alone is 479 lines — enough on its own to push a code chunk past the auto-reviewer's budget. It reads the committed `wezterm cli list` listing, so it is only runnable once the `WeztermPanes` chunk is merged. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
+
 ## v0.482.0
 
 - fix: **the answer-path refusal no longer claims a loop state it has not checked, and names the remedy.** `pkg/answerpath` printed *"the loop is armed and the answer command has not been shown to reach its route"* on every refusal, including for a session that had run `fleet-register` and nothing else — measured 2026-12-13, where that wording sent a triage session down a bootstrap-deadlock path it spent three audit rounds on before arming the loop wrote the reach in 6 s. The message now states only the observed condition (*the answer route has not been shown to return 404/409 within %ds*) and names `claude-wrapper manager-liveness --arm`, the command that writes the reach. Golden case `chk-ok-noreach` carries the new text. Change set: `pkg/answerpath/answerpath.go`, `pkg/answerpath/testdata/answer_path_golden.jsonl`, `CHANGELOG.md`. Task: 7e2e01d7-f22e-46fc-bf40-aebafd8761ac
