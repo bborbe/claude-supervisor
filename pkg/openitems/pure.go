@@ -6,6 +6,7 @@
 package openitems
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,4 +100,79 @@ func resolveTask(title string, dirs []string, exists Exists) string {
 func OsExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Migrate heals an entry written before `answered` was removed as a state, and reports
+// whether it changed anything so `Load` can persist the normalisation.
+//
+// ⚠️ **The writer fix was forward-only**, so a ledger annotated under the old code kept a
+// stored `state: answered` that no longer means anything — and on a pushed/asked-of-me entry
+// it still read as though the operator had replied. Normalising on READ is what clears
+// those, in every session, without anyone re-annotating.
+func Migrate(item map[string]any) bool {
+	before, _ := marshal(item)
+	for _, key := range []string{
+		"note", "noted_at", "held_in_pane",
+		// The origin record, the withdrawal stamp and the board link are all forward-only:
+		// entries written before each existed carry no key, and healing them to an explicit
+		// nil keeps the schema uniform so a reader tells "never set" from "missing" by one
+		// field rather than by testing for absence. NOT back-filled — none is recoverable
+		// from an entry's data, which is why each had to be added at the write site.
+		"origin_pane", "origin_session", "withdrawn_at",
+		"card_item_id", "card_options", "card_recommend",
+	} {
+		if _, ok := item[key]; !ok {
+			item[key] = nil
+		}
+	}
+	kind, _ := item["kind"].(string)
+	if kind != "asked-of-you" {
+		if item["answer"] != nil || item["answered_at"] != nil {
+			if item["note"] == nil {
+				item["note"] = item["answer"]
+			}
+			if item["noted_at"] == nil {
+				item["noted_at"] = item["answered_at"]
+			}
+			item["answer"] = nil
+			item["answered_at"] = nil
+		}
+		if item["state"] == "answered" {
+			item["state"] = "open"
+		}
+		return changed(item, before)
+	}
+	if item["state"] == "answered" {
+		item["state"] = "closed"
+		if item["closed_at"] == nil {
+			item["closed_at"] = item["answered_at"]
+		}
+		if item["closed_evidence"] == nil {
+			item["closed_evidence"] = "operator answered in session: " + asText(item["answer"])
+		}
+	}
+	return changed(item, before)
+}
+
+// asText renders a value the way Python's `%s` would for the evidence string.
+func asText(value any) string {
+	if value == nil {
+		return "None"
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
+}
+
+// marshal is a stable snapshot used to detect a change.
+func marshal(item map[string]any) (string, error) {
+	raw, err := json.Marshal(item)
+	return string(raw), err
+}
+
+// changed reports whether the entry differs from its snapshot.
+func changed(item map[string]any, before string) bool {
+	after, _ := marshal(item)
+	return after != before
 }
