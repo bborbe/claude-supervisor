@@ -237,6 +237,10 @@ export const config = Object.freeze({
   // sets for the suite; production resolves `claude-wrapper` from PATH. Read here, not in
   // `permission-tier.mjs`, so the whole configuration surface stays enumerable.
   permissionTierCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
+  // The binary the drill server's answer-path probe spawns. Same resolution as
+  // `permissionTierCommand`, read here for the same reason: the whole configuration
+  // surface stays enumerable, and no other module reads the environment.
+  answerPathCommand: ENV.CLAUDE_WRAPPER_BIN || 'claude-wrapper',
 
   // Where the spawn default comes from. Three fields rather than one resolved answer:
   // the PATH is what a refusal message has to name so the operator knows which file to
@@ -403,7 +407,7 @@ export const config = Object.freeze({
   heartbeatStateDir: ENV.SUPERVISOR_HEARTBEAT_STATE_DIR || join(STATE_DIR, 'heartbeat-state'),
 
   // Where a session's ANSWER-REACH records live: proof that this session's answering commands
-  // actually reached their routes, which `scripts/answer-path-check.py` reads instead of
+  // actually reached their routes, which `claude-wrapper answer-path-check` reads instead of
   // trusting an armed loop. A SIBLING of the two above, for the same reason — a reach is not a
   // heartbeat (no timer refreshes it) and not a permission decision (nothing was decided), so
   // folding it into either store would make one reader misread the other's rows.

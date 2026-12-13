@@ -632,7 +632,11 @@ func (c *spawnCaps) countManagersByKind(
 type liveCensus struct {
 	// rows is the ledger's identity rows, collapsed one per session. Empty when
 	// the ledger could not be read.
-	rows      []LedgerRow
+	//
+	// LedgerIdentity, not LedgerRow: the census counts by session, role, mode, cwd
+	// and label, and decoding the other ten fields allocated strings nothing here
+	// reads. The narrower type is the same list.
+	rows      []LedgerIdentity
 	ledgerOK  bool
 	ledgerErr error
 	// live is the union of every liveness channel that answered.
@@ -705,6 +709,10 @@ func (c liveCensus) degraded() string {
 // An error is returned only when NO liveness channel could be read — the one case
 // where the count is genuinely unknown and the cap must refuse.
 func (c *spawnCaps) census(ctx context.Context) (liveCensus, error) {
+	// Counted before any reader runs, not on a success path: a run whose liveness
+	// read failed still paid the decode it is being measured for, so a counter
+	// placed after the error return would under-count exactly the runs that matter.
+	recordCensusRun()
 	cen := liveCensus{live: map[string]struct{}{}}
 	c.readRegistry(ctx, &cen)
 	c.readLedger(ctx, &cen)
@@ -741,15 +749,31 @@ func (c *spawnCaps) readRegistry(ctx context.Context, cen *liveCensus) {
 }
 
 // readLedger adds the ledger's identity rows to the census.
+//
+// It prefers LedgerIdentityReader and falls back to the full Rows read: the
+// census needs five fields, and decoding the whole row is the allocation this
+// path paid on every spawn-cap check. The fallback keeps a reader that cannot
+// serve the narrow shape usable rather than refusing the census outright.
 func (c *spawnCaps) readLedger(ctx context.Context, cen *liveCensus) {
 	if c.ledger == nil {
 		cen.ledgerErr = errors.Errorf(ctx, "the session-ledger reader is not wired")
 		return
 	}
-	rows, err := c.ledger.Rows(ctx)
-	if err != nil {
-		cen.ledgerErr = err
-		return
+	var rows []LedgerIdentity
+	if reader, ok := c.ledger.(LedgerIdentityReader); ok {
+		identities, err := reader.IdentityRows(ctx)
+		if err != nil {
+			cen.ledgerErr = err
+			return
+		}
+		rows = identities
+	} else {
+		full, err := c.ledger.Rows(ctx)
+		if err != nil {
+			cen.ledgerErr = err
+			return
+		}
+		rows = identitiesFromRows(full)
 	}
 	cen.ledgerOK = true
 	// One row per session, the last one winning — the node's `ledgerBySessionId`
@@ -821,9 +845,9 @@ func (c *spawnCaps) LiveCountSource(ctx context.Context) string {
 
 // collapseLedgerRows keeps one row per session id, the last occurrence winning,
 // in first-seen order.
-func collapseLedgerRows(rows []LedgerRow) []LedgerRow {
+func collapseLedgerRows(rows []LedgerIdentity) []LedgerIdentity {
 	index := make(map[string]int, len(rows))
-	collapsed := make([]LedgerRow, 0, len(rows))
+	collapsed := make([]LedgerIdentity, 0, len(rows))
 	for _, row := range rows {
 		if row.SessionID == "" {
 			collapsed = append(collapsed, row)

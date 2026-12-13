@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -135,27 +136,22 @@ func registerFlaggedTickFlags() flaggedTickFlags {
 	}
 }
 
-// openFlags are the open endpoint's three script paths, registered together
-// so main stays inside its length budget.
+// openFlags are the open endpoint's script paths, registered together so main
+// stays inside its length budget.
 type openFlags struct {
-	answerPathCheckScript *string
 	managerLauncherScript *string
 }
 
 func registerOpenFlags() openFlags {
 	return openFlags{
-		answerPathCheckScript: flag.String("answer-path-check-script",
-			pkg.DefaultAnswerPathCheckScript,
-			"path to claude-supervisor's answer-path-check.py, run before every headless spawn the open endpoint makes for a caller"),
 		managerLauncherScript: flag.String("manager-launcher-script",
 			pkg.DefaultManagerLauncherScript,
 			"path to claude-supervisor's manager-launcher.py, which resolves a goal or topic manager's launcher"),
 	}
 }
 
-// openScriptPaths are the open endpoint's three script paths, expanded.
+// openScriptPaths are the open endpoint's script paths, expanded.
 type openScriptPaths struct {
-	answerPath      string
 	managerLauncher string
 }
 
@@ -163,7 +159,6 @@ type openScriptPaths struct {
 // expands a leading `~/` in a pre-quoted flag value.
 func openPathsFromFlags(flags openFlags) openScriptPaths {
 	return openScriptPaths{
-		answerPath:      expandHome(*flags.answerPathCheckScript),
 		managerLauncher: expandHome(*flags.managerLauncherScript),
 	}
 }
@@ -374,30 +369,36 @@ func maybeRunFleetSlashCommandCLI(ctx context.Context, flags fleetSlashCommandFl
 	}
 }
 
+// preFlagCommands are the helpers main.go dispatches itself, before flag.Parse, so
+// their subcommand word is not mistaken for a positional the daemon ignores.
+// `claude-wrapper check <name>` is the Makefile's lint entry point, so a missing
+// entry here is a broken build, not a convenience loss.
+var preFlagCommands = map[string]func(argv []string) int{
+	"asked-ledger": func(argv []string) int {
+		return askedledger.NewStore().Run(argv)
+	},
+	"check": func(argv []string) int {
+		return check.Run(argv, os.Stdout, os.Stderr)
+	},
+	"send-delivery-drill": func(argv []string) int {
+		return senddeliverydrill.New().Run(argv)
+	},
+}
+
 func main() {
 	// A registered subcommand name is a one-shot helper, never the daemon. It runs
 	// before flag.Parse so the helper's own flags never reach the global flag set.
 	if code, handled := dispatchSubcommand(os.Args); handled {
 		os.Exit(code)
 	}
-	// The asked-ledger subcommand runs before flag parsing, so its own subcommand
-	// word is not mistaken for a positional the daemon ignores. `claude-wrapper
-	// asked-ledger claim --session …` is the Go replacement for
-	// `scripts/asked-ledger.py claim --session …`; the arguments after the
-	// subcommand word are identical to the script's.
-	if len(os.Args) > 1 && os.Args[1] == "asked-ledger" {
-		os.Exit(askedledger.NewStore().Run(os.Args[2:]))
-	}
-
-	// `claude-wrapper check <name>` runs one of the Go lint checks and exits, so
-	// the same dispatch the Makefile calls is reachable from the installed binary.
-	if len(os.Args) > 1 && os.Args[1] == "check" {
-		os.Exit(check.Run(os.Args[2:], os.Stdout, os.Stderr))
-	}
-
-	// `claude-wrapper send-delivery-drill <args>` runs the swallowed-submit drill.
-	if len(os.Args) > 1 && os.Args[1] == "send-delivery-drill" {
-		os.Exit(senddeliverydrill.New().Run(os.Args[2:]))
+	// These three run before flag parsing, so their subcommand word is not mistaken
+	// for a positional the daemon ignores. Registered in a table rather than as
+	// three inline ifs so `refuseUnknownSubcommand` asks the same question they
+	// answer instead of keeping a list that can drift.
+	if len(os.Args) > 1 {
+		if run, found := preFlagCommands[os.Args[1]]; found {
+			os.Exit(run(os.Args[2:]))
+		}
 	}
 
 	f := registerMainFlags()
@@ -414,6 +415,15 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Every one-shot handler has now had its chance, and nothing has bound a
+	// listener yet. A positional word still unclaimed here is a mistyped
+	// subcommand — refuse it instead of ignoring it and starting the daemon. A
+	// stale build missing a helper used to fall through to daemon mode, and the
+	// daemon it booted orphaned a child when the caller's timeout killed it.
+	if code, refused := refuseUnknownSubcommand(flag.Args(), os.Stderr); refused {
+		os.Exit(code)
+	}
+
 	if *f.mcpStdio {
 		runMCPStdio(*f.mcpLog, *f.wrapperURL, *f.sessionID, *f.mcpHold)
 		return
@@ -423,7 +433,7 @@ func main() {
 	// NotifyContext this used to build: that one registered a handler (suppressing
 	// Go's default SIGTERM) then unregistered it, so the FIRST SIGTERM did nothing
 	// and the daemon only died on the second or a SIGKILL.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	// Both one-shot modes run before the supervisor is built, so they never bind
@@ -471,7 +481,11 @@ func main() {
 	locks := pkg.NewSessionLocks()
 	supervisor, ledger := newSupervisor(
 		ctx, *f.claudeBin, *f.listen, *f.attentionURL, store, decider, *f.permissionTimeout, now,
-		taskResolverFromFlag(*f.closeOnTerminalTaskDirs), *f.stateDir, locks,
+		taskResolverFromFlags(
+			*f.closeOnTerminalTaskDirs,
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			servedVaultNames(families),
+		), *f.stateDir, locks,
 	)
 	// Re-adoption runs before the listener opens, so a supervisor that connects the
 	// instant the port is up already sees the sessions that survived the restart.
@@ -510,6 +524,72 @@ func main() {
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
 
+// signalContext returns a context cancelled by SIGINT or SIGTERM, plus a stop
+// func that unregisters the handler.
+//
+// ⚠️ **The handler logs the signal by name before cancelling, and that line is
+// the point.** `launchctl print` reports `last exit code = 0` for every graceful
+// exit, so it cannot tell a deploy restart from a crash-free self-exit, and a
+// restart whose cause is not in this log costs a unified-log excavation that —
+// when the sender left no trace — does not finish. One line here makes every
+// restart attributable to the signal that ended it, which is all a process can
+// observe: the *sender* is not exposed to the receiver, so naming the caller
+// stays out of scope rather than being guessed at.
+//
+// `stop` keeps the contract it replaces: drainAndStop calls it first so a second
+// signal arriving mid-drain cannot re-enter, and it both unregisters the handler
+// and cancels.
+func signalContext() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go cancelOnSignal(cancel, signals, os.Getpid())
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
+// cancelOnSignal logs the received signal and cancels the context.
+//
+// Split out of signalContext so a spec can drive it from a channel. Delivering a
+// real signal to the test process is not an option: Ginkgo installs its own
+// SIGTERM/SIGINT handler, so `syscall.Kill(os.Getpid(), …)` inside a spec is read
+// as a user interrupt and aborts the suite instead of exercising this path.
+func cancelOnSignal(cancel context.CancelFunc, signals <-chan os.Signal, pid int) {
+	sig, ok := <-signals
+	if !ok {
+		return
+	}
+	log.Printf("claude-wrapper received signal %s (%d) pid=%d — stopping",
+		signalName(sig), signalNumber(sig), pid)
+	cancel()
+}
+
+// signalName renders a signal the way an operator reads it in `kill -l`, so a
+// restart's log line says "SIGTERM" rather than the platform's prose
+// ("terminated"), which reads like a status rather than a signal.
+func signalName(sig os.Signal) string {
+	number := signalNumber(sig)
+	switch number {
+	case int(syscall.SIGTERM):
+		return "SIGTERM"
+	case int(syscall.SIGINT):
+		return "SIGINT"
+	}
+	return sig.String()
+}
+
+// signalNumber is the raw number, kept beside the name because a reader matching
+// the line against `kill -l` wants the number, and -1 is an honest "not a
+// syscall.Signal" rather than a plausible-looking zero.
+func signalNumber(sig os.Signal) int {
+	if s, ok := sig.(syscall.Signal); ok {
+		return int(s)
+	}
+	return -1
+}
+
 // serveUntilStopped runs the HTTP server and drains it once the signal arrives.
 //
 // Extracted so main reads as a flag block plus wiring; the ordering inside is the
@@ -532,7 +612,7 @@ func serveUntilStopped(
 		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
-		log.Printf("claude-wrapper listening on %s", listen)
+		log.Printf("claude-wrapper listening on %s pid=%d version=%s", listen, os.Getpid(), version)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen failed: %v", err)
 		}
@@ -606,6 +686,11 @@ func newSupervisor(
 		// issued a token at spawn and the binding registered with the controller.
 		// Empty disables it and the child runs unchanged.
 		pkg.WithAttentionURL(attentionURL),
+		// The observed session record: the child's derived state is posted to the
+		// controller after every folded event, authenticated with the token
+		// WithAttentionURL already mints. No attention URL means no token and no
+		// writer, so the two switch on together.
+		pkg.WithSessionRecord(sessionRecordWriter(attentionURL)),
 		// The timeout denial names its cause from the record: the wake ledger's result
 		// token and any operator-tier refusal recorded against the park.
 		pkg.WithParkCauseReader(&pkg.FileParkCauseReader{
@@ -621,6 +706,20 @@ func newSupervisor(
 	// every already-constructed child writing no exit record for its whole life.
 	installSessionExitRecorder(supervisor, now)
 	return supervisor, ledger
+}
+
+// sessionRecordWriter returns the writer that posts a child's observed record, or
+// nil when no controller is configured.
+//
+// ⚠️ Nil is the unchanged path: no record is written and the daemon behaves
+// exactly as it did before this feature existed. It is the same switch as the
+// child token — a record without a token would be refused with 403 — so the two
+// cannot drift apart.
+func sessionRecordWriter(attentionURL string) pkg.SessionRecordWriter {
+	if attentionURL == "" {
+		return nil
+	}
+	return pkg.NewSessionRecordWriter(attentionURL, nil)
 }
 
 // installParkWaker wires the manager wake onto a supervisor that supports it.
@@ -670,8 +769,10 @@ func installParkWaker(
 	})
 }
 
-const closeOnTerminalTaskDirsUsage = "comma-separated absolute task dirs; at turn end a child whose task " +
-	"(claude_session_id) is completed or aborted is closed. Empty disables"
+const closeOnTerminalTaskDirsUsage = "deprecated: no longer enables the feature and its dirs are never scanned. " +
+	"At turn end a child whose task (claude_session_id) is completed or aborted is closed, read through vault-api " +
+	"whenever the daemon serves a named vault; with no vault named the feature stays off. " +
+	"Setting this with no vault named only logs the misconfiguration"
 
 // openCardsFromURL builds the attention-store reader the headless stop path
 // consults before killing a worker. An open card means the worker is waiting on
@@ -715,20 +816,77 @@ func newParkedGate(
 	)
 }
 
-// taskResolverFromFlag builds the close-on-terminal-task resolver; an empty
-// flag returns nil, which leaves the feature off.
-func taskResolverFromFlag(value string) pkg.AnchoredTaskResolver {
-	var dirs []string
-	for _, dir := range strings.Split(value, ",") {
-		if dir = strings.TrimSpace(dir); dir != "" {
-			dirs = append(dirs, dir)
+// taskResolverFromFlags builds the close-on-terminal-task resolver.
+//
+// vault-api is used whenever the daemon serves named vaults: the resolver then
+// reads frontmatter through the API instead of this process carrying a second
+// definition of a vault page. With no named vault it returns nil — there is
+// nothing to scope a list to, and the directory scan is deliberately NOT a
+// fallback, because that scan is the same second definition. The feature stays
+// off instead, and `dirs` is read only to report the misconfiguration.
+func taskResolverFromFlags(
+	dirs string,
+	client pkg.VaultScopedTaskLister,
+	vaults []string,
+) pkg.AnchoredTaskResolver {
+	if client != nil && len(vaults) > 0 {
+		log.Printf("close-on-terminal-task: reading %d vault(s) through vault-api", len(vaults))
+		return pkg.NewVaultAPIAnchoredTaskResolver(client, vaults)
+	}
+	// No named vault means there is nothing to scope a vault-api list to. The
+	// directory scan is deliberately NOT the fallback: it parses frontmatter in
+	// the daemon, which is the second definition of a vault page this change
+	// exists to remove. The feature stays off instead, and `dirs` is only
+	// consulted to report the misconfiguration.
+	if dirs != "" {
+		log.Printf("close-on-terminal-task: disabled — %q configured but no vault named; "+
+			"the directory scan is retired in favour of vault-api", dirs)
+	}
+	return nil
+}
+
+// servedVaultNames returns the vault names the daemon serves, in family order.
+//
+// A family carries its own vault plus any further vaults it serves; a session
+// anchored in any of them is anchored for this daemon, so every name is listed.
+func servedVaultNames(families []pkg.FamilyConfig) []string {
+	names := make([]string, 0, len(families))
+	seen := map[string]bool{}
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	for _, family := range families {
+		add(vaultNameOf(family.Vault.Name, family.Vault.Path))
+		for _, also := range family.Vault.Also {
+			add(vaultNameOf(also.Name, also.Path))
 		}
 	}
-	if len(dirs) == 0 {
-		return nil
+	return names
+}
+
+// vaultNameOf returns the vault's registered name, deriving it from the path
+// when the name is empty.
+//
+// A daemon may be configured with `-vault <path>` alone, and then Vault.Name is
+// empty while Vault.Path is set. Reading only the name made this list empty for
+// such a daemon, so taskResolverFromFlags returned nil and the close-on-terminal
+// feature silently stayed off — a functional no-op with no error to notice. The
+// directory basename is the registered name for every vault here
+// (`private-personal`, `seibert-personal`, …), so it is the right derivation;
+// vault-api is asked for that name and answers 404 for anything else, which
+// surfaces as an error rather than as silence.
+func vaultNameOf(name, path string) string {
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		return trimmed
 	}
-	log.Printf("close-on-terminal-task: watching %d task dir(s)", len(dirs))
-	return pkg.NewDirAnchoredTaskResolver(dirs, frontmatterCache)
+	if trimmed := strings.TrimSpace(path); trimmed != "" {
+		return filepath.Base(trimmed)
+	}
+	return ""
 }
 
 // startStartupSweeper terminates children that rest in `starting` past the
@@ -944,6 +1102,16 @@ func newMux(
 		Tabs:        pkg.NewTabClient(""),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
+	// The batched activity read: the same definition of activity the per-session
+	// route above serves, for MANY sessions in one request. The board renders tens
+	// of sessions per refresh window and used to issue one request per session;
+	// this route is what collapses that to one.
+	//
+	// ⚠️ Not a field on /api/1.0/liveness. That response is unbounded over the
+	// daemon's lifetime — measured 1542 rows, one per child it ever spawned — so
+	// activity computed per row would cost hundreds of registry resolutions and
+	// transcript stats to answer a question the caller never asked.
+	mux.Handle("/api/1.0/activity", handler.ActivityBatch(sessionExtras))
 	// The pane surface: the daemon owns WezTerm, so attention-controller reaches
 	// every pane read and write here instead of shelling out to `wezterm cli`.
 	// GET /api/1.0/panes lists; /api/1.0/panes/{id}/{activate|text} acts.
@@ -1039,6 +1207,12 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
+// newCachedVaults wraps the vault-cli lister in a cache so a slow `vault-cli`
+// spawn never sits on the open request path (see VaultListCacheTTL).
+func newCachedVaults() pkg.VaultLister {
+	return pkg.NewCachingVaultLister(pkg.NewVaultCLILister(), pkg.VaultListCacheTTL)
+}
+
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
 // heartbeat poster.
 //
@@ -1074,6 +1248,13 @@ func startFleetFaces(
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
+	// The ledger is read by eleven call sites and several are hot — the board
+	// endpoint and the roster both read it per request, so the same megabyte body
+	// was decoded hundreds of times in one 150 s window. This snapshot serves the
+	// callers that tolerate five seconds of staleness. The spawn-cap census and the
+	// command paths that resolve one session keep the raw reader: a cached "no row"
+	// there authorises a spawn or misroutes a command.
+	ledgerSnapshot := pkg.NewLedgerSnapshot(ledger, pkg.DefaultLedgerSnapshotTTL, now)
 	startBoardDelivery(supervisor, decider, attentionURL)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
@@ -1083,7 +1264,7 @@ func startFleetFaces(
 	// tab under the vault's cc-* launcher; without it every `local` spawn is
 	// refused by name.
 	tabs := pkg.NewTabClient("")
-	vaults := pkg.NewVaultCLILister()
+	vaults := newCachedVaults()
 	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
@@ -1094,15 +1275,21 @@ func startFleetFaces(
 	// The fleet-wide caps; shared with the flagged tick so both read one limit.
 	caps := pkg.NewSpawnCaps(ledger, heartbeats, registry, now, "", nil)
 	roster := pkg.NewRoster(
-		supervisor, ledger, pkg.NewRegistryLiveness(registry, heartbeats),
+		supervisor, ledgerSnapshot, pkg.NewRegistryLiveness(registry, heartbeats),
 		pkg.NewTranscriptReader(now), registry,
 	)
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
 	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now)
+	// One holder, two ends: the flagged tick publishes the session-id index from
+	// the task rows it already reads, and the roster server answers the resume
+	// guard from it. Created here because this is the only scope that constructs
+	// both; either end works without it, falling back to the full scan.
+	taskIndex := &pkg.TaskIndexHolder{}
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
-		vaults, ownVault, tabs, now, caps, registry, locks, openPaths,
+		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1132,16 +1319,17 @@ func startFleetFaces(
 			caps,
 			registry,
 			ledger,
+			ledgerSnapshot,
 			now,
 			parked,
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper,
+			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex,
 		)
-	}, ledger, registry, now)
+	}, ledgerSnapshot, registry, now)
 
-	startHeartbeatPoster(ctx, registry, heartbeats, ledger, heartbeatInterval)
+	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
@@ -1270,11 +1458,20 @@ func newRosterServer(
 	registry pkg.SessionRegistry,
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
+	taskIndex *pkg.TaskIndexHolder,
+	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
+		TaskIndex:  taskIndex,
+		// The resume guard, the restart prompt and the headless model chain read a
+		// task's status, launcher and session set from the index rather than by
+		// opening every task page in every vault. Left nil, each of them fails
+		// CLOSED — an unreadable index must never authorise a resume it could not
+		// verify — so it is wired here, once, for the whole fleet face.
+		VaultAPI: vaultAPI,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,
@@ -1300,8 +1497,10 @@ func newRosterServer(
 		// The append-only switch history; without it every reply says `recorded: false`.
 		PermissionModeLog: pkg.NewPermissionModeLog("", now),
 		// Answer-path guard on the live spawn path: spawn_agent refuses a headless
-		// spawn from a session whose probe reads non-OK (its parks would die).
-		Scripts: pkg.ExecScriptRunner{}, AnswerPathScript: openPaths.answerPath,
+		// spawn from a session whose probe reads non-OK (its parks would die). The
+		// check runs in process — answerpath.Check — so the guard spawns no Python.
+		Scripts:               pkg.ExecScriptRunner{},
+		AnswerPathCheck:       pkg.AnswerPathCheck,
 		PermissionTierEntries: loadPermissionTierAllowlist(),
 		// Persist an operator-tier refusal against the park it refused, so the timeout
 		// denial can name its cause rather than returning one sentence for a refused
@@ -1342,7 +1541,8 @@ func mountOpenSurface(
 	// the other's in-memory copy writes the cleared entry straight back.
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
-		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
+		tabs, registry, vaults, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		caps, ledger, pkg.ExecScriptRunner{}, now,
 		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
@@ -1352,19 +1552,19 @@ func mountOpenSurface(
 		pkg.NewVaultCLIPageBinder(pkg.ExecCommandRunner{}),
 	)
 	executor := pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
-		Vaults:           vaults,
-		OwnVault:         rosterServer.OwnVault,
-		Registry:         registry,
-		Panes:            pkg.NewWeztermPaneJoiner(""),
-		RoleMap:          pkg.NewRoleMapReader(""),
-		Tabs:             tabs,
-		TabOpener:        opener,
-		Headless:         rosterServer,
-		Runner:           pkg.ExecCommandRunner{},
-		Park:             pkg.NewSweepGateParkReader("", now),
-		Scripts:          pkg.ExecScriptRunner{},
-		AnswerPathScript: paths.answerPath,
-		Stall:            stalls,
+		Vaults:          vaults,
+		OwnVault:        rosterServer.OwnVault,
+		Registry:        registry,
+		Panes:           pkg.NewWeztermPaneJoiner(""),
+		RoleMap:         pkg.NewRoleMapReader(""),
+		Tabs:            tabs,
+		TabOpener:       opener,
+		Headless:        rosterServer,
+		Runner:          pkg.ExecCommandRunner{},
+		Park:            pkg.NewSweepGateParkReader("", now),
+		Scripts:         pkg.ExecScriptRunner{},
+		AnswerPathCheck: pkg.AnswerPathCheck,
+		Stall:           stalls,
 	})
 	surface := &pkg.OpenSurface{Executor: executor, Vaults: vaults}
 	rosterServer.Open = surface

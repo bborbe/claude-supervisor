@@ -23,6 +23,17 @@ func topicPage(vault, frontmatter string) string {
 	return vault
 }
 
+// renamedTopicPage writes a topic page into a NON-default folder, for the fixtures
+// that exercise a vault which numbers its folders differently.
+func renamedTopicPage(vault, folder string) string {
+	dir := filepath.Join(vault, folder)
+	gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(
+		filepath.Join(dir, "My Topic.md"), []byte("---\nclaude_session_id: s1\n---\n"), 0o600,
+	)).To(gomega.Succeed())
+	return vault
+}
+
 // topicDecider builds a decider over the fixture vault with stubbed probes and a
 // store rooted inside it, so no spec touches the real state dirs.
 func topicDecider(
@@ -62,6 +73,37 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(decision.Verdict).To(gomega.Equal("cannot-tell"))
 		gomega.Expect(decision.Detail).To(gomega.ContainSubstring("no goal page at"))
+	})
+
+	// ⚠️ `Dir` arrives ABSOLUTE from the keep-alive tick: it is `resolve-folders.py`'s
+	// output, which is `filepath.Join(vaultRoot, folder)`. Joining it again would
+	// nest it (`/vault/vault/22 Topics`), `os.ReadDir` would fail, and the verdict
+	// would be `cannot-tell` for a page that exists — the silent wrong answer this
+	// field exists to remove.
+	ginkgo.It("accepts an ABSOLUTE Dir and finds a page in a renamed folder", func() {
+		vault := renamedTopicPage(ginkgo.GinkgoT().TempDir(), "22 Topics")
+
+		decider := topicDecider(vault, SessionVerdictLive, LoopStateStopped, "", nil)
+		decider.Dir = filepath.Join(vault, "22 Topics")
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
+		gomega.Expect(decision.SessionID).To(gomega.Equal("s1"))
+	})
+
+	ginkgo.It("keeps a RELATIVE Dir relative to the vault", func() {
+		vault := renamedTopicPage(ginkgo.GinkgoT().TempDir(), "22 Topics")
+
+		decider := topicDecider(vault, SessionVerdictLive, LoopStateStopped, "", nil)
+		decider.Dir = "22 Topics"
+
+		decision, err := decider.Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
+		gomega.Expect(decision.SessionID).To(gomega.Equal("s1"))
 	})
 
 	ginkgo.It("leaves a stopped manager alone", func() {

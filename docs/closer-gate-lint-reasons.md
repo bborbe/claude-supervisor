@@ -1,7 +1,7 @@
 # `closer-gate-lint.py` reasons — which ones mean "session-bound observable"
 
 The canonical classification behind the daily SC4 reading
-(`scripts/closer-daily-reading.py`). SC4 reads *"no worker closer's `⏰ Ends:`
+(`claude-wrapper closer-daily-reading`). SC4 reads *"no worker closer's `⏰ Ends:`
 observable is a session-bound mechanism (background sub-agent, `Monitor`,
 `run_in_background` shell, `ScheduleWakeup`, `CronCreate`) over a 7-day
 window"*, so the reading has to know exactly which record values answer that
@@ -64,7 +64,7 @@ so a closer that waits on the Monitor itself stays red.
 Measured 2026-11-25 on session `de5e925c`: before this discrimination the
 closer above was recorded `class: monitor` and red the day, because the
 classifier read the whole body and the git tag matched no `DURABLE` arm
-(`external-probe` requires `tag v<N>`). `scripts/closer-daily-reading.py`
+(`external-probe` requires `tag v<N>`). `claude-wrapper closer-daily-reading`
 re-derives each record's class from its stored `ends` with this same function,
 so the fix applies to records already on disk; a record with no `ends` (every
 record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
@@ -85,6 +85,7 @@ record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
 | `unqualified-pr-reference` | 838 | a `PR #N` with no repository, so it can never be re-probed |
 | `pr-reference-without-number` | 851 | a PR reference with no number |
 | `paneless-pane-only-ask` | 862 | a headless session asked a pane-only question |
+| `manager-owned-pick` | 1044 | a `pick —` closer's RECOMMENDED option names a manager-owned action. ⚠️ The mint guard suppresses such a card (correctly), so without this the suppression is silent and the session believes it asked. `phrase` carries the offending option's full text. The verb set is `manager-menu-guard.py`'s `names_manager_owned_action`, not a local list; fails open when that module is unimportable |
 | `unpollable-handle` | 869 | **not session-bound.** `unpollable_handles()` (line 163) keeps card handles whose length ≠ `STORE_ITEM_ID_LEN` (32) — a card id `poll` cannot address. Nothing here reads a session |
 | `absent-card` | 884 | a 32-hex id the store does not hold |
 | `ownerless-blocked` | 890 | a `🔴 BLOCKED` closer naming no owner |
@@ -98,6 +99,6 @@ record before 2026-11-19, and every `blocked-retry`) keeps its stored class.
 not itself find the observable. Counting records therefore reports a session
 twice: on 2026-11-24 there were **3** records with a non-null `class` across
 **2** sessions (`monitor` ×2 in one session, `background-sub-agent` ×1 in
-another). `scripts/closer-daily-reading.py` reports `session-bound=2`, which is
+another). `claude-wrapper closer-daily-reading` reports `session-bound=2`, which is
 the number the criterion is about — sessions that ended on a session-bound
 observable.

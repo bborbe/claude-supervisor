@@ -230,8 +230,43 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
 		})
 
-		// A question park is not a permission gate: gating it here would refuse a
-		// selection no arm has ever been tier-checked for.
+		// A question-shaped body (`answers`, no behavior) sent at a readable
+		// permission park must stay a refusal. Deriving the kind from the park made
+		// it default to `allow` and settle the gate — a fail-open the registry's
+		// shape-mismatch check used to prevent.
+		ginkgo.It("refuses a question-shaped body at a permission park", func() {
+			supervisor.question = &Question{
+				RequestID: "r1", Kind: AnswerKindPermission, ToolName: "Bash",
+				Input: map[string]any{"command": "git status"},
+			}
+
+			_, err := mcp.answerPending(ctx,
+				json.RawMessage(`{"session_id":"s1","request_id":"r1","answers":{"Pick one":"a"}}`))
+
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("answer_pending refused"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("permission request"))
+			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+		})
+
+		// A question park answered with neither a behavior nor answers settles the
+		// park and reports success while the child receives `answers: null`.
+		ginkgo.It("refuses a question park answered with no selection", func() {
+			supervisor.question = &Question{
+				RequestID: "r1", Kind: AnswerKindQuestion, ToolName: "AskUserQuestion",
+			}
+
+			_, err := mcp.answerPending(ctx,
+				json.RawMessage(`{"session_id":"s1","request_id":"r1"}`))
+
+			gomega.Expect(err).NotTo(gomega.BeNil())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("answer_pending refused"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("answers"))
+			gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+		})
+
+		// The positive half: a question park is not a permission gate: gating it
+		// here would refuse a selection no arm has ever been tier-checked for.
 		ginkgo.It("answers an AskUserQuestion park", func() {
 			supervisor.question = &Question{
 				RequestID: "r1", Kind: AnswerKindQuestion, ToolName: "AskUserQuestion",

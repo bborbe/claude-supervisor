@@ -117,7 +117,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
 #: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 

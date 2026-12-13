@@ -33,7 +33,7 @@ spec.loader.exec_module(gap)
 
 # The live reading, 2026-11-20 — the shape this probe was filed for.
 LIVE_BUILD_INFO = """\
-/Users/bborbe/.local/bin/claude-wrapper: go1.25.3
+/opt/homebrew/bin/claude-wrapper: go1.25.3
 \tpath\tgithub.com/bborbe/claude-wrapper
 \tmod\tgithub.com/bborbe/claude-wrapper\tv0.45.2-0.20261120032107-c84c80e5ee16\th1:abc=
 \tbuild\t-buildmode=exe
@@ -110,8 +110,8 @@ class ResolutionTest(unittest.TestCase):
         self.assertIn("truncated command name", error)
 
     def test_a_full_path_is_accepted(self):
-        path, error = gap.resolve_binary(13094, ps="/Users/bborbe/.local/bin/claude-wrapper\n")
-        self.assertEqual(path, "/Users/bborbe/.local/bin/claude-wrapper")
+        path, error = gap.resolve_binary(13094, ps="/opt/homebrew/bin/claude-wrapper\n")
+        self.assertEqual(path, "/opt/homebrew/bin/claude-wrapper")
         self.assertIsNone(error)
 
 
@@ -190,7 +190,7 @@ class UnreadTest(unittest.TestCase):
         self.assertIn("nothing listens", result["error"])
 
     def test_a_failed_release_read_is_unread_not_divergent(self):
-        result = gap.probe(binary="/Users/bborbe/.local/bin/claude-wrapper",
+        result = gap.probe(binary="/opt/homebrew/bin/claude-wrapper",
                            build_info_dump=LIVE_BUILD_INFO, releases_dump="[]")
         self.assertEqual(result["state"], gap.UNREAD)
         self.assertIn("no tags", result["error"])
@@ -198,7 +198,7 @@ class UnreadTest(unittest.TestCase):
 
 class RenderTest(unittest.TestCase):
     def test_the_report_quotes_both_versions_and_names_the_state(self):
-        result = gap.probe(binary="/Users/bborbe/.local/bin/claude-wrapper", pid=13094,
+        result = gap.probe(binary="/opt/homebrew/bin/claude-wrapper", pid=13094,
                            build_info_dump=LIVE_BUILD_INFO, releases_dump=RELEASES_JSON)
         report = gap.render(result)
         self.assertIn("MCP SERVER VERSION: divergent", report)
@@ -207,7 +207,7 @@ class RenderTest(unittest.TestCase):
         self.assertIn("3 release(s) behind", report)
 
     def test_the_line_form_names_the_state_and_the_gap(self):
-        result = gap.probe(binary="/Users/bborbe/.local/bin/claude-wrapper", pid=13094,
+        result = gap.probe(binary="/opt/homebrew/bin/claude-wrapper", pid=13094,
                            build_info_dump=LIVE_BUILD_INFO, releases_dump=RELEASES_JSON)
         line = gap.render_line(result)
         self.assertIn("DIVERGENT, gap 3", line)
@@ -223,7 +223,7 @@ class MainTest(unittest.TestCase):
         return handle.name
 
     def _argv(self, build, releases, *extra):
-        return ["--binary", "/Users/bborbe/.local/bin/claude-wrapper", "--pid", "13094",
+        return ["--binary", "/opt/homebrew/bin/claude-wrapper", "--pid", "13094",
                 "--build-info", build, "--releases-json", releases, *extra]
 
     def test_divergence_exits_one(self):
@@ -345,11 +345,11 @@ class PidSkipsLsofTest(unittest.TestCase):
             build_info_dump=LIVE_BUILD_INFO,
             releases_dump=RELEASES_JSON,
             lsof="COMMAND PID USER\n",
-            ps="/Users/bborbe/.local/bin/claude-wrapper\n",
+            ps="/opt/homebrew/bin/claude-wrapper\n",
         )
         self.assertEqual(result["state"], gap.DIVERGENT)
         self.assertEqual(result["pid"], 13094)
-        self.assertEqual(result["binary"], "/Users/bborbe/.local/bin/claude-wrapper")
+        self.assertEqual(result["binary"], "/opt/homebrew/bin/claude-wrapper")
 
 
 class PostSuccessTest(unittest.TestCase):

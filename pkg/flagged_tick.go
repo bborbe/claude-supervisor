@@ -282,6 +282,18 @@ type FlaggedTickResult struct {
 	// the could-continue rows, and a p90 over a population that mixes the two
 	// cannot be compared to the two-minute bar the criterion names.
 	ResumeDelaysWaited []string
+	// ResumeDelaysRestart holds `key=<delay>` for rows this tick opened whose
+	// stop predates this process's start. Their delay is measured from
+	// `ended_at` like ResumeDelays, but the wait includes the restart itself:
+	// a restart empties the in-process skip map, so without this field such a
+	// row lands in the could-continue population with its whole idle time
+	// attached.
+	//
+	// It is a SEPARATE field for the same reason ResumeDelaysWaited is: a p90
+	// over a population that mixes the two cannot be compared to the two-minute
+	// bar, and a reader must be able to compute the graded p90 without these
+	// rows while still seeing them.
+	ResumeDelaysRestart []string
 	// LiveCountSource names the channel the spawn caps counted from this tick
 	// (`ledger`, `registry`, `heartbeat` or `none`). Empty when the caps cannot
 	// report one.
@@ -390,6 +402,12 @@ func (r FlaggedTickResult) Line() string {
 	if len(r.ResumeDelaysWaited) > 0 {
 		line += " resume_delay_waited=" + strings.Join(r.ResumeDelaysWaited, ",")
 	}
+	// Emitted separately so a reader can compute the graded p90 without the
+	// restart-spanning rows: a restart empties the skip map, so those rows would
+	// otherwise be counted as could-continue with the whole idle time attached.
+	if len(r.ResumeDelaysRestart) > 0 {
+		line += " resume_delay_restart=" + strings.Join(r.ResumeDelaysRestart, ",")
+	}
 	line += r.rowStatesField()
 	return line
 }
@@ -496,7 +514,17 @@ type FlaggedTick struct {
 	TaskSessions TaskSessionProbe
 	// Ledger supplies the spawn times the recently-spawned guard reads. A nil
 	// ledger disables that half of the guard rather than refusing every row.
+	//
+	// The TICK reads this one, and it reads it fresh: a spawn the guard misses
+	// reopens a row that is already running.
 	Ledger LedgerReader
+	// SnapshotLedger supplies the rows the read-only Openable endpoint serves.
+	//
+	// Separate from Ledger on purpose. Openable is read per board request, and
+	// decoding the whole ledger per request is the cost this field removes; the
+	// tick's own guard cannot take the same staleness, so it keeps the raw reader.
+	// Nil falls back to Ledger, which is what a test that predates this field gets.
+	SnapshotLedger LedgerReader
 	// SleepMarkers reads the sweep-gate `.sleeping` marker instant, so the tick
 	// holds a slept row exactly as the by-name open does. Nil disables the read,
 	// which is what a test that predates this field gets.
@@ -661,6 +689,18 @@ type FlaggedTick struct {
 	// could-continue class — the honest reading, since a restart genuinely does
 	// cost that row the restart's duration.
 	skipped map[string]time.Time
+
+	// ProcessStart is when this process began serving the tick. A resume whose
+	// stop predates it cannot be attributed to this process's own wait: the row
+	// was stopped before the process existed, so part of the delay is the
+	// restart itself. Those rows go to ResumeDelaysRestart rather than
+	// ResumeDelays, so the graded population can be computed without them while
+	// they stay visible.
+	//
+	// Zero means no boundary is known, and then nothing is classified as
+	// restart-spanning — which is what a fixture that predates this field gets.
+	// The daemon stamps it at construction from its injected clock.
+	ProcessStart time.Time
 
 	// Idle re-drives a row whose child this process holds idle. Nil disables the
 	// branch: such a row is skipped `not-absent`, as before.
@@ -1774,6 +1814,14 @@ func (t *FlaggedTick) recordResumeDelay(
 	if skipped, had := t.skippedAt(row.SessionID); had && skipped.After(at) && !skipped.After(now) {
 		result.ResumeDelaysWaited = append(result.ResumeDelaysWaited,
 			row.Key()+"="+now.Sub(skipped).Round(time.Second).String())
+		return
+	}
+	// The row stopped before this process existed, so the wait includes the
+	// restart. Reporting it as could-continue would count the restart's own
+	// duration — and, on a long outage, the whole idle time — as resume latency.
+	if !t.ProcessStart.IsZero() && at.Before(t.ProcessStart) {
+		result.ResumeDelaysRestart = append(result.ResumeDelaysRestart,
+			row.Key()+"="+now.Sub(at).Round(time.Second).String())
 		return
 	}
 	result.ResumeDelays = append(result.ResumeDelays,
