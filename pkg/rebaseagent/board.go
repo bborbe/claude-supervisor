@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The board's own identity and routing constants.
@@ -114,4 +115,32 @@ func sprint(value any) string {
 	default:
 		return ""
 	}
+}
+
+// BoardCardTTL is how long a push-line card lives.
+const BoardCardTTL = 3600 * time.Second
+
+// BoardPoster posts one card body and returns its item id.
+type BoardPoster func(store, token string, body map[string]any) (string, error)
+
+// PostPushLine posts one row's push line and returns `(itemID, errorReason)`.
+//
+// ⚠️ **Never returns an error as a failure of the sweep.** A board that is down must not turn a
+// rebase verdict into an ERROR, and the run record still carries the line — the reason is
+// returned so the record can name it and the operator can tell "no card" from "no push line".
+func PostPushLine(
+	env Env,
+	row Row,
+	now time.Time,
+	post BoardPoster,
+) (itemID, reason string) {
+	if refusal := BoardRefusal(env); refusal != "" {
+		return "", refusal
+	}
+	deadline := now.UTC().Add(BoardCardTTL).Format("2006-01-02T15:04:05-07:00")
+	item, err := post(BoardStore(env), BoardToken(env), BoardBody(row, deadline))
+	if err != nil {
+		return "", err.Error()
+	}
+	return item, ""
 }

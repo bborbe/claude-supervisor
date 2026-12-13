@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -597,5 +598,60 @@ var _ = ginkgo.Describe("the board guard", func() {
 			"the operator's line is carried verbatim")
 		gomega.Expect(body["expires_at"]).To(gomega.Equal("2026-12-13T20:00:00+00:00"))
 		gomega.Expect(body["liveness_ref"]).To(gomega.Equal("owner:operator"))
+	})
+})
+
+var _ = ginkgo.Describe("the card post", func() {
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	row := rebaseagent.Row{Repo: "o/r", PR: 7, Branch: "b", PushLine: "git push"}
+
+	ginkgo.It("never turns a board failure into a sweep failure", func() {
+		env := func(k string) string {
+			if k == rebaseagent.BoardStoreEnv {
+				return "http://localhost:18080"
+			}
+			return ""
+		}
+		failing := func(string, string, map[string]any) (string, error) {
+			return "", os.ErrDeadlineExceeded
+		}
+		item, reason := rebaseagent.PostPushLine(env, row, now, failing)
+		gomega.Expect(item).To(gomega.BeEmpty())
+		gomega.Expect(reason).NotTo(gomega.BeEmpty(), "the reason is what the record names")
+	})
+
+	ginkgo.It("returns the refusal without posting when the store is unsafe", func() {
+		posted := false
+		env := func(k string) string {
+			if k == rebaseagent.BoardStoreEnv {
+				return "https://remote.example.com"
+			}
+			return ""
+		}
+		post := func(string, string, map[string]any) (string, error) {
+			posted = true
+			return "item", nil
+		}
+		_, reason := rebaseagent.PostPushLine(env, row, now, post)
+		gomega.Expect(reason).To(gomega.ContainSubstring("REFUSED"))
+		gomega.Expect(posted).To(gomega.BeFalse(), "an unsafe store must not be contacted at all")
+	})
+
+	ginkgo.It("posts the body with a deadline one TTL out", func() {
+		var seen map[string]any
+		env := func(k string) string {
+			if k == rebaseagent.BoardStoreEnv {
+				return "http://localhost:18080"
+			}
+			return ""
+		}
+		post := func(_ string, _ string, body map[string]any) (string, error) {
+			seen = body
+			return "item-1", nil
+		}
+		item, reason := rebaseagent.PostPushLine(env, row, now, post)
+		gomega.Expect(reason).To(gomega.BeEmpty())
+		gomega.Expect(item).To(gomega.Equal("item-1"))
+		gomega.Expect(seen["expires_at"]).To(gomega.Equal("2026-12-13T19:00:00+00:00"))
 	})
 })
