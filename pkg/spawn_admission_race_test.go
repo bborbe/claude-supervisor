@@ -295,8 +295,12 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		defer mu.Unlock()
 		gomega.Expect(waits).To(gomega.HaveLen(1),
 			"only the second admission waits; the first has no stamp to pace against")
-		gomega.Expect(waits[0]).To(gomega.BeNumerically(">", 0),
-			"the pacer must still pace through the admission path, not be a no-op")
+		// The wait is the pacer's own window, not merely non-zero: 60 starts/min
+		// derives a 1s interval, and the injected clock does not advance, so the
+		// second start waits the full interval. A pacer that slept the wrong value
+		// would pass a `> 0` assertion and fail this one.
+		gomega.Expect(waits[0]).To(gomega.Equal(time.Second),
+			"the admission path must pace by the configured window, not by any amount")
 	})
 })
 
