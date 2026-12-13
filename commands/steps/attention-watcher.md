@@ -6,7 +6,7 @@ user-invocable: false
 
 # Attention watchers
 
-When: every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit each token with `scripts/gate-admit.py`, then dispatch the gate answerer on the ones that admit
+When: every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; dispatch the gate answerer on it
 
   - **The push arrives; there is no arm to place.** `attention-controller`'s wake job watches the store and types `attention gate: <item-id> (<session>): <label>` straight into this pane — one line per newly-gated session, and `attention cleared: <sid8>` when a gate leaves the set. ⚠️ **That line IS the wake: no `Monitor`, no poller, no ownership-filter process.** The ownership filtering it replaced — peer drop, dead-manager keep, the `foreign-goal` and `role-human` exclusions, and the fleet routing of unowned rows — now runs in-process in that job, which is why a manager is woken for its own workers and not for another goal's. ⚠️ **A manager that arms nothing is not deaf:** the line is typed into the pane, so it wakes the model directly; a `Monitor` on top would be a second reader of the same signal.
 
