@@ -620,6 +620,11 @@ type FlaggedTick struct {
 	// has landed a live read, defaulting to firstReadRetry. A field for the same
 	// reason as ReadTimeout: a test drives the retry path in milliseconds.
 	FirstReadRetry time.Duration
+	// BodyBudget bounds one tick body, defaulting to Interval. It exists because
+	// the ticker coalesces missed ticks: a body that blocks for minutes stops the
+	// tick entirely, and `read_duration` cannot see it (the read runs elsewhere).
+	// A field, so a spec drives the bound without waiting a production interval.
+	BodyBudget time.Duration
 	// Logf defaults to log.Printf.
 	Logf func(format string, args ...any)
 
@@ -959,7 +964,21 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		t.tickAndLog(ctx, cache)
+		// The body runs under its own budget. `time.NewTicker` buffers one tick
+		// and drops the rest, so a body that outlasts the interval coalesces every
+		// tick behind it and the loop does not iterate again until the body
+		// returns — the tick goes dark for as long as one body blocks.
+		//
+		// Measured 2026-12-12: five tick-less gaps over 5 minutes in 24 h, with
+		// `read_duration=1s` throughout because the read runs on the refresh
+		// goroutine and never sees the body's cost. Each gap began within 0–4 s of
+		// `read failed: … vault-api unavailable`, and through the gap the daemon
+		// kept writing thousands of lines a minute — the tick goroutine alone was
+		// stuck, not the process. Bounding the body keeps the loop returning
+		// within one interval whatever the vault-api does.
+		bodyCtx, cancelBody := context.WithTimeout(ctx, t.bodyBudget(interval))
+		t.tickAndLog(bodyCtx, cache)
+		cancelBody()
 		select {
 		case <-ctx.Done():
 			<-refreshDone
@@ -968,6 +987,23 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 		case <-firstLive:
 		}
 	}
+}
+
+// bodyBudget bounds one tick body, defaulting to one interval.
+//
+// The body does sequential network work (ledger, child liveness, task registry,
+// per-row gates, the open batch), so when a store it reads is unavailable each
+// call burns its own timeout and the total outlasts the interval. A cancelled
+// body is already an accounted-for outcome at the open batch: a row admitted but
+// never opened is reported `unconsidered`, not dropped (see openPending).
+//
+// A field rather than only a constant, for the same reason as ReadTimeout: a
+// spec drives the path in milliseconds instead of waiting a production interval.
+func (t *FlaggedTick) bodyBudget(interval time.Duration) time.Duration {
+	if t.BodyBudget > 0 {
+		return t.BodyBudget
+	}
+	return interval
 }
 
 // flaggedCacheDir resolves the directory the row set is persisted in.
