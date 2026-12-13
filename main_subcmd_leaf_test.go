@@ -636,3 +636,62 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 		})
 	})
 })
+
+// The `defer-date --batch` mode is what `commands/open.md`'s selector calls — one
+// process per vault instead of one per row. The deleted `TestOpenFlaggedSelector` cases
+// asserted the inline Python selector's behaviour; these are the same four claims
+// against the verb that replaced it.
+var _ = ginkgo.Describe("defer-date --batch", func() {
+	batch := func(input string) (string, string, int) {
+		var out, errOut bytes.Buffer
+		code := runDeferDateBatch(strings.NewReader(input), &out, &errOut)
+		return out.String(), errOut.String(), code
+	}
+
+	ginkgo.It("answers one JSON object per line, in order, preserving each row's clock", func() {
+		// The selector's `tomorrow` withholding: a future defer and a due one in the SAME
+		// stream must answer differently, which a canned response cannot do.
+		out, _, code := batch(
+			`{"value":"2999-01-01","now":"2026-11-02T10:00:00+01:00"}` + "\n" +
+				`{"value":"2026-11-02","now":"2026-11-02T10:00:00+01:00"}` + "\n")
+		gomega.Expect(code).To(gomega.Equal(0))
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		gomega.Expect(lines).To(gomega.HaveLen(2))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring(`"state":"deferred"`))
+		gomega.Expect(lines[1]).To(gomega.ContainSubstring(`"state":"due"`))
+	})
+
+	ginkgo.It("`parse` returns the full instant, never a sliced date", func() {
+		// `test_block_calls_the_parser_and_never_slices`: the selector must receive the
+		// instant the parser produced, offset and time intact.
+		out, _, code := batch(`{"value":"2026-11-24T18:05:33+01:00","parse":true}` + "\n")
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"ok":true`))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"instant":"2026-11-24T18:05:33+01:00"`))
+	})
+
+	ginkgo.It("`parse` reports an unparseable value as ok:false with its reason", func() {
+		// `test_an_unloadable_parser_fails_the_vault_loudly` — a garbage value must be
+		// distinguishable from a parsed one, not silently empty.
+		out, _, code := batch(`{"value":"not-a-date","parse":true}` + "\n")
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"ok":false`))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"error"`))
+	})
+
+	ginkgo.It("`as_now` with an empty value yields the current instant", func() {
+		// `test_the_parser_path_falls_back_when_plugin_root_is_unset`: the caller parsing
+		// its own `--now` passes no value and expects "now", not an error.
+		out, _, code := batch(`{"as_now":true}` + "\n")
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out).To(gomega.ContainSubstring(`"instant"`))
+		gomega.Expect(out).NotTo(gomega.ContainSubstring(`"ok":false`))
+	})
+
+	ginkgo.It("refuses a malformed request line rather than skipping it", func() {
+		out, errOut, code := batch("not json\n")
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(out).To(gomega.BeEmpty())
+		gomega.Expect(errOut).To(gomega.ContainSubstring("defer-date"))
+	})
+})
