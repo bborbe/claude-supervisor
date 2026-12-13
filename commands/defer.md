@@ -7,6 +7,7 @@ allowed-tools:
   - ListAgents
   - Skill
   - Bash(vault-cli:*)
+  - Bash(park-event:*)
   - Bash(python3:*)
   - Bash(find:*)
   - Bash(grep:*)
@@ -49,7 +50,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 - **Never stamp a deferred task `stopped: true`.** `task-standdown.py`'s marker outranks `defer_date` in `worker-keepalive.py` and `open-queue.py`, so a task stamped that way never resurfaces on its date. The task tier's `defer_date` is the park; `task-standdown.py` is the exhausted-case stamp this command never takes.
 - **Idempotent.** Re-running writes the same dates and reports the same counts.
 - **`--dry-run` writes nothing and closes nothing** — no page, no `.sleeping` marker, no park watch, no session closed (every close runs `close-worker.py --dry-run`). Every target page's mtime is unchanged after it.
-- **A bare `HH:MM` means today, and a past one refuses.** `scripts/defer-teardown.py time` turns it into a full ISO instant with offset (`18:00` → `2026-12-03T18:00:00+01:00`); a time already passed stops the run before any write — it never rolls to tomorrow silently.
+- **A bare `HH:MM` means today, and a past one refuses.** `claude-wrapper defer-teardown time` turns it into a full ISO instant with offset (`18:00` → `2026-12-03T18:00:00+01:00`); a time already passed stops the run before any write — it never rolls to tomorrow silently.
 - **Close through `close-worker.py` only — never force.** No `--force`, no `wezterm cli kill-pane`, no `/exit`, no `/supervisor:stop`. A session that still refuses after its one owner-path retry is reported with its jump link and its parent stays up: a tier that will not close blocks the tier above it.
 </rules>
 
@@ -64,14 +65,14 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    - **Resolve the date** (read-only, runs under `--dry-run` too):
 
      ```bash
-     python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/defer-teardown.py time "<date>"
+     claude-wrapper defer-teardown time "<date>"
      ```
 
      Exit 0 → use the printed value as `date` from here on (unchanged unless it was a bare `HH:MM`). Exit 1 (`past-time`) → print its reason and STOP; nothing is written.
    - **No name → the subject comes from the session** (after step 2 resolved the vault root):
 
      ```bash
-     python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/defer-teardown.py subject --vault-root "<vault-root>"
+     claude-wrapper defer-teardown subject --vault-root "<vault-root>"
      ```
 
      Exit 0 prints `<branch>\t<name>\t<source>` — use it as the forced type and name and print `Subject: <name> (<branch>, from session)` before any write. Exit 1 → print its line and the usage line, STOP.
@@ -145,7 +146,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    case "$D" in *T*) INSTANT="$D" ;; *) INSTANT="${D}T00:00:00$(date +%z)" ;; esac
    ```
 
-   ⚠️ `park-event.py register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. (The past-instant check already ran in step 6, before any write.)
+   ⚠️ `park-event register --recheck` **refuses a date-only value**, so this normalization is load-bearing: without it the park watch is silently never registered for the command's primary inputs, and the session cannot exit. (The past-instant check already ran in step 6, before any write.)
 
 8. **Record the sleep, unless `--dry-run`** — `<branch>` is the resolved type (`topic` / `goal` / `task`):
 
@@ -159,11 +160,13 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 9. **Register the park watch, unless `--dry-run`** — the record `session-close`'s exit guard reads, so the parking session can end its own pane:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/park-event.py register \
+   park-event register \
      --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" [--task "<name>"]
    ```
 
-   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event.py` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+   `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written; a goal or topic park needs none. Report it as `✓ park watch — <event>`.
+
+   It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/park-event`): no interpreter, no load path to resolve. It is installed by `make install-park-event` in `bborbe/claude-supervisor`.
 
 10. **Report:**
 
@@ -184,7 +187,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 11. **Stand the tree down — bottom-up.** Runs after step 10 (and under `--dry-run`, as a plan):
 
     ```bash
-    python3 ${CLAUDE_PLUGIN_ROOT:-…}/scripts/defer-teardown.py close \
+    claude-wrapper defer-teardown close \
       --subject "<name>" --branch "<type>" --vault-root "<vault-root>" [--dry-run]
     ```
 

@@ -20,7 +20,12 @@ type Prepared struct {
 	// Registry is the session registry this prepare already read. It is carried
 	// so the fleet snapshot's `status` comes from the SAME read the classification
 	// used — a second read could disagree with the rows the same tick rendered.
-	Registry    map[string]RegistryRecord
+	Registry map[string]RegistryRecord
+	// Feed is the attention feed this prepare already read, carried for the same
+	// reason: a jump link prefers the pane a session's own records carry, and
+	// re-reading the store to find it would cost an HTTP call per render and could
+	// disagree with the liveness the same tick rendered.
+	Feed        map[string]FeedRecord
 	Digest      string
 	ParkBasis   string
 	ParkSeconds int
@@ -61,7 +66,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read registry")
 	}
-	feed, err := shared.readFeed(ctx, cfg, now)
+	feed, records, err := shared.readFeedRecords(ctx, cfg, now)
 	if err != nil {
 		return Prepared{}, errors.Wrap(ctx, err, "read feed")
 	}
@@ -73,7 +78,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	}
 	EnrichLiveness(ctx, cfg, tasks, registry, feed, nil)
 	parkSeconds, parkBasis, _ := ParkThreshold(cfg, branch, cfg.Subject, now)
-	ApplyUnregisteredParks(ctx, cfg, tasks, feed, registry, now, parkSeconds)
+	ApplyUnregisteredParks(ctx, cfg, tasks, feed, records, registry, now, parkSeconds)
 	ApplyExternalWaits(tasks, feed)
 	ApplyDeclaredWaits(tasks)
 
@@ -99,6 +104,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		Holds:       holds,
 		Busy:        busy,
 		Registry:    registry,
+		Feed:        feed,
 		Digest:      Digest(tasks),
 		ParkBasis:   parkBasis,
 		ParkSeconds: parkSeconds,

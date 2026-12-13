@@ -159,7 +159,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: `CLAUDE_WRAPPER_BIN` is the seam a test (or a host with a non-standard install)
 #: overrides — the same convention `fleet-keeper` and `stalled-tab-restart.py` use.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 
@@ -182,8 +182,19 @@ flag_provenance = _load("flag_provenance", "flag_provenance.py")
 #: The row's session-id set (`claude_session_id` + every `metrics_sessions` id) and the
 #: `⏰ Ends:` pattern both have one home each; reuse them rather than re-deriving.
 _predispatch = _load("manager_predispatch", "manager-predispatch.py")
-#: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner.
-_declared_wait = _load("declared_wait", "declared-wait.py")
+#: `⏰ Ends:` liveness (expiry, session-bound vs external) has one owner: the Go
+#: subcommand that replaced `declared-wait.py` on 2026-12-12.
+def declared_wait_record(sid, state_dir, now):
+    """One session's declared-wait record, or None — the reader's own `None`."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--check", sid, "--now", str(now)],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return json.loads(out.stdout or "null")
 
 #: The ONE stand-down marker read (`<branch>--<slug>.stopped`), owned by the Go
 #: `manager-liveness` subcommand that writes it (`/supervisor:stop` → `--stop`).
@@ -219,7 +230,9 @@ def _stopped(subject, branch):
 fleet_board = _load("fleet_board", "fleet-board.py")
 
 #: Where the Stop hook appends each session's `<sid>.events.jsonl`.
-ATTENTION_DIR = _declared_wait.STATE
+ATTENTION_DIR = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
+    "~/.claude/state/attention"
+)
 
 APPROVED = os.path.join(HERE, "approved-not-started.py")
 WORKER_SESSIONS = [CLAUDE_WRAPPER, "worker-sessions"]
@@ -549,7 +562,7 @@ def prior_wait(block, attention_dir, now_s=None):
             newest_sid, newest = sid, rec
     if newest is None:
         return None
-    wait = _declared_wait.wait_record(newest_sid, state_dir=attention_dir, now=now_s)
+    wait = declared_wait_record(newest_sid, attention_dir, now_s)
     if wait and wait["verdict"] == "declared" and wait["mechanism"] == "external":
         return "waiting-external"
     if newest.get("kind") == "question" and newest.get("item_id") not in closed:

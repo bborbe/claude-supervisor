@@ -1,0 +1,681 @@
+{
+  "render_message": [
+    {
+      "gate": {
+        "owner": "session-abc",
+        "text": "answer the gate in the owning session"
+      },
+      "out": "Manager gate open -- session-abc\nanswer the gate in the owning session\nReplies here are not read -- answer it in the owning session."
+    },
+    {
+      "gate": {
+        "owner": "  session  with   runs\t",
+        "text": "line one\nline two\n\nline three"
+      },
+      "out": "Manager gate open -- session with runs\nline one line two line three\nReplies here are not read -- answer it in the owning session."
+    },
+    {
+      "gate": {
+        "owner": "pane-7",
+        "text": "  /vault-cli:complete-goal \"The Manager Ranks Work\"  "
+      },
+      "out": "Manager gate open -- pane-7\n/vault-cli:complete-goal \"The Manager Ranks Work\"\nReplies here are not read -- answer it in the owning session."
+    },
+    {
+      "gate": {
+        "owner": "pane-9",
+        "text": "a gate — with an em dash and <angle> & amp"
+      },
+      "out": "Manager gate open -- pane-9\na gate — with an em dash and <angle> & amp\nReplies here are not read -- answer it in the owning session."
+    }
+  ],
+  "curl_config_user": [
+    {
+      "username": "user",
+      "password": "pass",
+      "out": "user = \"user:pass\"\n"
+    },
+    {
+      "username": "",
+      "password": "",
+      "out": "user = \":\"\n"
+    },
+    {
+      "username": "us\\er",
+      "password": "pa\"ss",
+      "out": "user = \"us\\\\er:pa\\\"ss\"\n"
+    },
+    {
+      "username": "user",
+      "password": "line\nbreak",
+      "out": "user = \"user:line\\nbreak\"\n"
+    },
+    {
+      "username": "user",
+      "password": "carriage\rreturn",
+      "out": "user = \"user:carriage\\rreturn\"\n"
+    },
+    {
+      "username": "us\\er",
+      "password": "p\"a\\ss\n",
+      "out": "user = \"us\\\\er:p\\\"a\\\\ss\\n\"\n"
+    }
+  ],
+  "publish_body": [
+    {
+      "type": "pending-approval",
+      "message": "Manager gate open -- session-abc\nanswer it\nReplies here are not read.",
+      "out": "{\"type\": \"pending-approval\", \"message\": \"Manager gate open -- session-abc\\nanswer it\\nReplies here are not read.\"}"
+    },
+    {
+      "type": "agent-escalation",
+      "message": "line with \"quotes\" and \\backslash\\",
+      "out": "{\"type\": \"agent-escalation\", \"message\": \"line with \\\"quotes\\\" and \\\\backslash\\\\\"}"
+    },
+    {
+      "type": "pending-approval",
+      "message": "non-ascii: em dash — and <tag> & ampersand",
+      "out": "{\"type\": \"pending-approval\", \"message\": \"non-ascii: em dash \\u2014 and <tag> & ampersand\"}"
+    },
+    {
+      "type": "pending-approval",
+      "message": "",
+      "out": "{\"type\": \"pending-approval\", \"message\": \"\"}"
+    },
+    {
+      "type": "pending-approval",
+      "message": "literal \\u003c and \\u003e and \\u0026 plus <real> & tags",
+      "out": "{\"type\": \"pending-approval\", \"message\": \"literal \\\\u003c and \\\\u003e and \\\\u0026 plus <real> & tags\"}"
+    },
+    {
+      "type": "pending-approval",
+      "message": "astral: 😀 and accented: é",
+      "out": "{\"type\": \"pending-approval\", \"message\": \"astral: \\ud83d\\ude00 and accented: \\u00e9\"}"
+    }
+  ],
+  "load_config": [
+    {
+      "label": "absent",
+      "raw": null,
+      "kind": "ok",
+      "value": {}
+    },
+    {
+      "label": "object",
+      "raw": "{\"notify\": {\"env\": \"dev\"}}",
+      "kind": "ok",
+      "value": {
+        "notify": {
+          "env": "dev"
+        }
+      }
+    },
+    {
+      "label": "empty-object",
+      "raw": "{}",
+      "kind": "ok",
+      "value": {}
+    },
+    {
+      "label": "list",
+      "raw": "[1, 2]",
+      "kind": "exit",
+      "message": "notify-gate: /tmp/ng-config.json must contain a JSON object, got list -- the shape is in the README."
+    },
+    {
+      "label": "string",
+      "raw": "\"not an object\"",
+      "kind": "exit",
+      "message": "notify-gate: /tmp/ng-config.json must contain a JSON object, got str -- the shape is in the README."
+    },
+    {
+      "label": "number",
+      "raw": "7",
+      "kind": "exit",
+      "message": "notify-gate: /tmp/ng-config.json must contain a JSON object, got int -- the shape is in the README."
+    },
+    {
+      "label": "broken",
+      "raw": "{not json",
+      "kind": "exit",
+      "message": "notify-gate: /tmp/ng-config.json is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+    },
+    {
+      "label": "null",
+      "raw": "null",
+      "kind": "exit",
+      "message": "notify-gate: /tmp/ng-config.json must contain a JSON object, got NoneType -- the shape is in the README."
+    }
+  ],
+  "resolve_endpoint": [
+    {
+      "label": "full-dev",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "endpoints": {
+            "dev": {
+              "baseUrl": "http://a",
+              "teamvaultKey": "k1"
+            }
+          }
+        }
+      },
+      "kind": "ok",
+      "value": [
+        "dev",
+        {
+          "baseUrl": "http://a",
+          "teamvaultKey": "k1"
+        },
+        "pending-approval"
+      ]
+    },
+    {
+      "label": "default-env",
+      "config": {
+        "notify": {
+          "endpoints": {
+            "dev": {
+              "baseUrl": "http://b",
+              "teamvaultKey": "k2"
+            }
+          }
+        }
+      },
+      "kind": "ok",
+      "value": [
+        "dev",
+        {
+          "baseUrl": "http://b",
+          "teamvaultKey": "k2"
+        },
+        "pending-approval"
+      ]
+    },
+    {
+      "label": "explicit-type",
+      "config": {
+        "notify": {
+          "env": "prod",
+          "type": "agent-escalation",
+          "endpoints": {
+            "prod": {
+              "baseUrl": "http://c",
+              "teamvaultKey": "k3"
+            }
+          }
+        }
+      },
+      "kind": "ok",
+      "value": [
+        "prod",
+        {
+          "baseUrl": "http://c",
+          "teamvaultKey": "k3"
+        },
+        "agent-escalation"
+      ]
+    },
+    {
+      "label": "null-type",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "type": null,
+          "endpoints": {
+            "dev": {
+              "baseUrl": "http://d",
+              "teamvaultKey": "k4"
+            }
+          }
+        }
+      },
+      "kind": "ok",
+      "value": [
+        "dev",
+        {
+          "baseUrl": "http://d",
+          "teamvaultKey": "k4"
+        },
+        "pending-approval"
+      ]
+    },
+    {
+      "label": "unknown-env",
+      "config": {
+        "notify": {
+          "env": "staging",
+          "endpoints": {
+            "dev": {
+              "baseUrl": "http://e",
+              "teamvaultKey": "k5"
+            }
+          }
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: config has no complete endpoint for env `staging` in /tmp/ng-config.json -- need both baseUrl and teamvaultKey."
+    },
+    {
+      "label": "no-notify",
+      "config": {},
+      "kind": "exit",
+      "message": "notify-gate: no `notify` block in /tmp/ng-config.json and a gate is due -- refusing to skip silently. Add {\"notify\":{\"env\":\"dev\",\"endpoints\":{\"dev\":{\"baseUrl\":\"...\",\"teamvaultKey\":\"...\"}}}} and retry."
+    },
+    {
+      "label": "empty-notify",
+      "config": {
+        "notify": {}
+      },
+      "kind": "exit",
+      "message": "notify-gate: no `notify` block in /tmp/ng-config.json and a gate is due -- refusing to skip silently. Add {\"notify\":{\"env\":\"dev\",\"endpoints\":{\"dev\":{\"baseUrl\":\"...\",\"teamvaultKey\":\"...\"}}}} and retry."
+    },
+    {
+      "label": "null-notify",
+      "config": {
+        "notify": null
+      },
+      "kind": "exit",
+      "message": "notify-gate: no `notify` block in /tmp/ng-config.json and a gate is due -- refusing to skip silently. Add {\"notify\":{\"env\":\"dev\",\"endpoints\":{\"dev\":{\"baseUrl\":\"...\",\"teamvaultKey\":\"...\"}}}} and retry."
+    },
+    {
+      "label": "notify-list",
+      "config": {
+        "notify": [
+          1
+        ]
+      },
+      "kind": "exit",
+      "message": "notify-gate: `notify` in /tmp/ng-config.json must be an object, got list -- the shape is in the README."
+    },
+    {
+      "label": "notify-string",
+      "config": {
+        "notify": "yes"
+      },
+      "kind": "exit",
+      "message": "notify-gate: `notify` in /tmp/ng-config.json must be an object, got str -- the shape is in the README."
+    },
+    {
+      "label": "no-endpoints",
+      "config": {
+        "notify": {
+          "env": "dev"
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: `notify.endpoints` in /tmp/ng-config.json must be an object keyed by env, got NoneType -- the shape is in the README."
+    },
+    {
+      "label": "endpoints-list",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "endpoints": [
+            1
+          ]
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: `notify.endpoints` in /tmp/ng-config.json must be an object keyed by env, got list -- the shape is in the README."
+    },
+    {
+      "label": "missing-base",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "endpoints": {
+            "dev": {
+              "teamvaultKey": "k"
+            }
+          }
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: config has no complete endpoint for env `dev` in /tmp/ng-config.json -- need both baseUrl and teamvaultKey."
+    },
+    {
+      "label": "missing-key",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "endpoints": {
+            "dev": {
+              "baseUrl": "http://f"
+            }
+          }
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: config has no complete endpoint for env `dev` in /tmp/ng-config.json -- need both baseUrl and teamvaultKey."
+    },
+    {
+      "label": "empty-endpoint",
+      "config": {
+        "notify": {
+          "env": "dev",
+          "endpoints": {
+            "dev": {}
+          }
+        }
+      },
+      "kind": "exit",
+      "message": "notify-gate: config has no complete endpoint for env `dev` in /tmp/ng-config.json -- need both baseUrl and teamvaultKey."
+    }
+  ],
+  "teamvault_field": [
+    {
+      "field": "username",
+      "key": "grp/key/field",
+      "kind": "ok",
+      "value": "the-user",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        }
+      ]
+    },
+    {
+      "field": "password",
+      "key": "grp/key/field",
+      "kind": "ok",
+      "value": "the-pass",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        }
+      ]
+    },
+    {
+      "field": "password",
+      "key": "grp/missing",
+      "kind": "exit",
+      "message": "notify-gate: teamvault-cli password failed for key grp/missing: teamvault: key not found: grp/missing",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/missing"
+          ],
+          "stdin": null
+        }
+      ]
+    }
+  ],
+  "publish_unresolvable": {
+    "label": "unresolvable-key",
+    "kind": "exit",
+    "message": "notify-gate: teamvault-cli username failed for key grp/missing: teamvault: key not found: grp/missing",
+    "calls": [
+      {
+        "argv": [
+          "teamvault-cli",
+          "username",
+          "--teamvault-config",
+          "/tmp/ng-teamvault.json",
+          "--teamvault-key=grp/missing"
+        ],
+        "stdin": null
+      }
+    ]
+  },
+  "publish": [
+    {
+      "label": "delivered",
+      "base": "http://core",
+      "kind": "ok",
+      "value": "{\"ok\": true}",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "curl",
+            "-s",
+            "--fail-with-body",
+            "--max-time",
+            "30",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            "{\"type\": \"pending-approval\", \"message\": \"hello\\nworld\"}",
+            "http://core/api/1.0/command/core-notification-v1/notification-publish?sync=true"
+          ],
+          "stdin": "user = \"the-user:the-pass\"\n"
+        }
+      ]
+    },
+    {
+      "label": "http-400",
+      "base": "http://core",
+      "kind": "exit",
+      "message": "notify-gate: publish failed: {\"reason\": \"bad payload\"}",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "curl",
+            "-s",
+            "--fail-with-body",
+            "--max-time",
+            "30",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            "{\"type\": \"pending-approval\", \"message\": \"hello\\nworld\"}",
+            "http://core/api/1.0/command/core-notification-v1/notification-publish?sync=true"
+          ],
+          "stdin": "user = \"the-user:the-pass\"\n"
+        }
+      ]
+    },
+    {
+      "label": "http-500-bodyless",
+      "base": "http://core",
+      "kind": "exit",
+      "message": "notify-gate: publish failed: curl: (22) The requested URL returned error: 500",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "curl",
+            "-s",
+            "--fail-with-body",
+            "--max-time",
+            "30",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            "{\"type\": \"pending-approval\", \"message\": \"hello\\nworld\"}",
+            "http://core/api/1.0/command/core-notification-v1/notification-publish?sync=true"
+          ],
+          "stdin": "user = \"the-user:the-pass\"\n"
+        }
+      ]
+    },
+    {
+      "label": "unreachable",
+      "base": "http://core",
+      "kind": "exit",
+      "message": "notify-gate: publish failed: curl: (7) Failed to connect to core port 80",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "curl",
+            "-s",
+            "--fail-with-body",
+            "--max-time",
+            "30",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            "{\"type\": \"pending-approval\", \"message\": \"hello\\nworld\"}",
+            "http://core/api/1.0/command/core-notification-v1/notification-publish?sync=true"
+          ],
+          "stdin": "user = \"the-user:the-pass\"\n"
+        }
+      ]
+    },
+    {
+      "label": "trailing-slash",
+      "base": "http://core/",
+      "kind": "ok",
+      "value": "{\"ok\": true}",
+      "calls": [
+        {
+          "argv": [
+            "teamvault-cli",
+            "username",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "teamvault-cli",
+            "password",
+            "--teamvault-config",
+            "/tmp/ng-teamvault.json",
+            "--teamvault-key=grp/key/field"
+          ],
+          "stdin": null
+        },
+        {
+          "argv": [
+            "curl",
+            "-s",
+            "--fail-with-body",
+            "--max-time",
+            "30",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            "{\"type\": \"pending-approval\", \"message\": \"hello\\nworld\"}",
+            "http://core//api/1.0/command/core-notification-v1/notification-publish?sync=true"
+          ],
+          "stdin": "user = \"the-user:the-pass\"\n"
+        }
+      ]
+    }
+  ],
+  "missing_binary": {
+    "kind": "exit",
+    "message": "notify-gate: cannot run /nonexistent-notify-gate-binary: [Errno 2] No such file or directory: '/nonexistent-notify-gate-binary' -- is it installed and on PATH?"
+  }
+}

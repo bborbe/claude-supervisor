@@ -12,6 +12,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`/debug/task-index` serves the resume path's lookup counters, so the fix can be proven rather than inferred.** A working index hit allocates almost nothing, so `taskRefIn` reads ZERO pprof samples exactly when the index is doing its job — and a zero-sample window is indistinguishable from one in which no resume happened. Measured 2026-12-12 on 0.458.0: the chain was absent from a 150 s profile while the total had fallen only 3%, which proves nothing either way. `GET /debug/task-index` returns `index_hits` and `scan_fallbacks` behind the same `IsLoopbackListen` gate the pprof surface uses. Change set: `pkg/handler/task_index_stats.go`, `main.go`, `CHANGELOG.md`. Task: a5161b4f-c9d5-47e9-9798-667b87c03ce4
 
+## v0.482.1
+
 - test: add `testdata/wnmsurface/capture.py`, the harness that produces the surface's goldens by calling `scripts/who-needs-me.py` rather than writing expectations by hand. It lands as its own chunk because the file alone is 479 lines — enough on its own to push a code chunk past the auto-reviewer's budget. It reads the committed `wezterm cli list` listing, so it is only runnable once the `WeztermPanes` chunk is merged. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
 ## v0.482.0

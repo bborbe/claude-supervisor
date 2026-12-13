@@ -1,0 +1,38 @@
+{
+  "read_holds": [
+    {
+      "label": "holds-present",
+      "body": "{\"holds\": {\"sess-a\": {\"by\": \"op\"}}}",
+      "out": {
+        "sess-a": {
+          "by": "op"
+        }
+      }
+    },
+    {
+      "label": "no-holds-key",
+      "body": "{\"other\": 1}",
+      "out": {}
+    },
+    {
+      "label": "holds-not-dict",
+      "body": "{\"holds\": [1,2]}",
+      "out": {}
+    },
+    {
+      "label": "top-not-dict",
+      "body": "[1,2]",
+      "out": {}
+    },
+    {
+      "label": "corrupt",
+      "body": "{not json",
+      "out": {}
+    },
+    {
+      "label": "absent-file",
+      "body": null,
+      "out": {}
+    }
+  ]
+}

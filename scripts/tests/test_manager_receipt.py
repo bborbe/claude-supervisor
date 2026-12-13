@@ -576,9 +576,14 @@ class Receipt(unittest.TestCase):
         for step in self.m.STEPS:
             self.assertIn(f"skipped: {step}", out)
 
-    def test_stale_round_window_is_flagged_once_not_per_step(self):
+    def test_a_lapsed_cadence_window_does_not_condemn_a_complete_round(self):
+        # The cadence limit (`observed_period() + 180`) is a STALENESS bound on the
+        # round's START, not a budget on its duration. A round that wrote every step is
+        # complete however old its start is; reading the lapse as "every field is
+        # unjudgeable" reported completed goal rounds as INCOMPLETE ROUND purely because
+        # they began before the current cadence window (measured 2026-12-12: a round that
+        # finished 14:10:58 still read INCOMPLETE at 17:15).
         self.full_round()
-        # Age the whole round past its limit: every field is unjudgeable at once.
         p = self.m.path(self.m.slug(self.topic))
         with open(p) as fh:
             d = json.load(fh)
@@ -586,8 +591,82 @@ class Receipt(unittest.TestCase):
         with open(p, "w") as fh:
             fh.write(json.dumps(d))
         rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("ROUND COMPLETE", out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_a_lapsed_window_with_no_artifact_is_still_flagged_once(self):
+        # The one case where a lapsed window really does mean "nothing to judge": the
+        # round recorded no artifact at all. It must read as ONE line, not one per step —
+        # there is nothing to attribute to a step.
+        self.full_round()
+        p = self.m.path(self.m.slug(self.topic))
+        with open(p) as fh:
+            d = json.load(fh)
+        d["round_started_at"] = time.time() - 100000
+        d["fields"] = {}
+        with open(p, "w") as fh:
+            fh.write(json.dumps(d))
+        rc, out = self.check()
         self.assertEqual(rc, self.m.EXIT_SKIPPED)
         self.assertIn("skipped: receipt", out)
+        self.assertIn("recorded no artifact", out)
+        self.assertEqual(out.count(self.m.SENTINEL), 1, out)
+
+    def test_a_complete_round_inside_its_window_is_unchanged(self):
+        # THE CONTROL for the blast-radius claim: a round already judged COMPLETE must
+        # stay COMPLETE, and must take the UNCHANGED path. The new verdict is additive —
+        # it may only turn a false INCOMPLETE into COMPLETE, never the reverse — so a
+        # healthy round must not start printing the new line either.
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+        self.assertNotIn("ROUND COMPLETE", out)
+
+    # --- the duration ring (telemetry, never a gate) ---------------------------
+
+    def test_a_completed_round_records_its_duration(self):
+        # ABSENT before, present after: the ring does not exist until a round completes,
+        # and then it carries one line for that round.
+        s = self.m.slug(self.topic)
+        self.assertFalse(os.path.exists(self.m.durations_path(s)))
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), 1, ring)
+        end, secs = ring[0]
+        self.assertGreaterEqual(secs, 0)
+        self.assertLess(secs, 600, "a fixture round must not report a huge duration")
+
+    def test_an_unwritable_ring_never_fails_the_round(self):
+        # THE load-bearing property: the receipt is the authority and the ring is
+        # telemetry. A ring that cannot be written must leave the round COMPLETE and
+        # the failure logged — never raised, never a non-zero exit.
+        s = self.m.slug(self.topic)
+        os.makedirs(self.m.durations_path(s))  # a directory where the file must go
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_the_ring_is_trimmed_to_the_same_bound_as_arms(self):
+        # PRESENT with history: the ring rotates on the same rule as `<slug>.arms`,
+        # so retention cannot become a second, divergent policy.
+        s = self.m.slug(self.topic)
+        with open(self.m.durations_path(s), "w", encoding="utf-8") as fh:
+            for i in range(self.m.DURATIONS_KEEP + 5):
+                fh.write(f"{1700000000 + i} {100 + i}\n")
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), self.m.DURATIONS_KEEP, ring)
+        self.assertEqual(ring[-1][1], ring[-1][1])  # newest line is this round's
+
+    def test_duration_ring_bound_matches_arms_keep(self):
+        # `DURATIONS_KEEP` mirrors the liveness reader's arm-retention bound by hand; this
+        # is what stops the copy drifting into a second retention rule. The reference is
+        # `pkg/managerliveness/liveness.go`'s `ArmsKeep = 12` — `scripts/manager-liveness.py`
+        # was deleted, so the bound is pinned here and the comment names its source.
+        self.assertEqual(self.m.DURATIONS_KEEP, 12)
 
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,

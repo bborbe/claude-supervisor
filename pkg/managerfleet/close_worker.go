@@ -129,6 +129,15 @@ type CloseDeps struct {
 	SelfSessionID string
 	// Now is the clock, injected so a test never races the wall.
 	Now time.Time
+	// OperatorStop marks the close as the operator's Stop click, the ONE close that
+	// runs on a non-terminal row.
+	//
+	// Stop ends a live session while its page stays live: a flagged row is reopened
+	// by the next tick, an unflagged one stays closed. Every row a user would Stop
+	// is `in_progress`, so the task gate — which keeps a manager from closing a
+	// parked worker — would refuse every Stop. It stays on every other close, where
+	// a close is a claim that the work is finished.
+	OperatorStop bool
 }
 
 // StanddownMarker writes the deliberate-end marker for one manager.
@@ -152,13 +161,12 @@ type CloseVerdict struct {
 	ExitCode int
 }
 
-// RunClose is the close path's guard sequence.
+// RunClose is the close path's guard sequence, then the close itself.
 //
-// ⚠️ PARTIAL: guards 1-6 of `close-worker.py`'s order — registry resolve, held,
-// not-self, busy, worktree, classify. The live-workers / liveness-unknown guards,
-// the task guards and the close itself are NOT here, so a session that passes
-// every guard returns ExitCode 0 with no close having happened. Callers must not
-// wire this in as the close yet.
+// The guards run in `close-worker.py`'s order — registry resolve, held, not-self,
+// busy, worktree, classify, live workers, task — and a session that passes every
+// one is closed (pane kill, or SIGTERM on the registry pid). The task guards are
+// the single exception, and only for the operator's Stop: see CloseDeps.OperatorStop.
 //
 // The ORDER is the contract: a held session refuses before busy, and busy refuses
 // before the worktree, because each later guard assumes the earlier ones passed.
@@ -272,32 +280,20 @@ func RunClose(
 	// Task guards. The anchor reader filters terminal statuses out, so a hit means
 	// this session's task is still open; an ERROR means the search proved nothing,
 	// which is not the same as "nothing anchors it".
+	//
+	// ⚠️ The operator's Stop is the ONE close that skips them (deps.OperatorStop).
+	// Stop exists to end a live session while its row stays live — a flagged row is
+	// reopened by the next tick, an unflagged one stays closed — so a non-terminal
+	// status is what a Stop expects, not a reason to refuse. The gate stays on every
+	// other close (the park, `/supervisor:close`, the flagged tick's auto-close),
+	// where a close is a claim that the work is finished.
 	unanchored := false
-	if deps.Anchor != nil {
-		carried, complete := deps.Anchor.Sessions(ctx)
-		if !complete {
-			// Absent evidence is not evidence of a finished task — fail closed.
-			return CloseVerdict{Token: TokenTaskUnresolved,
-				Detail:   fmt.Sprintf("no page could be searched for session %s; absence is unproven", sessionID),
-				ExitCode: 1}
+	if deps.Anchor != nil && !deps.OperatorStop {
+		verdict, unanchoredSession := taskGuards(ctx, deps, sessionID)
+		if verdict != nil {
+			return *verdict
 		}
-		if carried[sessionID] {
-			if deps.Anchor.Open(ctx, sessionID) {
-				// The more specific refusal wins over the generic one: a task parked
-				// on an operator gate needs a CARD, not a terminal status.
-				if deps.Anchor.GateUncarded(ctx, sessionID) {
-					return CloseVerdict{Token: TokenGateUncarded,
-						Detail:   fmt.Sprintf("session %s sits on a production-touching gate with no attention card recorded; a close needs a card id or a future defer_date", sessionID),
-						ExitCode: 1}
-				}
-				return CloseVerdict{Token: TokenTaskNotTerminal,
-					Detail:   fmt.Sprintf("session %s still holds a non-terminal task; a close needs a terminal status", sessionID),
-					ExitCode: 1}
-			}
-			// Anchored AND terminal: the task permits the close.
-		} else {
-			unanchored = true
-		}
+		unanchored = unanchoredSession
 	}
 
 	// ⚠️ A `--self` close kills THIS process, so its marker must be written BEFORE
@@ -363,6 +359,42 @@ func RunClose(
 	return CloseVerdict{Lines: lines, ExitCode: 0}
 }
 
+// taskGuards applies the anchor reader's answers to one close.
+//
+// A nil verdict lets the close go on. unanchored reports a COMPLETE search that
+// found no page carrying the session — the success line names that, because
+// "nothing claims this session" is a different fact from "its page is terminal".
+//
+// It is the whole task gate, and the caller runs it for every close except the
+// operator's Stop: see CloseDeps.OperatorStop.
+func taskGuards(
+	ctx context.Context, deps CloseDeps, sessionID string,
+) (verdict *CloseVerdict, unanchored bool) {
+	carried, complete := deps.Anchor.Sessions(ctx)
+	if !complete {
+		// Absent evidence is not evidence of a finished task — fail closed.
+		return &CloseVerdict{Token: TokenTaskUnresolved,
+			Detail:   fmt.Sprintf("no page could be searched for session %s; absence is unproven", sessionID),
+			ExitCode: 1}, false
+	}
+	if !carried[sessionID] {
+		return nil, true
+	}
+	if !deps.Anchor.Open(ctx, sessionID) {
+		return nil, false
+	}
+	// The more specific refusal wins over the generic one: a task parked on an
+	// operator gate needs a CARD, not a terminal status.
+	if deps.Anchor.GateUncarded(ctx, sessionID) {
+		return &CloseVerdict{Token: TokenGateUncarded,
+			Detail:   fmt.Sprintf("session %s sits on a production-touching gate with no attention card recorded; a close needs a card id or a future defer_date", sessionID),
+			ExitCode: 1}, false
+	}
+	return &CloseVerdict{Token: TokenTaskNotTerminal,
+		Detail:   fmt.Sprintf("session %s still holds a non-terminal task; a close needs a terminal status", sessionID),
+		ExitCode: 1}, false
+}
+
 // deliberateEndMarker is `write_deliberate_end_marker()`: the stand-down marker for
 // a session that has a manager REGISTRATION, and nothing for a worker.
 //
@@ -404,6 +436,19 @@ type inProcessCloser struct {
 // closer returned too — so a caller cannot tell the two apart by their contract,
 // only by their speed and by the absence of a Python process.
 func NewInProcessCloser(deps CloseDeps) SessionCloser {
+	return &inProcessCloser{deps: deps}
+}
+
+// NewInProcessStopCloser is NewInProcessCloser for the operator's Stop click: the
+// same guard sequence minus the task gate.
+//
+// It is a separate constructor rather than a per-call argument because the
+// policy belongs to the caller, not to the session: the daemon wires this one
+// into `Stopper`'s Stop path and the plain one everywhere else (the park,
+// `/supervisor:close`, the flagged tick's auto-close). A stop ends a live session
+// on a page that stays live, so a non-terminal status is what it expects.
+func NewInProcessStopCloser(deps CloseDeps) SessionCloser {
+	deps.OperatorStop = true
 	return &inProcessCloser{deps: deps}
 }
 

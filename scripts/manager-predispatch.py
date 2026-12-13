@@ -1065,17 +1065,35 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
     # A `defer_date` crossing `now` is a live input too (see `defer_replay_reason`), and it
     # is named rather than folded into `live_stable` so the predicate can say WHICH row's
     # defer moved instead of only that something did.
+    #
+    # ⚠️ **An absent stored set is NOT a movement of every live row.** A subject whose
+    # record was never written (the topic tier, until it gained a `--save` leg) has
+    # `stored_deferred = None`; diffing `None` against the live set yields the WHOLE live
+    # set, so the message read as one real change per deferred row, every tick, forever —
+    # measured 2026-12-12 on `trading-strategy-factory`: 11 `defer moved for` lines on a
+    # tree whose defers were all still in the future. The verdict stays NOT-FROZEN
+    # (fail-open: one sweep, self-healed by the next `--save`), but the REASON names the
+    # missing record once instead of inventing movement. The same branch covers a record
+    # written before the field existed, which the save path heals on its own write.
     stored_deferred = snapshot["prev"].get("deferred")
+    deferred_known = isinstance(stored_deferred, list)
     deferred_now = sorted(
         deferred_names(tracked, datetime.fromtimestamp(now).astimezone())
     )
     deferred_stable = (
-        isinstance(stored_deferred, list)
-        and sorted(str(n) for n in stored_deferred) == deferred_now
+        deferred_known and sorted(str(n) for n in stored_deferred) == deferred_now
     )
-    stored_deferred = stored_deferred if isinstance(stored_deferred, list) else []
-    deferred_moved = sorted(set(deferred_now) ^ set(stored_deferred))
+    deferred_moved = (
+        sorted(set(deferred_now) ^ set(stored_deferred)) if deferred_known else []
+    )
     defer_map = {t.get("name"): t.get("defer_date") for t in tracked if t.get("name")}
+    # `load_state` answers `{}` for both an absent file and an unparseable one, so the two
+    # must be told apart here — reporting a corrupt record as "no stored record" is the
+    # same misdiagnosis this change removes one layer down. `load_stored` already draws
+    # that line; this is the predicate's copy of it.
+    record_path = state_path(subject)
+    record_present = bool(snapshot["prev"])
+    record_unreadable = not record_present and os.path.exists(record_path)
     return {
         "frozen": bool(digest_stable and not asks and live_stable and deferred_stable),
         "tracked": len(tracked),
@@ -1086,6 +1104,13 @@ def frozen_tree(vault: str, subject: str, now: float | None = None,
         "live_stable": live_stable,
         "digest_stable": digest_stable,
         "render_current": render_current,
+        # Both halves of "can this record be diffed at all", so `predicate` can say
+        # *missing record* (or *unreadable one*) rather than reporting a diff it never had
+        # a baseline for.
+        "record_present": record_present,
+        "record_unreadable": record_unreadable,
+        "deferred_known": deferred_known,
+        "state_path": record_path,
         "deferred_moved": deferred_moved,
         "defer_map": defer_map,
         "now": now,
@@ -1114,14 +1139,35 @@ def predicate(vault: str, subject: str) -> int:
         )
         return 0
     why = []
-    if not v.get("digest_stable"):
+    if not v.get("record_present"):
+        # Name the missing record once. The per-name movement lines below are derived from
+        # a diff against a stored set that does not exist, so printing them would invent
+        # one real change per deferred row — the failure this branch removes. An
+        # unreadable record is a different fact from an absent one: `load_state` answers
+        # `{}` for both, and calling a corrupt record "absent" is the same misdiagnosis.
+        if v.get("record_unreadable"):
+            why.append(
+                f"the stored record at {v.get('state_path')} is unreadable (corrupt or "
+                "not JSON) — nothing to diff against"
+            )
+        else:
+            why.append(
+                f"no stored record at {v.get('state_path')} — nothing to diff against "
+                "(first run for this subject, or its tier never saves)"
+            )
+    elif not v.get("digest_stable"):
         why.append(
             "digest differs (a classification input moved: status, phase, defer_date, "
             "blocked_by, liveness, stuck, hold or membership)"
         )
+    if v.get("record_present") and not v.get("deferred_known"):
+        why.append(
+            "the stored record carries no deferred set (written before that field) — "
+            "cannot say which defers moved"
+        )
     if v["open_asks"]:
         why.append(f"{len(v['open_asks'])} open asked-of-you")
-    if not v["live_stable"]:
+    if not v["live_stable"] and v.get("record_present"):
         why.append(
             "the stored sweep's live inputs moved (death, stuck, hold, parked, defer or membership)"
         )
@@ -1254,24 +1300,26 @@ def _session_identity():
     return _IDENTITY
 
 
-_DECLARED_WAIT = None
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run gate has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-def _declared_wait():
-    """Import declared-wait.py — the shared `⏰ Ends:` reader.
-
-    ⚠️ **Shared, not re-derived.** `agents/manager-drive.md:134` forbids *"a fourth
-    definition of 'idle'"*, and `scripts/fleet-board.py` reads the same slot through this
-    same module. A private copy here would be exactly the drift that rule names.
-    """
-    global _DECLARED_WAIT
-    if _DECLARED_WAIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-        spec = importlib.util.spec_from_file_location("declared_wait", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _DECLARED_WAIT = mod
-    return _DECLARED_WAIT
+def _read_declared_wait_ids(state_dir):
+    """The live `⏰ Ends:` ids from the shipped reader, one call per run."""
+    env = dict(os.environ)
+    env["ATTENTION_STATE_DIR"] = state_dir
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--json"],
+        capture_output=True, text=True, env=env, timeout=120,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return set(json.loads(out.stdout or "[]"))
 
 
 _DEFER_DATE = None
@@ -1347,7 +1395,7 @@ def declared_wait_ids():
     """
     global _DECLARED_WAIT_IDS
     if _DECLARED_WAIT_IDS is None:
-        _DECLARED_WAIT_IDS = _declared_wait().declared_wait_ids(state_dir=FEED_DIR)
+        _DECLARED_WAIT_IDS = _read_declared_wait_ids(FEED_DIR)
     return _DECLARED_WAIT_IDS
 
 
@@ -3268,6 +3316,100 @@ def derive_verdict_names(parsed, index: dict[str, str], *, strict: bool = True):
     return out, None, renamed
 
 
+def staged_classification_divergence(subject: str) -> tuple[str | None, str]:
+    """-> (reason, reading). reason set => the store has not folded in what was staged.
+
+    ⚠️ **This compares CONTENT, never timestamps, and that is the whole design.** A
+    no-change tick writes nothing: `--save` reports `SAVED no-change` and `recorded_at`
+    keeps the value from the last tick the digest moved, because `recorded_at` is an
+    *identity* ("when the digest last changed"), not a freshness value — the compare path
+    says so itself ("a quiet subject's `recorded_at` ALWAYS predates the caller's scan —
+    not because it is stale, but because it is an identity that froze"). The sweep reader,
+    meanwhile, re-stages `<slug>.buckets.json` on **every** tick it runs. So on a steady
+    subject the staged file is always newer than `recorded_at`, and an
+    `artifact_mtime > recorded_at` check would fire on every quiet tick — re-sweeping
+    forever, the exact cost the digest narrowing exists to remove.
+
+    What actually diverges is the classification itself: the store's `bucket_sets` against
+    the `<slug>.buckets.json` staged beside it. Equal means the store holds what this tick
+    computed; unequal means a tick staged a classification that was never folded in — the
+    2026-12-11 shape, where the round printed the store's `ready-to-start 0` while a fresh
+    file held five, and the drive leg then held the whole batch at clause (0)(b).
+
+    The bucket half only, deliberately. It is the half clause (0) gates on, and it is the
+    half that carries no render-time marker; the table's own currency is already `--save`'s
+    guard when a save runs.
+
+    Fail-open on the two states where there is nothing to compare: no store yet (the next
+    sweep writes one) and no staged classification (the reader did not run, so this tick
+    staged nothing). Both return `(None, …)` — the same direction every other unreadable
+    state in this script takes.
+    """
+    path = state_path(subject)
+    if not os.path.exists(path):
+        return None, "no store yet — nothing to compare against"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            stored = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"store unreadable ({exc}) — cannot compare"
+    if not isinstance(stored, dict):
+        return None, "store is not an object — cannot compare"
+    staged_from = buckets_path(subject)
+    if not os.path.exists(staged_from):
+        return None, "no staged classification this tick"
+    try:
+        with open(staged_from, encoding="utf-8") as fh:
+            staged = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        # The write door (`--write-buckets`) already refuses an unreadable set, so this is
+        # a file that arrived some other way. Report it as a divergence rather than a clean
+        # read: a staging file that cannot be parsed is not evidence of agreement.
+        return (
+            f"staged classification unreadable ({exc})",
+            f"staged: {staged_from} (unreadable)",
+        )
+    if not isinstance(staged, dict):
+        return "staged classification is not an object", f"staged: {staged_from}"
+    stored_sets = stored.get("bucket_sets")
+    if stored_sets is None:
+        # A record written before the bucket half existed, or one whose save carried none.
+        # A staged classification beside it is unambiguously unfolded.
+        return (
+            "the store holds no bucket half",
+            f"staged {sum(len(v) for v in staged.values() if isinstance(v, list))} names "
+            f"against a store with none · recorded_at "
+            f"{stored.get('recorded_at') or 'unstated'}",
+        )
+    if stored_sets == staged:
+        return (
+            None,
+            f"store and staged classification agree — "
+            f"{sum(len(v) for v in staged.values() if isinstance(v, list))} names across "
+            f"{len(staged)} buckets · recorded_at {stored.get('recorded_at') or 'unstated'}",
+        )
+    # Name the buckets that disagree, with both counts, rather than one aggregate number: a
+    # row moving between two buckets nets to zero in a total and would read as agreement.
+    moved = []
+    for name in sorted(set(stored_sets) | set(staged)):
+        was = stored_sets.get(name)
+        now = staged.get(name)
+        was_n = len(was) if isinstance(was, list) else None
+        now_n = len(now) if isinstance(now, list) else None
+        if was_n != now_n or (
+            isinstance(was, list) and isinstance(now, list) and was != now
+        ):
+            moved.append(
+                f"{name} {was_n if was_n is not None else 'absent'}"
+                f"→{now_n if now_n is not None else 'absent'}"
+            )
+    return (
+        f"staged classification differs from the store's in {len(moved)} bucket(s)",
+        f"{' · '.join(moved)} · recorded_at "
+        f"{stored.get('recorded_at') or 'unstated'}",
+    )
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="manager pre-dispatch change gate")
     ap.add_argument("--subject", required=True, help="goal or topic name")
@@ -3347,6 +3489,17 @@ def main(argv: list[str]) -> int:
             "decision"
         ),
     )
+    mode.add_argument(
+        "--staged-divergence",
+        action="store_true",
+        help=(
+            "compare the staged per-bucket classification against the store's own "
+            "`bucket_sets` — by CONTENT, never by mtime, because a no-change tick freezes "
+            "`recorded_at` while the reader re-stages every tick. Exit 10 when the store "
+            "has not folded in what was staged, 0 when it agrees or when there is nothing "
+            "to compare (no store, no staged file)"
+        ),
+    )
     ap.add_argument(
         "--heal",
         action="store_true",
@@ -3355,6 +3508,19 @@ def main(argv: list[str]) -> int:
             "membership when the caller's set is a strict subset of it (the "
             "`caller-scan-suspect` shape) and only then; every other shape is reported, "
             "never written"
+        ),
+    )
+    ap.add_argument(
+        "--payload",
+        metavar="PATH",
+        default="",
+        help=(
+            "with --save: read the rendered table from PATH instead of "
+            "`payload_path(subject)`. The topic tier renders into "
+            "`~/.claude/state/manager-receipts/<slug>.sweep`, a different store from the "
+            "goal tier's `<slug>.table`, so without this the topic tier could not save at "
+            "all — its record was never written, and the frozen-tree predicate then diffed "
+            "every tick against nothing"
         ),
     )
     ap.add_argument(
@@ -3910,14 +4076,34 @@ def main(argv: list[str]) -> int:
             )
         return EXIT_WRITE_OK
 
+    if args.staged_divergence:
+        # Ahead of `evaluate()` on purpose: this answers a question about the STORE, not
+        # about the tree, so it must be readable on a tick the gate would answer FROZEN —
+        # and a round that gates itself into not sweeping still needs to know that the
+        # classification it is about to print was never folded in. Running the gate first
+        # would also let an unresolvable subject mask a store that is perfectly readable.
+        divergence, reading = staged_classification_divergence(args.subject)
+        if divergence:
+            print(f"DIVERGENT {divergence}")
+            print(f"  {reading}")
+            return EXIT_DIVERGENT
+        print(f"CONSISTENT {reading}")
+        return EXIT_NOCHANGE
+
     changed, reason, payload, stored_table = evaluate(args.vault, args.subject)
 
     if args.save:
+        # The payload is the render's own artifact, so its path is the caller's to name
+        # when the tier renders somewhere else: the goal tier writes `payload_path()`, the
+        # topic tier writes `manager-receipts/<slug>.sweep`. Defaulting keeps every
+        # existing caller unchanged; naming one is what lets a tier that never saved start
+        # saving (and thus lets its predicate ever answer FROZEN).
+        payload_file = args.payload or payload_path(args.subject)
         table = read_stdin_bounded()
         if table is None:
             print(
                 f"refusing to wait on stdin: no EOF within {STDIN_WAIT_SECONDS} s. `--save` "
-                f"reads the payload the render wrote ({payload_path(args.subject)}), so it "
+                f"reads the payload the render wrote ({payload_file}), so it "
                 "does not need a table on stdin — re-run it with `< /dev/null`, or with no "
                 "redirect at all.",
                 file=sys.stderr,
@@ -3942,9 +4128,10 @@ def main(argv: list[str]) -> int:
         if table.strip():
             print(
                 "refusing a table on stdin: `--save` reads the payload the render wrote "
-                f"({payload_path(args.subject)}) so the record is dated from its mtime, not "
-                "from save time. Write the table with `--write-payload`, then re-run "
-                "`--save` with no stdin.",
+                f"({payload_file}) so the record is dated from its mtime, not "
+                "from save time. Write the table to that path with `--write-payload` — "
+                "when the render wrote somewhere else, name that file with `--payload` — "
+                "then re-run `--save` with no stdin.",
                 file=sys.stderr,
             )
             return EXIT_USAGE
@@ -3952,13 +4139,13 @@ def main(argv: list[str]) -> int:
         # refuses rather than clobbering a good snapshot.
         rendered_at = None
         try:
-            with open(payload_path(args.subject), encoding="utf-8") as fh:
+            with open(payload_file, encoding="utf-8") as fh:
                 table = fh.read()
         except OSError:
             table = ""
         else:
             rendered_at = (
-                datetime.fromtimestamp(os.path.getmtime(payload_path(args.subject)))
+                datetime.fromtimestamp(os.path.getmtime(payload_file))
                 .astimezone()
                 .isoformat(timespec="seconds")
             )
@@ -3992,7 +4179,7 @@ def main(argv: list[str]) -> int:
         if staged and not payload_shares_tracked_name(table, staged):
             print(
                 "⛔ PAYLOAD wrong-subject — the payload at "
-                f"{payload_path(args.subject)} shares no name with the staged tracked set "
+                f"{payload_file} shares no name with the staged tracked set "
                 f"for {args.subject!r}; refusing to save a record whose table belongs to "
                 "another subject. The snapshot is left unchanged.",
                 file=sys.stderr,

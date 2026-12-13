@@ -98,7 +98,9 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	}
 
 	out = append(out, legacyNeedCards(cfg.FeedDir, covered)...)
-	return openGateRecords(out), nil
+	gc := GateContext{TaskStatus: taskStatusFromCloser(ctx, cfg)}
+	gc.Panes = openPanes(out, gc)
+	return openGateRecords(out, gc), nil
 }
 
 // sortedEvents returns the event-log records in a stable item-id order.
@@ -149,10 +151,10 @@ func legacyNeedCards(feedDir string, covered map[string]bool) []FeedRecord {
 }
 
 // openGateRecords keeps only records IsOpenGate accepts.
-func openGateRecords(records []FeedRecord) []FeedRecord {
+func openGateRecords(records []FeedRecord, gc GateContext) []FeedRecord {
 	out := make([]FeedRecord, 0, len(records))
 	for _, rec := range records {
-		if IsOpenGate(rec) {
+		if IsOpenGate(rec, gc) {
 			out = append(out, rec)
 		}
 	}

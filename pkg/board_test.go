@@ -61,8 +61,11 @@ type fakeBoardStore struct {
 	attempts []string
 	// carriers records the carrier of each recorded attempt, so a spec can assert
 	// the reason suffix (`:park-gone`) rather than only the outcome.
-	carriers  []string
-	targets   []string
+	carriers []string
+	targets  []string
+	// reasons records each attempt's own words, so a spec can assert WHICH
+	// condition fired rather than only that one did.
+	reasons   []string
 	openCalls int
 	answers   []string
 	// answerRequestIDs records the request id each close named, so a spec can
@@ -108,10 +111,12 @@ func (s *fakeBoardStore) RecordAttempt(
 	carrier string,
 	outcome string,
 	targetSession string,
+	reason string,
 ) error {
 	s.attempts = append(s.attempts, itemID+"="+outcome)
 	s.carriers = append(s.carriers, carrier)
 	s.targets = append(s.targets, targetSession)
+	s.reasons = append(s.reasons, reason)
 	return nil
 }
 
@@ -231,7 +236,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 		// ⚠️ A producer runs many parks over its life. A card answering an earlier
 		// gate must never settle the current one, and the current-park lookup alone
 		// is a producer-level join that cannot tell them apart.
-		ginkgo.It("refuses a card that names a gate other than the current park", func() {
+		ginkgo.It("refuses a card that names a gate other than the current park — park-gone reason and expired outcome", func() {
 			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
 			item := permissionItem("")
 			item.RequestID = "req-old"
@@ -242,8 +247,14 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			// The arm knows which condition fired, so it must say so — an empty
+			// reason is what the handler turns into "reported failed without a
+			// reason", the placeholder this change exists to stop producing.
+			gomega.Expect(store.reasons).To(gomega.HaveLen(1))
+			gomega.Expect(store.reasons[0]).To(gomega.Equal(
+				"answer names gate req-old but the current park is req-1"))
 		})
 
 		ginkgo.It("settles a card that names the current gate", func() {
@@ -263,7 +274,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.targets).To(gomega.Equal([]string{"session-1"}))
 		})
 
-		ginkgo.It("records a terminal park-gone attempt when the owner holds no park", func() {
+		ginkgo.It("records a terminal park-gone attempt when the owner holds no park — park-gone reason and expired outcome", func() {
 			// The park the card answers is gone: the session exists here but holds
 			// no question. A silent drop is indistinguishable from an answer no
 			// carrier tried, so the refusal must be recorded.
@@ -277,8 +288,9 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
 		})
 
 		ginkgo.It("stays silent when the session is not this process's", func() {
@@ -429,7 +441,7 @@ var _ = ginkgo.Describe("board delivery", func() {
 
 			gomega.Expect(err).ToNot(gomega.HaveOccurred())
 			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
-			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=failed"}))
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
 			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
 		})
 	})
@@ -783,6 +795,56 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.attempts).To(gomega.BeEmpty())
 			gomega.Expect(watching).To(gomega.HaveKey("item-1"))
 		})
+
+		// ⚠️ A card whose gate is not the current park can never settle it, and
+		// the store keeps serving it as open, so tick re-added it on every pass.
+		// Without a budget the arm re-delivered it forever: measured 2026-12-11,
+		// two stale cards wrote 68 lines in 5 s and the daemon log reached 1 GB.
+		ginkgo.It("refuses a card naming another park at most MaxParkRefusals times, then marks it terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			item := permissionItem("")
+			item.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals+3; i++ {
+				watching := map[string]string{}
+				delivery.tick(context.Background(), watching)
+				gomega.Expect(watching).To(gomega.BeEmpty())
+			}
+
+			gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+			gomega.Expect(store.attempts).To(gomega.HaveLen(MaxParkRefusals))
+			gomega.Expect(store.carriers[0]).To(gomega.Equal("claude-wrapper:board:park-gone"))
+		})
+
+		// The budget is per item id: a terminal card must not stop a fresh one
+		// from being watched.
+		ginkgo.It("keeps watching a fresh card after another is marked terminal", func() {
+			supervisor := &boardSupervisor{sessions: []Session{*parkedSession("headless")}}
+			stale := permissionItem("")
+			stale.ItemID = "item-old"
+			stale.RequestID = "req-old"
+			store := &fakeBoardStore{items: []BoardItem{stale}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < MaxParkRefusals; i++ {
+				delivery.tick(context.Background(), map[string]string{})
+			}
+
+			store.items = append(store.items, BoardItem{
+				ItemID:          "item-new",
+				State:           "open",
+				AnswerMechanism: "permission",
+				ProducerID:      "session-1",
+				Payload:         "Bash: ls -la",
+			})
+			watching := map[string]string{}
+			delivery.tick(context.Background(), watching)
+
+			gomega.Expect(watching).To(gomega.HaveKey("item-new"))
+			gomega.Expect(watching).ToNot(gomega.HaveKey("item-old"))
+		})
 	})
 })
 
@@ -984,15 +1046,17 @@ var _ = ginkgo.Describe("boardStore", func() {
 
 		store := NewBoardStore(server.URL, nil)
 		gomega.Expect(store.RecordAttempt(
-			context.Background(), "item-1", "claude-wrapper:board:park-gone", "failed", "session-1",
+			context.Background(), "item-1", "claude-wrapper:board:park-gone", "expired", "session-1",
+			"park gone — owner holds no park",
 		)).To(gomega.Succeed())
 
 		gomega.Expect(method).To(gomega.Equal(http.MethodPost))
 		gomega.Expect(path).To(gomega.Equal("/api/1.0/attention/item-1/attempt"))
 		gomega.Expect(got).To(gomega.Equal(map[string]string{
 			"carrier":        "claude-wrapper:board:park-gone",
-			"outcome":        "failed",
+			"outcome":        "expired",
 			"target_session": "session-1",
+			"reason":         "park gone — owner holds no park",
 		}))
 	})
 

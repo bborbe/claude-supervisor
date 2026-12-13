@@ -61,7 +61,7 @@ same count as `headless=<H>` on its payload header and counts line.
 
 ## The closer dialects
 
-A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `drive-unverifiable.py` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
+A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `claude-wrapper drive-unverifiable` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
 
 | dialect | shape | who writes it |
 |---|---|---|
@@ -69,6 +69,8 @@ A closer is recognised by **where its line starts**, never by containment — a 
 | standalone declaration | a line beginning `⏰ Ends: …` | a clock-bound wait |
 | condensed closer | a `📌` line that ALSO carries a state token (`🟢` `🟡` `🔴` `🔵` `⚪`) or an `⏰ Ends:` — `📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` | a manager that puts the state inline and emits no `👤 You:` line |
 | resume block | `Open decision: …` — the only one of the four `/vault-cli:post-compact` labels that can ask anything | every session that compacts |
+
+⚠️ **A `review:` closer asks for a verdict on an artefact that already exists — it never hands the operator work.** A closer that asks the operator to produce something (play a level, export a file, judge each item of a batch) is not a `review:` line: that work is its own `role: human` row, named in the closer rather than carried by it. The three ways to ask and their order: [`attention-and-delegation.md`](attention-and-delegation.md) § 4.
 
 ⚠️ **A bare `📌 Task: …` anchor line is NOT a closer.** It is on every session and names the task rather than what the session waits on; matching it would class every row `ask` and suppress every real escalation.
 
