@@ -1,0 +1,225 @@
+{
+  "ansi": [
+    {
+      "name": "plain",
+      "plain": "just text",
+      "raw": "just text",
+      "visible_is_dim": false
+    },
+    {
+      "name": "dim-sgr2",
+      "plain": "suggestion",
+      "raw": "\u001b[0;2msuggestion\u001b[0m",
+      "visible_is_dim": true
+    },
+    {
+      "name": "bold-sgr1",
+      "plain": "heading",
+      "raw": "\u001b[1mheading\u001b[0m",
+      "visible_is_dim": false
+    },
+    {
+      "name": "mixed",
+      "plain": "dim then plain",
+      "raw": "\u001b[0;2mdim\u001b[0m then plain",
+      "visible_is_dim": false
+    },
+    {
+      "name": "dim-then-bold",
+      "plain": "ab",
+      "raw": "\u001b[0;2ma\u001b[0m\u001b[1mb\u001b[0m",
+      "visible_is_dim": false
+    },
+    {
+      "name": "reset-only",
+      "plain": "after reset",
+      "raw": "\u001b[0mafter reset",
+      "visible_is_dim": false
+    },
+    {
+      "name": "empty",
+      "plain": "",
+      "raw": "",
+      "visible_is_dim": false
+    }
+  ],
+  "installed": [
+    {
+      "body": {
+        "plugins": {
+          "supervisor@claude-supervisor": [
+            {
+              "installPath": "/c/supervisor/0.469.0"
+            }
+          ]
+        }
+      },
+      "name": "valid",
+      "version": "0.469.0"
+    },
+    {
+      "body": {
+        "plugins": {
+          "supervisor@claude-supervisor": [
+            {
+              "installPath": "/c/supervisor/0.468.1/"
+            }
+          ]
+        }
+      },
+      "name": "trailing-slash",
+      "version": "0.468.1"
+    },
+    {
+      "body": {
+        "plugins": {
+          "other@market": [
+            {
+              "installPath": "/c/other/1.0.0"
+            }
+          ]
+        }
+      },
+      "name": "no-entry",
+      "version": null
+    },
+    {
+      "body": {
+        "plugins": {}
+      },
+      "name": "empty-plugins",
+      "version": null
+    },
+    {
+      "body": {
+        "plugins": {
+          "supervisor@claude-supervisor": [
+            {
+              "installPath": ""
+            }
+          ]
+        }
+      },
+      "name": "empty-install-path",
+      "version": null
+    },
+    {
+      "body": null,
+      "name": "missing-file",
+      "version": null
+    },
+    {
+      "body": "<malformed>",
+      "name": "malformed-json",
+      "version": null
+    }
+  ],
+  "markers": [
+    {
+      "name": "newest-by-mtime-not-version",
+      "pids": [
+        1001
+      ],
+      "result": [
+        "0.114.1",
+        2000.0
+      ],
+      "versions": [
+        "0.9.0@1000",
+        "0.114.1@2000"
+      ]
+    },
+    {
+      "name": "no-marker-for-pid",
+      "pids": [
+        9999
+      ],
+      "result": null,
+      "versions": []
+    }
+  ],
+  "panes": [
+    {
+      "composer_line": "\u276f ",
+      "name": "empty-composer",
+      "pane_is_ready": true,
+      "text": "output\n\u276f \n"
+    },
+    {
+      "composer_line": "\u276f \u001b[0;2mcontinue\u001b[0m",
+      "name": "dim-suggestion",
+      "pane_is_ready": true,
+      "text": "output\n\u276f \u001b[0;2mcontinue\u001b[0m\n"
+    },
+    {
+      "composer_line": "\u276f fix the bug",
+      "name": "typed-text",
+      "pane_is_ready": false,
+      "text": "output\n\u276f fix the bug\n"
+    },
+    {
+      "composer_line": null,
+      "name": "no-composer",
+      "pane_is_ready": false,
+      "text": "output\nnothing here\n"
+    },
+    {
+      "composer_line": "\u276f ",
+      "name": "echoed-prompt-above",
+      "pane_is_ready": true,
+      "text": "\u276f earlier command\noutput\n\u276f \n"
+    },
+    {
+      "composer_line": "\u276f typed",
+      "name": "last-line-wins",
+      "pane_is_ready": false,
+      "text": "\u276f \noutput\n\u276f typed\n"
+    }
+  ],
+  "sgr": [
+    {
+      "escape": "\u001b[0m",
+      "name": "reset",
+      "sgr_attrs": [
+        0
+      ]
+    },
+    {
+      "escape": "\u001b[0;2m",
+      "name": "dim",
+      "sgr_attrs": [
+        0,
+        2
+      ]
+    },
+    {
+      "escape": "\u001b[1m",
+      "name": "bold",
+      "sgr_attrs": [
+        1
+      ]
+    },
+    {
+      "escape": "\u001b[1;2m",
+      "name": "dim-bold",
+      "sgr_attrs": [
+        1,
+        2
+      ]
+    },
+    {
+      "escape": "\u001b[38;5;240m",
+      "name": "fg-colour",
+      "sgr_attrs": [
+        5,
+        38,
+        240
+      ]
+    },
+    {
+      "escape": "plain",
+      "name": "not-an-escape",
+      "sgr_attrs": []
+    }
+  ]
+}
