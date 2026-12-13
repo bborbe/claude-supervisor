@@ -84,7 +84,7 @@ and still reads `skip | not a store item`, so the tab-gate rule is unchanged. Me
 2026-11-29: 231 of 239 `rule=tier-manager` gates in a 15 h window were never checked by any
 answerer, every one of them skipped as `not a store item`.
 
-**The dedup ledger** (`~/.claude/state/gate-answer/<self-sid>.json`): a feed re-arm re-emits
+**The dedup ledger** (`$XDG_STATE_HOME/claude-supervisor/gate-answer/<self-sid>.json`): a feed re-arm re-emits
 every still-open gate, so without it each re-arm dispatches the answerer again for a card it
 already judged — or already left for the operator. Every item that reached `answerable` or
 `escalate` is recorded on first check and is `skip` for its lifetime after that; a `skip`
@@ -140,6 +140,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 WRAPPER = os.environ.get("CLAUDE_WRAPPER_URL", "http://localhost:18090").rstrip("/")
 STATE_ROOT = os.path.realpath(os.path.expanduser("~/.claude/state"))
+#: This service's own state root. The records that moved there stay confined to one of the
+#: two roots, so an override can never point a write at `~/.claude/settings.json`.
+SERVICE_STATE_ROOT = os.path.realpath(os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state", "claude-supervisor",
+)))
 
 
 def confined(env_name, default):
@@ -153,12 +158,17 @@ def confined(env_name, default):
     if not value:
         return default
     real = os.path.realpath(os.path.expanduser(value))
-    return real if real == STATE_ROOT or real.startswith(STATE_ROOT + os.sep) else default
+    for root in (STATE_ROOT, SERVICE_STATE_ROOT):
+        if real == root or real.startswith(root + os.sep):
+            return real
+    return default
 
 
 HOLDS = confined("SUPERVISOR_SESSION_HOLDS", os.path.expanduser("~/.claude/state/session-holds.json"))
 TIMEOUT = float(os.environ.get("ATTENTION_STORE_TIMEOUT", "3"))
-LEDGER_DIR = confined("SUPERVISOR_GATE_ANSWER_DIR", os.path.expanduser("~/.claude/state/gate-answer"))
+LEDGER_DIR = confined("SUPERVISOR_GATE_ANSWER_DIR", os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state", "claude-supervisor", "gate-answer",
+)))
 
 #: A Claude session id. `--self` names a file under `LEDGER_DIR`, so anything else is refused
 #: before it reaches a path — `../../settings` would otherwise name `~/.claude/settings.json`.
