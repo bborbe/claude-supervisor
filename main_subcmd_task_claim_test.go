@@ -40,6 +40,10 @@ type taskClaimCase struct {
 	Stderr       string          `json:"stderr"`
 	Exit         int             `json:"exit"`
 	LedgerAfter  json.RawMessage `json:"ledger_after"`
+	// HeldOut marks the one case the replay SKIPS, so DoD3's live invocation is the
+	// first time the port meets it. Without it every case in the suite was written
+	// against the same fixture the code was written from.
+	HeldOut bool `json:"held_out"`
 }
 
 // loadTaskClaimCases decodes the sixteenth-batch fixture file.
@@ -80,7 +84,15 @@ func claimedAtFromLedger(ledgerAfter json.RawMessage) string {
 
 var _ = ginkgo.Describe("task-claim parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
+		replayed := 0
 		for _, test := range loadTaskClaimCases() {
+			if test.HeldOut {
+				// ⚠️ Skipped on purpose: DoD3 runs it live. A case that is in both the
+				// suite and the fixture it was written from proves nothing about
+				// generalisation.
+				continue
+			}
+			replayed++
 			ledgerPath := filepath.Join(ginkgo.GinkgoT().TempDir(), "task-claims.json")
 			if len(test.Seed) > 0 && string(test.Seed) != "null" {
 				gomega.Expect(os.WriteFile(ledgerPath, test.Seed, 0o600)).To(gomega.Succeed())
@@ -143,6 +155,9 @@ var _ = ginkgo.Describe("task-claim parity", func() {
 			gomega.Expect(json.Unmarshal(test.LedgerAfter, &expected)).To(gomega.Succeed())
 			gomega.Expect(actual).To(gomega.Equal(expected), test.Name+": ledger")
 		}
+		// A fixture that is entirely held out would pass this spec while testing
+		// nothing; the count is the guard.
+		gomega.Expect(replayed).To(gomega.BeNumerically(">", 10))
 	})
 
 	ginkgo.It("registers the helper", func() {
