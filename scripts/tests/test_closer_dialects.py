@@ -115,7 +115,7 @@ class DialectAgreement(unittest.TestCase):
         """
         line = wnm.closer_from_transcript(self.transcript(CONDENSED))
         self.assertEqual(
-            wnm._declared_wait().ends_text(line),
+            wnm.ends_text(line),
             "either PR's reviewDecision turning APPROVED or a task file's Status: "
             "leaving in_progress",
         )

@@ -815,13 +815,40 @@ def classify_busy(groups, window, wrote):
     return None
 
 
-def _declared_wait():
-    """Import declared-wait.py -- the one `⏰ Ends:` reader (hyphenated filename)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-    spec = importlib.util.spec_from_file_location("declared_wait", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+#: The declared-wait reader's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run read has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def latest_clock(text):
+    """The latest ISO clock the slot names, as epoch seconds, or None.
+
+    Read through the shipped reader rather than re-parsed here: the bare-date,
+    offset and local-time rules are the reader's, and a second copy is the drift
+    the module docstring names.
+    """
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--latest-clock", text],
+        capture_output=True, text=True, timeout=60,
+    )
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    return float(out.stdout.strip())
+
+
+def declared_wait_record(sid, now):
+    """One session's declared-wait record, or None -- the reader's own `None`."""
+    out = subprocess.run(
+        [CLAUDE_WRAPPER, "declared-wait", "--check", sid, "--now", str(now)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if out.returncode != 0:
+        raise RuntimeError("declared-wait refused: %s" % (out.stderr or "").strip())
+    return json.loads(out.stdout or "null")
 
 
 def wait_state(sid, now):
@@ -836,8 +863,7 @@ def wait_state(sid, now):
     carry a copy).
     """
     try:
-        mod = _declared_wait()
-        record = mod.wait_record(sid, now=now.timestamp())
+        record = declared_wait_record(sid, now.timestamp())
     except Exception:
         return None
     if not record:
@@ -846,7 +872,7 @@ def wait_state(sid, now):
     began = record.get("ts")
     expected = None
     try:
-        clock = mod._latest_clock(record.get("ends") or "")
+        clock = latest_clock(record.get("ends") or "")
         if clock is not None and began is not None and clock > began:
             expected = int(clock - began)
             if state == "WAITING-OK" and (now.timestamp() - began) > WAIT_SLACK * expected:
