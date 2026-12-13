@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.485.0
 
 - feat: **`box-table.py` deleted — the renderer's Python is gone, all three SC3 probes pass.** Probe 1 has **0 executable `python3 … box-table.py` calls** (the 56 surviving mentions are comments, prose, historical `prompts/completed/` and the deliberately-frozen `testdata/sweepgate/reference/` copy); probe 2 raises `FileNotFoundError` naming the missing path; probe 3 has **0** dynamic importers. Twelve doc invocations now name `claude-wrapper box-table`; `test_manager_receipt` and `test_fleet_board` render through the subcommand or the frozen reference; `manager-receipt`'s dead `box_table()` loader is removed. ⚠️ **`docs/sweep-output.md` corrected:** `claude-wrapper box-table --help` exits **0 with no output**, where the Python died with `KeyError: 'header'` — a silent success is worse than a loud failure, so the doc now says so. Task: a3d179d2-9cbf-4a94-9b18-ee4b60565f27
 
