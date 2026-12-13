@@ -415,3 +415,37 @@ func TestCrashedUnreadableStateDirExitsTwo(t *testing.T) {
 		t.Fatalf("a refused run must not read as a clean fleet: %q", out.String())
 	}
 }
+
+// TestCrashedRowsDefaultIsNotNil pins the wiring the production caller relies on:
+// main_crashed_managers.go passes no Rows, so a nil default reaches every subject
+// lookup and refuses every run — the command would silently never card anything.
+func TestCrashedRowsDefaultIsNotNil(t *testing.T) {
+	if crashedRowsOrDefault(nil) == nil {
+		t.Fatal("a nil Rows must default to the vault-api client")
+	}
+	explicit := &fakeVaultTaskRows{}
+	if got := crashedRowsOrDefault(explicit); got != explicit {
+		t.Fatal("an explicit Rows must be used as given")
+	}
+}
+
+// TestCrashedRowCacheListsOncePerKind pins the fan-out fix: a scan over N records
+// asks the index for the same vault N times without the memo.
+func TestCrashedRowCacheListsOncePerKind(t *testing.T) {
+	inner := &fakeVaultTaskRows{byKind: map[string]map[string][]VaultAPIRow{
+		"goal":  {"test": {{Title: "A Goal", Vault: "test"}}},
+		"topic": {"test": {{Title: "A Topic", Vault: "test"}}},
+	}}
+	cache := newCrashedRowCache(inner)
+	for i := 0; i < 3; i++ {
+		if _, err := cache.ListVault(context.Background(), "goal", "test"); err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if _, err := cache.ListVault(context.Background(), "topic", "test"); err != nil {
+			t.Fatalf("list: %v", err)
+		}
+	}
+	if len(inner.calls) != 2 {
+		t.Fatalf("expected one list per kind, got %d: %v", len(inner.calls), inner.calls)
+	}
+}

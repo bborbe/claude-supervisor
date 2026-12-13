@@ -143,7 +143,13 @@ func RunCrashedManagers(
 		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 		return 2
 	}
-	scanned, legacy, err := crashedScan(ctx, cfg.Rows, vault, vaultName, stateDir, probes)
+	// ⚠️ The default is applied HERE, not by the caller. `main_crashed_managers.go`
+	// passes no Rows, so a scan that did not default would hand a nil reader to
+	// every subject lookup and refuse every run — the command would silently never
+	// card a crashed manager.
+	scanned, legacy, err := crashedScan(
+		ctx, crashedRowsOrDefault(cfg.Rows), vault, vaultName, stateDir, probes,
+	)
 	if err != nil {
 		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 		return 2
@@ -179,11 +185,73 @@ func crashedVaultName(
 		return "", errors.Wrap(ctx, err, "list the configured vaults")
 	}
 	for _, candidate := range listed {
-		if crashedAbs(candidate.Path) == root {
+		// Symlink-resolved on both sides: a vault configured through `~` or a
+		// symlinked Obsidian path and a flag given as the real path are the same
+		// vault, and a string compare would refuse a run that should work.
+		if crashedRealPath(candidate.Path) == crashedRealPath(root) {
 			return candidate.Name, nil
 		}
 	}
 	return "", errors.Errorf(ctx, "no configured vault has root %s", root)
+}
+
+// crashedRealPath is the absolute, symlink-resolved form of path. It falls back to
+// the absolute form when the path cannot be resolved, which is the comparison the
+// caller had before rather than an error.
+func crashedRealPath(path string) string {
+	abs := crashedAbs(path)
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+// crashedRowsOrDefault returns rows, or the local vault-api client when the caller
+// supplied none.
+//
+// The default lives here rather than in each caller because the only production
+// caller passes none: a nil reader reaches every subject lookup and refuses the
+// whole run, so a missed default is invisible except as "crashed-managers always
+// refuses".
+func crashedRowsOrDefault(rows VaultTaskRows) VaultTaskRows {
+	if rows != nil {
+		return rows
+	}
+	return VaultAPIClientFromEnv(DefaultVaultAPIURL)
+}
+
+// crashedRowCache answers one scan's row lookups from a per-(kind, vault) memo.
+//
+// A scan evaluates one subject per cadence record and asks the index for the same
+// vault each time, so without this a scan over N records issues N identical
+// vault-scoped lists. The memo is per RUN, never shared across runs: the whole
+// point of reading the index is that a later run sees a page that changed.
+type crashedRowCache struct {
+	inner VaultTaskRows
+	memo  map[string][]VaultAPIRow
+}
+
+// newCrashedRowCache wraps inner for one scan.
+func newCrashedRowCache(inner VaultTaskRows) *crashedRowCache {
+	return &crashedRowCache{inner: inner, memo: map[string][]VaultAPIRow{}}
+}
+
+// ListVault serves the memo, filling it on a miss. An outage is never cached: the
+// next subject must be able to report it rather than read a stored empty set.
+func (c *crashedRowCache) ListVault(
+	ctx context.Context,
+	kind, vault string,
+) ([]VaultAPIRow, error) {
+	key := kind + "/" + vault
+	if rows, ok := c.memo[key]; ok {
+		return rows, nil
+	}
+	rows, err := c.inner.ListVault(ctx, kind, vault)
+	if err != nil {
+		return nil, err
+	}
+	c.memo[key] = rows
+	return rows, nil
 }
 
 // crashedScan enumerates the records and evaluates every attributed subject.
@@ -197,9 +265,10 @@ func crashedScan(
 	if err != nil {
 		return nil, 0, err
 	}
+	cache := newCrashedRowCache(rows)
 	out := make([]CrashedManagersRow, 0, len(pairs))
 	for _, pair := range pairs {
-		row, err := crashedEvaluate(ctx, rows, vault, vaultName, pair.branch, pair.base, probes)
+		row, err := crashedEvaluate(ctx, cache, vault, vaultName, pair.branch, pair.base, probes)
 		if err != nil {
 			return nil, 0, err
 		}
