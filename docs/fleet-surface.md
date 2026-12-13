@@ -216,7 +216,9 @@ answers about a program no session binds (see § The MCP server binary).
 The plugin-version question above is about `commands/*.md`. This is a second, independent one:
 **does the binary serving the MCP port match a released tag of its own repo?**
 
-The server is `/Users/bborbe/.local/bin/claude-wrapper`, listening on `127.0.0.1:18090`. Every
+The server is `/opt/homebrew/bin/claude-wrapper` (the Homebrew cask's symlink — never a
+hand-built copy in `~/.local/bin`, which sits ahead of Homebrew on PATH and silently shadows
+it), listening on `127.0.0.1:18090`. Every
 policy decision a session makes comes from it, and nothing checked whether it matched a
 release: measured 2026-11-20 it ran `v0.45.2-0.20261120032107-c84c80e5ee16` — a Go
 **pseudo-version**, i.e. built from a commit carrying no release tag — while
@@ -237,7 +239,7 @@ the tag named), `divergent` (both versions quoted, the gap counted from the rele
 
 ```
 MCP SERVER VERSION: divergent
-  binary:   /Users/bborbe/.local/bin/claude-wrapper (pid 13094, port 18090)
+  binary:   /opt/homebrew/bin/claude-wrapper (pid 13094, port 18090)
   running:  v0.45.2-0.20261120032107-c84c80e5ee16 (pseudo-version, commit c84c80e5ee16)
   released: v0.48.0
   gap:      3 release(s) behind
