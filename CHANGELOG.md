@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.482.1
+## Unreleased
 
 - feat: **`scripts/drive-ledger.py` is ported to `claude-wrapper drive-ledger` and deleted.** `pkg/driveledger` carries the whole store: the canonical and legacy shapes normalised to one, the `read`/`merge` subcommands, the `SUPERVISOR_DRIVE_LEDGER` override, the pid-suffixed tmp plus rename, and the sidecar flock across the read-modify-write. Arguments, stdout and exit codes are identical — `pkg/driveledger/testdata/parity.jsonl` holds 29 cases captured from the Python before deletion (both shapes, both-at-once, corrupt/empty/top-level-array refusals, every verdict class, the qualified `asleep-until:` tail, the streak coercions, and five merge writes with their post-merge bytes), and the test replays every one against the Go command, including the non-ASCII `ensure_ascii` and unescaped-HTML output shapes. `agents/fleet-drive.md` names the new command for both the read and the write; `scripts/drive-retained.py` and `scripts/drive-unverifiable.py` read through it (absolute `~/.local/bin/claude-wrapper` default, `CLAUDE_WRAPPER_BIN` override, Python-stub seam kept for tests), and `check drive-ledger-writes` now keys on the command and its Go home rather than the deleted script. The Python test that exercised the merge refuses now drives the built binary. Change set: `pkg/driveledger/`, `main_subcmd_drive_ledger.go`, `pkg/check/drive_ledger_writes.go`, `agents/fleet-drive.md`, `scripts/drive-retained.py`, `scripts/drive-unverifiable.py`, `scripts/tests/test_drive_unverifiable.py`, `scripts/drive-ledger.py`, `scripts/tests/test_drive_ledger.py`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: ef54a79e-3636-4b4d-b8e9-e9ee2137fa20
+
+## v0.482.1
+
 - test: add `testdata/wnmsurface/capture.py`, the harness that produces the surface's goldens by calling `scripts/who-needs-me.py` rather than writing expectations by hand. It lands as its own chunk because the file alone is 479 lines — enough on its own to push a code chunk past the auto-reviewer's budget. It reads the committed `wezterm cli list` listing, so it is only runnable once the `WeztermPanes` chunk is merged. Task: b4b92eb0-3495-45a6-b130-8ccb9765b7ee
 
 ## v0.482.0
