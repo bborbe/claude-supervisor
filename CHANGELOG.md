@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.476.0
 
 - feat: **the spawn-cap census reads the ledger's identity projection instead of the whole array.** `IdentityRows` now requests `?fields=session_id,agent_id,role,mode,cwd,label` (new `LedgerIdentityPath`), so the server sends six fields per row rather than all twenty-six — `result` alone is 75.39 % of the 22 MB body, and the six identity fields are 9.48 % of it (measured 2026-12-12 on 9 019 rows). The narrow DECODE shipped earlier and saved nothing on the wire, because the request still asked for everything; this changes the request. The fallback to `Rows` is untouched, so a server without the projection still answers the census. Change set: `pkg/ledger_identity.go`, `pkg/ledger_identity_path_test.go`, `CHANGELOG.md`. Task: 0fde53e7-63c9-456e-a6dd-ee6dcd85f799
 
