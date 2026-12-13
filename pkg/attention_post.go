@@ -49,6 +49,16 @@ func NewAttentionPoster(baseURL string, client *http.Client) AttentionPoster {
 	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
 }
 
+// NewAttentionCloser creates a closer over the attention store — the same client
+// NewAttentionPoster builds, exposed through the Close-only interface so a
+// caller that only withdraws cards does not hold the Post surface.
+func NewAttentionCloser(baseURL string, client *http.Client) AttentionCloser {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
+}
+
 type attentionPoster struct {
 	baseURL string
 	client  *http.Client

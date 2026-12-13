@@ -1,0 +1,85 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+type boardCloseRecorder struct {
+	closed []string
+}
+
+func (r *boardCloseRecorder) Close(_ context.Context, itemID string) error {
+	r.closed = append(r.closed, itemID)
+	return nil
+}
+
+var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
+	ginkgo.It("closes an exited own worker's card and leaves a foreign and a live one open", func() {
+		dir, err := os.MkdirTemp("", "board-close-*")
+		gomega.Expect(err).To(gomega.BeNil())
+		defer func() { _ = os.RemoveAll(dir) }()
+
+		own := "11111111-1111-4111-8111-111111111111"
+		foreign := "22222222-2222-4222-8222-222222222222"
+		live := "33333333-3333-4333-8333-333333333333"
+		// Only the own session has a record under this daemon's root.
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, own), 0o700)).To(gomega.Succeed())
+		gomega.Expect(
+			os.WriteFile(filepath.Join(dir, own, "record.json"), []byte("{}"), 0o600),
+		).To(gomega.Succeed())
+
+		closer := &boardCloseRecorder{}
+		delivery := &BoardDelivery{
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: live}}},
+			SessionDir: func(id string) string { return filepath.Join(dir, id) },
+			CardCloser: closer,
+		}
+		items := []BoardItem{
+			{ItemID: "own-card", State: "open", ProducerID: own, AnswerMechanism: "permission"},
+			{ItemID: "foreign-card", State: "open", ProducerID: foreign, AnswerMechanism: "permission"},
+			{ItemID: "live-card", State: "open", ProducerID: live, AnswerMechanism: "permission"},
+		}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(closer.closed).To(gomega.Equal([]string{"own-card"}))
+	})
+
+	ginkgo.It("resolves a relayed card's subject through LivenessRef, not ProducerID", func() {
+		dir, err := os.MkdirTemp("", "board-close-*")
+		gomega.Expect(err).To(gomega.BeNil())
+		defer func() { _ = os.RemoveAll(dir) }()
+
+		worker := "44444444-4444-4444-8444-444444444444"
+		relayingManager := "55555555-5555-4555-8555-555555555555"
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, worker), 0o700)).To(gomega.Succeed())
+		gomega.Expect(
+			os.WriteFile(filepath.Join(dir, worker, "record.json"), []byte("{}"), 0o600),
+		).To(gomega.Succeed())
+
+		closer := &boardCloseRecorder{}
+		delivery := &BoardDelivery{
+			// The relaying manager is still live; the worker is not.
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: relayingManager}}},
+			SessionDir: func(id string) string { return filepath.Join(dir, id) },
+			CardCloser: closer,
+		}
+		items := []BoardItem{{
+			ItemID: "relayed-card", State: "open",
+			ProducerID: relayingManager, LivenessRef: "owner:" + worker, AnswerMechanism: "permission",
+		}}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(closer.closed).To(gomega.Equal([]string{"relayed-card"}))
+	})
+})

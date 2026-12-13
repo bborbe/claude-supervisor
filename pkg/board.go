@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -312,6 +313,14 @@ type BoardDelivery struct {
 	// IdleCheck is how often the park set is re-examined without an HTTP read.
 	IdleCheck time.Duration
 	Carrier   string
+	// SessionDir resolves a session id to its state directory under THIS daemon's
+	// own root. Nil disables the exited-worker close: without it the arm cannot
+	// tell an exited own worker from a foreign daemon's park, and guessing would
+	// close another daemon's card — the defect this close exists to remove.
+	SessionDir func(id string) string
+	// CardCloser withdraws a card whose worker exited with the park unanswered.
+	// Nil disables the exited-worker close.
+	CardCloser AttentionCloser
 	// mu guards refusals and terminal. tick runs on one goroutine, but the
 	// question-park path reaches deliver through runAsync, so the maps are shared.
 	mu sync.Mutex
@@ -409,6 +418,10 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		log.Printf("board delivery: the store is unreadable, parks keep their own timeout: %v", err)
 		return
 	}
+	// A park whose worker exited with no answer leaves a card nobody can settle:
+	// close it here, on the same tick, so the store stops serving a gate whose
+	// session is gone.
+	d.closeExitedWorkerCards(ctx, items)
 	for _, item := range items {
 		if item.AnswerMechanism == "permission" || item.AnswerMechanism == "message" {
 			// A card the arm already refused MaxParkRefusals times names a gate
@@ -444,6 +457,48 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 			continue
 		}
 		delete(watching, itemID)
+	}
+}
+
+// closeExitedWorkerCards closes a card whose subject session this daemon spawned
+// and which has since exited, leaving the park unanswered.
+//
+// ⚠️ Only a session with a record under THIS daemon's own session root may be
+// closed. A card's subject absent from Supervisor.List is either exited (ours)
+// or foreign (another daemon's), and the fleet-wide ledger cannot tell them
+// apart. The per-session record dir — written at spawn — is the discriminator; a
+// foreign daemon's park has no record here and is left open.
+func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []BoardItem) {
+	if d.SessionDir == nil || d.CardCloser == nil || d.Supervisor == nil {
+		return
+	}
+	live, err := d.Supervisor.List(ctx)
+	if err != nil {
+		// An unreadable session list is "cannot tell", never "everyone exited".
+		return
+	}
+	liveIDs := make(map[string]struct{}, len(live))
+	for _, session := range live {
+		liveIDs[session.ID] = struct{}{}
+	}
+	for _, item := range items {
+		subject := subjectSessionID(item)
+		if subject == "" || answeredCard(item) {
+			continue
+		}
+		if _, ok := liveIDs[subject]; ok {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); err != nil {
+			// No record under this daemon's root: another daemon's park, or a
+			// session that never lived here. Never close it.
+			continue
+		}
+		if err := d.CardCloser.Close(ctx, item.ItemID); err != nil {
+			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, err)
+			continue
+		}
+		log.Printf("board delivery: item %s closed — worker %s exited with the park open", item.ItemID, subject)
 	}
 }
 
