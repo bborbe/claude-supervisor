@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.478.0
 
 <<<<<<< HEAD
 - feat: **`pkg/sweepgate` reads every goal and topic page through the index, so it opens no page rooted at a configured vault outside tests.** `topicRow` and `goalRow` read the page for a checkbox tally, and `ResolveSubject` stat-ed two candidate paths and read the topic page for its `page_type` and its `## Goals` section; all four SC1 probes now return empty, as does a direct sweep for a `24 Goals/`, `23 Topics/` or `25 Tasks/` path. `GET /api/v1/pages/{path}` serves the whole file, so the three body reads go through it, and subject existence comes from the index's goal and topic listings instead of a stat — which also drops the `page_type` conjunct, a second definition of a rule the index owns applied at the cost of a page read per subject. This removes the DISK read, not the frontmatter parse: `/pages/{path}` returns raw markdown, so `render.go` and `snapshot.go` still split the fence themselves, and the goal's "zero direct frontmatter parsing" is deliberately NOT claimed here — that is what keeps the typed `/content` route justified. `readOptionalErr` and `DeclaredMembers` are deleted (dead and caller-less respectively). A missing `23 Topics/` folder is an empty listing; an unreachable index still errors. Change set: `pkg/sweepgate/{snapshot,shared,render,armed,prepare,task}.go`, `pkg/{vaultapi_client,subject_source_vaultapi}.go`, `pkg/sweepgatetest/`, `pkg/managerfleet/census.go`, `pkg/handler/sweep_test.go`, `CHANGELOG.md`. Task: c41fca9e-3a90-4d8e-a865-fd4afbed2bdc
