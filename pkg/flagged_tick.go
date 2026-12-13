@@ -612,12 +612,13 @@ type FlaggedTick struct {
 	// abstention rather than leaving it to be read forever.
 	abstained   string
 	abstainedAt time.Time
-	// openableMu guards the openable route's row-set cache below. GET
-	// /api/1.0/openable is polled per request by the fleet's managers, and each
-	// request used to run the tick's whole read — one ListAll per kind — so a
-	// single manager polling once a minute re-downloaded the vault every minute.
-	// The cache bounds that to one read per openableCacheTTL and is held across the
-	// read, so concurrent requests share one download rather than racing.
+	// openableMu guards the openable route's row set below. GET /api/1.0/openable
+	// is polled per board request, and each request used to run the tick's whole
+	// read — one ListAll per kind — so every poll re-downloaded the vault.
+	// publishOpenableRows stores the set each tick decided on, and the route serves
+	// that; only a set older than two tick intervals falls back to a read. The
+	// mutex is held across that fallback, so concurrent requests share one
+	// download rather than racing.
 	openableMu   sync.Mutex
 	openableRows []FlaggedRow
 	openableAt   time.Time
@@ -1552,6 +1553,11 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// recently-spawned guard end instead of holding the row for its full window.
 	taskLive := t.taskSessionLiveness(ctx)
 	now := t.now()
+	// The read-only Openable route serves THIS tick's row set, so a board poll
+	// costs no vault read and is never staler than one tick. Publishing before
+	// the decision pass is deliberate: the route reports the rows the tick was
+	// handed, and its own per-row gate decides what it would do with them.
+	t.publishOpenableRows(snap.Rows, now)
 	// halted is the fleet-level refusal that ended this tick's opening pass. It
 	// is a reason string, not a bool, because the rows it leaves behind are still
 	// recorded — as unconsidered — so the buckets add up to Considered.
