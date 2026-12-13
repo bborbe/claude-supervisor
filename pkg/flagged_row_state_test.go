@@ -184,7 +184,7 @@ var _ = ginkgo.Describe("row state", func() {
 
 		ginkgo.It("print every state on the line, including a zero", func() {
 			gomega.Expect(formatRowStateCounts(RowStateCounts{Running: 3, Broken: 0})).
-				To(gomega.Equal("running=3,waiting-on-operator=0,waiting=0,gone=0,broken=0"))
+				To(gomega.Equal("running=3,waiting-on-operator=0,waiting=0,absent=0,gone=0,broken=0"))
 		})
 	})
 
@@ -737,7 +737,11 @@ var _ = ginkgo.Describe("row state", func() {
 			}
 		}
 
-		ginkgo.It("classifies a progress-stalled row as gone, not broken", func() {
+		// A stall clock cannot clear on a session that no longer exists, so it is not
+		// a reason to keep the row shut: the tick opens it, and the row reads
+		// `absent`. What the original fix bought — not `broken` — still holds; the
+		// state is now the openable one rather than `gone`.
+		ginkgo.It("classifies a progress-stalled row whose store is gone as absent, not broken", func() {
 			tick := existingRootTick()
 			result := &FlaggedTickResult{
 				Skipped: []string{"gone-session-1: " + reasonProgressStalled},
@@ -749,9 +753,9 @@ var _ = ginkgo.Describe("row state", func() {
 
 			gomega.Expect(entries).To(gomega.HaveLen(1))
 			// The wire values, not the constants: this spec must compile and fail on
-			// the pre-change code, where `gone` / `session-store-gone` do not exist
+			// the pre-change code, where `absent` / `session-store-gone` do not exist
 			// yet. A constant here would make the red a compile error instead.
-			gomega.Expect(string(entries[0].State)).To(gomega.Equal("gone"))
+			gomega.Expect(string(entries[0].State)).To(gomega.Equal("absent"))
 			gomega.Expect(entries[0].Reason).To(gomega.Equal("session-store-gone"))
 		})
 
@@ -795,6 +799,67 @@ var _ = ginkgo.Describe("row state", func() {
 			gomega.Expect(entries).To(gomega.HaveLen(1))
 			gomega.Expect(entries[0].State).To(gomega.Equal(RowStateWaiting))
 			gomega.Expect(entries[0].Reason).To(gomega.Equal(reasonBlocked))
+		})
+
+		// A hold that only a vanished session produces is not a reason to keep the
+		// row shut: the tick can open it, so the row reads `absent`, not `gone`.
+		// The wire value is asserted literally so this spec fails on the pre-change
+		// code, where the state does not exist.
+		ginkgo.It("classifies a resume-churn row whose store is gone as absent, not gone", func() {
+			tick := existingRootTick()
+			result := &FlaggedTickResult{
+				Skipped: []string{"gone-session-1: " + reasonResumeChurn},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{goneRow()}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(string(entries[0].State)).To(gomega.Equal("absent"))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal("session-store-gone"))
+		})
+
+		// The row the operator's flag is about: a flagged topic whose session is gone
+		// and which nothing else holds. It was never opened before this change
+		// because the store-gone read required a hold reason to fire, so the row fell
+		// through to the broken default — a reading that named nothing the tick could
+		// act on.
+		ginkgo.It("classifies a flagged topic row with no session store as absent", func() {
+			tick := existingRootTick()
+			row := FlaggedRow{
+				Vault:     "personal",
+				Kind:      "topic",
+				Name:      "a-topic",
+				SessionID: "gone-topic-1",
+				Flag:      true,
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{row}, &FlaggedTickResult{}, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(string(entries[0].State)).To(gomega.Equal("absent"))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal("session-store-gone"))
+		})
+
+		// The control: a row held for a reason of its own stays `gone`. Reopening an
+		// unattributable flag would not move it, so the absent session is not what
+		// holds the row.
+		ginkgo.It("keeps a row that cannot be opened gone when its store is gone", func() {
+			tick := existingRootTick()
+			result := &FlaggedTickResult{
+				Refused: []string{"gone-session-1: " + RefusalProvenanceUnrecorded},
+			}
+
+			entries := tick.classifyRowStates(
+				context.Background(), []FlaggedRow{goneRow()}, result, time.Now(),
+			)
+
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(string(entries[0].State)).To(gomega.Equal("gone"))
+			gomega.Expect(entries[0].Reason).To(gomega.Equal("session-store-gone"))
 		})
 
 		ginkgo.It("never calls a row with no recorded session gone", func() {
