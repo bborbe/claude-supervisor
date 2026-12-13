@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -122,5 +123,47 @@ var _ = ginkgo.Describe("the reset I/O helpers", func() {
 		quoted := filepath.Join(dir, "q.md")
 		gomega.Expect(os.WriteFile(quoted, []byte("---\ntitle: x\n---\n# Progress\nstatus: completed\n"), 0o644)).To(gomega.BeNil())
 		gomega.Expect(reset.TaskStatus(quoted)).To(gomega.BeEmpty(), "a status in Progress is not the task's state")
+	})
+})
+
+var _ = ginkgo.Describe("the digest reset", func() {
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+
+	ginkgo.It("reports an absent digest without writing", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		lines, err := reset.ResetDigest(dir, "Some Topic", "private-personal", false, now)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(lines).To(gomega.HaveLen(2))
+		gomega.Expect(lines[1]).To(gomega.ContainSubstring("first-run full sweep"))
+	})
+
+	ginkgo.It("resets the digest and keeps busy_since", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := reset.DigestPath(dir, "Some Topic", "private-personal")
+		gomega.Expect(reset.WriteJSON(path, map[string]any{
+			"digest":     "old-digest",
+			"busy_since": map[string]any{"a": 1, "b": 2},
+		})).To(gomega.BeNil())
+
+		lines, err := reset.ResetDigest(dir, "Some Topic", "private-personal", false, now)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(lines).To(gomega.HaveLen(3))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("old-digest"))
+		gomega.Expect(lines[2]).To(gomega.ContainSubstring("(2 entries)"))
+
+		data := reset.ReadJSON(path)
+		gomega.Expect(data["digest"]).To(gomega.Equal("reset-2026-12-13T18:00:00+00:00"))
+		gomega.Expect(data["busy_since"]).NotTo(gomega.BeNil(), "busy_since must be kept")
+	})
+
+	ginkgo.It("does not write on a dry run but reports the same value", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := reset.DigestPath(dir, "Some Topic", "private-personal")
+		gomega.Expect(reset.WriteJSON(path, map[string]any{"digest": "old"})).To(gomega.BeNil())
+
+		lines, err := reset.ResetDigest(dir, "Some Topic", "private-personal", true, now)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(lines[1]).To(gomega.ContainSubstring("dry-run, not written"))
+		gomega.Expect(reset.ReadJSON(path)["digest"]).To(gomega.Equal("old"), "a dry run must not write")
 	})
 })
