@@ -233,7 +233,7 @@ reading compares that build's module version against `gh -R bborbe/claude-wrappe
 A probe reading `git describe` in a checkout answers what the *tree* says and never touches what
 the *process* loaded.
 
-**`scripts/mcp-version-gap.py` is the probe.** Three states, never two — `agreement` (gap `0`,
+**`claude-wrapper mcp-version-gap` is the probe.** Three states, never two — `agreement` (gap `0`,
 the tag named), `divergent` (both versions quoted, the gap counted from the release list), and
 `unread` (a failed `lsof` / `go` / `gh`, with its reason). Exit `0` / `1` / `2` follow the state.
 

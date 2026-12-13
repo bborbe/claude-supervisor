@@ -456,6 +456,25 @@ func (c HTTPVaultAPIClient) ListVault(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
+	// `/topics` serves no `vault` filter: it answers 400 unknown_filter, which the
+	// flagged tick logged as `spawn-refused: resolve the topic page` and then opened
+	// no session. Read the unfiltered list and scope it here. The filter must stay
+	// inside this method rather than move to the caller: the keepalive topic lister
+	// takes this same call and stamps the vault it is iterating onto every row it
+	// receives, so an unscoped list would label one vault's topics as another's.
+	// Every row carries its own `vault`, so the scoping is exact.
+	if kind == "topic" {
+		if err := c.get(ctx, segment, &payload); err != nil {
+			return nil, err
+		}
+		out := make([]VaultAPIRow, 0, len(payload.Items))
+		for _, row := range payload.Items {
+			if row.Vault == vault {
+				out = append(out, row)
+			}
+		}
+		return out, nil
+	}
 	if err := c.get(ctx, segment+"?vault="+url.QueryEscape(vault), &payload); err != nil {
 		return nil, err
 	}
