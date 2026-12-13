@@ -334,3 +334,35 @@ func Teardown(
 	}
 	return results
 }
+
+// ClassifyClose is the verdict and detail for one `close-worker.py` run.
+//
+// ⚠️ **`unanchored-closed` is its own verdict even on exit 0.** A close that succeeded without a
+// task anchor is not the same event as an ordinary close, and folding it into `closed` would hide
+// the fact that the session had no row to tick.
+//
+// ⚠️ **The detail is the FIRST line, and the fallback runs stdout → stderr.** A close that
+// reports only on stderr would otherwise render an empty detail, which reads as a silent success.
+func ClassifyClose(stdout, stderr string, exitCode int, dryRun bool) (verdict, detail string) {
+	text := strings.TrimSpace(stdout)
+	if text == "" {
+		text = strings.TrimSpace(stderr)
+	}
+	first := ""
+	if text != "" {
+		first = strings.SplitN(text, "\n", 2)[0]
+	}
+	if exitCode == 0 {
+		if strings.HasPrefix(first, "unanchored-closed") {
+			return "unanchored-closed", first
+		}
+		if dryRun {
+			return "would-close", first
+		}
+		return "closed", first
+	}
+	if first == "" {
+		return "error", first
+	}
+	return strings.Fields(first)[0], first
+}

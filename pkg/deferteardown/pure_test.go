@@ -253,3 +253,26 @@ var _ = ginkgo.Describe("the teardown", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the close verdict", func() {
+	ginkgo.It("keeps unanchored-closed apart from an ordinary close", func() {
+		v, d := deferteardown.ClassifyClose("unanchored-closed s1\n", "", 0, false)
+		gomega.Expect(v).To(gomega.Equal("unanchored-closed"))
+		gomega.Expect(d).To(gomega.Equal("unanchored-closed s1"))
+
+		v, _ = deferteardown.ClassifyClose("closed s1\n", "", 0, false)
+		gomega.Expect(v).To(gomega.Equal("closed"))
+		v, _ = deferteardown.ClassifyClose("closed s1\n", "", 0, true)
+		gomega.Expect(v).To(gomega.Equal("would-close"), "a dry run never reports closed")
+	})
+
+	ginkgo.It("reads the detail from stderr when stdout is empty", func() {
+		v, d := deferteardown.ClassifyClose("", "task-not-terminal s1\nmore\n", 1, false)
+		gomega.Expect(v).To(gomega.Equal("task-not-terminal"))
+		gomega.Expect(d).To(gomega.Equal("task-not-terminal s1"), "first line only")
+
+		v, d = deferteardown.ClassifyClose("", "", 2, false)
+		gomega.Expect(v).To(gomega.Equal("error"))
+		gomega.Expect(d).To(gomega.BeEmpty())
+	})
+})
