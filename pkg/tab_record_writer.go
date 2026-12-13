@@ -36,7 +36,7 @@ const (
 	DefaultTabRepostInterval = 30 * time.Second
 
 	// childTokenPath is attention-controller's token-binding route.
-	childTokenPath = "/api/1.0/attention-child-token"
+	childTokenPath = "/api/1.0/attention-child-token" //nolint:gosec // a route path, not a credential
 )
 
 // TabRecordBinder mints and binds a record token for a session this daemon did

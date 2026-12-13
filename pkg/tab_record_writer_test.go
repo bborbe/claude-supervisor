@@ -115,8 +115,9 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		writeTabFile(heartbeatDir, "tab-1.json",
 			`{"session_id":"tab-1","state":"idle","at":"2026-12-13T09:41:12.000000Z"}`)
 		gomega.Eventually(func() []ObservedRecord {
-			out := []ObservedRecord{}
-			for _, post := range writer.snapshot() {
+			posts := writer.snapshot()
+			out := make([]ObservedRecord, 0, len(posts))
+			for _, post := range posts {
 				out = append(out, post.record)
 			}
 			return out
