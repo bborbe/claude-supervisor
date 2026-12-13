@@ -5,66 +5,48 @@
 package pkg
 
 import (
-	"os"
-	"path/filepath"
+	"context"
+	stderrors "errors"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// TestTopicCeilingCountsCanDisagree records where the deleted
-// `fleet-board.py --manager-count` and the Go `countManagersByKind` can return
-// DIFFERENT numbers for the same moment. Happy-path agreement is not evidence,
-// so the cases below are the ones that matter.
-//
-// The goal manager ruled the Go-native port on 2026-12-10: a Go binary that
-// execs Python leaves the Python file alive, so the faithful port could never
-// satisfy the deletion criterion. The consequence is recorded here rather than
-// absorbed, because the two sources read different stores:
-//
-//   - `fleet-board.py --manager-count` classified LIVE SESSIONS by `role`.
-//   - `countManagersByKind` counts spawn-LEDGER rows.
-//
-// | Case                                              | Board | Ledger | Verdict before | Verdict now |
-// |---------------------------------------------------|-------|--------|----------------|-------------|
-// | Manager opened by hand, outside the wrapper        |  1    |   0    | refused at cap | ADMITS      |
-// | Ledger row whose session died, not yet reaped      |  0    |   1    | admitted       | REFUSES     |
-// | Manager started before the ledger existed          |  1    |   0    | refused at cap | ADMITS      |
-// | Ordinary wrapper-spawned manager                   |  n    |   n    | agrees         | agrees      |
-//
-// Rows 1 and 3 are the same defect seen twice: the board counted a manager the
-// ledger never saw. Row 2 is the mirror — a stale ledger row the board had
-// already stopped counting. Both directions change a real admission decision,
-// which is why they are stated rather than tuned away.
-var _ = ginkgo.Describe("topic ceiling count divergence", func() {
-	ginkgo.It("keeps the page gate in Go and execs no script", func() {
-		// The port's observable contract: the ceiling reads the page itself.
-		dir := ginkgo.GinkgoT().TempDir()
-		topics := filepath.Join(dir, topicCeilingTopicsDir)
-		gomega.Expect(os.MkdirAll(topics, 0o755)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(
-			filepath.Join(topics, "T.md"), []byte("---\npage_type: topic\n---\n"), 0o644,
-		)).To(gomega.Succeed())
+// The topic ceiling's page test moved from a directory scan to the vault index,
+// so what used to be asserted against a temp directory is now asserted against
+// rows. The three cases that mattered are kept, restated against the new source:
+// the answer is the index's, the comparison is case-insensitive, and an
+// unreadable index is an ERROR rather than "no page".
+var _ = ginkgo.Describe("topic ceiling page test", func() {
+	var ctx context.Context
 
-		page, err := resolveTopicPage(topics, "T")
-		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(page).To(gomega.Equal(filepath.Join(topics, "T.md")))
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
 	})
 
-	ginkgo.It("matches the page basename case-insensitively, as the script did", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		gomega.Expect(os.WriteFile(
-			filepath.Join(dir, "My Topic.md"), []byte("---\npage_type: topic\n---\n"), 0o644,
-		)).To(gomega.Succeed())
-
-		page, err := resolveTopicPage(dir, "my topic")
+	ginkgo.It("answers from the index, not from a page on disk", func() {
+		found, err := topicPageExists(ctx, topicRows("v", "T"), "v", "T")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(page).To(gomega.Equal(filepath.Join(dir, "My Topic.md")))
+		gomega.Expect(found).To(gomega.BeTrue())
 	})
 
-	ginkgo.It("reports a missing topics dir as no page, never as an error", func() {
-		page, err := resolveTopicPage(filepath.Join(ginkgo.GinkgoT().TempDir(), "absent"), "T")
+	ginkgo.It("matches the title case-insensitively, as the script did", func() {
+		found, err := topicPageExists(ctx, topicRows("v", "My Topic"), "v", "my topic")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(page).To(gomega.BeEmpty())
+		gomega.Expect(found).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("reports an unlisted subject as no page, never as an error", func() {
+		found, err := topicPageExists(ctx, &fakeVaultTaskRows{}, "v", "T")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports an unreadable index as an error, never as no page", func() {
+		found, err := topicPageExists(
+			ctx, &fakeVaultTaskRows{err: ErrVaultAPIUnavailable}, "v", "T",
+		)
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(found).To(gomega.BeFalse())
 	})
 })

@@ -4500,5 +4500,153 @@ class TestActionRelevantDigest(Base):
         self.assertNotEqual(self._digest(), before)
 
 
+class StagedDivergence(Base):
+    """`--staged-divergence` — has the store folded in what this tick classified?
+
+    The defect it exists for: a sweep stages `<slug>.buckets.json` and never runs
+    `--save`, so the store keeps the previous tick's `bucket_sets` while the file beside
+    it is fresh. The round then prints the store's counts as this tick's — measured
+    2026-12-11, `ready-to-start 0` while five approved rows sat staged as ready — and the
+    drive leg holds the whole batch at clause (0)(b) on the `recorded_at` mismatch.
+
+    ⚠️ The tests that carry the design are the two quiet-tick ones. A no-change tick
+    freezes `recorded_at` (it is an identity, "when the digest last changed") while the
+    reader re-stages every tick, so the staged file is ALWAYS newer than the store on a
+    steady subject. An `artifact_mtime > recorded_at` implementation passes
+    `..._different_content_reads_divergent` and fails `..._equal_content_reads_consistent`,
+    which is exactly the false positive the content comparison exists to avoid.
+    """
+
+    SUBJECT = "AGoal"
+
+    def store(self, bucket_sets, recorded_at="2026-12-11T22:01:12+01:00"):
+        path = self.m.state_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "digest": "d0",
+                    "recorded_at": recorded_at,
+                    "bucket_sets": bucket_sets,
+                },
+                fh,
+            )
+
+    def staged(self, bucket_sets, age_seconds=0):
+        path = self.m.buckets_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(bucket_sets, fh)
+        if age_seconds:
+            stamp = time.time() - age_seconds
+            os.utime(path, (stamp, stamp))
+
+    def run_mode(self):
+        return self.run_gate("--subject", self.SUBJECT, "--staged-divergence")
+
+    def test_staged_differing_from_the_store_is_divergent(self):
+        """The defect itself: a staged classification the store never folded in."""
+        self.store({"ready-to-start": [], "done": ["AGoalTask"]})
+        self.staged({"ready-to-start": ["AGoalTask"], "done": []})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("DIVERGENT", out)
+        # Named per bucket, with both counts: a row moving between buckets nets to zero in
+        # an aggregate total and would read as agreement.
+        self.assertIn("ready-to-start 0→1", out)
+        self.assertIn("done 1→0", out)
+
+    def test_staged_equal_to_the_store_is_consistent(self):
+        """The counter-fixture — without it a check that always diverges would pass."""
+        sets = {"ready-to-start": ["AGoalTask"], "done": []}
+        self.store(sets)
+        self.staged(sets)
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
+        self.assertNotIn("DIVERGENT", out)
+
+    def test_quiet_tick_with_newer_artifacts_and_equal_content_reads_consistent(self):
+        """The discriminating half: newer artifacts, same classification, must read clean.
+
+        `recorded_at` is a day older than the staged file — the normal quiet-tick state.
+        An mtime-keyed implementation fires here and re-sweeps forever.
+        """
+        sets = {"ready-to-start": ["AGoalTask"], "done": []}
+        self.store(sets, recorded_at="2026-12-11T22:01:12+01:00")
+        self.staged(sets)  # written now, therefore strictly newer than recorded_at
+        self.assertGreater(
+            os.path.getmtime(self.m.buckets_path(self.SUBJECT)),
+            datetime.fromisoformat("2026-12-11T22:01:12+01:00").timestamp(),
+        )
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
+
+    def test_quiet_tick_with_newer_artifacts_and_different_content_reads_divergent(self):
+        """Same shape, differing content — so the pair isolates content from timestamp."""
+        self.store({"ready-to-start": [], "done": ["AGoalTask"]})
+        self.staged({"ready-to-start": ["AGoalTask"], "done": []})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+
+    def test_no_store_fails_open(self):
+        """No store yet: the next sweep writes one. Nothing to compare, not a divergence."""
+        self.staged({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("no store yet", out)
+
+    def test_no_staged_classification_fails_open(self):
+        """The reader did not run, so this tick staged nothing — again, nothing to compare."""
+        self.store({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("no staged classification", out)
+
+    def test_a_store_without_a_bucket_half_is_divergent(self):
+        """A pre-bucket record beside a staged classification is unambiguously unfolded."""
+        path = self.m.state_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"digest": "d0", "recorded_at": "2026-12-11T22:01:12+01:00"}, fh)
+        self.staged({"ready-to-start": ["AGoalTask"]})
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("no bucket half", out)
+
+    def test_an_unparseable_staging_file_is_reported_not_read_as_agreement(self):
+        """A staging file that cannot be parsed is not evidence that the store agrees."""
+        self.store({"ready-to-start": []})
+        path = self.m.buckets_path(self.SUBJECT)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        rc, out = self.run_mode()
+        self.assertEqual(self.m.EXIT_DIVERGENT, rc)
+        self.assertIn("unreadable", out)
+
+    def test_the_mode_reads_the_store_without_evaluating_the_gate(self):
+        """It answers a question about the STORE, so an unresolvable subject must not mask it.
+
+        The branch sits ahead of `evaluate()`: a subject with no page on disk still reads
+        its store, which is what lets a round that the gate would answer FROZEN learn that
+        the classification it is about to print was never folded in.
+        """
+        ghost = "NoSuchSubjectPage"
+        store_path = self.m.state_path(ghost)
+        staged_path = self.m.buckets_path(ghost)
+        os.makedirs(os.path.dirname(store_path), exist_ok=True)
+        sets = {"ready-to-start": ["AGoalTask"]}
+        with open(store_path, "w", encoding="utf-8") as fh:
+            json.dump({"digest": "d0", "recorded_at": "2026-12-11T22:01:12+01:00",
+                       "bucket_sets": sets}, fh)
+        with open(staged_path, "w", encoding="utf-8") as fh:
+            json.dump(sets, fh)
+        rc, out = self.run_gate("--subject", ghost, "--staged-divergence")
+        self.assertEqual(self.m.EXIT_NOCHANGE, rc)
+        self.assertIn("CONSISTENT", out)
+
+
 if __name__ == "__main__":
     unittest.main()
