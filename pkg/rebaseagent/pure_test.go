@@ -655,3 +655,31 @@ var _ = ginkgo.Describe("the card post", func() {
 		gomega.Expect(seen["expires_at"]).To(gomega.Equal("2026-12-13T19:00:00+00:00"))
 	})
 })
+
+var _ = ginkgo.Describe("the row post", func() {
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	loopback := func(k string) string {
+		if k == rebaseagent.BoardStoreEnv {
+			return "http://localhost:18080"
+		}
+		return ""
+	}
+
+	ginkgo.It("records the item id on the row", func() {
+		post := func(string, string, map[string]any) (string, error) { return "item-9", nil }
+		row := rebaseagent.BoardPostRow(loopback, rebaseagent.Row{Repo: "o/r", PR: 1}, now, post, nil)
+		gomega.Expect(row.BoardItem).To(gomega.Equal("item-9"))
+		gomega.Expect(row.BoardError).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("records the reason and warns, without failing the row", func() {
+		var warned []string
+		post := func(string, string, map[string]any) (string, error) { return "", os.ErrDeadlineExceeded }
+		row := rebaseagent.BoardPostRow(loopback, rebaseagent.Row{Repo: "o/r", PR: 1}, now, post,
+			func(s string) { warned = append(warned, s) })
+		gomega.Expect(row.BoardItem).To(gomega.BeEmpty(), "no card")
+		gomega.Expect(row.BoardError).NotTo(gomega.BeEmpty(), "the reason is on the row")
+		gomega.Expect(warned).To(gomega.HaveLen(1))
+		gomega.Expect(warned[0]).To(gomega.HavePrefix("board: "))
+	})
+})

@@ -144,3 +144,27 @@ func PostPushLine(
 	}
 	return item, ""
 }
+
+// BoardPostRow posts one row's push line and records the outcome on the row.
+//
+// ⚠️ **It owns its own catch so that nothing the board can do reaches the verdict.** The
+// alternative costs a sweep its whole record over one truncated HTTP response — and a row that
+// carries `board_item_id` unset is how a reader tells "no transfer" from "a build that never
+// learned the field".
+func BoardPostRow(
+	env Env,
+	row Row,
+	now time.Time,
+	post BoardPoster,
+	warn func(string),
+) Row {
+	itemID, boardError := PostPushLine(env, row, now, post)
+	row.BoardItem = itemID
+	if boardError != "" {
+		row.BoardError = boardError
+		if warn != nil {
+			warn("board: " + boardError)
+		}
+	}
+	return row
+}
