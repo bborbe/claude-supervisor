@@ -813,6 +813,15 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 			if _, ok := seen[id]; ok {
 				continue
 			}
+			// Only a session-shaped producer can be a pending permission. The
+			// store's open set also carries ack/condition reports the daemon
+			// itself posts — `fleet-pusher-watch`, `claude-wrapper-vault-probe`,
+			// `claude-wrapper-stalled-row` — whose producer id is a static
+			// string, not a session. Emitting those would put pseudo-agent rows
+			// in every manager's gate list for a routine input.
+			if !isSessionID(id) {
+				continue
+			}
 			rows = append(rows, map[string]any{
 				"agent_id": id,
 				"source":   "attention-store",
@@ -826,6 +835,31 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 // pendingStoreTimeout bounds the attention-store read inside pending_permissions
 // so a slow or down store cannot hang a manager's gate-list poll.
 const pendingStoreTimeout = 750 * time.Millisecond
+
+// isSessionID reports whether id has the shape of a session UUID (8-4-4-4-12
+// hex). A card's producer id is a session when the card is a park, but a static
+// string when it is an ack/condition report (`fleet-pusher-watch`,
+// `claude-wrapper-stalled-row`, ...). Only a session-shaped producer can be a
+// pending permission, so this is what keeps a routine report out of a manager's
+// gate list.
+func isSessionID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, r := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // readPushConfig reads a worker's push config back from the worker itself.
 //

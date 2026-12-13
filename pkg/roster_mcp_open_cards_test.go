@@ -37,7 +37,7 @@ var _ = ginkgo.Describe("RosterToolServer.pendingPermissions composes the attent
 		server.Supervisor = &rosterSupervisor{sessions: []Session{
 			{ID: "own-session", Cwd: "/tmp", StartedAt: time.Now()},
 		}}
-		server.OpenCards = &fakeOpenCards{ids: map[string]struct{}{"branch-session": {}}}
+		server.OpenCards = &fakeOpenCards{ids: map[string]struct{}{"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d": {}}}
 
 		recorder := postRPC(
 			server,
@@ -54,8 +54,8 @@ var _ = ginkgo.Describe("RosterToolServer.pendingPermissions composes the attent
 			gomega.Expect(ok).To(gomega.BeTrue(), "a pending row carries no string agent_id")
 			byAgent[id] = row
 		}
-		gomega.Expect(byAgent).To(gomega.HaveKey("branch-session"))
-		gomega.Expect(byAgent["branch-session"]["source"]).To(gomega.Equal("attention-store"))
+		gomega.Expect(byAgent).To(gomega.HaveKey("1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"))
+		gomega.Expect(byAgent["1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"]["source"]).To(gomega.Equal("attention-store"))
 	})
 
 	ginkgo.It("does not duplicate a park the daemon already holds in-process", func() {
@@ -79,6 +79,35 @@ var _ = ginkgo.Describe("RosterToolServer.pendingPermissions composes the attent
 		gomega.Expect(json.Unmarshal([]byte(rpcText(recorder)), &rows)).To(gomega.Succeed())
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0]["agent_id"]).To(gomega.Equal("own-session"))
+	})
+
+	ginkgo.It("does not list a non-session producer id as a pending permission", func() {
+		server := rosterForServer()
+		server.Supervisor = &rosterSupervisor{sessions: []Session{
+			{ID: "own-session", Cwd: "/tmp", StartedAt: time.Now()},
+		}}
+		// The store's open set carries ack/condition reports whose producer is a
+		// static string, beside real session parks.
+		server.OpenCards = &fakeOpenCards{ids: map[string]struct{}{
+			"fleet-pusher-watch":                    {},
+			"0b6f7c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b": {},
+		}}
+
+		recorder := postRPC(
+			server,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pending_permissions","arguments":{}}}`,
+			"caller-session",
+		)
+		gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
+
+		var rows []map[string]any
+		gomega.Expect(json.Unmarshal([]byte(rpcText(recorder)), &rows)).To(gomega.Succeed())
+		byAgent := map[string]struct{}{}
+		for _, row := range rows {
+			byAgent[row["agent_id"].(string)] = struct{}{}
+		}
+		gomega.Expect(byAgent).NotTo(gomega.HaveKey("fleet-pusher-watch"))
+		gomega.Expect(byAgent).To(gomega.HaveKey("0b6f7c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b"))
 	})
 
 	ginkgo.It("reports an unreadable store as an error, never as an empty gate list", func() {
