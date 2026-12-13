@@ -41,6 +41,13 @@ const (
 	ObservedQuestionPermission ObservedQuestionKind = "permission"
 	// ObservedQuestionChoice is an AskUserQuestion awaiting a selection.
 	ObservedQuestionChoice ObservedQuestionKind = "choice"
+	// ObservedQuestionCloser is the free-text prompt a tab mints at turn end.
+	//
+	// ⚠️ It exists only on the tab arm: a headless child has no closer (its turn
+	// end is a ledger row, not an operator ask), and the hook writes one
+	// `question` kind for both an AskUserQuestion and a closer, so the tab arm
+	// discriminates on the event that opened it — Stop is a closer.
+	ObservedQuestionCloser ObservedQuestionKind = "closer"
 )
 
 // ObservedQuestionChannel names what can release the question right now.
@@ -50,6 +57,11 @@ const (
 	ObservedChannelPermissionTool = "permission-tool"
 	// ObservedChannelNone is a session with nothing open.
 	ObservedChannelNone = "none"
+	// ObservedChannelPane is a tab's question, answered by typing into the pane.
+	//
+	// ⚠️ It is the tab arm's only channel: a tab's prompt is released by the
+	// operator's keystroke in the pane, never by this daemon's answer tool.
+	ObservedChannelPane = "pane"
 )
 
 // ObservedQuestion is the open question as the record carries it.
