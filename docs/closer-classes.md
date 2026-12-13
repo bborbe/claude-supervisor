@@ -61,7 +61,7 @@ same count as `headless=<H>` on its payload header and counts line.
 
 ## The closer dialects
 
-A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `drive-unverifiable.py` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
+A closer is recognised by **where its line starts**, never by containment — a pane or a block that *discusses* a closer (a task page, a session quoting another) must not match. There are two readers, they read different channels, and both must recognise the same set: `claude-wrapper drive-unverifiable` `last_closer()` reads a **pane** and returns the line (its empty string prints `pane <N> renders no closer line` and posts an escalation card); `who-needs-me.py` `closer_from_transcript()` reads a **transcript** and returns the class. `scripts/tests/test_closer_dialects.py` pins the two together, because a dialect added to one and not the other is exactly the defect below.
 
 | dialect | shape | who writes it |
 |---|---|---|

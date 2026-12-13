@@ -218,15 +218,18 @@ guard that is off is visible rather than assumed on. Both production daemons nam
 ## Answer-path probe
 
 ```
-<python3> <answer-path-check.py> --session-id <X-Claude-Code-Session-Id>
+claude-wrapper answer-path-check --session-id <X-Claude-Code-Session-Id>
 ```
 
-- Exit 0 passes. Exit 1 refuses, with the reason on stdout.
-- An exec error, a timeout, or an absent header also refuses.
-- The remedy is always: *arm this session's manager loop and re-run*. It is never "open
-  interactive", because that is the tab Rule 2 forbids for an agent.
-- The script path is a daemon flag that defaults to the marketplace clone, matching
-  `--flagged-rows-script`.
+- An `OK` verdict passes; `REFUSED` refuses, with the reason on stdout.
+- An unreadable registration, an unreadable liveness read, or an absent header also refuses.
+- The remedy is always: *arm this session's manager loop and re-run* — `claude-wrapper
+  manager-liveness --arm` writes the reach record from its own sentinel probe of the answer
+  route. It is never "open interactive", because that is the tab Rule 2 forbids for an agent.
+- The probe is in-process (`pkg/answerpath`), not a script path or a daemon flag.
+
+The reach record it reads, and the single writer that produces it, are documented in
+[role-mode-matrix.md § Answer-path remedy](role-mode-matrix.md#answer-path-remedy).
 
 The flagged reopen tick runs no probe. It is the daemon itself, not a session with a manager
 registration, so the probe has no session to check. This matches the tick's behaviour before
