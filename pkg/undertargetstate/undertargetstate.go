@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -117,6 +118,18 @@ func Run(argv []string, out, errOut io.Writer, stateDir string) int {
 	verb := argv[0]
 	parsed := parse(argv[1:])
 
+	// ⚠️ argparse refuses an unknown flag BEFORE the verb runs, and every subcommand here
+	// declares its own set. A parser that ignored them would silently accept `--stat-dir`
+	// (a typo) and write to the live store — the failure this flag exists to prevent.
+	if unknown := unknownFlag(verb, parsed); unknown != "" {
+		fmt.Fprintf(errOut, "usage: under-target-state %s: error: unrecognized arguments: --%s\n", verb, unknown)
+		return Refused
+	}
+	// `--state-dir` is the flag the tests and probes use; it must beat the default.
+	if override := parsed.single["state-dir"]; override != "" {
+		stateDir = override
+	}
+
 	switch verb {
 	case "key":
 		return cmdKey(parsed, out, errOut)
@@ -170,6 +183,48 @@ func parse(argv []string) *args {
 		parsed.single[name] = value
 	}
 	return parsed
+}
+
+// allowedFlags is argparse's per-subcommand flag set.
+var allowedFlags = map[string]map[string]bool{
+	"key":     {"topic": true, "row": true, "state-dir": true},
+	"write":   {"topic": true, "row": true, "state-dir": true, "startable": true, "unstartable": true, "unknown": true, "item-id": true, "now": true},
+	"read":    {"topic": true, "row": true, "state-dir": true, "json": true},
+	"clear":   {"topic": true, "row": true, "state-dir": true},
+	"compare": {"topic": true, "row": true, "state-dir": true, "startable": true, "unstartable": true, "unknown": true},
+	"suppress": {"topic": true, "row": true, "state-dir": true, "item-id": true, "live": true,
+		"target": true},
+}
+
+// unknownFlag returns the first flag the verb does not declare.
+func unknownFlag(verb string, parsed *args) string {
+	allowed := allowedFlags[verb]
+	for name := range parsed.single {
+		if !allowed[name] {
+			return name
+		}
+	}
+	for name := range parsed.repeated {
+		if !allowed[name] {
+			return name
+		}
+	}
+	for name := range parsed.boolean {
+		if !allowed[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// integer parses a flag argparse declares as `type=int`, refusing anything else the way
+// argparse does — a usage error, not the script's own refusal.
+func integer(value string) (int, bool) {
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, false
+	}
+	return parsed, true
 }
 
 // refuse prints the Python's refusal shape and returns its exit code.
@@ -581,8 +636,8 @@ func cmdSuppress(parsed *args, out, errOut io.Writer) int {
 	if strings.TrimSpace(parsed.single["item-id"]) == "" {
 		return refuse(errOut, "--item-id is empty; the line must name the declined ask")
 	}
-	live, hasLive := parsed.single["live"]
-	target, hasTarget := parsed.single["target"]
+	liveText, hasLive := parsed.single["live"]
+	targetText, hasTarget := parsed.single["target"]
 	if !hasLive || !hasTarget {
 		// ⚠️ argparse refuses BEFORE the verb runs, so this is a usage error, not the
 		// script's own refusal — the Python prints a usage block and exits 2, and a caller
@@ -593,7 +648,13 @@ func cmdSuppress(parsed *args, out, errOut io.Writer) int {
 	}
 	fmt.Fprintf(out, "under-target: suppressed — declined ask %s withheld, row set %s\n",
 		parsed.single["item-id"], strings.Join(rows, " | "))
-	fmt.Fprintf(out, "workers: %s/%s\n", live, target)
+	live, liveOK := integer(liveText)
+	target, targetOK := integer(targetText)
+	if !liveOK || !targetOK {
+		fmt.Fprintf(errOut, "usage: under-target-state suppress: error: argument --live/--target: invalid int value\n")
+		return Refused
+	}
+	fmt.Fprintf(out, "workers: %d/%d\n", live, target)
 	fmt.Fprintf(out, "ranked: %s\n", strings.Join(rows, " | "))
 	return 0
 }

@@ -893,7 +893,7 @@ def clear_state(goal):
 def verdict(snapshot, rows, startability):
     """Does this tick's ask re-post? The four arms, and their ONE derivation.
 
-    Mirrors `pkg/undertargetstate`'s `Verdict`. Never hand-roll this set-difference at a
+    Mirrors `pkg/undertargetstate`'s re-post verdict. Never hand-roll this set-difference at a
     call site: the two arms that must not drift are the `unknown` bit and a row that was
     unstartable in the snapshot and can start now. Returns `(token, reason)`.
     """
