@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -38,13 +39,29 @@ func DefaultOracleProbeSources(
 	attentionURL string,
 	now libtime.CurrentDateTimeGetter,
 ) OracleProbeSources {
+	base := resolveAttentionBase(attentionURL)
 	return OracleProbeSources{
 		Registry:   sessionidentity.NewRegistry(""),
-		Heartbeats: NewHeartbeatClient(attentionURL, nil),
+		Heartbeats: NewHeartbeatClient(base, nil),
 		PS:         NewPsReader(OraclePsTimeout),
 		Cluster:    NewClusterSource(ClusterHeartbeatDir(), ClusterReachabilityTTL, now),
 		Transcript: NewTranscriptSource(DefaultProjectsDir(), now),
 	}
+}
+
+// resolveAttentionBase answers the attention-store base URL, honouring the
+// caller's override and otherwise the same default the Python instrument used.
+//
+// ⚠️ An empty URL is NOT "no store": `NewHeartbeatClient("")` refuses every read,
+// which makes the heartbeat source permanently unreadable and ABSENT unreachable.
+// The Python instrument defaulted to `$ATTENTION_STORE_URL` or `localhost:18080`;
+// resolving that here keeps a caller that omits the flag (the round-readings leg
+// does) reading the store.
+func resolveAttentionBase(attentionURL string) string {
+	if base := strings.TrimSpace(attentionURL); base != "" {
+		return base
+	}
+	return SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 }
 
 // livenessWordByState maps the oracle's state to the word SessionVerdict speaks.

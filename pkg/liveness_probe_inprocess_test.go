@@ -121,3 +121,14 @@ func TestDefaultOwnershipProbesResolveInProcess(t *testing.T) {
 		t.Fatalf("default probe errored: %v", err)
 	}
 }
+
+func TestResolveAttentionBase(t *testing.T) {
+	// An empty override must resolve a NON-empty base: `NewHeartbeatClient("")`
+	// refuses every read, which would make ABSENT unreachable.
+	if got := resolveAttentionBase(""); got == "" {
+		t.Fatal("empty override resolved an empty base — the heartbeat source would be unreadable")
+	}
+	if got := resolveAttentionBase("http://example:1"); got != "http://example:1" {
+		t.Fatalf("override = %q, want http://example:1", got)
+	}
+}
