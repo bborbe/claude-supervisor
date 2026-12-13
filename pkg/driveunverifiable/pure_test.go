@@ -430,3 +430,27 @@ var _ = ginkgo.Describe("the round command", func() {
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("digest not mirrored"))
 	})
 })
+
+var _ = ginkgo.Describe("the closer-dialect pin", func() {
+	// ⚠️ These three samples are the SAME constants `scripts/tests/test_closer_dialects.py`
+	// asserts against the transcript reader. The pin used to live wholly in Python, driving
+	// `drive-unverifiable.py`; the pane half moved here with the port, and the shared samples
+	// are what keep a dialect added to one reader and not the other from passing.
+	condensed := "🎯 Goal: X — 8/8 SC · 4/4 DoD\n" +
+		"📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · ⏰ Ends: either PR's reviewDecision turning APPROVED\n" +
+		"✻ Brewed for 7s · done 8:55 PM\n❯\n"
+	resume := "Next action: Drive the topic's 5 open boxes\n" +
+		"Live background: nothing running\n" +
+		"Un-pushed / uncommitted: none\n" +
+		"Open decision: approve the topic-spawn\n" +
+		"✻ Worked for 49s · done 9:42 AM\n❯\n"
+	endsOnly := "some prose\n⏰ Ends: a task file's Status: leaving in_progress\n❯\n"
+	absent := "just a transcript\n❯\n"
+
+	ginkgo.It("finds a closer in every shape the transcript reader classes", func() {
+		gomega.Expect(driveunverifiable.LastCloser(condensed)).NotTo(gomega.BeEmpty(), "condensed")
+		gomega.Expect(driveunverifiable.LastCloser(resume)).NotTo(gomega.BeEmpty(), "resume")
+		gomega.Expect(driveunverifiable.LastCloser(endsOnly)).NotTo(gomega.BeEmpty(), "ends-only")
+		gomega.Expect(driveunverifiable.LastCloser(absent)).To(gomega.BeEmpty(), "absent")
+	})
+})
