@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **six private state stores move out of `~/.claude/state`** — `gate-answer`, `fleet-readings`, `next-focus-dismissed`, `next-focus-consumed`, `park-nudge` and `standing-permissions` now resolve under `$XDG_STATE_HOME/claude-supervisor/…` (default `~/.local/state/…`) in both their writers and their readers, including `pkg/standing_grant.go`. Every env override still wins. Task: 34976EE5-24D6-4236-97D9-E1533EE4FB2F
+
 ## v0.479.3
 
 - refactor: **the crashed-manager scan reads a subject's `status` and `claude_session_id` from the vault index instead of opening its page.** `pkg/crashed_managers.go`'s `crashedPage`, `crashedReadPage`, `crashedFrontmatter` and `crashedScalar` are deleted; a subject is resolved by `baseSlug(row.Title) == base` over one vault-scoped list, which is the same match the directory scan made on a page's stem. `CrashedManagersConfig` gains `Rows` (nil uses the local vault-api) and `Vaults`, which resolves the vault NAME the index needs from the vault ROOT the `-crashed-managers-vault` flag carries — the flag's contract is unchanged, and a root no configured vault claims REFUSES the run rather than reporting an empty scan. ⚠️ **The failure direction is the design:** an unreachable index returns an error and the run exits 2, never "no crashed managers"; the report's own wording (`no page under <dir>`) is kept verbatim so the parity fixture still compares like with like. `pkg/crashed_managers.go` now matches the named-symbol probe on zero lines; the only `os.ReadDir` left reads the daemon's own `.cadence` state dir, not a vault page. ⚠️ **`crashedScalarLine` in `pkg/crashed_managers_probe.go` outlives its only caller** — it is named here rather than deleted, because that file is not in this change's scope. Change set: `pkg/crashed_managers.go`, `pkg/crashed_managers_test.go`, `pkg/vault_rows_fake_test.go`, `CHANGELOG.md`. Task: fd09dfaa-e37b-4a94-b2f2-8d3e777431b0
