@@ -10,6 +10,8 @@ import (
 	"time"
 
 	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
 // OracleProbeSources bundles the inputs the in-process liveness oracle reads.
@@ -133,27 +135,50 @@ func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe
 	}
 }
 
+// SessionIdentityReader is the part of the identity registry the roster probe
+// reads: every record, keyed by session id, with its name, former names and
+// three-state liveness.
+type SessionIdentityReader interface {
+	Read() (map[string]sessionidentity.Entry, bool)
+}
+
 // NewInProcessLiveSessionNamesProbe answers the names LIVE sessions carry from
-// the registry, replacing `session-liveness.py --list --json`.
+// the identity registry, replacing `session-liveness.py --list --json`.
+//
+// ⚠️ A live session's FORMER names are included, not only its current one. A
+// manager renamed while live still answers to the name it was spawned under, and
+// the keeper's "is this name already taken?" check must see it — dropping former
+// names reintroduces the duplicate-manager path the roster exists to close.
 //
 // ⚠️ An unreadable registry is `readable=false`, never an empty list: "no live
 // session carries this name" is the answer that licenses an open, so a failed
 // read must be undecidable rather than empty.
-func NewInProcessLiveSessionNamesProbe(registry SessionRegistry) LiveSessionNamesProbe {
+func NewInProcessLiveSessionNamesProbe(registry SessionIdentityReader) LiveSessionNamesProbe {
 	return func(ctx context.Context) ([]string, bool, error) {
 		if registry == nil {
 			return nil, false, nil
 		}
-		entries, err := registry.Live(ctx)
-		if err != nil {
+		entries, ok := registry.Read()
+		if !ok {
 			return nil, false, nil
 		}
 		names := make([]string, 0, len(entries))
 		for _, entry := range entries {
-			if name := strings.TrimSpace(entry.Name); name != "" {
-				names = append(names, name)
+			if entry.Alive == nil || !*entry.Alive {
+				continue
+			}
+			for _, name := range append([]string{entry.Name}, entry.FormerNames...) {
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					names = append(names, trimmed)
+				}
 			}
 		}
 		return names, true, nil
 	}
+}
+
+// NewInProcessLiveSessionNamesProbeDefault builds the roster probe over the
+// environment's identity registry.
+func NewInProcessLiveSessionNamesProbeDefault() LiveSessionNamesProbe {
+	return NewInProcessLiveSessionNamesProbe(sessionidentity.NewRegistry(""))
 }

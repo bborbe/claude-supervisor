@@ -7,10 +7,12 @@ package pkg
 import (
 	"context"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
 // fakeProbeRegistry answers Live from a fixed slice, leaving every other method
-// to the embedded nil interface — the probes under test call only Live.
+// to the embedded nil interface — the liveness probe calls only Live.
 type fakeProbeRegistry struct {
 	SessionRegistry
 	live []RegistryEntry
@@ -19,6 +21,16 @@ type fakeProbeRegistry struct {
 
 func (f fakeProbeRegistry) Live(context.Context) ([]RegistryEntry, error) {
 	return f.live, f.err
+}
+
+// fakeIdentityRegistry answers the roster probe's whole-registry read.
+type fakeIdentityRegistry struct {
+	entries map[string]sessionidentity.Entry
+	ok      bool
+}
+
+func (f fakeIdentityRegistry) Read() (map[string]sessionidentity.Entry, bool) {
+	return f.entries, f.ok
 }
 
 func TestInProcessLivenessWordByStateCoversEveryState(t *testing.T) {
@@ -66,20 +78,37 @@ func TestInProcessSessionLivenessProbe(t *testing.T) {
 
 func TestInProcessLiveSessionNamesProbe(t *testing.T) {
 	ctx := context.Background()
+	alive, dead := true, false
 
-	names, readable, err := NewInProcessLiveSessionNamesProbe(fakeProbeRegistry{
-		live: []RegistryEntry{{SessionID: "a", Name: "worker-a"}, {SessionID: "b", Name: " "}, {SessionID: "c", Name: "worker-c"}},
+	names, readable, err := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{
+		ok: true,
+		entries: map[string]sessionidentity.Entry{
+			"a": {Name: "worker-a", Alive: &alive},
+			"b": {Name: "worker-b", Alive: &alive, FormerNames: []string{"worker-old"}},
+			"c": {Name: "worker-c", Alive: &dead},
+			"d": {Name: " "},
+		},
 	})(ctx)
 	if err != nil || !readable {
 		t.Fatalf("readable roster: readable = %v, err = %v", readable, err)
 	}
-	if len(names) != 2 || names[0] != "worker-a" || names[1] != "worker-c" {
-		t.Fatalf("names = %v, want [worker-a worker-c]", names)
+	// A live session's FORMER name must be included: a manager renamed while live
+	// still answers to its spawn name, and dropping it reopens the duplicate path.
+	want := []string{"worker-a", "worker-b", "worker-old"}
+	if len(names) != len(want) {
+		t.Fatalf("names = %v, want %v", names, want)
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n] = true
+	}
+	for _, w := range want {
+		if !seen[w] {
+			t.Fatalf("names = %v, missing %q", names, w)
+		}
 	}
 
-	if _, readable, _ := NewInProcessLiveSessionNamesProbe(fakeProbeRegistry{
-		err: context.DeadlineExceeded,
-	})(ctx); readable {
+	if _, readable, _ := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{ok: false})(ctx); readable {
 		t.Fatal("unreadable registry must answer readable=false, never an empty roster")
 	}
 }

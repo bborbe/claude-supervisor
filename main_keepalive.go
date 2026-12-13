@@ -666,7 +666,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 		vaultPath, subject, branch,
 		newTopicKeepaliveSessionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
-		pkg.NewInProcessLiveSessionNamesProbe(keepaliveOracleSources.Registry),
+		pkg.NewInProcessLiveSessionNamesProbeDefault(),
 	)
 	decider.Dir = dir
 	return decider
