@@ -1,0 +1,57 @@
+{
+  "parse_args": [
+    {
+      "label": "layer-worker",
+      "argv": [
+        "--layer",
+        "worker"
+      ],
+      "kind": "ok",
+      "value": "worker"
+    },
+    {
+      "label": "layer-fleet",
+      "argv": [
+        "--layer",
+        "fleet"
+      ],
+      "kind": "ok",
+      "value": "fleet"
+    },
+    {
+      "label": "layer-equals",
+      "argv": [
+        "--layer=worker"
+      ],
+      "kind": "ok",
+      "value": "worker"
+    },
+    {
+      "label": "missing-layer",
+      "argv": [],
+      "kind": "exit",
+      "code": 2,
+      "message": "usage: notify-gate.py [-h] --layer LAYER\nnotify-gate.py: error: the following arguments are required: --layer\n"
+    },
+    {
+      "label": "empty-layer",
+      "argv": [
+        "--layer",
+        ""
+      ],
+      "kind": "ok",
+      "value": ""
+    },
+    {
+      "label": "unknown-flag",
+      "argv": [
+        "--layer",
+        "worker",
+        "--nope"
+      ],
+      "kind": "exit",
+      "code": 2,
+      "message": "usage: notify-gate.py [-h] --layer LAYER\nnotify-gate.py: error: unrecognized arguments: --nope\n"
+    }
+  ]
+}

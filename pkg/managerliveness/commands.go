@@ -134,6 +134,10 @@ type reachJob struct {
 	done   chan struct{}
 	buffer *bytes.Buffer
 	lock   sync.Mutex
+	// recorded is the emitter's own verdict: whether the reach file was written.
+	// It is read under the same lock the emitter writes through, and it defaults
+	// to false so a panic or a timeout reports "no reach" rather than success.
+	recorded bool
 }
 
 // startReach emits the wrapper answer-reach in the background, so a network call
@@ -146,10 +150,16 @@ func (r *Runner) startReach(ctx context.Context, sessionID string) *reachJob {
 		// the emitter must not take the daemon down with it.
 		defer func() {
 			if rec := recover(); rec != nil {
+				job.lock.Lock()
+				job.recorded = false
+				job.lock.Unlock()
 				_, _ = fmt.Fprintf(&lockedWriter{lock: &job.lock, buffer: job.buffer}, "reach: emitter panic: %v\n", rec)
 			}
 		}()
-		r.Reach.Emit(ctx, sessionID, &lockedWriter{lock: &job.lock, buffer: job.buffer})
+		recorded := r.Reach.Emit(ctx, sessionID, &lockedWriter{lock: &job.lock, buffer: job.buffer})
+		job.lock.Lock()
+		job.recorded = recorded
+		job.lock.Unlock()
 	}()
 	return job
 }
@@ -165,11 +175,16 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 	return w.buffer.Write(p)
 }
 
-// join waits for the reach, bounded, then reports whatever it printed. It never
-// fails the arm.
-func (r *Runner) joinReach(job *reachJob) {
+// joinReach waits for the reach, bounded, then reports whatever it printed. It
+// returns whether a reach was written; it never fails the arm's own write.
+//
+// A job that is nil means the arm ran without a session id, so no reach was
+// attempted — that is reported as true, because it is not this check's failure
+// and turning it into one would change behaviour for every `--arm` without
+// `CLAUDE_CODE_SESSION_ID`.
+func (r *Runner) joinReach(job *reachJob) bool {
 	if job == nil {
-		return
+		return true
 	}
 	select {
 	case <-job.done:
@@ -178,6 +193,7 @@ func (r *Runner) joinReach(job *reachJob) {
 	job.lock.Lock()
 	defer job.lock.Unlock()
 	_, _ = r.Err.Write(job.buffer.Bytes())
+	return job.recorded
 }
 
 // arm records a re-arm. It NEVER resumes a stood-down subject unless `resume` is
@@ -280,7 +296,18 @@ func (r *Runner) arm(
 		suffix = " resumed"
 	}
 	fmt.Fprintf(r.Out, "armed %s interval=%ds%s\n", s, interval, suffix)
-	r.joinReach(reach)
+	// The arm's own write landed, so the cadence is fresh. The wrapper reach is a
+	// SEPARATE write, and a caller checking status must not read success while it
+	// is stale: on 2026-12-13 a reach that never landed went unnoticed for ~5 h
+	// behind this exact success line and cost 729 fleet-wide `answer-path`
+	// refusals. The reason is already on stderr; the exit code is what makes it
+	// unmissable to a shell caller.
+	//
+	// Exit 4, not 1: the session IS armed, so a caller that treats any non-zero
+	// code as "UNARMED" (the documented meaning of exit 1 here) would misread it.
+	if !r.joinReach(reach) {
+		return 4, nil
+	}
 	return 0, nil
 }
 
