@@ -13,13 +13,29 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import pathlib
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 
+
+#: The declared-wait reader is the Go subcommand now, so every test that drives a
+#: caller end-to-end needs a real binary. Build one once and point the callers at it:
+#: CI's `make test` job has the Go toolchain and a warm module cache (`go-test` runs
+#: first), and without this the callers fall back to ~/.local/bin/claude-wrapper,
+#: which does not exist on a runner.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="declared-wait-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
+
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "drive-escalate.py"
-DECLARED_WAIT = pathlib.Path(__file__).resolve().parent.parent / "declared-wait.py"
 
 _spec = importlib.util.spec_from_file_location("drive_escalate", SCRIPT)
 drive_escalate = importlib.util.module_from_spec(_spec)
@@ -81,7 +97,7 @@ class EscalateTest(unittest.TestCase):
         with redirect_stdout(buf):
             rc = drive_escalate.main(
                 ["render", "--now", str(now), "--store", self.store,
-                 "--declared-wait-script", str(DECLARED_WAIT)]
+]
             )
         return rc, buf.getvalue()
 
@@ -202,7 +218,7 @@ class EscalateTest(unittest.TestCase):
         with redirect_stdout(buf):
             drive_escalate.main(
                 ["render", "--now", str(NOW), "--store", self.store, "--no-post",
-                 "--declared-wait-script", str(DECLARED_WAIT)]
+]
             )
         self.assertIn("not posted (--no-post)", buf.getvalue())
         with open(self.store, encoding="utf-8") as handle:

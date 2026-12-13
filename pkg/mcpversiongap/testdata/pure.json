@@ -1,0 +1,131 @@
+{
+ "classify_version": [
+  {
+   "in": "v1.2.3",
+   "out": [
+    "release",
+    "v1.2.3"
+   ]
+  },
+  {
+   "in": "1.2.3",
+   "out": [
+    "unknown",
+    null
+   ]
+  },
+  {
+   "in": "v0.0.0-20260101000000-abcdef",
+   "out": [
+    "pseudo",
+    "v0.0.0"
+   ]
+  },
+  {
+   "in": "devel",
+   "out": [
+    "devel",
+    null
+   ]
+  },
+  {
+   "in": "",
+   "out": [
+    "unknown",
+    null
+   ]
+  },
+  {
+   "in": "(devel)",
+   "out": [
+    "devel",
+    null
+   ]
+  },
+  {
+   "in": "v1.2.3-rc1",
+   "out": [
+    "pseudo",
+    "v1.2.3"
+   ]
+  }
+ ],
+ "module_repo": [
+  {
+   "in": "github.com/bborbe/x",
+   "out": "bborbe/x"
+  },
+  {
+   "in": "github.com/bborbe/x/v2",
+   "out": "bborbe/x"
+  },
+  {
+   "in": "github.com/bborbe/x/cmd/y",
+   "out": "bborbe/x"
+  },
+  {
+   "in": "",
+   "out": null
+  },
+  {
+   "in": "no-slash",
+   "out": null
+  }
+ ],
+ "parse_releases": [
+  {
+   "in": "v1.0.0\nv1.1.0\nv1.2.0\n",
+   "out": [
+    "v1.0.0",
+    "v1.1.0",
+    "v1.2.0"
+   ]
+  },
+  {
+   "in": "v1.0.0\n",
+   "out": [
+    "v1.0.0"
+   ]
+  },
+  {
+   "in": "",
+   "out": []
+  },
+  {
+   "in": "garbage\nv1.0.0\n",
+   "out": [
+    "v1.0.0"
+   ]
+  }
+ ],
+ "semver": [
+  {
+   "in": "v1.2.3",
+   "out": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "in": "1.2.3",
+   "out": null
+  },
+  {
+   "in": "v0.0.0-20260101000000-abcdef",
+   "out": null
+  },
+  {
+   "in": "v1.2",
+   "out": null
+  },
+  {
+   "in": "notatag",
+   "out": null
+  },
+  {
+   "in": "",
+   "out": null
+  }
+ ]
+}
