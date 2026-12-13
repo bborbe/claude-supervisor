@@ -63,6 +63,10 @@ type Keeper struct {
 	// It is injected rather than built here because `pkg` imports this package, so
 	// this one cannot import `pkg` to reach the Go lister without a cycle.
 	Workers managerliveness.LiveWorkerLister
+	// Rows is the vault index the in-process runner's defer-date gate reads. Nil
+	// leaves the gate inert — it answers "no page here" for every subject — so the
+	// caller that can reach `pkg` sets it, for the same cycle reason as Workers.
+	Rows managerliveness.VaultSubjectRows
 	// Exec runs attention-ask.py and session-liveness.py.
 	Exec Exec
 	// Restart runs the answer-gated restart: the claude-wrapper argv after the
@@ -101,7 +105,8 @@ func (k *Keeper) standDownRun(ctx context.Context, args ...string) (string, stri
 	}
 	var out, errOut bytes.Buffer
 	code := managerliveness.NewRunner(&out, &errOut,
-		managerliveness.WithWorkers(k.Workers)).Run(ctx, args)
+		managerliveness.WithWorkers(k.Workers),
+		managerliveness.WithVaultSubjectRows(k.Rows)).Run(ctx, args)
 	return out.String(), errOut.String(), code, nil
 }
 

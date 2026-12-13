@@ -28,7 +28,8 @@ func NewInProcessManagerLiveness() ManagerLivenessInvoker {
 	return newManagerLivenessInvoker(func(ctx context.Context, args []string) (string, string, int) {
 		var out, errOut bytes.Buffer
 		code := managerliveness.NewRunner(&out, &errOut,
-			managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx, args)
+			managerliveness.WithWorkers(NewEnvLiveWorkerLister()),
+			managerliveness.WithVaultSubjectRows(NewVaultSubjectRowsFromEnv())).Run(ctx, args)
 		return out.String(), errOut.String(), code
 	})
 }

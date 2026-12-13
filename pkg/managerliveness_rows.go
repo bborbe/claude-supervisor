@@ -50,6 +50,18 @@ func NewVaultSubjectRows(
 	return &vaultSubjectRows{client: client, vaults: vaults}
 }
 
+// NewVaultSubjectRowsFromEnv builds the manager-liveness index seam against the
+// default vault-api URL.
+//
+// Every in-process `managerliveness.NewRunner` in this package must pass it: a
+// runner built without a seam answers "no page here" for every subject, which
+// leaves a stand-down standing and makes the defer gate silently inert — the
+// failure is invisible because the daemon keeps reporting a state.
+func NewVaultSubjectRowsFromEnv() managerliveness.VaultSubjectRows {
+	client := VaultAPIClientFromEnv(DefaultVaultAPIURL)
+	return NewVaultSubjectRows(client, NewVaultAPILister(client))
+}
+
 type vaultSubjectRows struct {
 	client HTTPVaultAPIClient
 	vaults VaultLister

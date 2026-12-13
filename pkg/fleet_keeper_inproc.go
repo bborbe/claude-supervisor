@@ -29,6 +29,9 @@ func NewInProcessFleetCheck(restart fleetkeeper.Restarter) FleetCheck {
 		// The Go lister is injected here because fleetkeeper cannot import pkg:
 		// pkg imports fleetkeeper, so the reverse would be a cycle.
 		keeper.Workers = NewEnvLiveWorkerLister()
+		// Same reason as Workers, and the same failure if omitted: a nil seam makes
+		// the defer-date gate answer "no page here" for every subject.
+		keeper.Rows = NewVaultSubjectRowsFromEnv()
 		return keeper.Run(ctx, nil)
 	})
 }

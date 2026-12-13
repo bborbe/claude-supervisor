@@ -80,7 +80,8 @@ func NewWakeFunc(w WakeWiring) func(
 					// second copy of its rules. `--state` prints `STATE\tslug\tdetail`.
 					var out, errOut bytes.Buffer
 					managerliveness.NewRunner(&out, &errOut,
-						managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx,
+						managerliveness.WithWorkers(NewEnvLiveWorkerLister()),
+						managerliveness.WithVaultSubjectRows(NewVaultSubjectRowsFromEnv())).Run(ctx,
 						[]string{"--state", subject, "--branch", branch, "--vault", w.Vault})
 					line := strings.TrimSpace(out.String())
 					if line == "" {
