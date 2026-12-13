@@ -239,12 +239,34 @@ func ApplyUnregisteredParks(
 	now time.Time,
 	parkSeconds int,
 ) {
+	gc := parkGateContext(tasks, feed)
 	for i := range tasks {
 		sid := tasks[i].Session
-		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid])
+		tasks[i].FeedGate = sid != "" && IsOpenGate(feed[sid], gc)
 		tasks[i].InFlight = SessionInFlight(ctx, cfg, sid, registry, now)
 		tasks[i].UnregisteredPark = ParkedOnUnregisteredGate(
 			tasks[i], now, parkSeconds, registry)
+	}
+}
+
+// parkGateContext carries the pane set and the task-status lookup the gate
+// predicate needs at the parks pass.
+func parkGateContext(tasks []Task, feed map[string]FeedRecord) GateContext {
+	records := make([]FeedRecord, 0, len(feed))
+	for _, rec := range feed {
+		records = append(records, rec)
+	}
+	status := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		if task.Session != "" {
+			status[task.Session] = task.Status
+		}
+	}
+	return GateContext{
+		Panes: openPanes(records),
+		TaskStatus: func(rec FeedRecord) string {
+			return status[rec.SessionID]
+		},
 	}
 }
 
