@@ -26,7 +26,7 @@ var _ = ginkgo.Describe("openGateRecords", func() {
 			{SessionID: "peer-open", Kind: "question", State: "open", Pane: "285", Detail: "Allow?"},
 			{SessionID: "peer", Kind: "question", State: "open", Pane: "17", Detail: "see pane 285"},
 		}
-		kept := openGateRecords(records, GateContext{Panes: openPanes(records)})
+		kept := openGateRecords(records, GateContext{Panes: openPanes(records, GateContext{})})
 		gomega.Expect(kept).To(gomega.HaveLen(1))
 		gomega.Expect(kept[0].SessionID).To(gomega.Equal("peer-open"))
 	})

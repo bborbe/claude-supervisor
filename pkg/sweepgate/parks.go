@@ -263,12 +263,16 @@ func parkGateContext(tasks []Task, records []FeedRecord) GateContext {
 			status[task.Session] = task.Status
 		}
 	}
-	return GateContext{
-		Panes: openPanes(records),
+	gc := GateContext{
 		TaskStatus: func(rec FeedRecord) string {
 			return status[rec.SessionID]
 		},
 	}
+	// The pane set is the first pass, and it carries the same task-status lookup
+	// the second pass uses: the reference's first pass is not context-free, so a
+	// zero context here would suppress a live closer the reference shows.
+	gc.Panes = openPanes(records, gc)
+	return gc
 }
 
 // ApplyExternalWaits sets ExternalWait from the row's current owner.

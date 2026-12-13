@@ -148,13 +148,13 @@ var _ = ginkgo.Describe("per-call-site verdict diff", func() {
 	zeroContext := func() GateContext { return GateContext{} }
 
 	cardContext := func() GateContext {
-		return GateContext{Panes: openPanes(fixture)}
+		return GateContext{Panes: openPanes(fixture, GateContext{})}
 	}
 
 	parkContext := func() GateContext {
 		status := map[string]string{"reap": "completed"}
 		return GateContext{
-			Panes:      openPanes(fixture),
+			Panes:      openPanes(fixture, GateContext{TaskStatus: func(rec FeedRecord) string { return status[rec.SessionID] }}),
 			TaskStatus: func(rec FeedRecord) string { return status[rec.SessionID] },
 		}
 	}

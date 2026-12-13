@@ -263,25 +263,6 @@ func (s *SharedReads) readRegistry(
 	return s.registry, nil
 }
 
-// readFeed is ReadFeed, once per pass when shared.
-func (s *SharedReads) readFeed(
-	ctx context.Context,
-	cfg Config,
-	now time.Time,
-) (map[string]FeedRecord, error) {
-	if s == nil {
-		return ReadFeed(ctx, cfg, now)
-	}
-	if !s.feedRead {
-		feed, err := ReadFeed(ctx, cfg, now)
-		if err != nil {
-			return nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
-		}
-		s.feed, s.feedRead = feed, true
-	}
-	return s.feed, nil
-}
-
 // readFeedRecords is ReadFeedRecords, once per pass when shared. It returns the
 // collapsed feed and the full record list the pane set is derived from.
 func (s *SharedReads) readFeedRecords(

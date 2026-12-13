@@ -350,8 +350,6 @@ func foldEventLog(path string) []FeedRecord {
 	return foldRecords(opened, closed)
 }
 
-// mergeLegacyNeeds merges the legacy `<sid>.needs.json` snapshot for sessions the
-// primary source did not cover.
 // mergeLegacyNeeds folds `<sid>.needs.json` records the primary source did not
 // cover into out, and returns them so the caller's full-record list stays complete.
 func mergeLegacyNeeds(feedDir string, out map[string]FeedRecord, covered map[string]bool) []FeedRecord {
@@ -531,13 +529,14 @@ func namesPeerGate(rec FeedRecord, panes map[string]struct{}) bool {
 // Computed from the text-only rule, the same first pass the Python makes: the
 // pane set is what the second pass suppresses against, so it cannot itself depend
 // on the suppression.
-func openPanes(records []FeedRecord) map[string]struct{} {
+func openPanes(records []FeedRecord, gc GateContext) map[string]struct{} {
+	gc.IncludePanels = false
 	out := make(map[string]struct{})
 	for _, rec := range records {
 		if rec.Pane == "" {
 			continue
 		}
-		if IsOpenGate(rec, GateContext{}) {
+		if IsOpenGate(rec, gc) {
 			out[rec.Pane] = struct{}{}
 		}
 	}

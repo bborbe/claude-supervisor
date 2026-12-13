@@ -98,7 +98,7 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	}
 
 	out = append(out, legacyNeedCards(cfg.FeedDir, covered)...)
-	return openGateRecords(out, GateContext{Panes: openPanes(out)}), nil
+	return openGateRecords(out, GateContext{Panes: openPanes(out, GateContext{})}), nil
 }
 
 // sortedEvents returns the event-log records in a stable item-id order.
