@@ -433,7 +433,7 @@ func main() {
 	// NotifyContext this used to build: that one registered a handler (suppressing
 	// Go's default SIGTERM) then unregistered it, so the FIRST SIGTERM did nothing
 	// and the daemon only died on the second or a SIGKILL.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	// Both one-shot modes run before the supervisor is built, so they never bind
@@ -524,6 +524,72 @@ func main() {
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
 
+// signalContext returns a context cancelled by SIGINT or SIGTERM, plus a stop
+// func that unregisters the handler.
+//
+// ⚠️ **The handler logs the signal by name before cancelling, and that line is
+// the point.** `launchctl print` reports `last exit code = 0` for every graceful
+// exit, so it cannot tell a deploy restart from a crash-free self-exit, and a
+// restart whose cause is not in this log costs a unified-log excavation that —
+// when the sender left no trace — does not finish. One line here makes every
+// restart attributable to the signal that ended it, which is all a process can
+// observe: the *sender* is not exposed to the receiver, so naming the caller
+// stays out of scope rather than being guessed at.
+//
+// `stop` keeps the contract it replaces: drainAndStop calls it first so a second
+// signal arriving mid-drain cannot re-enter, and it both unregisters the handler
+// and cancels.
+func signalContext() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go cancelOnSignal(cancel, signals, os.Getpid())
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
+// cancelOnSignal logs the received signal and cancels the context.
+//
+// Split out of signalContext so a spec can drive it from a channel. Delivering a
+// real signal to the test process is not an option: Ginkgo installs its own
+// SIGTERM/SIGINT handler, so `syscall.Kill(os.Getpid(), …)` inside a spec is read
+// as a user interrupt and aborts the suite instead of exercising this path.
+func cancelOnSignal(cancel context.CancelFunc, signals <-chan os.Signal, pid int) {
+	sig, ok := <-signals
+	if !ok {
+		return
+	}
+	log.Printf("claude-wrapper received signal %s (%d) pid=%d — stopping",
+		signalName(sig), signalNumber(sig), pid)
+	cancel()
+}
+
+// signalName renders a signal the way an operator reads it in `kill -l`, so a
+// restart's log line says "SIGTERM" rather than the platform's prose
+// ("terminated"), which reads like a status rather than a signal.
+func signalName(sig os.Signal) string {
+	number := signalNumber(sig)
+	switch number {
+	case int(syscall.SIGTERM):
+		return "SIGTERM"
+	case int(syscall.SIGINT):
+		return "SIGINT"
+	}
+	return sig.String()
+}
+
+// signalNumber is the raw number, kept beside the name because a reader matching
+// the line against `kill -l` wants the number, and -1 is an honest "not a
+// syscall.Signal" rather than a plausible-looking zero.
+func signalNumber(sig os.Signal) int {
+	if s, ok := sig.(syscall.Signal); ok {
+		return int(s)
+	}
+	return -1
+}
+
 // serveUntilStopped runs the HTTP server and drains it once the signal arrives.
 //
 // Extracted so main reads as a flag block plus wiring; the ordering inside is the
@@ -546,7 +612,7 @@ func serveUntilStopped(
 		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
-		log.Printf("claude-wrapper listening on %s", listen)
+		log.Printf("claude-wrapper listening on %s pid=%d version=%s", listen, os.Getpid(), version)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen failed: %v", err)
 		}
@@ -1141,6 +1207,21 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
+// newVaultAPILister reads the configured vaults from vault-api.
+//
+// It replaces the former lister that shelled `vault-cli config list`: the
+// endpoint serves the same seven fields in Go, so the daemon starts no process
+// and has no 2 s child bound to tune.
+func newVaultAPILister() pkg.VaultLister {
+	return pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL))
+}
+
+// newCachedVaults wraps the vault-api lister in a cache so a slow refresh never
+// sits on the open request path (see VaultListCacheTTL).
+func newCachedVaults() pkg.VaultLister {
+	return pkg.NewCachingVaultLister(newVaultAPILister(), pkg.VaultListCacheTTL)
+}
+
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
 // heartbeat poster.
 //
@@ -1192,7 +1273,7 @@ func startFleetFaces(
 	// tab under the vault's cc-* launcher; without it every `local` spawn is
 	// refused by name.
 	tabs := pkg.NewTabClient("")
-	vaults := pkg.NewVaultCLILister()
+	vaults := newCachedVaults()
 	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
@@ -1217,6 +1298,7 @@ func startFleetFaces(
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1386,12 +1468,19 @@ func newRosterServer(
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
 	taskIndex *pkg.TaskIndexHolder,
+	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
 		TaskIndex:  taskIndex,
+		// The resume guard, the restart prompt and the headless model chain read a
+		// task's status, launcher and session set from the index rather than by
+		// opening every task page in every vault. Left nil, each of them fails
+		// CLOSED — an unreadable index must never authorise a resume it could not
+		// verify — so it is wired here, once, for the whole fleet face.
+		VaultAPI: vaultAPI,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,
@@ -1461,7 +1550,8 @@ func mountOpenSurface(
 	// the other's in-memory copy writes the cleared entry straight back.
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
-		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
+		tabs, registry, vaults, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		caps, ledger, pkg.ExecScriptRunner{}, now,
 		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
@@ -1588,7 +1678,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

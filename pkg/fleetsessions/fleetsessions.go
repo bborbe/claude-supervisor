@@ -24,17 +24,17 @@ package fleetsessions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // probeDirs is probed only for vaults absent from the vault-cli config (e.g. the
@@ -234,12 +234,15 @@ func readStamped(path string) (sessionID, text string, ok bool) {
 }
 
 // readVaultDirs returns vault path → its [tasks dir, goals dir] subdirectories, read
-// from vault-cli's config.
+// from vault-api.
 //
-// vault-cli's config is the single source of truth for where each vault keeps its
+// The configured set is the single source of truth for where each vault keeps its
 // tasks and goals, so a vault folder rename needs no edit here. Vaults missing from
 // the config fall back to probeDirs. Any failure returns an empty map so the caller
 // degrades to probing rather than losing the work map entirely.
+//
+// It reads vault-api in process — never a `vault-cli config list` subprocess: this
+// runs inside the daemon, which starts no vault-cli process.
 func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 	if cfg.ReadVaultDirs != nil {
 		return cfg.ReadVaultDirs(ctx)
@@ -249,29 +252,21 @@ func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
 	defer cancel()
-	out, err := exec.CommandContext(
-		timeoutCtx, "vault-cli", "--output", "json", "config", "list",
-	).Output()
+	vaults, err := pkg.NewVaultAPILister(
+		pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL),
+	).List(timeoutCtx)
 	if err != nil {
 		return map[string][]string{}
 	}
-	var entries []struct {
-		Path     string `json:"path"`
-		TasksDir string `json:"tasks_dir"`
-		GoalsDir string `json:"goals_dir"`
-	}
-	if err := json.Unmarshal(out, &entries); err != nil {
-		return map[string][]string{}
-	}
-	dirs := make(map[string][]string, len(entries))
-	for _, entry := range entries {
-		path := expandHome(entry.Path)
+	dirs := make(map[string][]string, len(vaults))
+	for _, vault := range vaults {
+		path := expandHome(vault.Path)
 		subs := make([]string, 0, 2)
-		if entry.TasksDir != "" {
-			subs = append(subs, entry.TasksDir)
+		if vault.TasksDir != "" {
+			subs = append(subs, vault.TasksDir)
 		}
-		if entry.GoalsDir != "" {
-			subs = append(subs, entry.GoalsDir)
+		if vault.GoalsDir != "" {
+			subs = append(subs, vault.GoalsDir)
 		}
 		if path == "" || len(subs) == 0 {
 			continue
