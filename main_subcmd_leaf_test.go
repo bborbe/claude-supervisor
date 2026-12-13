@@ -17,6 +17,7 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 )
 
 // The CLI contracts the deleted Python carried and the Go verbs reproduce:
@@ -199,6 +200,94 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			out, code := run(runTaskStanddown, "--clear", "--subject", "no such task anywhere")
 			gomega.Expect(code).To(gomega.Equal(1), "a refusal must not read as a release")
 			gomega.Expect(out).To(gomega.Equal("no-task\t\n"))
+		})
+
+		ginkgo.It("--session stamps `running: false` FIRST, then `stopped`, then the date", func() {
+			// The Python's order, and the Python's reason: `running` is the key every
+			// current reader PREFERS with `stopped` as the legacy fallback, so a
+			// `stopped: true` written before a failed `running` write would sit beside a
+			// stale `running: true` that wins — a stop reporting success and reading as
+			// running. The Go port wrote only `stopped`/`stop_date`, leaving the preferred
+			// signal dead on write.
+			previousIndex := leafTaskIndex
+			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
+				return map[string]fleetsessions.TaskMeta{
+					"sess-1": {Path: "/v/25 Tasks/Alpha.md", Title: "Alpha"},
+				}
+			}
+			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
+
+			var writes []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				writes = append(writes, key+"="+value)
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			out, code := run(runTaskStanddown, "--session", "sess-1")
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out).To(gomega.Equal("stopped Alpha\n"))
+			gomega.Expect(writes).To(gomega.HaveLen(3))
+			gomega.Expect(writes[0]).To(gomega.Equal("running=false"))
+			gomega.Expect(writes[1]).To(gomega.Equal("stopped=true"))
+			gomega.Expect(writes[2]).To(gomega.HavePrefix("stop_date="))
+		})
+
+		ginkgo.It("--session leaves nothing behind when the `running` write fails", func() {
+			previousIndex := leafTaskIndex
+			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
+				return map[string]fleetsessions.TaskMeta{
+					"sess-1": {Path: "/v/25 Tasks/Alpha.md", Title: "Alpha"},
+				}
+			}
+			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
+
+			var writes []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				writes = append(writes, key)
+				return "vault-cli: boom", stderrors.New("write failed")
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			out, code := run(runTaskStanddown, "--session", "sess-1")
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(writes).To(gomega.Equal([]string{"running"}),
+				"the operative key goes first, so a failure leaves nothing behind")
+		})
+
+		ginkgo.It("--session keeps the stop when only the date write fails", func() {
+			// The date is informational: `stopped` and `running` are what every reader
+			// gates on, so losing the date must not undo the stop.
+			previousIndex := leafTaskIndex
+			leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
+				return map[string]fleetsessions.TaskMeta{
+					"sess-1": {Path: "/v/25 Tasks/Alpha.md", Title: "Alpha"},
+				}
+			}
+			ginkgo.DeferCleanup(func() { leafTaskIndex = previousIndex })
+
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				if key == "stop_date" {
+					return "vault-cli: boom", stderrors.New("write failed")
+				}
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			out, code := run(runTaskStanddown, "--session", "sess-1")
+			gomega.Expect(code).To(gomega.Equal(0), "a lost date does not undo the stop")
+			gomega.Expect(out).To(gomega.ContainSubstring("stopped"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("cannot-tell"))
 		})
 
 		ginkgo.It("--clear names both candidates instead of picking one", func() {

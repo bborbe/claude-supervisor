@@ -130,8 +130,15 @@ var leafFieldWriter = func(
 // The verdict vocabulary is the Python's — `stopped`, or `no-task` when no page claims
 // the session. `no-task` is NOT a failure: it means the caller is not a worker, which is
 // the discriminator `/supervisor:stop` branches on.
+// leafTaskIndex resolves the page a session stamped. A package variable for the same
+// reason as `leafFieldWriter`: `fleetsessions.BuildTaskIndex` walks the configured
+// vaults, so a spec that called it would read the real fleet rather than the case.
+var leafTaskIndex = func(ctx context.Context) map[string]fleetsessions.TaskMeta {
+	return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}).Meta
+}
+
 func runTaskStanddownSession(ctx context.Context, session string, out, errOut io.Writer) int {
-	meta, found := fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}).Meta[session]
+	meta, found := leafTaskIndex(ctx)[session]
 	if !found {
 		fmt.Fprintln(out, "no-task")
 		return 0
@@ -142,13 +149,31 @@ func runTaskStanddownSession(ctx context.Context, session string, out, errOut io
 	// same `<vault>/<tasks_dir>/<title>.md` shape `fleetsessions` walked.
 	vault := filepath.Base(filepath.Dir(filepath.Dir(meta.Path)))
 	now := time.Now().Format(time.RFC3339)
-	for _, pair := range [][2]string{{"stopped", "true"}, {"stop_date", now}} {
+
+	// ⚠️ `running: false` is written FIRST, and it is written at all — both are the
+	// Python's, and both are load-bearing. `running` is the key every current reader
+	// PREFERS, with `stopped` as the legacy fallback; a `stopped: true` written before a
+	// FAILED `running` write would sit beside a stale `running: true` that wins, so the
+	// stop would report success and read as running. Writing the operative key first
+	// makes a failure leave nothing behind.
+	for _, pair := range [][2]string{{"running", "false"}, {"stopped", "true"}} {
 		output, err := leafFieldWriter(ctx, vault, meta.Title, pair[0], pair[1], false)
 		if err != nil {
+			fmt.Fprintf(out, "cannot-tell\t%s\n", meta.Path)
 			fmt.Fprintf(errOut, "task-standdown: %s on %q: %v: %s\n",
 				pair[0], meta.Title, err, strings.TrimSpace(output))
 			return 1
 		}
+	}
+
+	// The date is informational, so a failure here is REPORTED and does not undo the
+	// stop: `stopped` and `running` are the operative keys and every reader gates on them.
+	if output, err := leafFieldWriter(ctx, vault, meta.Title, "stop_date", now, false); err != nil {
+		fmt.Fprintf(out, "stopped\t%s\n", meta.Path)
+		fmt.Fprintf(errOut,
+			"⚠️ stop_date was not written (%v: %s); stopped stands and is what the readers honour\n",
+			err, strings.TrimSpace(output))
+		return 0
 	}
 	fmt.Fprintf(out, "stopped %s\n", meta.Title)
 	return 0
