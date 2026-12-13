@@ -10,20 +10,18 @@ import (
 	"time"
 )
 
-// VaultListCacheTTL is how long a CachingVaultLister serves one
-// `vault-cli config list` result before refreshing.
+// VaultListCacheTTL is how long a CachingVaultLister serves one vault-list read
+// before refreshing.
 //
 // The vault list is the daemon's hot dependency: the open surface reads it on
-// every `POST /api/1.0/open`, so an exec there puts a process spawn on the
-// request path — and a spawn that starts slowly (the 2026-12-10 outage: a cold
-// start killed at the 2 s vaultListTimeout) fails every open. A vault's
-// configuration changes only when the operator edits it, so a five-minute
-// staleness window is harmless and takes the exec off the hot path.
+// every `POST /api/1.0/open`, so an HTTP round trip there sits on the request
+// path — and a vault-api that answers slowly (the 2026-12-10 outage) fails every
+// open. A vault's configuration changes only when the operator edits it, so a
+// five-minute staleness window is harmless and takes the read off the hot path.
 const VaultListCacheTTL = 5 * time.Minute
 
 // CachingVaultLister wraps a VaultLister and serves a cached list for a TTL, so
-// the daemon's hot paths (open, tick) do not shell `vault-cli config list` on
-// every call.
+// the daemon's hot paths (open, tick) do not read the vault list on every call.
 //
 // A refresh that fails serves the last good list: a transient cold start that
 // kills the child must not turn every open into a 500. Only a caller that has
