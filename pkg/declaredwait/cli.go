@@ -31,6 +31,11 @@ func Run(argv []string, out, errOut io.Writer) int {
 		}
 	}
 	switch {
+	case hasFlag(argv, "--latest-clock"):
+		if clock, ok := latestClock(flagValueOr(argv, "--latest-clock", "")); ok {
+			fmt.Fprintln(out, strconv.FormatFloat(clock, 'f', 1, 64))
+		}
+		return 0
 	case hasFlag(argv, "--ends-text"):
 		fmt.Fprintln(out, EndsText(flagValueOr(argv, "--ends-text", "")))
 		return 0
