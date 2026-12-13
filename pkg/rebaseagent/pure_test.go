@@ -537,3 +537,31 @@ var _ = ginkgo.Describe("the run record", func() {
 			"the newest two survive and latest.json is never pruned")
 	})
 })
+
+var _ = ginkgo.Describe("the push line", func() {
+	ginkgo.It("quotes like shlex and leaves safe values bare", func() {
+		gomega.Expect(rebaseagent.ShellQuote("feat/x")).To(gomega.Equal("feat/x"))
+		gomega.Expect(rebaseagent.ShellQuote("a b")).To(gomega.Equal("'a b'"))
+		gomega.Expect(rebaseagent.ShellQuote("")).To(gomega.Equal("''"))
+		gomega.Expect(rebaseagent.ShellQuote("it's")).To(gomega.Equal(`'it'"'"'s'`))
+	})
+
+	ginkgo.It("chains copy, fetch and push with && and quotes the branch", func() {
+		env := func(k string) string {
+			if k == rebaseagent.KubectlEnv {
+				return "kubectlprod"
+			}
+			if k == rebaseagent.ReaderPodEnv {
+				return "pod-1"
+			}
+			return ""
+		}
+		line := rebaseagent.PushLine(env, "/op/cs", "feat/x; rm -rf /", "abc123", 521, "/b/o-r-pr-521.bundle")
+		gomega.Expect(line).To(gomega.ContainSubstring(" && "))
+		gomega.Expect(strings.Count(line, " && ")).To(gomega.Equal(2), "three commands, two joins")
+		// The dangerous branch must be single-quoted, so the semicolon cannot break out.
+		gomega.Expect(line).To(gomega.ContainSubstring(`'refs/heads/feat/x; rm -rf /:`))
+		gomega.Expect(line).To(gomega.ContainSubstring("--force-with-lease="))
+		gomega.Expect(line).To(gomega.ContainSubstring("kubectlprod cp pod-1:/b/o-r-pr-521.bundle"))
+	})
+})
