@@ -655,6 +655,20 @@ class Receipt(unittest.TestCase):
         rc, out = self.check()
         self.assertEqual(rc, 0, out)
 
+    def test_the_dedupe_holds_when_the_end_fraction_is_below_the_start_fraction(self):
+        # REVIEW FINDING, 2026-12-13: the first dedupe key was `e - v == int(started)`,
+        # which truncates twice and only matches when `frac(end) >= frac(started)`.
+        # `started=100.7, end=200.3` gives `e-v = 101` against `int(started) = 100`, so
+        # the duplicate slipped through for roughly half of real rounds. This pins the
+        # shape the `full_round()` fixture happened to miss.
+        s = self.m.slug(self.topic)
+        d = {"round_started_at": 100.7,
+             "fields": {"drive": self.artifact("drive.txt", DRIVE_OK)}}
+        with unittest.mock.patch.object(self.m, "_round_end", return_value=200.3):
+            self.m.record_duration(s, d)
+            self.m.record_duration(s, d)
+        self.assertEqual(len(self.m.read_durations(s)), 1, "the fraction-mismatch duplicate was appended")
+
     def test_an_unwritable_ring_never_fails_the_round(self):        # THE load-bearing property: the receipt is the authority and the ring is
         # telemetry. A ring that cannot be written must leave the round COMPLETE and
         # the failure logged — never raised, never a non-zero exit.

@@ -1605,7 +1605,15 @@ def record_duration(s: str, d: dict) -> None:
     ring = read_durations(s)
     # `end - seconds` reconstructs this round's start; a ring that already carries it
     # has recorded this round and must not record it again.
-    if any(e - v == int(started) for e, v in ring):
+    #
+    # ⚠️ **A tolerance, not an equality, and the equality was wrong.** `e` and `v` are
+    # both truncated ints, so `e - v` reproduces `started` only when
+    # `frac(end) >= frac(started)`: `started=100.7, end=200.3` gives `e-v = 101` against
+    # `int(started) = 100` and the duplicate slipped through — roughly half of real
+    # rounds, since timestamps carry fractions. One second is safe as a tolerance
+    # because two distinct rounds cannot start within a second of each other: a round
+    # lasts hundreds of seconds, so a 1 s window cannot span two `round_started_at`s.
+    if any(abs((e - v) - started) <= 1 for e, v in ring):
         return
     ring = (ring + [(int(end), seconds)])[-DURATIONS_KEEP:]
     write_atomic(durations_path(s), "".join(f"{e} {v}\n" for e, v in ring))
