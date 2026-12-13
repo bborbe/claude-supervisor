@@ -182,3 +182,39 @@ func Render(doc Doc, link bool, jumpURL func(string) string, cellURL func(string
 	out = append(out, Rule("└", "┴", "┘", widths))
 	return strings.Join(out, "\n")
 }
+
+// NoLinksEnv disables hyperlinks.
+const NoLinksEnv = "BOX_TABLE_NO_LINKS"
+
+// unlinked are the values that turn links off.
+var unlinked = []string{"1", "true", "yes", "on"}
+
+// sessionCellPattern matches a cell that is exactly a `[sid8]` token.
+var sessionCellPattern = regexp.MustCompile(`^\[([0-9a-fA-F]{6,8})\]$`)
+
+// LinksEnabled reports whether hyperlinks should be rendered.
+func LinksEnabled(env func(string) string) bool {
+	value := strings.ToLower(strings.TrimSpace(env(NoLinksEnv)))
+	for _, off := range unlinked {
+		if value == off {
+			return false
+		}
+	}
+	return true
+}
+
+// CellURL is the jump URL for a cell, or "" — only `[<sid8>]`-shaped cells are ever linked.
+//
+// ⚠️ **The match is on the whole stripped cell**, not a substring: a cell that merely contains a
+// bracketed id is not a session reference, and linking it would send the operator to a tab that
+// has nothing to do with the row.
+func CellURL(value string, link bool, jumpURL func(string) string) string {
+	if !link || jumpURL == nil {
+		return ""
+	}
+	match := sessionCellPattern.FindStringSubmatch(strings.TrimSpace(StripOSC8(value)))
+	if match == nil {
+		return ""
+	}
+	return jumpURL(match[1])
+}

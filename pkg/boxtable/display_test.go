@@ -130,3 +130,28 @@ var _ = ginkgo.Describe("the whole box", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring(strings.Repeat("─", 22)))
 	})
 })
+
+var _ = ginkgo.Describe("the link policy", func() {
+	ginkgo.It("turns links off for every documented value and leaves them on otherwise", func() {
+		for _, off := range []string{"1", "true", "TRUE", " yes ", "on"} {
+			v := off
+			gomega.Expect(boxtable.LinksEnabled(func(string) string { return v })).To(
+				gomega.BeFalse(), "%q must disable links", off)
+		}
+		for _, on := range []string{"", "0", "false", "no", "off"} {
+			v := on
+			gomega.Expect(boxtable.LinksEnabled(func(string) string { return v })).To(
+				gomega.BeTrue(), "%q must leave links on", on)
+		}
+	})
+
+	ginkgo.It("links only a cell that is exactly a [sid8] token", func() {
+		jump := func(sid string) string { return "http://jump/" + sid }
+		gomega.Expect(boxtable.CellURL("[abc123]", true, jump)).To(gomega.Equal("http://jump/abc123"))
+		gomega.Expect(boxtable.CellURL("  [abc123]  ", true, jump)).To(gomega.Equal("http://jump/abc123"))
+		// A substring is not a token.
+		gomega.Expect(boxtable.CellURL("see [abc123] here", true, jump)).To(gomega.BeEmpty())
+		gomega.Expect(boxtable.CellURL("a name", true, jump)).To(gomega.BeEmpty())
+		gomega.Expect(boxtable.CellURL("[abc123]", false, jump)).To(gomega.BeEmpty(), "link=false wins")
+	})
+})
