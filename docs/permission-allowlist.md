@@ -413,6 +413,8 @@ The `via` field in `permissions.jsonl` names the arm that answered, so a gate-an
 
 A `question`-kind park answered through the gate-answerer therefore records `(via: gate-answerer, decided_by: store)`, distinguishable from a board click (`wrapper`, `store`) and a by-hand answer (`wrapper`, `manager`).
 
+The **`question` kind takes this same rubric — there is no second one.** A headless worker's parked `AskUserQuestion` is judged by the two clauses below (the recommended option is work the brief already names, and is not scope-changing) and by the same always-left list — **except its hook-menu entry**, which names a *tab* modal answered by keystroke; a headless worker's park is not a modal, and answering it by text is exactly what this kind exists to do. `agents/gate-answerer.md` step 5c is the procedure. The answer is the one difference: a question is posted as **`deny` + `Manager answer, via supervisor: <label>`**, never `allow` — `allow` would let the tool run in a tty-less session and wait ~11 minutes before the worker exits unanswered. `decide_question` has already enforced exactly one question, not `multiSelect`, exactly one recommended option, no operator-only class, a readable brief and exactly one stamping page, so the answerer re-derives none of it.
+
 | Card | Answered with | Answered when |
 |---|---|---|
 | `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
@@ -421,7 +423,7 @@ A `question`-kind park answered through the gate-answerer therefore records `(vi
 `PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
 a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
-with several, a hook menu (an `AskUserQuestion` modal — answered by keystroke, never by text), a
+with several, a hook menu (a **tab** `AskUserQuestion` modal in a manager's own pane — answered by keystroke, never by text; a headless worker's *park* is a different artifact and **is** answered by text, under the `question` kind), a
 pick whose producer is not a worker session, and any pick whose scope the answerer cannot tie to
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
 does not abort, complete, hold or defer the task.
