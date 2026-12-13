@@ -235,6 +235,33 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		gomega.Expect(count).To(gomega.Equal(1),
 			"a live spawn is counted once, by its row — not twice by row and reservation")
 	})
+	// The failure half of SC3's release clause. A spawn that never produced a
+	// session would otherwise hold its slot for the whole window — the leak a
+	// refused manager spawn had, where the worker reservation was taken before the
+	// manager cap refused.
+	ginkgo.It("releases the reservation when the spawn never produced a session", func() {
+		ledger := &raceLedger{}
+		caps := testCaps(
+			ledger,
+			notYetLiveHeartbeats{},
+			writeSpawnConfig(raceConfig(2, 3)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+
+		reservation, err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+
+		count, err := caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1), "the admission holds one slot")
+
+		releaseReservation(caps, reservation)
+
+		count, err = caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(0),
+			"a spawn that produced no session must not keep holding a slot")
+	})
 })
 
 // mutableHeartbeats is a HeartbeatReader whose live set a test can change, so the
