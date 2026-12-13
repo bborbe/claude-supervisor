@@ -81,3 +81,47 @@ var _ = ginkgo.Describe("the closer reader", func() {
 		gomega.Expect(got).To(gomega.ContainSubstring("c"))
 	})
 })
+
+var _ = ginkgo.Describe("the decision", func() {
+	ginkgo.It("advances the streak the way the Python did", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			Advance []struct {
+				Entry       map[string]any `json:"entry"`
+				Prior       map[string]any `json:"prior"`
+				LedgerRound string         `json:"ledger_round"`
+				RoundTag    string         `json:"round_tag"`
+				Out         []any          `json:"out"`
+			} `json:"advance"`
+			Decide []struct {
+				SID   string         `json:"sid"`
+				Entry map[string]any `json:"entry"`
+				Pane  string         `json:"pane"`
+				Text  *string        `json:"text"`
+				Out   struct {
+					Action   string `json:"action"`
+					PaneLine string `json:"pane_line"`
+					Closer   string `json:"closer"`
+					Why      string `json:"why"`
+				} `json:"out"`
+			} `json:"decide"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.Advance).NotTo(gomega.BeEmpty())
+		gomega.Expect(fixture.Decide).NotTo(gomega.BeEmpty())
+
+		for _, c := range fixture.Advance {
+			streak, round := driveunverifiable.Advance(c.Entry, c.Prior, c.LedgerRound, c.RoundTag)
+			gomega.Expect(float64(streak)).To(gomega.Equal(c.Out[0]), "advance(%v)", c.Entry)
+			gomega.Expect(round).To(gomega.Equal(c.Out[1]), "advance(%v)", c.Entry)
+		}
+		for _, c := range fixture.Decide {
+			got := driveunverifiable.Decide(c.SID, c.Entry, c.Pane, c.Text, func(p string) string { return "L:" + p })
+			gomega.Expect(string(got.Action)).To(gomega.Equal(c.Out.Action), "decide(%s)", c.SID)
+			gomega.Expect(got.PaneLine).To(gomega.Equal(c.Out.PaneLine), "decide(%s)", c.SID)
+			gomega.Expect(got.Closer).To(gomega.Equal(c.Out.Closer), "decide(%s)", c.SID)
+			gomega.Expect(got.Why).To(gomega.Equal(c.Out.Why), "decide(%s)", c.SID)
+		}
+	})
+})
