@@ -172,14 +172,58 @@ func Compare(running string, releases []string) (state, latest, gap string) {
 	if running == "" {
 		return StateUnread, latest, ""
 	}
-	kind, _ := ClassifyVersion(running)
+	kind, base := ClassifyVersion(running)
 	if running == latest && kind == "release" {
 		return StateAgreement, latest, "0"
 	}
-	// ⚠️ **The gap COUNT is not yet computed.** The Python counts releases strictly newer than
-	// the version the running build derives from, but only when that base is inside the fetched
-	// window — outside it the distance is unknown, and a base newer than every fetched release is
-	// "ahead", not "0 behind". Those three arms are unported, so the gap is returned empty rather
-	// than as a number that would be wrong in two of the three cases.
+	// ⚠️ **The gap is counted only from a base INSIDE the fetched window.** Three arms, and the
+	// third is the one a careless port loses: the base is a known release → count the releases
+	// strictly newer; the base is newer than every fetched release → "ahead", not "0 behind";
+	// anything else → the distance is unknown and stays empty. Returning a number in the third
+	// case would be a fabricated gap.
+	if base != "" {
+		baseKey := Semver(base)
+		if baseKey != nil {
+			var keys [][]int
+			for _, tag := range releases {
+				if key := Semver(tag); key != nil {
+					keys = append(keys, key)
+				}
+			}
+			if containsKey(keys, baseKey) {
+				newer := 0
+				for _, key := range keys {
+					if semverGreater(key, baseKey) {
+						newer++
+					}
+				}
+				return StateDivergent, latest, strconv.Itoa(newer)
+			}
+			if len(keys) > 0 && semverGreater(baseKey, maxKey(keys)) {
+				return StateDivergent, latest, "ahead"
+			}
+		}
+	}
 	return StateDivergent, latest, ""
+}
+
+// containsKey reports whether keys holds an equal triple.
+func containsKey(keys [][]int, want []int) bool {
+	for _, key := range keys {
+		if key[0] == want[0] && key[1] == want[1] && key[2] == want[2] {
+			return true
+		}
+	}
+	return false
+}
+
+// maxKey is the highest triple in keys.
+func maxKey(keys [][]int) []int {
+	highest := keys[0]
+	for _, key := range keys[1:] {
+		if semverGreater(key, highest) {
+			highest = key
+		}
+	}
+	return highest
 }
