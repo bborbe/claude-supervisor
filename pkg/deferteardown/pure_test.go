@@ -200,3 +200,56 @@ var _ = ginkgo.Describe("the subject tree", func() {
 		ginkgo.Fail("the shared task is missing from the tree")
 	})
 })
+
+var _ = ginkgo.Describe("the teardown", func() {
+	rows := []deferteardown.Row{
+		{Kind: "topic-manager", Page: "T", SessionID: "t1"},
+		{Kind: "goal-manager", Page: "G", SessionID: "g1"},
+		{Kind: "worker", Page: "W", SessionID: "w1", ParentGoals: map[string]bool{"G": true}},
+	}
+
+	ginkgo.It("blocks a manager whose worker stayed up", func() {
+		live := map[string]bool{"t1": true, "g1": true, "w1": true}
+		closer := func(sid string, _ bool) (string, string) {
+			if sid == "w1" {
+				return "error", "could not close"
+			}
+			return "closed", "ok"
+		}
+		got := deferteardown.Teardown(rows, live, "", false, closer)
+		bySID := map[string]deferteardown.Result{}
+		for _, r := range got {
+			bySID[r.SessionID] = r
+		}
+		gomega.Expect(bySID["w1"].Verdict).To(gomega.Equal("error"))
+		gomega.Expect(bySID["g1"].Verdict).To(gomega.Equal("blocked-below"),
+			"a worker beneath it stayed up")
+		gomega.Expect(bySID["t1"].Verdict).To(gomega.Equal("blocked-below"),
+			"anything beneath it stayed up")
+	})
+
+	ginkgo.It("never closes on unknown liveness", func() {
+		called := false
+		closer := func(string, bool) (string, string) { called = true; return "closed", "ok" }
+		got := deferteardown.Teardown(rows, map[string]bool{}, "", false, closer)
+		gomega.Expect(called).To(gomega.BeFalse(), "an unanswered oracle must not trigger a close")
+		for _, r := range got {
+			// The WORKER is liveness-unknown; the managers above it are blocked-below, because
+			// an unknown worker is not a closed one.
+			want := "blocked-below"
+			if r.Tier == "worker" {
+				want = "liveness-unknown"
+			}
+			gomega.Expect(r.Verdict).To(gomega.Equal(want), "%s (%s)", r.SessionID, r.Tier)
+		}
+	})
+
+	ginkgo.It("closes the whole tree when every close succeeds", func() {
+		live := map[string]bool{"t1": true, "g1": true, "w1": true}
+		closer := func(string, bool) (string, string) { return "closed", "ok" }
+		got := deferteardown.Teardown(rows, live, "", false, closer)
+		for _, r := range got {
+			gomega.Expect(r.Verdict).To(gomega.Equal("closed"), "%s", r.SessionID)
+		}
+	})
+})

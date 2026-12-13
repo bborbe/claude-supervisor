@@ -103,7 +103,10 @@ var CloseOrder = map[string]int{"worker": 0, "goal-manager": 1, "topic-manager":
 // Row is one node of the tree to tear down.
 type Row struct {
 	Kind      string
+	Page      string
 	SessionID string
+	// ParentGoals is the set of goal pages this row sits under.
+	ParentGoals map[string]bool
 }
 
 // Plan is the close order over the rows not known to be idle, with the caller excluded.
@@ -259,4 +262,75 @@ func BuildTree(
 		})
 	}
 	return out
+}
+
+// Closed are the verdicts that count as a successful close.
+var Closed = map[string]bool{"closed": true, "would-close": true, "unanchored-closed": true}
+
+// Result is one row of the teardown's report.
+type Result struct {
+	SessionID string
+	Tier      string
+	Page      string
+	Verdict   string
+	Detail    string
+}
+
+// Teardown runs the plan.
+//
+// ⚠️ **A goal manager with a worker that stayed up is `blocked-below`, and so is the topic
+// manager when anything beneath it stayed up** — a tier that will not close blocks the tier
+// above it. Reporting it as merely "not closed" would hide the reason and send the operator to
+// the wrong session.
+//
+// ⚠️ **Unknown liveness is `liveness-unknown`, never a close attempt.** Closing on an unanswered
+// oracle would tear down a session that may well be running.
+func Teardown(
+	rows []Row,
+	live map[string]bool,
+	caller string,
+	dryRun bool,
+	closer func(sid string, dryRun bool) (string, string),
+) []Result {
+	results := make([]Result, 0, len(rows))
+	upUnder := map[string]bool{}
+	anyUp := false
+	for _, row := range Plan(rows, live, caller) {
+		if row.Kind == "goal-manager" && upUnder[row.Page] {
+			results = append(results, Result{
+				SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
+				Verdict: "blocked-below", Detail: "a worker beneath it stayed up",
+			})
+			anyUp = true
+			continue
+		}
+		if row.Kind == "topic-manager" && anyUp {
+			results = append(results, Result{
+				SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
+				Verdict: "blocked-below", Detail: "a session beneath it stayed up",
+			})
+			anyUp = true
+			continue
+		}
+		var verdict, detail string
+		if _, known := live[row.SessionID]; !known {
+			verdict, detail = "liveness-unknown",
+				"the liveness oracle could not answer — not closed"
+		} else {
+			verdict, detail = closer(row.SessionID, dryRun)
+		}
+		results = append(results, Result{
+			SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
+			Verdict: verdict, Detail: detail,
+		})
+		if !Closed[verdict] {
+			anyUp = true
+			if row.Kind == "worker" {
+				for parent := range row.ParentGoals {
+					upUnder[parent] = true
+				}
+			}
+		}
+	}
+	return results
 }
