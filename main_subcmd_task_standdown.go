@@ -83,13 +83,33 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	}
 
 	if !*dryRun {
-		slug, err := pkg.NewStanddownMarkerWriter().
-			WriteStanddown(context.Background(), *subject, *branch)
+		slug, err := leafMarkerWriter(context.Background(), *subject, *branch)
 		if err != nil {
 			fmt.Fprintf(errOut, "task-standdown: %v\n", err)
 			return 1
 		}
 		result.Slug = slug
+	}
+
+	// The page is the SECOND artifact, and it is stamped only for the task branch.
+	// `commands/stop.md` names both consumers: `open-queue.py` and `worker-keepalive.py`
+	// gate on the page field, while the keep-alive's stand-down read keys on the marker —
+	// so a task stopped by name needs both, and a task stopped by name without the page
+	// field is still reopened and resumed.
+	//
+	// ⚠️ The MARKER is written first, deliberately: `commands/stop.md` says that when the
+	// page stamp answers `no-task`/`ambiguous`/`cannot-tell`, the state marker still
+	// stands — it is only the task tier that could not be stamped.
+	if !*dryRun && *branch == "task" {
+		// The page verdict is a plain-text line; a `--json` caller must still receive
+		// exactly one JSON object on stdout, so the line goes nowhere in that mode.
+		pageOut := out
+		if *asJSON {
+			pageOut = io.Discard
+		}
+		if code := stampPageByName(context.Background(), *subject, pageOut, errOut); code != 0 {
+			return code
+		}
 	}
 
 	if *asJSON {
@@ -101,6 +121,58 @@ func runTaskStanddown(argv []string, out, errOut io.Writer) int {
 	}
 
 	fmt.Fprintln(out, result.Path)
+	return 0
+}
+
+// stampPageByName writes `running: false`, `stopped: true` and `stop_date` on the page a
+// name resolves to, returning the Python's verdict vocabulary: 0 stamped, 1 for
+// `cannot-tell` / `ambiguous` / `no-task`.
+//
+// ⚠️ `cannot-tell` is a FAILURE verdict, not a success: it covers an unreadable vault
+// config, a `--vault` that disagrees with the page's own vault, and a failed write, so
+// reporting it as a stamped page would claim a field that is not there.
+func stampPageByName(ctx context.Context, subject string, out, errOut io.Writer) int {
+	vaults, err := leafVaultRefs(ctx)
+	if err != nil {
+		fmt.Fprintln(out, "cannot-tell")
+		fmt.Fprintf(errOut, "task-standdown: %v\n", err)
+		return 1
+	}
+	path, candidates := pkg.Resolve(subject, vaults)
+	if path == "" {
+		if len(candidates) > 1 {
+			fmt.Fprintln(out, "ambiguous")
+			fmt.Fprintf(errOut, "task-standdown: %s matches %d pages\n", subject, len(candidates))
+			return 1
+		}
+		fmt.Fprintln(out, "no-task")
+		fmt.Fprintf(errOut, "task-standdown: no page resolves %q\n", subject)
+		return 1
+	}
+
+	vault := filepath.Base(filepath.Dir(filepath.Dir(path)))
+	title := strings.TrimSuffix(filepath.Base(path), ".md")
+
+	// ⚠️ `running: false` FIRST — the key every current reader prefers. A `stopped: true`
+	// written before a FAILED `running` write would sit beside a stale `running: true`
+	// that wins, so the stop would report success and read as running.
+	for _, pair := range [][2]string{{"running", "false"}, {"stopped", "true"}} {
+		output, err := leafFieldWriter(ctx, vault, title, pair[0], pair[1], false)
+		if err != nil {
+			fmt.Fprintln(out, "cannot-tell")
+			fmt.Fprintf(errOut, "task-standdown: %s on %q: %v: %s\n",
+				pair[0], title, err, strings.TrimSpace(output))
+			return 1
+		}
+	}
+	// The date is informational: a lost `stop_date` is reported and does not undo the stop.
+	if output, err := leafFieldWriter(ctx, vault, title, "stop_date",
+		time.Now().Format(time.RFC3339), false); err != nil {
+		fmt.Fprintf(errOut,
+			"⚠️ stop_date was not written (%v: %s); stopped stands and is what the readers honour\n",
+			err, strings.TrimSpace(output))
+	}
+	fmt.Fprintf(out, "stopped\t%s\n", path)
 	return 0
 }
 
@@ -130,6 +202,13 @@ var leafFieldWriter = func(
 // The verdict vocabulary is the Python's — `stopped`, or `no-task` when no page claims
 // the session. `no-task` is NOT a failure: it means the caller is not a worker, which is
 // the discriminator `/supervisor:stop` branches on.
+// leafMarkerWriter writes the `task--<slug>.stopped` state marker and returns its slug.
+// A package variable for the same reason as the clearer: the real writer creates a file
+// in the live sweep-gate state dir, which a spec must not touch.
+var leafMarkerWriter = func(ctx context.Context, subject, branch string) (string, error) {
+	return pkg.NewStanddownMarkerWriter().WriteStanddown(ctx, subject, branch)
+}
+
 // leafMarkerClearer removes the `task--<slug>.stopped` state marker. A package variable
 // for the same reason as the field writer: the real clearer shells out to the script
 // that owns the marker's path, so a spec calling it would touch the live sweep gate.

@@ -417,6 +417,92 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
 		})
 
+		ginkgo.It("--subject stamps the page as well as the marker — both are consumers", func() {
+			// `commands/stop.md`: `open-queue.py` and `worker-keepalive.py` gate on the PAGE
+			// field while the keep-alive's stand-down read keys on the MARKER, so a task
+			// stopped by name needs both. The Go port wrote only the marker, which is how a
+			// task stopped by name was still reopened and resumed.
+			dir := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(dir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: dir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			var keys []string
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(
+				_ context.Context, vault, title, key, value string, clear bool,
+			) (string, error) {
+				keys = append(keys, key+"="+value)
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			var marked []string
+			previousMarker := leafMarkerWriter
+			leafMarkerWriter = func(_ context.Context, subject, branch string) (string, error) {
+				marked = append(marked, subject+"/"+branch)
+				return "alpha-slug", nil
+			}
+			ginkgo.DeferCleanup(func() { leafMarkerWriter = previousMarker })
+
+			out, code := run(runTaskStanddown, "--subject", "Alpha")
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(marked).To(gomega.Equal([]string{"Alpha/task"}))
+			gomega.Expect(keys).To(gomega.HaveLen(3))
+			gomega.Expect(keys[0]).To(gomega.Equal("running=false"),
+				"the operative key goes first, so a failure leaves nothing behind")
+			gomega.Expect(keys[1]).To(gomega.Equal("stopped=true"))
+			gomega.Expect(keys[2]).To(gomega.HavePrefix("stop_date="))
+			gomega.Expect(out).To(gomega.ContainSubstring("stopped\t"))
+		})
+
+		ginkgo.It("--subject answers `no-task` for an unknown name and keeps the marker", func() {
+			// `commands/stop.md`: when the page stamp refuses, the state marker still stands
+			// — it is only the task tier that could not be stamped.
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: ginkgo.GinkgoT().TempDir(), TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			var marked int
+			previousMarker := leafMarkerWriter
+			leafMarkerWriter = func(context.Context, string, string) (string, error) {
+				marked++
+				return "slug", nil
+			}
+			ginkgo.DeferCleanup(func() { leafMarkerWriter = previousMarker })
+
+			out, code := run(runTaskStanddown, "--subject", "No Such Page xyzzy")
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(out).To(gomega.ContainSubstring("no-task"))
+			gomega.Expect(marked).To(gomega.Equal(1), "the marker stands even when the page cannot be stamped")
+		})
+
+		ginkgo.It("--subject answers `cannot-tell` for an unreadable vault list, never `no-task`", func() {
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return nil, stderrors.New("vault-cli config list: boom")
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			previousMarker := leafMarkerWriter
+			leafMarkerWriter = func(context.Context, string, string) (string, error) { return "slug", nil }
+			ginkgo.DeferCleanup(func() { leafMarkerWriter = previousMarker })
+
+			out, code := run(runTaskStanddown, "--subject", "Alpha")
+			gomega.Expect(code).NotTo(gomega.Equal(0))
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("no-task"))
+		})
+
 		ginkgo.It("--clear names both candidates instead of picking one", func() {
 			// Two pages with the same stem is the state the Python called `ambiguous`, and
 			// releasing the wrong one would clear a stand-down the operator did not mean.
