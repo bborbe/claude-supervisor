@@ -1005,7 +1005,9 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 		// `read failed: … vault-api unavailable`, and through the gap the daemon
 		// kept writing thousands of lines a minute — the tick goroutine alone was
 		// stuck, not the process. Bounding the body keeps the loop returning
-		// within one interval whatever the vault-api does.
+		// within one interval for every ctx-aware call in it. The spawn path is
+		// not one: `openBatch` hands each in-flight row `context.WithoutCancel`,
+		// so a slow spawn still outlasts the budget by design.
 		bodyCtx, cancelBody := context.WithTimeout(ctx, t.bodyBudget(interval))
 		t.tickAndLog(bodyCtx, cache)
 		cancelBody()
@@ -1023,9 +1025,13 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 //
 // The body does sequential network work (ledger, child liveness, task registry,
 // per-row gates, the open batch), so when a store it reads is unavailable each
-// call burns its own timeout and the total outlasts the interval. A cancelled
-// body is already an accounted-for outcome at the open batch: a row admitted but
-// never opened is reported `unconsidered`, not dropped (see openPending).
+// call burns its own timeout and the total outlasts the interval.
+//
+// A cancelled body is not a lost one. `openBatch` stops before the next row and
+// the tick's summary still runs, so the rows it never reached are reported rather
+// than dropped; a row already mid-open finishes on its detached context and
+// returns a real verdict. A budget that fires therefore costs an open attempt,
+// never a row.
 //
 // A field rather than only a constant, for the same reason as ReadTimeout: a
 // spec drives the path in milliseconds instead of waiting a production interval.

@@ -52,7 +52,8 @@ var _ = ginkgo.Describe("flagged tick body budget", func() {
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		go func() { _ = tick.Run(ctx) }()
+		done := make(chan error, 1)
+		go func() { done <- tick.Run(ctx) }()
 
 		// Three completed bodies is what a budget buys: the first body is bounded,
 		// the loop comes back, and the tick runs again. Without one the first body
@@ -63,9 +64,12 @@ var _ = ginkgo.Describe("flagged tick body budget", func() {
 			return summaries
 		}, 2*time.Second).Should(gomega.BeNumerically(">=", 3))
 		cancel()
+		// Join Run: it writes the row cache on the way out, so returning while it
+		// is still running would race the spec's TempDir cleanup.
+		gomega.Eventually(done, time.Second).Should(gomega.Receive())
 	})
 
-	ginkgo.It("runs the body unbounded when no budget is set", func() {
+	ginkgo.It("defaults the budget to one interval", func() {
 		// The default is one interval, so a body that returns promptly is not
 		// truncated by a budget it never needed.
 		gomega.Expect((&FlaggedTick{}).bodyBudget(2 * time.Minute)).To(gomega.Equal(2 * time.Minute))
