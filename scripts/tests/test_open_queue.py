@@ -39,10 +39,26 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import pathlib
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+
+
+#: The declared-wait reader is the Go subcommand now, so every suite that drives a
+#: caller end-to-end needs a real binary. Build one once and point the callers at it;
+#: without this they resolve the installed cask, which has no such subcommand yet.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="declared-wait-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "open-queue.py")

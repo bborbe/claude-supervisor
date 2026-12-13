@@ -1,6 +1,6 @@
 # The rebase agent
 
-`scripts/rebase-agent.py` rebases every open PR whose branch is behind master, verifies the
+`claude-wrapper rebase-agent` rebases every open PR whose branch is behind master, verifies the
 result, and hands the operator **one push line per PR**. It never merges and it never pushes.
 
 ## Why it exists
