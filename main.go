@@ -1461,6 +1461,7 @@ func newRosterServer(
 	taskIndex *pkg.TaskIndexHolder,
 	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
+	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
@@ -1473,7 +1474,10 @@ func newRosterServer(
 		// verify — so it is wired here, once, for the whole fleet face.
 		VaultAPI: vaultAPI,
 		Decider:    decider,
-		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
+		Board:      board, // closes a settled answer's card
+		// The store's open set, unioned into pending_permissions so a park held
+		// by another daemon still lists. Cached briefly — a manager polls this.
+		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
 		A2A:        a2aManager,
 		Spawner:    tabSpawner,
 		// The operator's spawn mode: SUPERVISOR_SPAWN_MODE, then `spawn.mode` in

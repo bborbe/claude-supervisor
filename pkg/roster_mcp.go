@@ -129,6 +129,12 @@ type RosterToolServer struct {
 	// lands and only the card close is skipped, which is the correct degradation
 	// for a daemon started without an attention store.
 	Board BoardStore
+	// OpenCards reads the attention store's open set so a park this daemon does
+	// not hold in-process still lists. A branch-session manager's park lives in
+	// another daemon's memory, so the local Supervisor.List cannot see it; the
+	// store is the one record that can. Nil is legal — a daemon started without
+	// a store serves only its own parks, exactly as before.
+	OpenCards OpenCardReader
 	// A2A owns the docker / k8s workers: the create and stop calls, the turn
 	// plane and the push channel. Nil means the A2A tools refuse, which is the
 	// correct answer for a daemon started without a controller configured.
@@ -757,6 +763,7 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 		return "", errors.Wrapf(ctx, err, "list sessions failed")
 	}
 	rows := make([]map[string]any, 0, len(sessions))
+	seen := make(map[string]struct{}, len(sessions))
 	for index := range sessions {
 		if sessions[index].Question == nil {
 			continue
@@ -781,9 +788,44 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 			row["file_path"] = path
 		}
 		rows = append(rows, row)
+		seen[sessions[index].ID] = struct{}{}
+	}
+	// The store is the second source for "is a park open". A park held by a
+	// daemon this process does not own — a branch-session manager — never
+	// appears in Supervisor.List, so without this read the manager that owns the
+	// work reads an empty gate list while its worker waits. One predicate, one
+	// source per park class: the local rows above stay authoritative for this
+	// daemon's own parks, and the store supplies the rest. Nothing is copied.
+	//
+	// ⚠️ A store read that fails is an ERROR, never an empty list: "unreadable"
+	// and "no parks" must not render alike, or a manager is told a gate does not
+	// exist when the truth is that it could not be checked.
+	if s.OpenCards != nil {
+		readCtx, cancel := context.WithTimeout(ctx, pendingStoreTimeout)
+		defer cancel()
+		openIDs, err := s.OpenCards.OpenSessionIDs(readCtx)
+		if err != nil {
+			return "", errors.Wrapf(
+				ctx, err, "attention store unreadable — pending_permissions is unknown, not empty",
+			)
+		}
+		for id := range openIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			rows = append(rows, map[string]any{
+				"agent_id": id,
+				"source":   "attention-store",
+				"kind":     "store-open",
+			})
+		}
 	}
 	return marshalJSON(ctx, rows)
 }
+
+// pendingStoreTimeout bounds the attention-store read inside pending_permissions
+// so a slow or down store cannot hang a manager's gate-list poll.
+const pendingStoreTimeout = 750 * time.Millisecond
 
 // readPushConfig reads a worker's push config back from the worker itself.
 //
