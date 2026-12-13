@@ -8,7 +8,7 @@ status: draft
 - The sweep-gate event-log cache folds every `.events.jsonl` file into records, then copies all of them into one sorted slice so a tick can answer every subject from a single pass.
 - The same ~160 000 records are therefore held twice: once per file, once in the merged answer.
 - The merged slice is the answer; the per-file copy exists only so an unchanged file is not re-parsed on the next rebuild.
-- Holding both costs 20.43 MB of the daemon's live heap.
+- Holding both costs 17.46 MB of the daemon's live heap.
 - A per-file copy does not have to be a copy of the records — a file only needs to know which entries in the merged slice are its own.
 - The answer a caller receives is identical before and after, so no consumer changes.
 - A file that changes is re-folded as it is today; a file that disappears still drops its entries.
@@ -32,7 +32,7 @@ The cache is `pkg/sweepgate/event_log_cache.go` (267 lines at `v0.475.0`):
 
 **Two invariants this change depends on.** First, `ItemID` is unique across files — `card.go` already keys `events[rec.ItemID]` on that assumption, so a duplicate would collapse two records in the position map below. Second, **the constraint that shapes the change:** because `rebuild` sorts globally by `ItemID`, one file's records are **not contiguous** in `merged` — file A's `a`,`c` bracket file B's `b`. A file therefore cannot identify its entries by an offset and a count. It must hold the indices themselves.
 
-Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.474.0`): `sweepgate.foldRecords` **20.43 MB** flat — the per-file copies — and `sweepgate.(*eventLogCache).rebuild` **17.17 MB** flat, the merged slice that stays. This change removes the first and keeps the second.
+Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.474.0`): `sweepgate.foldRecords` **17.46 MB** flat — the per-file copies — and `sweepgate.(*eventLogCache).rebuild` **17.39 MB** flat, the merged slice that stays. This change removes the first and keeps the second. (An earlier draft quoted 20.43 / 17.17 MB; those are the `v0.469.0` figures, not this build's.)
 </context>
 
 <requirements>
@@ -66,7 +66,7 @@ Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.47
 - Add a spec with **interleaved `ItemID`s across two files** (file A emits `a`,`c`; file B emits `b`) and assert the answer is identical across a rebuild where one file changed and the other did not. This is the case that a naive offset-based implementation gets wrong, so it must be present.
 - Add a spec that cancels a read mid-rebuild and asserts the published slice, every file's indices and `dirty` are unchanged, then that the next call rebuilds correctly.
 - Add a spec that removes a file and asserts its entries are gone.
-- Run `make precommit` from the repo root — it carries the changelog and lint gates this repo enforces. Add a `## Unreleased` bullet describing the change.
+- Run **`make precommit-go`** from the repo root — that is the target carrying `tidy format lint go-test`, so it is what actually gates the Go change. `make precommit` alone does NOT run the Go suite here: its `test` dependency is `check` + `check-server-deps` (node and python), which is why a Go change can pass `precommit` untouched. Run `make precommit` too if a `## Unreleased` bullet was added, since it carries `check-changelog`.
 - Add a spec where one file folds to **zero** records while another stays unchanged, and assert the zero-record file's previous entries are gone.
 </verification>
 
