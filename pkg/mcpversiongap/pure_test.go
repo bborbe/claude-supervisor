@@ -191,3 +191,35 @@ var _ = ginkgo.Describe("the read wrappers", func() {
 		gomega.Expect(tags).To(gomega.Equal([]string{"v1.0.0", "v1.1.0"}))
 	})
 })
+
+var _ = ginkgo.Describe("the one-line render", func() {
+	ginkgo.It("shows the commit for a pseudo build and (devel) for a working tree", func() {
+		line := mcpversiongap.RenderLine(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v0.46.0", RunningKind: "pseudo",
+			Revision: "abcdef1234567890", Released: "v0.48.0", Gap: "2",
+		})
+		gomega.Expect(line).To(gomega.ContainSubstring("(commit abcdef123456)"),
+			"truncated to 12 characters")
+		gomega.Expect(line).To(gomega.ContainSubstring("DIVERGENT, gap 2"))
+
+		line = mcpversiongap.RenderLine(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v1.0.0", RunningKind: "devel",
+			Released: "v1.0.0",
+		})
+		gomega.Expect(line).To(gomega.ContainSubstring("(devel)"))
+	})
+
+	ginkgo.It("keeps ahead and unknown apart", func() {
+		ahead := mcpversiongap.RenderLine(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v9.0.0", Released: "v1.0.0", Ahead: true,
+		})
+		gomega.Expect(ahead).To(gomega.ContainSubstring("ahead of every fetched release"))
+
+		unknown := mcpversiongap.RenderLine(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v9.0.0", Released: "v1.0.0",
+		})
+		gomega.Expect(unknown).To(gomega.ContainSubstring("gap unknown"))
+		gomega.Expect(unknown).NotTo(gomega.ContainSubstring("ahead"),
+			"'unknown' and 'ahead' are different facts")
+	})
+})

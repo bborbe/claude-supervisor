@@ -250,3 +250,61 @@ func ExitCode(state string) int {
 	}
 	return 2
 }
+
+// Reading is one comparison's full result, as the renderers read it.
+type Reading struct {
+	State       string
+	Running     string
+	RunningKind string
+	Revision    string
+	Released    string
+	// Gap is the count as text: a number, "ahead", or empty for unknown.
+	Gap   string
+	Ahead bool
+	Error string
+}
+
+// RenderLine is ONE line for a round's own render: the state, both sides, and the gap.
+//
+// ⚠️ **A pseudo build shows its commit and a devel build says `(devel)`** — the running side is
+// otherwise just a version string that would look identical to a release it is not.
+//
+// ⚠️ **`ahead` and `unknown` must read differently.** "gap unknown (ahead of every fetched
+// release)" and "gap unknown" are different facts, and collapsing them would hide the case where
+// the binary is newer than anything fetched.
+func RenderLine(r Reading) string {
+	running := r.Running
+	if running == "" {
+		running = "unknown"
+	}
+	switch r.RunningKind {
+	case "pseudo":
+		revision := r.Revision
+		if revision == "" {
+			revision = "?"
+		}
+		if len(revision) > 12 {
+			revision = revision[:12]
+		}
+		running += " (commit " + revision + ")"
+	case "devel":
+		running += " (devel)"
+	}
+	released := r.Released
+	if released == "" {
+		released = "unknown"
+	}
+	switch r.State {
+	case StateAgreement:
+		return "MCP server " + running + " · released " + released + " · agreement, gap 0"
+	case StateDivergent:
+		gapText := "gap unknown"
+		if r.Gap != "" {
+			gapText = "gap " + r.Gap
+		} else if r.Ahead {
+			gapText = "gap unknown (ahead of every fetched release)"
+		}
+		return "MCP server " + running + " · released " + released + " · DIVERGENT, " + gapText
+	}
+	return "MCP server " + running + " · released " + released + " · UNREAD — " + r.Error
+}
