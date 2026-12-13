@@ -328,6 +328,30 @@ class TopicManagerScope(unittest.TestCase):
         self.assertFalse(scope.resolved)
         self.assertIn("is not an owner", scope.reason)
 
+    def test_a_non_canonical_case_link_still_resolves_the_member_goal(self):
+        """Obsidian resolves `[[link]]` case-insensitively — the closure must too.
+
+        `owner.declares()` already case-folds, and this join is the second reader of the same
+        edge. A topic page writing `[[some goal]]` against `Some Goal.md` would otherwise
+        resolve NO member goal, and the answerability this change adds would silently not
+        fire — an under-resolve, which is the direction this module must never take.
+        """
+        vault = Vault()
+        try:
+            vault.goal("Some Goal", "", ["Lower Task"])
+            vault.task("Lower Task", f"claude_session_id: {self.MEMBER_TASK_SESSION}\n"
+                                     "goals:\n    - '[[Some Goal]]'\n")
+            vault.topic("Lower Topic", f"claude_session_id: {self.TOPIC_SESSION}\n",
+                        ["some goal"])
+            scope = ss.load(self.TOPIC_SESSION, [vault.root])
+            self.assertTrue(scope.resolved, scope.reason)
+            self.assertEqual(scope.self_goals, ["Some Goal"],
+                             "the raw wikilink text must resolve to the goal page's own title")
+            admit, why = scope.admission(self.MEMBER_TASK_SESSION, self.TOPIC_SESSION)
+            self.assertTrue(admit, why)
+        finally:
+            vault.close()
+
     def test_a_topicless_vault_is_a_reason_not_a_crash(self):
         """The topic leg must degrade, not raise, when a vault has no `23 Topics/`."""
         empty = Vault()

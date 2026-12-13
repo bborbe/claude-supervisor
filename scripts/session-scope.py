@@ -830,7 +830,18 @@ def load(self_id, vault_paths=None, ownership=None):
             )
         else:
             self_topics = stamped_topics
-            self_goals = sorted({goal for topic in stamped_topics
+            # ⚠️ **Case-folded join, because Obsidian resolves `[[link]]` case-insensitively.**
+            # `owner.declares()` already states the rule ("`[[my goal]]` against `My Goal.md`
+            # DOES declare it; a case-sensitive test would card a covered manager") and
+            # case-folds for it. This join is the second reader of that same edge, so it must
+            # fold too: `goals` is keyed by the goal page's basename, while `declared_goals`
+            # returns the wikilink text verbatim. A topic page writing `[[my goal]]` would
+            # otherwise resolve NO member goal, and the answerability this change exists to
+            # add would silently not fire — an under-resolve, which is the failure direction
+            # this module must never take.
+            canon = {title.casefold(): title for title in goals}
+            self_goals = sorted({canon.get(goal.casefold(), goal)
+                                 for topic in stamped_topics
                                  for goal in topics.get(topic, ())})
             manager = True
     else:
