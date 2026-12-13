@@ -1,0 +1,164 @@
+{
+ "questions_of": [
+  {
+   "in": {
+    "questions": [
+     {
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "feat/a"
+       },
+       {
+        "label": "feat/b"
+       }
+      ],
+      "question": "Which branch?"
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": false,
+     "options": [
+      "feat/a",
+      "feat/b"
+     ],
+     "question": "Which branch?"
+    }
+   ]
+  },
+  {
+   "in": {
+    "questions": [
+     {
+      "multiSelect": true,
+      "options": [
+       {
+        "label": "a"
+       }
+      ],
+      "question": "Pick"
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": true,
+     "options": [
+      "a"
+     ],
+     "question": "Pick"
+    }
+   ]
+  },
+  {
+   "in": {
+    "questions": [
+     {
+      "question": "No opts"
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": false,
+     "options": [],
+     "question": "No opts"
+    }
+   ]
+  },
+  {
+   "in": {
+    "questions": []
+   },
+   "out": []
+  },
+  {
+   "in": {
+    "questions": [
+     {
+      "question": "W1"
+     },
+     {
+      "question": "W2"
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": false,
+     "options": [],
+     "question": "W1"
+    },
+    {
+     "multi": false,
+     "options": [],
+     "question": "W2"
+    }
+   ]
+  },
+  {
+   "in": {
+    "questions": [
+     {
+      "options": [
+       {
+        "nolabel": 1
+       },
+       {
+        "label": 5
+       }
+      ],
+      "question": "Bad opt"
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": false,
+     "options": [],
+     "question": "Bad opt"
+    }
+   ]
+  },
+  {
+   "in": {},
+   "out": []
+  },
+  {
+   "in": {
+    "questions": "notalist"
+   },
+   "out": []
+  },
+  {
+   "in": null,
+   "out": []
+  },
+  {
+   "in": {
+    "questions": [
+     {
+      "multiSelect": 0,
+      "options": [
+       {
+        "label": "x"
+       }
+      ],
+      "question": 7
+     }
+    ]
+   },
+   "out": [
+    {
+     "multi": false,
+     "options": [
+      "x"
+     ],
+     "question": "7"
+    }
+   ]
+  }
+ ]
+}
