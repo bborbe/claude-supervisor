@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -102,5 +103,30 @@ var _ = ginkgo.Describe("the table builder", func() {
 		gomega.Expect(line).To(gomega.HavePrefix("│ "))
 		gomega.Expect(line).To(gomega.HaveSuffix(" │"))
 		gomega.Expect(line).To(gomega.ContainSubstring("http://jump"))
+	})
+})
+
+var _ = ginkgo.Describe("the whole box", func() {
+	ginkgo.It("draws four rules and never links the header", func() {
+		doc := boxtable.Doc{
+			Header: []string{"Name", "State"},
+			Rows:   [][]string{{"a", "idle"}, {"b", "busy"}},
+			Widths: []int{6, 6},
+		}
+		out := boxtable.Render(doc, true, func(string) string { return "http://jump" },
+			func(string) string { return "http://cell" })
+		lines := strings.Split(out, "\n")
+		gomega.Expect(lines).To(gomega.HaveLen(6), "top rule, header, mid rule, 2 rows, bottom rule")
+		gomega.Expect(lines[0]).To(gomega.HavePrefix("┌"))
+		gomega.Expect(lines[5]).To(gomega.HavePrefix("└"))
+		// The header carries no link even though link=true.
+		gomega.Expect(lines[1]).NotTo(gomega.ContainSubstring("http"))
+		gomega.Expect(lines[3]).To(gomega.ContainSubstring("http://cell"))
+	})
+
+	ginkgo.It("defaults the widths to 20 per column", func() {
+		out := boxtable.Render(boxtable.Doc{Header: []string{"A"}, Rows: [][]string{{"x"}}},
+			false, nil, nil)
+		gomega.Expect(out).To(gomega.ContainSubstring(strings.Repeat("─", 22)))
 	})
 })

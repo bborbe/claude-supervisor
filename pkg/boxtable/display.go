@@ -136,3 +136,49 @@ func Line(vals []string, widths []int, firstURL *string, cellURL func(string) st
 	}
 	return "│ " + strings.Join(cells, " │ ") + " │"
 }
+
+// Doc is the table's input.
+type Doc struct {
+	Header []string
+	Rows   [][]string
+	// Widths defaults to 20 per column when empty.
+	Widths []int
+	// URLs is parallel to Rows: each row's session-id prefix, or nil for a group header.
+	//
+	// ⚠️ **Optional, so every existing producer keeps working** — without it the Session cell
+	// falls back to the `[sid8]` whole-cell rule.
+	URLs []*string
+}
+
+// Render is the whole box as one string.
+//
+// ⚠️ **The header row is never linked.** It is labels, never session references, so a link there
+// would point at whatever the label text happened to resemble.
+func Render(doc Doc, link bool, jumpURL func(string) string, cellURL func(string) string) string {
+	widths := doc.Widths
+	if len(widths) == 0 {
+		widths = make([]int, len(doc.Header))
+		for i := range widths {
+			widths[i] = 20
+		}
+	}
+	out := []string{
+		Rule("┌", "┬", "┐", widths),
+		Line(doc.Header, widths, nil, nil),
+		Rule("├", "┼", "┤", widths),
+	}
+	for i, row := range doc.Rows {
+		var firstURL *string
+		if link && i < len(doc.URLs) && doc.URLs[i] != nil && jumpURL != nil {
+			resolved := jumpURL(*doc.URLs[i])
+			firstURL = &resolved
+		}
+		var cell func(string) string
+		if link {
+			cell = cellURL
+		}
+		out = append(out, Line(row, widths, firstURL, cell))
+	}
+	out = append(out, Rule("└", "┴", "┘", widths))
+	return strings.Join(out, "\n")
+}
