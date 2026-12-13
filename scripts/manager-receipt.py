@@ -976,8 +976,31 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
     payload = json.dumps(
         {"header": list(header), "rows": rows, "widths": list(widths)}
     )
+    try:
+        proc = subprocess.run(
+            ["claude-wrapper", "box-table"],
+            input=payload,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+            timeout=30,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.rstrip("\n")
+        reason = f"claude-wrapper box-table failed ({proc.returncode}): {proc.stderr.strip()}"
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = f"claude-wrapper box-table unavailable: {error}"
+    # ⚠️ The Go binary is not on PATH on a machine that has not installed the release
+    # (CI, a fresh clone). The frozen reference copy renders identically and ships in
+    # the repo, so it is the fallback — never a hand-drawn box.
+    reference = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "testdata", "sweepgate", "reference", "box-table.py",
+    )
+    if not os.path.exists(reference):
+        raise RuntimeError(reason)
     proc = subprocess.run(
-        ["claude-wrapper", "box-table"],
+        [sys.executable, reference],
         input=payload,
         capture_output=True,
         text=True,
@@ -985,7 +1008,7 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
         timeout=30,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"box-table failed ({proc.returncode}): {proc.stderr.strip()}")
+        raise RuntimeError(f"{reason}; reference fallback failed ({proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout.rstrip("\n")
 
 
