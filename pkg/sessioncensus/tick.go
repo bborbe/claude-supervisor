@@ -57,6 +57,9 @@ type Tick struct {
 	// series rather than publishing a zero.
 	Kills  func() *int
 	Pusher Pusher
+	// Buffer holds the rendered payloads a failed push could not land. Nil
+	// disables buffering: a failed push is then lost, exactly as before.
+	Buffer *Buffer
 	// LogPath is the frozen log the manager round reads.
 	LogPath          string
 	Now              libtime.CurrentDateTimeGetter
@@ -95,6 +98,19 @@ func (t *Tick) Run(ctx context.Context) error {
 // Tick runs one census. It is exported so a test drives one pass.
 func (t *Tick) Tick(ctx context.Context) error {
 	now := t.now()
+	// Replay anything the previous ticks could not push FIRST, before any step
+	// that can fail early. A replay is independent of this tick's own snapshot,
+	// and the recovery contract is that the buffer drains on the first tick that
+	// can reach the Pushgateway — gating it behind the snapshot would let an
+	// unrelated vault-read failure hold a replay back another interval.
+	//
+	// The FLUSH line is written here rather than after the push for the same
+	// reason: a replay that landed must stay recorded even when this tick's own
+	// push then fails, and the ok line it precedes cannot be mistaken for one.
+	replayed := t.flush(ctx)
+	if len(replayed) > 0 {
+		t.writeLine(FlushLine(now, replayed))
+	}
 	snap, snapErr := t.snapshot(ctx)
 	if snapErr != nil && len(snap.Sessions) == 0 {
 		// An unreadable registry is not an empty fleet: never push
@@ -113,14 +129,61 @@ func (t *Tick) Tick(ctx context.Context) error {
 		t.writeLine(FailLine(now, err.Error()))
 		return err
 	}
+	// The replay above already ran, so the final write the Pushgateway holds is
+	// this tick's newest interval.
 	if err := t.push(ctx, body); err != nil {
 		// The ok line is deliberately not written: a push that did not land must
 		// not read as a landing.
+		t.buffer(ctx, body)
 		t.writeLine(FailLine(now, err.Error()))
 		return err
 	}
 	t.writeLine(LogLine(census, snap.Stats, FleetNote(census)))
 	return nil
+}
+
+// buffer persists one payload so a later tick can replay it. A write failure is
+// logged and never fails the tick: the push already failed, and the FAIL line
+// still records that.
+func (t *Tick) buffer(ctx context.Context, body string) {
+	if t.Buffer == nil {
+		return
+	}
+	if _, err := t.Buffer.Save(ctx, body); err != nil {
+		t.logf("session census: buffer payload: %v", err)
+	}
+}
+
+// flush replays every buffered payload oldest first, removing each only after
+// its push landed. It returns the entries it replayed, and stops at the first
+// failure so the untouched entries stay queued.
+func (t *Tick) flush(ctx context.Context) []Entry {
+	if t.Buffer == nil {
+		return nil
+	}
+	entries, err := t.Buffer.Entries(ctx)
+	if err != nil {
+		t.logf("session census: list buffered payloads: %v", err)
+		return nil
+	}
+	replayed := make([]Entry, 0, len(entries))
+	for _, entry := range entries {
+		body, readErr := os.ReadFile(entry.Path) //nolint:gosec // our own buffer directory
+		if readErr != nil {
+			t.logf("session census: read buffered payload %s: %v", entry.Path, readErr)
+			return replayed
+		}
+		if pushErr := t.push(ctx, string(body)); pushErr != nil {
+			t.logf("session census: replay buffered payload %s: %v", entry.Path, pushErr)
+			return replayed
+		}
+		if removeErr := t.Buffer.Remove(ctx, entry); removeErr != nil {
+			t.logf("session census: remove buffered payload %s: %v", entry.Path, removeErr)
+			return replayed
+		}
+		replayed = append(replayed, entry)
+	}
+	return replayed
 }
 
 // snapshot reads the sources under the vault read bound.

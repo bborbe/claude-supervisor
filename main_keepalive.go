@@ -240,6 +240,13 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 // so a fixture can substitute it.
 var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
 
+// resolveFoldersRunner is the in-process resolve-folders port — no Python, no
+// subprocess. A package VAR, like keepaliveScript, so a fixture can substitute a
+// runner and assert the folder a decide step receives.
+var resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+	return resolvefolders.NewRunner(resolvefolders.DefaultDeps())
+}
+
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
 	filtered []pkg.Vault,
@@ -584,7 +591,7 @@ func logDecideLine(logf func(string), action, vaultName, task, dir string, extra
 
 // newManagerDecide returns the first topic page's keepalive verdict.
 func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch string, logf func(string)) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), topicKeepaliveFolderKey(branch))
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), topicKeepaliveFolderKey(branch))
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -653,8 +660,8 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 
 // newWorkerDecisions runs worker-keepalive.py per task page.
 func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf func(string)) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
-	tasksFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
-	goalsFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "goals_dir")
+	tasksFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+	goalsFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "goals_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -729,7 +736,7 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf fu
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
@@ -780,7 +787,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 // newDueParkResume opens a due task by name, resolving its vault by first hit
 // (the tasks dir resolved per vault via resolve-folders).
 func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
 			dir, err := folderFor(ctx, vault)
@@ -1023,7 +1030,7 @@ func resolveStalledPagePath(
 	name string,
 ) (path string, vaultName string, found bool) {
 	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
+		folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), require)
 		for _, vault := range vaults {
 			dir, err := folderFor(ctx, vault)
 			if err != nil || dir == "" {

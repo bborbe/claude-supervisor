@@ -21,7 +21,6 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.dirname(_HERE)
 _SCRIPT = os.path.join(_SCRIPTS, "fleet-register.py")
-_LIVENESS = os.path.join(_SCRIPTS, "manager-liveness.py")
 
 
 def load():
@@ -158,7 +157,8 @@ class FleetRegister(unittest.TestCase):
         env.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
         env["MANAGER_LIVENESS_STATE_DIR"] = tempfile.mkdtemp()
         done = subprocess.run(
-            [sys.executable, _LIVENESS, "--arm", "--subject", "Fleet Manager",
+            [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
+             "manager-liveness", "--arm", "--subject", "Fleet Manager",
              "--branch", "fleet", "--interval", "900"],
             capture_output=True, text=True, env=env,
         )
@@ -181,7 +181,8 @@ class FleetRegister(unittest.TestCase):
         env.pop("SUPERVISOR_WORKER_MANAGER_DIR", None)
         env["MANAGER_LIVENESS_STATE_DIR"] = tempfile.mkdtemp()
         done = subprocess.run(
-            [sys.executable, _LIVENESS, "--arm", "--subject", "A Goal",
+            [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
+             "manager-liveness", "--arm", "--subject", "A Goal",
              "--branch", "goal", "--interval", "900"],
             capture_output=True, text=True, env=env,
         )
