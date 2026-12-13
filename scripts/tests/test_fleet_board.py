@@ -1493,7 +1493,7 @@ class TestCollectSignalsPaneMap(unittest.TestCase):
         names = ("read_registry", "load", "quiet_session_ids", "wezterm_panes",
                  "reclassify_idle", "is_live", "is_open_gate", "rendered_panels")
         saved = {name: getattr(fb.wnm, name) for name in names}
-        saved_wait = fb.dw.declared_wait_ids
+        saved_wait = fb.declared_wait_ids
         try:
             fb.wnm.read_registry = lambda sessions_dir=None: {}
             fb.wnm.load = lambda kind: []
@@ -1503,12 +1503,12 @@ class TestCollectSignalsPaneMap(unittest.TestCase):
             fb.wnm.is_live = lambda record, pmap, quiet: True
             fb.wnm.is_open_gate = lambda record, **kwargs: False
             fb.wnm.rendered_panels = lambda needs, **kwargs: []
-            fb.dw.declared_wait_ids = lambda state_dir=None: set()
+            fb.declared_wait_ids = lambda state_dir=None: set()
             return fb.collect_signals(20)
         finally:
             for name, value in saved.items():
                 setattr(fb.wnm, name, value)
-            fb.dw.declared_wait_ids = saved_wait
+            fb.declared_wait_ids = saved_wait
 
     def test_the_fourth_value_is_the_pane_map_itself(self):
         self.assertIs(self._signals(self.PANE_MAP)[3], self.PANE_MAP,
