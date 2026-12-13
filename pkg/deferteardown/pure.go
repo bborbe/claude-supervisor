@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package deferteardown is the Go port of `scripts/defer-teardown.py`.
+// Package deferteardown is the Go port of the defer leg.
 package deferteardown
 
 import (

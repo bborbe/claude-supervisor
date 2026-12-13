@@ -16,9 +16,9 @@ import (
 )
 
 // `claude-wrapper defer-teardown` — the reads `/supervisor:defer` needs beyond the cascade,
-// ported from `scripts/defer-teardown.py`.
+// ported from the Python member it replaced.
 //
-// ⚠️ The `.py` stays until the SC2/SC3 evidence is quoted.
+// ⚠️ The Python member it replaced is retained until its SC3 probes pass.
 
 // init registers the helper with the subcommand dispatcher.
 func init() {
