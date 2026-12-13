@@ -7,16 +7,26 @@ name: Release
 # workflow then attaches the Go binaries to that existing Release and pushes the
 # Homebrew cask. A tag-triggered build would race the watcher and could publish a
 # cask for a Release that does not exist yet.
+#
+# `workflow_dispatch` is the manual, non-publishing run: it builds, signs and
+# archives every target and stops before upload. That is how the signing path is
+# proven without cutting a release — a signature that only exists after a real
+# release would be discovered by the first upgrade that breaks.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   goreleaser:
-    runs-on: ubuntu-latest
+    # macOS, not ubuntu: `codesign` and the Security framework exist only there.
+    # The Darwin binaries must be signed after their last modification and before
+    # archiving, so the tar.gz, checksums.txt and the cask sha256 all describe the
+    # signed bytes. The repo is public, so macOS runner minutes are free.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,11 +39,42 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Fail closed: with no identity, build nothing and publish nothing.
+      - name: Import the release signing identity
+        env:
+          SIGN_P12_BASE64: ${{ secrets.RELEASE_SIGN_P12_BASE64 }}
+          SIGN_P12_PASSWORD: ${{ secrets.RELEASE_SIGN_P12_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "${SIGN_P12_BASE64:-}" ] || [ -z "${SIGN_P12_PASSWORD:-}" ]; then
+            echo "::error::RELEASE_SIGN_P12_BASE64 / RELEASE_SIGN_P12_PASSWORD are not set — refusing to build an unsigned release"
+            exit 1
+          fi
+          KC="$RUNNER_TEMP/release-signing.keychain-db"
+          KC_PASS="$(openssl rand -base64 24)"
+          printf '%s' "$SIGN_P12_BASE64" | openssl base64 -d -out "$RUNNER_TEMP/identity.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/identity.p12" -k "$KC" -P "$SIGN_P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # A self-signed certificate is unusable by codesign until it is trusted
+          # (CSSMERR_TP_NOT_TRUSTED). The user domain prompts for authorization and
+          # cannot run headlessly; the System keychain is the writable trust domain,
+          # and the runner is ephemeral.
+          security find-certificate -c "bborbe release codesign" -p "$KC" > "$RUNNER_TEMP/cert.pem"
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+          security find-identity -v -p codesigning "$KC"
+          echo "RELEASE_SIGN_ID=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*) \([0-9A-F]\{40\}\) .*/\1/p' | head -1)" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/identity.p12"
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           version: 'v2.20.1'
-          args: release --clean
+          args: ${{ github.event_name == 'workflow_dispatch' && 'release --snapshot --clean' || 'release --clean' }}
         env:
           # Attaches archives to the already-published Release on this repo.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -42,3 +83,7 @@ jobs:
           # Contents: Read and write (nothing else). This limits blast radius if the
           # secret leaks — a compromised token can only touch the tap, not this repo.
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" || true
