@@ -337,3 +337,54 @@ var _ = ginkgo.Describe("the pane resolver", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the subprocess seams", func() {
+	ginkgo.It("never reads a refusal as an empty ledger", func() {
+		ok := func(string, []string) (string, string, int, error) {
+			return `{"round":"r1","entries":[]}`, "", 0, nil
+		}
+		ledger, reason := driveunverifiable.ReadLedger(ok, "drive-ledger.py")
+		gomega.Expect(reason).To(gomega.BeEmpty())
+		gomega.Expect(ledger["round"]).To(gomega.Equal("r1"))
+
+		refused := func(string, []string) (string, string, int, error) {
+			return "", "boom", 1, nil
+		}
+		ledger, reason = driveunverifiable.ReadLedger(refused, "drive-ledger.py")
+		gomega.Expect(ledger).To(gomega.BeNil())
+		gomega.Expect(reason).To(gomega.Equal("boom"))
+
+		silent := func(string, []string) (string, string, int, error) { return "", "", 2, nil }
+		ledger, reason = driveunverifiable.ReadLedger(silent, "drive-ledger.py")
+		gomega.Expect(ledger).To(gomega.BeNil())
+		gomega.Expect(reason).To(gomega.Equal("drive-ledger.py read refused"))
+
+		garbage := func(string, []string) (string, string, int, error) { return "not json", "", 0, nil }
+		ledger, reason = driveunverifiable.ReadLedger(garbage, "drive-ledger.py")
+		gomega.Expect(ledger).To(gomega.BeNil())
+		gomega.Expect(reason).To(gomega.ContainSubstring("unparseable JSON"))
+	})
+
+	ginkgo.It("keeps an unreadable pane distinct from an empty one", func() {
+		readable := func(string, []string) (string, string, int, error) { return "screen", "", 0, nil }
+		text := driveunverifiable.PaneText(readable, "p1")
+		gomega.Expect(text).NotTo(gomega.BeNil())
+		gomega.Expect(*text).To(gomega.Equal("screen"))
+
+		unreadable := func(string, []string) (string, string, int, error) { return "", "no such pane", 1, nil }
+		gomega.Expect(driveunverifiable.PaneText(unreadable, "p1")).To(gomega.BeNil())
+
+		empty := func(string, []string) (string, string, int, error) { return "", "", 0, nil }
+		text = driveunverifiable.PaneText(empty, "p1")
+		gomega.Expect(text).NotTo(gomega.BeNil(), "an empty screen is readable, not nil")
+		gomega.Expect(*text).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("takes the last non-empty line of a jump link", func() {
+		run := func(string, []string) (string, string, int, error) {
+			return "noise\n\n  wezterm://jump/42  \n\n", "", 0, nil
+		}
+		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "p1")).To(gomega.Equal("wezterm://jump/42"))
+		gomega.Expect(driveunverifiable.RenderLink(run, "jump-link.py", "")).To(gomega.BeEmpty())
+	})
+})
