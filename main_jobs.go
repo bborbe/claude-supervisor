@@ -96,7 +96,7 @@ func runVaultCoverageCheck(ctx context.Context, servedCSV string) int {
 			"vault-coverage-check: --served-vault-families is required, e.g. 'private,seibert'")
 		return 2
 	}
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vault-coverage-check: read vault config failed: %v\n", err)
 		return 2
@@ -401,15 +401,18 @@ func snapshotQuarantinedCard(
 	}
 }
 
-// readConfiguredVaults returns vault-cli's configured vaults, or nil when the
-// list cannot be read.
+// readConfiguredVaults returns the configured vaults from vault-api, or nil
+// when the list cannot be read.
 //
 // A nil list widens nothing: every gate then keeps the vault-path-only cwd check,
-// which is the pre-existing behaviour rather than a guess at a directory.
+// which is the pre-existing behaviour rather than a guess at a directory. This
+// site deliberately keeps that nil (operator decision, 2026-12-13): the render
+// decision is not here — the sweep tick itself skips on an outage — so returning
+// the error from this helper would change gate behaviour this row does not own.
 func readConfiguredVaults(ctx context.Context) []pkg.Vault {
-	vaults, err := pkg.NewVaultCLILister().List(ctx)
+	vaults, err := newVaultAPILister().List(ctx)
 	if err != nil {
-		log.Printf("sweep gate: vault-cli config unreadable, no session_project_dir: %v", err)
+		log.Printf("sweep gate: vault list unreadable, no session_project_dir: %v", err)
 		return nil
 	}
 	return vaults
@@ -423,7 +426,7 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	return managerfleet.NewCensus(
-		registry, pkg.NewVaultCLILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry, newVaultAPILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
 	)
 }
 
