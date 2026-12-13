@@ -109,7 +109,7 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 
 	rows := make([][]string, 0, len(prepared.Tasks)+2)
 	if branch == "topic" {
-		rows = append(rows, topicRow(ctx, cfg, now))
+		rows = append(rows, topicRow(cfg, now))
 	}
 
 	groups := make(map[string][]Task, len(members))
@@ -136,7 +136,7 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 		if len(owned) == 0 {
 			continue
 		}
-		rows = append(rows, goalRow(ctx, cfg, now, member, goalDepth))
+		rows = append(rows, goalRow(cfg, now, member, goalDepth))
 		for _, task := range owned {
 			rows = append(rows, taskRow(now, prepared.Holds, task, taskDepth))
 		}
@@ -155,10 +155,15 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 }
 
 // topicRow renders the topic root row.
-func topicRow(ctx context.Context, cfg Config, now time.Time) []string {
-	body := pageOf(ctx, cfg, "topic", cfg.Subject).Body
-	sc := CheckboxCount(body, "Success Criteria")
-	gate := CheckboxCount(body, "Completion Gate")
+//
+// The page is read through the index, not from disk. A missing page or an
+// unreachable index both render the tallies as "—", which is what an unreadable
+// page rendered before — the row is a display, not a verdict, so it degrades
+// rather than failing the whole frame.
+func topicRow(cfg Config, now time.Time) []string {
+	text := subjectPageText(cfg, "23 Topics/"+cfg.Subject+".md")
+	sc := CheckboxCount(text, "Success Criteria")
+	gate := CheckboxCount(text, "Completion Gate")
 	return []string{
 		cfg.Subject,
 		"—",
@@ -168,19 +173,21 @@ func topicRow(ctx context.Context, cfg Config, now time.Time) []string {
 	}
 }
 
-// goalRow renders one member-goal row from its own page.
-func goalRow(ctx context.Context, cfg Config, now time.Time, member, depth string) []string {
-	doc := pageOf(ctx, cfg, "goal", member)
+// goalRow renders one member-goal row from its own page, read through the index.
+func goalRow(cfg Config, now time.Time, member, depth string) []string {
+	text := subjectPageText(cfg, "24 Goals/"+member+".md")
 	status := "in_progress"
-	if value := scalarString(doc.Frontmatter["status"]); value != "" {
-		status = value
+	if fm, ok := SplitFrontmatter(text); ok {
+		if value := FMScalar(fm, "status"); value != "" {
+			status = value
+		}
 	}
 	return []string{
 		depth + member,
 		"—",
 		StatusLabel(now, Task{Status: status}),
 		"—",
-		CheckboxCount(doc.Body, "Success Criteria"),
+		CheckboxCount(text, "Success Criteria"),
 	}
 }
 
@@ -200,12 +207,25 @@ func taskRow(now time.Time, holds map[string]Hold, task Task, depth string) []st
 
 // readOptional returns a page's text, or "" when it cannot be read. An
 // unreadable topic or goal page contributes empty text, never an error.
-func readOptional(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+// subjectPageText returns a goal or topic page's raw markdown, read through the
+// index rather than from disk.
+//
+// It is deliberately lenient: a missing page, an unwired source and an index
+// outage all return "". The callers are two display rows whose only use of the
+// text is a checkbox tally, and a frame that refused to render because one goal
+// page was momentarily unreadable would hide every other row with it. The tick's
+// own fail-closed path is the task scan, which returns an error and skips.
+func subjectPageText(cfg Config, relPath string) string {
+	if cfg.SubjectPages == nil {
 		return ""
 	}
-	return string(raw)
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultReadTimeout)
+	defer cancel()
+	text, found, err := cfg.SubjectPages.Page(ctx, cfg.Vault, relPath)
+	if err != nil || !found {
+		return ""
+	}
+	return text
 }
 
 // Frame assembles the marker, the box two spaces under it and the action lines

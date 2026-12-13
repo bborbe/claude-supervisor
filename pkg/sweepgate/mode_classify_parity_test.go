@@ -109,7 +109,7 @@ var _ = ginkgo.Describe("classify write failure", func() {
 		gomega.Expect(os.MkdirAll(state, 0o500)).To(gomega.Succeed())
 		ginkgo.DeferCleanup(func() { _ = os.Chmod(state, 0o755) })
 
-		cfg := Config{
+		cfg := withDiskSources(Config{
 			Vault:        vault,
 			Pages:            diskPages{vault},
 			Subject:      paritySubject,
@@ -118,7 +118,7 @@ var _ = ginkgo.Describe("classify write failure", func() {
 			HeartbeatDir: filepath.Join(root, "heartbeat"),
 			StoreURL:     "http://127.0.0.1:1",
 			Version:      "dev",
-		}
+		})
 		resolved, err := cfg.WithDefaults(ctx)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -173,7 +173,7 @@ func runParityCase(c parityCase) {
 		writePrevSnapshot(state, prev)
 	}
 
-	cfg := Config{
+	cfg := withDiskSources(Config{
 		Vault:        vault,
 		Pages:            diskPages{vault},
 		Subject:      paritySubject,
@@ -185,7 +185,7 @@ func runParityCase(c parityCase) {
 		StoreURL:    "http://127.0.0.1:1",
 		GateVerdict: c.verdict,
 		Version:     "dev",
-	}
+	})
 	resolved, err := cfg.WithDefaults(ctx)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -214,7 +214,7 @@ func runParityCase(c parityCase) {
 }
 
 func prepareTasks(ctx context.Context, vault, stateDir string) map[string]classifyTask {
-	cfg := Config{
+	cfg := withDiskSources(Config{
 		Vault:        vault,
 		Pages:            diskPages{vault},
 		Subject:      paritySubject,
@@ -222,7 +222,7 @@ func prepareTasks(ctx context.Context, vault, stateDir string) map[string]classi
 		FeedDir:      filepath.Join(stateDir, "feed"),
 		HeartbeatDir: filepath.Join(stateDir, "heartbeat"),
 		StoreURL:     "http://127.0.0.1:1",
-	}
+	})
 	resolved, err := cfg.WithDefaults(ctx)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	prepared, err := Prepare(ctx, resolved)

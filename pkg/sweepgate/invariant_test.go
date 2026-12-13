@@ -26,7 +26,7 @@ func newInvariantFixture() Config {
 		"---\npage_type: goal\n---\n\n# "+invariantSubject+"\n")
 	writeInvariantTask(vault, "Row One", "in_progress", "human_review")
 	writeInvariantTask(vault, "Row Two", "in_progress", "human_review")
-	return Config{
+	return withDiskSources(Config{
 		Vault:            vault,
 		Pages:            diskPages{vault},
 		Subject:          invariantSubject,
@@ -43,7 +43,7 @@ func newInvariantFixture() Config {
 		StoreURL:         "http://127.0.0.1:1",
 		Now:              fixedClock(),
 		ReadTimeout:      DefaultReadTimeout,
-	}
+	})
 }
 
 // writeInvariantTask writes one task page into the fixture vault.

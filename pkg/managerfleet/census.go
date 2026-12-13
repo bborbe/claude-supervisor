@@ -148,7 +148,7 @@ func (c *Census) Run(ctx context.Context) (Report, error) {
 	reader := &subjectReader{
 		cfg:    cfg,
 		now:    stamp.Time(),
-		shared: sweepgate.NewSharedReads(),
+		shared: sweepgate.NewSharedReads(c.base.Tasks),
 		// WithVaults, not the bare constructor: the page's `running` is the
 		// preferred stand-down signal and the bare reader sees only the markers.
 		// A census reading markers alone would disagree with the tick and the wake
@@ -321,7 +321,7 @@ func (r *subjectReader) input(ctx context.Context, manager Manager) Input {
 	if err := r.shared.CheckTasks(ctx, vault); err != nil {
 		return unreadable("tasks of vault " + manager.Vault + " could not be read: " + err.Error())
 	}
-	branch, _, err := sweepgate.ResolveSubject(ctx, r.cfg.Pages, vault, manager.Subject)
+	branch, _, err := sweepgate.ResolveSubject(ctx, r.cfg.SubjectPages, vault, manager.Subject)
 	if err != nil {
 		return unreadable("subject does not resolve in vault " + manager.Vault + ": " + err.Error())
 	}

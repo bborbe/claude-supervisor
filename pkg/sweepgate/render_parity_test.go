@@ -36,7 +36,7 @@ func generateBase() string {
 // The StateDir path is part of the stderr contract: the `park:` line names the
 // cadence file it looked for, so it must be the same path the golden captured.
 func parityRenderConfig(subject, vault string) Config {
-	return Config{
+	return withDiskSources(Config{
 		Vault:            vault,
 		Pages:            diskPages{vault},
 		Subject:          subject,
@@ -54,7 +54,7 @@ func parityRenderConfig(subject, vault string) Config {
 		Now:              fixedClock(),
 		Interval:         DefaultInterval,
 		ReadTimeout:      DefaultReadTimeout,
-	}
+	})
 }
 
 // normalizeFrameClock replaces the marker's HH:MM with HH:MM.

@@ -57,7 +57,7 @@ func (c *lineCollector) count(needle string) int {
 var _ = ginkgo.Describe("writes a tick file from the wiring", func() {
 	ginkgo.It("ticks a configured subject and writes its table file", func() {
 		dir := ginkgo.GinkgoT().TempDir()
-		cfg := Config{
+		cfg := withDiskSources(Config{
 			Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
 			Pages:            diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "vault")},
 			Subjects:         []string{"Parity Topic"},
@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("writes a tick file from the wiring", func() {
 			Interval:         50 * time.Millisecond,
 			ReadTimeout:      2 * time.Second,
 			Logf:             func(string, ...any) {},
-		}
+		})
 		runner, err := NewTickRunner(cfg)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
@@ -112,7 +112,7 @@ var _ = ginkgo.Describe("writes a tick file from the wiring", func() {
 var _ = ginkgo.Describe("cancels a hanging read", func() {
 	ginkgo.It("abandons the read and keeps ticking", func() {
 		collector := &lineCollector{}
-		cfg := Config{
+		cfg := withDiskSources(Config{
 			Vault:       "unused",
 			Pages:            diskPages{"unused"},
 			Subject:     "Parity Topic",
@@ -120,7 +120,7 @@ var _ = ginkgo.Describe("cancels a hanging read", func() {
 			ReadTimeout: 10 * time.Millisecond,
 			Now:         fixedClock(),
 			Logf:        collector.logf,
-		}
+		})
 		runner := &TickRunner{
 			Configs:  []Config{cfg},
 			Interval: 20 * time.Millisecond,

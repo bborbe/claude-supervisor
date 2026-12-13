@@ -107,14 +107,21 @@ type Config struct {
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
 	Source Snapshotter
-	// Pages reads goal and topic pages through vault-api.
+	// Tasks is the vault-index read every pass lists and resolves task rows
+	// through. Nil means "no source wired", which fails the tick closed rather
+	// than rendering a frame over zero tasks — see ErrNoTaskSource.
 	//
-	// The sweep gate's only remaining disk reads of `24 Goals/` and `23 Topics/`
-	// are the two `fileExists` stats in ResolveSubject, which stay: a stat names
-	// which branch a subject is, and asking vault-api for a page to learn whether
-	// it exists would turn a miss into an outage. Nil means "no reader wired", so
-	// a one-shot test drives a mode without a vault and every page renders empty.
-	Pages            PageReader
+	// It rides on Config rather than on TickRunner alone because the one-shot
+	// modes (check, render, tick) build their own snapshotter and their own
+	// blocker map from a Config with no runner around it, and two wiring points
+	// would let one mode keep reading the filesystem while the other read the
+	// index.
+	Tasks TaskSource
+	// SubjectPages lists a vault's goal and topic pages. Nil disables the two
+	// armed slug lookups that need it, which then report "no page" rather than
+	// reading the folder — the safe direction, because those lookups only ever
+	// REFUSE.
+	SubjectPages     SubjectSource
 	StateDir         string
 	SettledDir       string
 	FeedDir          string

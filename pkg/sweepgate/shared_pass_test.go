@@ -21,7 +21,7 @@ import (
 // It carries the same reads prepareConfig does plus the StateDir Tick writes to,
 // so a spec can run the whole tick rather than Prepare alone.
 func sharedPassConfig(subject string) Config {
-	return Config{
+	return withDiskSources(Config{
 		Vault:         fixtureVault(),
 		Pages:            diskPages{fixtureVault()},
 		Subject:       subject,
@@ -37,7 +37,7 @@ func sharedPassConfig(subject string) Config {
 		Interval:      DefaultInterval,
 		ReadTimeout:   DefaultReadTimeout,
 		Logf:          func(string, ...any) {},
-	}
+	})
 }
 
 // sharedPassRunner builds a runner whose passes are observed through built.
@@ -60,7 +60,7 @@ func sharedPassRunner(subjects []string, built *[]*SharedReads) *TickRunner {
 		Interval: DefaultInterval,
 		Logf:     func(string, ...any) {},
 		NewPass: func() *SharedReads {
-			shared := NewSharedReads()
+			shared := NewSharedReads(diskTaskSource{})
 			*built = append(*built, shared)
 			return shared
 		},
@@ -185,7 +185,7 @@ var _ = ginkgo.Describe("shared reads change no output", func() {
 
 		var plainOut, plainErr, sharedOut, sharedErr bytes.Buffer
 		plainCode := Tick(ctx, plainCfg, nil, &plainOut, &plainErr, nil)
-		sharedCode := Tick(ctx, sharedCfg, NewSharedReads(), &sharedOut, &sharedErr, nil)
+		sharedCode := Tick(ctx, sharedCfg, NewSharedReads(diskTaskSource{}), &sharedOut, &sharedErr, nil)
 
 		// Same verdict on both paths.
 		gomega.Expect(sharedCode).To(gomega.Equal(plainCode))

@@ -22,7 +22,7 @@ func fixedClock() libtime.CurrentDateTimeGetter {
 
 // prepareConfig builds a config over the checked-in fixture vault and inputs.
 func prepareConfig() Config {
-	return Config{
+	return withDiskSources(Config{
 		Vault:         fixtureVault(),
 		Pages:            diskPages{fixtureVault()},
 		Subject:       "Parity Topic",
@@ -36,7 +36,7 @@ func prepareConfig() Config {
 		StoreURL:      "http://127.0.0.1:1",
 		Now:           fixedClock(),
 		ReadTimeout:   DefaultReadTimeout,
-	}
+	})
 }
 
 var _ = ginkgo.Describe("prepares one subject", func() {

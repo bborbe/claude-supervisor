@@ -30,14 +30,14 @@ type armedFixture struct {
 // process's own pid, which is the one pid a test can rely on being alive.
 func newArmedFixture() *armedFixture {
 	dir := ginkgo.GinkgoT().TempDir()
-	fixture := &armedFixture{cfg: Config{
+	fixture := &armedFixture{cfg: withDiskSources(Config{
 		Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
 		Pages:            diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "vault")},
 		StateDir:         filepath.Join(dir, "state"),
 		WorkerManagerDir: filepath.Join(dir, "worker-manager"),
 		RegistryDir:      filepath.Join(dir, "sessions"),
 		Armed:            true,
-	}}
+	})}
 	for _, sub := range []string{fixture.cfg.StateDir, fixture.cfg.WorkerManagerDir, fixture.cfg.RegistryDir} {
 		gomega.Expect(os.MkdirAll(sub, 0o700)).To(gomega.Succeed())
 	}
