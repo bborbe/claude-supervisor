@@ -130,3 +130,52 @@ func ResolveBinary(pid int, comm string, psErr error) (string, string) {
 	}
 	return path, ""
 }
+
+// ReadBuildInfo is `go version -m` over the resolved binary, or a recorded dump.
+//
+// ⚠️ **A dump that parses to no module version is an error, not an empty reading.** A binary
+// built without module metadata cannot answer the question this tool asks, and returning an
+// empty `BuildInfo` would let the caller compare nothing against the release list and report
+// agreement by accident.
+func ReadBuildInfo(binary, dump string, run func(binary string) (string, error)) (BuildInfo, string) {
+	if dump != "" {
+		info := ParseBuildInfo(dump)
+		if info.Version == "" {
+			return BuildInfo{}, binary + " carries no module version in its build info"
+		}
+		return info, ""
+	}
+	out, err := run(binary)
+	if err != nil {
+		return BuildInfo{}, "could not read build info from " + binary + ": " + err.Error()
+	}
+	info := ParseBuildInfo(out)
+	if info.Version == "" {
+		return BuildInfo{}, binary + " carries no module version in its build info"
+	}
+	return info, ""
+}
+
+// ReadReleases is the repo's released tags, or a recorded dump.
+//
+// ⚠️ **A dump that parses to no tags is an error, not an empty list.** An empty list would make
+// the comparison read `unread` and look like "no releases exist" rather than "the recorded
+// evidence was empty".
+func ReadReleases(repo, dump string, run func(repo string) (string, error)) ([]string, string) {
+	if dump != "" {
+		tags := ParseReleases(dump)
+		if len(tags) == 0 {
+			return nil, "the recorded release list carried no tags"
+		}
+		return tags, ""
+	}
+	out, err := run(repo)
+	if err != nil {
+		return nil, "could not read the releases of " + repo + ": " + err.Error()
+	}
+	tags := ParseReleases(out)
+	if len(tags) == 0 {
+		return nil, repo + " returned no releases"
+	}
+	return tags, ""
+}

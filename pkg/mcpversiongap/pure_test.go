@@ -170,3 +170,24 @@ var _ = ginkgo.Describe("the resolvers", func() {
 		gomega.Expect(path).To(gomega.Equal("/usr/local/bin/claude-wrapper"))
 	})
 })
+
+var _ = ginkgo.Describe("the read wrappers", func() {
+	ginkgo.It("refuses a build info with no module version", func() {
+		_, err := mcpversiongap.ReadBuildInfo("/bin/x", "path\tgithub.com/a/b\n", nil)
+		gomega.Expect(err).To(gomega.ContainSubstring("carries no module version"),
+			"an empty reading would let the comparison agree by accident")
+
+		failing := func(string) (string, error) { return "", os.ErrNotExist }
+		_, err = mcpversiongap.ReadBuildInfo("/bin/x", "", failing)
+		gomega.Expect(err).To(gomega.ContainSubstring("could not read build info"))
+	})
+
+	ginkgo.It("refuses an empty release dump rather than reading it as no releases", func() {
+		_, err := mcpversiongap.ReadReleases("o/r", "garbage", nil)
+		gomega.Expect(err).To(gomega.ContainSubstring("recorded release list carried no tags"))
+
+		tags, err := mcpversiongap.ReadReleases("o/r", "v1.0.0\nv1.1.0\n", nil)
+		gomega.Expect(err).To(gomega.BeEmpty())
+		gomega.Expect(tags).To(gomega.Equal([]string{"v1.0.0", "v1.1.0"}))
+	})
+})
