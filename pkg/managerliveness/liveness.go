@@ -80,6 +80,10 @@ type Config struct {
 	WorkerManagerDir string
 	// ScriptsDir holds the Python helpers the default side effects still exec.
 	ScriptsDir string
+	// Rows reads a subject's goal or topic row, so `defer_date` comes from the
+	// index instead of a page read. Nil means no rows are available, which reads
+	// as "no page here" — the fail-closed direction for a defer gate.
+	Rows VaultSubjectRows
 }
 
 // ConfigFromEnv resolves the configuration from the environment the way the
@@ -165,6 +169,20 @@ func WithWorkers(lister LiveWorkerLister) RunnerOption {
 	return func(r *Runner) {
 		if lister != nil {
 			r.Workers = lister
+		}
+	}
+}
+
+// WithVaultSubjectRows injects the index the defer-date gate reads.
+//
+// A nil rows seam is ignored rather than installed, for the same reason as
+// WithWorkers: nil already means "no rows available", which reads as "no page
+// here" — the fail-closed answer — and the caller's intent is never to remove
+// that default.
+func WithVaultSubjectRows(rows VaultSubjectRows) RunnerOption {
+	return func(r *Runner) {
+		if rows != nil {
+			r.Config.Rows = rows
 		}
 	}
 }

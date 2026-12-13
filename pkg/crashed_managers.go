@@ -138,7 +138,7 @@ func RunCrashedManagers(
 	if probes.CadenceState == nil || probes.SessionState == nil || probes.Post == nil {
 		probes = crashedDefaultProbes(vault, stateDir)
 	}
-	vaultName, err := crashedVaultName(ctx, cfg.Vaults, vault)
+	vaultName, err := vaultNameForPath(ctx, cfg.Vaults, vault)
 	if err != nil {
 		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 		return 2
@@ -166,34 +166,6 @@ func RunCrashedManagers(
 	return 0
 }
 
-// crashedVaultName resolves the vault NAME the index is queried by from the vault
-// ROOT the flag carries.
-//
-// A root that no configured vault claims is an error, never a guess: the index
-// would answer an empty row set for a wrong name, and an empty set reads as "no
-// crashed managers" — the silent direction this scan must not take.
-func crashedVaultName(
-	ctx context.Context,
-	lister VaultLister,
-	root string,
-) (string, error) {
-	if lister == nil {
-		lister = NewVaultAPILister(VaultAPIClientFromEnv(DefaultVaultAPIURL))
-	}
-	listed, err := lister.List(ctx)
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "list the configured vaults")
-	}
-	for _, candidate := range listed {
-		// Symlink-resolved on both sides: a vault configured through `~` or a
-		// symlinked Obsidian path and a flag given as the real path are the same
-		// vault, and a string compare would refuse a run that should work.
-		if crashedRealPath(candidate.Path) == crashedRealPath(root) {
-			return candidate.Name, nil
-		}
-	}
-	return "", errors.Errorf(ctx, "no configured vault has root %s", root)
-}
 
 // crashedRealPath is the absolute, symlink-resolved form of path. It falls back to
 // the absolute form when the path cannot be resolved, which is the comparison the

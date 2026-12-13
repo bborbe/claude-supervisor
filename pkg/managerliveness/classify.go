@@ -307,72 +307,77 @@ func absPath(path string) string {
 	return abs
 }
 
-func dirHas(dir, want string) (string, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", false
-	}
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) == want {
-			return entry.Name(), true
-		}
-	}
-	return "", false
-}
-
-// pageKinds is EVERY tier with a `<vault>/<page dir>/<subject>.md` (exact name,
-// any case) — a SET, not the first match.
-func pageKinds(subject, vault string) map[string]bool {
-	root := absPath(vault)
-	want := strings.ToLower(subject) + ".md"
+// pageKinds is EVERY tier holding a page for the subject — a SET, not the first
+// match. The index answers it now: one lookup per tier, matched case-insensitively
+// on the row title.
+func (r *Runner) pageKinds(ctx context.Context, subject, vault string) map[string]bool {
 	found := map[string]bool{}
-	for _, dir := range pageDirs {
-		if _, ok := dirHas(filepath.Join(root, dir.folder), want); ok {
-			found[dir.kind] = true
+	for _, kind := range []string{"goal", "topic"} {
+		if r.hasSubjectRow(ctx, kind, vault, subject) {
+			found[kind] = true
 		}
 	}
 	return found
 }
 
-// pagePath is the page for the subject's OWN tier only: a goal-first scan would
-// let a same-named topic read that goal's `defer_date`.
-func pagePath(subject, vault, kind string) (string, bool) {
-	root := absPath(vault)
-	want := strings.ToLower(subject) + ".md"
-	for _, dir := range pageDirs {
-		if dir.kind != kind {
-			continue
-		}
-		directory := filepath.Join(root, dir.folder)
-		if name, ok := dirHas(directory, want); ok {
-			return filepath.Join(directory, name), true
+// hasSubjectRow reports whether the index holds the subject in one tier.
+//
+// An unreadable index answers false — "no page" — the same direction the directory
+// scan took on an unreadable directory, and the fail-closed one for a caller that
+// uses this to decide whether a subject exists at all.
+func (r *Runner) hasSubjectRow(ctx context.Context, kind, vault, subject string) bool {
+	if r.Config.Rows == nil {
+		return false
+	}
+	rows, err := r.Config.Rows.Rows(ctx, kind, vault)
+	if err != nil {
+		return false
+	}
+	want := strings.TrimSpace(subject)
+	for _, row := range rows {
+		if strings.EqualFold(strings.TrimSpace(row.Title), want) {
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
-// subjectDeferDate is the page's `defer_date` instant plus a reason when a value
-// exists and cannot be parsed. The caller reads a reason as "no gate", which
+// subjectDeferDate is the subject row's `defer_date` instant plus a reason when a
+// value exists and cannot be parsed. The caller reads a reason as "no gate", which
 // leaves a stand-down standing — fail closed.
-func subjectDeferDate(subject, vault, kind string) (*float64, string) {
-	page, ok := pagePath(subject, vault, kind)
-	if !ok {
+//
+// The value comes from the index: `defer_date` is a typed row field, and the row is
+// matched within the subject's OWN tier — a goal-first scan would let a same-named
+// topic read that goal's `defer_date`.
+func (r *Runner) subjectDeferDate(
+	ctx context.Context,
+	subject, vault, kind string,
+) (*float64, string) {
+	if r.Config.Rows == nil {
 		return nil, ""
 	}
-	raw, err := os.ReadFile(page)
+	rows, err := r.Config.Rows.Rows(ctx, kind, vault)
 	if err != nil {
+		// An unreadable index is "no gate", the same as an unreadable page was: a
+		// stand-down stays standing on a read error.
 		return nil, ""
 	}
-	value, present := frontmatterValue(string(raw), "defer_date")
-	if !present || value == "" {
-		return nil, ""
+	want := strings.TrimSpace(subject)
+	for _, row := range rows {
+		if !strings.EqualFold(strings.TrimSpace(row.Title), want) {
+			continue
+		}
+		if row.DeferDate == "" {
+			return nil, ""
+		}
+		instant, parsed, reason := parseDeferDate(row.DeferDate)
+		if !parsed {
+			return nil, reason
+		}
+		epoch := epochOf(instant)
+		return &epoch, ""
 	}
-	instant, parsed, reason := parseDeferDate(value)
-	if !parsed {
-		return nil, reason
-	}
-	epoch := epochOf(instant)
-	return &epoch, ""
+	return nil, ""
 }
 
 // state is `--state`: print `<STATE>\t<slug>\t<detail>` and exit 0, or refuse
@@ -384,17 +389,17 @@ func subjectDeferDate(subject, vault, kind string) (*float64, string) {
 // with nothing on stdout. `--branch fleet` skips the page test.
 func (r *Runner) state(ctx context.Context, subject, branch, vault string, now float64) int {
 	if branch == "" {
-		branch = r.detectBranch(subject, vault)
+		branch = r.detectBranch(ctx, subject, vault)
 	}
 	s := slug(subject, branch)
-	deferEpoch, deferReason := subjectDeferDate(subject, vault, branch)
+	deferEpoch, deferReason := r.subjectDeferDate(ctx, subject, vault, branch)
 	if deferReason != "" {
 		fmt.Fprintf(r.Err, "manager-liveness: --state: %s — treating as no defer_date "+
 			"(a stand-down stays standing on a read error)\n", deferReason)
 	}
 	st, detail := r.classify(ctx, s, now, deferEpoch)
 	if st == "UNARMED" && branch != "fleet" {
-		kinds := pageKinds(subject, vault)
+		kinds := r.pageKinds(ctx, subject, vault)
 		var elsewhere []string
 		for _, other := range r.recordBranches(subject) {
 			if other != branch {
@@ -459,7 +464,7 @@ func contains(values []string, want string) bool {
 //
 // ⚠️ The order is goal -> topic -> fleet -> task, so a goal or topic literally
 // named "Fleet Manager" shadows the fleet record. Kept as the reference has it.
-func (r *Runner) detectBranch(subject, vault string) string {
+func (r *Runner) detectBranch(ctx context.Context, subject, vault string) string {
 	base := baseSlug(subject)
 	for _, branch := range Branches {
 		prefix := branch + "--" + base
@@ -467,18 +472,17 @@ func (r *Runner) detectBranch(subject, vault string) string {
 			return branch
 		}
 	}
-	root := absPath(vault)
-	if info, err := os.Stat(filepath.Join(root, "24 Goals", subject+".md")); err == nil && info.Mode().IsRegular() {
+	// The tier is answered by the index now, one lookup per kind, rather than by
+	// stat-ing each page folder. An unreadable index answers "no page" for every
+	// tier, which falls through to the same `goal` default the scan had.
+	if r.hasSubjectRow(ctx, "goal", vault, subject) {
 		return "goal"
 	}
-	want := strings.ToLower(subject) + ".md"
-	if _, ok := dirHas(filepath.Join(root, "23 Topics"), want); ok {
+	if r.hasSubjectRow(ctx, "topic", vault, subject) {
 		return "topic"
 	}
-	for _, dir := range taskDirs {
-		if _, ok := dirHas(filepath.Join(root, dir), want); ok {
-			return "task"
-		}
+	if r.hasSubjectRow(ctx, "task", vault, subject) {
+		return "task"
 	}
 	fmt.Fprintf(r.Err, "branch=goal (defaulted — no page resolved for %s)\n", pyRepr(subject))
 	return "goal"

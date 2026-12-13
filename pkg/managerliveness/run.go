@@ -248,7 +248,7 @@ func (r *Runner) dispatch(ctx context.Context, opts *options) (int, error) {
 	}
 	branch := opts.branch
 	if branch == "" {
-		branch = r.detectBranch(subject, opts.vault)
+		branch = r.detectBranch(ctx, subject, opts.vault)
 	}
 	if opts.has("--arm") {
 		if !opts.hasInterval || opts.interval <= 0 {

@@ -19,7 +19,14 @@ import (
 // callers until a follow-up re-points them.
 func init() {
 	registerSubcommand("manager-liveness", func(argv []string) int {
+		client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 		return managerliveness.NewRunner(os.Stdout, os.Stderr,
-			managerliveness.WithWorkers(pkg.NewEnvLiveWorkerLister())).Run(context.Background(), argv)
+			managerliveness.WithWorkers(pkg.NewEnvLiveWorkerLister()),
+			// The defer-date gate reads the index, not the page: `defer_date` is a
+			// typed row field, and the adapter resolves the `--vault PATH` the flag
+			// carries to the NAME the index filters on.
+			managerliveness.WithVaultSubjectRows(
+				pkg.NewVaultSubjectRows(client, pkg.NewVaultAPILister(client)),
+			)).Run(context.Background(), argv)
 	})
 }

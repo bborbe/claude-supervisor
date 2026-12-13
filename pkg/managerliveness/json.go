@@ -69,12 +69,12 @@ func (r *Runner) jsonState(ctx context.Context, opts *options, now float64) int 
 		}
 		branch := opts.branch
 		if branch == "" {
-			branch = r.detectBranch(subject, opts.vault)
+			branch = r.detectBranch(ctx, subject, opts.vault)
 		}
 		slugValue = slug(subject, branch)
 		view.Subject = subject
 		view.Branch = branch
-		deferEpoch, _ := subjectDeferDate(subject, opts.vault, branch)
+		deferEpoch, _ := r.subjectDeferDate(ctx, subject, opts.vault, branch)
 		st, detail := r.classify(ctx, slugValue, now, deferEpoch)
 		view.State, view.Detail = st, detail
 	} else {

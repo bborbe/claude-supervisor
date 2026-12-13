@@ -137,31 +137,3 @@ func parseDeferDate(value string) (time.Time, bool, string) {
 	return instant, true, ""
 }
 
-var frontmatterKey = regexp.MustCompile(`^([A-Za-z_][\w-]*):\s*(.*)$`)
-
-// frontmatterValue is `close-worker.py`'s flat `frontmatter()` reader for one
-// key: not a YAML parser, the last occurrence wins, one layer of matching quotes
-// is dropped. The empty string and false mean the key is absent.
-func frontmatterValue(content, key string) (string, bool) {
-	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return "", false
-	}
-	found := ""
-	present := false
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		match := frontmatterKey.FindStringSubmatch(line)
-		if match == nil || match[1] != key {
-			continue
-		}
-		value := strings.TrimSpace(match[2])
-		if len(value) >= 2 && value[0] == value[len(value)-1] && (value[0] == '\'' || value[0] == '"') {
-			value = value[1 : len(value)-1]
-		}
-		found, present = value, true
-	}
-	return found, present
-}
