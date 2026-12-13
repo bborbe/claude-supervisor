@@ -26,7 +26,7 @@ var _ = ginkgo.Describe("refuses a topic page with no Goals section", func() {
 		gomega.Expect(os.WriteFile(path, []byte(
 			"---\npage_type: topic\n---\n# Empty\n\nNo goals here.\n"), 0o600)).
 			To(gomega.Succeed())
-		members, err := DeclaredMembers(path)
+		members, err := declaredMembersFromFile(path)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no `## Goals` section"))
 		gomega.Expect(members).To(gomega.BeNil())

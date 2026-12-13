@@ -116,7 +116,7 @@ var _ = ginkgo.Describe("applies blocked-upstream", func() {
 	})
 
 	ginkgo.It("reads statuses vault-wide", func() {
-		statuses, err := BlockerStatuses(context.Background(), fixtureVault())
+		statuses, err := BlockerStatuses(context.Background(), diskTaskSource{}, fixtureVault())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(statuses["Completed Task"]).To(gomega.Equal("completed"))
 		gomega.Expect(statuses["Next Task"]).To(gomega.Equal("next"))
