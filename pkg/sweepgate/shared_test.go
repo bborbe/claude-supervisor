@@ -23,7 +23,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 		plain, err := Prepare(ctx, cfg)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
-		shared, err := PrepareShared(ctx, cfg, NewSharedReads())
+		shared, err := PrepareShared(ctx, cfg, NewSharedReads(diskTaskSource{}))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		gomega.Expect(shared.Tasks).To(gomega.Equal(plain.Tasks))
@@ -34,7 +34,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 	})
 
 	ginkgo.It("scans the vault's tasks once for every subject of the pass", func() {
-		reads := NewSharedReads()
+		reads := NewSharedReads(diskTaskSource{})
 		topic := prepareConfig()
 		goal := prepareConfig()
 		goal.Subject = "Parity Goal"
@@ -52,7 +52,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 	ginkgo.It("hands every subject its own rows", func() {
 		// Enrichment writes flags onto the rows it is given. A subject that got the
 		// scan's own rows would leak its flags into the next subject's.
-		reads := NewSharedReads()
+		reads := NewSharedReads(diskTaskSource{})
 		first, err := PrepareShared(ctx, prepareConfig(), reads)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		for i := range first.Tasks {
@@ -71,7 +71,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 	ginkgo.It("shares no slice between two subjects' rows", func() {
 		// The topic and its goal track the same pages. Writing INTO a slice of one
 		// subject's row must not reach the other subject's row for the same page.
-		reads := NewSharedReads()
+		reads := NewSharedReads(diskTaskSource{})
 		topic, err := PrepareShared(ctx, prepareConfig(), reads)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		tampered := 0
@@ -101,7 +101,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 	ginkgo.It("still errors when the subject cannot resolve", func() {
 		cfg := prepareConfig()
 		cfg.Subject = "Missing Subject"
-		_, err := PrepareShared(ctx, cfg, NewSharedReads())
+		_, err := PrepareShared(ctx, cfg, NewSharedReads(diskTaskSource{}))
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no subject page"))
 	})
@@ -110,7 +110,7 @@ var _ = ginkgo.Describe("prepares many subjects over one set of shared reads", f
 		// ResolveTracked answers this with an empty set and no error. A caller for
 		// whom "no tasks" and "could not read the tasks" differ asks CheckTasks.
 		vault := ginkgo.GinkgoT().TempDir()
-		reads := NewSharedReads()
+		reads := NewSharedReads(diskTaskSource{})
 
 		gomega.Expect(reads.CheckTasks(ctx, vault)).To(gomega.HaveOccurred())
 		gomega.Expect(reads.CheckTasks(ctx, fixtureVault())).To(gomega.Succeed())
@@ -126,7 +126,7 @@ var _ = ginkgo.Describe("answers the in-flight probe from one transcript listing
 	// indexed is the config a shared pass hands the probe.
 	indexed := func(dir string) Config {
 		cfg := Config{TranscriptDir: dir}
-		cfg.transcripts = NewSharedReads().transcriptIndex(dir)
+		cfg.transcripts = NewSharedReads(diskTaskSource{}).transcriptIndex(dir)
 		return cfg
 	}
 
