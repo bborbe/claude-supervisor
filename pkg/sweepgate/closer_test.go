@@ -6,54 +6,36 @@ package sweepgate
 
 import (
 	"context"
-	stderrors "errors"
+	"path/filepath"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
 
-// fakeExitRunner is a scripted ExitRunner: it never spawns anything.
-type fakeExitRunner struct {
-	stdout   []byte
-	exitCode int
-	err      error
-	calls    int
-	lastName string
-	lastArgs []string
-}
-
-func (f *fakeExitRunner) Run(
-	_ context.Context, name string, args ...string,
-) ([]byte, int, error) {
-	f.calls++
-	f.lastName = name
-	f.lastArgs = args
-	return f.stdout, f.exitCode, f.err
-}
-
-var _ = ginkgo.Describe("maps the closer exit codes", func() {
+var _ = ginkgo.Describe("maps the closer verdicts in-process", func() {
 	ctx := context.Background()
-	cfg := Config{Subject: "S"}
+	cfg := Config{Subject: "S", TranscriptDir: filepath.Join("..", "testdata", "reap-closer")}
 
-	ginkgo.It("maps reap-closer.py exits to closed / open / unreadable", func() {
-		cases := []struct {
-			name string
-			exit int
-			err  error
-			want string
-		}{
-			{name: "closed", exit: 0, want: "closed"},
-			{name: "open", exit: 1, want: "open"},
-			{name: "unreadable-exit", exit: 2, want: "unreadable"},
-			{name: "unparsable", exit: 99, want: "unreadable"},
-			{name: "spawn-failure", exit: -1, err: stderrors.New("spawn failed"), want: "unreadable"},
+	ginkgo.It("returns all four verdicts, including parked", func() {
+		cases := []struct{ id, want string }{
+			{"fixture-closed", "closed"},
+			{"fixture-open", "open"},
+			{"fixture-parked", "parked"},
+			{"fixture-nocloser", "unreadable"},
+			{"fixture-missing", "unreadable"},
 		}
 		for _, tc := range cases {
-			runner := &fakeExitRunner{exitCode: tc.exit, err: tc.err}
-			result := CloserOf(ctx, runner, cfg, "session-1")
-			gomega.Expect(result).To(gomega.Equal(tc.want))
-			ginkgo.GinkgoWriter.Printf("case=%s exit=%d result=%q", tc.name, tc.exit, result)
+			result := CloserOf(ctx, cfg, tc.id)
+			gomega.Expect(result).To(gomega.Equal(tc.want), tc.id)
+			ginkgo.GinkgoWriter.Printf("case=%s result=%q", tc.id, result)
 		}
+	})
+
+	ginkgo.It("spawns no interpreter: the gate holds no runner on this path", func() {
+		// CloserOf takes no ExitRunner at all — the port is in-process — so the
+		// interpreter that used to start per done-bucket row is gone by
+		// construction, and a verdict still comes back.
+		gomega.Expect(CloserOf(ctx, cfg, "fixture-closed")).To(gomega.Equal("closed"))
 	})
 
 	ginkgo.It("renders the close line in-process: a live verdict is runnable, absent declines", func() {
