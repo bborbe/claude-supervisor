@@ -194,7 +194,12 @@ func (w *TabRecordWriter) isTab(ctx context.Context, entry RegistryEntry) bool {
 	return true
 }
 
-// ensure adopts one tab and posts its first record.
+// ensure adopts one tab and posts its record when the files have changed.
+//
+// ⚠️ It does NOT post on every adopt. Adoption runs every few seconds so a newly
+// opened tab is picked up promptly, and posting unconditionally there would turn
+// one tab into a write every adopt interval — the 30 s re-post is what keeps an
+// unchanged tab fresh, not this.
 func (w *TabRecordWriter) ensure(ctx context.Context, sessionID string) {
 	w.mutex.Lock()
 	tracked, ok := w.sessions[sessionID]
@@ -218,7 +223,13 @@ func (w *TabRecordWriter) ensure(ctx context.Context, sessionID string) {
 		tracked.token = token
 		w.mutex.Unlock()
 	}
-	w.refresh(ctx, sessionID)
+	signature := w.signature(sessionID)
+	w.mutex.Lock()
+	changed := tracked.signature != signature
+	w.mutex.Unlock()
+	if changed {
+		w.refresh(ctx, sessionID)
+	}
 }
 
 // poll re-posts every adopted tab whose hook files changed.
