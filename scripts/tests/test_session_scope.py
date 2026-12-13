@@ -302,6 +302,19 @@ class TopicManagerScope(unittest.TestCase):
         self.assertFalse(admit)
         self.assertEqual(why, "foreign-goal:Foreign Goal")
 
+    def test_a_member_goals_task_is_not_excluded_from_the_feed(self):
+        """The fail-open half: `exclusion()` now has a scope to exclude with, and must not
+        drop a member goal's task. The old docstring's hazard — a member task excluded here
+        never reaches the keeper route that hands it to the topic tier — is satisfied by
+        construction only if this holds."""
+        self.assertEqual(self.scope.exclusion(self.MEMBER_TASK_SESSION, self.TOPIC_SESSION),
+                         (False, ""))
+
+    def test_a_foreign_topics_task_is_excluded_as_foreign(self):
+        """The other half: a task under a goal the topic does not declare is foreign to it."""
+        self.assertEqual(self.scope.exclusion(self.FOREIGN_TASK_SESSION, self.TOPIC_SESSION),
+                         (True, "foreign-goal:Foreign Goal"))
+
     def test_another_topic_manager_is_not_this_one(self):
         other = ss.load(self.OTHER_TOPIC_SESSION, [self.vault.root])
         self.assertEqual(other.self_topics, ["Other Topic"])
