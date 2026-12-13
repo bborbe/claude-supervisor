@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the sweep gate reads goal and topic pages as typed documents through vault-api, so a topic's `## Goals` members are parsed server-side.** `SubjectSource.Page` returned raw markdown and `declaredMembersFrom` re-parsed the section in this package; it now returns `PageDocument{frontmatter, body, members}`, so `ResolveSubject` takes the members from the index and `declaredMembersFrom` is gone. `topicRow` and `goalRow` read through the same port, so there is one page seam rather than two. The three shapes the vault writes — a wikilink bullet, a plain scalar, and a nested item that declares a task directly — are normalised in one place instead of re-derived here. `ReadDiskPage` is the fixture-only disk reader both test fakes delegate to; the daemon never wires it. Change set: `pkg/sweepgate/{subject_source,snapshot,render,task,pages_disk}.go`, `pkg/subject_source_vaultapi.go`, `README.md`. Task: cc92ff86-7da6-4265-a2c2-ae350cac4fa3
+
 ## v0.484.1
 
 - fix: **a rejected child-token registration now reaches `~/Library/Logs/claude-wrapper/stderr.log`.** `pkg/child-token.go` emitted it through `glog.V(0)`, and glog's default sink is `os.TempDir()` — the line landed in `$TMPDIR/claude-wrapper.*.log.INFO.*`, which nothing reads, so a refused registration was invisible to the operator (1204 such lines on disk, 0 in the operator's log). It now goes through stdlib `log`, the sink the wrapper's other operational lines already use and which launchd captures into `stderr.log` via `StandardErrorPath`. Message and fields are unchanged: status and session id, never the token. Change set: `pkg/child-token.go`, `CHANGELOG.md`. Task: 092dbca8-88e7-4c1d-9ceb-c11675723d62
