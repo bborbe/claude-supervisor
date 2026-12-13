@@ -200,6 +200,19 @@ var _ = ginkgo.Describe("Openable waiting_on", func() {
 			"flag provenance is not recorded; nobody attributed the flag"))
 	})
 
+	ginkgo.It("summarises a held-no-park row from the hold, not from a declaration", func() {
+		tick := newTick(staticSource{}, nil, nil)
+
+		waiting := tick.waitingOn(
+			ctx, FlaggedRow{Name: "x"}, string(ParkedNoDeclaration), nil, now,
+		)
+
+		gomega.Expect(waiting).ToNot(gomega.BeNil())
+		gomega.Expect(waiting.Summary).To(gomega.ContainSubstring("declares no wait"))
+		gomega.Expect(waiting.Summary).To(gomega.ContainSubstring(noDeclarationHold.String()))
+		gomega.Expect(waiting.Summary).ToNot(gomega.HavePrefix("parked: "))
+	})
+
 	ginkgo.It("never reports a recently-spawned start outside the hold window", func() {
 		row := FlaggedRow{SessionID: "44444444-4444-4444-4444-444444444444", Name: "r"}
 		recent := map[string]time.Time{row.SessionID: now.Add(-recentlySpawnedWindow - time.Minute)}
