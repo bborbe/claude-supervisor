@@ -1401,25 +1401,34 @@ CLOSER_CLASSES = ("ask", "routine", "parked-wait", "none")
 _DESTRUCTIVE = ("push", "merge", "deploy", "release", "tag", "apply", "buca",
                 "kubectl", "delete", "rm ", "trade", "session-close", "prod")
 
-_DECLARED_WAIT = None
+#: The `⏰ Ends:` extractor's one home is the Go subcommand that replaced
+#: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
+#: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run sweep has
+#: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+ENDS_MARKER = "⏰ Ends:"
+
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 
 
-def _declared_wait():
-    """Import declared-wait.py (hyphenated filename -> importlib) — the one `⏰ Ends:` parser.
+def ends_text(detail):
+    """The `⏰ Ends:` declaration in `detail`, or "" when it declares none.
 
-    `ends_text()` there is what `closer-verdict.py` resolves a `parked-wait` declaration
-    with, so a second extractor here would let the class and the verdict read different
-    text out of the same closer — the drift `docs/closer-classes.md` already documents for
-    the duplicated class -> verdict table.
+    ⚠️ **In-process on purpose, and this is the ONE place it is.** The slot is a pure
+    string extraction: no store read, no verdict, no clock. Routing it through the
+    binary made a per-row `subprocess` call whose failure mode is a silent `""` — a
+    missing or stale `claude-wrapper` degraded every closer's class to `ask` with no
+    error, which `test_closer_dialects` caught. The authority for the store read and
+    the verdict is still `claude-wrapper declared-wait`; this mirrors only the marker
+    extraction, and `test_closer_dialects` pins the two to agree.
     """
-    global _DECLARED_WAIT
-    if _DECLARED_WAIT is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "declared-wait.py")
-        spec = importlib.util.spec_from_file_location("declared_wait", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _DECLARED_WAIT = mod
-    return _DECLARED_WAIT
+    if not isinstance(detail, str):
+        return ""
+    idx = detail.find(ENDS_MARKER)
+    if idx < 0:
+        return ""
+    return detail[idx + len(ENDS_MARKER):].strip()
 
 
 def closer_class(rec):
@@ -1458,7 +1467,7 @@ def closer_class(rec):
         # A `nothing …` closer that still names a destructive verb is self-
         # contradictory, and no later test can catch it — see `_DESTRUCTIVE`.
         return "ask" if any(v in ask.lower() for v in _DESTRUCTIVE) else "routine"
-    if _declared_wait().ends_text(ask):
+    if ends_text(ask):
         # A closer that names a re-probeable `⏰ Ends:` is a clock-bound wait, whatever
         # else the line carries. This is the condensed form — `📌 No task anchor — goal
         # manager · 🟡 WAITING on 3 workers · … · ⏰ Ends: …` — which has no `👤 You:`
