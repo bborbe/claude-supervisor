@@ -85,7 +85,7 @@ grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' <task-file>        # → 0
 **Fourth read — has the close already run?** The three disk reads decide whether the task is finished. They cannot say whether the *session* still needs telling, and a session that has already run its close reads identically to one parked on the close gate: completed, done, zero boxes, live. Measured 2026-09-27: one Manager Layer tick reaped two such sessions. One had closed clean at 08:07:23Z and its notice was stale; the other was holding an open `pick — 1. /vault-cli:session-close` and its notice was correct. Nothing in the three reads separated them. So, **only for a task that has already passed all three**, read the session's last closer:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/reap-closer.py" "<claude_session_id>"
+claude-wrapper reap-closer "<claude_session_id>"
 ```
 
 The script owns the read: assistant messages only, since user turns carry injected command bodies full of template closers; transcript found by session id and deduped by realpath; a bounded tail window. Read its docstring rather than restating it here.

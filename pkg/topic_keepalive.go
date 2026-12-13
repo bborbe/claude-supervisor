@@ -325,7 +325,17 @@ func (d *TopicKeepaliveDecider) pageBlock() ([]byte, string) {
 	if dir == "" {
 		dir = topicKeepaliveDirs[d.Branch]
 	}
-	directory := filepath.Join(d.VaultPath, dir)
+	// ⚠️ `Dir` may be ABSOLUTE. The keep-alive tick resolves a vault's folder
+	// through `resolve-folders.py`, which prints `filepath.Join(vaultRoot, folder)`,
+	// and hands that value straight through. Joining it again would nest it
+	// (`/vault/vault/23 Topics`), `os.ReadDir` would fail, and the verdict would be
+	// `cannot-tell` for a page that exists — the silent wrong answer this field
+	// exists to remove. A relative value keeps the original meaning, so both forms
+	// are accepted.
+	directory := dir
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(d.VaultPath, dir)
+	}
 	requested := filepath.Join(directory, d.Subject+".md")
 	entries, err := os.ReadDir(directory)
 	if err != nil {

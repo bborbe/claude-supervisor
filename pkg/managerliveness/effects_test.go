@@ -142,7 +142,7 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 	})
 
 	ginkgo.Describe("the wrapper answer-reach", func() {
-		ginkgo.It("POSTs the sentinel to the origin only and records the status through the helper", func() {
+		ginkgo.It("POSTs the sentinel to the origin only and records the reach in-process", func() {
 			var gotPath, gotBody, gotType string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
@@ -150,27 +150,56 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 				w.WriteHeader(http.StatusConflict)
 			}))
 			ginkgo.DeferCleanup(server.Close)
-			scripts := ginkgo.GinkgoT().TempDir()
-			record := filepath.Join(scripts, "recorded")
-			gomega.Expect(os.WriteFile(filepath.Join(scripts, "answer-reach.py"), []byte(
-				"import sys\nopen("+`"`+record+`"`+", 'w').write(' '.join(sys.argv[1:]))\n"), 0o600)).To(gomega.Succeed())
+			reachDir := ginkgo.GinkgoT().TempDir()
 
 			getenv := func(name string) string {
-				if name == "SUPERVISOR_WRAPPER_URL" {
+				switch name {
+				case "SUPERVISOR_WRAPPER_URL":
 					return server.URL + "/some/path?x=1"
+				case "SUPERVISOR_ANSWER_REACH_DIR":
+					return reachDir
 				}
 				return ""
 			}
 			var out bytes.Buffer
-			managerliveness.NewHTTPReachEmitter(scripts, getenv).Emit(ctx, "sess a/b", &out)
+			managerliveness.NewHTTPReachEmitter("", getenv).Emit(ctx, "sess-1", &out)
 
 			gomega.Expect(out.String()).To(gomega.BeEmpty())
-			gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/sessions/sess%20a%2Fb/answer|POST"))
+			gomega.Expect(gotPath).To(gomega.Equal("/api/1.0/sessions/sess-1/answer|POST"))
 			gomega.Expect(gotType).To(gomega.Equal("application/json"))
 			gomega.Expect(gotBody).To(gomega.Equal(`{"request_id": "answer-path-reach-sentinel", "behavior": "allow"}`))
-			raw, err := os.ReadFile(record)
+			raw, err := os.ReadFile(filepath.Join(reachDir, "sess-1.wrapper.json"))
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
-			gomega.Expect(string(raw)).To(gomega.Equal("--session-id sess a/b --status 409"))
+			gomega.Expect(string(raw)).To(gomega.ContainSubstring(`"leg":"wrapper"`))
+			gomega.Expect(string(raw)).To(gomega.ContainSubstring(`"outcome":"http-409"`))
+		})
+
+		// The bare-filename guard moved from the deleted script into the emitter, so an
+		// id that cannot be joined into a path now writes nothing HERE rather than
+		// after a doomed exec. The POST still happens — the reach is about the route.
+		ginkgo.It("refuses an id that is not a bare filename and writes no reach", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusConflict)
+			}))
+			ginkgo.DeferCleanup(server.Close)
+			reachDir := ginkgo.GinkgoT().TempDir()
+
+			getenv := func(name string) string {
+				switch name {
+				case "SUPERVISOR_WRAPPER_URL":
+					return server.URL
+				case "SUPERVISOR_ANSWER_REACH_DIR":
+					return reachDir
+				}
+				return ""
+			}
+			var out bytes.Buffer
+			managerliveness.NewHTTPReachEmitter("", getenv).Emit(ctx, "sess a/b", &out)
+
+			gomega.Expect(out.String()).To(gomega.ContainSubstring("not a bare filename"))
+			entries, err := os.ReadDir(reachDir)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(entries).To(gomega.BeEmpty())
 		})
 
 		ginkgo.It("reports an unreachable wrapper and writes no reach", func() {
