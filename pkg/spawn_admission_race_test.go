@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -261,6 +262,41 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(count).To(gomega.Equal(0),
 			"a spawn that produced no session must not keep holding a slot")
+	})
+	// SC4's behavioural half. The unit suite calls ReserveStart directly, so it stays
+	// green on a build that no longer calls it from the admission path — this drives
+	// the pacer through the guard's own entry point and measures the wait.
+	ginkgo.It("paces two back-to-back admissions through the guard", func() {
+		var (
+			mu    sync.Mutex
+			waits []time.Duration
+		)
+		caps := testCaps(
+			&raceLedger{},
+			notYetLiveHeartbeats{},
+			writeSpawnConfig(`{"spawn":{"maxStartsPerMinute":60}}`),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.sleep = func(_ context.Context, d time.Duration) error {
+			mu.Lock()
+			defer mu.Unlock()
+			waits = append(waits, d)
+			return nil
+		}
+
+		// The first start has no stamp to pace against; the second, immediately
+		// after, must wait one interval. 60 starts/min => a 1s interval.
+		_, err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(waits).To(gomega.HaveLen(1),
+			"only the second admission waits; the first has no stamp to pace against")
+		gomega.Expect(waits[0]).To(gomega.BeNumerically(">", 0),
+			"the pacer must still pace through the admission path, not be a no-op")
 	})
 })
 
