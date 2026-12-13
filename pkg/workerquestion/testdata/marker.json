@@ -1,0 +1,159 @@
+{
+ "answerer_kind_of": [
+  {
+   "arm": "operator",
+   "out": "operator"
+  },
+  {
+   "arm": "attention-board",
+   "out": "operator"
+  },
+  {
+   "arm": "supervisor:attention-next",
+   "out": "operator"
+  },
+  {
+   "arm": "supervisor:gate-answerer",
+   "out": "manager"
+  },
+  {
+   "arm": "manager",
+   "out": "other"
+  },
+  {
+   "arm": "",
+   "out": "other"
+  },
+  {
+   "arm": null,
+   "out": "other"
+  },
+  {
+   "arm": "attention-board:web",
+   "out": "operator"
+  },
+  {
+   "arm": "gate-answerer",
+   "out": "other"
+  },
+  {
+   "arm": "supervisor:gate-answerer:x",
+   "out": "other"
+  }
+ ],
+ "card_expiry": {
+  "has_tz": true,
+  "suffix": "+00:00",
+  "ttl": 1020
+ },
+ "is_operator_arm": [
+  {
+   "arm": "operator",
+   "out": true
+  },
+  {
+   "arm": "attention-board",
+   "out": true
+  },
+  {
+   "arm": "supervisor:attention-next",
+   "out": true
+  },
+  {
+   "arm": "supervisor:gate-answerer",
+   "out": false
+  },
+  {
+   "arm": "manager",
+   "out": false
+  },
+  {
+   "arm": "",
+   "out": false
+  },
+  {
+   "arm": null,
+   "out": false
+  },
+  {
+   "arm": "attention-board:web",
+   "out": true
+  },
+  {
+   "arm": "gate-answerer",
+   "out": false
+  },
+  {
+   "arm": "supervisor:gate-answerer:x",
+   "out": false
+  }
+ ],
+ "marker_fresh": [
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1797173784.477634
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "answerer_kind": "operator",
+    "ts": 1797173784.477634
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "answerer_kind": "other",
+    "ts": 1797173784.477634
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "answerer_kind": "bogus",
+    "ts": 1797173784.477634
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1797172784.477634
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1797173684.477634
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1797173904.477634
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "answerer_kind": "manager"
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": "notanumber"
+   },
+   "out": false
+  },
+  {
+   "in": {},
+   "out": false
+  }
+ ]
+}
