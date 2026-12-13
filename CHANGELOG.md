@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.483.0
 
 - feat: **`/debug/task-index` serves the resume path's lookup counters, so the fix can be proven rather than inferred.** A working index hit allocates almost nothing, so `taskRefIn` reads ZERO pprof samples exactly when the index is doing its job — and a zero-sample window is indistinguishable from one in which no resume happened. Measured 2026-12-12 on 0.458.0: the chain was absent from a 150 s profile while the total had fallen only 3%, which proves nothing either way. `GET /debug/task-index` returns `index_hits` and `scan_fallbacks` behind the same `IsLoopbackListen` gate the pprof surface uses. Change set: `pkg/handler/task_index_stats.go`, `main.go`, `CHANGELOG.md`. Task: a5161b4f-c9d5-47e9-9798-667b87c03ce4
 
