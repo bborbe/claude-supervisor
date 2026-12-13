@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onsi/ginkgo/v2"
@@ -290,5 +291,89 @@ var _ = ginkgo.Describe("the gh output parsers", func() {
 		_, err = rebaseagent.ParsePRList("", 1, "o/r")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("gh pr list failed"))
+	})
+})
+
+var _ = ginkgo.Describe("the rebase loop", func() {
+	// fakeDeps builds deps whose git replies come from a script, recording every abort.
+	type script struct {
+		replies map[string]rebaseagent.Result
+		aborted bool
+		calls   []string
+	}
+	build := func(s *script, bullets []string, nonBullet bool) rebaseagent.RebaseDeps {
+		return rebaseagent.RebaseDeps{
+			Git: func(repoPath string, check bool, env map[string]string, args ...string) (rebaseagent.Result, error) {
+				key := strings.Join(args, " ")
+				s.calls = append(s.calls, key)
+				if key == "rebase --abort" {
+					s.aborted = true
+				}
+				if r, ok := s.replies[key]; ok {
+					return r, nil
+				}
+				return rebaseagent.Result{ExitCode: 0}, nil
+			},
+			ChangelogDelta: func(string, string, string) ([]string, bool, error) {
+				return bullets, nonBullet, nil
+			},
+			ResolveChangelog: func(string, []string) error { return nil },
+		}
+	}
+
+	ginkgo.It("returns the base SHA when the rebase is clean", func() {
+		s := &script{replies: map[string]rebaseagent.Result{
+			"rev-parse origin/master": {Stdout: "abc123\n"},
+			"rebase origin/master":    {ExitCode: 0},
+		}}
+		base, err := rebaseagent.RebaseOntoMaster(build(s, nil, false), "/s", "/r", "head")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(base).To(gomega.Equal("abc123"))
+		gomega.Expect(s.aborted).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("aborts on a content conflict outside CHANGELOG", func() {
+		s := &script{replies: map[string]rebaseagent.Result{
+			"rebase origin/master":             {ExitCode: 1},
+			"diff --name-only --diff-filter=U": {Stdout: "CHANGELOG.md\nmain.go\n"},
+		}}
+		_, err := rebaseagent.RebaseOntoMaster(build(s, []string{"- b"}, false), "/s", "/r", "h")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("content conflict in main.go"))
+		gomega.Expect(s.aborted).To(gomega.BeTrue(), "a refusal must abort before returning")
+	})
+
+	ginkgo.It("aborts when the branch does more than add bullets", func() {
+		s := &script{replies: map[string]rebaseagent.Result{
+			"rebase origin/master":             {ExitCode: 1},
+			"diff --name-only --diff-filter=U": {Stdout: "CHANGELOG.md\n"},
+		}}
+		_, err := rebaseagent.RebaseOntoMaster(build(s, []string{"- b"}, true), "/s", "/r", "h")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("does more than add bullets"))
+		gomega.Expect(s.aborted).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("aborts when the rebase fails with no conflicted path", func() {
+		s := &script{replies: map[string]rebaseagent.Result{
+			"rebase origin/master":             {ExitCode: 1, Stderr: "fatal: bad revision\n"},
+			"diff --name-only --diff-filter=U": {Stdout: ""},
+		}}
+		_, err := rebaseagent.RebaseOntoMaster(build(s, nil, false), "/s", "/r", "h")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("without a conflicted path"))
+		gomega.Expect(s.aborted).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("resolves a CHANGELOG-only conflict and continues", func() {
+		s := &script{replies: map[string]rebaseagent.Result{
+			"rebase origin/master":             {ExitCode: 1},
+			"diff --name-only --diff-filter=U": {Stdout: "CHANGELOG.md\n"},
+			"rebase --continue":                {ExitCode: 0},
+		}}
+		base, err := rebaseagent.RebaseOntoMaster(build(s, []string{"- b"}, false), "/s", "/r", "h")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(base).To(gomega.BeEmpty())
+		gomega.Expect(s.aborted).To(gomega.BeFalse())
 	})
 })
