@@ -19,7 +19,7 @@ import (
 
 // `claude-wrapper drive-unverifiable handle --entries <payload>` — advances every session's
 // consecutive-unverifiable streak and acts at the threshold, ported from
-// `scripts/drive-unverifiable.py`.
+// The Python member it replaced has been ported; see the .py's deletion gate.
 //
 // ⚠️ The `.py` stays until the SC2/SC3 evidence is quoted.
 

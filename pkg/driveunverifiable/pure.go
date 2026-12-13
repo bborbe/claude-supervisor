@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package driveunverifiable is the Go port of `scripts/drive-unverifiable.py`.
+// Package driveunverifiable is the Go port of the drive leg's unverifiable reader.
 package driveunverifiable
 
 import (
