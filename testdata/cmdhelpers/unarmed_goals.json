@@ -1,0 +1,384 @@
+[
+  {
+    "name": "one unarmed goal with one live session",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 1 unarmed goal · Goal One (1 session)\n    · Goal One — 1 live session — no manager record under either name\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "two tasks on one goal, one session",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n",
+      "Task B.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 1 unarmed goal · Goal One (1 session)\n    · Goal One — 1 live session — no manager record under either name\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a goal with a record is not reported",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "STALE"
+    },
+    "stdout": "unarmed goals: 0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a goal with no live session is not reported",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 22222222-2222-4222-8222-222222222222\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a completed task is skipped",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: completed\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a task with neither goals nor topics is no-subject",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {},
+    "stdout": "unarmed goals: 1 no-subject task\n    · NO-SUBJECT — Task A — 1 live session — carries neither goals: nor topics:\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a task with topics but no goals is not reported",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ntopics:\n  - \"[[Topic One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {},
+    "stdout": "unarmed goals: 0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a CRLF task page still parses",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\r\nstatus: in_progress\r\nclaude_session_id: 11111111-1111-4111-8111-111111111111\r\ngoals:\r\n  - \"[[Goal One]]\"\r\n---\r\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 1 unarmed goal · Goal One (1 session)\n    · Goal One — 1 live session — no manager record under either name\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "the first goal heads the line",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal Two]]\"\n---\n",
+      "Task B.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED",
+      "Goal Two": "UNARMED"
+    },
+    "stdout": "unarmed goals: 2 unarmed goals · Goal One (1 session)\n    · Goal One — 1 live session — no manager record under either name\n    · Goal Two — 1 live session — no manager record under either name\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "json shape",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry",
+      "--json"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n",
+      "Task B.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "{\n  \"unarmed_goals\": [\n    {\n      \"goal\": \"Goal One\",\n      \"tasks\": [\n        \"Task A\"\n      ],\n      \"sessions\": [\n        \"11111111-1111-4111-8111-111111111111\"\n      ]\n    }\n  ],\n  \"no_subject\": [\n    {\n      \"task\": \"Task B\",\n      \"sessions\": [\n        \"11111111-1111-4111-8111-111111111111\"\n      ]\n    }\n  ],\n  \"count\": 2\n}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a non-ascii goal name is escaped in json",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry",
+      "--json"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Ziel — Größe]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Ziel — Größe": "UNARMED"
+    },
+    "stdout": "{\n  \"unarmed_goals\": [\n    {\n      \"goal\": \"Ziel \\u2014 Gr\\u00f6\\u00dfe\",\n      \"tasks\": [\n        \"Task A\"\n      ],\n      \"sessions\": [\n        \"11111111-1111-4111-8111-111111111111\"\n      ]\n    }\n  ],\n  \"no_subject\": [],\n  \"count\": 1\n}\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "an unreadable registry is unknown",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": true,
+    "live": [],
+    "state": {},
+    "stdout": "unarmed goals: unknown\n",
+    "stderr": "⚠️ session registry unreadable — cannot tell which goals carry live sessions; this is not a count of 0\n",
+    "exit": 2
+  },
+  {
+    "name": "an empty fleet is zero",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: 11111111-1111-4111-8111-111111111111\ngoals:\n  - \"[[Goal One]]\"\n---\n"
+    },
+    "registry_missing": false,
+    "live": [],
+    "state": {},
+    "stdout": "unarmed goals: 0\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a metrics_sessions id counts as live",
+    "args": [
+      "--vault",
+      "<ROOT>",
+      "--tasks-dir",
+      "<ROOT>/25 Tasks",
+      "--registry-dir",
+      "<ROOT>/registry"
+    ],
+    "tasks": {
+      "Task A.md": "---\nstatus: in_progress\nclaude_session_id: \ngoals:\n  - \"[[Goal One]]\"\nmetrics_sessions:\n  - session_id: 11111111-1111-4111-8111-111111111111\n    started_at: 2026-12-12T10:00:00+01:00\n---\n"
+    },
+    "registry_missing": false,
+    "live": [
+      {
+        "sessionId": "11111111-1111-4111-8111-111111111111",
+        "alive": true
+      }
+    ],
+    "state": {
+      "Goal One": "UNARMED"
+    },
+    "stdout": "unarmed goals: 1 unarmed goal · Goal One (1 session)\n    · Goal One — 1 live session — no manager record under either name\n",
+    "stderr": "",
+    "exit": 0
+  },
+  {
+    "name": "a missing tasks dir exits 1",
+    "args": [
+      "--vault",
+      "/tmp",
+      "--tasks-dir",
+      "/tmp/definitely-not-here-unarmed"
+    ],
+    "tasks": {},
+    "registry_missing": false,
+    "live": [],
+    "state": {},
+    "stdout": "",
+    "stderr": "❌ tasks dir not found: /tmp/definitely-not-here-unarmed\n",
+    "exit": 1
+  }
+]

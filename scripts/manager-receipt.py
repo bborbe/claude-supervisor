@@ -1536,6 +1536,67 @@ def finish(topic: str, branch: str = "", force: bool = False, reason: str = "") 
     return 0
 
 
+# The duration ring's bound. Mirrors `ARMS_KEEP` in `manager-liveness` — the same
+# rotation, one line per completed round — and `test_duration_ring_bound_matches_arms_keep`
+# asserts the two agree, so this cannot quietly become a second retention rule.
+DURATIONS_KEEP = 12
+
+
+def durations_path(s: str) -> str:
+    """`<slug>.durations` — the ring's home, beside the receipt it describes."""
+    return os.path.join(STATE_DIR, f"{s}.durations")
+
+
+def read_durations(s: str) -> list:
+    """`[(round_end_epoch, seconds), …]` from the ring, oldest first.
+
+    Unreadable or malformed lines are dropped rather than raised: this is telemetry,
+    and a damaged ring must not be able to fail a round that has already completed.
+    """
+    out = []
+    try:
+        with open(durations_path(s), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) != 2:
+                    continue
+                try:
+                    out.append((int(float(parts[0])), int(float(parts[1]))))
+                except ValueError:
+                    continue
+    except OSError:
+        return []
+    return out
+
+
+def record_duration(s: str, d: dict) -> None:
+    """Append this round's duration to `<slug>.durations`, trimmed to `DURATIONS_KEEP`.
+
+    ⚠️ **Nothing reads this ring yet.** The budget that will is a later change, so this
+    is additive by construction: a subject that never accrues a ring behaves exactly as
+    it does today, and no verdict consults one.
+
+    ⚠️ **The receipt is the authority; the ring is telemetry.** A round's duration is
+    only knowable once every step it owes is recorded, and goal/topic rounds are never
+    `--finish`ed — so `_round_end` (the latest artifact mtime) is the round's end, and
+    this runs from `record()` at the moment the last step lands. The caller swallows a
+    failed write: the receipt has already been written, and telemetry must never fail
+    the thing it measures.
+
+    ⚠️ **One sample is not a series.** A ring with a single line must not be calibrated
+    from; the budget's own change states the threshold it requires.
+    """
+    started = d.get("round_started_at")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return
+    end = _round_end(d, started)
+    if end is None:
+        return
+    seconds = int(max(end - started, 0))
+    ring = (read_durations(s) + [(int(end), seconds)])[-DURATIONS_KEEP:]
+    write_atomic(durations_path(s), "".join(f"{e} {v}\n" for e, v in ring))
+
+
 def record(topic: str, branch: str, step: str, artifact: str) -> int:
     s = slug(topic, branch)
     d = read_receipt(s)
@@ -1547,6 +1608,16 @@ def record(topic: str, branch: str, step: str, artifact: str) -> int:
     fields = d.setdefault("fields", {})
     fields[step] = artifact
     write_atomic(path(s), json.dumps(d) + "\n")
+    # ⚠️ The round is complete once every step it OWES is recorded — the only moment
+    # its duration is knowable, since goal and topic rounds are never `--finish`ed.
+    # NON-FATAL: the receipt is the authority and has just been written, so a ring
+    # that cannot be written must not fail the round. Nothing reads the ring yet, so
+    # a subject that never accrues one behaves exactly as it does today.
+    if all(fields.get(x) for x in steps_for(branch)):
+        try:
+            record_duration(s, d)
+        except OSError as err:
+            print(f"duration not recorded for {s}: {err}", file=sys.stderr)
     print(f"recorded {s} {step}")
     return 0
 
@@ -2045,6 +2116,30 @@ def _write_debt_for(s: str, branch: str, skipped: list) -> bool:
         return False
 
 
+def _round_end(d: dict, started: float):
+    """The round's own end: the latest mtime among the artifacts it recorded.
+
+    `None` when the round recorded no artifact at all — the one case where a lapsed
+    window genuinely means "nothing to judge". Goal and topic rounds are never
+    `--finish`ed, so `round_ended_at` is permanently absent for them and the receipt
+    holds no end; the last artifact's mtime is the only end they have.
+
+    ⚠️ Never below `started`: an artifact dated before the round opened (a stale file
+    re-recorded) must not make the round look negative-length.
+    """
+    end = None
+    for artifact in (d.get("fields") or {}).values():
+        try:
+            mtime = os.path.getmtime(artifact)
+        except OSError:
+            continue
+        if end is None or mtime > end:
+            end = mtime
+    if end is None:
+        return None
+    return max(end, started)
+
+
 def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -> int:
     now = time.time() if now is None else now
     s = slug(topic, branch)
@@ -2055,15 +2150,40 @@ def check(topic: str, branch: str = "", now: float = None, tier: str = "goal") -
         print(f"{SENTINEL} — skipped: receipt — no receipt for {s}; the round did not write one")
         return EXIT_SKIPPED
     if (now - started) > limit:
-        # The round's own window lapsed: every field is unjudgeable, so name the
-        # window rather than each step — a stale receipt fails all of them at once.
-        # ⚠️ `math.ceil`, not `int`. `observed_period()` interpolates a p90, so the limit
-        # can be fractional; truncating it lets a round that lapsed by under a second
-        # print `started 1180s ago, limit 1180s` — a line that reads as NOT lapsed while
-        # the round was refused. Rounding up can overstate by <1 s, which is the safe
-        # direction: the printed limit is never below the enforced one.
-        print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, limit {math.ceil(limit)}s {basis}")
-        return EXIT_SKIPPED
+        # ⚠️ **The cadence limit has lapsed — that is a fact about the round's START,
+        # never evidence that its work is missing.** `limit` is `observed_period() + 180`
+        # (the p90 of the arm-to-arm gaps, imported from `manager-liveness`), so it
+        # answers "how often do rounds fire", not "how long may a round run". Bailing
+        # here reported a round that wrote every step as `INCOMPLETE ROUND` — measured
+        # 2026-12-12: the 13:46:59 goal round wrote needs-you, readings, sweep and drive
+        # and finished 14:10:58, yet `--check` still called it INCOMPLETE at 17:15
+        # purely because its start was 11 439 s old.
+        #
+        # So judge the round by its OWN step evidence: the span from its start to the
+        # last artifact it recorded. `_skips` then asks whether each step was produced
+        # inside the round it belongs to — the question the receipt can answer — rather
+        # than whether the round began inside the current cadence window.
+        round_end = _round_end(d, started)
+        if round_end is None:
+            print(f"{SENTINEL} — skipped: receipt — round started {int(now - started)}s ago, "
+                  f"limit {math.ceil(limit)}s {basis}; the round recorded no artifact, so it "
+                  f"cannot be judged complete")
+            return EXIT_SKIPPED
+        span = max(round_end - started, 0.0)
+        skipped, refused = _skips(s, branch, d, started, span, round_end, tier)
+        _write_debt_for(s, branch, skipped)
+        for step, why in skipped:
+            print(f"{SENTINEL} — skipped: {step} — {why}")
+        for step, why in refused:
+            print(f"{REFUSED_SENTINEL} — refused: {step} — {why}")
+        if skipped:
+            return EXIT_SKIPPED
+        if refused:
+            return EXIT_REFUSED
+        print(f"ROUND COMPLETE — started {int(now - started)}s ago, ran {int(span)}s "
+              f"(the cadence limit of {math.ceil(limit)}s had lapsed; judged on the round's "
+              f"own step evidence, {basis})")
+        return 0
 
     skipped, refused = _skips(s, branch, d, started, limit, now, tier)
     _write_debt_for(s, branch, skipped)
