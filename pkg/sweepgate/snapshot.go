@@ -7,9 +7,8 @@ package sweepgate
 import (
 	"context"
 	"os"
-	"path/filepath"
+
 	"sort"
-	"strings"
 
 	"github.com/bborbe/errors"
 )
@@ -37,11 +36,11 @@ type vaultSnapshotter struct {
 
 // Snapshot resolves one subject against the configured vault.
 func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
-	branch, members, err := ResolveSubject(ctx, s.cfg.Vault, subject)
+	branch, members, err := ResolveSubject(ctx, s.cfg.SubjectPages, s.cfg.Vault, subject)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	tasks, err := ResolveTracked(ctx, s.cfg.Vault, members)
+	tasks, err := ResolveTracked(ctx, s.cfg.Tasks, s.cfg.Vault, members)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -52,28 +51,53 @@ func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapsh
 //
 // A goal resolves by folder alone. A topic additionally requires `page_type:
 // topic`. Both-match and no-match are refusals, never a silent preference.
-func ResolveSubject(ctx context.Context, vault, subject string) (
+func ResolveSubject(ctx context.Context, subjects SubjectSource, vault, subject string) (
 	branch string, members []string, err error,
 ) {
-	// The subject is joined straight into a vault path and then STAT-ED and READ,
-	// so an unvalidated one is a file-read oracle outside the vault. Slug refuses
-	// this shape for state-dir paths; the same refusal belongs here.
+	// The subject is still refused before it reaches a path, even though no path
+	// is joined from it any more: it becomes a page path on the next line, and a
+	// `../` in it would address a page outside the vault just as surely.
 	if err := RefuseUnsafeSubject(ctx, subject); err != nil {
 		return "", nil, err
 	}
-	goalPath := filepath.Join(vault, "24 Goals", subject+".md")
-	topicPath := filepath.Join(vault, "23 Topics", subject+".md")
-	isGoal := fileExists(goalPath)
-	isTopic := fileExists(topicPath) && pageTypeOf(topicPath) == "topic"
+	if subjects == nil {
+		return "", nil, errors.Wrapf(ctx, ErrNoSubjectSource, "resolve subject %q", subject)
+	}
+	// ⚠️ Existence comes from the index's own listings, not from a stat on
+	// `24 Goals/<subject>.md` and `23 Topics/<subject>.md`. Two consequences, both
+	// wanted: no vault path is opened or stat-ed to answer "does this page exist",
+	// and `page_type` no longer has to be read to tell a topic from a goal — the
+	// kind the listing came from already says which it is.
+	goals, err := subjects.ListSubjects(ctx, vault, SubjectKindGoal)
+	if err != nil {
+		return "", nil, errors.Wrapf(ctx, err, "list goals of %s", vault)
+	}
+	topics, err := subjects.ListSubjects(ctx, vault, SubjectKindTopic)
+	if err != nil {
+		return "", nil, errors.Wrapf(ctx, err, "list topics of %s", vault)
+	}
+	isGoal, isTopic := containsName(goals, subject), containsName(topics, subject)
 	if isGoal && isTopic {
 		return "", nil, errors.Errorf(ctx,
-			"ambiguous subject: both %s and %s resolve", goalPath, topicPath)
+			"ambiguous subject: both %q and %q resolve",
+			"24 Goals/"+subject+".md", "23 Topics/"+subject+".md")
 	}
 	if isGoal {
 		return "goal", []string{subject}, nil
 	}
 	if isTopic {
-		members, err := DeclaredMembers(topicPath)
+		// The page is read ONCE and both answers come from it: the `## Goals`
+		// section is the member list. It is read through the index now, which is a
+		// disk read removed — the caller still splits the frontmatter fence, so
+		// this is not a frontmatter parse removed.
+		text, found, err := subjects.Page(ctx, vault, "23 Topics/"+subject+".md")
+		if err != nil {
+			return "", nil, errors.Wrapf(ctx, err, "read topic page %q", subject)
+		}
+		if !found {
+			return "", nil, errors.Errorf(ctx, "no topic page for %q", subject)
+		}
+		members, err := declaredMembersFrom(text)
 		if err != nil {
 			return "", nil, err
 		}
@@ -83,45 +107,72 @@ func ResolveSubject(ctx context.Context, vault, subject string) (
 		"no subject page for %q in 24 Goals/ or 23 Topics/", subject)
 }
 
+// containsName reports whether a listing holds the name.
+func containsName(names []string, name string) bool {
+	for _, candidate := range names {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
+}
+
+// pageTypeOfText returns a page's `page_type:` from text already read.
+func pageTypeOfText(text string) string {
+	fm, ok := SplitFrontmatter(text)
+	if !ok {
+		return ""
+	}
+	return FMScalar(fm, "page_type")
+}
+
 // ResolveTracked resolves the members to the tracked task set.
 //
 // A member is a goal (admits tasks whose `goals:` name it) or a task name declared
-// directly. Results are sorted by name. An unreadable `25 Tasks/` yields an empty
-// set with a nil error.
-func ResolveTracked(ctx context.Context, vault string, members []string) ([]Task, error) {
-	tasksDir := filepath.Join(vault, "25 Tasks")
-	entries, err := os.ReadDir(tasksDir)
+// directly. Results are sorted by name. An unreadable index is an error, never an
+// empty set: "no tasks" and "cannot read the tasks" are opposite answers, and the
+// second one must skip the tick rather than render a frame over nothing.
+func ResolveTracked(ctx context.Context, tasks TaskSource, vault string, members []string) ([]Task, error) {
+	if tasks == nil {
+		return nil, errors.Wrapf(ctx, ErrNoTaskSource, "resolve tracked tasks of %s", vault)
+	}
+	rows, err := tasks.ListTasks(ctx, vault)
 	if err != nil {
-		return []Task{}, nil
+		return nil, errors.Wrapf(ctx, err, "list tasks of %s", vault)
 	}
 	memberSet := make(map[string]bool, len(members))
 	for _, member := range members {
 		memberSet[member] = true
 	}
 	tracked := make([]Task, 0)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
+	for _, shallow := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Wrapf(ctx, err, "resolve tracked tasks of %s abandoned", vault)
 		}
-		path := filepath.Join(tasksDir, entry.Name())
-		// ⚠️ Admit on the frontmatter alone, then read the body only for the pages
+		// ⚠️ Admit on the shallow row alone, then read the body only for the rows
 		// this subject actually tracks. `admits` reads Name and Goals, both of
-		// which the frontmatter carries, so the body of a page that is not
-		// admitted is never read. On a vault of ~14,000 task pages that is the
-		// difference between reading ~200 MB and a few MB per subject, and it is
-		// the cost this scan was measured spending most of its time on.
-		shallow, ok, err := ReadTaskShallow(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		if !ok || !admits(memberSet, shallow) {
+		// which the list projection carries, so a row that is not admitted never
+		// costs a page read. On a vault of ~15,000 task pages that is the
+		// difference between reading every body and reading the handful a subject
+		// declares.
+		if !admits(memberSet, shallow) {
 			continue
 		}
-		task, ok, err := ReadTask(ctx, path)
-		if err != nil {
-			return nil, err
+		// ⚠️ A row that already carries the body-derived fields needs no fetch.
+		// That is the whole point of serving them on the list: one request for the
+		// vault instead of one per admitted row. The flag is what decides, not the
+		// values — an empty ProgressHash is a real hash and an empty Met would be
+		// read as "no checkboxes", so inferring completeness from them would fetch
+		// bodies forever on a vault of empty pages.
+		if shallow.BodyDerived {
+			tracked = append(tracked, shallow)
+			continue
 		}
-		if !ok {
+		task, found, err := tasks.TaskByID(ctx, vault, shallow)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read tracked task %s", shallow.Name)
+		}
+		if !found {
 			continue
 		}
 		tracked = append(tracked, task)
@@ -135,19 +186,6 @@ func ResolveTracked(ctx context.Context, vault string, members []string) ([]Task
 // ResolveTracked and the one-scan-per-vault path in SharedReads.
 func admits(memberSet map[string]bool, task Task) bool {
 	return memberSet[task.Name] || intersects(memberSet, task.Goals)
-}
-
-// pageTypeOf returns the page's `page_type:` frontmatter value, or "".
-func pageTypeOf(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	fm, ok := SplitFrontmatter(string(raw))
-	if !ok {
-		return ""
-	}
-	return FMScalar(fm, "page_type")
 }
 
 // fileExists reports whether a path exists, treating any error as absent.

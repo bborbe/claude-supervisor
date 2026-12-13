@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -131,12 +132,18 @@ func registerChildToken(ctx context.Context, attentionURL, sessionID, token stri
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		// ⚠️ Logged at V(0) rather than V(2): a rejected registration is a
-		// misconfiguration an operator must be able to see, and the consequence —
-		// no session record for this child — is invisible everywhere else. It is
-		// still NOT returned as a spawn failure: the child is already running, and
-		// killing it over an audit degradation would be worse than the degradation.
-		glog.V(0).Infof(
+		// ⚠️ Emitted through stdlib log, not glog. glog's default sink is
+		// os.TempDir(), so a V(0) line lands in $TMPDIR/claude-wrapper.*.log.INFO.*
+		// that nothing reads and the rejection stays invisible. The wrapper's
+		// operational lines go through log, which launchd captures into
+		// ~/Library/Logs/claude-wrapper/stderr.log (StandardErrorPath).
+		//
+		// A rejected registration is a misconfiguration an operator must be able
+		// to see, and the consequence — no session record for this child — is
+		// invisible everywhere else. It is still NOT returned as a spawn failure:
+		// the child is already running, and killing it over an audit degradation
+		// would be worse than the degradation. The token is never logged.
+		log.Printf(
 			"child token registration rejected: status=%d session=%s — answers will read unverified and the session record will be refused",
 			resp.StatusCode, sessionID,
 		)
