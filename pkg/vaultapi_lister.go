@@ -13,7 +13,7 @@ import (
 // NewVaultAPILister returns a VaultLister backed by GET /api/v1/vaults.
 //
 // It replaces the former vault-cli lister, which shelled `vault-cli config
-// list` under a 2 s bound. The endpoint serves the same seven fields, so the
+// list` under a 2 s bound. The endpoint serves the same eight fields, so the
 // projection is a direct decode — no subprocess, no config file read, no
 // timeout to tune.
 func NewVaultAPILister(client HTTPVaultAPIClient) VaultLister {
