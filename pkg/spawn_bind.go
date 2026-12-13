@@ -99,6 +99,18 @@ func (s *RosterToolServer) bindSpawnedTask(
 		}
 		action = OpenBindStamped
 	}
+	// ⚠️ The session id and status are not enough: the flagged tick's candidate set
+	// is the union of flag-eligible rows and `running` rows, so a page carrying
+	// neither `flag` nor `running` is in neither arm and can never be reopened once
+	// its worker dies. Stamping the id alone left exactly that orphan — measured
+	// 2026-12-13: two `open_rows` rows lost at one daemon restart, neither reopened.
+	// Set on both branches: the page has a live session either way, and this field
+	// is what makes the tick see it.
+	if _, err := s.runVaultCLI(
+		ctx, vault, "task", "set", task, "running", "true",
+	); err != nil {
+		return "", errors.Wrapf(ctx, err, "set running on task %q", task)
+	}
 	if _, err := s.runVaultCLI(
 		ctx, vault, "task", "append-metrics-session", task, sessionID,
 	); err != nil {

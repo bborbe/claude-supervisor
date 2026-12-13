@@ -82,14 +82,16 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["task"]).To(gomega.Equal("Some Task"))
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
-		// Exact ORDERED calls: read owner, stamp, read status, mark active, append.
-		// This proves the owner is read before the stamp and each write runs exactly
-		// once — a mutant that skips a read or writes twice cannot pass.
+		// Exact ORDERED calls: read owner, stamp, read status, mark active, set
+		// running, append. This proves the owner is read before the stamp and each
+		// write runs exactly once — a mutant that skips a read or writes twice
+		// cannot pass.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
+			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
 	})
@@ -121,7 +123,10 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		reply := spawn(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`)
 
 		gomega.Expect(bindOf(reply)["action"]).To(gomega.Equal("stamped"))
-		gomega.Expect(runner.countSub("set")).To(gomega.Equal(1), "only the session stamp may write")
+		gomega.Expect(runner.countFieldSet("claude_session_id")).To(gomega.Equal(1),
+			"only the session stamp may write the session id")
+		gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(1),
+			"running is still written so the tick can see the row")
 		gomega.Expect(runner.calls).To(gomega.ContainElement(
 			[]string{
 				"vault-cli", "--vault", "test-vault",
@@ -139,16 +144,34 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["action"]).To(gomega.Equal("appended"))
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
-		// The owner must NOT be overwritten: no `set` call at all, and the new
-		// session lands in metrics_sessions via the append. The exact list also
+		// The owner must NOT be overwritten: no `claude_session_id` write at all, and
+		// the new session lands in metrics_sessions via the append. The exact list also
 		// proves the foreign owner id is never written back.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
+			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
 		for _, call := range runner.calls {
 			gomega.Expect(call).NotTo(gomega.ContainElement(foreignOwner))
 		}
+	})
+
+	// ⚠️ The flagged tick's candidate set is the union of flag-eligible rows and
+	// `running` rows, so a page carrying neither is invisible to it and its session
+	// can never be reopened after a restart. Measured 2026-12-13: two `open_rows`
+	// rows lost at one daemon restart, neither reopened. This case fails on the
+	// pre-fix commit: no `running` write is made at all.
+	ginkgo.It("sets running so the flagged tick can reopen the row", func() {
+		runner.owner = ""
+		spawn(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`)
+
+		gomega.Expect(runner.calls).To(gomega.ContainElement(
+			[]string{
+				"vault-cli", "--vault", "test-vault",
+				"task", "set", "Some Task", "running", "true",
+			},
+		))
 	})
 
 	ginkgo.It("writes nothing and emits no bind key when no task is named", func() {
@@ -252,6 +275,19 @@ func (r *bindRunner) countSub(sub string) int {
 	n := 0
 	for _, call := range r.calls {
 		if len(call) >= 5 && call[3] == "task" && call[4] == sub {
+			n++
+		}
+	}
+	return n
+}
+
+// countFieldSet counts `task set <name> <field> …` calls for one field, so a spec
+// can assert "the session id was written once" independently of any other field
+// the bind also writes.
+func (r *bindRunner) countFieldSet(field string) int {
+	n := 0
+	for _, call := range r.calls {
+		if len(call) >= 7 && call[3] == "task" && call[4] == "set" && call[6] == field {
 			n++
 		}
 	}
