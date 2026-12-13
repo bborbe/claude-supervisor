@@ -37,11 +37,16 @@ type TickRunner struct {
 	Interval time.Duration
 	Logf     func(format string, args ...any)
 
+	// Tasks is the vault-index read every pass lists and resolves through. It is
+	// required: a pass with no source cannot answer which tasks exist, and the
+	// fail-closed answer is a skipped tick, never an empty frame.
+	Tasks TaskSource
+
 	// NewPass builds one pass's snapshot of the subject-independent reads. It is
 	// called once per pass and the result is handed to every subject in that pass,
-	// which is what makes a pass scan each vault's `25 Tasks/` once rather than
-	// twice per subject. nil means NewSharedReads; it is a field rather than a
-	// direct call so a test can count the scans without a vault.
+	// which is what makes a pass read each vault's task rows once rather than
+	// twice per subject. nil means NewSharedReads(Tasks); it is a field rather
+	// than a direct call so a test can count the scans without a vault.
 	NewPass func() *SharedReads
 
 	// armedLast is the armed set the previous pass derived, keyed by slug. It is
@@ -117,7 +122,29 @@ func (r *TickRunner) newPass() *SharedReads {
 	if r.NewPass != nil {
 		return r.NewPass()
 	}
-	return NewSharedReads()
+	return NewSharedReads(r.taskSource())
+}
+
+// taskSource is the index read this runner's passes go through.
+//
+// It prefers the runner's own field, then the base config's, then the first
+// configured subject's: a pass must read the tasks through the SAME source the
+// config was wired with, and a runner assembled by hand in a test carries the
+// source on whichever of the three it set. A pass that found none fails closed
+// at the scan (ErrNoTaskSource) rather than rendering over zero tasks.
+func (r *TickRunner) taskSource() TaskSource {
+	if r.Tasks != nil {
+		return r.Tasks
+	}
+	if r.Base.Tasks != nil {
+		return r.Base.Tasks
+	}
+	for _, cfg := range r.Configs {
+		if cfg.Tasks != nil {
+			return cfg.Tasks
+		}
+	}
+	return nil
 }
 
 // passConfigs is this pass's subject set: the configured subjects, then the
@@ -275,7 +302,13 @@ func NewTickRunner(cfg Config) (Runner, error) {
 	for _, subject := range cfg.Subjects {
 		configs = append(configs, childConfig(cfg, subject))
 	}
-	return &TickRunner{Configs: configs, Base: cfg, Interval: cfg.Interval, Logf: cfg.Logf}, nil
+	return &TickRunner{
+		Configs:  configs,
+		Base:     cfg,
+		Tasks:    cfg.Tasks,
+		Interval: cfg.Interval,
+		Logf:     cfg.Logf,
+	}, nil
 }
 
 // childConfig is the one-subject Config a pass ticks, derived from the daemon's.
