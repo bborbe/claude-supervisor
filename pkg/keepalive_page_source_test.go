@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"net/http"
+	"net/http/httptest"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -115,6 +117,32 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 		pages, err := source(ctx)
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(pages).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("scopes each vault's topics to that vault", func() {
+		// The topic read is unfiltered server-side and scoped inside ListVault. A
+		// client that returned every vault's topics would have pagesForVault stamp
+		// the iterated vault onto each row, which is how a topic is resumed under
+		// the wrong vault.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"items":[
+				{"id":"a","title":"Only A","vault":"a"},
+				{"id":"b","title":"Only B","vault":"b"}]}`))
+		}))
+		defer server.Close()
+
+		source := NewKeepalivePageSource(
+			[]Vault{{Name: "a"}, {Name: "b"}}, "topic",
+			HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}, nil,
+		)
+		pages, err := source(ctx)
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		byVault := map[string]string{}
+		for _, page := range pages {
+			byVault[page.Vault] = page.Name
+		}
+		gomega.Expect(byVault).To(gomega.Equal(map[string]string{"a": "Only A", "b": "Only B"}))
 	})
 })
 

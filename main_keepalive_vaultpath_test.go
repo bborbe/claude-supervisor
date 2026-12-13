@@ -99,18 +99,24 @@ var _ = ginkgo.Describe("the keep-alive decide steps", func() {
 		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
-				// The decide steps resolve a folder per vault through this script. A
-				// fixture that answered it with a verdict line would hand the decide
-				// step a folder named after that word, so the two answers are distinct.
-				if name == "resolve-folders.py" {
-					return resolvedFolders, 0, nil
-				}
 				scriptName = name
 				gotArgs = args
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
 		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
+
+		// The decide steps resolve a folder per vault through the in-process
+		// resolve-folders runner. A fixture that answered it with a verdict line
+		// would hand the decide step a folder named after that word, so the two
+		// answers are distinct.
+		originalFolders := resolveFoldersRunner
+		resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+			return func(context.Context, ...string) (string, int, error) {
+				return resolvedFolders, 0, nil
+			}
+		}
+		ginkgo.DeferCleanup(func() { resolveFoldersRunner = originalFolders })
 	})
 
 	ginkgo.It("hands the topic decision the vault PATH, never its name", func() {

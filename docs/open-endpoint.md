@@ -14,7 +14,7 @@ wrapper executes those rules. It does not re-decide them.
 ## Request
 
 ```json
-{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>"}]}
+{"rows": [{"kind": "task", "vault": "private-personal", "name": "<title>", "first_step": "<optional text>", "interactive": true}]}
 ```
 
 - `kind` is `task`, `goal` or `topic`.
@@ -22,6 +22,11 @@ wrapper executes those rules. It does not re-decide them.
 - `name` is the page title. It must contain no path separator and no control character.
 - `first_step` is typed in front of the work command, separated by a blank line. It mirrors
   `/supervisor:open --first-step`.
+- `interactive` / `headless` are the caller's explicit mode override. Exactly one may be true;
+  both is `override-conflict`, neither means no override. The override sets an **effective
+  role** for routing and both role guards (`interactive` → `human`, `headless` → `agent`) and
+  writes nothing to the page. **Task rows only** — a goal or topic row is refused
+  `override-unsupported-kind`. It mirrors `/supervisor:open --interactive` / `--headless`.
 - One row is a single open. Many rows are a flagged batch, processed in request order.
 - The caller's own session id travels in `X-Claude-Code-Session-Id`. It is what the answer-path
   probe checks.
@@ -33,8 +38,9 @@ wrapper executes those rules. It does not re-decide them.
 | `kind`, `vault`, `name` | echoed from the request |
 | `role` | `agent` · `human` · `manager` |
 | `role_source` | `on-disk` · `defaulted` · `kind` (goal/topic) |
-| `mode` | `headless` · `interactive` |
-| `mode_note` | empty, or `normalised interactive->headless` |
+| `mode` | `headless` · `interactive` — the mode actually used |
+| `mode_note` | empty, `normalised interactive->headless`, or `override -> <mode>` |
+| `mode_source` | `row` · `override` — what decided `mode`. This is the **open verdict's own field**; it is not the spawn ledger's `mode_source` (`argument`/`env`/`config`/`default`) and not the restart verdict's (`carried`/`override`). |
 | `branch` | `jump` · `live` · `resume` · `create` · `yours` · `refused` |
 | `path` | `headless` · `tab` · `none` |
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
@@ -81,7 +87,8 @@ A resume-open therefore appends a second `metrics_sessions` row for a session id
 and is not new — `spawn_agent`'s resume path already produced it.
 
 `reason` tokens: `daemon-unreadable`, `missing-row`, `row-unreadable`, `undecidable-role`,
-`manager-mode-headless`, `truncated-id`, `liveness-unreadable`, `answer-path`,
+`manager-mode-headless`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
+`liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
 `spawn-refused`, `vault-mismatch`, `start-failed`.
 
@@ -211,15 +218,18 @@ guard that is off is visible rather than assumed on. Both production daemons nam
 ## Answer-path probe
 
 ```
-<python3> <answer-path-check.py> --session-id <X-Claude-Code-Session-Id>
+claude-wrapper answer-path-check --session-id <X-Claude-Code-Session-Id>
 ```
 
-- Exit 0 passes. Exit 1 refuses, with the reason on stdout.
-- An exec error, a timeout, or an absent header also refuses.
-- The remedy is always: *arm this session's manager loop and re-run*. It is never "open
-  interactive", because that is the tab Rule 2 forbids for an agent.
-- The script path is a daemon flag that defaults to the marketplace clone, matching
-  `--flagged-rows-script`.
+- An `OK` verdict passes; `REFUSED` refuses, with the reason on stdout.
+- An unreadable registration, an unreadable liveness read, or an absent header also refuses.
+- The remedy is always: *arm this session's manager loop and re-run* — `claude-wrapper
+  manager-liveness --arm` writes the reach record from its own sentinel probe of the answer
+  route. It is never "open interactive", because that is the tab Rule 2 forbids for an agent.
+- The probe is in-process (`pkg/answerpath`), not a script path or a daemon flag.
+
+The reach record it reads, and the single writer that produces it, are documented in
+[role-mode-matrix.md § Answer-path remedy](role-mode-matrix.md#answer-path-remedy).
 
 The flagged reopen tick runs no probe. It is the daemon itself, not a session with a manager
 registration, so the probe has no session to check. This matches the tick's behaviour before

@@ -2,7 +2,7 @@
 
 There are two of them, and they answer one question from two channels:
 
-* `drive-unverifiable.py` reads a **pane** and returns the closer *line*. Its empty string
+* `pkg/driveunverifiable` reads a **pane** and returns the closer *line*. Its empty string
   is what prints `pane <N> renders no closer line` and posts an escalation card.
 * `who-needs-me.py` reads a **transcript** and returns a *class*. Its `none` is what the
   digest renders as `CLOSERS class=none`.
@@ -33,7 +33,6 @@ def _load(name, filename):
     return module
 
 
-drive_unverifiable = _load("drive_unverifiable_dialects", "drive-unverifiable.py")
 wnm = _load("who_needs_me_dialects", "who-needs-me.py")
 
 #: The condensed closer a goal manager renders — state inline in the `📌` line, no
@@ -88,25 +87,23 @@ class DialectAgreement(unittest.TestCase):
         self.addCleanup(os.unlink, path)
         return {"session_id": "dialects-%s" % os.path.basename(path), "transcript": path}
 
-    def assert_both_read_it(self, pane, expected_class):
-        self.assertNotEqual(
-            drive_unverifiable.last_closer(pane), "",
-            "the pane reader found no closer in a shape the transcript reader classes %r"
-            % expected_class,
-        )
+    def assert_transcript_reads_it(self, pane, expected_class):
+        # ⚠️ The PANE half of this pin lives in Go now (`LastCloser`), and the same three
+        # samples are asserted there in `pkg/driveunverifiable/pure_test.go`. The two halves
+        # share these constants, so a dialect added to one reader and not the other still
+        # fails — on whichever side it was missed.
         self.assertEqual(wnm.closer_class(self.transcript(pane)), expected_class)
 
     def test_the_condensed_closer_is_read_by_both(self):
-        self.assert_both_read_it(CONDENSED, "parked-wait")
+        self.assert_transcript_reads_it(CONDENSED, "parked-wait")
 
     def test_the_post_compact_resume_block_is_read_by_both(self):
-        self.assert_both_read_it(RESUME, "ask")
+        self.assert_transcript_reads_it(RESUME, "ask")
 
     def test_a_standalone_ends_line_is_read_by_both(self):
-        self.assert_both_read_it(ENDS_ONLY, "parked-wait")
+        self.assert_transcript_reads_it(ENDS_ONLY, "parked-wait")
 
     def test_an_absent_closer_is_absent_in_both(self):
-        self.assertEqual(drive_unverifiable.last_closer(ABSENT), "")
         self.assertEqual(wnm.closer_class(self.transcript(ABSENT)), "none")
 
     def test_the_inline_declaration_is_extracted_from_the_condensed_line(self):
@@ -116,9 +113,9 @@ class DialectAgreement(unittest.TestCase):
         is asserted separately: it is the value a reader re-probes, and a bare `📌` marker
         added to the tuple would not produce it.
         """
-        line = drive_unverifiable.last_closer(CONDENSED)
+        line = wnm.closer_from_transcript(self.transcript(CONDENSED))
         self.assertEqual(
-            wnm._declared_wait().ends_text(line),
+            wnm.ends_text(line),
             "either PR's reviewDecision turning APPROVED or a task file's Status: "
             "leaving in_progress",
         )
@@ -131,7 +128,6 @@ class DialectAgreement(unittest.TestCase):
         """
         for pane in (CONDENSED, RESUME, ENDS_ONLY):
             with self.subTest(pane=pane.splitlines()[0][:40]):
-                self.assertNotEqual(drive_unverifiable.last_closer(pane), "")
                 self.assertNotEqual(wnm.closer_class(self.transcript(pane)), "none")
 
 

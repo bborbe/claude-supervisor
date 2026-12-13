@@ -248,6 +248,59 @@ var _ = ginkgo.Describe("the cadence half of notify-gate", func() {
 		}
 	})
 
+	ginkgo.It("keeps the three write-only fields the Python records", func() {
+		// `publish_round` writes lastDeliveryAt, owner and text into every entry it commits, and
+		// nothing reads them. A port that dropped them would shrink the record silently — the
+		// kind of tidiness that is a behaviour change — so the round-trip is pinned rather than
+		// assumed.
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "ledger.json")
+		original := `{"gate-1":{"deliveries":2,"escalatedBy":"session-x",` +
+			`"firstRaisedAt":"2026-12-12T10:00:00Z","lastDeliveryAt":"2026-12-12T11:00:00Z",` +
+			`"owner":"session-a","text":"answer it"}}`
+		gomega.Expect(os.WriteFile(path, []byte(original), 0o600)).To(gomega.Succeed())
+
+		ledger, err := notifygate.LoadLedger(context.Background(), path)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ledger).To(gomega.HaveLen(1))
+		for _, entry := range ledger {
+			gomega.Expect(entry.Deliveries).To(gomega.Equal(2))
+			gomega.Expect(entry.EscalatedBy).To(gomega.Equal("session-x"))
+			gomega.Expect(entry.LastDeliveryAt).To(gomega.Equal("2026-12-12T11:00:00Z"))
+			gomega.Expect(entry.Owner).To(gomega.Equal("session-a"))
+			gomega.Expect(entry.Text).To(gomega.Equal("answer it"))
+		}
+
+		// A commit that carries the entry through must write them back, not drop them.
+		updates := map[string]notifygate.Entry{}
+		for key, entry := range ledger {
+			updates[key] = entry
+		}
+		_, err = notifygate.Commit(
+			context.Background(), path, ledger, []string{"gate-1"}, updates, "session-x")
+		gomega.Expect(err).To(gomega.BeNil())
+		written, readErr := os.ReadFile(path)
+		gomega.Expect(readErr).To(gomega.BeNil())
+		// Commit writes the indented form `json.dump(indent=2)` produced, so the assertion is
+		// per-field rather than byte-for-byte against the compact input — and a re-read is what
+		// proves the record survived, not the presence of a substring.
+		for _, fragment := range []string{
+			`"lastDeliveryAt": "2026-12-12T11:00:00Z"`,
+			`"owner": "session-a"`,
+			`"text": "answer it"`,
+		} {
+			gomega.Expect(string(written)).To(gomega.ContainSubstring(fragment))
+		}
+		reread, err := notifygate.LoadLedger(context.Background(), path)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reread).To(gomega.HaveLen(1))
+		for _, entry := range reread {
+			gomega.Expect(entry.LastDeliveryAt).To(gomega.Equal("2026-12-12T11:00:00Z"))
+			gomega.Expect(entry.Owner).To(gomega.Equal("session-a"))
+			gomega.Expect(entry.Text).To(gomega.Equal("answer it"))
+		}
+	})
+
 	ginkgo.It("returns an error rather than silence for an unparsable stamp", func() {
 		// Decide's contract: `false` is "not due", so a bad stamp must never read as one.
 		_, err := notifygate.Decide(

@@ -201,7 +201,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		recs := cache.items(ctx, dir)
 		gomega.Expect(recs).To(gomega.HaveLen(1))
 		gomega.Expect(recs[0].Detail).To(gomega.BeEmpty())
-		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(recs[0], GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("keeps Detail on an open gate whose Detail carries the later exemption", func() {
@@ -209,7 +209,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		recs := cache.items(ctx, dir)
 		gomega.Expect(recs).To(gomega.HaveLen(1))
 		gomega.Expect(recs[0].Detail).To(gomega.Equal("later (on CI)"))
-		gomega.Expect(IsOpenGate(recs[0])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(recs[0], GateContext{})).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("keeps Detail on an idle record", func() {
@@ -294,10 +294,10 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		appendTo(path, openI1+"\n", &tick)
 		feed := read()
 		gomega.Expect(feed).To(gomega.HaveKey("s1"))
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeTrue())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeTrue())
 
 		appendTo(path, closeI1+"\n", &tick)
 		feed = read()
-		gomega.Expect(IsOpenGate(feed["s1"])).To(gomega.BeFalse())
+		gomega.Expect(IsOpenGate(feed["s1"], GateContext{})).To(gomega.BeFalse())
 	})
 })

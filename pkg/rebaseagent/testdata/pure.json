@@ -1,0 +1,143 @@
+{
+ "insert_bullets": [
+  {
+   "bullets": [
+    "- new"
+   ],
+   "out": "## Unreleased\n\n- old\n- new\n\n## v1\n",
+   "text": "## Unreleased\n\n- old\n\n## v1\n"
+  },
+  {
+   "bullets": [
+    "- new"
+   ],
+   "out": "## Unreleased\n\n- new\n## v1\n\n- old\n",
+   "text": "## v1\n\n- old\n"
+  },
+  {
+   "bullets": [
+    "- new"
+   ],
+   "out": "## Unreleased\n\n- new\n",
+   "text": "## Unreleased\n\n- new\n"
+  },
+  {
+   "bullets": [
+    "- a",
+    "- b"
+   ],
+   "out": "## Unreleased\n\n- old\n- a\n- b\n",
+   "text": "## Unreleased\n\n- old\n"
+  },
+  {
+   "bullets": [
+    "- new"
+   ],
+   "out": "ERR:Refusal",
+   "text": "no headings\n"
+  }
+ ],
+ "needs_rebase": [
+  {
+   "out": true,
+   "pr": {
+    "mergeStateStatus": "BEHIND"
+   }
+  },
+  {
+   "out": true,
+   "pr": {
+    "mergeStateStatus": "DIRTY"
+   }
+  },
+  {
+   "out": true,
+   "pr": {
+    "mergeable": "CONFLICTING"
+   }
+  },
+  {
+   "out": false,
+   "pr": {
+    "mergeStateStatus": "CLEAN",
+    "mergeable": "MERGEABLE"
+   }
+  },
+  {
+   "out": false,
+   "pr": {}
+  }
+ ],
+ "prod_pin_reason": [
+  {
+   "changed": [],
+   "out": "title names a prod pin: bump prod pin",
+   "pr": {
+    "headRefName": "fix/x",
+    "title": "bump prod pin"
+   }
+  },
+  {
+   "changed": [],
+   "out": "branch names a prod pin: fix/prod-pin",
+   "pr": {
+    "headRefName": "fix/prod-pin",
+    "title": "x"
+   }
+  },
+  {
+   "changed": [
+    "values-prod.yaml"
+   ],
+   "out": "touches a prod pin: values-prod.yaml",
+   "pr": {
+    "headRefName": "fix/x",
+    "title": "x"
+   }
+  },
+  {
+   "changed": [
+    "README.md"
+   ],
+   "out": null,
+   "pr": {
+    "headRefName": "fix/x",
+    "title": "x"
+   }
+  }
+ ],
+ "unreleased_heading_index": [
+  {
+   "lines": [
+    "# C",
+    "## Unreleased",
+    "- a"
+   ],
+   "out": 1
+  },
+  {
+   "lines": [
+    "# C",
+    "## v1.0.0",
+    "- a"
+   ],
+   "out": null
+  },
+  {
+   "lines": [
+    "## v1.0.0"
+   ],
+   "out": null
+  },
+  {
+   "lines": [
+    "## Unreleased "
+   ],
+   "out": 0
+  },
+  {
+   "lines": [],
+   "out": null
+  }
+ ]
+}
