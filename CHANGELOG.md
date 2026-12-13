@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`/supervisor:open` accepts an explicit mode override that opens the row the way the caller asks and writes nothing to the page.** `--interactive` / `--headless` (request fields `interactive` / `headless`) set `decision.EffectiveRole` — `human` or `agent` — which drives `openPathFor`, both role guards, `rolePurposes`, `ResolveOpenWindow` and `OpenTabRequest.Role`; `Verdict.Role` keeps the row-derived role and `Verdict.Mode` reports the effective mode. The override clears `WriteMode`/`WriteRole`, so a row declaring `mode: interactive` is not rewritten. New verdict field `mode_source: row|override`, a second `mode_note` value `override -> <mode>`, and two refusal tokens (`override-conflict`, `override-unsupported-kind`). Change set: `commands/open.md`, `docs/open-endpoint.md`, `pkg/open_decision.go`, `pkg/open_decision_test.go`, `pkg/open_executor.go`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 25e56b4a-b9b7-422c-b1e0-8a1a75ea45e4
+
 ## v0.478.0
 
 - feat: **a prompt stops the sweep-gate event-log cache holding every feed record twice.** `eventLogCache` keeps a per-file fold and copies all of it into the sorted `merged` answer, so the same ~160 000 `FeedRecord` structs live twice; `sweepgate.foldRecords` retains **17.46 MB** flat on the current profile, against a post-GC `HeapAlloc` of 228.75 MB. The prompt replaces the per-file slice with `[]int32` indices into the published slice. ⚠️ **The obvious `(start, n)` offset model is wrong and the prompt says so:** `rebuild` sorts globally by `ItemID`, so one file's records are not contiguous (`A: a,c` brackets `B: b`) and an offset would silently return another file's records. ⚠️ A `folded` flag, not `len(fresh) > 0`, is the discriminator between "not folded" and "folded to zero records" — the latter would resurrect a file's stale indices. Change set: `prompts/sweepgate-record-dedupe.md`, `CHANGELOG.md`. Task: 29ae5881-a3d7-47ed-b9fa-a15d9939fa16
