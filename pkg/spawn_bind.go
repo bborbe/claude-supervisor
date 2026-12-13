@@ -73,6 +73,10 @@ func (s *RosterToolServer) bindSpawnedTask(
 			sessionID,
 		)
 	}
+	status, err := s.taskStatus(ctx, vault, task)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "read status of task %q", task)
+	}
 	owner, err := s.taskClaudeSessionID(ctx, vault, task)
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "read claude_session_id of task %q", task)
@@ -94,27 +98,37 @@ func (s *RosterToolServer) bindSpawnedTask(
 		// at `next` reads UNOWNED while a live worker owns it. Stamped BEFORE the status
 		// write so a status failure still leaves the task bound to the session that
 		// owns it — the reverse order would leave an in_progress row with no owner.
-		if err := s.promoteTaskToInProgress(ctx, vault, task); err != nil {
-			return "", err
+		if promotableStatus(status) {
+			if _, err := s.runVaultCLI(
+				ctx, vault, "task", "set", task, "status", "in_progress",
+			); err != nil {
+				return "", errors.Wrapf(ctx, err, "set status in_progress on task %q", task)
+			}
+			status = "in_progress"
 		}
 		action = OpenBindStamped
 	}
-	// ⚠️ The session id and status are not enough: the flagged tick's candidate set
-	// is the union of flag-eligible rows and `running` rows, so a page carrying
-	// neither `flag` nor `running` is in neither arm and can never be reopened once
-	// its worker dies. Stamping the id alone left exactly that orphan — measured
-	// 2026-12-13: two `open_rows` rows lost at one daemon restart, neither reopened.
-	// Set on both branches: the page has a live session either way, and this field
-	// is what makes the tick see it.
-	if _, err := s.runVaultCLI(
-		ctx, vault, "task", "set", task, "running", "true",
-	); err != nil {
-		return "", errors.Wrapf(ctx, err, "set running on task %q", task)
-	}
+	// The metrics append runs BEFORE the `running` write: a task that is already
+	// bound and active must keep its metrics entry even when the running write fails.
 	if _, err := s.runVaultCLI(
 		ctx, vault, "task", "append-metrics-session", task, sessionID,
 	); err != nil {
 		return "", errors.Wrapf(ctx, err, "append metrics session to task %q", task)
+	}
+	// ⚠️ `running` is written only on an ACTIVE row, because that is the only row the
+	// flagged tick's union admits: `unionRunning` keeps a running row only when
+	// `status == "in_progress"` (pkg/flagged_rows_vaultapi.go:1049). On a held,
+	// terminal or still-`next` row the write would be inert for the tick AND would
+	// revive a stood-down subject in `subject_state` (pkg/subject_state.go:162-167).
+	// So this closes the orphan for the rows the tick can actually see — measured
+	// 2026-12-13: two `open_rows` rows lost at one daemon restart, neither reopened.
+	if status != "in_progress" {
+		return action, nil
+	}
+	if _, err := s.runVaultCLI(
+		ctx, vault, "task", "set", task, "running", "true",
+	); err != nil {
+		return "", errors.Wrapf(ctx, err, "set running on task %q", task)
 	}
 	return action, nil
 }
@@ -197,29 +211,6 @@ func promotableStatus(status string) bool {
 		return true
 	}
 	return false
-}
-
-// promoteTaskToInProgress moves a waiting task to `status: in_progress`, so its open
-// PR counts as owned under the binding guide's predicate. A task that is held,
-// terminal or already active is left alone.
-func (s *RosterToolServer) promoteTaskToInProgress(
-	ctx context.Context,
-	vault string,
-	task string,
-) error {
-	status, err := s.taskStatus(ctx, vault, task)
-	if err != nil {
-		return errors.Wrapf(ctx, err, "read status of task %q", task)
-	}
-	if !promotableStatus(status) {
-		return nil
-	}
-	if _, err := s.runVaultCLI(
-		ctx, vault, "task", "set", task, "status", "in_progress",
-	); err != nil {
-		return errors.Wrapf(ctx, err, "set status in_progress on task %q", task)
-	}
-	return nil
 }
 
 // runVaultCLI runs one `vault-cli --vault <vault> …` as an argv, never a shell.

@@ -68,7 +68,6 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 			gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 				{"vault-cli", "--vault", vault, "goal", "get", subject, "claude_session_id"},
 				{"vault-cli", "--vault", vault, "goal", "set", subject, "claude_session_id", sessionID},
-				{"vault-cli", "--vault", vault, "goal", "set", subject, "running", "true"},
 			}))
 		})
 	})
@@ -81,10 +80,8 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(bind).NotTo(gomega.BeNil())
 			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindAppended))
-			gomega.Expect(runner.countFieldSet("claude_session_id")).To(gomega.Equal(0),
+			gomega.Expect(runner.countSub("set")).To(gomega.Equal(0),
 				"a foreign owner must never be overwritten")
-			gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(1),
-				"running is still written so the tick can see the row")
 			gomega.Expect(runner.countSub("get")).To(gomega.Equal(1))
 		})
 	})
@@ -103,7 +100,6 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 			gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 				{"vault-cli", "--vault", vault, "task", "get", subject, "claude_session_id"},
 				{"vault-cli", "--vault", vault, "task", "set", subject, "claude_session_id", sessionID},
-				{"vault-cli", "--vault", vault, "task", "set", subject, "running", "true"},
 			}))
 		})
 	})
@@ -119,10 +115,8 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 			bind, err := binder.BindOpenedPage(ctx, request, sessionID)
 			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindAppended))
-			gomega.Expect(runner.countFieldSet("claude_session_id")).To(gomega.Equal(0),
+			gomega.Expect(runner.countSub("set")).To(gomega.Equal(0),
 				"a foreign owner must never be overwritten")
-			gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(1),
-				"running is still written so the tick can see the row")
 		})
 	})
 
@@ -187,20 +181,6 @@ func (r *goalBindRunner) countSub(sub string) int {
 	n := 0
 	for _, call := range r.calls {
 		if len(call) >= 5 && (call[3] == "goal" || call[3] == "task") && call[4] == sub {
-			n++
-		}
-	}
-	return n
-}
-
-// countFieldSet counts `set <name> <field> …` calls for one field, so a spec can
-// assert "the session id was not written" independently of the `running` write
-// the bind also makes.
-func (r *goalBindRunner) countFieldSet(field string) int {
-	n := 0
-	for _, call := range r.calls {
-		if len(call) >= 7 && (call[3] == "goal" || call[3] == "task") &&
-			call[4] == "set" && call[6] == field {
 			n++
 		}
 	}

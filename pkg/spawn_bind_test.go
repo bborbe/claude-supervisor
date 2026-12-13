@@ -82,17 +82,16 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["task"]).To(gomega.Equal("Some Task"))
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
-		// Exact ORDERED calls: read owner, stamp, read status, mark active, set
-		// running, append. This proves the owner is read before the stamp and each
-		// write runs exactly once — a mutant that skips a read or writes twice
-		// cannot pass.
+		// Exact ORDERED calls: read status, read owner, stamp, mark active, append,
+		// set running. This proves each read and write runs exactly once — a mutant
+		// that skips a read or writes twice cannot pass.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
-			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
-			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 		}))
 	})
 
@@ -125,8 +124,10 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bindOf(reply)["action"]).To(gomega.Equal("stamped"))
 		gomega.Expect(runner.countFieldSet("claude_session_id")).To(gomega.Equal(1),
 			"only the session stamp may write the session id")
-		gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(1),
-			"running is still written so the tick can see the row")
+		gomega.Expect(runner.countFieldSet("status")).To(gomega.Equal(0),
+			"a held row's status is the operator's")
+		gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(0),
+			"a held row is not active, so it must not be marked running")
 		gomega.Expect(runner.calls).To(gomega.ContainElement(
 			[]string{
 				"vault-cli", "--vault", "test-vault",
@@ -146,10 +147,12 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 
 		// The owner must NOT be overwritten: no `claude_session_id` write at all, and
 		// the new session lands in metrics_sessions via the append. The exact list also
-		// proves the foreign owner id is never written back.
+		// proves the foreign owner id is never written back. `running` is not written
+		// either — the fake reports the default `next` status, and only an
+		// `in_progress` row is active enough for the tick to see it.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
-			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
 		for _, call := range runner.calls {

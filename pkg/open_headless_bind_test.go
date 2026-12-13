@@ -82,16 +82,16 @@ var _ = ginkgo.Describe("RosterToolServer.SpawnOpenHeadless binds the opened ses
 		gomega.Expect(bind.SessionID).To(gomega.Equal("s1"))
 		gomega.Expect(bind.Error).To(gomega.BeEmpty())
 
-		// Exact ORDERED calls: read owner, stamp, read status, mark active, set
-		// running, append — the same contract spawn_agent honours, because both call
+		// Exact ORDERED calls: read status, read owner, stamp, mark active, append,
+		// set running — the same contract spawn_agent honours, because both call
 		// bindSpawnedTask. Pre-fix this list is EMPTY, which is the bug.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
-			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
-			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 		}))
 	})
 
@@ -103,12 +103,12 @@ var _ = ginkgo.Describe("RosterToolServer.SpawnOpenHeadless binds the opened ses
 		gomega.Expect(bind.Action).To(gomega.Equal("appended"))
 
 		// No `claude_session_id` write at all: the owner is never overwritten, and the
-		// new session lands in metrics_sessions only. `running` is still set — the
-		// page has a live session either way, and it is what makes the flagged tick
-		// able to reopen the row after a restart.
+		// new session lands in metrics_sessions only. `running` is not written either —
+		// the fake reports the default `next` status, and only an `in_progress` row is
+		// active enough for the flagged tick to see it.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
-			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
 		}))
 		for _, call := range runner.calls {

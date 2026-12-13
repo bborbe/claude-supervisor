@@ -95,15 +95,6 @@ func (b *vaultCLIPageBinder) BindOpenedPage(
 		}
 		action = OpenBindStamped
 	}
-	// ⚠️ The session id alone is not enough: the flagged tick's candidate set is the
-	// union of flag-eligible rows and `running` rows, so a page carrying neither
-	// `flag` nor `running` is in neither arm and can never be reopened once its
-	// session dies. Stamping the id alone left exactly that orphan — measured
-	// 2026-12-13: two `open_rows` rows lost at one daemon restart, neither reopened.
-	// Set on both branches: the page has a live session either way.
-	if err := b.setRunningPage(ctx, vault, verb, subject); err != nil {
-		return nil, err
-	}
 	return &OpenBind{Task: subject, SessionID: sessionID, Action: action}, nil
 }
 
@@ -145,22 +136,6 @@ func (b *vaultCLIPageBinder) stampPage(
 ) error {
 	if _, err := b.run(ctx, vault, verb, "set", subject, "claude_session_id", sessionID); err != nil {
 		return errors.Wrapf(ctx, err, "stamp claude_session_id of %s %q", verb, subject)
-	}
-	return nil
-}
-
-// setRunningPage writes `running: true` so the flagged tick's candidate set
-// includes the page. The tick unions flag-eligible rows with `running` rows, so a
-// page carrying neither is invisible to it and its session can never be reopened
-// after a restart.
-func (b *vaultCLIPageBinder) setRunningPage(
-	ctx context.Context,
-	vault string,
-	verb string,
-	subject string,
-) error {
-	if _, err := b.run(ctx, vault, verb, "set", subject, "running", "true"); err != nil {
-		return errors.Wrapf(ctx, err, "set running on %s %q", verb, subject)
 	}
 	return nil
 }
