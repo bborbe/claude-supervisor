@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.485.1
+## Unreleased
 
 - perf: **`goal-resolve.md` step G reads the goal page's frontmatter and `# Tasks` section instead of the whole page, cutting the round's single largest Read.** A whole-page read cost **61.4 KB over 10 artifact-free goal-drive rounds — 28.9% of the round's entire Read volume**, with one page alone at 52.2 KB (measured `2026-12-14`). `vault-cli goal show --vault` serves the frontmatter and a heading-located `Read` serves `# Tasks`; the `# Tasks` cross-check is unchanged, so no rule is dropped. Task: 816a17c0-6f19-42e6-8354-df6c5b6daa74
+
+## v0.485.1
+
 - fix: **a flagged tick's summary and detail lines now name the vault family that wrote them, so a consolidated daemon's two ticks are distinguishable in one log.** Both families' ticks write the same line shape into one `stderr.log`, so a `foreign-vault:174` line was read as the private tick's own count when it belonged to the seibert tick — whose 174 foreign rows ARE the private vault's — and a task was filed on a classification defect that did not exist. `FlaggedTickResult.Family` is set from the tick's own `OwnVault` (`familyLabel()` over `Families()`), emitted as `family=<name>` between `considered=` and `rows=` on the summary line and right after `flagged-tick detail` on the detail line. ⚠️ **Both documented prefixes are preserved** — `flagged-tick opened=` and `flagged-tick detail` are the evidence shape other tools and task criteria grep for — and the field is absent on a single-family daemon, whose line is byte-identical to before. Change set: `pkg/flagged_tick.go`, `pkg/flagged_tick_family_label_test.go`, `CHANGELOG.md`. Task: 31a137eb-1aa7-4114-beab-b84a946fb189
 
 ## v0.485.0
