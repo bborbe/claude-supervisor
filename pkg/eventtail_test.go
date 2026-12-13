@@ -156,4 +156,39 @@ var _ = ginkgo.Describe("a fresh session's event file", func() {
 		gomega.Expect(replayed).To(gomega.Equal([]bool{false}),
 			"a fresh spawn has no history to replay")
 	})
+
+	ginkgo.It("classifies a resumed session's existing lines as a replay", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, sessionEventsName)
+		gomega.Expect(os.WriteFile(path, []byte(`{"type":"result"}`+"\n"), 0o600)).To(gomega.Succeed())
+
+		var (
+			mu       sync.Mutex
+			replayed []bool
+		)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tailFile(
+				ctx,
+				path,
+				func(_ int, _ []byte, wasReplay bool) {
+					mu.Lock()
+					defer mu.Unlock()
+					replayed = append(replayed, wasReplay)
+				},
+				func() bool { return true },
+				false,
+			)
+		}()
+		<-done
+
+		mu.Lock()
+		defer mu.Unlock()
+		gomega.Expect(replayed).To(gomega.Equal([]bool{true}),
+			"a resumed session appends to an existing file: its history must replay as history, or its closed turns are re-filed")
+	})
 })

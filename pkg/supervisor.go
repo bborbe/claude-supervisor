@@ -1048,8 +1048,12 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		},
 	}
 	s.wireInbox(c, nil)
+	// ⚠️ `fresh` is NOT unconditional. A resumed spawn reuses the session id and
+	// appends to the previous session's events file, so its history must replay as
+	// history — passing true there would re-file verdicts for turns a dead daemon
+	// already closed, the exact defect the `replayed` guard exists to prevent.
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
-	go c.tail(true)
+	go c.tail(options.Resume == "")
 	go c.watch()
 	if s.recordWriter != nil {
 		go c.runRecordPoster()
