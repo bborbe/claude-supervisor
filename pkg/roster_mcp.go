@@ -1219,7 +1219,8 @@ func (s *RosterToolServer) spawnAgent(
 	// The node's `spawnA2AWorker` checks the worker cap and the start rate too: a
 	// cluster worker is a different SHAPE of worker, not a different population.
 	// The manager cap stays local-only, as it is there.
-	if err := s.enforceWorkerCaps(ctx, body, ""); err != nil {
+	reservation, err := s.enforceWorkerCaps(ctx, body, "")
+	if err != nil {
 		return "", err
 	}
 	agent, err := s.A2A.Spawn(ctx, a2a.SpawnArgs{
@@ -1236,9 +1237,14 @@ func (s *RosterToolServer) spawnAgent(
 		Shipping:    body.Shipping,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
-	return marshalJSON(ctx, agent.View(s.A2A.Registry))
+	view := agent.View(s.A2A.Registry)
+	if id, ok := view["agent_id"].(string); ok {
+		bindReservation(s.Caps, reservation, id)
+	}
+	return marshalJSON(ctx, view)
 }
 
 // sendAgentMessage sends one further turn to an existing A2A worker.
@@ -1378,7 +1384,8 @@ func (s *RosterToolServer) spawnTabAgent(
 	if err != nil {
 		return "", err
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeInteractive); err != nil {
+	reservation, err := s.enforceCaps(ctx, body, SpawnModeInteractive)
+	if err != nil {
 		return "", err
 	}
 	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
@@ -1393,8 +1400,11 @@ func (s *RosterToolServer) spawnTabAgent(
 		ModeSource:       resolution.Source,
 	})
 	if err != nil {
+		releaseReservation(s.Caps, reservation)
 		return "", err
 	}
+	// Bound so the census releases the reservation once the tab's session is live.
+	bindReservation(s.Caps, reservation, result.SessionID)
 	return marshalJSON(ctx, result)
 }
 
@@ -1417,7 +1427,7 @@ func (s *RosterToolServer) enforceCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	var manager func(ctx context.Context) (kind string, roots []string)
 	if strings.TrimSpace(body.Role) == RoleManager {
 		manager = func(ctx context.Context) (string, []string) {
@@ -1429,7 +1439,6 @@ func (s *RosterToolServer) enforceCaps(
 	}
 	return enforceSpawnCaps(ctx, s.Caps, mode, manager, body.OperatorNamed)
 }
-
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
 // Shared with the A2A path, which the node holds to these two and not to the
@@ -1440,14 +1449,19 @@ func (s *RosterToolServer) enforceWorkerCaps(
 	ctx context.Context,
 	body spawnAgentArgs,
 	mode string,
-) error {
+) (string, error) {
 	if s.Caps == nil {
-		return nil
+		return "", nil
 	}
-	if err := admitWorker(ctx, s.Caps, mode, body.OperatorNamed); err != nil {
-		return err
+	reservation, err := admitWorker(ctx, s.Caps, mode, body.OperatorNamed)
+	if err != nil {
+		return "", err
 	}
-	return s.Caps.ReserveStart(ctx)
+	if err := s.Caps.ReserveStart(ctx); err != nil {
+		releaseReservation(s.Caps, reservation)
+		return "", err
+	}
+	return reservation, nil
 }
 
 // vaultRoots returns the configured vault directories, or nil when the list

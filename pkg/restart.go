@@ -451,14 +451,19 @@ func (s *RosterToolServer) restartPreflight(
 		if s.Spawner == nil {
 			return errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
 		}
-		if err := s.enforceCaps(ctx, spawnAgentArgs{
+		reservation, err := s.enforceCaps(ctx, spawnAgentArgs{
 			OperatorNamed: body.OperatorNamed,
-		}, SpawnModeInteractive); err != nil {
+		}, SpawnModeInteractive)
+		if err != nil {
 			return err
 		}
+		// The tab opener that performs the resume takes its own reservation and
+		// binds it to the session it registers, so holding this one too would charge
+		// the cap twice for one restart.
+		releaseReservation(s.Caps, reservation)
 		return s.refuseUnresolvableTabTarget(ctx, plan.cwd)
 	}
-	return s.headlessPreflight(ctx, spawnAgentArgs{
+	reservation, err := s.headlessPreflight(ctx, spawnAgentArgs{
 		Resume:             sessionID,
 		Cwd:                plan.cwd,
 		Label:              plan.label,
@@ -467,6 +472,13 @@ func (s *RosterToolServer) restartPreflight(
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
 	}, callerSessionID, false)
+	if err != nil {
+		return err
+	}
+	// A resume's session id is known before the spawn, so the reservation can be
+	// bound here; the census releases it once that session is live again.
+	bindReservation(s.Caps, reservation, sessionID)
+	return nil
 }
 
 // refuseUnresolvableTabTarget resolves the vault a tab restart would open in, so

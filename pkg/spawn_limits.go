@@ -192,33 +192,79 @@ type admissionReservations struct {
 }
 
 type reservation struct {
-	mode   string
+	mode string
+	// expiry is the stale sweep, not the release: a reservation whose spawn never
+	// registers is reclaimed here rather than holding a cap slot forever.
 	expiry time.Time
+	// sessionID is empty until the spawn reports the id it created. Once bound, the
+	// reservation is dropped the moment that session is live — the ledger row counts
+	// it from then on, and keeping the reservation would count it twice.
+	sessionID string
 }
 
 func newAdmissionReservations() *admissionReservations {
 	return &admissionReservations{until: map[string]reservation{}}
 }
 
-// take records one in-flight admission under the mode it was admitted for.
-func (r *admissionReservations) take(now time.Time, mode string) {
+// take records one in-flight admission under the mode it was admitted for and
+// returns its id, which the spawn site binds to the session it created.
+func (r *admissionReservations) take(now time.Time, mode string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.next++
-	r.until[fmt.Sprintf("reserved-%d", r.next)] = reservation{
+	id := fmt.Sprintf("reserved-%d", r.next)
+	r.until[id] = reservation{
 		mode:   mode,
 		expiry: now.Add(admissionReservationWindow),
 	}
+	return id
 }
 
-// counts returns the per-mode count of unexpired reservations, pruning the
-// expired ones. Pruning here is what bounds the reservation: a spawn that never
-// registers is reclaimed by the window rather than holding a slot.
-func (r *admissionReservations) counts(now time.Time) map[string]int {
+// bind ties a reservation to the session its spawn created, so the census can
+// release it as soon as that session is live.
+func (r *admissionReservations) bind(id, sessionID string) {
+	if id == "" || sessionID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res, ok := r.until[id]
+	if !ok {
+		return
+	}
+	res.sessionID = sessionID
+	r.until[id] = res
+}
+
+// release drops a reservation outright — the spawn failed, or a guard downstream
+// of the admission refused it, so no session will ever arrive to release it.
+func (r *admissionReservations) release(id string) {
+	if id == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.until, id)
+}
+
+// counts returns the per-mode count of reservations still in flight.
+//
+// A reservation leaves here by one of three routes, and the order matters:
+//   - its session is live, so the ledger row counts it now and keeping it would
+//     count the spawn twice for the rest of the window;
+//   - its window expired, the stale sweep for a spawn that never registered;
+//   - `release` was called because the spawn or a guard refused it.
+func (r *admissionReservations) counts(now time.Time, live map[string]struct{}) map[string]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]int{}
 	for id, res := range r.until {
+		if res.sessionID != "" {
+			if _, ok := live[res.sessionID]; ok {
+				delete(r.until, id)
+				continue
+			}
+		}
 		if now.After(res.expiry) {
 			delete(r.until, id)
 			continue
@@ -229,22 +275,43 @@ func (r *admissionReservations) counts(now time.Time) map[string]int {
 }
 
 // admit runs the worker axes and, when they pass, records an in-flight
-// reservation in the SAME critical section.
+// reservation in the SAME critical section. It returns the reservation id, which
+// the caller binds to the spawned session and releases if the spawn fails.
 //
 // This is the atomic admission: the count read and the reservation that makes
 // the spawn countable happen under one lock, so a second check either sees the
 // reservation or waits for it. Serializing admissions is the intended cost —
 // spawns are rare, and the alternative is admitting over the cap.
-func (c *spawnCaps) admit(ctx context.Context, mode string, operatorNamed bool) error {
+func (c *spawnCaps) admit(
+	ctx context.Context,
+	mode string,
+	operatorNamed bool,
+) (string, error) {
 	c.admissionMu.Lock()
 	defer c.admissionMu.Unlock()
 	if err := c.CheckWorker(ctx, mode, operatorNamed); err != nil {
-		return err
+		return "", err
 	}
-	if c.reservations != nil {
-		c.reservations.take(c.currentTime(), mode)
+	if c.reservations == nil {
+		return "", nil
 	}
-	return nil
+	return c.reservations.take(c.currentTime(), mode), nil
+}
+
+// bindReservation ties an admission reservation to the session it spawned.
+func (c *spawnCaps) bindReservation(id, sessionID string) {
+	if c.reservations == nil {
+		return
+	}
+	c.reservations.bind(id, sessionID)
+}
+
+// releaseReservation drops an admission reservation the spawn never used.
+func (c *spawnCaps) releaseReservation(id string) {
+	if c.reservations == nil {
+		return
+	}
+	c.reservations.release(id)
 }
 
 // CheckWorker enforces the worker axes — the mode sub-cap, the worker total and
@@ -585,7 +652,7 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 			}
 			counts.addMode(row.Mode)
 		}
-		c.addReservations(&counts)
+		c.addReservations(&counts, cen.live)
 		return counts, nil
 	}
 	// Degraded: the controller is down, so identity and mode come from the
@@ -603,7 +670,7 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 		}
 		counts.addChildMode(cen.childModes[sessionID])
 	}
-	c.addReservations(&counts)
+	c.addReservations(&counts, cen.live)
 	return counts, nil
 }
 
@@ -612,11 +679,11 @@ func (c *spawnCaps) countWorkersByMode(ctx context.Context) (workerModeCounts, e
 // This is the half that makes a reservation count. The rows loop above iterates
 // ledger rows and only tests live-set membership, so a reserved id folded into
 // the live set is never iterated — a reservation nothing counts is inert.
-func (c *spawnCaps) addReservations(counts *workerModeCounts) {
+func (c *spawnCaps) addReservations(counts *workerModeCounts, live map[string]struct{}) {
 	if c.reservations == nil {
 		return
 	}
-	for mode, n := range c.reservations.counts(c.currentTime()) {
+	for mode, n := range c.reservations.counts(c.currentTime(), live) {
 		for i := 0; i < n; i++ {
 			counts.addMode(mode)
 		}

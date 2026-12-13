@@ -120,7 +120,7 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 				// One barrier so all racers reach the guard together; without it the
 				// test would measure scheduling order rather than the window.
 				<-start
-				if err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false); err != nil {
+				if _, err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false); err != nil {
 					return
 				}
 				mu.Lock()
@@ -174,7 +174,7 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 			go func(n int) {
 				defer wg.Done()
 				<-start
-				if err := server.enforceWorkerCaps(ctx, spawnAgentArgs{}, ""); err != nil {
+				if _, err := server.enforceWorkerCaps(ctx, spawnAgentArgs{}, ""); err != nil {
 					return
 				}
 				mu.Lock()
@@ -193,4 +193,65 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 			"the A2A path admits the same population, so it must respect the same cap")
 		gomega.Expect(ledger.count()).To(gomega.Equal(cap))
 	})
+
+	// The lifecycle half of SC3. A reservation is only correct while its spawn is
+	// in flight; once the session is live the ledger row counts it, and keeping the
+	// reservation would count one worker twice — refusing a spawn the cap should
+	// admit. This asserts the count, because the total is where a double count shows
+	// and admission alone cannot distinguish 1 from 2 when the cap is higher.
+	ginkgo.It("releases the reservation once its session is live", func() {
+		ledger := &raceLedger{}
+		beats := &mutableHeartbeats{}
+		caps := testCaps(
+			ledger,
+			beats,
+			writeSpawnConfig(raceConfig(2, 3)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+
+		reservation, err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+
+		// The spawn's row lands, and the caller binds the reservation to it — the
+		// ordering every real call site uses.
+		gomega.Expect(ledger.Post(ctx, "", LedgerRow{
+			SessionID: "spawned",
+			Mode:      SpawnModeHeadless,
+		})).To(gomega.Succeed())
+		bindReservation(caps, reservation, "spawned")
+
+		// Not live yet: the row is skipped by the census, so the reservation is the
+		// only thing counting this spawn.
+		count, err := caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1),
+			"an in-flight spawn is counted once, by its reservation")
+
+		// Live now: the row counts it, so the reservation must be gone. A count of 2
+		// here is the double count the review blocked on.
+		beats.set(liveBeat("spawned"))
+		count, err = caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1),
+			"a live spawn is counted once, by its row — not twice by row and reservation")
+	})
 })
+
+// mutableHeartbeats is a HeartbeatReader whose live set a test can change, so the
+// same spawn can be observed first in-flight and then live.
+type mutableHeartbeats struct {
+	mu   sync.Mutex
+	live []HeartbeatRow
+}
+
+func (h *mutableHeartbeats) Rows(context.Context) ([]HeartbeatRow, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.live, nil
+}
+
+func (h *mutableHeartbeats) set(rows ...HeartbeatRow) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.live = rows
+}

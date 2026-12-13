@@ -37,10 +37,15 @@ func (s *RosterToolServer) startHeadless(
 	if s.Supervisor == nil {
 		return nil, "", "", errors.Errorf(ctx, "spawn_agent is not wired")
 	}
+	reservation := ""
 	if !body.PreflightDone {
-		if err := s.headlessPreflight(ctx, body, sessionID, probeAnswerPath); err != nil {
-			return nil, "", "", err
+		preflightReservation, preflightErr := s.headlessPreflight(
+			ctx, body, sessionID, probeAnswerPath,
+		)
+		if preflightErr != nil {
+			return nil, "", "", preflightErr
 		}
+		reservation = preflightReservation
 	}
 	cwd, err := s.headlessCwd(ctx, body)
 	if err != nil {
@@ -68,6 +73,9 @@ func (s *RosterToolServer) startHeadless(
 		MCPConfigs:     s.headlessMCPConfigs(ctx, body, cwd),
 	})
 	if err != nil {
+		// The spawn produced no session, so nothing will ever release the admission
+		// reservation.
+		releaseReservation(s.Caps, reservation)
 		// A resume that fails HERE reached the row and could not start it — the row
 		// itself is unreachable, not the guard. Code it so the caller can tell this
 		// apart from ResumeCodePathBroken, which never touches the row.
@@ -103,6 +111,9 @@ func (s *RosterToolServer) startHeadless(
 			return nil, "", "", err
 		}
 	}
+	// Bound before the ledger row is filed, so the census releases the reservation
+	// on the first pass that sees this session live instead of counting it twice.
+	bindReservation(s.Caps, reservation, session.ID)
 	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
 	return session, mode, modeSource, nil
 }
@@ -216,13 +227,13 @@ func notificationClause(seen bool) string {
 		"first (reason unfinished_at_resume) and the process did not survive it."
 }
 
-// headlessPreflight runs every guard of a headless spawn, in the order a refusal
-// must fire, and reserves the start slot.
+// headlessPreflightGuards runs every guard of a headless spawn, in the order a
+// refusal must fire. The caps are asked by headlessPreflight, after these.
 //
 // It is separate from startHeadless so a restart can run it BEFORE killing the
 // target: a refused resume must not leave a dead session behind. startHeadless
 // skips it when spawnAgentArgs.PreflightDone is set, so the slot is reserved once.
-func (s *RosterToolServer) headlessPreflight(
+func (s *RosterToolServer) headlessPreflightGuards(
 	ctx context.Context,
 	body spawnAgentArgs,
 	sessionID string,
@@ -275,10 +286,24 @@ func (s *RosterToolServer) headlessPreflight(
 			return refuseUnansweredSpawn(ctx, refusal)
 		}
 	}
-	if err := s.enforceCaps(ctx, body, SpawnModeHeadless); err != nil {
-		return err
-	}
 	return nil
+}
+
+// headlessPreflight runs the guards and then the caps, returning the admission
+// reservation the caller binds to the session it spawns.
+//
+// Split this way because the caps are the only part that returns a reservation,
+// and every refusal above them must keep its plain error shape.
+func (s *RosterToolServer) headlessPreflight(
+	ctx context.Context,
+	body spawnAgentArgs,
+	sessionID string,
+	probeAnswerPath bool,
+) (string, error) {
+	if err := s.headlessPreflightGuards(ctx, body, sessionID, probeAnswerPath); err != nil {
+		return "", err
+	}
+	return s.enforceCaps(ctx, body, SpawnModeHeadless)
 }
 
 // refuseForeignVault refuses a headless spawn or resume whose vault is outside
