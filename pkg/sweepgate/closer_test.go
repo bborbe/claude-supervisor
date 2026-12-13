@@ -12,25 +12,6 @@ import (
 	"github.com/onsi/gomega"
 )
 
-// fakeExitRunner is a scripted ExitRunner: it never spawns anything.
-type fakeExitRunner struct {
-	stdout   []byte
-	exitCode int
-	err      error
-	calls    int
-	lastName string
-	lastArgs []string
-}
-
-func (f *fakeExitRunner) Run(
-	_ context.Context, name string, args ...string,
-) ([]byte, int, error) {
-	f.calls++
-	f.lastName = name
-	f.lastArgs = args
-	return f.stdout, f.exitCode, f.err
-}
-
 var _ = ginkgo.Describe("maps the closer verdicts in-process", func() {
 	ctx := context.Background()
 	cfg := Config{Subject: "S", TranscriptDir: filepath.Join("..", "testdata", "reap-closer")}
