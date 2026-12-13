@@ -267,7 +267,15 @@ type OpenCardReader interface {
 }
 
 // NewBoardOpenCards creates an OpenCardReader over the attention store.
+//
+// A nil store yields a nil reader: a daemon started without a store has nothing
+// to read, and the caller treats nil as "no store configured", never as an
+// unreadable one. Returning a non-nil reader over a nil store would make
+// OpenSessionIDs panic on the first call.
 func NewBoardOpenCards(store BoardStore) OpenCardReader {
+	if store == nil {
+		return nil
+	}
 	return &boardOpenCards{store: store}
 }
 
