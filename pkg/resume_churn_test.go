@@ -163,6 +163,46 @@ var _ = ginkgo.Describe("resume churn cap", func() {
 			gomega.Expect(held).To(gomega.BeFalse())
 		})
 
+		// A row whose session directory is gone has no session left to churn: the
+		// counter describes a conversation that no longer exists, so resuming it is
+		// a fresh start, not a repeat. Holding it would be permanent — the
+		// fingerprint reads the row's own page, and no session exists to move it.
+		// The counter is seeded at the cap for the row's exact signal, so a row that
+		// reached the tracker would hold; without the seed the first sighting fails
+		// open and the spec would pass on the pre-change code.
+		ginkgo.It("does not hold a row whose session store is gone", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			root := filepath.Join(dir, "sessions")
+			gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+
+			row := churnRow
+			row.SessionID = "gone-session-1"
+			seedResumeChurn(dir, row.Key(), progressReading(row), resumeChurnLimit, base)
+
+			tick := &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
+			reason, held := tick.resumeChurnHold(context.Background(), row)
+			gomega.Expect(held).To(gomega.BeFalse())
+			gomega.Expect(reason).To(gomega.Equal(""))
+		})
+
+		// The control: a row whose session directory EXISTS is still held at the cap.
+		// Without this the spec above would pass on a guard that never held anything.
+		ginkgo.It("still holds a row whose session directory exists", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			root := filepath.Join(dir, "sessions")
+			gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+
+			row := churnRow
+			row.SessionID = "live-session-1"
+			tick := &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
+			gomega.Expect(os.MkdirAll(tick.Sessions.Dir(row.SessionID), 0o700)).To(gomega.Succeed())
+			seedResumeChurn(dir, row.Key(), progressReading(row), resumeChurnLimit, base)
+
+			reason, held := tick.resumeChurnHold(context.Background(), row)
+			gomega.Expect(held).To(gomega.BeTrue())
+			gomega.Expect(reason).To(gomega.Equal(reasonResumeChurn))
+		})
+
 		// A manager row (goal/topic) has no task page, so its progressReading is
 		// the constant "|" and can never move. The churn guard must never hold it —
 		// the same rule liveRowChanged applies to the stall clock.

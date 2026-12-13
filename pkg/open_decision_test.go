@@ -127,6 +127,66 @@ var _ = ginkgo.Describe("DecideOpen", func() {
 		})
 	})
 
+	ginkgo.Context("mode override", func() {
+		// overrideFacts is taskFacts with one flag set on the row.
+		overrideFacts := func(fields map[string]string, interactive, headless bool) OpenRowFacts {
+			facts := taskFacts(fields)
+			facts.Row.Interactive = interactive
+			facts.Row.Headless = headless
+			return facts
+		}
+
+		ginkgo.It("opens an agent row as a tab under --interactive and writes nothing", func() {
+			decision := DecideOpen(overrideFacts(map[string]string{"role": "agent"}, true, false))
+			gomega.Expect(decision.Verdict.Role).To(gomega.Equal(RoleAgent))
+			gomega.Expect(decision.EffectiveRole).To(gomega.Equal(RoleHuman))
+			gomega.Expect(decision.Verdict.Mode).To(gomega.Equal(SpawnModeInteractive))
+			gomega.Expect(decision.Verdict.ModeSource).To(gomega.Equal(OpenVerdictModeSourceOverride))
+			gomega.Expect(decision.Verdict.ModeNote).To(gomega.Equal(OpenModeNoteOverridePrefix + SpawnModeInteractive))
+			gomega.Expect(decision.Verdict.Path).To(gomega.Equal(OpenPathTab))
+			gomega.Expect(decision.WriteMode).To(gomega.BeEmpty())
+			gomega.Expect(decision.WriteRole).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("opens a human row headless under --headless and writes nothing", func() {
+			decision := DecideOpen(overrideFacts(map[string]string{
+				"role": "human", "mode": "interactive",
+			}, false, true))
+			gomega.Expect(decision.Verdict.Role).To(gomega.Equal(RoleHuman))
+			gomega.Expect(decision.EffectiveRole).To(gomega.Equal(RoleAgent))
+			gomega.Expect(decision.Verdict.Mode).To(gomega.Equal(SpawnModeHeadless))
+			gomega.Expect(decision.Verdict.ModeSource).To(gomega.Equal(OpenVerdictModeSourceOverride))
+			gomega.Expect(decision.Verdict.Path).To(gomega.Equal(OpenPathHeadless))
+			gomega.Expect(decision.WriteMode).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("opens a task row declaring role: manager instead of leaving it yours", func() {
+			decision := DecideOpen(overrideFacts(map[string]string{"role": "manager"}, false, true))
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchCreate))
+			gomega.Expect(decision.Verdict.Path).To(gomega.Equal(OpenPathHeadless))
+		})
+
+		ginkgo.It("refuses both flags as override-conflict", func() {
+			decision := DecideOpen(overrideFacts(map[string]string{}, true, true))
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonOverrideConflict))
+		})
+
+		ginkgo.It("refuses a goal row as override-unsupported-kind", func() {
+			facts := factsFor(OpenKindGoal, "G", map[string]string{})
+			facts.Row.Interactive = true
+			decision := DecideOpen(facts)
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonOverrideUnsupported))
+		})
+
+		ginkgo.It("reports mode_source row when no flag is given", func() {
+			decision := DecideOpen(taskFacts(map[string]string{"role": "agent"}))
+			gomega.Expect(decision.Verdict.ModeSource).To(gomega.Equal(OpenVerdictModeSourceRow))
+			gomega.Expect(decision.EffectiveRole).To(gomega.BeEmpty())
+		})
+	})
+
 	ginkgo.Context("row, session and unported arms", func() {
 		ginkgo.It("refuses a row with no page", func() {
 			facts := taskFacts(map[string]string{})
@@ -514,7 +574,7 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 		jump := DecideOpen(jumpFacts).Verdict
 
 		expectedKeys := []string{
-			"kind", "vault", "name", "role", "role_source", "mode", "mode_note",
+			"kind", "vault", "name", "role", "role_source", "mode", "mode_note", "mode_source",
 			"branch", "path", "window_key", "window_id", "session_id", "pane_id",
 			"start_failed", "bind", "reason", "remedy", "message",
 		}
@@ -523,6 +583,7 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 			"role_source": {OpenRoleSourceOnDisk, OpenRoleSourceDefaulted, OpenRoleSourceKind},
 			"mode":        {SpawnModeHeadless, SpawnModeInteractive},
 			"mode_note":   {"", OpenModeNoteNormalised},
+			"mode_source": {OpenVerdictModeSourceRow, OpenVerdictModeSourceOverride},
 			"branch": {
 				OpenBranchJump, OpenBranchLive, OpenBranchResume,
 				OpenBranchCreate, OpenBranchYours, OpenBranchRefused,
@@ -530,7 +591,8 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 			"path": {OpenPathHeadless, OpenPathTab, OpenPathNone},
 			"reason": {
 				OpenReasonMissingRow, OpenReasonRowUnreadable, OpenReasonUndecidableRole,
-				OpenReasonManagerModeHeadless, OpenReasonTruncatedID,
+				OpenReasonManagerModeHeadless, OpenReasonOverrideConflict,
+				OpenReasonOverrideUnsupported, OpenReasonTruncatedID,
 				OpenReasonLivenessUnreadable, OpenReasonAnswerPath,
 				OpenReasonRoleMapKeyMissing, OpenReasonHoldWindow,
 				OpenReasonGoalLoopUnsupported, OpenReasonTargetUnsupported,
