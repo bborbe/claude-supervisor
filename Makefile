@@ -385,3 +385,22 @@ install-hook:
 .PHONY: run
 run:
 	go run -mod=mod . -listen "localhost:$(CLAUDE_WRAPPER_PORT)" -claude-bin claude
+
+# ── Release ─────────────────────────────────────────────────────────────
+#
+# Releases are cut on this Mac, not in CI. The Darwin binaries are signed with the
+# login-keychain identity after their last modification, and this repo is public —
+# so no release signing key is ever stored in its secrets. `scripts/release.sh`
+# refuses to build when the identity is absent and requires a tagged HEAD, which
+# is what makes "identity absent → nothing is published" true rather than hopeful.
+#
+#   make release         attach the signed assets to the published Release, push the cask
+#   make release-check   build and sign every target with --snapshot, publish nothing
+
+.PHONY: release-check
+release-check:
+	./scripts/release.sh --snapshot
+
+.PHONY: release
+release:
+	./scripts/release.sh
