@@ -701,6 +701,89 @@
    "out": "UNVERIFIABLE \u2014 a session unverifiable 2+ consecutive rounds, what its pane read returned, and the outcome (observation = no pane resolved, not actioned)\n  A [s1] \u00b7 streak 2 \u00b7 pane p1 \u00b7 nudge\n      pane: PL\n      closer: c\n  B [s2] \u00b7 streak 2 \u00b7 pane \u2014 \u00b7 observation\n      pane: PL\n      not actioned: no card, no cap slot\n  C [s3] \u00b7 streak 2 \u00b7 pane p1 \u00b7 escalation\n      pane: PL\n      why: w\nUNVERIFIABLE NUDGES \u2014 paste each line into NUDGES\n  TO: A | T\nUNVERIFIABLE ESCALATIONS \u2014 paste into ESCALATION and post one attention card each\n  unverifiable for 2 or more consecutive rounds\n    C [s3] \u00b7 pane p1 \u00b7 L \u2014 PL \u2192 w\n      card: T"
   }
  ],
+ "resolve_pane": [
+  {
+   "name": "one match",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc123"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "no match",
+   "out": "",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "xyz"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "two matches",
+   "out": "",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    },
+    {
+     "pane": "p2",
+     "session_id": "abc2"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "blank pane skipped",
+   "out": "p2",
+   "sessions": [
+    {
+     "pane": "  ",
+     "session_id": "abc1"
+    },
+    {
+     "pane": "p2",
+     "session_id": "abc2"
+    }
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "empty sid matches all",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    }
+   ],
+   "sid": ""
+  },
+  {
+   "name": "non-dict row",
+   "out": "p1",
+   "sessions": [
+    {
+     "pane": "p1",
+     "session_id": "abc1"
+    },
+    "junk"
+   ],
+   "sid": "abc"
+  },
+  {
+   "name": "read fails",
+   "out": "",
+   "sessions": [],
+   "sid": "abc"
+  }
+ ],
  "strip_mirror": [
   {
    "in": "body",

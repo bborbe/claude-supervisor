@@ -299,3 +299,41 @@ var _ = ginkgo.Describe("the digest mirror", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
+
+var _ = ginkgo.Describe("the pane resolver", func() {
+	ginkgo.It("never guesses between two sessions sharing a prefix", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			ResolvePane []struct {
+				Name     string `json:"name"`
+				Sessions []any  `json:"sessions"`
+				SID      string `json:"sid"`
+				Out      string `json:"out"`
+			} `json:"resolve_pane"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.ResolvePane).To(gomega.HaveLen(7))
+
+		for _, c := range fixture.ResolvePane {
+			sessions := make([]driveunverifiable.SessionPane, 0, len(c.Sessions))
+			for _, item := range c.Sessions {
+				raw, ok := item.(map[string]any)
+				if !ok {
+					// A non-dict row is skipped, exactly as the Python's isinstance guard does.
+					continue
+				}
+				sid, _ := raw["session_id"].(string)
+				pane, _ := raw["pane"].(string)
+				sessions = append(sessions, driveunverifiable.SessionPane{SessionID: sid, Pane: pane})
+			}
+			got := driveunverifiable.ResolvePane(func() ([]driveunverifiable.SessionPane, error) {
+				if c.Name == "read fails" {
+					return nil, os.ErrDeadlineExceeded
+				}
+				return sessions, nil
+			}, c.SID)
+			gomega.Expect(got).To(gomega.Equal(c.Out), "resolve_pane(%s)", c.Name)
+		}
+	})
+})
