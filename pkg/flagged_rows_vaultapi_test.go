@@ -55,6 +55,114 @@ func (f fakeVaultAPI) ListAll(_ context.Context, kind string) ([]VaultAPIRow, er
 	return []VaultAPIRow{}, nil
 }
 
+// ListFields serves the projection the way the server does — by blanking every
+// field the request did not name.
+//
+// The blanking is the point. A fake that returned whole rows would let a field
+// missing from the tick's own projection list pass the whole suite and then
+// arrive empty in production, where it resolves a wrong owner, blocker or defer
+// date with no error at all. VaultAPIRow carries no omitempty, so "not served" is
+// exactly the zero value.
+func (f fakeVaultAPI) ListFields(
+	_ context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(fields))
+	for _, name := range fields {
+		wanted[name] = struct{}{}
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, projectedRow(row, wanted))
+	}
+	return out, nil
+}
+
+// projectedRow blanks every field the projection did not name.
+func projectedRow(row VaultAPIRow, wanted map[string]struct{}) VaultAPIRow {
+	keep := func(name string) bool {
+		_, ok := wanted[name]
+		return ok
+	}
+	if !keep("id") {
+		row.ID = ""
+	}
+	if !keep("title") {
+		row.Title = ""
+	}
+	if !keep("path") {
+		row.Path = ""
+	}
+	if !keep("status") {
+		row.Status = ""
+	}
+	if !keep("flag") {
+		row.Flag = false
+	}
+	if !keep("vault") {
+		row.Vault = ""
+	}
+	if !keep("claude_session_id") {
+		row.SessionID = ""
+	}
+	if !keep("goals") {
+		row.Goals = nil
+	}
+	if !keep("flag_set_by") {
+		row.FlagSetBy = ""
+	}
+	if !keep("role") {
+		row.Role = ""
+	}
+	if !keep("mode") {
+		row.Mode = ""
+	}
+	if !keep("defer_date") {
+		row.DeferDate = ""
+	}
+	if !keep("blocked_by") {
+		row.BlockedBy = nil
+	}
+	if !keep("stopped") {
+		row.Stopped = false
+	}
+	if !keep("stop_date") {
+		row.StopDate = nil
+	}
+	if !keep("phase") {
+		row.Phase = ""
+	}
+	if !keep("priority") {
+		row.Priority = 0
+	}
+	if !keep("running") {
+		row.Running = false
+	}
+	if !keep("running_set") {
+		row.RunningSet = false
+	}
+	return row
+}
+
+// ListRunning serves the running set, applying the same predicate the server
+// applies so a fixture's running-but-unflagged row still reaches the union.
+func (f fakeVaultAPI) ListRunning(_ context.Context, kind string) ([]VaultAPIRow, error) {
+	rows, err := f.ListAll(context.Background(), kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Running {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func (f fakeVaultAPI) Page(_ context.Context, _, id string) (VaultAPIPage, error) {
 	if f.err != nil {
 		return VaultAPIPage{}, f.err

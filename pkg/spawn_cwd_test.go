@@ -364,41 +364,50 @@ var _ = ginkgo.Describe("SessionRegistry.Named", func() {
 })
 
 var _ = ginkgo.Describe("TaskLauncher", func() {
+	var ctx context.Context
 	var dir string
 
 	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
 		var err error
 		dir, err = os.MkdirTemp("", "task-launcher-*")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.BeNil())
 	})
 
 	ginkgo.AfterEach(func() {
 		_ = os.RemoveAll(dir)
 	})
 
-	writeTask := func(name, body string) {
-		gomega.Expect(os.WriteFile(filepath.Join(dir, "25 Tasks", name), []byte(body), 0o600)).
-			To(gomega.BeNil())
-	}
-
-	ginkgo.It("reads the launcher a task names in its frontmatter", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\nlauncher: cc-private-deepseek\n---\nbody\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.Equal("cc-private-deepseek"))
+	ginkgo.It("returns the launcher the row carries", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1", Launcher: "cc-private-deepseek"}},
+		}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.Equal("cc-private-deepseek"))
 	})
 
-	ginkgo.It("returns empty when the task names no launcher", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\n---\nbody\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.BeEmpty())
+	ginkgo.It("returns empty when the row names no launcher", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Status: "in_progress", Vault: "v1"}},
+		}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("returns empty when the task file does not exist", func() {
-		gomega.Expect(TaskLauncher(dir, "Missing")).To(gomega.BeEmpty())
+	ginkgo.It("returns empty when no row carries the title", func() {
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{"v1": {}}}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "Missing")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("does not read a launcher named in the body rather than the frontmatter", func() {
-		writeTask("A Task.md", "---\nstatus: in_progress\n---\nlauncher: cc-private-claude\n")
-		gomega.Expect(TaskLauncher(dir, "A Task")).To(gomega.BeEmpty())
+	ginkgo.It("fails closed when the index is unavailable", func() {
+		rows := &fakeVaultTaskRows{err: ErrVaultAPIUnavailable}
+		launcher, err := TaskLauncher(ctx, rows, "v1", "A Task")
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(launcher).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("resolves the task launcher's model through its own export", func() {
@@ -408,10 +417,22 @@ var _ = ginkgo.Describe("TaskLauncher", func() {
 				"# a launch that passes no --model inherits the ambient\n"+
 				"claude --model \"${ANTHROPIC_DEFAULT_OPUS_MODEL}\" \"$@\"\n"), 0o600)).
 			To(gomega.BeNil())
-		writeTask("A Task.md", "---\nlauncher: "+launcher+"\n---\nbody\n")
-		gomega.Expect(TaskLauncherModel(dir, "A Task")).To(gomega.Equal("deepseek-v4-flash-max[1m]"))
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "A Task", Vault: "v1", Launcher: launcher}},
+		}}
+		gomega.Expect(TaskLauncherModel(ctx, rows, "v1", "A Task")).
+			To(gomega.Equal("deepseek-v4-flash-max[1m]"))
 	})
 })
+
+// vaultListSpecHangGuard bounds the `vault-cli config list` child these specs run.
+//
+// ⚠️ **It is a hang guard, not a latency budget, and that distinction IS the fix.**
+// These specs used to hand the lister a small wall-clock budget and assert a real
+// shell child finished inside it; a loaded host can delay fork+exec past any small
+// number, so the spec failed on a machine that was merely busy. A minute only
+// separates "still running" from "hung forever", and it cannot fire on a busy host.
+const vaultListSpecHangGuard = time.Minute
 
 // The resume guard runs this on the request path. An UNBOUNDED child inherits the
 // MCP client's own timeout, so a hung `vault-cli` is only killed once the client
@@ -438,8 +459,11 @@ var _ = ginkgo.Describe("vaultCLILister", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("was killed"))
 		gomega.Expect(stderrors.Is(err, ErrVaultListUnreadable)).To(gomega.BeTrue())
 		// The bound is what matters: the call reaches a decision on its own, well
-		// before the request's own timeout could have killed it.
-		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 2*time.Second))
+		// before the child's 30 s sleep would have ended. The 10 s ceiling is 100x the
+		// bound and still below that sleep, so it separates "the bound fired" from
+		// "the call waited for the child" without making a latency claim a starved
+		// host can fail.
+		gomega.Expect(elapsed).To(gomega.BeNumerically("<", 10*time.Second))
 	})
 
 	ginkgo.It("returns a readable list unchanged, never a fabricated empty one", func() {
@@ -454,7 +478,31 @@ var _ = ginkgo.Describe("vaultCLILister", func() {
 			"PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		)
 
-		vaults, err := (&vaultCLILister{timeout: time.Second}).List(context.Background())
+		vaults, err := (&vaultCLILister{timeout: vaultListSpecHangGuard}).List(context.Background())
+
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(vaults).To(gomega.HaveLen(1))
+		gomega.Expect(vaults[0].Name).To(gomega.Equal("v"))
+	})
+
+	// A slow child must still be READ, not killed: the lister waits on the process.
+	// The shim holds its answer for 3 s — above both the old 1 s test budget and the
+	// 2 s production default — so a lister that fell back to the default instead of
+	// honouring the injected bound would be killed here and fail, while the
+	// hang-guard bound lets a slow host delay the assertion instead of failing it.
+	ginkgo.It("waits for a child slower than the default timeout", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		shim := filepath.Join(dir, "vault-cli")
+		gomega.Expect(os.WriteFile(
+			shim,
+			[]byte("#!/bin/sh\nsleep 3\nprintf '%s' '[{\"name\":\"v\",\"path\":\"/tmp/v\"}]'\n"),
+			0o755,
+		)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv(
+			"PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		)
+
+		vaults, err := (&vaultCLILister{timeout: vaultListSpecHangGuard}).List(context.Background())
 
 		gomega.Expect(err).To(gomega.Succeed())
 		gomega.Expect(vaults).To(gomega.HaveLen(1))
@@ -462,32 +510,141 @@ var _ = ginkgo.Describe("vaultCLILister", func() {
 	})
 })
 
-var _ = ginkgo.Describe("taskText", func() {
-	ginkgo.It("reads a task page from the lowercase tasks folder the older vaults use", func() {
-		vault := ginkgo.GinkgoT().TempDir()
-		const title = "Check Unassigned Tasks - 2026W48-mon"
-		gomega.Expect(os.MkdirAll(filepath.Join(vault, "tasks"), 0o755)).To(gomega.Succeed())
+var _ = ginkgo.Describe("vaultCLILister cancellation", func() {
+	ginkgo.It("returns early when the caller context is already done, never a 2s kill", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		shim := filepath.Join(dir, "vault-cli")
+		marker := filepath.Join(dir, "ran")
+		// A shim that proves it ran; the early return must not execute it at all.
 		gomega.Expect(os.WriteFile(
-			filepath.Join(vault, "tasks", title+".md"), []byte("body"), 0o600,
+			shim,
+			[]byte("#!/bin/sh\ntouch "+marker+"\nexec sleep 30\n"),
+			0o755,
 		)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		gomega.Expect(taskText(vault, title)).To(gomega.Equal("body"))
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // already done before List is called
+
+		_, err := (&vaultCLILister{timeout: 5 * time.Second}).List(ctx)
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(stderrors.Is(err, ErrVaultListCanceled)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultListUnreadable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("killed after"))
+		gomega.Expect(marker).NotTo(gomega.BeAnExistingFile())
 	})
 
-	ginkgo.It("still reads the 25 Tasks and 24 Tasks folders", func() {
-		vault := ginkgo.GinkgoT().TempDir()
-		for _, folder := range []string{"25 Tasks", "24 Tasks"} {
-			gomega.Expect(os.MkdirAll(filepath.Join(vault, folder), 0o755)).To(gomega.Succeed())
-			gomega.Expect(os.WriteFile(
-				filepath.Join(vault, folder, folder+".md"), []byte(folder), 0o600,
-			)).To(gomega.Succeed())
-			gomega.Expect(taskText(vault, folder)).To(gomega.Equal(folder))
+	ginkgo.It("reports a mid-flight parent cancellation as canceled, never 'killed after 2s'", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		shim := filepath.Join(dir, "vault-cli")
+		gomega.Expect(os.WriteFile(shim, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755)).
+			To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+		}()
+		defer cancel()
+
+		_, err := (&vaultCLILister{timeout: 5 * time.Second}).List(ctx)
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(stderrors.Is(err, ErrVaultListCanceled)).To(gomega.BeTrue())
+		gomega.Expect(stderrors.Is(err, ErrVaultListUnreadable)).To(gomega.BeFalse())
+		gomega.Expect(err.Error()).NotTo(gomega.ContainSubstring("killed after"))
+	})
+})
+
+// countingVaultLister is a VaultLister over a fixed list and error, counting calls
+// so a spec can pin that the cache consults the delegate once per TTL, not per call.
+type countingVaultLister struct {
+	vaults []Vault
+	err    error
+	calls  int
+}
+
+func (f *countingVaultLister) List(context.Context) ([]Vault, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.vaults, nil
+}
+
+var _ = ginkgo.Describe("CachingVaultLister", func() {
+	ginkgo.It("serves the cached list without a second exec inside the TTL", func() {
+		inner := &countingVaultLister{vaults: []Vault{{Name: "v", Path: "/tmp/v"}}}
+		now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+		cache := &CachingVaultLister{
+			inner: inner, ttl: time.Minute, now: func() time.Time { return now },
 		}
+
+		first, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(first).To(gomega.HaveLen(1))
+		gomega.Expect(inner.calls).To(gomega.Equal(1))
+
+		second, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(second).To(gomega.Equal(first))
+		gomega.Expect(inner.calls).To(gomega.Equal(1), "second call must be served from cache")
 	})
 
-	// The opener and the row lister must probe the same folders. They were two
-	// hand-kept lists and they drifted: `tasks` reached the lister but not the
-	// opener, so a row read from `tasks/` was refused `missing-row`.
+	ginkgo.It("refreshes from the delegate once the TTL expires", func() {
+		inner := &countingVaultLister{vaults: []Vault{{Name: "v", Path: "/tmp/v"}}}
+		now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+		cache := &CachingVaultLister{
+			inner: inner, ttl: time.Minute, now: func() time.Time { return now },
+		}
+
+		_, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(inner.calls).To(gomega.Equal(1))
+
+		now = now.Add(2 * time.Minute)
+		_, err = cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(inner.calls).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("serves the last good list when a refresh fails, so a cold start never 500s an open", func() {
+		inner := &countingVaultLister{vaults: []Vault{{Name: "v", Path: "/tmp/v"}}}
+		now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+		cache := &CachingVaultLister{
+			inner: inner, ttl: time.Minute, now: func() time.Time { return now },
+		}
+
+		_, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed())
+
+		now = now.Add(2 * time.Minute)
+		inner.err = stderrors.New("vault-cli config list was killed after 2s without finishing")
+		vaults, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.Succeed(), "a populated cache must serve stale on refresh failure")
+		gomega.Expect(vaults).To(gomega.HaveLen(1))
+		gomega.Expect(inner.calls).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("returns the error when the delegate fails and the cache was never populated", func() {
+		inner := &countingVaultLister{err: stderrors.New("boom")}
+		cache := &CachingVaultLister{inner: inner, ttl: time.Minute, now: time.Now}
+
+		_, err := cache.List(context.Background())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+// The opener and the row lister must probe the same folders. They were two
+// hand-kept lists and they drifted: `tasks` reached the lister but not the
+// opener, so a row read from `tasks/` was refused `missing-row`.
+//
+// ⚠️ The readers that used to open a page by folder are converted to vault-api
+// rows, so this is the only spec left on `taskFolders` — it guards the list the
+// row lister still derives from, not a page read.
+var _ = ginkgo.Describe("taskFolders", func() {
 	ginkgo.It("probes exactly the folders the row lister probes", func() {
 		gomega.Expect(taskFolders).To(gomega.Equal(taskDirsFromKindDirs()))
 		gomega.Expect(taskFolders).To(gomega.ContainElement("tasks"))

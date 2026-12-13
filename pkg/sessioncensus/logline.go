@@ -57,6 +57,30 @@ func FailLine(now time.Time, reason string) string {
 	return now.Format(logStampLayout) + " claude-session-census: FAIL " + reason
 }
 
+// FlushLine renders the line a run writes after replaying buffered payloads.
+//
+// Format, frozen: `replayed=<n>` is how many payloads were replayed, `sha256` is
+// their hashes oldest first (so the last one is the newest body pushed), and
+// `last_success` is the newest replayed payload's own capture epoch — which sits
+// inside the outage window, not at the flush. A re-render at flush time would
+// report the flush clock instead, which is the difference this line exists to
+// make visible.
+func FlushLine(now time.Time, entries []Entry) string {
+	hashes := make([]string, 0, len(entries))
+	var last int64
+	for _, entry := range entries {
+		hashes = append(hashes, entry.Hash)
+		last = entry.Stamp
+	}
+	return fmt.Sprintf(
+		"%s claude-session-census: FLUSH replayed=%d sha256=%s last_success=%d",
+		now.Format(logStampLayout),
+		len(entries),
+		strings.Join(hashes, ","),
+		last,
+	)
+}
+
 // fleetRowTotal sums every published count.
 func fleetRowTotal(fleet *Fleet) int {
 	total := 0

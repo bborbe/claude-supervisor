@@ -57,24 +57,23 @@ var _ = ginkgo.Describe("the restart caller's task resolution", func() {
 		ctx = context.Background()
 	})
 
-	ginkgo.It("follows the index's page, not the scan's first hit", func() {
-		// Two vaults carry the same session id with DIFFERENT titles. The scan
-		// returns the earlier vault's page; the index names the later one. A
-		// restart prompt built from the scan would anchor the wrong task, so this
-		// fails if restart.go still calls the scanning lookup.
-		earlier := ginkgo.GinkgoT().TempDir()
-		later := ginkgo.GinkgoT().TempDir()
-		writeTaskPage(earlier, "Earlier", "s-1", "in_progress")
-		writeTaskPage(later, "Later", "s-1", "in_progress")
-
+	ginkgo.It("follows the index's page, not the list's first hit", func() {
+		// Two vaults carry the same session id with DIFFERENT titles. A bare list
+		// walk answers the earlier vault's row; the index names the later one. A
+		// restart prompt built from the list would anchor the wrong task, so this
+		// fails if restart.go stops consulting the index.
 		holder := &TaskIndexHolder{}
 		holder.Set(NewTaskIndexFromRows([]VaultAPIRow{
 			{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "s-1"},
 		}))
 		server := &RosterToolServer{
 			Vaults: &fakeVaultLister{vaults: []Vault{
-				{Name: "v1", Path: earlier},
-				{Name: "v2", Path: later},
+				{Name: "v1", Path: "/nonexistent/v1"},
+				{Name: "v2", Path: "/nonexistent/v2"},
+			}},
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Earlier", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+				"v2": {{Title: "Later", Status: "in_progress", Vault: "v2", SessionID: "s-1"}},
 			}},
 			TaskIndex: holder,
 		}
@@ -87,11 +86,12 @@ var _ = ginkgo.Describe("the restart caller's task resolution", func() {
 		gomega.Expect(prompt).NotTo(gomega.ContainSubstring(`"Earlier"`))
 	})
 
-	ginkgo.It("falls back to the scan when the index holds nothing", func() {
-		root := ginkgo.GinkgoT().TempDir()
-		writeTaskPage(root, "Anchored", "s-1", "in_progress")
+	ginkgo.It("falls back to the list when the index holds nothing", func() {
 		server := &RosterToolServer{
-			Vaults:    &fakeVaultLister{vaults: []Vault{{Name: "v1", Path: root}}},
+			Vaults: &fakeVaultLister{vaults: []Vault{{Name: "v1", Path: "/nonexistent/v1"}}},
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+			}},
 			TaskIndex: &TaskIndexHolder{},
 		}
 
@@ -101,6 +101,22 @@ var _ = ginkgo.Describe("the restart caller's task resolution", func() {
 		gomega.Expect(refusal).To(gomega.BeEmpty())
 		gomega.Expect(prompt).To(gomega.ContainSubstring(`"Anchored"`))
 	})
+
+	ginkgo.It("refuses the resume when the vault index is unreadable", func() {
+		// An outage is not "resolves to nothing": withholding the resume is the
+		// safe direction, and inventing an unanchored one is not.
+		server := &RosterToolServer{
+			Vaults: &fakeVaultLister{vaults: []Vault{{Name: "v1", Path: "/nonexistent/v1"}}},
+			VaultAPI: &fakeVaultTaskRows{err: ErrVaultAPIUnavailable},
+			TaskIndex: &TaskIndexHolder{},
+		}
+
+		prompt, refusal := server.restartPrompt(ctx, restartSessionArgs{SessionID: "s-1"},
+			restartPlan{role: RoleAgent})
+
+		gomega.Expect(prompt).To(gomega.BeEmpty())
+		gomega.Expect(refusal).To(gomega.Equal(RestartRefusalNoTaskAnchor))
+	})
 })
 
 var _ = ginkgo.Describe("the task-index counters", func() {
@@ -109,18 +125,21 @@ var _ = ginkgo.Describe("the task-index counters", func() {
 		holder.Set(NewTaskIndexFromRows([]VaultAPIRow{
 			{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"},
 		}))
-		root := ginkgo.GinkgoT().TempDir()
-		writeTaskPage(root, "Anchored", "s-1", "in_progress")
-		vaults := []Vault{{Name: "v1", Path: root}}
+		rows := &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+			"v1": {{Title: "Anchored", Status: "in_progress", Vault: "v1", SessionID: "s-1"}},
+		}}
+		vaults := []Vault{{Name: "v1", Path: "/nonexistent/v1"}}
 
 		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{}))
 
 		// An index hit.
-		TaskBySessionIDWithIndex(context.Background(), vaults, holder, "s-1")
+		_, err := TaskBySessionIDWithIndex(context.Background(), rows, vaults, holder, "s-1")
+		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{Hits: 1}))
 
-		// An id the index does not hold reaches the scan.
-		TaskBySessionIDWithIndex(context.Background(), vaults, holder, "s-unknown")
+		// An id the index does not hold reaches the list.
+		_, err = TaskBySessionIDWithIndex(context.Background(), rows, vaults, holder, "s-unknown")
+		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(holder.Stats()).To(gomega.Equal(TaskIndexStats{Hits: 1, Fallbacks: 1}))
 	})
 
