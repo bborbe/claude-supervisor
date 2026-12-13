@@ -133,15 +133,21 @@ func (s *RosterToolServer) restartSession(
 	// Every resume precondition runs BEFORE the kill: a refused resume must never
 	// leave the target dead. The headless preflight also reserves the start slot,
 	// and startHeadless skips its own run because PreflightDone is set.
-	if err := s.restartPreflight(ctx, body, plan, sessionID, callerSessionID); err != nil {
+	reservation, err := s.restartPreflight(ctx, body, plan, sessionID, callerSessionID)
+	if err != nil {
 		return "", err
 	}
 	// An absent session has no process to kill; every other target is killed here.
 	if !body.Absent {
 		if err := s.killRestartTarget(ctx, plan.entry.PID); err != nil {
+			releaseReservation(s.Caps, reservation)
 			return "", err
 		}
 	}
+	// Bound only AFTER the kill: before it the target is still live, so the census
+	// would drop the reservation immediately and leave the restart unprotected.
+	// From here until the resumed session is live, the reservation is what counts it.
+	bindReservation(s.Caps, reservation, sessionID)
 	if plan.mode == SpawnModeInteractive {
 		return s.resumeTabRestart(ctx, body, sessionID, plan, callerSessionID)
 	}
@@ -456,22 +462,22 @@ func (s *RosterToolServer) restartPreflight(
 	plan restartPlan,
 	sessionID string,
 	callerSessionID string,
-) error {
+) (string, error) {
 	if plan.mode == SpawnModeInteractive {
 		if s.Spawner == nil {
-			return errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
+			return "", errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
 		}
 		reservation, err := s.enforceCaps(ctx, spawnAgentArgs{
 			OperatorNamed: body.OperatorNamed,
 		}, SpawnModeInteractive)
 		if err != nil {
-			return err
+			return "", err
 		}
 		// The tab opener that performs the resume takes its own reservation and
 		// binds it to the session it registers, so holding this one too would charge
 		// the cap twice for one restart.
 		releaseReservation(s.Caps, reservation)
-		return s.refuseUnresolvableTabTarget(ctx, plan.cwd)
+		return "", s.refuseUnresolvableTabTarget(ctx, plan.cwd)
 	}
 	reservation, err := s.headlessPreflight(ctx, spawnAgentArgs{
 		Resume:             sessionID,
@@ -483,12 +489,12 @@ func (s *RosterToolServer) restartPreflight(
 		AllowRule2Override: true,
 	}, callerSessionID, false)
 	if err != nil {
-		return err
+		return "", err
 	}
-	// A resume's session id is known before the spawn, so the reservation can be
-	// bound here; the census releases it once that session is live again.
-	bindReservation(s.Caps, reservation, sessionID)
-	return nil
+	// ⚠️ NOT bound here. Binding before the kill binds to a session that is still
+	// LIVE, so the census drops the reservation on its very next pass and the
+	// restart window is unprotected. The caller binds it after the kill.
+	return reservation, nil
 }
 
 // refuseUnresolvableTabTarget resolves the vault a tab restart would open in, so

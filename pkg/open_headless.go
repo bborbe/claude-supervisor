@@ -47,6 +47,16 @@ func (s *RosterToolServer) startHeadless(
 		}
 		reservation = preflightReservation
 	}
+	// Released on EVERY path out of this function that does not produce a session —
+	// the cwd resolution below, the spawn, the opening turn, the resume wait. An
+	// explicit release on the spawn error alone left the other three leaking a cap
+	// slot for the whole window, which is the failure this defer exists to close.
+	spawned := false
+	defer func() {
+		if !spawned {
+			releaseReservation(s.Caps, reservation)
+		}
+	}()
 	cwd, err := s.headlessCwd(ctx, body)
 	if err != nil {
 		return nil, "", "", err
