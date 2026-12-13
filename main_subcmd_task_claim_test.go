@@ -155,9 +155,17 @@ var _ = ginkgo.Describe("task-claim parity", func() {
 			gomega.Expect(json.Unmarshal(test.LedgerAfter, &expected)).To(gomega.Succeed())
 			gomega.Expect(actual).To(gomega.Equal(expected), test.Name+": ledger")
 		}
-		// A fixture that is entirely held out would pass this spec while testing
-		// nothing; the count is the guard.
-		gomega.Expect(replayed).To(gomega.BeNumerically(">", 10))
+		// Every non-held-out case must have run. A bare `> 10` would pass while a
+		// later edit silently skipped half the fixture.
+		all := loadTaskClaimCases()
+		heldOut := 0
+		for _, test := range all {
+			if test.HeldOut {
+				heldOut++
+			}
+		}
+		gomega.Expect(heldOut).To(gomega.Equal(1), "exactly one case is held out for DoD3")
+		gomega.Expect(replayed).To(gomega.Equal(len(all)-heldOut), "every other case replayed")
 	})
 
 	ginkgo.It("registers the helper", func() {

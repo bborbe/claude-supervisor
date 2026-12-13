@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -67,8 +68,16 @@ func taskClaimManagerFor(goal, vault string) (string, bool, string) {
 			if detail == "" {
 				detail = stdout.String()
 			}
-			return "", false, "manager-for.py exited non-zero (fleet UNKNOWN): " +
-				strings.TrimSpace(detail)
+			// ⚠️ The CODE, not "non-zero": the Python prints `exited %d`, the fixture
+			// records it, and a caller reading the refusal needs to tell an unreadable
+			// fleet (2) from a crashed probe (127).
+			code := 127
+			var exitErr *exec.ExitError
+			if asExitError(err, &exitErr) {
+				code = exitErr.ExitCode()
+			}
+			return "", false, fmt.Sprintf("manager-for.py exited %d (fleet UNKNOWN): %s",
+				code, strings.TrimSpace(detail))
 		}
 	case <-time.After(taskClaimProbeTimeout):
 		_ = command.Process.Kill()

@@ -185,6 +185,15 @@ func Run(argv []string, out, errOut io.Writer, ledgerPath string, deps Deps) int
 	verb := argv[0]
 	flags := parseFlags(argv[1:])
 
+	// ⚠️ argparse refuses a missing required flag with exit 2 before the verb runs.
+	// Without this a `claim` missing `--vault` would key an empty vault and write a
+	// claim against nothing — the fixture cannot see it because every captured case
+	// carries its flags.
+	if missing := missingRequired(verb, flags); missing != "" {
+		fmt.Fprintf(errOut, "the following arguments are required: %s\n", missing)
+		return Refused
+	}
+
 	var code int
 	switch verb {
 	case "claim":
@@ -235,7 +244,7 @@ func claim(flags map[string]string, out, errOut io.Writer, ledgerPath string, de
 		"task":              flags["task"],
 		"key":               key,
 		"manager":           manager,
-		"manager_session_id": nullable(flags["manager-session-id"]),
+		"manager_session_id": nullable(sessionID(flags["manager-session-id"])),
 		"claimed_at":        deps.Now(),
 		"goal":              flags["goal"],
 		"round":             flags["round"],
@@ -423,6 +432,23 @@ func valueOr(value any, fallback string) any {
 	return value
 }
 
+// sessionID is the Python's `_session_id()`: the flag, then the two environment
+// variables it falls back to.
+//
+// ⚠️ **Dropping this fallback is not cosmetic.** A claim written without an explicit
+// `--manager-session-id` would record `null` provenance for a manager that is
+// running under `CLAUDE_CODE_SESSION_ID` — the field the cohort read joins on, so a
+// null there is a claim nobody can attribute.
+func sessionID(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if fromEnv := os.Getenv("CLAUDE_CODE_SESSION_ID"); fromEnv != "" {
+		return fromEnv
+	}
+	return os.Getenv("CLAUDE_SESSION_ID")
+}
+
 // nullable renders an empty flag as JSON null, matching the Python's `None`.
 func nullable(value string) any {
 	if value == "" {
@@ -431,7 +457,25 @@ func nullable(value string) any {
 	return value
 }
 
-// parseFlags reads `--name value` and `--json` into a map.
+// requiredFlags is argparse's `required=True` set per verb.
+var requiredFlags = map[string][]string{
+	"claim":   {"vault", "task", "manager", "goal", "round"},
+	"start":   {"vault", "task", "worker-session-id"},
+	"release": {"vault", "task"},
+	"list":    {},
+}
+
+// missingRequired returns the first required flag the verb did not receive.
+func missingRequired(verb string, flags map[string]string) string {
+	for _, name := range requiredFlags[verb] {
+		if flags[name] == "" {
+			return "--" + name
+		}
+	}
+	return ""
+}
+
+// parseFlags reads `--name value`, `--name=value` and the bare `--json` into a map.
 func parseFlags(argv []string) map[string]string {
 	flags := map[string]string{}
 	for index := 0; index < len(argv); index++ {
@@ -440,6 +484,12 @@ func parseFlags(argv []string) map[string]string {
 			continue
 		}
 		name := strings.TrimPrefix(arg, "--")
+		// argparse accepts the `--name=value` form; a parser that only splits on the
+		// following word would treat the whole token as a flag name and drop the value.
+		if equals := strings.Index(name, "="); equals >= 0 {
+			flags[name[:equals]] = name[equals+1:]
+			continue
+		}
 		if index+1 < len(argv) && !strings.HasPrefix(argv[index+1], "--") {
 			flags[name] = argv[index+1]
 			index++
