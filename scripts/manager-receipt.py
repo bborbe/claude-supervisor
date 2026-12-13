@@ -927,26 +927,6 @@ def read_gated(s: str) -> list:
         return []
 
 
-_BOX_TABLE = None
-
-
-def box_table():
-    """`box-table.py`, imported — the ONE renderer, for the fallback box.
-
-    `docs/sweep-output.md` § Rendering names this script as the only renderer
-    (*"Never hand-draw the box"*), and it is also that file's documented fallback for
-    a sweep that cannot classify. Imported rather than re-implemented for the reason
-    its own docstring gives: display width, VS16 and OSC 8 are handled there, and a
-    second implementation drifts on every one of them.
-    """
-    global _BOX_TABLE
-    if _BOX_TABLE is None:
-        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box-table.py")
-        spec = importlib.util.spec_from_file_location("box_table", p)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _BOX_TABLE = mod
-    return _BOX_TABLE
 
 
 #: The goal tier's frame — `Topic / Goal / Task | Session | Status | Phase | Met`
