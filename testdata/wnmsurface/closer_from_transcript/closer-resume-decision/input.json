@@ -1,5 +1,0 @@
-{
-  "blocks": [
-    "Task: Port the surface\nPhase: execution\nOpen decision: Approve the deploy to prod?\nNext: wait for CI"
-  ]
-}
