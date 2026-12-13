@@ -227,3 +227,26 @@ func maxKey(keys [][]int) []int {
 	}
 	return highest
 }
+
+// ExitCodes is the state → process exit code contract.
+//
+// ⚠️ **The three codes are a contract, not a convenience.** A caller checking `$?` reads 1 as
+// "the binary diverges from the latest release" and 2 as "the tool could not tell" — so any path
+// that cannot answer must reach 2. A crash exits 1, which is why `main` must never let an error
+// escape: a typo'd dump path would otherwise report a version divergence.
+var ExitCodes = map[string]int{
+	StateAgreement: 0,
+	StateDivergent: 1,
+	StateUnread:    2,
+}
+
+// ExitCode is the process exit code for a state, defaulting to 2 for anything unrecognised.
+//
+// ⚠️ **The default is `unread`, never `agreement`.** An unknown state is a tool that could not
+// tell, and reporting that as exit 0 would be a silent all-clear.
+func ExitCode(state string) int {
+	if code, ok := ExitCodes[state]; ok {
+		return code
+	}
+	return 2
+}
