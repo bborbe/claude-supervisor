@@ -68,6 +68,7 @@ func newFleet() *fleet {
 	// Every directory is pinned inside the temp root, and the store URL names a
 	// port nothing listens on, so no spec reads the operator's own state.
 	f.base = sweepgate.Config{
+		Pages:            sweepgate.NewDiskPageReader(f.vault),
 		StateDir:         f.state,
 		SettledDir:       filepath.Join(root, "settled"),
 		FeedDir:          filepath.Join(root, "attention"),
