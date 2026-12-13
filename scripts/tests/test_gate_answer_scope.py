@@ -45,7 +45,8 @@ GOAL = "Managers Unblock Their Own Workers"
 OTHER_GOAL = "Some Other Goal"
 
 
-def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=True):
+def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=True,
+           self_topics=None):
     return ss.Scope(
         sessions if sessions is not None else {},
         {},
@@ -53,6 +54,7 @@ def _scope(sessions=None, own_titles=None, reason="", self_goals=None, manager=T
         list(self_goals or ()),
         reason,
         manager,
+        self_topics=list(self_topics or ()),
     )
 
 
@@ -260,6 +262,161 @@ class DecideTest(unittest.TestCase):
         verdict = self._decide(NO_PAGE, _OperatorTier, ["25 Tasks/Unrelated.md"])
         self.assertEqual(verdict["verdict"], gac.ESCALATE)
         self.assertIn("no vault page", verdict["why"])
+
+
+class _ManagerTier:
+    """`permission-tier.py` as the approve path needs it: every command reads `manager`."""
+
+    @staticmethod
+    def tier_for(tool, inp, allowlist):
+        return {"tier": "manager", "form": "plain", "reason": "stub"}
+
+    @staticmethod
+    def tier_for_payload(payload, allowlist):
+        return {"tier": "manager", "form": "plain", "reason": "stub"}
+
+    @staticmethod
+    def parse_payload(payload):
+        return ("Bash", "")
+
+    @staticmethod
+    def load_allowlist():
+        return {}
+
+    @staticmethod
+    def lex(cmd):
+        return [], [], {}
+
+
+def _pick_card(producer):
+    """A routine `pick` card: one recommended option, nothing operator-only in it."""
+    return {
+        "item_id": "item-1",
+        "state": "open",
+        "answer_mechanism": "message",
+        "interrupt_class": "pick",
+        "producer_kind": "session",
+        "producer_id": producer,
+        "dedup_key": "probe:one",
+        "payload": "which branch should this land on",
+        "options": [{"label": "main (recommended)", "recommended": True},
+                    {"label": "dev"}],
+        "created_at": "2026-12-13T08:00:00Z",
+    }
+
+
+def _approve_card(producer, target):
+    """A routine `command-approval:` card, targeted at `target`."""
+    return {
+        "item_id": "item-1",
+        "state": "open",
+        "answer_mechanism": "message",
+        "interrupt_class": "approve",
+        "producer_kind": "session",
+        "producer_id": producer,
+        "dedup_key": "command-approval:probe",
+        "target": target,
+        "payload": "```\nmake test\n```\ncwd: `/tmp`",
+        "options": [{"label": "run it (recommended)", "recommended": True},
+                    {"label": "skip"}],
+        "created_at": "2026-12-13T08:00:00Z",
+    }
+
+
+class TopicSubjectTest(unittest.TestCase):
+    """A topic manager's `topic:<title>` card is its own subject — SC1's target clause.
+
+    ⚠️ **The negative control is the half that matters:** a topic the manager does not declare
+    must still escalate at the target clause, or the widening became blanket admission.
+    """
+
+    TOPIC = "Fleet Services Have One Owner Each"
+
+    def setUp(self):
+        self.scope = _scope(
+            sessions={IN_SUBJECT: [ss.Entry("Task In Subject", "task", [GOAL])]},
+            own_titles={"Task In Subject", GOAL, self.TOPIC},
+            self_goals=[GOAL],
+            self_topics=[self.TOPIC],
+        )
+
+    def _decide(self, target):
+        return gac.decide(
+            "item-1", _approve_card(IN_SUBJECT, target), SELF, {}, {}, set(), [],
+            ["25 Tasks/Task In Subject.md"], _ManagerTier, {}, opc, scope=self.scope,
+            is_human=lambda sid, led: False, live=set(),
+        )
+
+    def test_manager_subjects_carries_both_kinds(self):
+        self.assertEqual(gac.manager_subjects(self.scope),
+                         {"goal:%s" % GOAL, "topic:%s" % self.TOPIC})
+
+    def test_a_goal_target_is_still_answerable(self):
+        """The pre-existing arm must not regress while the topic kind is added."""
+        verdict = self._decide("goal:" + GOAL)
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+
+    def test_a_topic_targeted_card_is_answerable(self):
+        verdict = self._decide("topic:" + self.TOPIC)
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertEqual(verdict["target"], "topic:" + self.TOPIC)
+
+    def test_an_undeclared_topic_target_still_escalates(self):
+        verdict = self._decide("topic:Some Other Topic")
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertIn("not this manager's subject", verdict["why"])
+
+    def test_an_unresolved_scope_carries_no_subjects(self):
+        self.assertEqual(gac.manager_subjects(_scope()), set())
+
+
+class AdoptionTest(unittest.TestCase):
+    """SC2 — a producer with NO ledger row is adopted; every fail-closed guard still holds.
+
+    ⚠️ **Adoption is the `why` PREFIX, not the absence of a refusal.** A reworded escalate path
+    would satisfy "no longer begins `not this session's worker:`" while still refusing the
+    card, so each positive case asserts `adopted:` and each negative case asserts the refusal
+    prefix.
+    """
+
+    def _decide(self, ledger, live, producer=PEER, self_id=SELF):
+        return gac.decide(
+            "item-1", _pick_card(producer), self_id, ledger, {}, set(), [],
+            ["25 Tasks/Task In Subject.md"], _ManagerTier, {}, opc,
+            scope=_scope(), is_human=lambda sid, led: False, live=live,
+        )
+
+    def test_an_absent_ledger_row_is_adopted(self):
+        verdict = self._decide({}, set())
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertTrue(verdict["why"].startswith("adopted:"), verdict["why"])
+
+    def test_an_unreadable_ledger_still_escalates(self):
+        verdict = self._decide(None, set())
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_a_row_naming_no_spawner_still_escalates(self):
+        verdict = self._decide({PEER: {}}, set())
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_an_unreadable_registry_still_escalates(self):
+        verdict = self._decide({}, None)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_its_own_card_is_never_adopted(self):
+        """Self-approval stays refused — `Scope.admission()` refuses it and so must this arm."""
+        verdict = self._decide({}, set(), producer=SELF, self_id=SELF)
+        self.assertEqual(verdict["verdict"], gac.ESCALATE)
+        self.assertTrue(verdict["why"].startswith("not this session's worker:"), verdict["why"])
+
+    def test_the_shipped_dead_spawner_arm_still_adopts(self):
+        """The 2026-11-19 arm is extended, never re-implemented — it must still fire."""
+        verdict = self._decide({PEER: {"spawner_session_id": NO_PAGE}}, set())
+        self.assertEqual(verdict["verdict"], gac.ANSWERABLE, verdict["why"])
+        self.assertTrue(verdict["why"].startswith("adopted: spawner"), verdict["why"])
 
 
 if __name__ == "__main__":

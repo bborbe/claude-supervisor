@@ -68,27 +68,40 @@ fixed (`65 Runbooks/Manager Session.md` § Sweep output). ⚠️ **It is also st
 the attention board**, which is the channel that does not depend on any manager's scope: the
 exclusion removes a WAKE, never the gate.
 
-⚠️ **A TOPIC manager is unresolved today, and that is a named limitation rather than an
-oversight.** `--self` is matched against task pages (`claude_session_id`) and goal pages
-(`claude_session_id`); a topic page
-(`23 Topics/`) is not read, so a topic manager resolves
-no scope, prints the `SCOPE  unresolved:` line, and excludes nothing — its behaviour is exactly
-what shipped before this module existed. Widening it to topics is a separate question (a
-topic's scope is its member goals, not a `# Tasks` list) and is deliberately not guessed here.
+⚠️ **A TOPIC manager's scope is the union of its member goals' scopes.** `--self` is matched
+against task pages, goal pages and topic pages (`claude_session_id`). A topic page
+(`23 Topics/`) names its member goals in its `## Goals` list, and a topic owns no tasks of its
+own — so its scope is the transitive closure over those goals, the same loop the goal branch
+runs over one goal. Its own topic title joins `own_titles` too, so a card targeted
+`topic:<title>` resolves here.
 
-⚠️ **That limitation is about a topic manager's OWN scope, not about a task's keeper.** A
-topic page is not walked for `--self`, but `Scope.keeper_of` still resolves a goal-less task's
+⚠️ **This was a named limitation until 2026-12-13, and reversing it was deliberate.** The
+previous text said a topic manager "resolves no scope, prints the `SCOPE unresolved:` line, and
+excludes nothing … Widening it to topics is a separate question (a topic's scope is its member
+goals, not a `# Tasks` list) and is deliberately not guessed here." That question is now
+answered rather than guessed: `owner.declared_goals` reads the `## Goals` edge (one parser,
+shared with `owner.declares`), and the closure is over member goals. ⚠️ **The old text's
+warning still binds:** a topic page is not walked for a task's keeper either, and `exclusion()`
+now DOES have a scope to exclude with — see its docstring for why a member goal's task is
+still KEPT, never excluded.
+
+⚠️ **A topic manager's OWN scope and a task's keeper are still two questions.** The first is
+now answered above. The second is unchanged: `Scope.keeper_of` resolves a goal-less task's
 topic (`owner.declaring_topic`) before the fleet — so a task listed in a topic's `## Goals`
-routes to that topic's manager. The two are separate questions, and only the first is open.
+routes to that topic's manager. Walking topic pages for `--self` does not merge the two: the
+first asks "what may this session answer", the second "who should this row be handed to", and
+they read the same edge in opposite directions.
 
 ## Cost, measured
 
-One `load()` walks every configured vault's task and goal folders — **35 159 task pages and
-894 goal pages, ~7 s** on 2026-10-29 (the four largest trees are `private-agent/tasks`,
-`private-personal/25 Tasks`, `seibert-agent/tasks` and `seibert-brogrammers/25 Tasks`). The
-caller reads it **once per arm**, never per poll: a page stamped mid-arm is simply absent from
-the map until the next arm, which reads as unattributed and KEEPS the gate — the same
-conservative residual `gate-owner-filter.py` already documents for its event-log read.
+One `load()` walks every configured vault's task, goal and topic folders — **35 159 task
+pages, 894 goal pages and a few dozen topic pages, ~7 s** on 2026-10-29 (the four largest trees
+are `private-agent/tasks`, `private-personal/25 Tasks`, `seibert-agent/tasks` and
+`seibert-brogrammers/25 Tasks`). The topic leg is the cheapest of the three by orders of
+magnitude — topic pages are counted in tens, not thousands — so it does not move this figure.
+The caller reads the walk **once per arm**, never per poll: a page stamped mid-arm is simply
+absent from the map until the next arm, which reads as unattributed and KEEPS the gate — the
+same conservative residual `gate-owner-filter.py` already documents for its event-log read.
 
 ## Usage
 
@@ -130,11 +143,14 @@ def _owner():
     return _OWNER
 
 
-#: Vault folder names that hold tasks and goals. Both generations are listed so a vault left
-#: on the pre-2026-09-13 names (`24 Tasks` / `23 Goals`) still resolves, exactly as
-#: `fleet-sessions.py`'s `PROBE_DIRS` does.
+#: Vault folder names that hold tasks, goals and topics. Both generations are listed so a
+#: vault left on the pre-2026-09-13 names (`24 Tasks` / `23 Goals`) still resolves, exactly as
+#: `fleet-sessions.py`'s `PROBE_DIRS` does. ⚠️ `PROBE_TOPICS` was the missing third leg: a
+#: topic manager's stamp was invisible because its page was never read (see § *A TOPIC
+#: manager's scope* in the module docstring).
 PROBE_TASKS = ("25 Tasks", "24 Tasks", "tasks")
 PROBE_GOALS = ("24 Goals", "23 Goals", "goals")
+PROBE_TOPICS = ("23 Topics", "topics")
 
 #: Obsidian's vault root. `SUPERVISOR_VAULTS_ROOT` first, for the same reason the session
 #: registry's override exists: a reader pointed at a different root must not silently read
@@ -253,18 +269,19 @@ def _probe(root, names):
 
 
 def _dirs_under(root):
-    """`(task_dirs, goal_dirs)` for an explicitly named vault root."""
-    return _probe(root, PROBE_TASKS), _probe(root, PROBE_GOALS)
+    """`(task_dirs, goal_dirs, topic_dirs)` for an explicitly named vault root."""
+    return (_probe(root, PROBE_TASKS), _probe(root, PROBE_GOALS),
+            _probe(root, PROBE_TOPICS))
 
 
 def _vault_dirs(explicit=None):
-    """`[(task_dirs, goal_dirs)]` per vault, plus a degradation reason.
+    """`[(task_dirs, goal_dirs, topic_dirs)]` per vault, plus a degradation reason.
 
     `explicit` is a list of vault ROOTS (a fixture's stub vault, or an operator override).
     When absent the list comes from `vault-cli`'s own config, which is the single source of
-    truth for where each vault keeps its tasks and goals; a vault missing from the config
-    falls back to the probe names. A failure returns `([], reason)` and the caller keeps every
-    gate — never an empty scope that would read as "nothing is mine".
+    truth for where each vault keeps its tasks, goals and topics; a vault missing from the
+    config falls back to the probe names. A failure returns `([], reason)` and the caller
+    keeps every gate — never an empty scope that would read as "nothing is mine".
     """
     if explicit:
         out = []
@@ -298,7 +315,12 @@ def _vault_dirs(explicit=None):
             continue
         tasks = [os.path.join(path, vault["tasks_dir"])] if vault.get("tasks_dir") else []
         goals = [os.path.join(path, vault["goals_dir"])] if vault.get("goals_dir") else []
-        out.append((tasks + _probe(path, PROBE_TASKS), goals + _probe(path, PROBE_GOALS)))
+        topics = [os.path.join(path, vault["topics_dir"])] if vault.get("topics_dir") else []
+        out.append((
+            tasks + _probe(path, PROBE_TASKS),
+            goals + _probe(path, PROBE_GOALS),
+            topics + _probe(path, PROBE_TOPICS),
+        ))
     if not out:
         return _probe_root("no configured vault is readable")
     return out, ""
@@ -323,9 +345,9 @@ def _probe_root(reason):
         path = os.path.join(VAULTS_ROOT, name)
         if not os.path.isdir(path):
             continue
-        tasks, goals = _dirs_under(path)
-        if tasks or goals:
-            out.append((tasks, goals))
+        tasks, goals, topics = _dirs_under(path)
+        if tasks or goals or topics:
+            out.append((tasks, goals, topics))
     if not out:
         return [], reason
     return out, ""
@@ -363,6 +385,10 @@ class Scope:
     self_goals: list
     reason: str
     manager_scope: bool = False
+    #: The asking session's topic titles, when it is a TOPIC manager — `[]` otherwise. Read by
+    #: `gate-answer-check.py`'s `manager_subjects()`, so a `topic:<title>` card is recognised as
+    #: this manager's own subject instead of escalating at the target clause.
+    self_topics: list = field(default_factory=list)
     #: `{session_id: [goal title, ...]}` — the goal pages' `claude_session_id` stamps, i.e.
     #: sessions that are managers by SUBJECT. Read by `gate-owner-filter.py`'s
     #: `_subject_is_manager()` to recognise a manager whose ledger record carries no `role`.
@@ -540,14 +566,16 @@ class Scope:
         `owner-unknown` when it declares none. Both are exclusions; neither is a drop from the
         row set — the caller keeps the row and marks it.
 
-        ⚠️ **A takeover reaches the topic manager THROUGH the routed limb, not through here.**
-        A topic page is not walked (§ *A TOPIC manager is unresolved today*), so a topic
-        manager's scope excludes nothing and its rows reach `gate-owner-filter.py`'s
-        `route_to_keeper()`, which asks `keeper_of()` per row — which is why the filter hands
-        an UNRESOLVED scope through instead of discarding it. If topic pages are ever walked,
-        this method must not start excluding a member goal's tasks while that goal's own
-        manager is `not-owner` — the row would be excluded here and never reach the keeper
-        route that hands it to the topic tier.
+        ⚠️ **A topic manager now HAS a scope, so this method starts excluding for one.** The
+        hazard is satisfied by construction rather than by the old "walk nothing" rule: a
+        member goal's task is in `own_titles`, so it is KEPT here and still reaches
+        `keeper_of()`'s topic rung. What this method excludes for a topic manager is only a
+        task under a goal the topic does NOT declare — which is foreign to it by definition.
+        ⚠️ **The rule that made the old text true still binds:** never exclude a member goal's
+        task while that goal's own manager is `not-owner`, because the row would be dropped
+        here and never reach the keeper route that hands it to the topic tier. `own_titles`
+        is built from the topic's `## Goals` list, not from the goal page's live manager, so
+        the two cannot disagree.
         """
         if not self.resolved or not session_id or session_id == self_id:
             return False, ""
@@ -582,11 +610,12 @@ class Scope:
         if not self.resolved:
             return False, "scope unresolved: %s" % (self.reason or "no page for this manager")
         # ⚠️ Only a MANAGER may answer, and `manager_scope` is the only proof of that: it is
-        # set by `load()`'s goal-page branch alone. Without it a session stamped on a TASK
-        # page — a worker — inherits its goal's whole task set and could answer its siblings'
-        # cards. `exclusion()` may keep those rows (it fails open); admission may not.
+        # set by `load()`'s goal-page and topic-page branches alone. Without it a session
+        # stamped on a TASK page — a worker — inherits its goal's whole task set and could
+        # answer its siblings' cards. `exclusion()` may keep those rows (it fails open);
+        # admission may not.
         if not self.manager_scope:
-            return False, "not a manager session — no goal page names %s" % self_id[:8]
+            return False, "not a manager session — no goal or topic page names %s" % self_id[:8]
         if not session_id:
             return False, "card names no producing session"
         # ⚠️ **EXPLICIT self-refusal, never an inference.** `exclusion()` keeps a manager's own
@@ -624,15 +653,19 @@ def _read_task(path):
         return None
 
 
-def _walk(task_dirs, goal_dirs):
-    """`(task pages, goal pages)` as `(path, text)` pairs.
+def _walk(task_dirs, goal_dirs, topic_dirs):
+    """`(task pages, goal pages, topic pages)` as `(path, text)` pairs.
 
     ⚠️ **Directories are de-duplicated by realpath.** A vault whose configured `tasks_dir` is
     itself one of the probe names (`private-agent` configures `tasks`, and `tasks` is also a
     probe name) otherwise contributes the same tree twice, which doubled this walk's page
     count in the first cut.
+
+    Task pages are read head-first (`_read_task`); goal and topic pages are read whole,
+    because their `# Tasks` / `## Goals` lists sit below the frontmatter and a truncated read
+    would silently declare nothing.
     """
-    tasks, goals, seen = [], [], set()
+    tasks, goals, topics, seen = [], [], [], set()
     for directory in task_dirs:
         real = os.path.realpath(directory)
         if real in seen:
@@ -642,19 +675,20 @@ def _walk(task_dirs, goal_dirs):
             head = _read_task(path)
             if head is not None:
                 tasks.append((path, head))
-    seen = set()
-    for directory in goal_dirs:
-        real = os.path.realpath(directory)
-        if real in seen:
-            continue
-        seen.add(real)
-        for path in glob.glob(os.path.join(directory, "*.md")):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    goals.append((path, handle.read()))
-            except OSError:
+    for directory, bucket in ((goal_dirs, goals), (topic_dirs, topics)):
+        seen = set()
+        for d in directory:
+            real = os.path.realpath(d)
+            if real in seen:
                 continue
-    return tasks, goals
+            seen.add(real)
+            for path in glob.glob(os.path.join(d, "*.md")):
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        bucket.append((path, handle.read()))
+                except OSError:
+                    continue
+    return tasks, goals, topics
 
 
 def load(self_id, vault_paths=None, ownership=None):
@@ -678,22 +712,28 @@ def load(self_id, vault_paths=None, ownership=None):
     if reason:
         return Scope({}, {}, set(), [], reason)
 
-    task_pages, goal_pages = _walk(
-        [d for pair in dirs for d in pair[0]],
-        [d for pair in dirs for d in pair[1]],
+    task_pages, goal_pages, topic_pages = _walk(
+        [d for triple in dirs for d in triple[0]],
+        [d for triple in dirs for d in triple[1]],
+        [d for triple in dirs for d in triple[2]],
     )
-    if not task_pages and not goal_pages:
-        return Scope({}, {}, set(), [], "no task or goal page found in any configured vault")
+    if not task_pages and not goal_pages and not topic_pages:
+        return Scope({}, {}, set(), [], "no task, goal or topic page found in any configured vault")
 
     # ⚠️ **A vault ROOT, derived from the folders this walk already probed.** The keeper lookup
     # re-reads one page by name through `owner.py`, whose `locate()` joins root + folder name,
     # and `dirname("…/25 Tasks")` is the root. Deriving it here rather than threading a new
     # return value through `_vault_dirs()` keeps that function's contract unchanged.
     roots = sorted({os.path.dirname(d)
-                    for tasks, goals_ in dirs for d in (tasks + goals_)})
+                    for tasks, goals_, topics in dirs for d in (tasks + goals_ + topics)})
 
     sessions, goals, managers, declaring = {}, {}, {}, {}
     goal_homes, goal_folders = {}, {}
+    #: `{topic title: [member goal titles]}` — a topic page's `## Goals` list, read by
+    #: `owner.declared_goals` so the edge has ONE parser. A topic owns no tasks of its own.
+    topics = {}
+    #: `{session id: [topic titles]}` — the topic pages' `claude_session_id` stamps.
+    topic_managers = {}
 
     def stamp(session_id, entry):
         bucket = sessions.setdefault(session_id, [])
@@ -744,7 +784,19 @@ def load(self_id, vault_paths=None, ownership=None):
             if match:
                 managers.setdefault(match.group(1), []).append(title)
 
-    own_titles, self_goals, why, manager = set(), [], "", False
+    for path, text in topic_pages:
+        title = os.path.splitext(os.path.basename(path))[0]
+        # MERGE, never overwrite — the same reason `goals` merges: a topic title is not unique
+        # across vaults, and overwriting would WIPE the first vault's member list, which is the
+        # fleet-silence direction.
+        topics.setdefault(title, set()).update(_owner().declared_goals(text))
+        front = _frontmatter(text)
+        if front:
+            match = _CLAUDE_STAMP.search(front)
+            if match:
+                topic_managers.setdefault(match.group(1), []).append(title)
+
+    own_titles, self_goals, self_topics, why, manager = set(), [], [], "", False
     #: The asking session's ownership verdict, carried out on the Scope so a reader can tell
     #: "stood down" from "never scoped" — `resolved` cannot (see `Scope.self_ownership`).
     resolved_ownership = ownership
@@ -761,6 +813,26 @@ def load(self_id, vault_paths=None, ownership=None):
             )
         else:
             self_goals, manager = stamped, True
+    elif self_id in topic_managers:
+        # A TOPIC manager's scope is the union of its member goals' scopes — a topic owns no
+        # tasks, its only edge to work is `## Goals`, so the transitive closure over those
+        # goals is the only scope that is both non-empty and non-inventing. The same ownership
+        # read as the goal branch: a stamp names a candidate, `owner.py` says whether it still
+        # owns. ⚠️ A session stamped as BOTH a goal and a topic manager takes the goal branch —
+        # its goal scope is the narrower, already-proven one.
+        stamped_topics = sorted(set(topic_managers[self_id]))
+        o = ownership if ownership is not None else _owner().of_session(self_id)
+        resolved_ownership = o
+        if o.verdict == _owner().NOT_OWNER:
+            why = (
+                f"session {self_id[:8]} is stamped as the manager of topic "
+                f"{', '.join(stamped_topics)} but is not an owner ({o.reason})"
+            )
+        else:
+            self_topics = stamped_topics
+            self_goals = sorted({goal for topic in stamped_topics
+                                 for goal in topics.get(topic, ())})
+            manager = True
     else:
         entries = sessions.get(self_id) or []
         titles = {entry.title for entry in entries}
@@ -777,6 +849,9 @@ def load(self_id, vault_paths=None, ownership=None):
             self_goals = list(entries[0].goals)
 
     if not why:
+        # A topic manager's own topic is part of its scope, so a card targeted `topic:<title>`
+        # resolves here as well as one targeted at a member goal.
+        own_titles |= set(self_topics)
         for goal in self_goals:
             own_titles.add(goal)
             own_titles |= goals.get(goal, set())
@@ -793,6 +868,7 @@ def load(self_id, vault_paths=None, ownership=None):
         goal_folders={root: sorted(names) for root, names in goal_folders.items()},
         goal_homes=goal_homes,
         self_ownership=resolved_ownership,
+        self_topics=self_topics,
     )
 
 
@@ -817,6 +893,7 @@ def main(argv=None):
         json.dump(
             {
                 "self_goals": scope.self_goals,
+                "self_topics": scope.self_topics,
                 "own_titles": sorted(scope.own_titles),
                 "reason": scope.reason,
                 "sessions": {
