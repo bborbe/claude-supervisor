@@ -1,0 +1,23 @@
+usage: gate-answer-check.py [-h] [--self SELF_ID] [--item ITEM] [--answer]
+                            [--expect EXPECT] [--dry] [--by BY]
+                            [--max-tier {allowlist,manager,operator}]
+                            [--release]
+
+May THIS manager answer this gate card — and if so, what is it asking?
+
+options:
+  -h, --help            show this help message and exit
+  --self SELF_ID
+  --item ITEM
+  --answer              re-check ONE item and, only when answerable, answer it
+  --expect EXPECT       with --answer: the `expect` hash the check printed
+  --dry                 classify WITHOUT recording a ledger entry — the pre-
+                        answer probe
+  --by BY               with --answer: the provenance the store records (must
+                        be supervisor:*)
+  --max-tier {allowlist,manager,operator}
+                        refuse (without booking) any card above this tier — a
+                        caller that may only settle the mechanical tier passes
+                        `allowlist`
+  --release             drop this item's ledger entry, returning the card to
+                        other answerers
