@@ -106,3 +106,28 @@ var _ = ginkgo.Describe("the next-focus helpers", func() {
 		gomega.Expect(notes).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("the consume report", func() {
+	ginkgo.It("renders every branch the Python did", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			Render []struct {
+				In struct {
+					Consumed  []nextfocus.ConsumedEntryResult `json:"consumed"`
+					Notes     []string                        `json:"notes"`
+					OpenCards int                             `json:"open_cards"`
+					Pending   int                             `json:"pending"`
+				} `json:"in"`
+				Out string `json:"out"`
+			} `json:"render"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.Render).NotTo(gomega.BeEmpty())
+		for _, c := range fixture.Render {
+			gomega.Expect(nextfocus.Render(c.In.Consumed, c.In.Notes, c.In.OpenCards, c.In.Pending)).To(
+				gomega.Equal(c.Out), "render(%v)", c.In,
+			)
+		}
+	})
+})

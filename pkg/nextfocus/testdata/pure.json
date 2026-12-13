@@ -146,6 +146,132 @@
    "out": []
   }
  ],
+ "render": [
+  {
+   "in": {
+    "consumed": [],
+    "notes": [],
+    "open_cards": 3,
+    "pending": 2
+   },
+   "out": "next-focus consume: nothing to consume (2 answered card(s) awaiting; 3 open)"
+  },
+  {
+   "in": {
+    "consumed": [],
+    "notes": [
+     "a note"
+    ],
+    "open_cards": 0,
+    "pending": 1
+   },
+   "out": "next-focus consume: nothing to consume (1 answered card(s) awaiting; 0 open)\n  note: a note"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 4,
+      "item_id": "1127462d-aaaa",
+      "name": "Task A",
+      "row": 7
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task A\" (block 4, picked row 7) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 4,
+      "item_id": "1127462d-aaaa",
+      "name": "Task B"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task B\" (block 4) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "item_id": "1127462d-aaaa",
+      "name": "Task C",
+      "row": 9
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task C\" (picked row 9) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "item_id": "1127462d-aaaa",
+      "name": "Task D"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"Task D\" (recorded) \u2014 card 1127462d"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "dismissed",
+      "item_id": "deadbeef-1111",
+      "name": "Task E"
+     }
+    ],
+    "notes": [],
+    "open_cards": 0,
+    "pending": 0
+   },
+   "out": "next-focus consume: dismissed \"Task E\" \u2014 card deadbeef"
+  },
+  {
+   "in": {
+    "consumed": [
+     {
+      "action": "added",
+      "block": 1,
+      "item_id": "aaaabbbb-1",
+      "name": "A",
+      "row": 1
+     },
+     {
+      "action": "dismissed",
+      "item_id": "ccccdddd-2",
+      "name": "B"
+     }
+    ],
+    "notes": [
+     "n1",
+     "n2"
+    ],
+    "open_cards": 5,
+    "pending": 0
+   },
+   "out": "next-focus consume: added \"A\" (block 1, picked row 1) \u2014 card aaaabbbb\nnext-focus consume: dismissed \"B\" \u2014 card ccccdddd\n  note: n1\n  note: n2"
+  }
+ ],
  "unquote_payload": [
   {
    "in": "A Worker's Gate",
