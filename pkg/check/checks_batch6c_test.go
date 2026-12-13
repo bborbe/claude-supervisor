@@ -22,8 +22,12 @@ var _ = ginkgo.Describe("drive-unverifiable-paste", func() {
 		writeFixture(r, "commands/steps/drive.md",
 			"Print the `UNVERIFIABLE` block first, then run "+
 				"`claude-wrapper check drive-unverifiable-paste --digest <d> --drive <p>`.\n")
-		writeFixture(r, "scripts/drive-unverifiable.py",
-			"UNVERIFIABLE ESCALATIONS —\nparser.add_argument(\"--digest\")\nwrite_digest(args.digest, body)\n")
+		// The producer and the digest writer live in the Go package now, so the fixture writes
+		// those two files rather than a script that no longer exists.
+		writeFixture(r, "pkg/driveunverifiable/render.go",
+			"// UNVERIFIABLE ESCALATIONS —\n")
+		writeFixture(r, "pkg/driveunverifiable/digest.go",
+			"func WriteDigest(path, block string) (bool, error) { return false, nil }\n")
 	}
 
 	// artifacts writes a digest/drive pair whose blocks match.
@@ -99,7 +103,7 @@ var _ = ginkgo.Describe("drive-unverifiable-paste", func() {
 
 	ginkgo.It("fails when the payload template loses its section", func() {
 		writeFixture(root, "agents/fleet-drive.md",
-			"python3 $P/drive-unverifiable.py handle --entries <rows> --json-out <p> --digest <d>\n")
+			"claude-wrapper drive-unverifiable handle --entries <rows> --json-out <p> --digest <d>\n")
 		_, stderr, code := runCheck(runDriveUnverifiablePaste, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("carries no `UNVERIFIABLE —` section"))
