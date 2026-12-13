@@ -1207,6 +1207,12 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
+// newCachedVaults wraps the vault-cli lister in a cache so a slow `vault-cli`
+// spawn never sits on the open request path (see VaultListCacheTTL).
+func newCachedVaults() pkg.VaultLister {
+	return pkg.NewCachingVaultLister(pkg.NewVaultCLILister(), pkg.VaultListCacheTTL)
+}
+
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
 // heartbeat poster.
 //
@@ -1258,7 +1264,7 @@ func startFleetFaces(
 	// tab under the vault's cc-* launcher; without it every `local` spawn is
 	// refused by name.
 	tabs := pkg.NewTabClient("")
-	vaults := pkg.NewVaultCLILister()
+	vaults := newCachedVaults()
 	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
@@ -1283,6 +1289,7 @@ func startFleetFaces(
 	rosterServer := newRosterServer(
 		roster, supervisor, ledger, decider, attentionURL, a2aManager, tabSpawner,
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1452,12 +1459,19 @@ func newRosterServer(
 	locks *pkg.SessionLocks,
 	openPaths openScriptPaths,
 	taskIndex *pkg.TaskIndexHolder,
+	vaultAPI pkg.VaultTaskRows,
 ) *pkg.RosterToolServer {
 	return &pkg.RosterToolServer{
 		Roster:     roster,
 		Supervisor: supervisor,
 		Ledger:     ledger,
 		TaskIndex:  taskIndex,
+		// The resume guard, the restart prompt and the headless model chain read a
+		// task's status, launcher and session set from the index rather than by
+		// opening every task page in every vault. Left nil, each of them fails
+		// CLOSED — an unreadable index must never authorise a resume it could not
+		// verify — so it is wired here, once, for the whole fleet face.
+		VaultAPI: vaultAPI,
 		Decider:    decider,
 		Board:      boardStoreFromURL(attentionURL), // closes a settled answer's card
 		A2A:        a2aManager,
@@ -1527,7 +1541,8 @@ func mountOpenSurface(
 	// the other's in-memory copy writes the cleared entry straight back.
 	stalls := pkg.NewStallClocks(families)
 	opener := pkg.NewOpenTabOpener(
-		tabs, registry, vaults, caps, ledger, pkg.ExecScriptRunner{}, now,
+		tabs, registry, vaults, pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		caps, ledger, pkg.ExecScriptRunner{}, now,
 		paths.managerLauncher,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.

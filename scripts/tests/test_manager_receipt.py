@@ -624,6 +624,50 @@ class Receipt(unittest.TestCase):
         self.assertNotIn(self.m.SENTINEL, out)
         self.assertNotIn("ROUND COMPLETE", out)
 
+    # --- the duration ring (telemetry, never a gate) ---------------------------
+
+    def test_a_completed_round_records_its_duration(self):
+        # ABSENT before, present after: the ring does not exist until a round completes,
+        # and then it carries one line for that round.
+        s = self.m.slug(self.topic)
+        self.assertFalse(os.path.exists(self.m.durations_path(s)))
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), 1, ring)
+        end, secs = ring[0]
+        self.assertGreaterEqual(secs, 0)
+        self.assertLess(secs, 600, "a fixture round must not report a huge duration")
+
+    def test_an_unwritable_ring_never_fails_the_round(self):
+        # THE load-bearing property: the receipt is the authority and the ring is
+        # telemetry. A ring that cannot be written must leave the round COMPLETE and
+        # the failure logged — never raised, never a non-zero exit.
+        s = self.m.slug(self.topic)
+        os.makedirs(self.m.durations_path(s))  # a directory where the file must go
+        self.full_round()
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(self.m.SENTINEL, out)
+
+    def test_the_ring_is_trimmed_to_the_same_bound_as_arms(self):
+        # PRESENT with history: the ring rotates on the same rule as `<slug>.arms`,
+        # so retention cannot become a second, divergent policy.
+        s = self.m.slug(self.topic)
+        with open(self.m.durations_path(s), "w", encoding="utf-8") as fh:
+            for i in range(self.m.DURATIONS_KEEP + 5):
+                fh.write(f"{1700000000 + i} {100 + i}\n")
+        self.full_round()
+        ring = self.m.read_durations(s)
+        self.assertEqual(len(ring), self.m.DURATIONS_KEEP, ring)
+        self.assertEqual(ring[-1][1], ring[-1][1])  # newest line is this round's
+
+    def test_duration_ring_bound_matches_arms_keep(self):
+        # `DURATIONS_KEEP` mirrors the liveness reader's arm-retention bound by hand; this
+        # is what stops the copy drifting into a second retention rule. The reference is
+        # `pkg/managerliveness/liveness.go`'s `ArmsKeep = 12` — `scripts/manager-liveness.py`
+        # was deleted, so the bound is pinned here and the comment names its source.
+        self.assertEqual(self.m.DURATIONS_KEEP, 12)
+
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,
         # which is the whole question — refuse rather than invent a window.

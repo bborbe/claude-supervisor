@@ -42,6 +42,26 @@ func (c *countingVaultAPI) ListAll(ctx context.Context, kind string) ([]VaultAPI
 	return c.inner.ListAll(ctx, kind)
 }
 
+// ListFields counts as an unfiltered read. It is the same row SET as ListAll,
+// only narrower, and the snapshot spec's claim is that the tick downloads each
+// kind's whole row set ONCE — which is what this read is.
+func (c *countingVaultAPI) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	c.mutex.Lock()
+	c.all[kind]++
+	c.mutex.Unlock()
+	return c.inner.ListFields(ctx, kind, fields)
+}
+
+// ListRunning is a FILTERED read and is not counted: the spec's claim is about how
+// often the whole row set is downloaded, not about every request the tick makes.
+func (c *countingVaultAPI) ListRunning(
+	ctx context.Context, kind string,
+) ([]VaultAPIRow, error) {
+	return c.inner.ListRunning(ctx, kind)
+}
+
 func (c *countingVaultAPI) Page(
 	ctx context.Context, vault, id string,
 ) (VaultAPIPage, error) {
