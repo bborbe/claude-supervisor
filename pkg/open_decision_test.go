@@ -574,7 +574,7 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 		jump := DecideOpen(jumpFacts).Verdict
 
 		expectedKeys := []string{
-			"kind", "vault", "name", "role", "role_source", "mode", "mode_note",
+			"kind", "vault", "name", "role", "role_source", "mode", "mode_note", "mode_source",
 			"branch", "path", "window_key", "window_id", "session_id", "pane_id",
 			"start_failed", "bind", "reason", "remedy", "message",
 		}
@@ -583,6 +583,7 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 			"role_source": {OpenRoleSourceOnDisk, OpenRoleSourceDefaulted, OpenRoleSourceKind},
 			"mode":        {SpawnModeHeadless, SpawnModeInteractive},
 			"mode_note":   {"", OpenModeNoteNormalised},
+			"mode_source": {OpenVerdictModeSourceRow, OpenVerdictModeSourceOverride},
 			"branch": {
 				OpenBranchJump, OpenBranchLive, OpenBranchResume,
 				OpenBranchCreate, OpenBranchYours, OpenBranchRefused,
@@ -590,7 +591,8 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 			"path": {OpenPathHeadless, OpenPathTab, OpenPathNone},
 			"reason": {
 				OpenReasonMissingRow, OpenReasonRowUnreadable, OpenReasonUndecidableRole,
-				OpenReasonManagerModeHeadless, OpenReasonTruncatedID,
+				OpenReasonManagerModeHeadless, OpenReasonOverrideConflict,
+				OpenReasonOverrideUnsupported, OpenReasonTruncatedID,
 				OpenReasonLivenessUnreadable, OpenReasonAnswerPath,
 				OpenReasonRoleMapKeyMissing, OpenReasonHoldWindow,
 				OpenReasonGoalLoopUnsupported, OpenReasonTargetUnsupported,
