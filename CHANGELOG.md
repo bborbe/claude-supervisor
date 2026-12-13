@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **A flagged row whose session store is gone reads `absent` and is opened, not `gone` and left shut.** `gone` answered "the session directory is missing" but was read as "nothing to do": the row was counted as a named outcome and never reopened, and its resume-churn hold could never clear — the counter reads the row's own page for progress, and a session that no longer exists will never write one. `RowStateAbsent` now carries the openable case, and `gone` is kept for a row whose missing session is not what holds it (an unattributable flag, a blocker, a stand-down, a caps refusal), so the card names the hold instead of masking it. `resumeChurnHold` returns before the tracker for a store-gone row, exactly as `progressStalledHold` already returns before arming its clock. Measured live 2026-12-13: four flagged tasks with no session directory sat at `consecutive=3` and read `gone` — permanently unopenable while their flags said otherwise. Change set: `pkg/flagged_row_state.go`, `pkg/flagged_row_state_test.go`, `pkg/resume_churn.go`, `pkg/resume_churn_test.go`, `CHANGELOG.md`. Task: cf67b9db-4162-42a6-8bbc-ccc57ba3bb1c
+
 ## v0.476.0
 
 - feat: **the spawn-cap census reads the ledger's identity projection instead of the whole array.** `IdentityRows` now requests `?fields=session_id,agent_id,role,mode,cwd,label` (new `LedgerIdentityPath`), so the server sends six fields per row rather than all twenty-six — `result` alone is 75.39 % of the 22 MB body, and the six identity fields are 9.48 % of it (measured 2026-12-12 on 9 019 rows). The narrow DECODE shipped earlier and saved nothing on the wire, because the request still asked for everything; this changes the request. The fallback to `Rows` is untouched, so a server without the projection still answers the census. Change set: `pkg/ledger_identity.go`, `pkg/ledger_identity_path_test.go`, `CHANGELOG.md`. Task: 0fde53e7-63c9-456e-a6dd-ee6dcd85f799
