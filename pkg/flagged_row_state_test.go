@@ -98,6 +98,9 @@ var _ = ginkgo.Describe("row state", func() {
 			RowStateInput{Reason: string(ParkedOnHost)}, RowStateWaiting, string(ParkedOnHost)),
 		ginkgo.Entry("parked-until is waiting",
 			RowStateInput{Reason: string(ParkedUntil)}, RowStateWaiting, string(ParkedUntil)),
+		ginkgo.Entry("held-no-park is waiting, not broken",
+			RowStateInput{Reason: string(ParkedNoDeclaration)},
+			RowStateWaiting, string(ParkedNoDeclaration)),
 		// The open endpoint's refusals reach the tick as `<reason>: <message>`
 		// (recordOpenVerdict), never bare — so these entries use that real shape. A
 		// bare-string entry would pass while the live path misclassified the row.

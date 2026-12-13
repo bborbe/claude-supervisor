@@ -139,23 +139,153 @@ var _ = ginkgo.Describe("parked gate", func() {
 		gomega.Expect(NewParkedStore(parkedDir).Load(ctx, row.Key())).NotTo(gomega.BeNil())
 	})
 
-	ginkgo.It("does not hold a closer with no Ends line", func() {
-		ctx := context.Background()
-		sessionsDir := ginkgo.GinkgoT().TempDir()
-		parkedDir := ginkgo.GinkgoT().TempDir()
-		writeSessionCloser(sessionsDir, parkedGateSessionID, "all done, nothing to wait for")
-		row := FlaggedRow{
-			Kind:      "task",
-			Vault:     "private-personal",
-			Name:      "ABC-123",
-			SessionID: parkedGateSessionID,
-		}
-		gate := NewParkedGate(sessionsDir, parkedDir, nil, nil, libtime.NewCurrentDateTime())
+	// appendSessionEvent grows the session's event stream, which is the movement
+	// signal a no-declaration hold watches.
+	appendSessionEvent := func(sessionsDir, sessionID, text string) {
+		ginkgo.GinkgoT().Helper()
+		record := fmt.Sprintf(
+			`{"type":"assistant","message":{"content":[{"type":"text","text":%q}]}}`,
+			text,
+		)
+		file, err := os.OpenFile(
+			filepath.Join(sessionsDir, sessionID, sessionEventsName),
+			os.O_APPEND|os.O_WRONLY|os.O_CREATE,
+			0o600,
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = file.WriteString(record + "\n")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+	}
 
-		reason, held := gate.Hold(ctx, row)
-		fmt.Printf("no-ends held=%t reason=%q\n", held, reason)
-		gomega.Expect(held).To(gomega.BeFalse())
-		gomega.Expect(reason).To(gomega.Equal(""))
+	ginkgo.Describe("a closer that declares no Ends line", func() {
+		var (
+			ctx         context.Context
+			t0          time.Time
+			sessionsDir string
+			parkedDir   string
+			clock       libtime.CurrentDateTime
+			row         FlaggedRow
+			gate        ParkedHold
+		)
+
+		ginkgo.BeforeEach(func() {
+			ctx = context.Background()
+			t0 = time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
+			sessionsDir = ginkgo.GinkgoT().TempDir()
+			parkedDir = ginkgo.GinkgoT().TempDir()
+			writeSessionCloser(
+				sessionsDir,
+				parkedGateSessionID,
+				"nothing to wait for, all done",
+			)
+			row = FlaggedRow{
+				Kind:         "task",
+				Vault:        "private-personal",
+				Name:         "ABC-123",
+				SessionID:    parkedGateSessionID,
+				ProgressHash: "progress-1",
+			}
+			clock = libtime.NewCurrentDateTime()
+			clock.SetNow(libtime.DateTime(t0))
+			gate = NewParkedGate(sessionsDir, parkedDir, nil, nil, clock)
+		})
+
+		ginkgo.It("holds the first sighting under its own token", func() {
+			reason, held := gate.Hold(ctx, row)
+			fmt.Printf("first-sighting held=%t reason=%s\n", held, reason)
+			gomega.Expect(held).To(gomega.BeTrue())
+			gomega.Expect(reason).To(gomega.Equal(string(ParkedNoDeclaration)))
+			gomega.Expect(reason).NotTo(gomega.HavePrefix("parked-on-"))
+		})
+
+		ginkgo.It("keeps holding while the transcript is unchanged", func() {
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			clock.SetNow(libtime.DateTime(t0.Add(59 * time.Minute)))
+			_, held = gate.Hold(ctx, row)
+			fmt.Printf("unchanged-59m held=%t\n", held)
+			gomega.Expect(held).To(gomega.BeTrue())
+		})
+
+		ginkgo.It("releases when the transcript grew", func() {
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			appendSessionEvent(sessionsDir, parkedGateSessionID, "a new turn wrote something")
+			reason, held := gate.Hold(ctx, row)
+			fmt.Printf("transcript-grew held=%t reason=%q\n", held, reason)
+			gomega.Expect(held).To(gomega.BeFalse())
+			gomega.Expect(reason).To(gomega.Equal(""))
+		})
+
+		ginkgo.It("releases when the task page moved", func() {
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			moved := row
+			moved.ProgressHash = "progress-2"
+			_, held = gate.Hold(ctx, moved)
+			fmt.Printf("progress-moved held=%t\n", held)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("releases after one hour unchanged", func() {
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			clock.SetNow(libtime.DateTime(t0.Add(61 * time.Minute)))
+			_, held = gate.Hold(ctx, row)
+			fmt.Printf("expired held=%t\n", held)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("re-arms from the post-open transcript after a successful open", func() {
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			appendSessionEvent(sessionsDir, parkedGateSessionID, "a new turn wrote something")
+			_, held = gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeFalse())
+
+			// The reopen itself appends the resumed session's closer. That growth
+			// must not read as movement on the next tick, or the loop returns.
+			appendSessionEvent(sessionsDir, parkedGateSessionID, "no change, still waiting")
+			gate.Opened(ctx, row)
+			gomega.Expect(NewParkedStore(parkedDir).Load(ctx, row.Key())).To(gomega.BeNil())
+
+			reason, held := gate.Hold(ctx, row)
+			fmt.Printf("re-armed held=%t reason=%s\n", held, reason)
+			gomega.Expect(held).To(gomega.BeTrue())
+			gomega.Expect(reason).To(gomega.Equal(string(ParkedNoDeclaration)))
+		})
+
+		ginkgo.It("reports the same verdict on the read path", func() {
+			// The baseline is the tick's to record; Evaluate must read it without
+			// writing, so seed it through Hold first.
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			reason, held := gate.Evaluate(ctx, row)
+			fmt.Printf("evaluate-first held=%t reason=%s\n", held, reason)
+			gomega.Expect(held).To(gomega.BeTrue())
+			gomega.Expect(reason).To(gomega.Equal(string(ParkedNoDeclaration)))
+
+			appendSessionEvent(sessionsDir, parkedGateSessionID, "a new turn wrote something")
+			_, held = gate.Evaluate(ctx, row)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("yields to the progress-stall gate for an execution row with an open box", func() {
+			execution := row
+			execution.Phase = "execution"
+			execution.Met = "1/3"
+			reason, held := gate.Hold(ctx, execution)
+			fmt.Printf("stall-owned held=%t reason=%q\n", held, reason)
+			gomega.Expect(held).To(gomega.BeFalse())
+			gomega.Expect(reason).To(gomega.Equal(""))
+		})
 	})
 
 	ginkgo.It("starts a new baseline when the closer text changed", func() {

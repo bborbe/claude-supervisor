@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log"
+	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -18,6 +20,17 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
+
+// noDeclarationHold is how long a row whose last closer declares no `⏰ Ends:`
+// is held before it may be reopened anyway.
+//
+// A closer with no `⏰ Ends:` names nothing to wait on, so no probe can say
+// whether the wait ended. Without a bound the row reopens on every tick — the
+// churn this hold exists to stop — and without a release a row whose session
+// simply finished would go dark. One hour mirrors MAX_AGE_S so a reader has a
+// single answer to "how long a hold may last", and it is short enough that a
+// genuinely abandoned row still gets a turn each hour.
+const noDeclarationHold = 3600 * time.Second
 
 // ParkedHold decides whether a row's last session parked on an observable that
 // is not yet satisfied.
@@ -102,6 +115,12 @@ type pendingBaseline struct {
 	declaration ParkedDeclaration
 	observation ParkedObservation
 	hash        string
+	// forget asks Opened to DELETE the row's baseline instead of recording an
+	// advanced one. The `held-no-park` hold sets it: its release must re-arm from
+	// the transcript as it stands AFTER the reopen, because the reopen itself
+	// appends a closer and an advanced baseline would read that growth as
+	// movement on the next tick.
+	forget bool
 }
 
 // rememberPending stashes a movement's baseline until the reopen is confirmed.
@@ -133,6 +152,12 @@ func (g *parkedGate) Opened(ctx context.Context, row FlaggedRow) {
 	if !ok {
 		return
 	}
+	if pending.forget {
+		if err := g.Store.Delete(ctx, row.Key()); err != nil {
+			g.Logf("parked gate: clear baseline for %s failed: %v", row.Key(), err)
+		}
+		return
+	}
 	g.record(ctx, row.Key(), pending.sessionID, pending.declaration, pending.observation, pending.hash)
 }
 
@@ -148,7 +173,10 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	}
 	declaration, parked := ClassifyParked(closer)
 	if !parked {
-		return "", false
+		// No `⏰ Ends:` is not "nothing to do": the row would otherwise reopen on
+		// the resume-delay clock whether or not anything changed. It is held on
+		// movement instead, under its own token.
+		return g.holdNoDeclaration(ctx, row)
 	}
 	observation, err := g.probe(ctx, row, declaration)
 	if err != nil {
@@ -198,7 +226,7 @@ func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool
 	}
 	declaration, parked := ClassifyParked(closer)
 	if !parked {
-		return "", false
+		return g.evaluateNoDeclaration(ctx, row)
 	}
 	observation, err := g.probe(ctx, row, declaration)
 	if err != nil {
@@ -344,6 +372,123 @@ func (g *parkedGate) record(
 	if err := g.Store.Save(ctx, key, baseline); err != nil {
 		g.Logf("parked gate: save baseline for %s failed: %v", key, err)
 	}
+}
+
+// holdNoDeclaration holds a row whose closer declares no `⏰ Ends:` until
+// something moved since the last open, or noDeclarationHold elapsed.
+//
+// The observable is the session's own event stream: a resumed turn appends to
+// it, so a size that differs from the recorded baseline means the session did
+// work this tick has not seen. The task page's `# Progress` hash is the second
+// signal, because a sibling or the operator can move a page without the session
+// writing anything at all.
+//
+// ⚠️ A first sighting holds. That is what makes the hold survive its own
+// reopen: Opened deletes the baseline, so the tick after the reopen records the
+// transcript as it then stands — including the closer the reopen appended — and
+// only growth AFTER that point counts as movement.
+func (g *parkedGate) holdNoDeclaration(ctx context.Context, row FlaggedRow) (string, bool) {
+	if stallGateOwns(row) {
+		return "", false
+	}
+	fingerprint, ok := g.transcriptSize(row)
+	if !ok {
+		// An unreadable event stream is not evidence that nothing changed, so the
+		// row keeps the clock resume rather than being held on a failed read.
+		return "", false
+	}
+	key := row.Key()
+	baseline := g.Store.Load(ctx, key)
+	if baseline == nil || baseline.Class != ParkedNoDeclaration ||
+		baseline.SessionID != row.SessionID {
+		g.recordNoDeclaration(ctx, key, row, fingerprint)
+		return string(ParkedNoDeclaration), true
+	}
+	if baseline.Fingerprint != fingerprint || baseline.ProgressHash != row.ProgressHash {
+		// Movement earned the row a turn. The baseline is cleared only once the
+		// reopen succeeds (Opened), so a row refused by caps keeps the movement and
+		// retries on the next tick instead of going dark for another hour.
+		g.rememberPending(key, pendingBaseline{sessionID: row.SessionID, forget: true})
+		return "", false
+	}
+	if g.now().Sub(baseline.FirstSeen) >= noDeclarationHold {
+		g.rememberPending(key, pendingBaseline{sessionID: row.SessionID, forget: true})
+		return "", false
+	}
+	return string(ParkedNoDeclaration), true
+}
+
+// evaluateNoDeclaration mirrors holdNoDeclaration without any write or pending
+// entry, so GET /api/1.0/openable reports the verdict the tick would reach.
+func (g *parkedGate) evaluateNoDeclaration(ctx context.Context, row FlaggedRow) (string, bool) {
+	if stallGateOwns(row) {
+		return "", false
+	}
+	fingerprint, ok := g.transcriptSize(row)
+	if !ok {
+		return "", false
+	}
+	baseline := g.Store.Load(ctx, row.Key())
+	if baseline == nil || baseline.Class != ParkedNoDeclaration ||
+		baseline.SessionID != row.SessionID {
+		return string(ParkedNoDeclaration), true
+	}
+	if baseline.Fingerprint != fingerprint || baseline.ProgressHash != row.ProgressHash {
+		return "", false
+	}
+	if g.now().Sub(baseline.FirstSeen) >= noDeclarationHold {
+		return "", false
+	}
+	return string(ParkedNoDeclaration), true
+}
+
+// recordNoDeclaration writes a first sighting for a no-declaration hold. A
+// store failure is logged and never changes the answer: the next tick records
+// again, exactly as the parked baseline does.
+func (g *parkedGate) recordNoDeclaration(
+	ctx context.Context,
+	key string,
+	row FlaggedRow,
+	fingerprint string,
+) {
+	baseline := ParkedBaseline{
+		Class:        ParkedNoDeclaration,
+		Fingerprint:  fingerprint,
+		ProgressHash: row.ProgressHash,
+		FirstSeen:    g.now(),
+		SessionID:    row.SessionID,
+	}
+	if err := g.Store.Save(ctx, key, baseline); err != nil {
+		g.Logf("parked gate: save no-declaration baseline for %s failed: %v", key, err)
+	}
+}
+
+// transcriptSize returns the byte size of the row's session event stream as a
+// fingerprint. A missing or unreadable file yields false, which the caller reads
+// as "cannot tell" and never as "unchanged".
+func (g *parkedGate) transcriptSize(row FlaggedRow) (string, bool) {
+	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
+		return "", false
+	}
+	info, err := os.Stat(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
+	if err != nil {
+		return "", false
+	}
+	return strconv.FormatInt(info.Size(), 10), true
+}
+
+// stallGateOwns reports whether the progress-stall gate is the better holder for
+// this row, in which case the no-declaration hold yields.
+//
+// The stall gate covers exactly a task row in execution with an open box, and it
+// holds that row AND posts an escalation card once `# Progress` has not moved for
+// progressStallThreshold. The park gate runs before it, so holding here would
+// shadow the card and trade an operator signal for a silent hour. The predicates
+// are deliberately the stall gate's own three clauses, not a re-derivation.
+func stallGateOwns(row FlaggedRow) bool {
+	return row.Kind == "task" &&
+		row.Phase == "execution" &&
+		sweepgate.OpenBoxCount(row.Met) >= 1
 }
 
 // now mirrors FlaggedTick.now().
