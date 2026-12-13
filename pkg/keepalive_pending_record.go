@@ -212,6 +212,13 @@ func DrainPendingRecords(
 		return 0, 0, err
 	}
 	for _, entry := range pending {
+		// A restart deferral is drained by DrainRestartDeferrals; skipping it here
+		// keeps this resume drain from dispatching a Kind it has no record action for
+		// (which would log a spurious pre-step error every tick and starve any resume
+		// record ordered after it).
+		if entry.Kind == PendingKindRestartDeferral {
+			continue
+		}
 		// Stale first: an entry whose id never read live within maxAge is dropped,
 		// not retried forever.
 		if maxAge > 0 && now.Now().Time().Sub(entry.CreatedAt) > maxAge {
