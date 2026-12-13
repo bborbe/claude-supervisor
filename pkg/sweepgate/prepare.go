@@ -56,6 +56,11 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		if cfg.Source == nil {
 			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault, subjects: cfg.SubjectPages}
 		}
+	} else {
+		// The one-shot modes (render/check/invariant/classify) build no SharedReads,
+		// but the in-flight probe must not glob the transcript directory once per
+		// tracked row: carry the same one listing the tick's SharedReads does.
+		cfg.transcripts = buildTranscriptIndex(cfg.TranscriptDir)
 	}
 	snapshot, err := snapshotBounded(ctx, cfg)
 	if err != nil {
