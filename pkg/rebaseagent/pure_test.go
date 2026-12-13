@@ -377,3 +377,38 @@ var _ = ginkgo.Describe("the rebase loop", func() {
 		gomega.Expect(s.aborted).To(gomega.BeFalse())
 	})
 })
+
+var _ = ginkgo.Describe("the repo set", func() {
+	ginkgo.It("parses owner/name lines and skips comments and blanks", func() {
+		repos, err := rebaseagent.ParseRepoSet(
+			"# a comment\n\nbborbe/claude-supervisor  # trailing\nbborbe/nuke\n", "set.txt", "/home/op")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(repos).To(gomega.HaveLen(2))
+		gomega.Expect(repos[0].Repo).To(gomega.Equal("bborbe/claude-supervisor"))
+		gomega.Expect(repos[0].Path).To(gomega.Equal("/home/op/Documents/workspaces/claude-supervisor"))
+		gomega.Expect(repos[0].MaxAdditions).To(gomega.Equal(rebaseagent.MaxAdditionsDefault))
+		gomega.Expect(repos[0].MaxChangedFiles).To(gomega.Equal(rebaseagent.MaxChangedFilesDefault))
+	})
+
+	ginkgo.It("refuses every malformed shape rather than sweeping a wrong directory", func() {
+		cases := []string{
+			"bborbe/\n",                  // empty name -> the workspaces dir itself
+			"/nuke\n",                    // empty owner
+			"bborbe/..\n",                // traversal
+			"../x\n",                     // traversal owner
+			"a/b/c\n",                    // a slash survives in the name
+			"bborbe/ nuke\n",             // whitespace
+			"bborbe/nuke\nbborbe/nuke\n", // duplicate
+		}
+		for _, input := range cases {
+			_, err := rebaseagent.ParseRepoSet(input, "set.txt", "/home/op")
+			gomega.Expect(err).To(gomega.HaveOccurred(), "input %q must be refused", input)
+		}
+	})
+
+	ginkgo.It("refuses an empty set instead of reporting a clean queue", func() {
+		_, err := rebaseagent.ParseRepoSet("# only comments\n\n", "set.txt", "/home/op")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("refusing to report a clean queue"))
+	})
+})
