@@ -14,12 +14,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
+	"github.com/bborbe/claude-supervisor/pkg/answerreach"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
@@ -64,6 +65,9 @@ type httpReachEmitter struct {
 	scriptsDir string
 	getenv     func(string) string
 	client     *http.Client
+	// now stamps the reach record. Injected so a test asserts the exact `ts` the
+	// deleted script wrote, rather than a wall clock it cannot reproduce.
+	now libtime.CurrentDateTimeGetter
 }
 
 // NewHTTPReachEmitter POSTs the sentinel answer to the wrapper and records the
@@ -76,6 +80,7 @@ func NewHTTPReachEmitter(scriptsDir string, getenv func(string) string) ReachEmi
 		scriptsDir: scriptsDir,
 		getenv:     getenv,
 		client:     &http.Client{Timeout: 10 * time.Second},
+		now:        libtime.NewCurrentDateTime(),
 	}
 }
 
@@ -106,17 +111,12 @@ func (e *httpReachEmitter) Emit(ctx context.Context, sessionID string, w io.Writ
 	}
 	status := response.StatusCode
 	_ = response.Body.Close()
-	recorder := filepath.Join(e.scriptsDir, "answer-reach.py")
-	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	command := exec.CommandContext(
-		runCtx, pythonBinary(), recorder, "--session-id", sessionID, "--status", strconv.Itoa(status),
-	)
-	if err := command.Run(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			fmt.Fprintf(w, "reach: recorder could not run (%v) — no wrapper reach written\n", err)
-		}
+	// In-process since 2026-12-13 — `scripts/answer-reach.py` is deleted. The contract
+	// is unchanged: only 404/409 write a reach, and every other status writes nothing
+	// without being an error. A refused or failed command must not look like a delivery.
+	recorded, reason := answerreach.RecordWrapper(ctx, sessionID, status, e.now.Now(), e.getenv)
+	if !recorded {
+		fmt.Fprintf(w, "reach: %s — no wrapper reach written\n", reason)
 	}
 }
 
