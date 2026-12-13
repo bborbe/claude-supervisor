@@ -385,8 +385,10 @@ func CheckAt(sessionID string, now time.Time) (bool, string, string, string) {
 	if !verdict {
 		return false, subject, branch, fmt.Sprintf(
 			"this session's manager loop on %s '%s' reads OK, but %s — "+
-				"the loop is armed and the answer command has not been shown to reach its route "+
-				"within %ds. reach: %s", branch, subject, reason, allowed, reach)
+				"the answer route has not been shown to return 404/409 within %ds. "+
+				"Arming the loop writes the reach: `claude-wrapper manager-liveness --arm` "+
+				"runs a sentinel probe and records it when the route answers 404/409. "+
+				"reach: %s", branch, subject, reason, allowed, reach)
 	}
 	return true, subject, branch, fmt.Sprintf(
 		"%s '%s' loop is OK; reach: %s (wrapper required, mcp reported only)", branch, subject, reach)

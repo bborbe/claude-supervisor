@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
 import stat
 import subprocess
 import tempfile
@@ -34,6 +35,20 @@ from datetime import datetime, timedelta, timezone
 # Side effect only: points the start-time cache at an isolated per-run store, in one shared
 # home so five suites cannot each assign the same key and leave only the last standing.
 import start_cache_isolation  # noqa: E402,F401
+
+
+#: The declared-wait reader is the Go subcommand now, so every suite that drives a
+#: caller end-to-end needs a real binary. Build one once and point the callers at it;
+#: without this they resolve the installed cask, which has no such subcommand yet.
+def _build_claude_wrapper():
+    target = pathlib.Path(tempfile.mkdtemp(prefix="declared-wait-bin-")) / "claude-wrapper"
+    subprocess.run(["go", "build", "-o", str(target), "."],
+                   cwd=str(pathlib.Path(__file__).resolve().parents[2]), check=True)
+    return str(target)
+
+
+os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPT = os.path.join(os.path.dirname(_HERE), "manager-predispatch.py")

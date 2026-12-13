@@ -6,13 +6,11 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -22,6 +20,7 @@ type Vault struct {
 	Name            string `json:"name"`
 	Path            string `json:"path"`
 	TasksDir        string `json:"tasks_dir"`
+	GoalsDir        string `json:"goals_dir"`
 	ClaudeScript    string `json:"claude_script"`
 	WorkerLauncher  string `json:"worker_launcher"`
 	ManagerLauncher string `json:"manager_launcher"`
@@ -41,94 +40,28 @@ type VaultLister interface {
 	List(ctx context.Context) ([]Vault, error)
 }
 
-// NewVaultCLILister creates a VaultLister that shells `vault-cli config list`.
-func NewVaultCLILister() VaultLister {
-	return &vaultCLILister{timeout: vaultListTimeout}
-}
-
-// ErrVaultListUnreadable reports that `vault-cli config list` did not finish
-// inside vaultListTimeout and its child was killed.
+// ErrVaultListUnreadable reports that the vault list could not be read from
+// vault-api — an outage, a non-200, or an undecodable body.
 //
-// It is a distinct sentinel so the resume guard can tell "the list could not be
-// read in time" from "vault-cli answered with an error", and code the failure
-// accordingly instead of handing back a bare `signal: killed`.
+// It is a distinct sentinel so a caller can tell "the list could not be read"
+// from "the list is empty": an empty list would make every vault name read as
+// "not configured", which is a wrong answer with a plausible shape, and the
+// caller would refuse a spawn the operator expected to work.
 var ErrVaultListUnreadable = errors.New(
 	context.Background(),
-	"vault-cli config list did not finish in time and was killed",
+	"the vault list could not be read",
 )
 
-// ErrVaultListCanceled reports that the caller's own context ended before
-// `vault-cli config list` could finish, so the child never reached its bound.
+// ErrVaultListCanceled reports that the caller's own context ended before the
+// vault list could be read.
 //
 // It is distinct from ErrVaultListUnreadable on purpose: a caller that gave up (a
-// disconnected client, a cancelled tick) must not be reported as a 2 s deadline
-// the child never hit — the misclassification that made the 2026-12-10 outage read
-// as "killed after 2s" when it was a genuinely slow start.
+// disconnected client, a cancelled tick) must not be reported as an unavailable
+// service the call never reached.
 var ErrVaultListCanceled = errors.New(
 	context.Background(),
-	"vault-cli config list canceled before finishing",
+	"the vault list read was canceled before finishing",
 )
-
-// vaultListTimeout bounds the `vault-cli config list` child.
-//
-// The resume guard calls this on the request path, so an UNBOUNDED child inherits
-// the MCP client's own timeout. When the client gives up, exec.CommandContext
-// SIGKILLs the child and the guard reports `signal: killed` — naming the child as
-// the fault while the real cause is that the client already stopped waiting.
-// Measured 2026-11-15: three resume calls logged exactly that line, each after the
-// client had timed out, while `vault-cli config list` ran in 0.02–0.07 s from a
-// shell. Two seconds is ~30x the slowest measured healthy run, so a healthy call
-// never reaches it and a wedged one reaches a decision long before the client does.
-const vaultListTimeout = 2 * time.Second
-
-type vaultCLILister struct {
-	// timeout bounds one `vault-cli config list` run. Zero means vaultListTimeout;
-	// a test sets it small to exercise the kill without waiting two seconds.
-	timeout time.Duration
-}
-
-// List returns the configured vaults.
-//
-// An unreadable list is an error, never an empty slice: an empty list would make
-// every vault name read as "not configured", which is a wrong answer with a
-// plausible shape, and the caller would refuse a spawn the operator expected to
-// work.
-func (l *vaultCLILister) List(ctx context.Context) ([]Vault, error) {
-	// Return before spawning when the caller is already done: exec.CommandContext
-	// would never run the child, and the resulting error would read as a deadline
-	// the child never reached.
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
-			"vault-cli config list not run: caller context already done")
-	}
-	timeout := l.timeout
-	if timeout <= 0 {
-		timeout = vaultListTimeout
-	}
-	listCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	output, err := exec.CommandContext(listCtx, "vault-cli", "config", "list", "--output", "json").
-		Output()
-	if err != nil {
-		// Classify by WHICH context ended, not merely that one did. Our own bound
-		// (DeadlineExceeded) is a kill; the caller giving up (Canceled) is not, and
-		// must never be reported as "killed after 2s".
-		if errors.Is(listCtx.Err(), context.DeadlineExceeded) {
-			return nil, errors.Wrapf(ctx, ErrVaultListUnreadable,
-				"vault-cli config list was killed after %s without finishing", timeout)
-		}
-		if errors.Is(listCtx.Err(), context.Canceled) {
-			return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
-				"vault-cli config list canceled before finishing")
-		}
-		return nil, errors.Wrapf(ctx, err, "vault-cli config list failed")
-	}
-	var vaults []Vault
-	if err := json.Unmarshal(output, &vaults); err != nil {
-		return nil, errors.Wrapf(ctx, err, "parse vault-cli config list failed")
-	}
-	return vaults, nil
-}
 
 // WorkerTarget is the directory, vault and launcher a spawn resolved to.
 type WorkerTarget struct {
@@ -506,49 +439,95 @@ func LauncherModel(launcher string) string {
 // row from those vaults was refused `missing-row` even though the page existed.
 var taskFolders = taskDirsFromKindDirs()
 
-// taskText returns a task file's text, or "" when no vault folder holds it.
+// VaultTaskRows is the part of the vault-api client these readers need: one
+// vault's task rows, with each row's typed fields already decoded.
 //
-// The title reaches this from the spawn body, so a separator or `..` is refused
-// rather than joined: a caller-supplied name must not read outside the vault's
-// own task folder.
-func taskText(vaultPath, task string) string {
+// A narrow interface declared where it is used rather than a fourth method on
+// VaultAPIClient: every existing consumer takes the whole interface, so widening
+// it would force a new method onto every test fake in the tree for a call only
+// these readers make. It is also what lets a test supply rows without a server.
+type VaultTaskRows interface {
+	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
+}
+
+// taskRowByTitle returns the row whose title matches task.
+//
+// The spawn body carries the task TITLE, never a path, so the title is the only
+// join available. An empty title or vault name is refused rather than looked up:
+// a caller-supplied name must not be able to match an arbitrary row, and a
+// blank vault would list the default vault instead of the one meant.
+func taskRowByTitle(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, task string,
+) (VaultAPIRow, bool, error) {
 	title := strings.TrimSpace(task)
-	root := strings.TrimSpace(vaultPath)
-	if title == "" || root == "" {
-		return ""
+	vault := strings.TrimSpace(vaultName)
+	if title == "" || vault == "" {
+		return VaultAPIRow{}, false, nil
 	}
-	if strings.ContainsAny(title, `/\`) || hasDotDotSegment(title) {
-		return ""
+	// A nil client is an unreadable index, not "no rows": a daemon started without
+	// one must fail closed rather than report that no task claims a session.
+	if rows == nil {
+		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
 	}
-	for _, folder := range taskFolders {
-		raw, err := os.ReadFile(filepath.Join(root, folder, title+".md"))
-		if err != nil {
-			continue
+	list, err := rows.ListVault(ctx, "task", vault)
+	if err != nil {
+		return VaultAPIRow{}, false, err
+	}
+	for _, row := range list {
+		if strings.TrimSpace(row.Title) == title {
+			return row, true, nil
 		}
-		return string(raw)
 	}
-	return ""
+	return VaultAPIRow{}, false, nil
 }
 
 // TaskLauncher returns the launcher a task names in its own `launcher:`
 // frontmatter, or "" when it names none.
 //
 // A headless worker never executes a launcher script — the child is a bare
-// `claude --print` — so this field is the ONLY per-task model choice the
-// headless arm can honour. The lookup is by file name under the vault's task
-// folder because the spawn body carries the task TITLE (`task`), not a path.
-func TaskLauncher(vaultPath, task string) string {
-	return frontmatterValue(taskText(vaultPath, task), "launcher")
+// `claude --print` — so this field is the ONLY per-task model choice the headless
+// arm can honour. The value now arrives on the row rather than from a page read,
+// which is what removes the task-folder scan from the spawn path.
+//
+// An outage is returned as an error and "" is a considered "names none": the two
+// must not fold together, or an unreadable vault would silently downgrade every
+// row to the vault's default launcher.
+func TaskLauncher(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, task string,
+) (string, error) {
+	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", nil
+	}
+	return strings.TrimSpace(row.Launcher), nil
 }
 
-// TaskStatus returns the `status:` a task declares in its own frontmatter, or ""
-// when the task cannot be read.
+// TaskStatus returns the `status:` a task declares, or "" when the task carries
+// none.
 //
 // Empty is deliberately not folded into a verdict here: the caller decides what
 // an absent status means, and hiding that decision would make an unreadable task
 // look like a considered answer.
-func TaskStatus(vaultPath, task string) string {
-	return frontmatterValue(taskText(vaultPath, task), "status")
+func TaskStatus(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, task string,
+) (string, error) {
+	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", nil
+	}
+	return row.Status, nil
 }
 
 // TaskRef is a task file a lookup resolved: its title, its `status:` and the
@@ -565,31 +544,46 @@ type TaskRef struct {
 // The session id is the only identity a resume carries in production: the
 // keepalive actor calls `spawn_agent(resume=…)` with no `task` and no `vault`, so
 // a guard that read only a named task would never fire on the path that matters.
-// The task folders are scanned by file because nothing writes an index, and a
-// stale index would answer for a session id that has since moved.
 //
-// ⚠️ A full scan is not free: 11 281 task files measured ~1.2 s cold on
-// 2026-11-11, dominated by one open() per file rather than by bytes read. That is
-// paid once per headless resume, never per turn. The ctx check is what bounds it:
-// a cancelled or timed-out spawn stops scanning instead of holding the handler.
-func TaskBySessionID(ctx context.Context, vaults []Vault, sessionID string) *TaskRef {
-	return taskRefScan(ctx, vaults, sessionID)
-}
-
-// taskRefScan is the full scan: every task folder of every vault, one open() per
-// page. It is the fallback for a session no index holds, and the only path when
-// no index is supplied at all.
-func taskRefScan(ctx context.Context, vaults []Vault, sessionID string) *TaskRef {
+// The answer comes from vault-api's rows rather than from opening every task
+// page: the id is a typed field on the projection, so the scan that cost ~1.2 s
+// cold over 11 281 files is replaced by one vault-scoped list per vault.
+//
+// An outage is an ERROR, never a nil ref. A nil ref means "no task claims this
+// session", which the resume guard allows — so reading an outage as nil would
+// let a dead index authorise every resume, which is the opposite of the truth.
+func TaskBySessionID(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaults []Vault,
+	sessionID string,
+) (*TaskRef, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
-		return nil
+		return nil, nil
+	}
+	// No vaults is no place a task page could live, so "no task claims this
+	// session" is the honest answer and the scan below is empty. Only a daemon
+	// that DOES serve vaults can be blinded by an unreadable index.
+	if len(vaults) == 0 {
+		return nil, nil
+	}
+	if rows == nil {
+		return nil, ErrVaultAPIUnavailable
 	}
 	for _, vault := range vaults {
-		if ref := taskRefInVault(ctx, vault, id); ref != nil {
-			return ref
+		list, err := rows.ListVault(ctx, "task", vault.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range list {
+			if strings.TrimSpace(row.SessionID) != id || strings.TrimSpace(row.Title) == "" {
+				continue
+			}
+			return &TaskRef{Title: row.Title, Status: row.Status, Vault: vault.Name}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // TaskIndex answers "which task does this session hold" from rows already read,
@@ -667,71 +661,77 @@ func (i *taskIndexFromRows) Lookup(sessionID string) (TaskRef, bool) {
 	return ref, true
 }
 
-// TaskRefFromPage reads ONE task page and returns its ref, or nil when the page
-// does not carry sessionID.
+// TaskRefFromPage re-reads ONE task's row and returns its ref, or nil when the
+// row does not carry sessionID.
 //
 // The index answers identity; this read answers the two things a snapshot cannot.
-// The first is the `status:` as it is on disk now — a page completed after the
+// The first is the `status:` as it stands now — a page completed after the
 // snapshot must not be handed a live worker. The second is whether the id still
-// names this page: TaskBySessionID's own comment rejects an index because "a
-// stale index would answer for a session id that has since moved", and this check
-// is what keeps that objection answered.
+// names this page: an index is a snapshot, and this check is what keeps a session
+// id that has since moved from being answered by it.
 //
-// The cost is one open() rather than one per task file.
-func TaskRefFromPage(vaultPath, vaultName, task, sessionID string) *TaskRef {
+// The cost is one vault-scoped list rather than one open() per task file.
+func TaskRefFromPage(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, task, sessionID string,
+) (*TaskRef, error) {
 	id := strings.TrimSpace(sessionID)
 	title := strings.TrimSpace(task)
 	if id == "" || title == "" {
-		return nil
+		return nil, nil
 	}
-	text := taskText(vaultPath, title)
-	if text == "" {
-		return nil
+	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
+	if err != nil {
+		return nil, err
 	}
-	if frontmatterValue(text, "claude_session_id") != id {
-		return nil
+	if !found || strings.TrimSpace(row.SessionID) != id {
+		return nil, nil
 	}
-	return &TaskRef{
-		Title:  title,
-		Status: frontmatterValue(text, "status"),
-		Vault:  vaultName,
-	}
+	return &TaskRef{Title: row.Title, Status: row.Status, Vault: vaultName}, nil
 }
 
 // TaskBySessionIDWithIndex answers from index when it holds the session id, and
-// falls back to the full scan when it does not.
+// falls back to the list when it does not.
 //
-// Three cases reach the scan, and all three are deliberate:
+// Three cases reach the fallback, and all three are deliberate:
 //   - the index has no entry (a page written after the rows were read);
 //   - the id is duplicated (see NewTaskIndexFromRows);
-//   - the one-page read shows the id has moved, or the page is gone.
+//   - the one-row read shows the id has moved, or the row is gone.
 //
-// The answer is the same TaskRef the scan returns, with the `status:` taken from
-// disk rather than from the snapshot.
+// The answer is the same TaskRef the list returns, with the `status:` taken from
+// the current rows rather than from the snapshot. An outage is an error for the
+// same reason it is in TaskBySessionID: a nil ref is a verdict, and an outage is
+// not one.
 func TaskBySessionIDWithIndex(
 	ctx context.Context,
+	rows VaultTaskRows,
 	vaults []Vault,
 	holder *TaskIndexHolder,
 	sessionID string,
-) *TaskRef {
+) (*TaskRef, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
-		return nil
+		return nil, nil
 	}
 	if ref, ok := lookupTaskRef(holder.Get(), id); ok {
 		for _, vault := range vaults {
 			if vault.Name != ref.Vault {
 				continue
 			}
-			if fresh := TaskRefFromPage(vault.Path, vault.Name, ref.Title, id); fresh != nil {
+			fresh, err := TaskRefFromPage(ctx, rows, vault.Name, ref.Title, id)
+			if err != nil {
+				return nil, err
+			}
+			if fresh != nil {
 				holder.RecordHit()
-				return fresh
+				return fresh, nil
 			}
 			break
 		}
 	}
 	holder.RecordFallback()
-	return taskRefScan(ctx, vaults, id)
+	return TaskBySessionID(ctx, rows, vaults, id)
 }
 
 // lookupTaskRef asks the index, tolerating a nil one.
@@ -751,150 +751,60 @@ func lookupTaskRef(index TaskIndex, sessionID string) (TaskRef, bool) {
 // task's `claude_session_id:` is an owner, not a handoff — TaskBySessionID answers
 // that case, and this returns false for it.
 //
-// It is a second scan, and deliberately so: it runs only when TaskBySessionID found
-// no owner, which is already a refusal path, and sharing one scan would put the
-// ownership answer behind a cache the caller could forget to refresh.
-func TaskHandedOffBySessionID(ctx context.Context, vaults []Vault, sessionID string) bool {
+// It is a second list, and deliberately so: it runs only when TaskBySessionID
+// found no owner, which is already a refusal path, and sharing one list would put
+// the ownership answer behind a snapshot the caller could forget to refresh.
+//
+// An outage is an error, never false: "no successor owns it" is a verdict, and an
+// unreadable index cannot support one.
+func TaskHandedOffBySessionID(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaults []Vault,
+	sessionID string,
+) (bool, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {
-		return false
+		return false, nil
+	}
+	if len(vaults) == 0 {
+		return false, nil
+	}
+	if rows == nil {
+		return false, ErrVaultAPIUnavailable
 	}
 	for _, vault := range vaults {
-		if taskHandedOffInVault(ctx, vault, id) {
-			return true
-		}
-	}
-	return false
-}
-
-// taskHandedOffInVault returns whether one vault records id as a handed-off worker.
-func taskHandedOffInVault(ctx context.Context, vault Vault, id string) bool {
-	root := strings.TrimSpace(vault.Path)
-	if root == "" {
-		return false
-	}
-	for _, folder := range taskFolders {
-		if taskHandedOffIn(ctx, filepath.Join(root, folder), id) {
-			return true
-		}
-	}
-	return false
-}
-
-// taskHandedOffIn returns whether any task file in dir records id under
-// `metrics_sessions` while its `claude_session_id:` names someone else.
-//
-// An unreadable directory is false rather than an error, for the same reason
-// taskRefIn treats it that way: the caller's question is "does a successor own
-// it", and a directory that cannot be read answers nothing.
-func taskHandedOffIn(ctx context.Context, dir, id string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return false
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		list, err := rows.ListVault(ctx, "task", vault.Name)
 		if err != nil {
-			continue
+			return false, err
 		}
-		frontmatter := StampCheckFrontmatter(string(raw))
-		if strings.TrimSpace(stampOf(frontmatter)) == id {
-			continue
-		}
-		if workedBy(frontmatter)[id] {
-			return true
-		}
-	}
-	return false
-}
-
-// taskRefInVault returns the task in one vault whose id matches, or nil.
-func taskRefInVault(ctx context.Context, vault Vault, id string) *TaskRef {
-	root := strings.TrimSpace(vault.Path)
-	if root == "" {
-		return nil
-	}
-	for _, folder := range taskFolders {
-		if ref := taskRefIn(ctx, filepath.Join(root, folder), vault.Name, id); ref != nil {
-			return ref
+		for _, row := range list {
+			if strings.TrimSpace(row.SessionID) == id {
+				continue
+			}
+			for _, worked := range row.MetricsSessions {
+				if strings.TrimSpace(worked) == id {
+					return true, nil
+				}
+			}
 		}
 	}
-	return nil
-}
-
-// taskRefIn returns the task in dir whose `claude_session_id:` names id, or nil.
-//
-// An unreadable directory is nil rather than an error: a vault with no task
-// folder simply holds no task for this session, and the caller's question is
-// "does one claim it", not "is every vault well formed".
-//
-// The ctx check sits INSIDE the file loop, not around it: the loop is where the
-// scan actually spends its time, so a check that only ran between folders would
-// let a cancelled spawn finish reading all 11 281 files before noticing.
-func taskRefIn(ctx context.Context, dir, vaultName, id string) *TaskRef {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return nil
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		text := string(raw)
-		if frontmatterValue(text, "claude_session_id") != id {
-			continue
-		}
-		return &TaskRef{
-			Title:  strings.TrimSuffix(entry.Name(), ".md"),
-			Status: frontmatterValue(text, "status"),
-			Vault:  vaultName,
-		}
-	}
-	return nil
+	return false, nil
 }
 
 // TaskLauncherModel returns the model the task's own launcher names, or "".
-func TaskLauncherModel(vaultPath, task string) string {
-	launcher := TaskLauncher(vaultPath, task)
-	if launcher == "" {
+//
+// A launcher that cannot be resolved is "" rather than an error, for the same
+// reason LauncherModel has no error return: the model is a diagnostic, and the
+// launcher itself may still run.
+func TaskLauncherModel(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, task string,
+) string {
+	launcher, err := TaskLauncher(ctx, rows, vaultName, task)
+	if err != nil || launcher == "" {
 		return ""
 	}
 	return LauncherModel(launcher)
-}
-
-// frontmatterValue returns the value of `key:` inside the leading YAML block.
-//
-// Deliberately a line scan rather than a YAML decode: the task files are written
-// by several producers, and a strict decoder would refuse the whole file over one
-// unrelated field — turning a missing model into a failed spawn.
-func frontmatterValue(text, key string) string {
-	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return ""
-	}
-	prefix := key + ":"
-	for _, line := range lines[1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "---" {
-			return ""
-		}
-		if strings.HasPrefix(trimmed, prefix) {
-			value := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
-			return strings.Trim(value, `"'`)
-		}
-	}
-	return ""
 }
