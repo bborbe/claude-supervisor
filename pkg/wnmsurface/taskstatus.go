@@ -51,6 +51,12 @@ func TaskStatusFromCloser(ctx context.Context, cfg Config, rec Record) (string, 
 		return "", false, nil
 	}
 	for _, vault := range vaults {
+		// A vault root can hold stray files (.DS_Store, a README). The reference
+		// lists directories only, so a non-directory entry is skipped rather
+		// than turned into a fatal ENOTDIR read on `<root>/<file>/<task>.md`.
+		if !vault.IsDir() {
+			continue
+		}
 		path := filepath.Join(cfg.ObsidianRoot, vault.Name(), rel+".md")
 		status, ok, err := readTaskStatus(ctx, path)
 		if err != nil {
