@@ -290,6 +290,76 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(out).NotTo(gomega.ContainSubstring("cannot-tell"))
 		})
 
+		ginkgo.It("--clear removes the state marker as well as the page fields", func() {
+			// The Python case `test_clear_also_removes_the_state_marker`: a page released
+			// but still carrying `task--<slug>.stopped` reads as stood-down to the
+			// keep-alive, so the marker is part of the release, not a tidy-up.
+			dir := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(dir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: dir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(context.Context, string, string, string, string, bool) (string, error) {
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			var cleared []string
+			previousClearer := leafMarkerClearer
+			leafMarkerClearer = func(_ context.Context, subject, branch string) error {
+				cleared = append(cleared, subject+"/"+branch)
+				return nil
+			}
+			ginkgo.DeferCleanup(func() { leafMarkerClearer = previousClearer })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "Alpha")
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out).To(gomega.ContainSubstring("cleared"))
+			gomega.Expect(cleared).To(gomega.Equal([]string{"Alpha/task"}))
+		})
+
+		ginkgo.It("--clear reports a marker that cannot be removed as `cannot-tell`", func() {
+			// The Python case `test_a_clear_that_cannot_remove_the_marker_is_cannot_tell`:
+			// the fields are gone but the marker still stands, so the subject still reads
+			// as stopped — reporting `cleared` here would be a false release.
+			dir := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(dir, "25 Tasks"), 0o755)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(
+				filepath.Join(dir, "25 Tasks", "Alpha.md"), []byte("---\n---\n"), 0o644),
+			).To(gomega.Succeed())
+
+			previousRefs := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{{Path: dir, TasksDir: "25 Tasks"}}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previousRefs })
+
+			previousWriter := leafFieldWriter
+			leafFieldWriter = func(context.Context, string, string, string, string, bool) (string, error) {
+				return "", nil
+			}
+			ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
+
+			previousClearer := leafMarkerClearer
+			leafMarkerClearer = func(context.Context, string, string) error {
+				return stderrors.New("marker removal failed")
+			}
+			ginkgo.DeferCleanup(func() { leafMarkerClearer = previousClearer })
+
+			out, code := run(runTaskStanddown, "--clear", "--subject", "Alpha")
+			gomega.Expect(code).NotTo(gomega.Equal(0))
+			gomega.Expect(out).To(gomega.ContainSubstring("cannot-tell"))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("cleared"))
+		})
+
 		ginkgo.It("--clear names both candidates instead of picking one", func() {
 			// Two pages with the same stem is the state the Python called `ambiguous`, and
 			// releasing the wrong one would clear a stand-down the operator did not mean.

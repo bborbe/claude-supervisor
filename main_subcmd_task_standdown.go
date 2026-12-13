@@ -130,6 +130,13 @@ var leafFieldWriter = func(
 // The verdict vocabulary is the Python's — `stopped`, or `no-task` when no page claims
 // the session. `no-task` is NOT a failure: it means the caller is not a worker, which is
 // the discriminator `/supervisor:stop` branches on.
+// leafMarkerClearer removes the `task--<slug>.stopped` state marker. A package variable
+// for the same reason as the field writer: the real clearer shells out to the script
+// that owns the marker's path, so a spec calling it would touch the live sweep gate.
+var leafMarkerClearer = func(ctx context.Context, subject, branch string) error {
+	return pkg.NewStanddownMarkerWriter().ClearStanddown(ctx, subject, branch)
+}
+
 // leafTaskIndex resolves the page a session stamped. A package variable for the same
 // reason as `leafFieldWriter`: `fleetsessions.BuildTaskIndex` walks the configured
 // vaults, so a spec that called it would read the real fleet rather than the case.
@@ -227,8 +234,7 @@ func runTaskStanddownClear(
 
 	// The marker last: a page already released with the marker still standing reads
 	// as stood-down to the keep-alive, so the failure has to be reported, not hidden.
-	if err := pkg.NewStanddownMarkerWriter().
-		ClearStanddown(ctx, subject, "task"); err != nil {
+	if err := leafMarkerClearer(ctx, subject, "task"); err != nil {
 		fmt.Fprintf(out, "cannot-tell\t%s\n", path)
 		fmt.Fprintf(errOut, "task-standdown: %v\n", err)
 		return 1
