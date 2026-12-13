@@ -31,7 +31,10 @@ from contextlib import redirect_stderr, redirect_stdout
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(_HERE)
-BOX_TABLE = ["claude-wrapper", "box-table"]
+# The FROZEN reference copy, not the PATH binary: this module renders at import
+# time, and CI has no released claude-wrapper on PATH.
+BOX_TABLE = [sys.executable, os.path.join(
+    os.path.dirname(SCRIPTS), "testdata", "sweepgate", "reference", "box-table.py")]
 PREDISPATCH = os.path.join(SCRIPTS, "manager-predispatch.py")
 NEEDS_YOU_OK = "Needs you (0)\n\nNothing needs you.\n"
 
