@@ -93,7 +93,7 @@ def _load(name, filename):
 #: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run board has
 #: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 

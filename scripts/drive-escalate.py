@@ -59,7 +59,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN, where a bare
 #: `claude-wrapper` does not resolve and every read would fail closed.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 ATTENTION_ASK = os.path.join(HERE, "attention-ask.py")
 LIVENESS_SCRIPT = os.path.join(HERE, "liveness-oracle.py")

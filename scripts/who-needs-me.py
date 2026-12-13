@@ -1405,29 +1405,30 @@ _DESTRUCTIVE = ("push", "merge", "deploy", "release", "tag", "apply", "buca",
 #: `declared-wait.py` on 2026-12-12 (arguments, stdout and exit codes unchanged).
 #: ⚠️ An ABSOLUTE default, never a bare name: a launchd-run sweep has
 #: PATH=/usr/bin:/bin:/usr/sbin:/sbin and no CLAUDE_WRAPPER_BIN.
+ENDS_MARKER = "⏰ Ends:"
+
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
-    "~/.local/bin/claude-wrapper"
+    "/opt/homebrew/bin/claude-wrapper"
 )
 
 
 def ends_text(detail):
-    """The `⏰ Ends:` declaration in `detail`, or "" — the shipped reader's answer.
+    """The `⏰ Ends:` declaration in `detail`, or "" when it declares none.
 
-    Called through the binary rather than re-implemented: `closer-verdict.py` resolves a
-    `parked-wait` declaration with the same reader, so a second extractor here would let
-    the class and the verdict read different text out of the same closer — the drift
-    `docs/closer-classes.md` already documents for the duplicated class -> verdict table.
+    ⚠️ **In-process on purpose, and this is the ONE place it is.** The slot is a pure
+    string extraction: no store read, no verdict, no clock. Routing it through the
+    binary made a per-row `subprocess` call whose failure mode is a silent `""` — a
+    missing or stale `claude-wrapper` degraded every closer's class to `ask` with no
+    error, which `test_closer_dialects` caught. The authority for the store read and
+    the verdict is still `claude-wrapper declared-wait`; this mirrors only the marker
+    extraction, and `test_closer_dialects` pins the two to agree.
     """
-    try:
-        out = subprocess.run(
-            [CLAUDE_WRAPPER, "declared-wait", "--ends-text", detail],
-            capture_output=True, text=True, timeout=60,
-        )
-        if out.returncode != 0:
-            return ""
-        return out.stdout.rstrip("\n")
-    except Exception:
+    if not isinstance(detail, str):
         return ""
+    idx = detail.find(ENDS_MARKER)
+    if idx < 0:
+        return ""
+    return detail[idx + len(ENDS_MARKER):].strip()
 
 
 def closer_class(rec):

@@ -91,7 +91,7 @@ def read_waits(script=None):
         [sys.executable, str(script)]
         if script
         else [os.environ.get("CLAUDE_WRAPPER_BIN")
-              or os.path.expanduser("~/.local/bin/claude-wrapper"), "declared-wait"]
+              or os.path.expanduser("/opt/homebrew/bin/claude-wrapper"), "declared-wait"]
     )
     out = subprocess.run(
         command + ["--detail-json"],
