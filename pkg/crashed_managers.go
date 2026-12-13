@@ -93,7 +93,8 @@ type CrashedManagersProbes struct {
 
 // CrashedManagersConfig is one scan's inputs.
 type CrashedManagersConfig struct {
-	// Vault is the vault root the subject pages are read from.
+	// Vault is the vault root the subject pages are read from. It is kept for the
+	// report's own wording; the facts come from the index (see Rows).
 	Vault string
 	// StateDir holds the `<branch>--<base>.cadence` records.
 	StateDir string
@@ -101,6 +102,14 @@ type CrashedManagersConfig struct {
 	Post bool
 	// Probes override the live instruments; empty builds the default wiring.
 	Probes CrashedManagersProbes
+	// Rows reads the vault's goal and topic rows, so a subject's `status` and
+	// `claude_session_id` come from the index instead of a page read. Nil uses the
+	// local vault-api; an unreachable index REFUSES the run rather than reporting
+	// no crashed managers.
+	Rows VaultTaskRows
+	// Vaults resolves the vault NAME from Vault's path, which the index needs and
+	// the flag does not carry. Nil shells `vault-cli config list`.
+	Vaults VaultLister
 }
 
 // crashedJSONOutput is the `--json` envelope.
@@ -129,42 +138,74 @@ func RunCrashedManagers(
 	if probes.CadenceState == nil || probes.SessionState == nil || probes.Post == nil {
 		probes = crashedDefaultProbes(vault, stateDir)
 	}
-	rows, legacy, err := crashedScan(ctx, vault, stateDir, probes)
+	vaultName, err := crashedVaultName(ctx, cfg.Vaults, vault)
+	if err != nil {
+		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
+		return 2
+	}
+	scanned, legacy, err := crashedScan(ctx, cfg.Rows, vault, vaultName, stateDir, probes)
 	if err != nil {
 		fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 		return 2
 	}
 	if cfg.Post {
-		if err := crashedPostCards(ctx, rows, probes.Post); err != nil {
+		if err := crashedPostCards(ctx, scanned, probes.Post); err != nil {
 			fmt.Fprintf(stderr, "REFUSED: %v\n", err)
 			return 2
 		}
-		crashedPrintSummary(stdout, rows, legacy)
+		crashedPrintSummary(stdout, scanned, legacy)
 		return 0
 	}
-	crashedPrintJSON(stdout, rows, legacy)
+	crashedPrintJSON(stdout, scanned, legacy)
 	return 0
+}
+
+// crashedVaultName resolves the vault NAME the index is queried by from the vault
+// ROOT the flag carries.
+//
+// A root that no configured vault claims is an error, never a guess: the index
+// would answer an empty row set for a wrong name, and an empty set reads as "no
+// crashed managers" — the silent direction this scan must not take.
+func crashedVaultName(
+	ctx context.Context,
+	lister VaultLister,
+	root string,
+) (string, error) {
+	if lister == nil {
+		lister = NewVaultCLILister()
+	}
+	listed, err := lister.List(ctx)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "list the configured vaults")
+	}
+	for _, candidate := range listed {
+		if crashedAbs(candidate.Path) == root {
+			return candidate.Name, nil
+		}
+	}
+	return "", errors.Errorf(ctx, "no configured vault has root %s", root)
 }
 
 // crashedScan enumerates the records and evaluates every attributed subject.
 func crashedScan(
 	ctx context.Context,
-	vault, stateDir string,
+	rows VaultTaskRows,
+	vault, vaultName, stateDir string,
 	probes CrashedManagersProbes,
 ) ([]CrashedManagersRow, int, error) {
 	pairs, legacy, err := crashedSubjects(ctx, stateDir)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows := make([]CrashedManagersRow, 0, len(pairs))
+	out := make([]CrashedManagersRow, 0, len(pairs))
 	for _, pair := range pairs {
-		row, err := crashedEvaluate(ctx, vault, pair.branch, pair.base, probes)
+		row, err := crashedEvaluate(ctx, rows, vault, vaultName, pair.branch, pair.base, probes)
 		if err != nil {
 			return nil, 0, err
 		}
-		rows = append(rows, row)
+		out = append(out, row)
 	}
-	return rows, legacy, nil
+	return out, legacy, nil
 }
 
 // crashedPostCards posts one card per uncovered subject, mutating each row's Posted.
@@ -226,7 +267,8 @@ func crashedKnownBranch(branch string) bool {
 // live, lapsed manager.
 func crashedEvaluate(
 	ctx context.Context,
-	vault, branch, base string,
+	rows VaultTaskRows,
+	vault, vaultName, branch, base string,
 	probes CrashedManagersProbes,
 ) (CrashedManagersRow, error) {
 	row := CrashedManagersRow{Branch: branch, Base: base}
@@ -236,16 +278,18 @@ func crashedEvaluate(
 		return row, nil
 	}
 	if branch == "goal" {
-		carded, err := crashedGoalIsInProgress(ctx, vault, base, &row)
+		carded, err := crashedGoalIsInProgress(ctx, rows, vaultName, base, &row)
 		if err != nil || !carded {
 			return row, err
 		}
 	}
+	kind := "topic"
 	directory := filepath.Join(vault, CrashedTopicsDir)
 	if branch != "topic" {
+		kind = "goal"
 		directory = filepath.Join(vault, CrashedGoalsDir)
 	}
-	subjectPage, found, err := crashedPage(ctx, directory, base)
+	subject, found, err := crashedSubjectRow(ctx, rows, vaultName, kind, base)
 	if err != nil {
 		return row, err
 	}
@@ -253,28 +297,51 @@ func crashedEvaluate(
 		row.Reason = fmt.Sprintf("no page under %s — an abandoned record, never a card", directory)
 		return row, nil
 	}
-	return crashedEvaluatePage(ctx, subjectPage, branch, probes, row)
+	return crashedEvaluateRow(ctx, subject, branch, probes, row)
 }
 
-// crashedGoalIsInProgress reports whether the goal page is in_progress; when it is
+// crashedSubjectRow returns the vault's row of one kind whose title slugifies to
+// base — the same match the directory scan made on a page's stem.
+//
+// An unreadable index is an ERROR, never "not found": the caller reports
+// "abandoned record, never a card" for a miss, and an outage must not produce that
+// verdict.
+func crashedSubjectRow(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, kind, base string,
+) (VaultAPIRow, bool, error) {
+	if rows == nil {
+		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
+	}
+	list, err := rows.ListVault(ctx, kind, vaultName)
+	if err != nil {
+		return VaultAPIRow{}, false, err
+	}
+	for _, candidate := range list {
+		if baseSlug(strings.TrimSpace(candidate.Title)) == base {
+			return candidate, true, nil
+		}
+	}
+	return VaultAPIRow{}, false, nil
+}
+
+// crashedGoalIsInProgress reports whether the goal row is in_progress; when it is
 // not, it fills the row's reason. The goal-manager tier is a real tier again, so a
 // live-but-lapsed in_progress goal is carded exactly like a topic.
 func crashedGoalIsInProgress(
 	ctx context.Context,
-	vault, base string,
+	rows VaultTaskRows,
+	vaultName, base string,
 	row *CrashedManagersRow,
 ) (bool, error) {
-	goalPage, found, err := crashedPage(ctx, filepath.Join(vault, CrashedGoalsDir), base)
+	goal, found, err := crashedSubjectRow(ctx, rows, vaultName, "goal", base)
 	if err != nil {
 		return false, err
 	}
 	status := ""
 	if found {
-		text, err := crashedReadPage(ctx, goalPage)
-		if err != nil {
-			return false, err
-		}
-		status = crashedScalar(crashedFrontmatter(text), "status")
+		status = goal.Status
 	}
 	if status != CrashedKeptStatus {
 		row.Reason = fmt.Sprintf(
@@ -286,14 +353,15 @@ func crashedGoalIsInProgress(
 	return true, nil
 }
 
-// crashedEvaluatePage runs the shared live-but-lapsed test on a resolved subject page.
-func crashedEvaluatePage(
+// crashedEvaluateRow runs the shared live-but-lapsed test on a resolved subject row.
+func crashedEvaluateRow(
 	ctx context.Context,
-	subjectPage, branch string,
+	subject VaultAPIRow,
+	branch string,
 	probes CrashedManagersProbes,
 	row CrashedManagersRow,
 ) (CrashedManagersRow, error) {
-	row.Subject = strings.TrimSuffix(filepath.Base(subjectPage), ".md")
+	row.Subject = strings.TrimSpace(subject.Title)
 	row.State, row.Detail = probes.CadenceState(ctx, row.Subject, branch)
 	if row.State == CrashedProbeFailed {
 		row.Detail = ""
@@ -308,11 +376,7 @@ func crashedEvaluatePage(
 		)
 		return row, nil
 	}
-	text, err := crashedReadPage(ctx, subjectPage)
-	if err != nil {
-		return row, err
-	}
-	session := crashedScalar(crashedFrontmatter(text), "claude_session_id")
+	session := strings.TrimSpace(subject.SessionID)
 	if session == "" {
 		row.Reason = "no session id on the page — unverifiable, never abandoned"
 		return row, nil
@@ -325,55 +389,6 @@ func crashedEvaluatePage(
 	row.Card = true
 	row.Reason = "live but lapsed, and no keep-alive covers it"
 	return row, nil
-}
-
-// crashedPage returns the page whose slugified stem is base, exact-basename match.
-func crashedPage(ctx context.Context, directory, base string) (string, bool, error) {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return "", false, errors.Wrapf(ctx, err, "cannot read %s", directory)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasSuffix(name, ".md") && baseSlug(strings.TrimSuffix(name, ".md")) == base {
-			return filepath.Join(directory, name), true, nil
-		}
-	}
-	return "", false, nil
-}
-
-// crashedReadPage reads a page's text, REFUSED rather than skipped.
-func crashedReadPage(ctx context.Context, path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "cannot read %s", path)
-	}
-	return string(raw), nil
-}
-
-// crashedFrontmatter returns the frontmatter body, or "" when there is none.
-//
-// It mirrors the Python exactly — `text[3:end]` up to the first "\n---" after
-// index 3 — rather than reusing SplitFrontmatter, so the parity fixture compares
-// like with like.
-func crashedFrontmatter(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	end := strings.Index(text[3:], "\n---")
-	if end == -1 {
-		return ""
-	}
-	return text[3 : 3+end]
-}
-
-// crashedScalar reads one frontmatter scalar, stripping surrounding quotes.
-//
-// ⚠️ `[ \t]*`, never `\s*`: `\s` matches the newline, so an EMPTY value would
-// swallow the line break and return the NEXT key's line as this key's value.
-func crashedScalar(fm, key string) string {
-	value := crashedScalarLine(fm, key)
-	return strings.Trim(strings.TrimSpace(value), `"'`)
 }
 
 // crashedOrNone renders an empty status as `<none>`, as the Python `or` does.

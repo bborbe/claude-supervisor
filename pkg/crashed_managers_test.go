@@ -36,9 +36,67 @@ func crashedStub(state, detail, verdict string) CrashedManagersProbes {
 	}
 }
 
+// crashedTestField reads one scalar from a fixture page's leading block. It is a
+// TEST fixture reader, not the production path: the scan now asks the index, and
+// these specs still describe their subjects as pages.
+func crashedTestField(text, key string) string {
+	for _, line := range strings.Split(text, "\n") {
+		name, value, found := strings.Cut(line, ":")
+		if found && strings.TrimSpace(name) == key {
+			return strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	return ""
+}
+
+// crashedTestRows turns the fixture pages under vault into the rows the scan reads,
+// so a spec keeps describing its subjects as files while the production path asks
+// the index.
+func crashedTestRows(t *testing.T, vault string) *fakeVaultTaskRows {
+	t.Helper()
+	byKind := map[string]map[string][]VaultAPIRow{
+		"goal":  {"test": {}},
+		"topic": {"test": {}},
+	}
+	for _, kind := range []string{"goal", "topic"} {
+		dir := filepath.Join(vault, CrashedGoalsDir)
+		if kind == "topic" {
+			dir = filepath.Join(vault, CrashedTopicsDir)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				continue
+			}
+			byKind[kind]["test"] = append(byKind[kind]["test"], VaultAPIRow{
+				Title:     strings.TrimSuffix(entry.Name(), ".md"),
+				Vault:     "test",
+				Status:    crashedTestField(string(body), "status"),
+				SessionID: crashedTestField(string(body), "claude_session_id"),
+			})
+		}
+	}
+	return &fakeVaultTaskRows{byKind: byKind}
+}
+
+// crashedTestLister resolves the fixture vault's path to the name the rows use.
+func crashedTestLister(vault string) VaultLister {
+	return &fakeVaults{vaults: []Vault{{Name: "test", Path: vault}}}
+}
+
 func crashedEval(t *testing.T, vault, branch, base, state, detail, verdict string) CrashedManagersRow {
 	t.Helper()
-	row, err := crashedEvaluate(context.Background(), vault, branch, base, crashedStub(state, detail, verdict))
+	row, err := crashedEvaluate(
+		context.Background(), crashedTestRows(t, vault), vault, "test", branch, base,
+		crashedStub(state, detail, verdict),
+	)
 	if err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
@@ -275,6 +333,7 @@ func TestCrashedPostModePostsOneCardPerSubjectWithDistinctKeys(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunCrashedManagers(context.Background(), CrashedManagersConfig{
 		Vault: vault, StateDir: stateDir, Post: true, Probes: probes,
+		Rows: crashedTestRows(t, vault), Vaults: crashedTestLister(vault),
 	}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr=%q", code, errOut.String())
@@ -300,6 +359,7 @@ func TestCrashedRefusedPostExitsTwo(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunCrashedManagers(context.Background(), CrashedManagersConfig{
 		Vault: vault, StateDir: stateDir, Post: true, Probes: probes,
+		Rows: crashedTestRows(t, vault), Vaults: crashedTestLister(vault),
 	}, &out, &errOut)
 	if code != 2 {
 		t.Fatalf("expected exit 2, got %d", code)
@@ -327,6 +387,7 @@ func TestCrashedBareInvocationIsDryRun(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunCrashedManagers(context.Background(), CrashedManagersConfig{
 		Vault: vault, StateDir: stateDir, Post: false, Probes: probes,
+		Rows: crashedTestRows(t, vault), Vaults: crashedTestLister(vault),
 	}, &out, &errOut)
 	if code != 0 || posted != 0 {
 		t.Fatalf("a dry run posted a card (code=%d posted=%d)", code, posted)
@@ -345,6 +406,7 @@ func TestCrashedUnreadableStateDirExitsTwo(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := RunCrashedManagers(context.Background(), CrashedManagersConfig{
 		Vault: vault, StateDir: filepath.Join(t.TempDir(), "gone"), Post: false,
+		Rows: crashedTestRows(t, vault), Vaults: crashedTestLister(vault),
 	}, &out, &errOut)
 	if code != 2 || !strings.Contains(errOut.String(), "REFUSED") {
 		t.Fatalf("expected exit 2 REFUSED, got code=%d stderr=%q", code, errOut.String())
