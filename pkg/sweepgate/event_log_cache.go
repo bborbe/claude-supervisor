@@ -74,11 +74,26 @@ func (c Config) eventLogItems() []FeedRecord {
 }
 
 // eventLogFile is one log's fold so far.
+//
+// It does not hold its own copy of the records: those live once, in the
+// cache's merged slice, and indices names the positions this file owns there.
+// Because merged is sorted globally by ItemID, a file's records are not
+// contiguous, so an offset and a count cannot identify them — the positions
+// themselves are kept.
 type eventLogFile struct {
 	size    int64
 	modTime time.Time
-	// records is the file's compact fold, as foldEventLog returns it.
-	records []FeedRecord
+	// indices are the positions of this file's records inside the published
+	// merged slice. They are recomputed against the new slice on every rebuild.
+	indices []int32
+	// fresh is a just-folded file's records, held until the next publish. It is
+	// nil both before a fold and after the records have been merged, so folded —
+	// not len(fresh) — is what says whether fresh is meaningful.
+	fresh []FeedRecord
+	// folded is set when fresh holds this file's current fold. It is the
+	// discriminator because a file that folds to zero records still folds:
+	// len(fresh) == 0 would read that as unchanged and resurrect stale indices.
+	folded bool
 }
 
 func newEventLogCache() *eventLogCache {
@@ -136,34 +151,115 @@ func (c *eventLogCache) snapshot() []FeedRecord {
 // It is the expensive step — on a 10,480-log feed it copies ~160 k records — so
 // it runs only when a fold or the entry set changed, never once per subject.
 //
-// The new slice is built apart from the published one and swapped in only when
-// complete: a cancelled read must leave the previous fold intact rather than
-// publish a half-built one, and the next call then finds the cache still dirty
-// and rebuilds.
+// The slice is assembled from two sources: a file folded since the last publish
+// contributes its fresh records, and an unchanged file contributes the records
+// its indices name in the current merged slice. The result is sorted globally
+// by ItemID, then each file's indices are recomputed against it through one
+// ItemID-to-position map.
+//
+// The new slice, the new indices and the map are built entirely in locals and
+// committed in one assignment at the end: a cancelled read must leave the
+// previous slice, every file's indices and dirty exactly as they were rather
+// than publish a half-built one, and the next call then finds the cache still
+// dirty and rebuilds.
 func (c *eventLogCache) rebuild(ctx context.Context) {
-	if ctx.Err() != nil {
+	if stop(ctx) {
 		return
 	}
+	out, ok := c.assemble(ctx)
+	if !ok {
+		return
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
+	indices, ok := c.reindex(ctx, out)
+	if !ok {
+		return
+	}
+
+	// Commit: nothing is assigned before the whole result is complete, so a
+	// cancelled read leaves the previous slice, indices and dirty untouched.
+	c.merged = out
+	for path, next := range indices {
+		file := c.files[path]
+		file.indices = next
+		file.fresh = nil
+		file.folded = false
+	}
+	c.dirty = false
+}
+
+// stop reports whether the context is cancelled, so a rebuild can abandon its
+// work before publishing anything.
+func stop(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// assemble builds the next merged slice from the two sources: a folded file's
+// fresh records and an unchanged file's records named by its indices.
+func (c *eventLogCache) assemble(ctx context.Context) ([]FeedRecord, bool) {
 	total := 0
 	for _, file := range c.files {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+		if stop(ctx) {
+			return nil, false
 		}
-		total += len(file.records)
+		if file.folded {
+			total += len(file.fresh)
+		} else {
+			total += len(file.indices)
+		}
 	}
 	out := make([]FeedRecord, 0, total)
 	for _, file := range c.files {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+		if stop(ctx) {
+			return nil, false
 		}
-		out = append(out, file.records...)
+		if file.folded {
+			out = append(out, file.fresh...)
+			continue
+		}
+		for _, idx := range file.indices {
+			out = append(out, c.merged[idx])
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
-	c.merged, c.dirty = out, false
+	return out, true
+}
+
+// reindex maps every file's records to their positions in the sorted slice
+// through one ItemID-to-position map, so a file costs its own record count
+// rather than a scan of the whole slice.
+func (c *eventLogCache) reindex(ctx context.Context, out []FeedRecord) (map[string][]int32, bool) {
+	pos := make(map[string]int32, len(out))
+	for i, rec := range out {
+		if stop(ctx) {
+			return nil, false
+		}
+		pos[rec.ItemID] = int32(i)
+	}
+	indices := make(map[string][]int32, len(c.files))
+	for path, file := range c.files {
+		if stop(ctx) {
+			return nil, false
+		}
+		var next []int32
+		if file.folded {
+			next = make([]int32, 0, len(file.fresh))
+			for _, rec := range file.fresh {
+				next = append(next, pos[rec.ItemID])
+			}
+		} else {
+			next = make([]int32, 0, len(file.indices))
+			for _, idx := range file.indices {
+				next = append(next, pos[c.merged[idx].ItemID])
+			}
+		}
+		indices[path] = next
+	}
+	return indices, true
 }
 
 // refresh brings one file's fold up to date with its current size and mtime.
@@ -171,23 +267,35 @@ func (c *eventLogCache) rebuild(ctx context.Context) {
 // An unchanged file is served from cache without being opened. A changed file is
 // re-folded from byte zero: the fold is cheap relative to the parse, and a
 // whole-file re-fold cannot keep an item a rewrite removed.
-func (c *eventLogCache) refresh(path string, info os.FileInfo) *eventLogFile {
+func (c *eventLogCache) refresh(path string, info os.FileInfo) {
 	size, modTime := info.Size(), info.ModTime()
 	if file, ok := c.files[path]; ok && file.size == size && file.modTime.Equal(modTime) {
-		return file
+		return
 	}
 	records := foldEventLog(path)
 	if records == nil {
+		// Unreadable is treated exactly as disappeared: the entry is dropped and
+		// its records are gone from the next rebuild. It is deliberately not the
+		// zero-record fold below — a transient read error must not publish an
+		// empty file.
 		if _, ok := c.files[path]; ok {
 			delete(c.files, path)
 			c.dirty = true
 		}
-		return nil
+		return
 	}
-	file := &eventLogFile{size: size, modTime: modTime, records: records}
-	c.files[path] = file
+	// A changed file contributes fresh records; its indices stay stale until the
+	// next rebuild recomputes them against the new merged slice. The struct is
+	// mutated in place rather than replaced so a cancelled rebuild still finds
+	// the previous indices exactly as they were.
+	file, ok := c.files[path]
+	if !ok {
+		file = &eventLogFile{}
+		c.files[path] = file
+	}
+	file.size, file.modTime = size, modTime
+	file.fresh, file.folded = records, true
 	c.dirty = true
-	return file
 }
 
 // foldLines folds complete event-log lines into opened and closed. A blank or
