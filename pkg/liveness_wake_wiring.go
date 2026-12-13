@@ -123,6 +123,17 @@ func isHeadlessSession(
 //
 // Any failure is a SKIP, never a wake: a guard that could not answer must not licence
 // typing into a live pane.
+//
+// ⚠️ **The verdict is now in-process — this is the exec-path switch.** The Python used
+// to run here as `python3 scripts/pane-wake-guard.py --pane-id … --allow-machine-wait`,
+// which is why `pane-wake-guard` was the one script this task could make fully
+// `python3`-free: its only other consumer is a `_load` from Python, and the caller here
+// is Go. `script` is retained in the signature for the config surface (`GuardScript`)
+// until that field is removed; it is deliberately unused.
+//
+// `allowMachineWait` is true because the Python call always passed
+// `--allow-machine-wait`, and `blockedReason` is empty because it never passed
+// `--blocked-reason` — preserving both keeps the verdict identical.
 func runWakeGuard(
 	ctx context.Context,
 	script string,
@@ -131,21 +142,7 @@ func runWakeGuard(
 ) string {
 	guardCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	args := []string{"--pane-id", pane, "--allow-machine-wait"}
-	if subjectState != "" {
-		args = append(args, "--subject-state", subjectState)
-	}
-	out, _, code, err := runScript(guardCtx, PythonBin,
-		append([]string{expandedDir(script)}, args...)...)
-	if err != nil {
-		return "error:" + err.Error()
-	}
-	if code != 0 && strings.TrimSpace(out) == "" {
-		return "error:no-verdict"
-	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
-		return "error:no-verdict"
-	}
-	return strings.TrimSpace(lines[0])
+	_ = script
+	text := ReadPaneWithEscapes(guardCtx, "", pane)
+	return PaneGuardVerdictWithReason(text, true, subjectState, "")
 }
