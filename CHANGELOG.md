@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.475.1
 
 - refactor: **the vault list is read from vault-api, not by shelling `vault-cli config list`.** `GET /api/v1/vaults` serves every configured vault's eight fields (`name`, `path`, `tasks_dir`, `goals_dir`, `claude_script`, `worker_launcher`, `manager_launcher`, `session_project_dir`), and `NewVaultAPILister` decodes it in Go; the `vault-cli` lister, its 2 s child bound and its exec specs are deleted. Eight production call sites repointed — the five `NewVaultCLILister` constructions (`vault-coverage-check`, `readConfiguredVaults`, `newManagerCensus`, `newCachedVaults`, `NewSubjectStateReaderWithVaults`) plus the direct `config list` execs in `pkg/fleetsessions`, `pkg/unclaimable_tasks` and `pkg/resolvefolders` (which now answers that one call from vault-api in process); the 5-minute `CachingVaultLister` stays, and `readConfiguredVaults` keeps its documented nil. An unreachable vault-api is `ErrVaultListUnreadable`, never an empty list. Change set: `pkg/vaultapi_lister.go`, `pkg/spawn_cwd.go`, `pkg/vault_cache.go`, `pkg/fleetsessions/fleetsessions.go`, `pkg/unclaimable_tasks.go`, `pkg/resolvefolders/resolvefolders.go`, `main.go`, `main_jobs.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: 4a572b9a-e244-4967-981e-8f9d243f9196
 
