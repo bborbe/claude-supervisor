@@ -1,0 +1,122 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package mcpversiongap is the Go port of `scripts/mcp-version-gap.py`.
+package mcpversiongap
+
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// releasePattern is a plain three-part release tag.
+var releasePattern = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
+
+// pseudoPattern is a Go pseudo-version; the base is the release the commit sits after, which is
+// what the gap is counted from.
+var pseudoPattern = regexp.MustCompile(`^v(\d+\.\d+\.\d+)-.+$`)
+
+// ParseReleases is the released tags from `gh release list`, in either its JSON or plain form.
+//
+// ⚠️ **Both forms are accepted so a recorded dump can be replayed**, which is what makes the
+// comparison testable without a network. A JSON body that does not parse returns empty rather
+// than raising — a malformed dump is a gap in the evidence, not a crash.
+func ParseReleases(text string) []string {
+	body := strings.TrimSpace(text)
+	if body == "" {
+		return nil
+	}
+	if body[0] == '[' || body[0] == '{' {
+		var raw any
+		if err := json.Unmarshal([]byte(body), &raw); err != nil {
+			return nil
+		}
+		var entries []any
+		switch v := raw.(type) {
+		case []any:
+			entries = v
+		case map[string]any:
+			entries = []any{v}
+		}
+		tags := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			obj, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			tag, _ := obj["tagName"].(string)
+			if tag == "" {
+				tag, _ = obj["tag_name"].(string)
+			}
+			tags = append(tags, tag)
+		}
+		return tags
+	}
+	var tags []string
+	for _, line := range strings.Split(body, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 && strings.HasPrefix(fields[0], "v") {
+			tags = append(tags, fields[0])
+		}
+	}
+	return tags
+}
+
+// ModuleRepo is the GitHub repo a module path names.
+//
+// ⚠️ **Only a `github.com` path resolves**, and only its first two segments: a `/vN` suffix and a
+// `/cmd/…` tail are module-path noise rather than the repo.
+func ModuleRepo(module string) string {
+	if module == "" {
+		return ""
+	}
+	parts := strings.Split(module, "/")
+	if len(parts) >= 3 && parts[0] == "github.com" {
+		return parts[1] + "/" + parts[2]
+	}
+	return ""
+}
+
+// Semver is the `(major, minor, patch)` triple, or nil when the tag is not a plain release.
+//
+// ⚠️ **The `v` prefix is required.** `1.2.3` returns nil, so a release list and a build-info
+// string that spell the same version differently do not compare — normalising here would hide a
+// real mismatch rather than surface it.
+func Semver(tag string) []int {
+	match := releasePattern.FindStringSubmatch(tag)
+	if match == nil {
+		return nil
+	}
+	out := make([]int, 3)
+	for i := 1; i <= 3; i++ {
+		n, err := strconv.Atoi(match[i])
+		if err != nil {
+			return nil
+		}
+		out[i-1] = n
+	}
+	return out
+}
+
+// ClassifyVersion is the version's kind and the base a gap is counted from.
+//
+// ⚠️ **A pre-release tag like `v1.2.3-rc1` is `pseudo`, not `release`.** A pre-release is not a
+// shipped version, and counting one as a release would report a gap as closed.
+func ClassifyVersion(version string) (kind, base string) {
+	if version == "" {
+		return "unknown", ""
+	}
+	if releasePattern.MatchString(version) {
+		return "release", version
+	}
+	if match := pseudoPattern.FindStringSubmatch(version); match != nil {
+		return "pseudo", "v" + match[1]
+	}
+	if version == "(devel)" || version == "devel" {
+		return "devel", ""
+	}
+	return "unknown", ""
+}
