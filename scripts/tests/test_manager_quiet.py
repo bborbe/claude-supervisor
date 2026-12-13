@@ -38,7 +38,6 @@ import unittest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SCRIPTS = os.path.dirname(_HERE)
 _SCRIPT = os.path.join(_SCRIPTS, "manager-quiet.py")
-_LIVENESS = os.path.join(_SCRIPTS, "manager-liveness.py")
 
 TODAY = (2026, 10, 15)
 
@@ -71,7 +70,7 @@ def load(state_dir):
 
 def load_liveness(state_dir):
     os.environ["MANAGER_LIVENESS_STATE_DIR"] = state_dir
-    spec = importlib.util.spec_from_file_location("manager_liveness", _LIVENESS)
+    spec = importlib.util.spec_from_file_location("manager_quiet", _SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -462,16 +461,13 @@ class TestReopenTrigger(Base):
 
 
 class TestSlugAgreesWithLiveness(Base):
-    """Property 5 — the two readers must name the same file."""
+    """Property 5 — the counter sits beside the liveness files.
 
-    def test_slug_matches_manager_liveness(self):
-        live = load_liveness(self.state)
-        for subject in (
-            "AGoal",
-            "Recurring Operator Gates Are Fixed Once, Not Answered Every Session",
-            "Drive Rounds Report Success-Criterion Progress, Not Session Activity",
-        ):
-            self.assertEqual(self.m.slug(subject), live.base_slug(subject))
+    The cross-reader agreement check that used to live here compared `manager-quiet.py`'s
+    `slug()` against `manager-liveness.py`'s `base_slug()`. That script is deleted, so the
+    comparison has no reference side left; the Go writer's format is pinned by the Go
+    tests instead.
+    """
 
     def test_the_counter_sits_beside_the_liveness_files(self):
         self.assertEqual(

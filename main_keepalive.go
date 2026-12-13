@@ -20,6 +20,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
@@ -48,12 +49,11 @@ func startTickJobs(
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
 //
-// Assembly reads the configured vaults through a `vault-cli config list` child
-// bounded by vaultListTimeout (2 s). That read is transiently slow right after a
-// daemon start — measured 2026-12-08: killed at the 2 s bound from the 05:55:13
-// start until 08:25, then healthy again at 08:25/08:40 — so giving up on the
-// first failure disables the whole keepalive leg (and the dead-worker resumer)
-// for the daemon's entire lifetime, long after the read recovers.
+// Assembly reads the configured vaults from vault-api. That read can be
+// transiently slow right after a daemon start — measured 2026-12-08: failing from
+// the 05:55:13 start until 08:25, then healthy again at 08:25/08:40 — so giving up
+// on the first failure disables the whole keepalive leg (and the dead-worker
+// resumer) for the daemon's entire lifetime, long after the read recovers.
 const (
 	keepaliveAssemblyRetryInitial = 15 * time.Second
 	keepaliveAssemblyRetryMax     = 2 * time.Minute
@@ -221,9 +221,30 @@ var keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 	return pkg.NewKeepaliveScriptRunner(pkg.SupervisorScriptsDir + "/" + name)
 }
 
+// parkEventRunner is the in-process park-event port — no Python, no subprocess.
+//
+// A package VAR, like keepaliveScript, so a fixture can substitute a runner and
+// assert the exact arguments a decide step hands it.
+var parkEventRunner = func() pkg.KeepaliveScriptRunner {
+	deps, err := parkevent.DefaultDeps(context.Background())
+	if err != nil {
+		return func(context.Context, ...string) (string, int, error) {
+			return "", parkevent.ExitUsage, err
+		}
+	}
+	return parkevent.ScriptRunner(deps)
+}
+
 // managerLivenessRunner is the in-process manager-liveness port. A package var
 // so a fixture can substitute it.
 var managerLivenessRunner = pkg.NewManagerLivenessScriptRunner
+
+// resolveFoldersRunner is the in-process resolve-folders port — no Python, no
+// subprocess. A package VAR, like keepaliveScript, so a fixture can substitute a
+// runner and assert the folder a decide step receives.
+var resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+	return resolvefolders.NewRunner(resolvefolders.DefaultDeps())
+}
 
 // keepaliveLister builds a lister over the filtered vaults for one kind.
 func keepaliveLister(
@@ -357,7 +378,7 @@ func newKeepaliveProcedures(
 			Now:     now,
 		},
 		&pkg.DueParkWatchProcedure{
-			DueTasks: pkg.NewParkEventDue(keepaliveScript("park-event.py")),
+			DueTasks: pkg.NewParkEventDue(parkEventRunner()),
 			// The same index the flagged tick reads: a `blocked_by` row must be
 			// skipped on the same rule in both legs, or the keep-alive re-spawns a
 			// row the tick has already refused as `blocked`.
@@ -373,7 +394,7 @@ func newKeepaliveProcedures(
 			// A due watch whose task is already terminal must be released, not
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
-			Release: pkg.NewParkEventRelease(keepaliveScript("park-event.py")),
+			Release: pkg.NewParkEventRelease(parkEventRunner()),
 			Resume:  newDueParkResume(filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
@@ -569,7 +590,7 @@ func logDecideLine(logf func(string), action, vaultName, task, dir string, extra
 
 // newManagerDecide returns the first topic page's keepalive verdict.
 func newManagerDecide(lister *pkg.KeepaliveLister, vaults []pkg.Vault, branch string, logf func(string)) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), topicKeepaliveFolderKey(branch))
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), topicKeepaliveFolderKey(branch))
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -638,8 +659,8 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, dir string) *pkg.
 
 // newWorkerDecisions runs worker-keepalive.py per task page.
 func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf func(string)) func(context.Context) ([]pkg.DeadWorkerDecision, error) {
-	tasksFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "tasks_dir")
-	goalsFolderFor := pkg.NewKeepaliveFolderFor(keepaliveScript("resolve-folders.py"), "goals_dir")
+	tasksFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+	goalsFolderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "goals_dir")
 	return func(ctx context.Context) ([]pkg.DeadWorkerDecision, error) {
 		refs, err := lister.Select(ctx)
 		if err != nil {
@@ -714,7 +735,7 @@ func newWorkerDecisions(lister *pkg.KeepaliveLister, vaults []pkg.Vault, logf fu
 // resume row. It persists the round's four readings beside the vault's digest,
 // exactly as the Python's `--persist-beside` did.
 func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.CurrentDateTimeGetter) func(context.Context) (pkg.LapsedManagerDecision, error) {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context) (pkg.LapsedManagerDecision, error) {
 		for _, vault := range filtered {
 			// ⚠️ `vault.TasksDir` is the config's BARE folder name — `os.ReadDir` on it
@@ -765,7 +786,7 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 // newDueParkResume opens a due task by name, resolving its vault by first hit
 // (the tasks dir resolved per vault via resolve-folders).
 func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), "tasks_dir")
+	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
 			dir, err := folderFor(ctx, vault)
@@ -1008,7 +1029,7 @@ func resolveStalledPagePath(
 	name string,
 ) (path string, vaultName string, found bool) {
 	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(resolvefolders.NewRunner(resolvefolders.DefaultDeps()), require)
+		folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), require)
 		for _, vault := range vaults {
 			dir, err := folderFor(ctx, vault)
 			if err != nil || dir == "" {
