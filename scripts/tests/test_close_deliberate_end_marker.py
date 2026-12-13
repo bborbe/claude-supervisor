@@ -24,6 +24,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -56,20 +57,33 @@ class DeliberateEndSeamTest(unittest.TestCase):
         # Fresh modules per test so `STATE_DIR` / `MANAGER_DIR` are this test's, never the
         # operator's real state — a stray marker in the real liveness state dir would stand a
         # real subject down.
-        self.ml = _load("manager-liveness.py")
-        self.ml.STATE_DIR = self.state
         self.own = _load("owner.py")
         self.own.MANAGER_DIR = self.manager_dir
         self.cw = _load("close-worker.py")
-        self.cw._MANAGER_LIVENESS = self.ml
         self.cw._OWNER = self.own
-        # `loop_state` spawns `manager-liveness.py --state`; the child reads the state dir from
-        # the environment, not from this process's module globals.
+        # `loop_state` spawns `claude-wrapper manager-liveness --state`; the child reads the
+        # state dir from the environment, not from this process's module globals.
         patcher = mock.patch.dict(
             os.environ, {"MANAGER_LIVENESS_STATE_DIR": self.state}, clear=False
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def go_stopped(self, subject=SUBJECT, branch="goal"):
+        """The Go `--json` `stopped` field is the predicate's only home now.
+
+        The Python `is_subject_stopped` this file used to call was deleted with
+        `scripts/manager-liveness.py`; asking the binary keeps the assertion on the
+        implementation that actually runs.
+        """
+        done = subprocess.run(
+            [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
+             "manager-liveness", "--json", "--subject", subject, "--branch", branch],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "MANAGER_LIVENESS_STATE_DIR": self.state},
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return json.loads(done.stdout).get("stopped")
 
     def register(self, sid=SID, subject=SUBJECT, branch="goal"):
         with open(os.path.join(self.manager_dir, f"{sid}.json"), "w", encoding="utf-8") as fh:
@@ -103,8 +117,8 @@ class DeliberateEndSeamTest(unittest.TestCase):
     def test_a_missing_marker_is_no_deliberate_end(self):
         # No registration -> the close writes nothing, and the resolver reads "no marker".
         self.assertIsNone(self.cw.write_deliberate_end_marker("no-such-session"))
-        self.assertIsNone(self.ml.stopped_marker(SUBJECT, "goal"))
-        self.assertFalse(self.ml.is_subject_stopped(SUBJECT, "goal"))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "goal--some-goal.stopped")))
+        self.assertFalse(self.go_stopped())
 
     def test_an_unreadable_marker_is_still_a_deliberate_end(self):
         # Existence, not readability, is the load-bearing fact: an unreadable marker keeps the
@@ -114,7 +128,7 @@ class DeliberateEndSeamTest(unittest.TestCase):
             fh.write("garbage")
         os.chmod(path, 0o000)
         self.addCleanup(os.chmod, path, 0o600)
-        self.assertTrue(self.ml.is_subject_stopped(SUBJECT, "goal"))
+        self.assertTrue(self.go_stopped())
 
 
 if __name__ == "__main__":

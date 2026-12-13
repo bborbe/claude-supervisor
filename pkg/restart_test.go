@@ -183,7 +183,15 @@ var _ = ginkgo.Describe("restartSession refusals", func() {
 			Ledger: &fakeLedger{rows: []LedgerRow{
 				{SessionID: own, Mode: SpawnModeHeadless, Role: RoleAgent},
 			}},
-			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			// The row names the successor as its owner and carries `own` only in
+			// metrics_sessions — the handed-off shape.
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v": {{
+					Title: "Handed Over", Status: "in_progress", SessionID: successor,
+					MetricsSessions: []string{own, successor}, Vault: "v",
+				}},
+			}},
 			KillProcess: func(int) error { return nil },
 		}
 		_, err := server.restartSession(ctx, restartArgs(map[string]any{
@@ -476,8 +484,10 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 				{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent,
 					Label: "task", Cwd: "/tmp"},
 			}},
-			Vaults:      &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
-			Supervisor:  supervisor,
+			Vaults: &fakeVaults{vaults: []Vault{{Name: "v", Path: dir}}},
+			VaultAPI: &fakeVaultTaskRows{rows: map[string][]VaultAPIRow{
+				"v": {{Title: "Fix the Thing", Status: "in_progress", SessionID: "s1", Vault: "v"}},
+			}},			Supervisor:  supervisor,
 			KillProcess: func(int) error { return nil },
 		}
 		// No caller prompt: the wrapper resolves the task by session id itself.
