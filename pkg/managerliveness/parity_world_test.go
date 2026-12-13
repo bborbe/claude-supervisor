@@ -5,23 +5,14 @@
 package managerliveness_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
-
-	libtime "github.com/bborbe/time"
-
-	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
 // baseNow is the frozen epoch every fixture starts from. It is deliberately in the
@@ -103,6 +94,7 @@ func heartbeat(vault, base string, age float64) func(*world) {
 	return func(w *world) { w.put("gate/"+vault+"/"+base+".heartbeat", "", age) }
 }
 
+<<<<<<< HEAD
 type step struct {
 	args []string
 	env  map[string]string
@@ -323,6 +315,8 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
+=======
+>>>>>>> origin/master
 // fakeWorkers answers a manager's live workers from the fixture.
 type fakeWorkers struct {
 	workers []string
