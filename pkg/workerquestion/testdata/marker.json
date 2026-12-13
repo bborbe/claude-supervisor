@@ -92,51 +92,65 @@
   {
    "in": {
     "answerer_kind": "manager",
-    "ts": 1797173784.477634
+    "ts": 1800000000.0
    },
    "out": true
   },
   {
    "in": {
     "answerer_kind": "operator",
-    "ts": 1797173784.477634
+    "ts": 1800000000.0
    },
    "out": true
   },
   {
    "in": {
     "answerer_kind": "other",
-    "ts": 1797173784.477634
+    "ts": 1800000000.0
    },
    "out": true
   },
   {
    "in": {
     "answerer_kind": "bogus",
-    "ts": 1797173784.477634
+    "ts": 1800000000.0
    },
    "out": false
   },
   {
    "in": {
     "answerer_kind": "manager",
-    "ts": 1797172784.477634
+    "ts": 1799999000.0
    },
    "out": false
   },
   {
    "in": {
     "answerer_kind": "manager",
-    "ts": 1797173684.477634
+    "ts": 1799999900.0
    },
    "out": true
   },
   {
    "in": {
     "answerer_kind": "manager",
-    "ts": 1797173904.477634
+    "ts": 1799999100.0
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1800000120.0
    },
    "out": false
+  },
+  {
+   "in": {
+    "answerer_kind": "manager",
+    "ts": 1800000030.0
+   },
+   "out": true
   },
   {
    "in": {
@@ -155,5 +169,6 @@
    "in": {},
    "out": false
   }
- ]
+ ],
+ "marker_fresh_now": 1800000000.0
 }
