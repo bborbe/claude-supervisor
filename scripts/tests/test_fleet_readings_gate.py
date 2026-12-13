@@ -375,11 +375,17 @@ class InputTests(unittest.TestCase):
         self.assertNotEqual(before, self.fx.digest())
 
     def test_keeper_episode_item_and_since_do_not_move(self):
-        """The card id and the raw `since` churn on every post, so neither is hashed."""
+        """The card id and the raw `since` churn on every post, so neither is hashed.
+
+        `since` is varied by ten minutes, which stays inside the same episode-day, so the
+        only thing that could move the digest is `since` itself — the claim this pins.
+        """
         since = NOW.timestamp() - 3600
         self._write_episode(since, item="card-1")
         before = self.fx.digest()
         self._write_episode(since, item="card-2")
+        self.assertEqual(before, self.fx.digest())
+        self._write_episode(since - 600, item="card-1")
         self.assertEqual(before, self.fx.digest())
 
     def test_keeper_episode_start_moves(self):
@@ -452,6 +458,18 @@ class InputTests(unittest.TestCase):
             (1_700_000_100, 1_700_000_100),
         )
         self.assertNotEqual(before, self.fx.digest(records=records))
+
+    def test_plugin_session_name_moves(self):
+        """A rename reorders the census render without moving `loaded` or `state`.
+
+        The census sorts its rows by `name`, so the digest hashes it; without that, a
+        renamed session changes the rendered plugin-staleness block and the skip hides it.
+        """
+        self.fx.marker(pid=99, version="0.442.1")
+        records = [{"sessionId": "sid", "pid": 99, "degraded": False, "name": "alpha"}]
+        before = self.fx.digest(records=records)
+        renamed = [{"sessionId": "sid", "pid": 99, "degraded": False, "name": "beta"}]
+        self.assertNotEqual(before, self.fx.digest(records=renamed))
 
     def test_membership_moves(self):
         before = self.fx.digest(records=[{"sessionId": "a", "pid": 1, "degraded": False}])
@@ -610,7 +628,11 @@ class CliTests(unittest.TestCase):
         The pending carries its own check time; one older than the bound is ignored, the
         baseline is not advanced, and the file is cleared so it cannot be picked up later.
         """
-        self.run_gate("--save")  # establish a baseline
+        # Establish a baseline the only way the gate allows: a check, then the save that
+        # promotes it. A bare `--save` REFUSES (no pending), so it would leave no baseline
+        # and this spec would pass for the wrong reason.
+        self.assertEqual(self.run_gate()[0], self.mod.EXIT_CHANGE)
+        self.assertEqual(self.run_gate("--save")[0], self.mod.EXIT_NOCHANGE)
         with open(self.state + ".pending", "w", encoding="utf-8") as fh:
             json.dump({"digest": "deadbeef", "checked_at": "2020-01-01T00:00:00+00:00"}, fh)
         rc, _out, err = self.run_gate("--save")

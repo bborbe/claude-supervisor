@@ -207,7 +207,8 @@ stderr rather than reporting a fleet with no headless managers. Render `2` as
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
-  --session "<this manager's session id>"
+  --session "<this manager's session id>" \
+  ${ALERTS_SCRIPT:+--alerts-script "$ALERTS_SCRIPT"}
 gate_rc=$?
 ```
 
@@ -219,8 +220,11 @@ gate_rc=$?
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
-  --session "<this manager's session id>" --save
+  --session "<this manager's session id>" --save \
+  ${ALERTS_SCRIPT:+--alerts-script "$ALERTS_SCRIPT"}
 ```
+
+⚠️ **Forward `--alerts-script` to BOTH invocations whenever this round overrides the alert source for `next-focus`** (its section below: a round keeping the script outside the vault passes it so no vault content is executed). The digest hashes the alert state and firing set it *renders* — a round that overrides the script for the reading but not for the gate hashes the vault default instead, so a real change in the overridden firing set would be skipped: the exact suppression class this gate exists to prevent.
 
 ⚠️ **Pass `--frozen-crossing` on BOTH invocations when this round's frozen-tree predicate fires.** A row crossing the "no write for N intervals" threshold moves no hashed input, so without the flag the digest would read `NOCHANGE` on the one round that changed.
 

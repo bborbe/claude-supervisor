@@ -443,8 +443,11 @@ def _plugin_terms(records: list[dict]) -> list[str]:
         records, installed,
         cache_dir=DEFAULT_CACHE, marketplace=MARKETPLACE, plugin=PLUGIN,
     ):
+        # ⚠️ `name` is hashed because the census SORTS its rows by it, so a rename
+        # reorders and relabels the rendered lines without moving `loaded` or `state`.
         terms.append(
             f"plugin|{row['session_id']}|{row['loaded'] or '-'}|{row['state']}"
+            f"|{row.get('name') or ''}"
         )
     return terms
 
