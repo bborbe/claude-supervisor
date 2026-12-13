@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"syscall"
 	"time"
@@ -55,13 +56,41 @@ func runOneShotMode(
 		os.Exit(runVaultCoverageCheck(ctx, *servedVaultFamiliesFlag))
 	}
 	if *sweepGate.mode != "" {
-		os.Exit(runSweepGateMode(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode))
+		os.Exit(runSweepGateModeProfiled(ctx, sweepGateConfigFromFlags(sweepGate), *sweepGate.mode, *sweepGate.cpuprofile))
 	}
 	if !*fleetPusher.once {
 		return false
 	}
 	runFleetPusherOnce(ctx, attentionURL, *fleetPusher.sessions, *fleetPusher.send)
 	return true
+}
+
+// runSweepGateModeProfiled wraps the one-shot sweep-gate mode in a CPU profile
+// when profilePath is non-empty, so a perf investigation can attribute the
+// mode's cost by function. os.Exit skips deferred calls, so the profile is
+// stopped explicitly before the mode's exit code is returned. A profile that
+// cannot be started is logged and the mode still runs, so the diagnostic never
+// changes the mode's own result.
+func runSweepGateModeProfiled(ctx context.Context, cfg sweepgate.Config, mode, profilePath string) int {
+	if profilePath == "" {
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	f, err := os.Create(profilePath)
+	if err != nil {
+		log.Printf("cpuprofile: create %q: %v", profilePath, err)
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		log.Printf("cpuprofile: start: %v", err)
+		_ = f.Close()
+		return runSweepGateMode(ctx, cfg, mode)
+	}
+	code := runSweepGateMode(ctx, cfg, mode)
+	pprof.StopCPUProfile()
+	if err := f.Close(); err != nil {
+		log.Printf("cpuprofile: close %q: %v", profilePath, err)
+	}
+	return code
 }
 
 func runFleetPusherOnce(

@@ -68,6 +68,14 @@ func (s *SharedReads) transcriptIndex(dir string) transcriptIndex {
 	if s.transcripts != nil {
 		return s.transcripts
 	}
+	s.transcripts = buildTranscriptIndex(dir)
+	return s.transcripts
+}
+
+// buildTranscriptIndex is one listing of dir's project folders. Both the tick's
+// SharedReads and the one-shot modes use it, so a one-shot render pays the same
+// single listing the tick does instead of globbing once per tracked row.
+func buildTranscriptIndex(dir string) transcriptIndex {
 	index := transcriptIndex{}
 	// An unreadable directory is an empty index, as it is an empty glob.
 	entries, _ := os.ReadDir(dir)
@@ -85,7 +93,6 @@ func (s *SharedReads) transcriptIndex(dir string) transcriptIndex {
 			}
 		}
 	}
-	s.transcripts = index
 	return index
 }
 
