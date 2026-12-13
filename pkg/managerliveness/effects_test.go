@@ -23,11 +23,16 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
 )
 
-// recordingReach counts the answer-reach emissions an arm makes.
-type recordingReach struct{ sessions []string }
+// recordingReach counts the answer-reach emissions an arm makes and reports
+// whether each one wrote a reach.
+type recordingReach struct {
+	sessions []string
+	recorded bool
+}
 
-func (r *recordingReach) Emit(_ context.Context, sessionID string, _ io.Writer) {
+func (r *recordingReach) Emit(_ context.Context, sessionID string, _ io.Writer) bool {
 	r.sessions = append(r.sessions, sessionID)
+	return r.recorded
 }
 
 var _ = ginkgo.Describe("the manager-liveness side effects", func() {
@@ -100,7 +105,7 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 
 	ginkgo.Describe("--arm", func() {
 		ginkgo.It("emits the answer-reach once, only inside a session", func() {
-			reach := &recordingReach{}
+			reach := &recordingReach{recorded: true}
 			runner.Reach = reach
 			arm := []string{"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900"}
 			gomega.Expect(runner.Run(ctx, arm)).To(gomega.Equal(0))
@@ -115,7 +120,7 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 
 		ginkgo.It("registers the fleet tier at 0600 beside the arm, and only that tier", func() {
 			env["CLAUDE_CODE_SESSION_ID"] = "fleet-1"
-			runner.Reach = &recordingReach{}
+			runner.Reach = &recordingReach{recorded: true}
 			gomega.Expect(runner.Run(ctx, []string{
 				"--arm", "--subject", "Fleet Manager", "--branch", "fleet", "--interval", "900", "--vault", "/x/my-vault/",
 			})).To(gomega.Equal(0))
@@ -138,6 +143,35 @@ var _ = ginkgo.Describe("the manager-liveness side effects", func() {
 			entries, err := os.ReadDir(filepath.Join(state, "wm"))
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(entries).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("exits 4 when no wrapper reach was written, so a stale file cannot read as success", func() {
+			env["CLAUDE_CODE_SESSION_ID"] = "sess-9"
+			runner.Reach = &recordingReach{recorded: false}
+			code := runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})
+			gomega.Expect(code).To(gomega.Equal(4))
+			// The arm's OWN write landed: this is a reach failure, not an arm
+			// failure, and a caller that reads any non-zero code as "UNARMED"
+			// would misreport it.
+			gomega.Expect(stdout.String()).To(gomega.Equal("armed goal--my-goal interval=900s\n"))
+			gomega.Expect(filepath.Join(state, "goal--my-goal.cadence")).To(gomega.BeAnExistingFile())
+		})
+
+		ginkgo.It("exits 0 when the wrapper reach landed", func() {
+			env["CLAUDE_CODE_SESSION_ID"] = "sess-9"
+			runner.Reach = &recordingReach{recorded: true}
+			gomega.Expect(runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})).To(gomega.Equal(0))
+		})
+
+		ginkgo.It("exits 0 when there is no session, because no reach was attempted", func() {
+			runner.Reach = &recordingReach{recorded: false}
+			gomega.Expect(runner.Run(ctx, []string{
+				"--arm", "--subject", "My Goal", "--branch", "goal", "--interval", "900",
+			})).To(gomega.Equal(0))
 		})
 	})
 

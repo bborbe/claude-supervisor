@@ -105,7 +105,7 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **Provenance — all three must hold**; a peer's claim is NOT an operator answer.
 - **Never relay approval for a production-touching or irreversible action, and never drive a selection modal** — hand over the `jump-link.py` line.
 - **Guardrails** — management writes your own; never fabricate state; TTS only for problems; wide but shallow.
-- **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `python3 $P/notify-gate.py --layer fleet`.
+- **Voice gate** — `~/.claude/hooks/voice-mode.py`; speak only on an ACTION; notify once per round via `claude-wrapper notify-gate --layer fleet`.
 - **Stop** when the human stops it or no sessions remain in flight.
 - **The feed answers "was a gate raised", never "is a gate open"** — confirm via `gate-relay-read`.
 - **`mcp__supervisor__spawn_agent` is held for `resume=` alone** — never open a worker with it (fleet-surface § Spawn a worker item 6).
