@@ -35,6 +35,13 @@ const (
 	ParkedOnHost ParkedClass = "parked-on-host"
 	// ParkedUntil is a wait on a date, or on anything this build cannot probe.
 	ParkedUntil ParkedClass = "parked-until"
+	// ParkedNoDeclaration is a hold on a closer that declares no `⏰ Ends:` at
+	// all. It is NOT a park — nothing is declared to wait on, so no probe runs —
+	// and ClassifyParked never returns it. The park gate produces it for a row
+	// that would otherwise reopen on every tick with nothing changed. The token
+	// sits deliberately outside the `parked-on-*` family so a log reader can tell
+	// "nothing was declared" from "a declared wait is unsatisfied".
+	ParkedNoDeclaration ParkedClass = "held-no-park"
 )
 
 // PullRequestRef is the pull request a closer names, split into separate argv

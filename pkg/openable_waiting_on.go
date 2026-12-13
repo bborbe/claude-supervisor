@@ -104,6 +104,13 @@ func (t *FlaggedTick) parkedWaitingOn(
 	reason string,
 ) *OpenableWaitingOn {
 	waiting := &OpenableWaitingOn{Summary: "parked: " + reason}
+	if strings.HasPrefix(reason, string(ParkedNoDeclaration)) {
+		// Nothing was declared, so there is no declaration to quote. Say what the
+		// hold actually watches and when it lets go.
+		waiting.Summary = "held: the last closer declares no wait (released when the " +
+			"transcript or the page moves, or after " + noDeclarationHold.String() + ")"
+		return waiting
+	}
 	declarer, ok := t.Parked.(ParkedDeclarer)
 	if !ok {
 		return waiting
