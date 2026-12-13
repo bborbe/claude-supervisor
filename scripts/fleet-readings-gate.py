@@ -61,7 +61,11 @@ from datetime import datetime, timezone
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PREDISPATCH = os.path.join(_HERE, "manager-predispatch.py")
 
-DEFAULT_STATE_DIR = os.path.expanduser("~/.claude/state/fleet-readings")
+DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "fleet-readings",
+))
 DEFAULT_ATTENTION = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser(
     "~/.claude/state/attention"
 )
@@ -268,7 +272,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--state",
         default="",
-        help="the digest store (default: one per --session under ~/.claude/state/fleet-readings)",
+        help="the digest store (default: one per --session under $XDG_STATE_HOME/claude-supervisor/fleet-readings)",
     )
     ap.add_argument("--attention-dir", default=DEFAULT_ATTENTION)
     ap.add_argument("--save", action="store_true", help="record the digest after the verdict")
