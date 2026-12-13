@@ -119,6 +119,21 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		}))
 	})
 
+	ginkgo.It("counts every ListVault call at the transport, one per download", func() {
+		// The close-on-terminal reaper reads this counter before and after a pass,
+		// so the difference must be the number of whole-vault downloads that pass
+		// issued — not a logical-fetch count kept above the decode helper.
+		serve(http.StatusOK, `{"items":[]}`)
+
+		counting := VaultAPIClientFromEnv(server.URL + "/api/v1")
+		gomega.Expect(counting.ListVaultCalls()).To(gomega.BeZero())
+		for i := 0; i < 3; i++ {
+			_, err := counting.ListVault(ctx, "task", "private-personal")
+			gomega.Expect(err).To(gomega.BeNil())
+		}
+		gomega.Expect(counting.ListVaultCalls()).To(gomega.Equal(int64(3)))
+	})
+
 	ginkgo.It("escapes a vault name that would otherwise become a second filter", func() {
 		// `vault=a&flag=true` is two parameters, so an unescaped name answers a
 		// different question than the caller asked — silently, and with rows that

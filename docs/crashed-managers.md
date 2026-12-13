@@ -7,7 +7,7 @@ named to a person instead of going silent.
 
 ## The two lapsed readings
 
-`scripts/manager-liveness.py --state` classifies a subject's loop. Two of its answers are a lapse:
+`claude-wrapper manager-liveness --state` classifies a subject's loop. Two of its answers are a lapse:
 
 | state | means |
 |---|---|
@@ -25,7 +25,7 @@ A subject cards only when **all** of these hold:
    page is an **abandoned record**, never a card.
 2. On the goal branch the page reads `status: in_progress`. A todo / backlog / completed goal has
    no running manager to keep, so it is reported, never carded.
-3. `manager-liveness.py --state` reads `STALE` or `LAPSED`.
+3. `claude-wrapper manager-liveness --state` reads `STALE` or `LAPSED`.
 4. The page records a `claude_session_id` and `session-liveness.py --check` answers `LIVE`. An
    `ABSENT` session is an abandoned record; an undecidable probe is never a card.
 

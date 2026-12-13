@@ -51,7 +51,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
-MANAGER_LIVENESS = os.path.join(HERE, "manager-liveness.py")
 #: The `claude-wrapper` binary — the Go `manager-liveness` subcommand replaces the
 #: former Python script. `CLAUDE_WRAPPER_BIN` is the test/host override.
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
