@@ -142,11 +142,11 @@ func SessionIDSet(fm string) []string {
 	return out
 }
 
-// UnescapeApostrophes undoes YAML's `''` escape for an apostrophe inside a
+// UnescapeApostrophes undoes YAML's `”` escape for an apostrophe inside a
 // single-quoted scalar.
 //
 // The vault writes frontmatter lists as `- '[[Name]]'`, and a name carrying an
-// apostrophe is stored as `- '[[The Fleet''s Deterministic Python Jobs]]'`. Both
+// apostrophe is stored as `- '[[The Fleet”s Deterministic Python Jobs]]'`. Both
 // frontmatter readers — FMWikilinks here and goalsOf in package pkg — read the
 // wikilink TARGET out of that serialized text, so without this the target comes
 // back still doubled and matches no page; "no page" is the direction that
@@ -156,7 +156,7 @@ func SessionIDSet(fm string) []string {
 // DeclaredMembers reads markdown (`## Goals`), not YAML, so it never carries the
 // escape and is deliberately not unescaped — the same asymmetry
 // scripts/manager-predispatch.py states. A no-op for every name carrying no
-// `''`, which is every other name in the vault.
+// `”`, which is every other name in the vault.
 func UnescapeApostrophes(name string) string {
 	return strings.ReplaceAll(name, "''", "'")
 }
@@ -286,25 +286,28 @@ func CheckboxCount(text, section string) string {
 // DeclaredMembers reads a topic page's `## Goals` list — declared membership,
 // never inferred.
 //
-// Only `- [[...]]` list items count. A `###` sub-heading does NOT end the section;
-// the next `##` or `#` does. No `## Goals` section is an error.
-func DeclaredMembers(topicPath string) ([]string, error) {
-	ctx := context.Background()
-	raw, err := os.ReadFile(topicPath)
+// The members are parsed by vault-api and served on the topic's `/content` route,
+// which normalises all three shapes the vault writes — a wikilink bullet, a plain
+// scalar, and a nested item that declares a task directly because a cross-vault
+// wikilink resolves nowhere. Parsing the body here instead would drop two of the
+// three, which is the client-side parse the typed route exists to remove.
+func DeclaredMembers(ctx context.Context, pages PageReader, subject string) ([]string, error) {
+	if pages == nil {
+		return nil, errors.Errorf(ctx, "no page reader wired")
+	}
+	doc, err := pages.Page(ctx, "topic", subject)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "read topic page %s", topicPath)
+		return nil, err
 	}
-	body, ok := cutSection(string(raw), goalsHeaderRe, []string{"\n## ", "\n# "})
-	if !ok {
-		return nil, errors.Errorf(ctx, "no `## Goals` section in %s", topicPath)
+	// vault-api answers an empty list for a topic that declares nothing, which
+	// collapses "no `## Goals` section" into "a section with no items". The
+	// section's absence stays a refusal here: a topic page that never declared
+	// membership is a page the sweep cannot classify, and reading it as a subject
+	// with zero members would render an empty table as if it were a result.
+	if !goalsHeaderRe.MatchString(doc.Body) {
+		return nil, errors.Errorf(ctx, "no `## Goals` section in %s", subject)
 	}
-	members := make([]string, 0)
-	for _, line := range strings.Split(body, "\n") {
-		if hit := goalsItemRe.FindStringSubmatch(line); hit != nil {
-			members = append(members, strings.TrimSpace(hit[1]))
-		}
-	}
-	return members, nil
+	return doc.Members, nil
 }
 
 // Task carries the frontmatter-derived fields `read_task` returns, plus the two

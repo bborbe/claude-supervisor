@@ -350,6 +350,7 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		cfg := Config{
 			Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
+			Pages:            diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "vault")},
 			Subject:          "Parity Topic",
 			StateDir:         filepath.Join(dir, "state"),
 			SettledDir:       filepath.Join(dir, "settled"),

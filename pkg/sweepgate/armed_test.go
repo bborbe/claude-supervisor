@@ -32,6 +32,7 @@ func newArmedFixture() *armedFixture {
 	dir := ginkgo.GinkgoT().TempDir()
 	fixture := &armedFixture{cfg: Config{
 		Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
+		Pages:            diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "vault")},
 		StateDir:         filepath.Join(dir, "state"),
 		WorkerManagerDir: filepath.Join(dir, "worker-manager"),
 		RegistryDir:      filepath.Join(dir, "sessions"),

@@ -24,6 +24,7 @@ func fixedClock() libtime.CurrentDateTimeGetter {
 func prepareConfig() Config {
 	return Config{
 		Vault:         fixtureVault(),
+		Pages:            diskPages{fixtureVault()},
 		Subject:       "Parity Topic",
 		StateDir:      ginkgo.GinkgoT().TempDir(),
 		FeedDir:       filepath.Join("..", "..", "testdata", "sweepgate", "inputs", "feed"),

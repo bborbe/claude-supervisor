@@ -109,7 +109,7 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 
 	rows := make([][]string, 0, len(prepared.Tasks)+2)
 	if branch == "topic" {
-		rows = append(rows, topicRow(cfg, now))
+		rows = append(rows, topicRow(ctx, cfg, now))
 	}
 
 	groups := make(map[string][]Task, len(members))
@@ -136,7 +136,7 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 		if len(owned) == 0 {
 			continue
 		}
-		rows = append(rows, goalRow(cfg, now, member, goalDepth))
+		rows = append(rows, goalRow(ctx, cfg, now, member, goalDepth))
 		for _, task := range owned {
 			rows = append(rows, taskRow(now, prepared.Holds, task, taskDepth))
 		}
@@ -155,10 +155,10 @@ func RenderTable(ctx context.Context, cfg Config, prepared Prepared, _ bool) (st
 }
 
 // topicRow renders the topic root row.
-func topicRow(cfg Config, now time.Time) []string {
-	text := readOptional(filepath.Join(cfg.Vault, "23 Topics", cfg.Subject+".md"))
-	sc := CheckboxCount(text, "Success Criteria")
-	gate := CheckboxCount(text, "Completion Gate")
+func topicRow(ctx context.Context, cfg Config, now time.Time) []string {
+	body := pageOf(ctx, cfg, "topic", cfg.Subject).Body
+	sc := CheckboxCount(body, "Success Criteria")
+	gate := CheckboxCount(body, "Completion Gate")
 	return []string{
 		cfg.Subject,
 		"—",
@@ -169,20 +169,18 @@ func topicRow(cfg Config, now time.Time) []string {
 }
 
 // goalRow renders one member-goal row from its own page.
-func goalRow(cfg Config, now time.Time, member, depth string) []string {
-	text := readOptional(filepath.Join(cfg.Vault, "24 Goals", member+".md"))
+func goalRow(ctx context.Context, cfg Config, now time.Time, member, depth string) []string {
+	doc := pageOf(ctx, cfg, "goal", member)
 	status := "in_progress"
-	if fm, ok := SplitFrontmatter(text); ok {
-		if value := FMScalar(fm, "status"); value != "" {
-			status = value
-		}
+	if value := scalarString(doc.Frontmatter["status"]); value != "" {
+		status = value
 	}
 	return []string{
 		depth + member,
 		"—",
 		StatusLabel(now, Task{Status: status}),
 		"—",
-		CheckboxCount(text, "Success Criteria"),
+		CheckboxCount(doc.Body, "Success Criteria"),
 	}
 }
 

@@ -38,6 +38,7 @@ func generateBase() string {
 func parityRenderConfig(subject, vault string) Config {
 	return Config{
 		Vault:            vault,
+		Pages:            diskPages{vault},
 		Subject:          subject,
 		StateDir:         filepath.Join(generateBase(), "render-state"),
 		SettledDir:       filepath.Join(generateBase(), "settled"),

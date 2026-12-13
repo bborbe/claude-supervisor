@@ -37,7 +37,7 @@ type vaultSnapshotter struct {
 
 // Snapshot resolves one subject against the configured vault.
 func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
-	branch, members, err := ResolveSubject(ctx, s.cfg.Vault, subject)
+	branch, members, err := ResolveSubject(ctx, s.cfg.Pages, s.cfg.Vault, subject)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -52,7 +52,12 @@ func (s *vaultSnapshotter) Snapshot(ctx context.Context, subject string) (Snapsh
 //
 // A goal resolves by folder alone. A topic additionally requires `page_type:
 // topic`. Both-match and no-match are refusals, never a silent preference.
-func ResolveSubject(ctx context.Context, vault, subject string) (
+//
+// The two `fileExists` stats stay on disk on purpose: a stat names which branch a
+// subject is, and asking vault-api for a page to learn whether one exists would
+// turn a miss into an outage. Everything the pages *contain* — `page_type` and
+// the declared members — is read through the injected reader.
+func ResolveSubject(ctx context.Context, pages PageReader, vault, subject string) (
 	branch string, members []string, err error,
 ) {
 	// The subject is joined straight into a vault path and then STAT-ED and READ,
@@ -64,7 +69,7 @@ func ResolveSubject(ctx context.Context, vault, subject string) (
 	goalPath := filepath.Join(vault, "24 Goals", subject+".md")
 	topicPath := filepath.Join(vault, "23 Topics", subject+".md")
 	isGoal := fileExists(goalPath)
-	isTopic := fileExists(topicPath) && pageTypeOf(topicPath) == "topic"
+	isTopic := fileExists(topicPath) && pageTypeOf(ctx, pages, subject) == "topic"
 	if isGoal && isTopic {
 		return "", nil, errors.Errorf(ctx,
 			"ambiguous subject: both %s and %s resolve", goalPath, topicPath)
@@ -73,7 +78,7 @@ func ResolveSubject(ctx context.Context, vault, subject string) (
 		return "goal", []string{subject}, nil
 	}
 	if isTopic {
-		members, err := DeclaredMembers(topicPath)
+		members, err := DeclaredMembers(ctx, pages, subject)
 		if err != nil {
 			return "", nil, err
 		}
@@ -138,16 +143,19 @@ func admits(memberSet map[string]bool, task Task) bool {
 }
 
 // pageTypeOf returns the page's `page_type:` frontmatter value, or "".
-func pageTypeOf(path string) string {
-	raw, err := os.ReadFile(path)
+//
+// Read through vault-api rather than from disk: ResolveSubject reaches this on
+// every topic sweep, so while it opened the file no sweep could report a clean
+// read set.
+func pageTypeOf(ctx context.Context, pages PageReader, subject string) string {
+	if pages == nil {
+		return ""
+	}
+	doc, err := pages.Page(ctx, "topic", subject)
 	if err != nil {
 		return ""
 	}
-	fm, ok := SplitFrontmatter(string(raw))
-	if !ok {
-		return ""
-	}
-	return FMScalar(fm, "page_type")
+	return scalarString(doc.Frontmatter["page_type"])
 }
 
 // fileExists reports whether a path exists, treating any error as absent.

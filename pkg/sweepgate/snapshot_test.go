@@ -23,21 +23,21 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	ctx := context.Background()
 
 	ginkgo.It("resolves the topic subject to its declared members", func() {
-		branch, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
+		branch, members, err := ResolveSubject(ctx, diskPages{fixtureVault()}, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(branch).To(gomega.Equal("topic"))
 		gomega.Expect(members).To(gomega.Equal([]string{"Parity Goal"}))
 	})
 
 	ginkgo.It("resolves the goal subject by folder alone", func() {
-		branch, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Goal")
+		branch, members, err := ResolveSubject(ctx, diskPages{fixtureVault()}, fixtureVault(), "Parity Goal")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(branch).To(gomega.Equal("goal"))
 		gomega.Expect(members).To(gomega.Equal([]string{"Parity Goal"}))
 	})
 
 	ginkgo.It("returns exactly the expected tracked names, sorted", func() {
-		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
+		_, members, err := ResolveSubject(ctx, diskPages{fixtureVault()}, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -62,7 +62,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	})
 
 	ginkgo.It("lists a multi-goal task once", func() {
-		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
+		_, members, err := ResolveSubject(ctx, diskPages{fixtureVault()}, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	})
 
 	ginkgo.It("keeps the untracked-goal control out of the set", func() {
-		_, members, err := ResolveSubject(ctx, fixtureVault(), "Parity Topic")
+		_, members, err := ResolveSubject(ctx, diskPages{fixtureVault()}, fixtureVault(), "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		tasks, err := ResolveTracked(ctx, fixtureVault(), members)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -101,14 +101,15 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 		gomega.Expect(os.WriteFile(goal, []byte("---\n---\n"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(topic, []byte("---\npage_type: topic\n---\n"), 0o600)).
 			To(gomega.Succeed())
-		_, _, err := ResolveSubject(ctx, vault, "Both")
+		_, _, err := ResolveSubject(ctx, diskPages{vault}, vault, "Both")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring(goal))
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring(topic))
 	})
 
 	ginkgo.It("refuses a subject that resolves no page", func() {
-		_, _, err := ResolveSubject(ctx, ginkgo.GinkgoT().TempDir(), "Missing")
+		vault := ginkgo.GinkgoT().TempDir()
+		_, _, err := ResolveSubject(ctx, diskPages{vault}, vault, "Missing")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
@@ -123,7 +124,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 		topic := filepath.Join(vault, "23 Topics", "Untyped.md")
 		gomega.Expect(os.WriteFile(topic, []byte("---\nstatus: in_progress\n---\n"), 0o600)).
 			To(gomega.Succeed())
-		_, _, err := ResolveSubject(ctx, vault, "Untyped")
+		_, _, err := ResolveSubject(ctx, diskPages{vault}, vault, "Untyped")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no subject page"))
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("Untyped"))
@@ -138,7 +139,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 		topic := filepath.Join(vault, "23 Topics", "Typed.md")
 		gomega.Expect(os.WriteFile(topic, []byte("---\npage_type: topic\n---\n\n## Goals\n"), 0o600)).
 			To(gomega.Succeed())
-		branch, _, err := ResolveSubject(ctx, vault, "Typed")
+		branch, _, err := ResolveSubject(ctx, diskPages{vault}, vault, "Typed")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(branch).To(gomega.Equal("topic"))
 	})
@@ -158,7 +159,7 @@ var _ = ginkgo.Describe("resolves the tracked set from a fixture vault", func() 
 	})
 
 	ginkgo.It("composes the snapshotter", func() {
-		snapshotter := NewVaultSnapshotter(Config{Vault: fixtureVault()})
+		snapshotter := NewVaultSnapshotter(Config{Vault: fixtureVault(), Pages: diskPages{fixtureVault()}})
 		snapshot, err := snapshotter.Snapshot(ctx, "Parity Topic")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(snapshot.Branch).To(gomega.Equal("topic"))

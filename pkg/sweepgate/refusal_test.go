@@ -22,11 +22,13 @@ import (
 
 var _ = ginkgo.Describe("refuses a topic page with no Goals section", func() {
 	ginkgo.It("refuses a topic page with no Goals section", func() {
-		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "Empty.md")
-		gomega.Expect(os.WriteFile(path, []byte(
-			"---\npage_type: topic\n---\n# Empty\n\nNo goals here.\n"), 0o600)).
+		vault := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.MkdirAll(filepath.Join(vault, "23 Topics"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(vault, "23 Topics", "Empty.md"), []byte(
+				"---\npage_type: topic\n---\n# Empty\n\nNo goals here.\n"), 0o600)).
 			To(gomega.Succeed())
-		members, err := DeclaredMembers(path)
+		members, err := DeclaredMembers(context.Background(), diskPages{vault}, "Empty")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no `## Goals` section"))
 		gomega.Expect(members).To(gomega.BeNil())

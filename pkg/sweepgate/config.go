@@ -106,7 +106,15 @@ type Config struct {
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.
-	Source           Snapshotter
+	Source Snapshotter
+	// Pages reads goal and topic pages through vault-api.
+	//
+	// The sweep gate's only remaining disk reads of `24 Goals/` and `23 Topics/`
+	// are the two `fileExists` stats in ResolveSubject, which stay: a stat names
+	// which branch a subject is, and asking vault-api for a page to learn whether
+	// it exists would turn a miss into an outage. Nil means "no reader wired", so
+	// a one-shot test drives a mode without a vault and every page renders empty.
+	Pages            PageReader
 	StateDir         string
 	SettledDir       string
 	FeedDir          string

@@ -19,7 +19,7 @@ import (
 // class has taken twice before (Python 2026-11-02, #1226).
 var _ = ginkgo.Describe("regression: doubled-apostrophe goals are admitted", func() {
 	ginkgo.It("finds a task whose goals row uses YAML's doubled apostrophe", func() {
-		cfg := Config{Vault: filepath.Join("..", "..", "testdata", "sweepgate", "apostrophe")}
+		cfg := Config{Vault: filepath.Join("..", "..", "testdata", "sweepgate", "apostrophe"), Pages: diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "apostrophe")}}
 		snapshot, err := NewVaultSnapshotter(cfg).Snapshot(
 			context.Background(), "The Fleet's Deterministic Python Jobs")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
