@@ -307,6 +307,10 @@ func tabActivityFor(in TabRecordInputs, question *ObservedQuestion) ObservedActi
 			}
 			return activity
 		}
+		// The file is present but its word is unrecognised. Only SessionEnd removes
+		// the file, so a present file proves the session is alive — this is never
+		// `exited`. `busy` is the live word that does not claim a finished turn.
+		return ObservedActivityBusy
 	}
 	if in.WasTracked {
 		return ObservedActivityExited

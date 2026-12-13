@@ -99,6 +99,17 @@ var _ = ginkgo.Describe("BuildTabObservedRecord", func() {
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityExited))
 	})
 
+	ginkgo.It("reads busy, never exited, when a present activity file carries an unknown word", func() {
+		// ⚠️ Only SessionEnd removes the file, so a present file proves the session
+		// is alive. An unrecognised state must not read as `exited` just because the
+		// writer saw the session before.
+		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+			Heartbeat:  &TabHeartbeat{State: "something-new"},
+			WasTracked: true,
+		})
+		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
+	})
+
 	ginkgo.It("reads starting for a tab never seen before", func() {
 		record := BuildTabObservedRecord("sid-1", TabRecordInputs{})
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityStarting))

@@ -671,10 +671,10 @@ func newFlaggedTick(
 		// restart-spanning, so it is reported in its own class rather than as
 		// could-continue latency that includes the restart.
 		ProcessStart: now.Now().Time(),
-		Open:       open,
-		Reopener:   reopener,
-		Caps:       caps,
-		Chain:      pkg.NewRegistryChainProbe(registry),
+		Open:         open,
+		Reopener:     reopener,
+		Caps:         caps,
+		Chain:        pkg.NewRegistryChainProbe(registry),
 		// The same registry, read once per tick, answers whether a no-session
 		// task row's spawn is still live — so the recently-spawned guard ends
 		// when the spawn it protects is gone instead of holding the row for the
@@ -827,7 +827,7 @@ func startHeartbeatPoster(
 	ledger pkg.LedgerReader,
 	heartbeatInterval time.Duration,
 	supervisor pkg.Supervisor,
-	tabRecords bool,
+	tabRecords pkg.TabRecordOwner,
 ) {
 	// The lookup is what stops the poster stamping a constant `idle` over a
 	// headless child whose real state the session record carries. It is a type
@@ -838,11 +838,11 @@ func startHeartbeatPoster(
 		opts = append(opts, pkg.WithHeadlessLookup(lookup))
 	}
 	// A tab's activity is written to the session record by the tab arm below, so
-	// the poster must not also stamp it with a constant `idle`. Passed only when
-	// the tab writer actually started: without a writer, the heartbeat row is a
-	// tab's only published state.
-	if tabRecords {
-		opts = append(opts, pkg.WithTabRecords())
+	// the poster must not also stamp it with a constant `idle`. The writer is
+	// passed as the ownership predicate, so the poster skips only a tab whose
+	// token bind actually succeeded — a failed bind leaves the tab stamped.
+	if tabRecords != nil {
+		opts = append(opts, pkg.WithTabRecords(tabRecords))
 	}
 	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
@@ -854,19 +854,19 @@ func startHeartbeatPoster(
 
 // startTabRecordWriter starts the tab arm of the session-record writer.
 //
-// It returns false when there is no attention-controller endpoint to post to,
-// which is also the signal the heartbeat poster reads: with no tab writer the
-// poster must keep stamping tabs, because the heartbeat row is then their only
-// published state.
+// It returns the writer as the poster's ownership predicate, or nil when there is
+// no attention-controller endpoint to post to — which is also the signal the
+// heartbeat poster reads: with no tab writer the poster must keep stamping tabs,
+// because the heartbeat row is then their only published state.
 func startTabRecordWriter(
 	ctx context.Context,
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
 	attentionURL string,
-) bool {
+) pkg.TabRecordOwner {
 	writer := sessionRecordWriter(attentionURL)
 	if writer == nil {
-		return false
+		return nil
 	}
 	var headless pkg.HeadlessSessionLookup
 	if lookup, ok := supervisor.(pkg.HeadlessSessionLookup); ok {
@@ -884,7 +884,7 @@ func startTabRecordWriter(
 			log.Printf("tab record writer stopped: %v", err)
 		}
 	}()
-	return true
+	return tabWriter
 }
 
 // startDaemonJobs launches the background goroutines that have no HTTP surface.

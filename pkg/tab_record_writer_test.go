@@ -6,7 +6,9 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -160,7 +162,7 @@ type fakeHeadless map[string]bool
 func (f fakeHeadless) Headless(_ context.Context, sessionID string) bool { return f[sessionID] }
 
 var _ = ginkgo.Describe("HeartbeatPoster with tab records", func() {
-	ginkgo.It("stops stamping an interactive tab and keeps stamping a headless child", func() {
+	ginkgo.It("stops stamping an interactive tab the writer owns and keeps stamping a headless child", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntryNamed(dir, "tab", registryFile{
 			PID: os.Getpid(), SessionID: "tab-1", Status: "idle", Entrypoint: "cli",
@@ -171,7 +173,7 @@ var _ = ginkgo.Describe("HeartbeatPoster with tab records", func() {
 
 		client := &recordingHeartbeatClient{seen: make(chan struct{}, 8)}
 		poster := NewHeartbeatPoster(
-			NewSessionRegistry(dir), client, nil, time.Hour, WithTabRecords(),
+			NewSessionRegistry(dir), client, nil, time.Hour, WithTabRecords(fakeTabOwner{"tab-1": true}),
 		)
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -187,5 +189,133 @@ var _ = ginkgo.Describe("HeartbeatPoster with tab records", func() {
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("keeps stamping a tab whose record bind has not succeeded", func() {
+		// ⚠️ The defect this covers: skipping on the entrypoint alone would leave a
+		// tab invisible to BOTH paths when its token bind failed — the writer posts
+		// nothing (no token) and the poster stamps nothing (skipped). The poster
+		// must skip only a tab the writer actually owns.
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntryNamed(dir, "tab", registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "idle", Entrypoint: "cli",
+		})
+
+		client := &recordingHeartbeatClient{seen: make(chan struct{}, 8)}
+		poster := NewHeartbeatPoster(
+			NewSessionRegistry(dir), client, nil, time.Hour, WithTabRecords(fakeTabOwner{}),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- poster.Run(ctx) }()
+
+		gomega.Eventually(func() []HeartbeatRow {
+			return client.snapshot()
+		}, time.Second, 5*time.Millisecond).Should(gomega.HaveLen(1))
+		gomega.Expect(client.snapshot()[0].SessionID).To(gomega.Equal("tab-1"))
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+})
+
+// fakeTabOwner answers Owns for a fixed set.
+type fakeTabOwner map[string]bool
+
+func (f fakeTabOwner) Owns(sessionID string) bool { return f[sessionID] }
+
+var _ = ginkgo.Describe("TabRecordWriter.Owns", func() {
+	ginkgo.It("is false until the token bind succeeds, then true", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json", `{"state":"busy"}`)
+
+		bound := false
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil,
+			&recordingRecordWriter{seen: make(chan struct{}, 8)},
+			func(context.Context, string) (string, error) {
+				if !bound {
+					return "", stderrors.New("bind failed")
+				}
+				return "tok-1", nil
+			},
+			heartbeatDir, attentionDir,
+		)
+		ctx := context.Background()
+
+		tabWriter.ensure(ctx, "tab-1")
+		gomega.Expect(tabWriter.Owns("tab-1")).To(gomega.BeFalse())
+
+		bound = true
+		tabWriter.ensure(ctx, "tab-1")
+		gomega.Expect(tabWriter.Owns("tab-1")).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("is false for a session the writer never adopted", func() {
+		tabWriter := NewTabRecordWriter(nil, nil, nil, nil, "", "")
+		gomega.Expect(tabWriter.Owns("unknown")).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("readStableTabHookState", func() {
+	stableRead := func() (*TabHeartbeat, bool, *TabOpenItem, *TabCloseLine) {
+		return &TabHeartbeat{State: "busy"}, true, nil, nil
+	}
+
+	ginkgo.It("returns after one read when the signature is stable", func() {
+		calls := 0
+		state := readStableTabHookState(
+			func() string { calls++; return "same" },
+			stableRead,
+		)
+		gomega.Expect(state.signature).To(gomega.Equal("same"))
+		gomega.Expect(state.hasHeartbeat).To(gomega.BeTrue())
+		gomega.Expect(state.heartbeat.State).To(gomega.Equal("busy"))
+		gomega.Expect(calls).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("re-reads and stores the later signature when a write lands during the read", func() {
+		signatures := []string{"before", "after", "after", "after"}
+		index := 0
+		reads := 0
+		state := readStableTabHookState(
+			func() string { s := signatures[index]; index++; return s },
+			func() (*TabHeartbeat, bool, *TabOpenItem, *TabCloseLine) {
+				reads++
+				return &TabHeartbeat{State: "busy"}, true, nil, nil
+			},
+		)
+		gomega.Expect(state.signature).To(gomega.Equal("after"))
+		gomega.Expect(reads).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("stores the last pre-read signature when the files never settle", func() {
+		calls := 0
+		state := readStableTabHookState(
+			func() string { calls++; return strconv.Itoa(calls) },
+			stableRead,
+		)
+		// Attempt 1: before 1, after 2. Attempt 2: before 3, after 4. Attempt 3:
+		// before 5, after 6. The stored signature is the last pre-read value, so
+		// the next poll sees the difference and re-posts.
+		gomega.Expect(state.signature).To(gomega.Equal(strconv.Itoa(2*tabRecordReadAttempts - 1)))
+		gomega.Expect(calls).To(gomega.Equal(2 * tabRecordReadAttempts))
+	})
+
+	ginkgo.It("brackets a real read so the stored signature describes the files", func() {
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json", `{"state":"busy"}`)
+		tabWriter := NewTabRecordWriter(nil, nil, nil, nil, heartbeatDir, attentionDir)
+		state := tabWriter.readTabHookState("tab-1")
+		gomega.Expect(state.heartbeat).NotTo(gomega.BeNil())
+		gomega.Expect(state.heartbeat.State).To(gomega.Equal("busy"))
+		gomega.Expect(state.signature).To(gomega.Equal(tabWriter.signature("tab-1")))
 	})
 })

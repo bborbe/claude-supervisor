@@ -43,6 +43,21 @@ const (
 // not spawn.
 type TabRecordBinder func(ctx context.Context, sessionID string) (string, error)
 
+// TabRecordOwner reports whether the writer owns a session's record — i.e. it has
+// bound a record token and will post that session's record.
+//
+// ⚠️ **The heartbeat poster asks this before it skips a tab.** Skipping on the
+// registry's `entrypoint` alone would make a tab whose bind failed — during an
+// attention-controller outage, or a permanent 401 when the daemon holds no
+// spawner token — invisible to BOTH paths: the tab writer posts nothing (no
+// token) and the poster stamps nothing (skipped). Asking the writer keeps the
+// poster stamping until the bind succeeds, so a tab is never silent.
+type TabRecordOwner interface {
+	// Owns reports whether the writer has bound a record token for the session,
+	// so its record is that session's only published state.
+	Owns(sessionID string) bool
+}
+
 // TabRecordWriter writes a tab session's observed record from its own hook
 // files.
 //
@@ -290,6 +305,18 @@ func (w *TabRecordWriter) trackedIDs() []string {
 	return ids
 }
 
+// Owns reports whether this writer has bound a record token for the session.
+//
+// A session is owned only once its bind SUCCEEDED: a failed bind leaves it
+// unowned, so the heartbeat poster keeps stamping it rather than leaving it
+// invisible to both paths. See TabRecordOwner.
+func (w *TabRecordWriter) Owns(sessionID string) bool {
+	w.mutex.Lock()
+	defer w.mutex.Unlock()
+	tracked, ok := w.sessions[sessionID]
+	return ok && tracked.token != ""
+}
+
 // refresh reads the hook files, derives the record and posts it.
 func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	w.mutex.Lock()
@@ -298,29 +325,88 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	if tracked == nil || tracked.token == "" {
 		return
 	}
-	heartbeat, hasHeartbeat := ReadTabHeartbeat(w.heartbeat, sessionID)
-	open, _ := ReadTabOpenItem(w.attention, sessionID)
-	closeLine, _ := ReadTabLastClose(w.attention, sessionID)
-	signature := w.signature(sessionID)
+	state := w.readTabHookState(sessionID)
 
 	w.mutex.Lock()
 	wasTracked := tracked.heartbeatSeen
-	if hasHeartbeat {
+	if state.hasHeartbeat {
 		tracked.heartbeatSeen = true
 	}
-	tracked.signature = signature
+	tracked.signature = state.signature
 	token := tracked.token
 	w.mutex.Unlock()
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
-		Heartbeat:  heartbeat,
-		Open:       open,
-		Close:      closeLine,
+		Heartbeat:  state.heartbeat,
+		Open:       state.open,
+		Close:      state.close,
 		WasTracked: wasTracked,
 	})
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		log.Printf("WARNING: tab session %s record post failed: %v", sessionID, err)
 	}
+}
+
+// tabRecordReadAttempts bounds the re-read when a hook file changes during the
+// read. A file that keeps changing is left to the next poll: the stored signature
+// then predates the read, so the poll sees the difference and re-posts.
+const tabRecordReadAttempts = 3
+
+// tabHookState is one read of a tab's hook files, with the signature that
+// describes the state it was read from.
+type tabHookState struct {
+	heartbeat    *TabHeartbeat
+	hasHeartbeat bool
+	open         *TabOpenItem
+	close        *TabCloseLine
+	signature    string
+}
+
+// tabHookRead reads a tab's three hook files.
+type tabHookRead func() (
+	heartbeat *TabHeartbeat, hasHeartbeat bool, open *TabOpenItem, closeLine *TabCloseLine,
+)
+
+// readStableTabHookState reads the hook files under a signature that brackets the
+// read.
+//
+// ⚠️ **The signature brackets the read, and that ordering is the fix.** It is
+// taken before the files are read and again after; if a hook wrote a file during
+// the read, the read is repeated, so the posted record and the stored signature
+// describe the same state. Taking the signature only after the read folded a
+// write that landed between the heartbeat read and the stat into the stored
+// signature while leaving it out of the record, and the record then stayed stale
+// until the 30 s re-post.
+func readStableTabHookState(signature func() string, read tabHookRead) tabHookState {
+	var state tabHookState
+	for attempt := 0; attempt < tabRecordReadAttempts; attempt++ {
+		before := signature()
+		heartbeat, hasHeartbeat, open, closeLine := read()
+		state = tabHookState{
+			heartbeat:    heartbeat,
+			hasHeartbeat: hasHeartbeat,
+			open:         open,
+			close:        closeLine,
+			signature:    before,
+		}
+		if signature() == before {
+			return state
+		}
+	}
+	return state
+}
+
+// readTabHookState reads this tab's hook files under a stable signature.
+func (w *TabRecordWriter) readTabHookState(sessionID string) tabHookState {
+	return readStableTabHookState(
+		func() string { return w.signature(sessionID) },
+		func() (*TabHeartbeat, bool, *TabOpenItem, *TabCloseLine) {
+			heartbeat, hasHeartbeat := ReadTabHeartbeat(w.heartbeat, sessionID)
+			open, _ := ReadTabOpenItem(w.attention, sessionID)
+			closeLine, _ := ReadTabLastClose(w.attention, sessionID)
+			return heartbeat, hasHeartbeat, open, closeLine
+		},
+	)
 }
 
 // signature renders the three hook files' existence, size and mtime so a change
