@@ -363,7 +363,8 @@ class MarkerIsTheOneTheResolverReadsTest(Harness):
         self.assertFalse([line for line in lines if line.startswith("stopped ")], lines)
         self.assertTrue(self.marker().exists())
         state = subprocess.run(
-            [sys.executable, str(_SCRIPTS / "manager-liveness.py"), "--state",
+            [os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper",
+             "manager-liveness", "--state",
              "--subject", "A Goal", "--branch", "goal", "--vault", str(self.vault)],
             capture_output=True, text=True, check=False)
         self.assertEqual("STOPPED", state.stdout.split("\t")[0], state.stderr)

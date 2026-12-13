@@ -2200,7 +2200,7 @@ def park_threshold_seconds(topic: str, branch: str) -> tuple:
     """The park cell's staleness threshold — `(seconds, basis, armed)`.
 
     The rule is *"2 x the cadence interval"* (the runbook's wording), and the cadence
-    is the one the manager recorded at its last re-arm: `manager-liveness.py --arm`
+    is the one the manager recorded at its last re-arm: `claude-wrapper manager-liveness --arm`
     writes `<branch>--<slug>.cadence` into THIS directory — the same `STATE_DIR` and
     the same base transform, plus the branch prefix the writer adds. ⚠️ **The prefix
     is not decoration**: a topic and a goal may share a name, so a flat read silently
