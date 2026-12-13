@@ -127,7 +127,7 @@ EXIT_FAILED = 2
 TERMINAL_STATUSES = ("completed", "aborted")
 #: Frontmatter keys whose value churns on every write without changing any reading.
 CHURN_FM_KEYS = ("metrics_sessions", "progress_hash", "updated", "last_updated")
-#: A TASK's `defer_date` is noise for the six skippable readings — none of them renders it
+#: A TASK's `defer_date` is noise for the seven skippable readings — none of them renders it
 #: (`approved-not-started` explicitly does not filter on a future defer; `keeper-census`
 #: reads defer only on a GOAL page, via `flagged-ticks.eligible`). Only `next-focus` reads
 #: it, and `next-focus` always runs, so a task defer move must not fire the gate. A GOAL's
@@ -175,7 +175,7 @@ def _strip_churn(fm: str, keys=CHURN_FM_KEYS) -> str:
     `metrics_sessions` is a multi-line block: its continuation lines are indented (or
     start `- `), so a key change ends the block. Everything else is kept, which is what
     makes this conservative — an unexpected key changing fires the gate rather than
-    slipping past it. `keys` lets the task term drop `defer_date` (noise for the six)
+    slipping past it. `keys` lets the task term drop `defer_date` (noise for the seven)
     while the page term keeps it (a real `keeper-census` input on a goal page).
     """
     out: list[str] = []
