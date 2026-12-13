@@ -350,14 +350,18 @@ func BuildTree(
 // Closed are the verdicts that count as a successful close.
 var Closed = map[string]bool{"closed": true, "would-close": true, "unanchored-closed": true}
 
+// VerdictToken is the type of a teardown verdict constant, so a token is not a bare string a
+// caller can typo.
+type VerdictToken string
+
 // KeptVerdict is a row left up on purpose: shared with a parent outside this park that is still
 // active. It is not a failure, and it must not block the tiers above it.
-const KeptVerdict = "kept"
+const KeptVerdict VerdictToken = "kept"
 
 // Settled are the verdicts that leave nothing blocking: a close, a would-close, or a deliberate
 // keep.
 func Settled(verdict string) bool {
-	return Closed[verdict] || verdict == KeptVerdict
+	return Closed[verdict] || verdict == string(KeptVerdict)
 }
 
 // Result is one row of the teardown's report.
@@ -397,7 +401,7 @@ func Teardown(
 		if keep[row.Page] {
 			results = append(results, Result{
 				SessionID: row.SessionID, Tier: row.Kind, Page: row.Page,
-				Verdict: KeptVerdict, Detail: "kept — shared with another parent",
+				Verdict: string(KeptVerdict), Detail: "kept — shared with another parent",
 			})
 			continue
 		}

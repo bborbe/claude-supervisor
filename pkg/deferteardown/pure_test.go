@@ -331,12 +331,12 @@ var _ = ginkgo.Describe("the teardown", func() {
 		for _, r := range got {
 			bySID[r.SessionID] = r
 		}
-		gomega.Expect(bySID["w1"].Verdict).To(gomega.Equal(deferteardown.KeptVerdict),
+		gomega.Expect(bySID["w1"].Verdict).To(gomega.Equal(string(deferteardown.KeptVerdict)),
 			"a row shared with an active parent outside this park stays up")
 		gomega.Expect(bySID["g1"].Verdict).To(gomega.Equal("closed"),
 			"a kept worker must not block the manager above it")
 		gomega.Expect(bySID["t1"].Verdict).To(gomega.Equal("closed"))
-		gomega.Expect(deferteardown.Settled(deferteardown.KeptVerdict)).To(gomega.BeTrue(),
+		gomega.Expect(deferteardown.Settled(string(deferteardown.KeptVerdict))).To(gomega.BeTrue(),
 			"a deliberate keep is not a blocking result")
 	})
 })
