@@ -29,7 +29,11 @@ import unittest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(_HERE))
 STEP = os.path.join(REPO, "commands", "steps", "round-liveness.md")
-LIVENESS = os.path.join(REPO, "scripts", "manager-liveness.py")
+
+
+def _wrapper():
+    """The built binary `make test` exports; the Python script it replaces is deleted."""
+    return os.environ.get("CLAUDE_WRAPPER_BIN") or "claude-wrapper"
 
 FULL = "Several Clusters and the Mac Write One Vault"
 ARMED = "ARM-CALLED"
@@ -53,8 +57,6 @@ class RoundLivenessStep(unittest.TestCase):
         open(os.path.join(self.vault, "24 Goals", FULL + ".md"), "w").close()
         self.plugin = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.plugin, True)
-        os.makedirs(os.path.join(self.plugin, "scripts"))
-        os.symlink(LIVENESS, os.path.join(self.plugin, "scripts", "manager-liveness.py"))
         # Isolate the gate heartbeat AND the transcript read, so a live gate loop or the
         # runner's own session on the host cannot change what a case here reads.
         self.gate_dir = tempfile.mkdtemp()
@@ -71,8 +73,8 @@ class RoundLivenessStep(unittest.TestCase):
         }
 
     def liveness(self, *argv):
-        subprocess.run([sys.executable, LIVENESS, *argv], env=self.env(), check=True,
-                       capture_output=True)
+        subprocess.run([_wrapper(), "manager-liveness", *argv], env=self.env(),
+                       check=True, capture_output=True)
 
     def arm_old(self, age=5000):
         """Arm, then move the cadence back so it is past any limit."""
@@ -155,7 +157,7 @@ class RoundLivenessStep(unittest.TestCase):
 
     def state(self, subject: str, branch: str) -> str:
         done = subprocess.run(
-            [sys.executable, LIVENESS, "--state", "--subject", subject,
+            [_wrapper(), "manager-liveness", "--state", "--subject", subject,
              "--branch", branch, "--vault", self.vault],
             env=self.env(), capture_output=True, text=True, check=True,
         )
