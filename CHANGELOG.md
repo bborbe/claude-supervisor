@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.484.1
 
 - fix: **the keep-alive restart act defers on a busy composer and a later tick drains it, so `result=restarted` becomes reachable.** The act previously wrapped both pane failures (`pkg/tab.go:552` send/confirm exhaustion, `:584` composer wait) into a terminal `result=error`; it now returns a typed `ComposerBusyError`, `performAct` maps it to `result=deferred reason=composer-busy` and enqueues a `PendingRecord{Kind: restart-deferral}` (keyed distinctly so it cannot overwrite a pending resume record), and a new PreStep `DrainRestartDeferrals` re-attempts the restart on a later tick, logs `action=drain-pending result=restarted id=<uuid>`, and removes the record — refreshing `CreatedAt` while the composer stays busy and dropping it after 45 min only if never re-attempted. `KeepaliveResultDeferred` joins the closed set, `KeepaliveEffects` and `requiresSessionID`. Change set: `pkg/keepalive.go`, `pkg/keepalive_act.go`, `pkg/tab.go`, `pkg/keepalive_lapsed_manager.go`, `pkg/keepalive_pending_record.go`, `main_keepalive.go`, `pkg/keepalive_lapsed_manager_test.go`. Task: 3bd43e28-ce19-42b6-91b9-61b0240e927a
 
