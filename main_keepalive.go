@@ -5,7 +5,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"log"
@@ -406,17 +405,17 @@ func newKeepaliveProcedures(
 			// retried: the open endpoint refuses it, and a refused resume aborts the
 			// whole scan (head-of-line).
 			Release: pkg.NewParkEventRelease(parkEventRunner()),
-			Resume:  newDueParkResume(filtered, act),
+			Resume:  newDueParkResume(keepaliveVaultAPI, filtered, act),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
 		},
 		&pkg.StoodDownCloseProcedure{
-			Marker: newStoodDownMarker(registry, filtered),
+			Marker: newStoodDownMarker(registry, keepaliveVaultAPI, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), filtered),
+			Rows: newStalledTabRows(keepaliveScript("stalled-tab-restart.py"), keepaliveVaultAPI, filtered),
 		},
 	}
 }
@@ -798,17 +797,23 @@ func newDecisionParkDecide(filtered []pkg.Vault, base string, now libtime.Curren
 	}
 }
 
-// newDueParkResume opens a due task by name, resolving its vault by first hit
-// (the tasks dir resolved per vault via resolve-folders).
-func newDueParkResume(filtered []pkg.Vault, act func(context.Context, string, pkg.LapsedManagerDecision) error) func(context.Context, string) error {
-	folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), "tasks_dir")
+// newDueParkResume opens a due task by name, resolving its vault by first hit.
+//
+// The lookup is the vault-api index's, not a per-vault `os.Stat`: the index already
+// knows which folder a page lives in, so the `resolve-folders.py` seam this used is
+// no longer part of the answer.
+func newDueParkResume(
+	pages pkg.VaultTaskRows,
+	filtered []pkg.Vault,
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+) func(context.Context, string) error {
 	return func(ctx context.Context, task string) error {
 		for _, vault := range filtered {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			_, found, err := pkg.RowByTitle(ctx, pages, "task", vault.Name, task)
+			if err != nil {
 				continue
 			}
-			if _, statErr := os.Stat(filepath.Join(dir, task+".md")); statErr == nil {
+			if found {
 				return act(ctx, "resume", pkg.LapsedManagerDecision{Verdict: "resume", Vault: vault.Name, Name: task})
 			}
 		}
@@ -846,7 +851,11 @@ func newParkNudges(filtered []pkg.Vault) func(context.Context) ([]pkg.ParkNudge,
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its
 // page's claude_session_id and confirmed live.
-func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func(context.Context) (string, bool, error) {
+func newStoodDownMarker(
+	registry pkg.SessionRegistry,
+	pages pkg.VaultScopedTaskLister,
+	filtered []pkg.Vault,
+) func(context.Context) (string, bool, error) {
 	candidates := func(ctx context.Context) ([]pkg.StoodDownCandidate, error) {
 		out, _, runErr := managerLivenessRunner()(ctx, "--stood-down-past", "60")
 		if runErr != nil {
@@ -857,7 +866,7 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 	sessionFor := func(ctx context.Context, base string) (string, error) {
 		for _, vault := range filtered {
 			for _, kind := range []string{pkg.OpenKindGoal, pkg.OpenKindTopic} {
-				page := pkg.ReadOpenPage(ctx, vault, kind, base)
+				page := pkg.ReadOpenPage(ctx, pages, vault, kind, base)
 				if page.Found && page.ReadErr == nil {
 					return page.Fields["claude_session_id"], nil
 				}
@@ -891,6 +900,7 @@ func newStoodDownMarker(registry pkg.SessionRegistry, filtered []pkg.Vault) func
 // the script's answered path is the only call site that carries it.
 func newStalledTabRows(
 	run pkg.KeepaliveScriptRunner,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 ) func(context.Context) ([]pkg.StalledTab, error) {
 	return func(ctx context.Context) ([]pkg.StalledTab, error) {
@@ -900,7 +910,7 @@ func newStalledTabRows(
 		}
 		rows := make([]pkg.StalledTab, 0, len(sessions))
 		for _, sessionID := range sortedKeys(sessions) {
-			rows = append(rows, stalledRowsForSession(ctx, run, vaults, sessionID, sessions[sessionID])...)
+			rows = append(rows, stalledRowsForSession(ctx, run, pages, vaults, sessionID, sessions[sessionID])...)
 		}
 		return rows, nil
 	}
@@ -949,50 +959,12 @@ func sortedKeys(sessions map[string]fleetSnapshotRow) []string {
 	return keys
 }
 
-// isManagerPage reports whether path is a goal or topic page, which is never a
-// restart candidate: restart-worker.py refuses busy-target, so a card for one is
-// noise about a session nobody would restart.
-func isManagerPage(path string) bool {
-	switch pageTypeOf(path) {
-	case "goal", "topic":
-		return true
-	}
-	switch filepath.Base(filepath.Dir(path)) {
-	case "22 Topics", "23 Topics", "23 Goals", "24 Goals":
-		return true
-	}
-	return false
-}
-
-// pageTypeOf reads a page's `page_type` frontmatter, or "" when it carries none.
-func pageTypeOf(path string) string {
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
-		return ""
-	}
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "---" {
-			return ""
-		}
-		if strings.HasPrefix(line, "page_type:") {
-			value := strings.TrimSpace(strings.TrimPrefix(line, "page_type:"))
-			return strings.ToLower(strings.Trim(value, "\"'"))
-		}
-	}
-	return ""
-}
-
 // stalledRowsForSession returns one row per verdict for a single snapshot entry, or
 // a single `cannot-tell` row when the script or its output could not be read.
 func stalledRowsForSession(
 	ctx context.Context,
 	run pkg.KeepaliveScriptRunner,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 	sessionID string,
 	row fleetSnapshotRow,
@@ -1003,16 +975,19 @@ func stalledRowsForSession(
 	// ⚠️ The snapshot stores `task_file` as a BARE PAGE NAME with no directory and no
 	// `.md` (measured 2026-11-20: 3199 of 3248 rows, and the row carries no path
 	// field at all). `filepath.Dir` on it yields "." — which made both manager-page
-	// exclusions dead code and passed `--dir .` to the script. The path must be
+	// exclusions dead code and passed `--dir .` to the script. The page must be
 	// RESOLVED by name across the configured vaults first.
-	pagePath, vaultName, found := resolveStalledPagePath(ctx, vaults, row.TaskFile)
-	if !found || isManagerPage(pagePath) {
+	page, kind, vaultName, found := resolveStalledPage(ctx, pages, vaults, row.TaskFile)
+	if !found || kind != "task" {
+		// A goal or topic page is never a restart candidate: restart-worker.py
+		// refuses busy-target, so a card for one is noise about a session nobody
+		// would restart.
 		return nil
 	}
-	task := strings.TrimSuffix(filepath.Base(pagePath), ".md")
+	task := strings.TrimSpace(page.Title)
 	undecidable := []pkg.StalledTab{{SessionID: sessionID, Task: task, Verdict: "cannot-tell"}}
 	out, _, runErr := run(ctx,
-		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(pagePath),
+		"--vault", vaultName, "--task", task, "--dir", filepath.Dir(page.Path),
 		"--session-id", sessionID, "--stall-count", strconv.Itoa(row.StallCount),
 		"--dry-run",
 	)
@@ -1031,30 +1006,36 @@ func stalledRowsForSession(
 	return parsed
 }
 
-// resolveStalledPagePath finds `<name>.md` across the configured vaults' task, goal
-// and topic folders and returns the page's full path with its vault name.
+// resolveStalledPage finds `<name>` across the configured vaults, tasks first and
+// then goals and topics, and returns the row it matched with its kind and vault.
 //
-// The folder resolution goes through the same `resolve-folders.py` seam the listers
-// use, so a renamed vault folder is honoured rather than guessed at. A name that
-// resolves nowhere returns found=false and the row is skipped — acting on an
-// unresolved page would pass `--dir .` again, which is the defect this replaces.
-func resolveStalledPagePath(
+// The kind order mirrors the folder order this replaces (`tasks_dir`, `goals_dir`,
+// `topics_dir`), so a name carried by both a task and a goal still resolves to the
+// task. The KIND is returned rather than derived from the path afterwards: it is
+// what tells the caller a match is a manager page, and deriving it from a folder
+// name was the guess that missed a page living anywhere else.
+//
+// A name that resolves nowhere returns found=false and the row is skipped — acting
+// on an unresolved page would pass `--dir .` again, which is the defect this
+// replaces.
+func resolveStalledPage(
 	ctx context.Context,
+	pages pkg.VaultTaskRows,
 	vaults []pkg.Vault,
 	name string,
-) (path string, vaultName string, found bool) {
-	for _, require := range []string{"tasks_dir", "goals_dir", "topics_dir"} {
-		folderFor := pkg.NewKeepaliveFolderFor(resolveFoldersRunner(), require)
+) (pkg.VaultAPIRow, string, string, bool) {
+	for _, kind := range []string{"task", "goal", "topic"} {
 		for _, vault := range vaults {
-			dir, err := folderFor(ctx, vault)
-			if err != nil || dir == "" {
+			row, found, err := pkg.RowByTitle(ctx, pages, kind, vault.Name, name)
+			if err != nil {
+				// An outage is "cannot tell", not "no page": the caller skips the row
+				// rather than reporting a stale tab as healthy.
 				continue
 			}
-			candidate := filepath.Join(dir, name+".md")
-			if _, statErr := os.Stat(candidate); statErr == nil {
-				return candidate, vault.Name, true
+			if found {
+				return row, kind, vault.Name, true
 			}
 		}
 	}
-	return "", "", false
+	return pkg.VaultAPIRow{}, "", "", false
 }

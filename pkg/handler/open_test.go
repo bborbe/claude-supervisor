@@ -241,6 +241,7 @@ func (openFakeRoster) Get(context.Context, string) (*pkg.AgentRow, error) {
 // openTestFixture wires a real OpenSurface over handler-local fakes.
 type openTestFixture struct {
 	dir       string
+	pages     *openFakePages
 	vaults    *openFakeVaults
 	registry  *openFakeRegistry
 	panes     *openFakePanes
@@ -265,6 +266,7 @@ func newOpenTestFixture(dir string) *openTestFixture {
 	}
 	f := &openTestFixture{
 		dir:      dir,
+		pages:    &openFakePages{dir: dir},
 		vaults:   &openFakeVaults{vaults: []pkg.Vault{vault}},
 		registry: &openFakeRegistry{},
 		panes:    &openFakePanes{panes: map[int]string{}},
@@ -284,6 +286,7 @@ func newOpenTestFixture(dir string) *openTestFixture {
 	f.surface = &pkg.OpenSurface{
 		Executor: pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
 			Vaults:    f.vaults,
+			Pages:     f.pages,
 			Registry:  f.registry,
 			Panes:     f.panes,
 			RoleMap:   f.roleMap,
@@ -315,6 +318,108 @@ func writeOpenTestPage(dir, name string, frontmatter ...string) {
 	Expect(os.WriteFile(
 		filepath.Join(dir, openTestTaskFolder, name+".md"), []byte(body), 0o644,
 	)).To(Succeed())
+}
+
+// openFakePages stands in for vault-api's vault-scoped list and record endpoints.
+//
+// It serves the pages the fixture writes, so a spec keeps authoring its fixture as
+// a vault on disk while the executor reads it through the client interface — the
+// production route. `override` replaces a kind's rows outright, which is how a
+// spec makes the index disagree with the disk.
+type openFakePages struct {
+	dir      string
+	override map[string][]pkg.VaultAPIRow
+	err      error
+}
+
+func (p *openFakePages) ListVault(
+	_ context.Context,
+	kind, _ string,
+) ([]pkg.VaultAPIRow, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	if rows, ok := p.override[kind]; ok {
+		return rows, nil
+	}
+	dir, ok := openTestFolderFor(kind)
+	if !ok {
+		return nil, nil
+	}
+	entries, readErr := os.ReadDir(filepath.Join(p.dir, dir))
+	if readErr != nil {
+		return nil, nil
+	}
+	rows := make([]pkg.VaultAPIRow, 0, len(entries))
+	for _, entry := range entries {
+		title := strings.TrimSuffix(entry.Name(), ".md")
+		if title == entry.Name() {
+			continue
+		}
+		rows = append(rows, pkg.VaultAPIRow{ID: title, Title: title, Vault: "v1", Path: entry.Name()})
+	}
+	return rows, nil
+}
+
+func (p *openFakePages) Page(
+	_ context.Context,
+	kind, id string,
+) (pkg.VaultAPIPage, error) {
+	if p.err != nil {
+		return pkg.VaultAPIPage{}, p.err
+	}
+	dir, ok := openTestFolderFor(kind)
+	if !ok {
+		return pkg.VaultAPIPage{}, nil
+	}
+	raw, readErr := os.ReadFile(filepath.Join(p.dir, dir, id+".md"))
+	if readErr != nil {
+		return pkg.VaultAPIPage{}, nil
+	}
+	return pkg.VaultAPIPage{Frontmatter: openTestFrontmatter(string(raw))}, nil
+}
+
+// openTestFolderFor maps a row kind to the folder a fixture page lives in.
+func openTestFolderFor(kind string) (string, bool) {
+	switch kind {
+	case "task":
+		return openTestTaskFolder, true
+	case "goal":
+		return "24 Goals", true
+	case "topic":
+		return "23 Topics", true
+	}
+	return "", false
+}
+
+// openTestFrontmatter parses the fixture's own frontmatter block into the typed
+// map the record endpoint serves. Deliberately small: it reads the scalar lines a
+// spec writes, not a general YAML document.
+func openTestFrontmatter(raw string) map[string]any {
+	fields := map[string]any{}
+	lines := strings.Split(raw, "\n")
+	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "---" {
+		return fields
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(line) != strings.TrimSpace(line) {
+			continue
+		}
+		trimmed := strings.Trim(strings.TrimSpace(value), `"'`)
+		switch trimmed {
+		case "true":
+			fields[strings.TrimSpace(key)] = true
+		case "false":
+			fields[strings.TrimSpace(key)] = false
+		default:
+			fields[strings.TrimSpace(key)] = trimmed
+		}
+	}
+	return fields
 }
 
 // openTestRequest builds a POST /api/1.0/open request with the loopback host,

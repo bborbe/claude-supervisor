@@ -1487,13 +1487,13 @@ func newRosterServer(
 		// CLOSED — an unreadable index must never authorise a resume it could not
 		// verify — so it is wired here, once, for the whole fleet face.
 		VaultAPI: vaultAPI,
-		Decider:    decider,
-		Board:      board, // closes a settled answer's card
+		Decider:  decider,
+		Board:    board, // closes a settled answer's card
 		// The store's open set, unioned into pending_permissions so a park held
 		// by another daemon still lists. Cached briefly — a manager polls this.
 		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
-		A2A:        a2aManager,
-		Spawner:    tabSpawner,
+		A2A:       a2aManager,
+		Spawner:   tabSpawner,
 		// The operator's spawn mode: SUPERVISOR_SPAWN_MODE, then `spawn.mode` in
 		// ~/.config/claude-supervisor/config.json. Without it every spawn that
 		// omits `interactive` opens a tab regardless of the configured mode.
@@ -1571,6 +1571,7 @@ func mountOpenSurface(
 	)
 	executor := pkg.NewOpenExecutor(pkg.OpenExecutorDeps{
 		Vaults:          vaults,
+		Pages:           pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		OwnVault:        rosterServer.OwnVault,
 		Registry:        registry,
 		Panes:           pkg.NewWeztermPaneJoiner(""),
@@ -1687,7 +1688,11 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
+		Subject: pkg.NewSubjectStateReaderWithPages(
+			"", "", newVaultAPILister(),
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			now,
+		),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

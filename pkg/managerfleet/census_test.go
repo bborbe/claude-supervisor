@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -40,13 +41,66 @@ func (f fixedVaults) List(context.Context) ([]pkg.Vault, error) {
 
 // fleet is one temp machine: a session registry, the manager registrations, the
 // sweep gate's state directory and one vault. Every store is a real directory
-// read by the real readers.
+// read by the real readers; the subject pages are ALSO registered in a fake
+// vault-api index, because the census reads a subject's fields from the index now.
 type fleet struct {
 	sessions      string
 	workerManager string
 	state         string
 	vault         string
 	base          sweepgate.Config
+	// rows is the fake vault-api index. Every page the fixture writes is registered
+	// here too, so a spec's page and its index row agree — unless the spec overrides
+	// one, which is what the disagreement specs do.
+	rows *indexRows
+}
+
+// indexRows is a fake VaultTaskRows: rows per kind, for the one fixture vault.
+type indexRows struct {
+	byKind map[string][]pkg.VaultAPIRow
+	err    error
+}
+
+func newIndexRows() *indexRows {
+	return &indexRows{byKind: map[string][]pkg.VaultAPIRow{}}
+}
+
+func (r *indexRows) ListVault(
+	_ context.Context,
+	kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	if vault != testVault {
+		return nil, nil
+	}
+	return r.byKind[kind], nil
+}
+
+// put registers a row, replacing any row of the same kind and title.
+func (r *indexRows) put(kind string, row pkg.VaultAPIRow) {
+	rows := make([]pkg.VaultAPIRow, 0, len(r.byKind[kind])+1)
+	for _, existing := range r.byKind[kind] {
+		if existing.Title != row.Title {
+			rows = append(rows, existing)
+		}
+	}
+	r.byKind[kind] = append(rows, row)
+}
+
+// scalar reads one top-level frontmatter scalar out of the text a fixture wrote.
+//
+// Deliberately naive: it exists so a spec's page and its index row come from the
+// SAME input, not so the test can re-implement a YAML parser.
+func scalar(frontmatter, key string) string {
+	for _, line := range strings.Split(frontmatter, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, key+":"); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"'`)
+		}
+	}
+	return ""
 }
 
 func newFleet() *fleet {
@@ -56,6 +110,7 @@ func newFleet() *fleet {
 		workerManager: filepath.Join(root, "worker-manager"),
 		state:         filepath.Join(root, "sweep-gate"),
 		vault:         filepath.Join(root, "vault"),
+		rows:          newIndexRows(),
 	}
 	for _, dir := range []string{
 		f.sessions, f.workerManager, f.state,
@@ -110,6 +165,14 @@ func (f *fleet) goal(name, status string) {
 func (f *fleet) goalWith(name, frontmatter string) {
 	write(filepath.Join(f.vault, "24 Goals", name+".md"),
 		"---\n"+frontmatter+"---\nTags:\n")
+	f.rows.put("goal", pkg.VaultAPIRow{
+		Title:     name,
+		Vault:     testVault,
+		Status:    scalar(frontmatter, "status"),
+		DeferDate: scalar(frontmatter, "defer_date"),
+		Flag:      scalar(frontmatter, "flag") == "true",
+		FlagSetBy: scalar(frontmatter, "flag_set_by"),
+	})
 }
 
 func (f *fleet) topic(name string, goals ...string) {
@@ -118,6 +181,11 @@ func (f *fleet) topic(name string, goals ...string) {
 		body += "- [[" + goal + "]]\n"
 	}
 	write(filepath.Join(f.vault, "23 Topics", name+".md"), body)
+	f.rows.put("topic", pkg.VaultAPIRow{
+		Title:  name,
+		Vault:  testVault,
+		Status: "in_progress",
+	})
 }
 
 // task writes a task page under goal with the given extra frontmatter lines.
@@ -139,6 +207,7 @@ func (f *fleet) censusOver(vaults pkg.VaultLister) *managerfleet.Census {
 	return managerfleet.NewCensus(
 		f.registry(),
 		vaults,
+		f.rows,
 		f.base,
 		libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
 			return libtime.DateTime(censusNow)

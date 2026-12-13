@@ -426,7 +426,11 @@ func readConfiguredVaults(ctx context.Context) []pkg.Vault {
 // answer identically. Contract: docs/manager-census.md.
 func newManagerCensus(registry pkg.SessionRegistry) *managerfleet.Census {
 	return managerfleet.NewCensus(
-		registry, newVaultAPILister(), sweepgate.Config{}, libtime.NewCurrentDateTime(),
+		registry,
+		newVaultAPILister(),
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		sweepgate.Config{},
+		libtime.NewCurrentDateTime(),
 	)
 }
 
@@ -671,10 +675,10 @@ func newFlaggedTick(
 		// restart-spanning, so it is reported in its own class rather than as
 		// could-continue latency that includes the restart.
 		ProcessStart: now.Now().Time(),
-		Open:       open,
-		Reopener:   reopener,
-		Caps:       caps,
-		Chain:      pkg.NewRegistryChainProbe(registry),
+		Open:         open,
+		Reopener:     reopener,
+		Caps:         caps,
+		Chain:        pkg.NewRegistryChainProbe(registry),
 		// The same registry, read once per tick, answers whether a no-session
 		// task row's spawn is still live — so the recently-spawned guard ends
 		// when the spawn it protects is gone instead of holding the row for the

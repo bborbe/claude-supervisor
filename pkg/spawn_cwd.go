@@ -461,26 +461,9 @@ func taskRowByTitle(
 	rows VaultTaskRows,
 	vaultName, task string,
 ) (VaultAPIRow, bool, error) {
-	title := strings.TrimSpace(task)
-	vault := strings.TrimSpace(vaultName)
-	if title == "" || vault == "" {
-		return VaultAPIRow{}, false, nil
-	}
-	// A nil client is an unreadable index, not "no rows": a daemon started without
-	// one must fail closed rather than report that no task claims a session.
-	if rows == nil {
-		return VaultAPIRow{}, false, ErrVaultAPIUnavailable
-	}
-	list, err := rows.ListVault(ctx, "task", vault)
-	if err != nil {
-		return VaultAPIRow{}, false, err
-	}
-	for _, row := range list {
-		if strings.TrimSpace(row.Title) == title {
-			return row, true, nil
-		}
-	}
-	return VaultAPIRow{}, false, nil
+	// Delegates to the kind-parameterised resolver so the open-page reader and the
+	// spawn readers cannot drift on what "matches a title" means.
+	return RowByTitle(ctx, rows, "task", vaultName, task)
 }
 
 // TaskLauncher returns the launcher a task names in its own `launcher:`

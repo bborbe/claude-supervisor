@@ -5,6 +5,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,6 +28,19 @@ import (
 // managersNow is the pinned clock, so the REST body and the tool text can be
 // compared byte for byte.
 var managersNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+// fixedRows is a VaultTaskRows over a fixed per-kind row set: the census reads a
+// subject's fields from the index now, so a fixture must serve the row it wrote.
+type fixedRows struct {
+	byKind map[string][]pkg.VaultAPIRow
+}
+
+func (r fixedRows) ListVault(
+	_ context.Context,
+	kind, _ string,
+) ([]pkg.VaultAPIRow, error) {
+	return r.byKind[kind], nil
+}
 
 // newManagersCensus builds a real census over a temp machine holding one live
 // goal manager with one runnable task. It returns the census and the session
@@ -61,6 +75,9 @@ func newManagersCensus() (*managerfleet.Census, string) {
 	census := managerfleet.NewCensus(
 		pkg.NewSessionRegistry(sessions),
 		&openFakeVaults{vaults: []pkg.Vault{{Name: "v1", Path: vault}}},
+		fixedRows{byKind: map[string][]pkg.VaultAPIRow{
+			"goal": {{Title: "Ship It", Vault: "v1", Status: "in_progress"}},
+		}},
 		sweepgate.Config{
 			StateDir:         filepath.Join(root, "sweep-gate"),
 			SettledDir:       filepath.Join(root, "settled"),
