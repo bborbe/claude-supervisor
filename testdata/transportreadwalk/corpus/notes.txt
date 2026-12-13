@@ -1,0 +1,3 @@
+This file is not Python and must be ignored by source_files(), which selects only
+names ending in `.py`. Its presence proves the walk filters by extension rather than
+parsing every file in the directory.
