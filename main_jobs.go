@@ -664,6 +664,10 @@ func newFlaggedTick(
 			Now:        now,
 		},
 		RowsSource: "vault-api",
+		// Stamped once, here: a resume whose stop predates this instant is
+		// restart-spanning, so it is reported in its own class rather than as
+		// could-continue latency that includes the restart.
+		ProcessStart: now.Now().Time(),
 		Open:       open,
 		Reopener:   reopener,
 		Caps:       caps,

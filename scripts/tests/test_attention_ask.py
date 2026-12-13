@@ -1166,7 +1166,7 @@ class PollTest(unittest.TestCase):
 
     # --- `--answered-at` is opt-in and the default output is byte-identical ---
     #
-    # The flag exists for `fleet-keeper.py`, which bounds how long an answered
+    # The flag exists for `claude-wrapper fleet-keeper`, which bounds how long an answered
     # resume may wait from when the OPERATOR answered rather than from when the
     # keeper first noticed. Every existing consumer (`pod-attention.py`,
     # `answered-attribution.py`, the hooks) reads the default output, so the
