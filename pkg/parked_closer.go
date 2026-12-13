@@ -5,14 +5,13 @@
 package pkg
 
 import (
-	"bufio"
 	"encoding/json"
-	"io"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
 
 // parkedCloserTailBytes bounds one closer read.
@@ -178,51 +177,24 @@ func lastCloserText(path string) (string, bool) {
 // tail, trimmed, with blank lines dropped, and false when the file cannot be
 // read at all.
 //
-// The first fragment of a tail window is discarded because it starts mid-line.
-// Only newline-terminated lines count; a fragment ending at io.EOF is a partial
-// write and is dropped rather than parsed.
+// It is the legacy closer read (LastCloser), which needs complete records only: a
+// fragment ending at io.EOF is a partial write and is dropped rather than parsed.
+// The scan itself lives in pkg/reapcloser, so the daemon and the sweep gate share
+// one reader instead of each keeping its own.
 func readCloserTail(path string) ([]string, bool) {
-	file, err := os.Open(path)
+	tail, err := reapcloser.TailLines(path, reapcloser.WindowBytes)
 	if err != nil {
 		return nil, false
 	}
-	defer func() { _ = file.Close() }()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, false
+	lines := tail.Lines
+	if !tail.NewestComplete && len(lines) > 0 {
+		lines = lines[1:]
 	}
-	offset := int64(0)
-	if info.Size() > parkedCloserTailBytes {
-		offset = info.Size() - parkedCloserTailBytes
+	out := make([]string, 0, len(lines))
+	for i := len(lines) - 1; i >= 0; i-- {
+		out = append(out, lines[i])
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, false
-	}
-
-	reader := bufio.NewReader(file)
-	if offset > 0 {
-		// The window starts mid-line, so the first fragment is a truncated
-		// record. Discard everything through its newline; it is never parsed.
-		if _, err := reader.ReadString('\n'); err != nil && err != io.EOF {
-			return nil, false
-		}
-	}
-
-	lines := make([]string, 0, 64)
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if err != io.EOF {
-				return nil, false
-			}
-			break
-		}
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
-		}
-	}
-	return lines, true
+	return out, true
 }
 
 // assistantText joins the text blocks of one encoded assistant record.
