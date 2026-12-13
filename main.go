@@ -1343,7 +1343,10 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	startHeartbeatPoster(ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor)
+	tabRecords := startTabRecordWriter(ctx, registry, supervisor, attentionURL)
+	startHeartbeatPoster(
+		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
+	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
@@ -1487,13 +1490,13 @@ func newRosterServer(
 		// CLOSED — an unreadable index must never authorise a resume it could not
 		// verify — so it is wired here, once, for the whole fleet face.
 		VaultAPI: vaultAPI,
-		Decider:    decider,
-		Board:      board, // closes a settled answer's card
+		Decider:  decider,
+		Board:    board, // closes a settled answer's card
 		// The store's open set, unioned into pending_permissions so a park held
 		// by another daemon still lists. Cached briefly — a manager polls this.
 		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
-		A2A:        a2aManager,
-		Spawner:    tabSpawner,
+		A2A:       a2aManager,
+		Spawner:   tabSpawner,
 		// The operator's spawn mode: SUPERVISOR_SPAWN_MODE, then `spawn.mode` in
 		// ~/.config/claude-supervisor/config.json. Without it every spawn that
 		// omits `interactive` opens a tab regardless of the configured mode.
