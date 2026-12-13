@@ -98,6 +98,19 @@ class LedgerStates(unittest.TestCase):
         out = run(seen=seen, answering=True, expect=first["expect"])
         self.assertEqual(out["verdict"], gac.SKIP, out)
 
+    def test_exit_zero_is_answered(self):
+        self.assertEqual(gac.ledger_state_for_exit(0), ("answered", "delivered"))
+
+    def test_exit_three_is_recorded_not_failed(self):
+        # `ExitNotDelivered`: the store TOOK the write, only delivery is unconfirmed.
+        # Recording `failed` reported a settled card as still open and re-answerable,
+        # which the store then refuses `ALREADY_ANSWERED` — review finding, 2026-12-13.
+        self.assertEqual(gac.ledger_state_for_exit(3), ("answered", "unconfirmed"))
+
+    def test_exit_one_and_two_and_four_are_failed(self):
+        for rc in (1, 2, 4):
+            self.assertEqual(gac.ledger_state_for_exit(rc), ("failed", ""), rc)
+
 
 class Answerable(unittest.TestCase):
     def test_allowlist_tier_own_worker(self):

@@ -94,8 +94,9 @@ already judged — or already left for the operator. Every item that reached `an
 (b) the re-check still reads `answerable`, and (c) the question hashes to the `--expect` the
 check printed — `sha256(request_id + tool + input)`. Then it runs the Go arm's verb
 (`claude-wrapper attention-answer answer <id> …`, argv built by `answer_argv`), and records
-`answered` in the ledger **only when that arm exits 0** — a refused write records `failed`,
-which stays answerable.
+the ledger state its exit code implies: `answered` on 0, `answered` (delivery unconfirmed) on
+3, and `failed` — still answerable — on any other non-zero, because those are the exits where
+the store never took the write.
 
 ⚠️ **(c) binds the JUDGMENT to the re-check, not the answer to the park.** The store answer carries
 no `request_id` that its carrier honours: claude-wrapper's `BoardDelivery.answerFor`
@@ -970,6 +971,26 @@ def decide_approve(item, out, done, own_why, task_files, producer, scope, tier_m
                 % (own_why, tier))
 
 
+def ledger_state_for_exit(rc):
+    """The ledger state one arm exit code implies, as `(state, delivery)`.
+
+    ⚠️ Zero-or-not is the wrong test, and using it was a review finding on this change
+    (2026-12-13). The arm's three outcomes are distinct:
+
+      0  ANSWERED — the store took the write and a carrier reported delivery
+      3  RECORDED — `ExitNotDelivered`: the store TOOK THE WRITE, only delivery is
+         unconfirmed. Recording `failed` reported a settled card as still open and left
+         it re-answerable, which the store then refuses `ALREADY_ANSWERED`.
+      1/2/4 FAILED — the store refused the write, the arm refused, or nothing was
+         answered: the card is still open and this manager still owes it an answer.
+    """
+    if rc == 0:
+        return "answered", "delivered"
+    if rc == 3:
+        return "answered", "unconfirmed"
+    return "failed", ""
+
+
 def answer_argv(verdict, by=DEFAULT_ANSWERED_BY):
     """`claude-wrapper attention-answer` argv for an `answerable` verdict, or None otherwise."""
     if verdict.get("verdict") != ANSWERABLE:
@@ -1292,15 +1313,15 @@ def main(argv=None):
             book.save()
             sys.stdout.flush()
             rc = subprocess.run(argv_).returncode
-            # ⚠️ `answered` only when the arm reported success. The arm's exit code is the only
-            # evidence this process has that the store accepted the write; recording `answered`
-            # unconditionally let a 400 leave the ledger saying the gate was settled while the
-            # card was still open, and every later run then skipped it as `already handled`.
-            book.record(item_id, state="answered" if rc == 0 else "failed",
-                        verdict=ANSWERABLE, expect=verdict["expect"], rc=rc)
-            if rc != 0:
+            state, delivery = ledger_state_for_exit(rc)
+            book.record(item_id, state=state, verdict=ANSWERABLE, expect=verdict["expect"],
+                        rc=rc, delivery=delivery)
+            if state == "failed":
                 print("ARM_FAILED: exit %d — the card is still open; the ledger records "
                       "`failed` so this item stays answerable" % rc)
+            elif delivery == "unconfirmed":
+                print("ARM_RECORDED: exit 3 — the store accepted the answer; delivery is "
+                      "unconfirmed, so the ledger records `answered` (delivery unconfirmed)")
             return rc
     return 0
 
