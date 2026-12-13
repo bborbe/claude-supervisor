@@ -53,7 +53,8 @@ _spec.loader.exec_module(fb)
 # the thing that actually draws the box rather than a second width model that
 # could disagree with it.
 _BSpec = importlib.util.spec_from_file_location(
-    "box_table", os.path.join(os.path.dirname(_HERE), "box-table.py")
+    "box_table", os.path.join(os.path.dirname(os.path.dirname(_HERE)),
+                                     "testdata", "sweepgate", "reference", "box-table.py")
 )
 bt = importlib.util.module_from_spec(_BSpec)
 _BSpec.loader.exec_module(bt)
