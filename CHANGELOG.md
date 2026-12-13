@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.476.1
 
 - test: **a recorded manager transcript's store state is reconstructable as of a timestamp.** A replay needs what was open *then*; the live store only answers "now", so every card a December transcript names reads `card not open` and a replay's positive control fails for a reason unrelated to the guard. `scripts/tests/snapshot-at.py` rebuilds the open set from the per-session records under `~/.claude/state/attention/`: an item is open at the cutoff when its `*.open.json` `ts` is at or before it and no close record for that `item_id` is. ⚠️ Those records carry `ts` as a **float epoch**, not ISO8601 — an ISO-only parser returns `None` for every record and the snapshot comes out empty, which reads as "nothing was open" rather than "the parser missed". Close events begin 2026-11-07, so the script prints the earliest close it saw. Task: d878b6c8-3659-43eb-84e4-8290c4e401de
 
