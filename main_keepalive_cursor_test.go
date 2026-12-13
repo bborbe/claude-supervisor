@@ -74,17 +74,22 @@ var _ = ginkgo.Describe("the keep-alive rotation", func() {
 		originalScript := keepaliveScript
 		keepaliveScript = func(name string) pkg.KeepaliveScriptRunner {
 			return func(ctx context.Context, args ...string) (string, int, error) {
-				if name == "resolve-folders.py" {
-					// The tick resolves a folder per vault through this script; a
-					// fixture that answered with a verdict line would hand the decide
-					// step a folder named after that word.
-					return vaultDir + "/23 Topics|" + vaultDir + "/24 Goals|" + vaultDir + "/25 Tasks|private-personal", 0, nil
-				}
 				scriptName = name
 				return "leave\nSTOPPED — a deliberate stand-down is not a lapse", 0, nil
 			}
 		}
 		ginkgo.DeferCleanup(func() { keepaliveScript = originalScript })
+
+		// The tick resolves a folder per vault through the in-process
+		// resolve-folders runner; a fixture that answered with a verdict line
+		// would hand the decide step a folder named after that word.
+		originalFolders := resolveFoldersRunner
+		resolveFoldersRunner = func() pkg.KeepaliveScriptRunner {
+			return func(context.Context, ...string) (string, int, error) {
+				return vaultDir + "/23 Topics|" + vaultDir + "/24 Goals|" + vaultDir + "/25 Tasks|private-personal", 0, nil
+			}
+		}
+		ginkgo.DeferCleanup(func() { resolveFoldersRunner = originalFolders })
 	})
 
 	ginkgo.It("saves the evaluated topic page as the cursor, so the next tick starts after it", func() {
