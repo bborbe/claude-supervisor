@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.479.2
 
 - fix: **a park held by another daemon now lists in its manager's `pending_permissions`.** `pending_permissions` read only `s.Supervisor.List` — this daemon's own in-process sessions — so a branch-session manager's park, held by a different daemon, read as an empty gate list while the worker waited, and the manager acted on a park it was told did not exist. The tool now unions the local rows with the attention store's open set (`OpenCardReader.OpenSessionIDs`): one predicate, one source per park class, nothing copied — local rows stay authoritative for this daemon's parks, the store supplies the rest, and a session already listed locally is not duplicated. ⚠️ **A store read that fails returns an error naming the store unreadable, never an empty list** — "unreadable" and "no parks" must not render alike, or a manager is told a gate does not exist when the truth is that it could not be checked. The read is bounded at 750 ms and the open set is cached for 2 s, so a manager's gate-list poll does not become a store round-trip. The roster row's `pending_permissions: []` literal is deliberately unchanged: this fix moves the tool's read, not the roster's field. Change set: `pkg/roster_mcp.go`, `pkg/attention_post.go`, `pkg/open_cards_cache.go`, `pkg/roster_mcp_open_cards_test.go`, `main.go`, `CHANGELOG.md`. Task: d0b161b1-4377-4be8-bf8e-79068db28fab
 
