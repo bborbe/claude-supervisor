@@ -8,6 +8,8 @@ user-invocable: false
 
 When: every tick
 
+⚠️ **Read a task or goal page's state in-process — never an inline `awk`/`grep`/`sed` pipeline over the page.** A page's frontmatter fields, section headings, checkbox counts and a named section body are on `vault-cli task show <name>` / `vault-cli task get <name> <key>` / `vault-cli goal show <name>`; a raw page read is the `Read` tool. The ad-hoc shell pipeline is the topic round's largest inline cost (`inline/awk`+`inline/grep`+`inline/sed` = 37.5% of Bash, measured over 8 rounds of a topic-drive manager, `2026-12-08`). The drive commands keep `Bash(awk:*)` for the resolve step's own frontmatter read; a page's state is still read with `vault-cli task show` / `Read`. File mtimes are the one exception — one batched `stat`/`vault-cli task list --json` call, never a per-file loop.
+
 Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure for this half.
 
 1. **Take the readings first — before the dispatch, never batched with it.** ⚠️ **Goal
