@@ -252,3 +252,38 @@ var _ = ginkgo.Describe("the command runner", func() {
 		gomega.Expect(out).To(gomega.Equal("v1.0.0\n"))
 	})
 })
+
+var _ = ginkgo.Describe("the human report", func() {
+	ginkgo.It("leads with the state and names where the reading came from", func() {
+		out := mcpversiongap.Render(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v0.46.0", RunningKind: "pseudo",
+			Revision: "abcdef1234567890", Released: "v0.48.0", Gap: "2",
+			Binary: "/usr/local/bin/mcp", PID: 4242, Port: 9000,
+		})
+		gomega.Expect(out).To(gomega.HavePrefix("MCP SERVER VERSION: divergent"),
+			"a reader who stops at line one still learns the verdict")
+		gomega.Expect(out).To(gomega.ContainSubstring("/usr/local/bin/mcp (pid 4242, port 9000)"))
+		gomega.Expect(out).To(gomega.ContainSubstring("gap:      2 release(s) behind"))
+	})
+
+	ginkgo.It("distinguishes the two unknown-gap causes", func() {
+		ahead := mcpversiongap.Render(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v9", Ahead: true,
+		})
+		gomega.Expect(ahead).To(gomega.ContainSubstring("newer than every fetched release"))
+
+		outside := mcpversiongap.Render(mcpversiongap.Reading{
+			State: mcpversiongap.StateDivergent, Running: "v1",
+		})
+		gomega.Expect(outside).To(gomega.ContainSubstring("outside the fetched window"))
+	})
+
+	ginkgo.It("announces a FED side rather than presenting it as a measurement", func() {
+		out := mcpversiongap.Render(mcpversiongap.Reading{
+			State: mcpversiongap.StateAgreement, Running: "v1.0.0", RunningKind: "release",
+			Released: "v1.0.0", Overrides: []string{"running", "released"},
+		})
+		gomega.Expect(out).To(gomega.ContainSubstring("running version was FED (--running-version)"))
+		gomega.Expect(out).To(gomega.ContainSubstring("released version was FED (--released-tag)"))
+	})
+})

@@ -262,6 +262,12 @@ type Reading struct {
 	Gap   string
 	Ahead bool
 	Error string
+	// Binary, PID and Port describe where the reading came from.
+	Binary string
+	PID    int
+	Port   int
+	// Overrides names the sides whose version was FED rather than measured.
+	Overrides []string
 }
 
 // RenderLine is ONE line for a round's own render: the state, both sides, and the gap.
@@ -307,4 +313,75 @@ func RenderLine(r Reading) string {
 		return "MCP server " + running + " · released " + released + " · DIVERGENT, " + gapText
 	}
 	return "MCP server " + running + " · released " + released + " · UNREAD — " + r.Error
+}
+
+// Render is the human report: a named state first, then both sides and the gap.
+//
+// ⚠️ **The state leads, so a reader who stops at line one still learns the verdict.** Every other
+// line is evidence for it.
+//
+// ⚠️ **A FED side is announced.** A reading whose running or released version was supplied by a
+// flag is not a measurement, and reporting it as one would make a proof-of-agreement run look
+// like a live observation.
+func Render(r Reading) string {
+	lines := []string{"MCP SERVER VERSION: " + r.State}
+	if r.Binary != "" {
+		where := "port " + strconv.Itoa(r.Port)
+		if r.PID != 0 {
+			where = "pid " + strconv.Itoa(r.PID) + ", port " + strconv.Itoa(r.Port)
+		}
+		lines = append(lines, "  binary:   "+r.Binary+" ("+where+")")
+	}
+	running := r.Running
+	if running == "" {
+		running = "unknown"
+	}
+	switch r.RunningKind {
+	case "pseudo":
+		revision := r.Revision
+		if revision == "" {
+			revision = "?"
+		}
+		if len(revision) > 12 {
+			revision = revision[:12]
+		}
+		running += " (pseudo-version, commit " + revision + ")"
+	case "devel":
+		running += " (built from a working tree)"
+	case "release":
+		running += " (released tag)"
+	}
+	lines = append(lines, "  running:  "+running)
+	released := r.Released
+	if released == "" {
+		released = "unknown"
+	}
+	lines = append(lines, "  released: "+released)
+	switch r.State {
+	case StateAgreement:
+		lines = append(lines, "  gap:      0")
+	case StateDivergent:
+		switch {
+		case r.Gap != "":
+			lines = append(lines, "  gap:      "+r.Gap+" release(s) behind")
+		case r.Ahead:
+			lines = append(lines, "  gap:      unknown — the running base is newer than every fetched release")
+		default:
+			lines = append(lines, "  gap:      unknown — the running base is outside the fetched window")
+		}
+	default:
+		why := r.Error
+		if why == "" {
+			why = "the reading could not be taken"
+		}
+		lines = append(lines, "  why:      "+why)
+	}
+	for _, side := range r.Overrides {
+		flag := "--" + side + "-version"
+		if side == "released" {
+			flag = "--released-tag"
+		}
+		lines = append(lines, "  ⚠️ "+side+" version was FED ("+flag+"), not measured")
+	}
+	return strings.Join(lines, "\n")
 }
