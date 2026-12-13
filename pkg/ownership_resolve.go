@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
@@ -51,6 +50,22 @@ func (o Ownership) Describe() string {
 	return fmt.Sprintf("session %s, loop %s", o.Session, o.Loop)
 }
 
+// OwnershipPageLister is the part of vault-api the ownership resolution reads:
+// one kind's rows across every vault the local instance serves, each carrying
+// the session id vault-api parsed from its page.
+//
+// It is `ListAll`, not `ListVault`: `?vault=` is a `/tasks`-only filter, and
+// `/goals` and `/topics` refuse it with 400 `unknown_filter`, which the client
+// wraps as ErrVaultAPIUnavailable. The vault filter is therefore applied here,
+// over VaultAPIRow.Vault.
+//
+// Declared where it is used, for the same reason VaultScopedTaskLister is
+// (pkg/terminal_task_vaultapi.go): a call only this resolver makes must not force
+// a method onto every test fake in the tree.
+type OwnershipPageLister interface {
+	ListAll(ctx context.Context, kind string) ([]VaultAPIRow, error)
+}
+
 // OwnershipProbes is the injectable surface the resolutions read. A nil field is
 // filled from DefaultOwnershipProbes.
 type OwnershipProbes struct {
@@ -61,6 +76,9 @@ type OwnershipProbes struct {
 	// Registration resolves a session id to its subject and branch. nil uses
 	// ManagerRegistration.
 	Registration func(sessionID string) (subject, branch, reason string)
+	// PageLister answers the session id a subject's page records. nil uses the
+	// local vault-api.
+	PageLister OwnershipPageLister
 }
 
 // DefaultOwnershipProbes wires the probes the daemon already runs.
@@ -69,6 +87,7 @@ func DefaultOwnershipProbes() OwnershipProbes {
 		SessionVerdict: NewSessionLivenessProbe(SessionLivenessScript),
 		LoopState:      NewLoopStateProbe(NewInProcessManagerLiveness()),
 		Registration:   ManagerRegistration,
+		PageLister:     VaultAPIClientFromEnv(DefaultVaultAPIURL),
 	}
 }
 
@@ -194,16 +213,20 @@ func OfSession(
 
 // OfPage resolves the manager a goal or topic page records, reading that
 // subject's loop.
+//
+// sessionID is the TYPED fact: vault-api parsed the page, and this module never
+// sees its text. It is "" when the page records no manager, which is the
+// no-session answer — a different fact from "the page could not be read", which
+// never reaches here.
 func OfPage(
 	ctx context.Context,
 	probes OwnershipProbes,
-	fm string,
+	sessionID string,
 	subject string,
 	branch string,
 	vault string,
 ) Ownership {
 	probes = probes.withDefaults()
-	sessionID := ownership.PageSessionID(fm)
 	loop, detail := runLoopState(ctx, probes, subject, branch, vault)
 	session := SessionVerdictNone
 	if sessionID != "" {
@@ -224,6 +247,9 @@ func (p OwnershipProbes) withDefaults() OwnershipProbes {
 	}
 	if p.Registration == nil {
 		p.Registration = defaults.Registration
+	}
+	if p.PageLister == nil {
+		p.PageLister = defaults.PageLister
 	}
 	return p
 }
@@ -300,16 +326,12 @@ func OfSubject(
 		}
 		return own
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || !utf8.Valid(data) {
+	sessionID, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if why != "" {
 		loop, _ := runLoopState(ctx, probes, subject, branch, vault)
-		detail := fmt.Sprintf("%s is unreadable (%v)", path, err)
-		if err == nil {
-			detail = fmt.Sprintf("%s is unreadable (invalid UTF-8)", path)
-		}
-		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", detail}
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, loop, "", why}
 	}
-	own := OfPage(ctx, probes, ownership.Frontmatter(string(data)), subject, branch, vault)
+	own := OfPage(ctx, probes, sessionID, subject, branch, vault)
 	if branch == "goal" {
 		return goalFallback(ctx, probes, vault, subject, own, topicsDir)
 	}
@@ -390,9 +412,181 @@ func PageOwnership(
 		}
 		return Ownership{verdict, reason, SessionVerdictNone, loop, "", d}
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || !utf8.Valid(data) {
-		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, SessionVerdictNone, "", path}
+	sessionID, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if why != "" {
+		return Ownership{OwnershipCannotTell, "page-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
 	}
-	return OfPage(ctx, probes, ownership.Frontmatter(string(data)), subject, branch, vault)
+	return OfPage(ctx, probes, sessionID, subject, branch, vault)
+}
+
+// vaultAPIPageSessionID returns the session id vault-api records for the page at
+// path, or a reason that fact could not be read.
+//
+// vault-api owns the frontmatter parse. This module asks for the typed fact and
+// never sees the page text, so the four spellings of "no id" (`""`, `[]`, `null`,
+// `~`) are folded by the index rather than here.
+//
+// ⚠️ A page that exists on disk but has no row is NOT "no session". An index that
+// has not caught up, or that skipped a page it could not parse, is not evidence
+// that the page records none — and not-owner is the answer that licenses a second
+// keeper. It is page-unreadable, the same direction every other failed read in
+// this file takes.
+func vaultAPIPageSessionID(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	path string,
+	branch string,
+) (string, string) {
+	rows, err := probes.PageLister.ListAll(ctx, branch)
+	if err != nil {
+		return "", fmt.Sprintf("vault-api could not list %s rows (%v)", branch, err)
+	}
+	name := vaultAPIName(vault)
+	want := vaultRelativePath(vault, path)
+	for _, row := range rows {
+		// The vault filter is client-side because /goals and /topics refuse a
+		// `vault` query parameter; two vaults may hold a page of the same name.
+		if row.Vault != name {
+			continue
+		}
+		if filepath.ToSlash(row.Path) != want {
+			continue
+		}
+		return row.SessionID, ""
+	}
+	return "", fmt.Sprintf("%s has no row in the vault-api index", path)
+}
+
+// vaultAPIName is the vault NAME vault-api serves, derived from the vault the
+// caller passed.
+//
+// Callers hand this module a vault directory (`ownership.Locate` joins its
+// subject folders under it), while the index is keyed by the registered name.
+// Both spellings resolve to the same value: a directory is named after its
+// vault, and `filepath.Base` of a bare name is that name.
+func vaultAPIName(vault string) string {
+	return filepath.Base(filepath.Clean(vault))
+}
+
+// vaultRelativePath is the page path as the index reports it — relative to the
+// vault root, slash-separated.
+//
+// A `directory` override outside the vault cannot be expressed relative to it;
+// the absolute path is returned unchanged, which matches no row and therefore
+// answers page-unreadable rather than a guess.
+func vaultRelativePath(vault string, path string) string {
+	rel, err := filepath.Rel(vault, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
+}
+
+// FellThrough records one goal whose own rung did not decide, in declaration
+// order — what a caller needs to NAME the dangling link, stood-down manager or
+// never-armed subject it walked past.
+type FellThrough struct {
+	Goal string
+	Own  Ownership
+}
+
+// KeeperDetail returns the tier that keeps a row, the rung that decided it, and
+// the goals whose own rung fell through, in declaration order.
+//
+// The chain is goal manager → declaring topic → the task's own topic → fleet.
+// A goal's own manager wins even when no topic manager is running, which is why
+// the goal rung is read before the topic rung.
+//
+// ⚠️ **`cannot-tell` stops the walk at its rung — except `HANDS_UP`.** Only a
+// cause that proves no keeper is running (`loop-unarmed`, `loop-wrong-branch`)
+// continues; every other `cannot-tell` is an unmeasurable or deliberately
+// not-running manager, and walking up would put a second keeper on a row that
+// may already have one.
+func KeeperDetail(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	directory string,
+	topicsDir string,
+) (string, *Ownership, []FellThrough) {
+	probes = probes.withDefaults()
+	fell := []FellThrough{}
+	for _, goal := range goals {
+		own := PageOwnership(ctx, probes, vault, goal, "goal", directory)
+		if own.IsOwner() || (own.IsCannotTell() && !containsString(handsUpReasons, own.Reason)) {
+			return "goal", &own, fell
+		}
+		fell = append(fell, FellThrough{Goal: goal, Own: own})
+	}
+	for _, goal := range goals {
+		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+		if why != "" {
+			own := Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
+			return "topic", &own, fell
+		}
+		if topic == "" {
+			continue
+		}
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own, fell
+		}
+	}
+	for _, topic := range taskTopics {
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own, fell
+		}
+	}
+	return "fleet", nil, fell
+}
+
+// KeeperFor returns only the tier that keeps a row (see KeeperDetail).
+//
+// ⚠️ The tier alone cannot say whether its rung was measurable: a `cannot-tell`
+// rung answers its own tier, which is the safe reading for every tier ABOVE it
+// and the wrong one for a caller that would act AS that tier. Such a caller
+// reads KeeperDetail and checks the rung's IsCannotTell.
+func KeeperFor(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	directory string,
+	topicsDir string,
+) string {
+	tier, _, _ := KeeperDetail(ctx, probes, vault, goals, taskTopics, directory, topicsDir)
+	return tier
+}
+
+// KeeperAbove returns the manager ABOVE a goal — its declaring topic, else the
+// fleet. The goal's OWN rung is deliberately excluded: this answers "who does a
+// finished goal manager report to", and a report to itself is no report.
+//
+// ⚠️ A `cannot-tell` topic is returned rather than skipped: an undecidable read
+// must not silently become "report to the fleet" when a live topic may exist.
+func KeeperAbove(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goal string,
+	topicsDir string,
+) (string, *Ownership) {
+	probes = probes.withDefaults()
+	topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+	if why != "" {
+		own := Ownership{OwnershipCannotTell, "topic-unreadable", SessionVerdictNone, SessionVerdictNone, "", why}
+		return "topic", &own
+	}
+	if topic != "" {
+		own := PageOwnership(ctx, probes, vault, topic, "topic", topicsDir)
+		if own.IsOwner() || own.IsCannotTell() {
+			return "topic", &own
+		}
+	}
+	return "fleet", nil
 }

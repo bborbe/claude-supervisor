@@ -662,18 +662,11 @@ class Receipt(unittest.TestCase):
         self.assertEqual(ring[-1][1], ring[-1][1])  # newest line is this round's
 
     def test_duration_ring_bound_matches_arms_keep(self):
-        # `DURATIONS_KEEP` mirrors `ARMS_KEEP` by hand; this is what stops the copy
-        # drifting into a second retention rule.
-        spec = importlib.util.spec_from_file_location(
-            "manager_liveness_for_bound",
-            os.path.join(SCRIPTS, "manager-liveness.py"),
-        )
-        ml = importlib.util.module_from_spec(spec)
-        try:
-            spec.loader.exec_module(ml)
-        except Exception as exc:  # pragma: no cover - environment-dependent
-            self.skipTest(f"manager-liveness.py not importable here: {exc}")
-        self.assertEqual(self.m.DURATIONS_KEEP, ml.ARMS_KEEP)
+        # `DURATIONS_KEEP` mirrors the liveness reader's arm-retention bound by hand; this
+        # is what stops the copy drifting into a second retention rule. The reference is
+        # `pkg/managerliveness/liveness.go`'s `ArmsKeep = 12` — `scripts/manager-liveness.py`
+        # was deleted, so the bound is pinned here and the comment names its source.
+        self.assertEqual(self.m.DURATIONS_KEEP, 12)
 
     def test_record_without_a_round_refuses(self):
         # A receipt with no start cannot say which round an artifact belongs to,
