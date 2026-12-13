@@ -111,7 +111,6 @@ var _ = ginkgo.Describe("classify write failure", func() {
 
 		cfg := withDiskSources(Config{
 			Vault:        vault,
-			Pages:            diskPages{vault},
 			Subject:      paritySubject,
 			StateDir:     state,
 			FeedDir:      filepath.Join(root, "feed"),
@@ -175,7 +174,6 @@ func runParityCase(c parityCase) {
 
 	cfg := withDiskSources(Config{
 		Vault:        vault,
-		Pages:            diskPages{vault},
 		Subject:      paritySubject,
 		StateDir:     state,
 		FeedDir:      feed,
@@ -216,7 +214,6 @@ func runParityCase(c parityCase) {
 func prepareTasks(ctx context.Context, vault, stateDir string) map[string]classifyTask {
 	cfg := withDiskSources(Config{
 		Vault:        vault,
-		Pages:            diskPages{vault},
 		Subject:      paritySubject,
 		StateDir:     stateDir,
 		FeedDir:      filepath.Join(stateDir, "feed"),

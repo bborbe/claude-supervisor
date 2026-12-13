@@ -59,7 +59,6 @@ var _ = ginkgo.Describe("writes a tick file from the wiring", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		cfg := withDiskSources(Config{
 			Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
-			Pages:            diskPages{filepath.Join("..", "..", "testdata", "sweepgate", "vault")},
 			Subjects:         []string{"Parity Topic"},
 			StateDir:         filepath.Join(dir, "state"),
 			SettledDir:       filepath.Join(dir, "settled"),
@@ -114,7 +113,6 @@ var _ = ginkgo.Describe("cancels a hanging read", func() {
 		collector := &lineCollector{}
 		cfg := withDiskSources(Config{
 			Vault:       "unused",
-			Pages:            diskPages{"unused"},
 			Subject:     "Parity Topic",
 			Source:      blockingSnapshotter{},
 			ReadTimeout: 10 * time.Millisecond,
@@ -165,7 +163,6 @@ var _ = ginkgo.Describe("wake on a verdict change", func() {
 		runner := &TickRunner{}
 		runner.wake(context.Background(), Config{
 			Vault:   "/the/vault",
-			Pages:            diskPages{"/the/vault"},
 			Subject: "Deploy",
 			Wake: func(_ context.Context, subject, vault string) string {
 				gotSubject, gotVault = subject, vault
@@ -182,7 +179,6 @@ var _ = ginkgo.Describe("wake on a verdict change", func() {
 		runner := &TickRunner{}
 		runner.wake(context.Background(), Config{
 			Vault:   "/v",
-			Pages:            diskPages{"/v"},
 			Subject: "s",
 			Wake:    func(context.Context, string, string) string { return "" },
 		}, collector.logf)

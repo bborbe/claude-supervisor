@@ -28,7 +28,6 @@ func newInvariantFixture() Config {
 	writeInvariantTask(vault, "Row Two", "in_progress", "human_review")
 	return withDiskSources(Config{
 		Vault:            vault,
-		Pages:            diskPages{vault},
 		Subject:          invariantSubject,
 		StateDir:         filepath.Join(dir, "state"),
 		SettledDir:       filepath.Join(dir, "settled"),
