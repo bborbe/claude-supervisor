@@ -140,6 +140,60 @@ var _ = ginkgo.Describe("the streaming identity decode", func() {
 		ginkgo.GinkgoWriter.Printf("counts before=%+v after=%+v\n", before, after)
 	})
 
+	ginkgo.It("collapses duplicates last-wins and appends an empty-id row, from a body derived from the capture", func() {
+		// The captured live body carries NO duplicate session ids and no empty
+		// ones, so on its own it cannot exercise the collapse this change
+		// re-implements — a broken last-wins would produce an identical set and
+		// the comparison above would still pass. This body is DERIVED from the
+		// capture (three real rows) plus the two shapes the population lacks, so
+		// the row shapes stay the fleet's own.
+		body, err := os.ReadFile(ledgerFixturePath)
+		Expect(err).NotTo(HaveOccurred())
+		var captured []LedgerIdentity
+		Expect(json.Unmarshal(body, &captured)).To(Succeed())
+		Expect(len(captured)).To(BeNumerically(">", 3))
+
+		first := captured[0]
+		first.Mode = "headless"
+		second := captured[1]
+		second.Mode = "interactive" // same session id as first, later — must win
+		second.SessionID = first.SessionID
+		third := captured[2]
+		empty := LedgerIdentity{Role: RoleManager, Mode: "interactive"}
+
+		derived, err := json.Marshal([]LedgerIdentity{first, second, third, empty})
+		Expect(err).NotTo(HaveOccurred())
+
+		got, err := readLedgerIdentities(
+			context.Background(),
+			&http.Client{Transport: &fixtureTransport{body: derived}},
+			"http://127.0.0.1:18080",
+			LedgerIdentityPath,
+		)
+		Expect(err).NotTo(HaveOccurred())
+
+		// Last wins for the duplicated id, the duplicate does not add a row, and
+		// the empty-id row is appended rather than dropped.
+		Expect(got).To(HaveLen(3))
+		Expect(got[0].SessionID).To(Equal(first.SessionID))
+		Expect(got[0].Mode).To(Equal("interactive"), "the later row for a session must win")
+		Expect(got[1]).To(Equal(third))
+		Expect(got[2].SessionID).To(BeEmpty())
+		Expect(got[2].Role).To(Equal(RoleManager))
+
+		// The same body through the merge-base decoder, collapsed the way the
+		// caller collapses it, must agree.
+		var legacy []LedgerIdentity
+		Expect(legacyReadJSONArray(
+			context.Background(),
+			&http.Client{Transport: &fixtureTransport{body: derived}},
+			"http://127.0.0.1:18080",
+			LedgerIdentityPath,
+			&legacy,
+		)).To(Succeed())
+		Expect(got).To(Equal(collapseLedgerRows(legacy)))
+	})
+
 	ginkgo.It("rejects a body that is not an array rather than reporting an empty fleet", func() {
 		_, err := readLedgerIdentities(
 			context.Background(),
