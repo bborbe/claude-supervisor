@@ -69,7 +69,16 @@ func Main(ctx context.Context, deps Deps) int {
 	base := map[string]any{"ts": nowStamp(deps), "tool": ToolName}
 
 	if strings.EqualFold(strings.TrimSpace(deps.Env(KillSwitchEnv)), "off") {
-		deps.Record(withDecision(base, "allow", "kill-switch", nil))
+		// ⚠️ **The kill-switch line is NOT the `base` shape.** The Python emits exactly
+		// `{ts, session_id, decision, reason}` here — no `tool` — because it fires before the
+		// session is known. Emitting `base` instead adds a `tool` key and drops `session_id`,
+		// so a reader diffing the two forms sees a different record for the same arm.
+		deps.Record(map[string]any{
+			"ts":         nowStamp(deps),
+			"session_id": nil,
+			"decision":   "allow",
+			"reason":     "kill-switch",
+		})
 		return ExitAllow
 	}
 
@@ -191,11 +200,16 @@ func nilIfEmpty(s string) any {
 }
 
 // nowStamp is the audit line's timestamp.
+//
+// ⚠️ **The format is Python's `datetime.isoformat()`, not Go's `RFC3339`.** `isoformat` keeps
+// six fractional digits and spells UTC as `+00:00`; `time.RFC3339` drops the fraction and writes
+// `Z`. The two are the same instant but not the same bytes, and these lines are diffed against
+// the Python's.
 func nowStamp(deps Deps) string {
 	if deps.Now == nil {
 		return ""
 	}
-	return deps.Now().UTC().Format(time.RFC3339)
+	return deps.Now().UTC().Format("2006-01-02T15:04:05.000000+00:00")
 }
 
 // DefaultTimeout is the poll budget the manifest allows.
