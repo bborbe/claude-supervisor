@@ -37,7 +37,7 @@ const (
 
 	// driveUnverifiableProducerCall is the step-6b invocation, anchored on `--entries`, which
 	// only that invocation carries.
-	driveUnverifiableProducerCall = "drive-unverifiable.py handle --entries"
+	driveUnverifiableProducerCall = "claude-wrapper drive-unverifiable handle --entries"
 
 	// driveUnverifiableProducerLine is the producer line `render()` builds the escalation
 	// half around.

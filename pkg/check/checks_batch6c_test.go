@@ -18,7 +18,7 @@ var _ = ginkgo.Describe("drive-unverifiable-paste", func() {
 	staticTree := func(r string) {
 		writeFixture(r, "agents/fleet-drive.md",
 			"UNVERIFIABLE BLOCK — replace with handle's output, verbatim\n\n"+
-				"python3 $P/drive-unverifiable.py handle --entries <rows> --json-out <p> --digest <d>\n")
+				"claude-wrapper drive-unverifiable handle --entries <rows> --json-out <p> --digest <d>\n")
 		writeFixture(r, "commands/steps/drive.md",
 			"Print the `UNVERIFIABLE` block first, then run "+
 				"`claude-wrapper check drive-unverifiable-paste --digest <d> --drive <p>`.\n")
@@ -108,7 +108,7 @@ var _ = ginkgo.Describe("drive-unverifiable-paste", func() {
 	ginkgo.It("fails when step 6b drops the --digest flag", func() {
 		writeFixture(root, "agents/fleet-drive.md",
 			"UNVERIFIABLE BLOCK — replace with handle's output, verbatim\n\n"+
-				"python3 $P/drive-unverifiable.py handle --entries <rows> --json-out <p>\n")
+				"claude-wrapper drive-unverifiable handle --entries <rows> --json-out <p>\n")
 		_, stderr, code := runCheck(runDriveUnverifiablePaste, root)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("no longer passes --json-out and --digest"))
