@@ -962,6 +962,11 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	if err != nil {
 		return nil, err
 	}
+	// Measured BEFORE the child starts, so it is the file's state at spawn: empty
+	// for a fresh session id, the previous run's transcript for a resume. Taking it
+	// here rather than in the tailer is what keeps a late-scheduled tail goroutine
+	// from reading this child's own first reply as history.
+	replayEnd := replayBoundary(files.EventsPath)
 	// exec.Command, never exec.CommandContext: a child bound to a context dies
 	// with it, and this child is supposed to outlive the daemon that spawned it.
 	// That binding was the second half of the "every restart kills every worker"
@@ -1025,6 +1030,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		cmd:          cmd,
 		stdin:        files.Stdin,
 		eventsPath:   files.EventsPath,
+		replayEnd:    replayEnd,
 		subscribers:  map[int]chan Event{},
 		tailDone:     make(chan struct{}),
 		policy:       policy,
@@ -1328,11 +1334,22 @@ type child struct {
 	// adoption. Together with pid it identifies one process instance, so a holder
 	// whose pid was reused by an unrelated process can be proved stale rather than
 	// read as live. Zero means unknown, which never proves reuse.
-	procStart   time.Time
-	now         libtime.CurrentDateTimeGetter
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	eventsPath  string
+	procStart  time.Time
+	now        libtime.CurrentDateTimeGetter
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	eventsPath string
+	// replayEnd is the event file's size at the moment this process began watching
+	// the child, so the tailer can tell the history an adopted child left behind
+	// from a line the child produced while this process was watching. Negative
+	// means it could not be measured and the tailer falls back to the size at open.
+	//
+	// ⚠️ Measured at spawn/adoption, never by the tailer. A tailer goroutine
+	// scheduled late would otherwise read a freshly spawned child's first reply as
+	// replayed history, and a replayed result files no ledger verdict — the turn's
+	// row then stays `running` for ever with nothing logged (claude-supervisor#1633,
+	// where the `done` verdict never landed and the spec sat on its hang guard).
+	replayEnd   int64
 	lastEventAt time.Time
 	session     Session
 	// events retains what the child has already emitted so a subscriber that
@@ -1901,7 +1918,7 @@ func (c *child) closeQuestionLocked(by string) {
 // tail reads the child's event file as it grows and folds each line into state.
 func (c *child) tail() {
 	defer close(c.tailDone)
-	tailFile(context.Background(), c.eventsPath, func(seq int, line []byte, replayed bool) {
+	tailFile(context.Background(), c.eventsPath, c.replayEnd, func(seq int, line []byte, replayed bool) {
 		if len(line) == 0 {
 			return
 		}

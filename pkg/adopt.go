@@ -155,12 +155,17 @@ func (s *supervisor) adoptedChild(
 	currentStart time.Time,
 ) *child {
 	return &child{
-		id:           record.ID,
-		pid:          record.ChildPID,
-		procStart:    currentStart,
-		now:          s.now,
-		stdin:        files.Stdin,
-		eventsPath:   files.EventsPath,
+		id:         record.ID,
+		pid:        record.ChildPID,
+		procStart:  currentStart,
+		now:        s.now,
+		stdin:      files.Stdin,
+		eventsPath: files.EventsPath,
+		// Measured at adoption, before this daemon starts tailing: everything the
+		// previous daemon's child already wrote is history and files no verdict,
+		// while anything it appends from now on is live. Reading the size in the
+		// tailer instead would make a just-arrived result look like history too.
+		replayEnd:    replayBoundary(files.EventsPath),
 		subscribers:  map[int]chan Event{},
 		tailDone:     make(chan struct{}),
 		policy:       policy,
