@@ -228,30 +228,35 @@ func (s *publishingSource) count() int {
 // The route must serve the tick's own result: no vault read per request, and a
 // change the next tick sees must reach the route without one. This is the
 // freshness half of SC1 — a cache that is fast but never refreshes would show a
-// stopped row as stopped forever.
+// deferred row as deferred forever.
 var _ = ginkgo.Describe("openable route: serves the tick's published set", func() {
 	ginkgo.It("reflects a change published by a later tick without reading the source", func() {
 		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 		row := FlaggedRow{
 			Kind: "task", Vault: "private-personal", Name: "probe-row",
 			Branch: "create", Liveness: "none", Phase: "planning", FlagSetBy: "operator",
-			RunningSet: true, Running: false,
+			RunningSet: true, Running: false, Deferred: true,
 		}
 		source := &publishingSource{rows: []FlaggedRow{row}}
 		tick := newTick(source, nil, nil)
 		tick.Now = fixedNow(now)
 		tick.publishOpenableRows(source.rows, now)
 
-		stopped, err := tick.Openable(context.Background())
+		held, err := tick.Openable(context.Background())
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(stopped).To(gomega.HaveLen(1))
-		gomega.Expect(stopped[0].Decision).To(gomega.Equal(OpenableDecisionHeld))
-		gomega.Expect(stopped[0].Reason).To(gomega.Equal(reasonStopped))
+		gomega.Expect(held).To(gomega.HaveLen(1))
+		gomega.Expect(held[0].Decision).To(gomega.Equal(OpenableDecisionHeld))
+		// `deferred`, not `stopped`: `decision` no longer produces `reasonStopped`
+		// (v0.484.2 removed that rung — a Stop is re-marked by `ensureRunning`
+		// rather than held). A future `defer_date` is the hold this path still
+		// yields, and it is the one whose disappearance the route must reflect.
+		gomega.Expect(held[0].Reason).To(gomega.Equal("deferred"))
 		gomega.Expect(source.count()).To(gomega.Equal(0),
 			"a published set must be served without reading the source")
 
-		// The operator resumes the row; the next tick reads and publishes it.
+		// The defer date passes and the operator resumes; the next tick publishes it.
 		resumed := row
+		resumed.Deferred = false
 		resumed.Running = true
 		tick.publishOpenableRows([]FlaggedRow{resumed}, now.Add(time.Minute))
 
