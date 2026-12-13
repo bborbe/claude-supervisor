@@ -6,6 +6,7 @@ package rebaseagent
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -43,4 +44,37 @@ func OperatorPath(env Env, repo string) string {
 		name = repo[idx+1:]
 	}
 	return filepath.Join(OperatorWorkspaces(env), name)
+}
+
+// TransferRefusal is why no transfer can be published, or "" when one can.
+//
+// ⚠️ **A missing deployment fact refuses the row rather than emitting a line that cannot
+// work.** The line names the operator's `kubectl` wrapper and a pod that has to exist, and a
+// line that fails after it is pasted is indistinguishable from a broken rebase.
+func TransferRefusal(env Env) string {
+	var missing []string
+	for _, pair := range []struct{ name, value string }{
+		{BundleDirEnv, BundleDir(env)},
+		{KubectlEnv, KubectlCommand(env)},
+		{ReaderPodEnv, ReaderPod(env)},
+		{OperatorWorkspacesEnv, OperatorWorkspaces(env)},
+	} {
+		if pair.value == "" {
+			missing = append(missing, pair.name)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "transfer is not configured — " + strings.Join(missing, ", ") + " unset"
+}
+
+// BundlePath is one file per repo AND PR.
+//
+// ⚠️ **Keying the name on the PR number alone would let one repo's bundle overwrite another's**
+// between a sweep writing it and the operator pasting the line — PR numbers collide across
+// repos (521 exists in both), so the wrong commit would be handed over with no error anywhere.
+func BundlePath(env Env, repo string, number int) string {
+	name := strings.ReplaceAll(repo, "/", "-") + "-pr-" + strconv.Itoa(number) + ".bundle"
+	return filepath.Join(BundleDir(env), name)
 }

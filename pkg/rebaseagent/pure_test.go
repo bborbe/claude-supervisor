@@ -412,3 +412,33 @@ var _ = ginkgo.Describe("the repo set", func() {
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("refusing to report a clean queue"))
 	})
 })
+
+var _ = ginkgo.Describe("the transfer configuration", func() {
+	full := func(vals map[string]string) rebaseagent.Env {
+		return func(key string) string { return vals[key] }
+	}
+
+	ginkgo.It("names every unset variable rather than emitting a line that cannot work", func() {
+		e := full(map[string]string{})
+		reason := rebaseagent.TransferRefusal(e)
+		gomega.Expect(reason).To(gomega.ContainSubstring("not configured"))
+		gomega.Expect(reason).To(gomega.ContainSubstring(rebaseagent.BundleDirEnv))
+		gomega.Expect(reason).To(gomega.ContainSubstring(rebaseagent.OperatorWorkspacesEnv))
+
+		partial := full(map[string]string{
+			rebaseagent.BundleDirEnv:          "/tmp",
+			rebaseagent.KubectlEnv:            "kubectlprod",
+			rebaseagent.ReaderPodEnv:          "pod-1",
+			rebaseagent.OperatorWorkspacesEnv: "/op",
+		})
+		gomega.Expect(rebaseagent.TransferRefusal(partial)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keys the bundle on repo AND PR, because numbers collide across repos", func() {
+		e := full(map[string]string{rebaseagent.BundleDirEnv: "/b"})
+		a := rebaseagent.BundlePath(e, "bborbe/claude-supervisor", 521)
+		b := rebaseagent.BundlePath(e, "bborbe/nuke", 521)
+		gomega.Expect(a).NotTo(gomega.Equal(b), "the same PR number in two repos must not collide")
+		gomega.Expect(a).To(gomega.Equal("/b/bborbe-claude-supervisor-pr-521.bundle"))
+	})
+})
