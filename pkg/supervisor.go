@@ -1049,7 +1049,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	}
 	s.wireInbox(c, nil)
 	//nolint:gosec // the child outlives every request; there is no request ctx to inherit
-	go c.tail()
+	go c.tail(true)
 	go c.watch()
 	if s.recordWriter != nil {
 		go c.runRecordPoster()
@@ -1899,7 +1899,11 @@ func (c *child) closeQuestionLocked(by string) {
 }
 
 // tail reads the child's event file as it grows and folds each line into state.
-func (c *child) tail() {
+//
+// `fresh` is true only for a file this daemon created: nothing in it is history,
+// however late this goroutine is scheduled. An adopted child passes false, because
+// its file carries the previous daemon's events and they must replay as history.
+func (c *child) tail(fresh bool) {
 	defer close(c.tailDone)
 	tailFile(context.Background(), c.eventsPath, func(seq int, line []byte, replayed bool) {
 		if len(line) == 0 {
@@ -1915,7 +1919,7 @@ func (c *child) tail() {
 		// deliberate — a resumed child's state is rebuilt from the event file, and
 		// that rebuilt state is exactly what its record should carry.
 		c.publishRecord()
-	}, func() bool { return c.procGone.Load() })
+	}, func() bool { return c.procGone.Load() }, fresh)
 }
 
 // watch waits for the child's process to leave and then settles the session.
