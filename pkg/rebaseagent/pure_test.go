@@ -234,3 +234,33 @@ var _ = ginkgo.Describe("the changelog delta", func() {
 		gomega.Expect(other).To(gomega.BeFalse())
 	})
 })
+
+var _ = ginkgo.Describe("the changelog resolution", func() {
+	ginkgo.It("takes master's side and re-applies the bullets", func() {
+		var written map[string]string
+		runner := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			if len(cmd) > 3 && cmd[3] == "show" {
+				return rebaseagent.Result{Stdout: "## Unreleased\n\n- master bullet\n\n## v1\n", ExitCode: 0}, nil
+			}
+			return rebaseagent.Result{ExitCode: 0}, nil
+		}
+		write := func(path, content string) error {
+			written = map[string]string{"path": path, "content": content}
+			return nil
+		}
+		err := rebaseagent.ResolveChangelog(runner, "/scratch", []string{"- branch bullet"}, write)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(written["path"]).To(gomega.Equal("/scratch/CHANGELOG.md"))
+		gomega.Expect(written["content"]).To(gomega.ContainSubstring("master bullet"))
+		gomega.Expect(written["content"]).To(gomega.ContainSubstring("branch bullet"))
+	})
+
+	ginkgo.It("refuses when the conflict has no upstream side", func() {
+		runner := func(cmd []string, cwd string) (rebaseagent.Result, error) {
+			return rebaseagent.Result{ExitCode: 128}, nil
+		}
+		err := rebaseagent.ResolveChangelog(runner, "/scratch", []string{"- b"}, func(string, string) error { return nil })
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no upstream side"))
+	})
+})

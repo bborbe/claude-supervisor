@@ -4,7 +4,10 @@
 
 package rebaseagent
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // ParseChangelogDelta is the branch's added bullets and whether it touched anything else.
 //
@@ -34,4 +37,35 @@ func ParseChangelogDelta(diff string) (added []string, other bool) {
 		}
 	}
 	return added, other
+}
+
+// ResolveChangelog takes master's side of a CHANGELOG conflict, then re-applies the branch's
+// bullets.
+//
+// ⚠️ **`:2:CHANGELOG.md` is the upstream side of the conflict**, and an absent upstream side is a
+// refusal rather than a fallback: resolving onto nothing would drop every bullet the branch
+// carried, and the placement gate would then pass vacuously because it has no bullet to look
+// for.
+func ResolveChangelog(
+	run Runner,
+	scratch string,
+	bullets []string,
+	write func(path, content string) error,
+) error {
+	upstream, err := Git(run, scratch, false, "show", ":2:CHANGELOG.md")
+	if err != nil {
+		return err
+	}
+	if upstream.ExitCode != 0 {
+		return ErrRefusal("CHANGELOG.md conflict has no upstream side to resolve onto")
+	}
+	resolved, err := InsertBullets(upstream.Stdout, bullets)
+	if err != nil {
+		return err
+	}
+	if err := write(filepath.Join(scratch, "CHANGELOG.md"), resolved); err != nil {
+		return err
+	}
+	_, err = Git(run, scratch, true, "add", "CHANGELOG.md")
+	return err
 }
