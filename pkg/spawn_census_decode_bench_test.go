@@ -22,8 +22,13 @@ import (
 // Provenance (recorded on the task page, not inferred): captured
 // 2026-12-13T18:27:01+0100 from
 // http://127.0.0.1:18080/api/1.0/session-ledger?fields=session_id,agent_id,role,mode,cwd,label
-// against the daemon on pid 71098 / v0.479.1 — 1 824 rows, 467 153 B,
-// sha256 bc5a6196af082456a5c4533cc9b797710a2646b3d143a62b381bf2f2b433e55f.
+// against the daemon on pid 71098 / v0.479.1 — 1 824 rows. The body as checked in
+// is 467 096 B, sha256
+// cac14c0e810e2ea103a863e6adc6d18eb17a7205b4d2fdde534e65af4b6277c0: cwd and
+// label are LENGTH-PRESERVING redacted because this repo is public and the raw
+// capture carried 1 824 absolute home-directory paths and 1 530 task titles.
+// Lengths are preserved so the decode allocates the same bytes; object count is
+// not identical, which is why the recorded allocs/op pair is the redacted one.
 //
 // It is a CAPTURE, never a hand-built fixture: the row shapes exercised have to
 // be the ones the fleet emits, or the benchmark measures a population that does

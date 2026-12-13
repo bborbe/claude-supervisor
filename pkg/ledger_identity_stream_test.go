@@ -12,6 +12,8 @@ import (
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	libtime "github.com/bborbe/time"
 )
 
 // legacyReadJSONArray is the PRE-CHANGE decoder, copied verbatim from
@@ -44,43 +46,40 @@ func legacyReadJSONArray(
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// fixedIdentityLedger serves a fixed identity set through the narrow reader, so
+// the census takes the projected path rather than the Rows fallback.
+type fixedIdentityLedger struct {
+	identities []LedgerIdentity
+}
+
+func (f *fixedIdentityLedger) Rows(context.Context) ([]LedgerRow, error) {
+	rows := make([]LedgerRow, 0, len(f.identities))
+	for _, identity := range f.identities {
+		rows = append(rows, LedgerRow{SessionID: identity.SessionID})
+	}
+	return rows, nil
+}
+
+func (f *fixedIdentityLedger) IdentityRows(context.Context) ([]LedgerIdentity, error) {
+	return f.identities, nil
+}
+
+func (f *fixedIdentityLedger) Post(context.Context, string, LedgerRow) error { return nil }
+
+func (f *fixedIdentityLedger) Patch(context.Context, string, LedgerPatch) error { return nil }
+
+// staticHeartbeats serves a fixed heartbeat set.
+type staticHeartbeats struct {
+	rows []HeartbeatRow
+}
+
+func (s *staticHeartbeats) Rows(context.Context) ([]HeartbeatRow, error) { return s.rows, nil }
+
 var _ = ginkgo.Describe("the streaming identity decode", func() {
-	ginkgo.It("decodes the captured live body to the same rows as the merge-base decoder", func() {
+	readBoth := func() ([]LedgerIdentity, []LedgerIdentity) {
 		body, err := os.ReadFile(ledgerFixturePath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(len(body)).To(BeNumerically(">", 0))
-
-		var want []LedgerIdentity
-		legacyTransport := &fixtureTransport{body: body}
-		Expect(legacyReadJSONArray(
-			context.Background(),
-			&http.Client{Transport: legacyTransport},
-			"http://127.0.0.1:18080",
-			LedgerIdentityPath,
-			&want,
-		)).To(Succeed())
-
-		got, err := readLedgerIdentities(
-			context.Background(),
-			&http.Client{Transport: &fixtureTransport{body: body}},
-			"http://127.0.0.1:18080",
-			LedgerIdentityPath,
-		)
-		Expect(err).NotTo(HaveOccurred())
-
-		// The shipped read collapses before returning, and the merge-base one was
-		// collapsed by its caller, so both sides are compared collapsed.
-		Expect(got).To(Equal(collapseLedgerRows(want)))
-
-		// A non-zero comparison: an empty body on both sides would also be equal.
-		Expect(got).NotTo(BeEmpty())
-		Expect(len(got)).To(Equal(len(collapseLedgerRows(want))))
-		ginkgo.GinkgoWriter.Printf("rows decoded: %d (captured body %d bytes)\n", len(got), len(body))
-	})
-
-	ginkgo.It("leaves the census's admitted and denied counts unchanged", func() {
-		body, err := os.ReadFile(ledgerFixturePath)
-		Expect(err).NotTo(HaveOccurred())
 
 		var legacy []LedgerIdentity
 		Expect(legacyReadJSONArray(
@@ -90,6 +89,7 @@ var _ = ginkgo.Describe("the streaming identity decode", func() {
 			LedgerIdentityPath,
 			&legacy,
 		)).To(Succeed())
+
 		streamed, err := readLedgerIdentities(
 			context.Background(),
 			&http.Client{Transport: &fixtureTransport{body: body}},
@@ -97,56 +97,85 @@ var _ = ginkgo.Describe("the streaming identity decode", func() {
 			LedgerIdentityPath,
 		)
 		Expect(err).NotTo(HaveOccurred())
+		return legacy, streamed
+	}
 
-		// Every session is live, so the count walks the whole ledger rather than
-		// short-circuiting on sessions the registry does not list.
+	ginkgo.It("decodes the captured live body to the same rows as the merge-base decoder", func() {
+		legacy, streamed := readBoth()
+
+		// The shipped read collapses before returning, and the merge-base one was
+		// collapsed by its caller, so both sides are compared collapsed.
+		Expect(streamed).To(Equal(collapseLedgerRows(legacy)))
+
+		// A non-zero comparison: an empty body on both sides would also be equal.
+		Expect(streamed).NotTo(BeEmpty())
+		Expect(len(streamed)).To(Equal(len(collapseLedgerRows(legacy))))
+		ginkgo.GinkgoWriter.Printf("rows decoded: %d\n", len(streamed))
+	})
+
+	ginkgo.It("leaves the census's admitted and denied counts unchanged, driven through census()", func() {
+		legacy, streamed := readBoth()
+
+		// The join is driven for REAL — census() reads registry, ledger,
+		// heartbeats and children. A change that dropped one of them from the
+		// chain would change this result; a test that filled cen.live from the
+		// ledger rows alone could not notice.
 		entries := make([]RegistryEntry, 0, len(streamed))
-		for _, row := range streamed {
-			if row.SessionID != "" {
-				entries = append(entries, RegistryEntry{SessionID: row.SessionID, Status: "busy"})
+		beats := make([]HeartbeatRow, 0, len(streamed))
+		for index, row := range streamed {
+			if row.SessionID == "" || index%3 == 0 {
+				continue
+			}
+			entries = append(entries, RegistryEntry{SessionID: row.SessionID, Status: "busy"})
+			if index%5 == 0 {
+				beats = append(beats, HeartbeatRow{
+					SessionID: row.SessionID,
+					Live:      true,
+					State:     "working",
+				})
 			}
 		}
 		Expect(entries).NotTo(BeEmpty())
+		Expect(beats).NotTo(BeEmpty())
 
-		counts := func(rows []LedgerIdentity) workerModeCounts {
-			cen := liveCensus{live: map[string]struct{}{}}
-			for _, entry := range entries {
-				cen.live[entry.SessionID] = struct{}{}
-			}
-			cen.ledgerOK = true
-			cen.rows = collapseLedgerRows(rows)
-			var out workerModeCounts
-			for _, row := range cen.rows {
-				if row.SessionID == "" {
-					continue
-				}
-				if _, ok := cen.live[row.SessionID]; !ok {
-					continue
-				}
-				if row.Role == RoleManager {
-					out.Managers++
-					continue
-				}
-				out.addMode(row.Mode)
-			}
-			return out
+		home, err := os.MkdirTemp("", "census-join-")
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = os.RemoveAll(home) }()
+
+		run := func(rows []LedgerIdentity) (workerModeCounts, int) {
+			caps := NewSpawnCaps(
+				&fixedIdentityLedger{identities: collapseLedgerRows(rows)},
+				&staticHeartbeats{rows: beats},
+				&staticRegistry{entries: entries},
+				libtime.NewCurrentDateTime(),
+				home,
+				func(string) string { return "" },
+			)
+			inner := caps.(*spawnCaps)
+			cen, err := inner.census(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cen.ledgerOK).To(BeTrue(), "the ledger source must be in the join")
+			Expect(cen.registryOK).To(BeTrue(), "the registry source must be in the join")
+			Expect(cen.heartbeatOK).To(BeTrue(), "the heartbeat source must be in the join")
+			counts, err := inner.countWorkersByMode(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			return counts, len(cen.live)
 		}
 
-		before := counts(legacy)
-		after := counts(streamed)
-		Expect(after).To(Equal(before))
+		beforeCounts, beforeLive := run(legacy)
+		afterCounts, afterLive := run(streamed)
+		Expect(afterCounts).To(Equal(beforeCounts))
+		Expect(afterLive).To(Equal(beforeLive))
+
 		// Non-zero on both sides, or "unchanged" would be 0 == 0.
-		Expect(before.Managers + before.total()).To(BeNumerically(">", 0))
-		ginkgo.GinkgoWriter.Printf("counts before=%+v after=%+v\n", before, after)
+		Expect(beforeCounts.Managers+beforeCounts.total()).To(BeNumerically(">", 0))
+		Expect(beforeLive).To(BeNumerically(">", 0))
+		ginkgo.GinkgoWriter.Printf(
+			"counts before=%+v after=%+v live=%d\n", beforeCounts, afterCounts, beforeLive,
+		)
 	})
 
 	ginkgo.It("collapses duplicates last-wins and appends an empty-id row, from a body derived from the capture", func() {
-		// The captured live body carries NO duplicate session ids and no empty
-		// ones, so on its own it cannot exercise the collapse this change
-		// re-implements — a broken last-wins would produce an identical set and
-		// the comparison above would still pass. This body is DERIVED from the
-		// capture (three real rows) plus the two shapes the population lacks, so
-		// the row shapes stay the fleet's own.
 		body, err := os.ReadFile(ledgerFixturePath)
 		Expect(err).NotTo(HaveOccurred())
 		var captured []LedgerIdentity
@@ -172,8 +201,6 @@ var _ = ginkgo.Describe("the streaming identity decode", func() {
 		)
 		Expect(err).NotTo(HaveOccurred())
 
-		// Last wins for the duplicated id, the duplicate does not add a row, and
-		// the empty-id row is appended rather than dropped.
 		Expect(got).To(HaveLen(3))
 		Expect(got[0].SessionID).To(Equal(first.SessionID))
 		Expect(got[0].Mode).To(Equal("interactive"), "the later row for a session must win")
@@ -181,8 +208,6 @@ var _ = ginkgo.Describe("the streaming identity decode", func() {
 		Expect(got[2].SessionID).To(BeEmpty())
 		Expect(got[2].Role).To(Equal(RoleManager))
 
-		// The same body through the merge-base decoder, collapsed the way the
-		// caller collapses it, must agree.
 		var legacy []LedgerIdentity
 		Expect(legacyReadJSONArray(
 			context.Background(),
