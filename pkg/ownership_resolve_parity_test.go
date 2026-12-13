@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
 // ownershipFixtureRow is one captured row from scripts/owner.py. `files` are the
@@ -112,8 +114,17 @@ func TestOwnershipResolveParity(t *testing.T) {
 				got := OfSession(context.Background(), probes, row.Sid, row.Subject, row.Branch)
 				assertOwnership(t, got, want, dir)
 			case "of_page":
+				// The fixture records the page TEXT the Python read. vault-api now
+				// performs that parse, so the port takes the typed fact; the fold is
+				// applied here with the same helper the index uses, which keeps the
+				// golden row's session_id assertion meaningful.
 				got := OfPage(
-					context.Background(), probes, row.Fm, row.Subject, row.Branch, row.Vault,
+					context.Background(),
+					probes,
+					ownership.PageSessionID(row.Fm),
+					row.Subject,
+					row.Branch,
+					row.Vault,
 				)
 				assertOwnership(t, got, want, dir)
 			default:
