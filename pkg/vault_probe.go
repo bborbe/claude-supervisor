@@ -76,11 +76,6 @@ type VaultReadProbe struct {
 	ReadDir func(path string) ([]os.DirEntry, error)
 }
 
-// Probe reads every vault once and returns the failures, in vault-name order.
-//
-// It never returns a top-level error: one vault failing to read is the data this
-// type exists to produce, and a caller that had to distinguish "the probe broke"
-// from "a vault is unreadable" would lose the signal it wants.
 // VaultProbeResult is one tick's reading: the vaults that could not be read, and
 // the vaults skipped because their configured tasks directory simply does not
 // exist.
