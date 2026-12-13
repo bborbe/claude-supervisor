@@ -52,12 +52,14 @@ type ProcessDeps struct {
 
 // PR is the slice of a PR the sweep reads.
 type PR struct {
-	Number   int
-	HeadRef  string
-	Title    string
-	HeadRepo string
-	IsDraft  bool
-	Review   string
+	Number     int
+	HeadRef    string
+	Title      string
+	HeadRepo   string
+	IsDraft    bool
+	Review     string
+	MergeState string
+	Mergeable  string
 }
 
 // ProcessPR decides one PR's verdict and returns its row.

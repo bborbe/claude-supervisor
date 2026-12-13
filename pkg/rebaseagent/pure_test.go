@@ -5,6 +5,7 @@
 package rebaseagent_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -774,5 +775,47 @@ var _ = ginkgo.Describe("the per-PR verdict", func() {
 		pinned.ChangedPaths = func(int) []string { return []string{"values-prod.yaml"} }
 		gomega.Expect(rebaseagent.ProcessPR(pinned, cfg, pr, false).Verdict).To(
 			gomega.Equal(rebaseagent.VerdictRefused))
+	})
+})
+
+var _ = ginkgo.Describe("the sweep entry point", func() {
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	deps := func(prs []rebaseagent.PR, verdict string) rebaseagent.MainDeps {
+		return rebaseagent.MainDeps{
+			Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{},
+			Env:         func(string) string { return "" },
+			Now:         func() time.Time { return now },
+			Home:        "/home/op",
+			ReadFile:    func(string) (string, error) { return "bborbe/cs\n", nil },
+			ListPRs:     func(rebaseagent.Repo) ([]rebaseagent.PR, error) { return prs, nil },
+			FetchMaster: func(rebaseagent.Repo) error { return nil },
+			Process: func(cfg rebaseagent.Repo, pr rebaseagent.PR) rebaseagent.Row {
+				return rebaseagent.Row{Repo: cfg.Repo, PR: pr.Number, Branch: pr.HeadRef, Verdict: verdict}
+			},
+			StateDir: ginkgo.GinkgoT().TempDir(),
+		}
+	}
+
+	ginkgo.It("exits 0 when every row pushed and 1 when one did not", func() {
+		prs := []rebaseagent.PR{{Number: 1, HeadRef: "b", MergeState: "BEHIND"}}
+		gomega.Expect(rebaseagent.Main([]string{"--repos-file", "r"}, deps(prs, "PUSH"))).To(
+			gomega.Equal(rebaseagent.ExitClean))
+		gomega.Expect(rebaseagent.Main([]string{"--repos-file", "r"}, deps(prs, "REFUSED"))).To(
+			gomega.Equal(rebaseagent.ExitSomethingLeft))
+	})
+
+	ginkgo.It("exits 2 for a repo named but not in the set", func() {
+		prs := []rebaseagent.PR{{Number: 1, HeadRef: "b", MergeState: "BEHIND"}}
+		gomega.Expect(rebaseagent.Main(
+			[]string{"--repos-file", "r", "--repo", "other/repo"}, deps(prs, "PUSH"))).To(
+			gomega.Equal(rebaseagent.ExitError),
+			"a repo outside the set was never examined, which is not a clean queue")
+	})
+
+	ginkgo.It("exits 2 when the repo set cannot be parsed", func() {
+		d := deps(nil, "PUSH")
+		d.ReadFile = func(string) (string, error) { return "not-a-repo\n", nil }
+		gomega.Expect(rebaseagent.Main([]string{"--repos-file", "r"}, d)).To(
+			gomega.Equal(rebaseagent.ExitError))
 	})
 })
