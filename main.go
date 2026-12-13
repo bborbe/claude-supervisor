@@ -1207,10 +1207,19 @@ func drainAndStop(
 	log.Printf("claude-wrapper stopped; %d session(s) continue under the next daemon", len(report.Sessions))
 }
 
-// newCachedVaults wraps the vault-cli lister in a cache so a slow `vault-cli`
-// spawn never sits on the open request path (see VaultListCacheTTL).
+// newVaultAPILister reads the configured vaults from vault-api.
+//
+// It replaces the former lister that shelled `vault-cli config list`: the
+// endpoint serves the same seven fields in Go, so the daemon starts no process
+// and has no 2 s child bound to tune.
+func newVaultAPILister() pkg.VaultLister {
+	return pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL))
+}
+
+// newCachedVaults wraps the vault-api lister in a cache so a slow refresh never
+// sits on the open request path (see VaultListCacheTTL).
 func newCachedVaults() pkg.VaultLister {
-	return pkg.NewCachingVaultLister(pkg.NewVaultCLILister(), pkg.VaultListCacheTTL)
+	return pkg.NewCachingVaultLister(newVaultAPILister(), pkg.VaultListCacheTTL)
 }
 
 // startFleetFaces mounts the fleet-facing MCP face and starts the central
@@ -1673,7 +1682,7 @@ func newFleetPusher(
 		Joiner:   pkg.NewWeztermPaneJoiner(""),
 		Tabs:     tabs,
 		Cards:    pkg.NewBoardOpenCards(store),
-		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", pkg.NewVaultCLILister(), now),
+		Subject:  pkg.NewSubjectStateReaderWithVaults("", "", newVaultAPILister(), now),
 		Anchors: pkg.VaultAPIAnchorReader{
 			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		},

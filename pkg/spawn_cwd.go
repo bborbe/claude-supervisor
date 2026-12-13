@@ -6,13 +6,11 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -22,6 +20,7 @@ type Vault struct {
 	Name            string `json:"name"`
 	Path            string `json:"path"`
 	TasksDir        string `json:"tasks_dir"`
+	GoalsDir        string `json:"goals_dir"`
 	ClaudeScript    string `json:"claude_script"`
 	WorkerLauncher  string `json:"worker_launcher"`
 	ManagerLauncher string `json:"manager_launcher"`
@@ -41,94 +40,28 @@ type VaultLister interface {
 	List(ctx context.Context) ([]Vault, error)
 }
 
-// NewVaultCLILister creates a VaultLister that shells `vault-cli config list`.
-func NewVaultCLILister() VaultLister {
-	return &vaultCLILister{timeout: vaultListTimeout}
-}
-
-// ErrVaultListUnreadable reports that `vault-cli config list` did not finish
-// inside vaultListTimeout and its child was killed.
+// ErrVaultListUnreadable reports that the vault list could not be read from
+// vault-api — an outage, a non-200, or an undecodable body.
 //
-// It is a distinct sentinel so the resume guard can tell "the list could not be
-// read in time" from "vault-cli answered with an error", and code the failure
-// accordingly instead of handing back a bare `signal: killed`.
+// It is a distinct sentinel so a caller can tell "the list could not be read"
+// from "the list is empty": an empty list would make every vault name read as
+// "not configured", which is a wrong answer with a plausible shape, and the
+// caller would refuse a spawn the operator expected to work.
 var ErrVaultListUnreadable = errors.New(
 	context.Background(),
-	"vault-cli config list did not finish in time and was killed",
+	"the vault list could not be read",
 )
 
-// ErrVaultListCanceled reports that the caller's own context ended before
-// `vault-cli config list` could finish, so the child never reached its bound.
+// ErrVaultListCanceled reports that the caller's own context ended before the
+// vault list could be read.
 //
 // It is distinct from ErrVaultListUnreadable on purpose: a caller that gave up (a
-// disconnected client, a cancelled tick) must not be reported as a 2 s deadline
-// the child never hit — the misclassification that made the 2026-12-10 outage read
-// as "killed after 2s" when it was a genuinely slow start.
+// disconnected client, a cancelled tick) must not be reported as an unavailable
+// service the call never reached.
 var ErrVaultListCanceled = errors.New(
 	context.Background(),
-	"vault-cli config list canceled before finishing",
+	"the vault list read was canceled before finishing",
 )
-
-// vaultListTimeout bounds the `vault-cli config list` child.
-//
-// The resume guard calls this on the request path, so an UNBOUNDED child inherits
-// the MCP client's own timeout. When the client gives up, exec.CommandContext
-// SIGKILLs the child and the guard reports `signal: killed` — naming the child as
-// the fault while the real cause is that the client already stopped waiting.
-// Measured 2026-11-15: three resume calls logged exactly that line, each after the
-// client had timed out, while `vault-cli config list` ran in 0.02–0.07 s from a
-// shell. Two seconds is ~30x the slowest measured healthy run, so a healthy call
-// never reaches it and a wedged one reaches a decision long before the client does.
-const vaultListTimeout = 2 * time.Second
-
-type vaultCLILister struct {
-	// timeout bounds one `vault-cli config list` run. Zero means vaultListTimeout;
-	// a test sets it small to exercise the kill without waiting two seconds.
-	timeout time.Duration
-}
-
-// List returns the configured vaults.
-//
-// An unreadable list is an error, never an empty slice: an empty list would make
-// every vault name read as "not configured", which is a wrong answer with a
-// plausible shape, and the caller would refuse a spawn the operator expected to
-// work.
-func (l *vaultCLILister) List(ctx context.Context) ([]Vault, error) {
-	// Return before spawning when the caller is already done: exec.CommandContext
-	// would never run the child, and the resulting error would read as a deadline
-	// the child never reached.
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
-			"vault-cli config list not run: caller context already done")
-	}
-	timeout := l.timeout
-	if timeout <= 0 {
-		timeout = vaultListTimeout
-	}
-	listCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	output, err := exec.CommandContext(listCtx, "vault-cli", "config", "list", "--output", "json").
-		Output()
-	if err != nil {
-		// Classify by WHICH context ended, not merely that one did. Our own bound
-		// (DeadlineExceeded) is a kill; the caller giving up (Canceled) is not, and
-		// must never be reported as "killed after 2s".
-		if errors.Is(listCtx.Err(), context.DeadlineExceeded) {
-			return nil, errors.Wrapf(ctx, ErrVaultListUnreadable,
-				"vault-cli config list was killed after %s without finishing", timeout)
-		}
-		if errors.Is(listCtx.Err(), context.Canceled) {
-			return nil, errors.Wrapf(ctx, ErrVaultListCanceled,
-				"vault-cli config list canceled before finishing")
-		}
-		return nil, errors.Wrapf(ctx, err, "vault-cli config list failed")
-	}
-	var vaults []Vault
-	if err := json.Unmarshal(output, &vaults); err != nil {
-		return nil, errors.Wrapf(ctx, err, "parse vault-cli config list failed")
-	}
-	return vaults, nil
-}
 
 // WorkerTarget is the directory, vault and launcher a spawn resolved to.
 type WorkerTarget struct {

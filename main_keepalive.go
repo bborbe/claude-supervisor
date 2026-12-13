@@ -49,12 +49,11 @@ func startTickJobs(
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
 //
-// Assembly reads the configured vaults through a `vault-cli config list` child
-// bounded by vaultListTimeout (2 s). That read is transiently slow right after a
-// daemon start — measured 2026-12-08: killed at the 2 s bound from the 05:55:13
-// start until 08:25, then healthy again at 08:25/08:40 — so giving up on the
-// first failure disables the whole keepalive leg (and the dead-worker resumer)
-// for the daemon's entire lifetime, long after the read recovers.
+// Assembly reads the configured vaults from vault-api. That read can be
+// transiently slow right after a daemon start — measured 2026-12-08: failing from
+// the 05:55:13 start until 08:25, then healthy again at 08:25/08:40 — so giving up
+// on the first failure disables the whole keepalive leg (and the dead-worker
+// resumer) for the daemon's entire lifetime, long after the read recovers.
 const (
 	keepaliveAssemblyRetryInitial = 15 * time.Second
 	keepaliveAssemblyRetryMax     = 2 * time.Minute
