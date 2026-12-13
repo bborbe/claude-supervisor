@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.480.0
 
 - feat: **`scripts/declared-wait.py` is ported to `claude-wrapper declared-wait` and deleted.** `pkg/declaredwait` gains the CLI over its existing reader: the four modes (`--detail-json`, `--verdicts`, `--json`, the bare id list), the Python's membership-style flag matching and `--detail-json` > `--verdicts` > `--json` precedence, and a Python-compatible JSON encoder (sorted keys, no HTML escaping, `\uXXXX` for non-ASCII, integral epochs keeping their `.0`). Arguments, stdout and exit codes are identical — `testdata/cli_parity.jsonl` holds 15 cases captured from the Python before deletion (every mode, empty/declared/expired/card/session-bound shapes, flag precedence and both env overrides), and the test replays all of them against stdout AND stderr byte-for-byte. The two named assertion blocks the retirement of `scripts/tests/fleet-park-replay.py` cites — `DeclarationVerdict` and `TwoClocks` — join `TestDeclaredWait` and `EndsText`. Callers re-pointed: `closer-verdict.py`, `drive-escalate.py`, `flagged-rows.py`, `wait-reprobe.py` and `agents/fleet-sweep-reader.md`. Change set: `pkg/declaredwait/`, `main_subcmd_declared_wait.go`, the four scripts, `agents/fleet-sweep-reader.md`, `scripts/declared-wait.py`, `scripts/tests/test_declared_wait.py`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: ef54a79e-3636-4b4d-b8e9-e9ee2137fa20
 ## v0.479.3
