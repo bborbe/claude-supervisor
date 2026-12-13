@@ -146,3 +146,32 @@ var _ = ginkgo.Describe("the rebase gates", func() {
 		gomega.Expect(rebaseagent.GateLinear("")).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("the env readers", func() {
+	env := func(vals map[string]string) rebaseagent.Env {
+		return func(key string) string { return vals[key] }
+	}
+
+	ginkgo.It("trims every value and reads the operator path from config", func() {
+		e := env(map[string]string{
+			rebaseagent.BundleDirEnv:          "  /tmp  ",
+			rebaseagent.KubectlEnv:            " kubectlprod ",
+			rebaseagent.ReaderPodEnv:          " reader-1 ",
+			rebaseagent.OperatorWorkspacesEnv: " /home/op/workspaces ",
+		})
+		gomega.Expect(rebaseagent.BundleDir(e)).To(gomega.Equal("/tmp"))
+		gomega.Expect(rebaseagent.KubectlCommand(e)).To(gomega.Equal("kubectlprod"))
+		gomega.Expect(rebaseagent.ReaderPod(e)).To(gomega.Equal("reader-1"))
+		gomega.Expect(rebaseagent.OperatorPath(e, "bborbe/claude-supervisor")).To(
+			gomega.Equal("/home/op/workspaces/claude-supervisor"))
+		gomega.Expect(rebaseagent.OperatorPath(e, "bare-name")).To(
+			gomega.Equal("/home/op/workspaces/bare-name"))
+	})
+
+	ginkgo.It("returns empty for an unset variable rather than a placeholder", func() {
+		e := env(map[string]string{})
+		gomega.Expect(rebaseagent.BundleDir(e)).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.KubectlCommand(e)).To(gomega.BeEmpty())
+		gomega.Expect(rebaseagent.ReaderPod(e)).To(gomega.BeEmpty())
+	})
+})
