@@ -17,7 +17,6 @@ import (
 // Default script paths: the deployed marketplace clone the running fleet
 // uses, matching --flagged-rows-script.
 const (
-	DefaultAnswerPathCheckScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/answer-path-check.py"
 	DefaultManagerLauncherScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py"
 	// DefaultPermissionTierScript classifies a parked permission prompt's tier, so
 	// answer_permission can refuse an operator-tier gate instead of settling it.

@@ -22,6 +22,7 @@ func NewDefaultRegistry() *Registry {
 		NewBranchSwitchGuard(),
 		NewMergeLabelGuard(),
 		NewMergeAllowGuard(),
+		NewUnboundedLoopGuard(),
 		NewCompoundBashGuard(),
 		NewTmpWriteGuard(),
 		NewAttributionGuard(),

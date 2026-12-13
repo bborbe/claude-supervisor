@@ -40,6 +40,7 @@ const (
 	ToolSpawnAgent             ToolName = "spawn_agent"
 	ToolSendAgentMessage       ToolName = "send_agent_message"
 	ToolRunSlashCommand        ToolName = "run_slash_command"
+	ToolSetGoal                ToolName = "set_goal"
 	ToolListAgents             ToolName = "list_agents"
 	ToolAgentStatus            ToolName = "agent_status"
 	ToolStopAgent              ToolName = "stop_agent"
@@ -71,6 +72,7 @@ func RosterToolNames() []ToolName {
 		ToolSpawnAgent,
 		ToolSendAgentMessage,
 		ToolRunSlashCommand,
+		ToolSetGoal,
 		ToolSetAgentPermissionMode,
 		ToolAnswerPermission,
 		ToolAwaitPermission,
@@ -142,6 +144,18 @@ type RosterToolServer struct {
 	// Vaults resolves a headless spawn's `vault` to its directory. Nil means a
 	// headless spawn must pass `cwd`.
 	Vaults VaultLister
+	// VaultAPI lists a vault's task rows, so the resume guard, the restart prompt
+	// and the headless model chain read a task's `status:`, `launcher:` and
+	// session set from the index instead of opening every task page in every
+	// vault. Nil is legal and fails CLOSED: every reader reports the index
+	// unavailable rather than "no task claims this session", which is the
+	// direction that would authorise a resume it could not verify.
+	VaultAPI VaultTaskRows
+	// TaskIndex answers "which task does this session hold" from the rows the
+	// flagged tick has already read, so a resume does not open every task file in
+	// every vault. Nil is legal and falls back to the scan, which is what a daemon
+	// whose tick has not run yet does.
+	TaskIndex *TaskIndexHolder
 	// OwnVault is the vault family this daemon serves. A spawn into another family
 	// is refused before any side effect, so a worker cannot be held by a daemon
 	// whose manager never queries its parks. The zero value disables the guard.
@@ -191,16 +205,16 @@ type RosterToolServer struct {
 	// POST /api/1.0/managers/park serves. Nil means manager_park refuses with
 	// "manager_park is not wired".
 	Park ManagerParker
-	// Scripts runs claude-supervisor's answer-path probe before a headless
-	// spawn_agent creates a child. A headless worker's permission gates park with
-	// the session that spawned it and no other session can release them, so a
-	// spawner whose probe reads non-OK opens a worker that dies on the 15-minute
-	// deny. Nil refuses the spawn rather than opening it unguarded.
+	// Scripts runs claude-supervisor's answer-tier probe. A headless worker's
+	// permission gates park with the session that spawned it and no other session
+	// can release them, so a spawner whose probe reads non-OK opens a worker that
+	// dies on the 15-minute deny.
 	Scripts ScriptRunner
-	// AnswerPathScript is the probe's path (DefaultAnswerPathCheckScript). Empty
-	// refuses a headless spawn for the same reason Scripts nil does: the guard
-	// never fails open.
-	AnswerPathScript string
+	// AnswerPathCheck answers whether a session has an answer path, returning the
+	// refusal text when it does not. Nil means answerpath.Check — the in-process
+	// port of scripts/answer-path-check.py — so the live spawn path spawns no
+	// Python. A test sets it to a stub.
+	AnswerPathCheck AnswerPathChecker
 	// PermissionTierEntries is the manager allowlist the classifier matches. answer_permission
 	// refuses an operator-tier park rather than settling it, so a manager cannot breach the
 	// SC3 placement control. Empty is the fail-closed reading — nothing is `allowlist` — and
@@ -388,6 +402,8 @@ func (s *RosterToolServer) invoke(
 		return s.sendAgentMessage(ctx, args)
 	case ToolRunSlashCommand:
 		return s.runSlashCommand(ctx, args)
+	case ToolSetGoal:
+		return s.setGoal(ctx, args)
 	case ToolListAgents:
 		return s.listAgents(ctx)
 	case ToolAgentStatus:
@@ -588,7 +604,7 @@ func (s *RosterToolServer) headlessModel(
 	if err != nil || vault == nil {
 		return ""
 	}
-	if model := TaskLauncherModel(vault.Path, body.Task); model != "" {
+	if model := TaskLauncherModel(ctx, s.VaultAPI, vault.Name, body.Task); model != "" {
 		return model
 	}
 	launcher, _, err := launcherForVault(ctx, vault)
@@ -620,7 +636,7 @@ func (s *RosterToolServer) headlessMCPConfigs(
 	if err != nil || vault == nil {
 		return nil
 	}
-	if launcher := TaskLauncher(vault.Path, body.Task); launcher != "" {
+	if launcher, _ := TaskLauncher(ctx, s.VaultAPI, vault.Name, body.Task); launcher != "" {
 		if config := LauncherMCPConfig(launcher); config != "" {
 			return []string{config}
 		}
@@ -1705,6 +1721,7 @@ func (s *RosterToolServer) recordStop(ctx context.Context, row *AgentRow, caller
 func rosterToolDefinitions() []any {
 	definitions := append(spawnToolDefinitions(), parkToolDefinitions()...)
 	definitions = append(definitions, runSlashCommandToolDefinition())
+	definitions = append(definitions, setGoalToolDefinition())
 	definitions = append(definitions, reloadFleetToolDefinition())
 	definitions = append(definitions, fleetSlashCommandToolDefinition())
 	definitions = append(definitions, managerCensusToolDefinition())
@@ -1861,6 +1878,15 @@ func parkToolDefinitions() []any {
 						"selection, and the child's schema rejects `answers: null`.",
 					"additionalProperties": map[string]any{"type": "string"},
 				},
+				"message": stringProp(
+					"Text the deny delivers to the worker. On a question-kind park this is " +
+						"the only field that reaches it — a deny takes the message arm, so " +
+						"`answers` is dropped and an empty message arrives as the bare " +
+						"`denied by claude-wrapper`. Prefix it with the voice that answered: " +
+						"`Manager answer, via supervisor: <option>` for your own decision. " +
+						"When `answers` is given and this is omitted, the chosen label is " +
+						"folded into a `Manager answer, via supervisor: <label>` message.",
+				),
 			},
 			"agent_id", "request_id", "behavior"),
 		toolDef(ToolAwaitPermission,

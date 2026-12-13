@@ -410,11 +410,21 @@ func (s *RosterToolServer) restartPrompt(
 		// unanchored one.
 		return "", RestartRefusalNoTaskAnchor
 	}
-	if ref := TaskBySessionID(ctx, vaults, body.SessionID); ref != nil &&
-		strings.TrimSpace(ref.Title) != "" {
+	ref, err := TaskBySessionIDWithIndex(ctx, s.VaultAPI, vaults, s.TaskIndex, body.SessionID)
+	if err != nil {
+		// An unreadable index is "could not be resolved", never "resolves to
+		// nothing": the safe direction is to withhold the resume, not to invent an
+		// unanchored one.
+		return "", RestartRefusalNoTaskAnchor
+	}
+	if ref != nil && strings.TrimSpace(ref.Title) != "" {
 		return `/vault-cli:work-on-task "` + ref.Title + `"`, ""
 	}
-	if TaskHandedOffBySessionID(ctx, vaults, body.SessionID) {
+	handedOff, err := TaskHandedOffBySessionID(ctx, s.VaultAPI, vaults, body.SessionID)
+	if err != nil {
+		return "", RestartRefusalNoTaskAnchor
+	}
+	if handedOff {
 		return "", RestartRefusalTaskHandedOff
 	}
 	return "", RestartRefusalNoTaskAnchor

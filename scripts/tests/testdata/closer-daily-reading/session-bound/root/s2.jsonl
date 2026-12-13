@@ -1,0 +1,2 @@
+{"ts": "2026-11-24T12:00:00+00:00", "session_id": "s2", "decision": "block", "reason": "session-bound-ends", "closer": "👤 You: nothing", "ends": "⏰ Ends: Monitor bgtbwa5go reports the generator exited", "class": null, "phrase": null}
+{"ts": "2026-11-24T12:01:00+00:00", "session_id": "s2", "decision": "block", "reason": "blocked-retry", "closer": "👤 You: nothing", "ends": null, "class": "monitor", "phrase": null}

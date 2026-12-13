@@ -102,6 +102,61 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(rows).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("scopes ListVault to one vault instead of pulling every vault", func() {
+		// ListAll answers across all ten vaults the local instance serves — 42 MB
+		// and 2.4-3.9 s. The sweep gate knows which vault it is reading, so the
+		// filter is what makes the read cheaper than the filesystem scan it
+		// replaces; without it the port would be slower than the code it deleted.
+		serve(http.StatusOK, `{"items":[{"id":"abc","title":"A Row","path":"25 Tasks/A Row.md",
+			"status":"completed","vault":"private-personal"}]}`)
+
+		rows, err := client.ListVault(ctx, "task", "private-personal")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Vault).To(gomega.Equal("private-personal"))
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=private-personal",
+		}))
+	})
+
+	ginkgo.It("counts every ListVault call at the transport, one per download", func() {
+		// The close-on-terminal reaper reads this counter before and after a pass,
+		// so the difference must be the number of whole-vault downloads that pass
+		// issued — not a logical-fetch count kept above the decode helper.
+		serve(http.StatusOK, `{"items":[]}`)
+
+		counting := VaultAPIClientFromEnv(server.URL + "/api/v1")
+		gomega.Expect(counting.ListVaultCalls()).To(gomega.BeZero())
+		for i := 0; i < 3; i++ {
+			_, err := counting.ListVault(ctx, "task", "private-personal")
+			gomega.Expect(err).To(gomega.BeNil())
+		}
+		gomega.Expect(counting.ListVaultCalls()).To(gomega.Equal(int64(3)))
+	})
+
+	ginkgo.It("escapes a vault name that would otherwise become a second filter", func() {
+		// `vault=a&flag=true` is two parameters, so an unescaped name answers a
+		// different question than the caller asked — silently, and with rows that
+		// look plausible.
+		serve(http.StatusOK, `{"items":[]}`)
+
+		_, err := client.ListVault(ctx, "task", "a&flag=true")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(requests).To(gomega.Equal([]string{
+			"/api/v1/tasks?vault=a%26flag%3Dtrue",
+		}))
+	})
+
+	ginkgo.It("refuses an empty vault name rather than reading the default vault", func() {
+		serve(http.StatusOK, `{"items":[]}`)
+
+		rows, err := client.ListVault(ctx, "task", "")
+		gomega.Expect(rows).To(gomega.BeNil())
+		gomega.Expect(err).ToNot(gomega.BeNil())
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(requests).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("returns empty without error when the vault's goals are all completed", func() {
 		// All-completed is a normal steady state: the filtered result is empty
 		// because no goal is in_progress, not because the filter is broken. Erroring

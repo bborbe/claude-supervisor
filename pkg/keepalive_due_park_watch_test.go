@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
@@ -26,6 +27,24 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		}, resumed
 	}
 
+	// indexOf builds a one-run subject index over the given rows. The procedure
+	// reads status and blockers from it, so a test states the vault's answer once
+	// instead of faking two readers.
+	indexOf := func(rows ...VaultAPIRow) func(context.Context) (DueParkIndex, error) {
+		return func(context.Context) (DueParkIndex, error) {
+			return DueParkIndex{TaskRows: rows, GoalStatus: map[string]string{}}, nil
+		}
+	}
+	// statusOf builds a one-run index in which every named task carries one status
+	// and no blockers.
+	statusOf := func(statuses map[string]string) func(context.Context) (DueParkIndex, error) {
+		rows := make([]VaultAPIRow, 0, len(statuses))
+		for title, status := range statuses {
+			rows = append(rows, VaultAPIRow{Title: title, Status: status})
+		}
+		return indexOf(rows...)
+	}
+
 	ginkgo.It("resumes the task whose watch is due", func() {
 		procedure, resumed := fixture([]string{"p1"})
 
@@ -35,6 +54,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "p1",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"p1"}))
 	})
@@ -65,12 +85,12 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		resumed := &[]string{}
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]string, error) { return []string{"gated", "free"}, nil },
-			Blockers: func(_ context.Context, task string) ([]string, error) {
-				if task == "gated" {
-					return []string{"Blocker A"}, nil
-				}
-				return nil, nil
-			},
+			Index: indexOf(
+				VaultAPIRow{Title: "gated", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				VaultAPIRow{Title: "Blocker A", Status: "in_progress"},
+				VaultAPIRow{Title: "free", Status: "in_progress"},
+			),
+			Release: func(context.Context, string) error { return nil },
 			Resume: func(_ context.Context, task string) error {
 				*resumed = append(*resumed, task)
 				return nil
@@ -83,21 +103,22 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "free",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"free"}))
 	})
-
 	ginkgo.It("reports the first blocked skip with its blockers when every task is gated", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]string, error) {
 				return []string{"gated-a", "gated-b"}, nil
 			},
-			Blockers: func(_ context.Context, task string) ([]string, error) {
-				if task == "gated-a" {
-					return []string{"Blocker A"}, nil
-				}
-				return []string{"Blocker B"}, nil
-			},
+			Index: indexOf(
+				VaultAPIRow{Title: "gated-a", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				VaultAPIRow{Title: "Blocker A", Status: "in_progress"},
+				VaultAPIRow{Title: "gated-b", Status: "in_progress", BlockedBy: []string{"[[Blocker B]]"}},
+				VaultAPIRow{Title: "Blocker B", Status: "in_progress"},
+			),
+			Release: func(context.Context, string) error { return nil },
 			Resume: func(context.Context, string) error { return nil },
 		}
 
@@ -115,8 +136,12 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("resumes a row whose blockers have all resolved", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]string, error) { return []string{"freed"}, nil },
-			Blockers: func(context.Context, string) ([]string, error) { return nil, nil },
-			Resume:   func(context.Context, string) error { return nil },
+			Index: indexOf(
+				VaultAPIRow{Title: "freed", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				VaultAPIRow{Title: "Blocker A", Status: "completed"},
+			),
+			Release: func(context.Context, string) error { return nil },
+			Resume: func(context.Context, string) error { return nil },
 		}
 
 		effect, err := procedure.Run(ctx)
@@ -128,8 +153,8 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("surfaces a blocker read failure rather than resuming or skipping", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]string, error) { return []string{"p1"}, nil },
-			Blockers: func(context.Context, string) ([]string, error) {
-				return nil, errors.New(ctx, "vault-api unavailable")
+			Index: func(context.Context) (DueParkIndex, error) {
+				return DueParkIndex{}, errors.New(ctx, "vault-api unavailable")
 			},
 			Resume: func(context.Context, string) error { return nil },
 		}
@@ -176,12 +201,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) {
 				return []string{"terminal", "eligible"}, nil
 			},
-			TaskStatus: func(_ context.Context, task string) (string, error) {
-				if task == "terminal" {
-					return "completed", nil
-				}
-				return "in_progress", nil
-			},
+			Index: statusOf(map[string]string{"terminal": "completed", "eligible": "in_progress"}),
 			Release: func(_ context.Context, task string) error {
 				*released = append(*released, task)
 				return nil
@@ -198,6 +218,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
 			Result:    KeepaliveResultResumed,
 			SessionID: "eligible",
+			Count:     1,
 		}))
 		gomega.Expect(*resumed).To(gomega.Equal([]string{"eligible"}))
 		gomega.Expect(*released).To(gomega.Equal([]string{"terminal"}))
@@ -209,7 +230,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) {
 				return []string{"done", "gone"}, nil
 			},
-			TaskStatus: func(context.Context, string) (string, error) { return "completed", nil },
+			Index: statusOf(map[string]string{"done": "completed", "gone": "completed"}),
 			Release: func(_ context.Context, task string) error {
 				*released = append(*released, task)
 				return nil
@@ -234,7 +255,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		released := &[]string{}
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"held"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "hold", nil },
+			Index: statusOf(map[string]string{"held": "hold"}),
 			Release: func(_ context.Context, task string) error {
 				*released = append(*released, task)
 				return nil
@@ -254,9 +275,11 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("surfaces a status read failure rather than releasing or resuming", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"p1"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "", errors.New(ctx, "vault-api unavailable") },
-			Release:    func(context.Context, string) error { return nil },
-			Resume:     func(context.Context, string) error { return nil },
+			Index: func(context.Context) (DueParkIndex, error) {
+				return DueParkIndex{}, errors.New(ctx, "vault-api unavailable")
+			},
+			Release: func(context.Context, string) error { return nil },
+			Resume:  func(context.Context, string) error { return nil },
 		}
 
 		_, err := procedure.Run(ctx)
@@ -267,8 +290,8 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("refuses a status source with no release action", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"p1"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "in_progress", nil },
-			Resume:     func(context.Context, string) error { return nil },
+			Index:  statusOf(map[string]string{"p1": "in_progress"}),
+			Resume: func(context.Context, string) error { return nil },
 		}
 
 		_, err := procedure.Run(ctx)
@@ -282,12 +305,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) {
 				return []string{"terminal", "eligible"}, nil
 			},
-			TaskStatus: func(_ context.Context, task string) (string, error) {
-				if task == "terminal" {
-					return "completed", nil
-				}
-				return "in_progress", nil
-			},
+			Index: statusOf(map[string]string{"terminal": "completed", "eligible": "in_progress"}),
 			Release: func(context.Context, string) error {
 				return errors.New(ctx, "park-event release failed")
 			},
@@ -310,8 +328,8 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) {
 				return []string{"parked", "eligible"}, nil
 			},
-			TaskStatus: func(context.Context, string) (string, error) { return "in_progress", nil },
-			Release:    func(context.Context, string) error { return nil },
+			Index:   statusOf(map[string]string{"parked": "in_progress", "eligible": "in_progress"}),
+			Release: func(context.Context, string) error { return nil },
 			Resume: func(_ context.Context, task string) error {
 				if task == "parked" {
 					return errors.New(ctx, `open refused: parked — "parked" is parked: defer_date 2026-12-10T17:55:00+01:00`)
@@ -331,7 +349,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("surfaces a refused resume when no task resumes", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"parked"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "in_progress", nil },
+			Index:      statusOf(map[string]string{"parked": "in_progress"}),
 			Release:    func(context.Context, string) error { return nil },
 			Resume:     func(context.Context, string) error { return errors.New(ctx, "open refused: parked") },
 		}
@@ -344,7 +362,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	ginkgo.It("surfaces a release failure when no task resumes", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"terminal"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "completed", nil },
+			Index:      statusOf(map[string]string{"terminal": "completed"}),
 			Release:    func(context.Context, string) error { return errors.New(ctx, "park-event release failed") },
 			Resume:     func(context.Context, string) error { return nil },
 		}
@@ -358,7 +376,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		released := &[]string{}
 		procedure := &DueParkWatchProcedure{
 			DueTasks:   func(context.Context) ([]string, error) { return []string{"gone"}, nil },
-			TaskStatus: func(context.Context, string) (string, error) { return "aborted", nil },
+			Index:      statusOf(map[string]string{"gone": "aborted"}),
 			Release: func(_ context.Context, task string) error {
 				*released = append(*released, task)
 				return nil
@@ -385,4 +403,128 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			DueTasks: func(context.Context) ([]string, error) { return nil, nil },
 		}),
 	)
+})
+
+// ⚠️ The drain budget is the whole point of this change: one resume per tick
+// cannot drain a standing backlog, and an unbounded batch is what the bound's
+// own reason forbids. These cases pin the gate at the threshold and the batch
+// size, and the effect's Count is what the tick's line carries.
+var _ = ginkgo.Describe("resumeBudget", func() {
+	ginkgo.DescribeTable("gates the batch on the due depth",
+		func(depth, want int) {
+			gomega.Expect(resumeBudget(depth)).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("empty queue", 0, 1),
+		ginkgo.Entry("one below the threshold", 9, 1),
+		ginkgo.Entry("exactly at the threshold", 10, 3),
+		ginkgo.Entry("a standing backlog", 62, 3),
+	)
+})
+
+var _ = ginkgo.Describe("DueParkWatchProcedure drain budget", func() {
+	ctx := context.Background()
+
+	tasks := func(n int) []string {
+		out := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, fmt.Sprintf("t%d", i))
+		}
+		return out
+	}
+
+	ginkgo.It("resumes one watch below the drain threshold", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(9), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultResumed,
+			SessionID: "t0",
+			Count:     1,
+		}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t0"}))
+	})
+
+	ginkgo.It("resumes the drain batch at the drain threshold", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(10), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultResumed,
+			SessionID: "t0",
+			Count:     3,
+		}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t0", "t1", "t2"}))
+	})
+
+	ginkgo.It("stops at the batch on a standing backlog rather than firing it all", func() {
+		resumed := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(62), nil },
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultResumed))
+		gomega.Expect(effect.Count).To(gomega.Equal(3))
+		gomega.Expect(*resumed).To(gomega.HaveLen(3))
+	})
+
+	ginkgo.It("releases every terminal watch and still resumes the batch", func() {
+		resumed := &[]string{}
+		released := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]string, error) { return tasks(12), nil },
+			Index: func(context.Context) (DueParkIndex, error) {
+				return DueParkIndex{
+					TaskRows: []VaultAPIRow{
+						{Title: "t0", Status: "completed"},
+						{Title: "t1", Status: "completed"},
+						{Title: "t2", Status: "in_progress"},
+						{Title: "t3", Status: "in_progress"},
+						{Title: "t4", Status: "in_progress"},
+					},
+					GoalStatus: map[string]string{},
+				}, nil
+			},
+			Release: func(_ context.Context, task string) error {
+				*released = append(*released, task)
+				return nil
+			},
+			Resume: func(_ context.Context, task string) error {
+				*resumed = append(*resumed, task)
+				return nil
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect.Result).To(gomega.Equal(KeepaliveResultResumed))
+		gomega.Expect(effect.Count).To(gomega.Equal(3))
+		gomega.Expect(*released).To(gomega.Equal([]string{"t0", "t1"}))
+		gomega.Expect(*resumed).To(gomega.Equal([]string{"t2", "t3", "t4"}))
+	})
 })

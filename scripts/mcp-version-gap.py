@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mcp-version-gap — does the MCP server's running binary match a released tag?
 
-The supervisor MCP server is served by a **compiled binary**, `~/.local/bin/claude-wrapper`,
+The supervisor MCP server is served by a **compiled binary**, `/opt/homebrew/bin/claude-wrapper`,
 on `127.0.0.1:18090/supervisor/mcp`. Every policy decision a session makes comes from that
 binary, and **nothing checked whether it matched a release**: measured 2026-11-20 the running
 build was `v0.45.2-0.20261120032107-c84c80e5ee16` — a Go **pseudo-version**, i.e. built from a
