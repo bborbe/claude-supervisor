@@ -207,6 +207,7 @@ type sweepGateFlags struct {
 	interval    *time.Duration
 	armed       *bool
 	gateVerdict *string
+	cpuprofile  *string
 }
 
 func registerSweepGateFlags() sweepGateFlags {
@@ -225,6 +226,8 @@ func registerSweepGateFlags() sweepGateFlags {
 			"also tick every subject a live manager has armed a loop for, beyond --sweep-gate-topics; false restores the configured list alone"),
 		gateVerdict: flag.String("sweep-gate-gate-verdict", "",
 			"the gate's last stdout line, handed to the classify mode so a gate-level fail-open is reported once per distinct reason"),
+		cpuprofile: flag.String("sweep-gate-cpuprofile", "",
+			"write a CPU profile of the one-shot sweep-gate mode to this path; empty disables it"),
 	}
 }
 
