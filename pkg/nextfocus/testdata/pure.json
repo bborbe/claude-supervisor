@@ -1,0 +1,179 @@
+{
+ "block_number": [
+  {
+   "lines": [
+    "# Note",
+    "### 1. First",
+    "### 2. Second"
+   ],
+   "out": 3
+  },
+  {
+   "lines": [
+    "no blocks"
+   ],
+   "out": 1
+  },
+  {
+   "lines": [],
+   "out": 1
+  },
+  {
+   "lines": [
+    "## Section",
+    "### 7. Seven",
+    "### 3. Three"
+   ],
+   "out": 8
+  },
+  {
+   "lines": [
+    "### 10. Ten",
+    "### 2. Two"
+   ],
+   "out": 11
+  },
+  {
+   "lines": [
+    "### 1. one",
+    "## not a block",
+    "### 4. four"
+   ],
+   "out": 5
+  },
+  {
+   "lines": [
+    "### 1.NoSpace"
+   ],
+   "out": 1
+  }
+ ],
+ "consumed_path": [
+  {
+   "out": "/tmp/c/private-personal.jsonl",
+   "vault": "/x/private-personal"
+  },
+  {
+   "out": "/tmp/c/my-vault.jsonl",
+   "vault": "/x/My Vault"
+  },
+  {
+   "out": "/tmp/c/upper-case.jsonl",
+   "vault": "/x/UPPER_case"
+  }
+ ],
+ "kind_of_key": [
+  {
+   "key": "a:b:card",
+   "out": "card"
+  },
+  {
+   "key": "a:b:question",
+   "out": "question"
+  },
+  {
+   "key": "single",
+   "out": ""
+  },
+  {
+   "key": "a:b",
+   "out": ""
+  },
+  {
+   "key": "a:b:c:d",
+   "out": "c"
+  },
+  {
+   "key": "",
+   "out": ""
+  },
+  {
+   "key": "::x",
+   "out": "x"
+  }
+ ],
+ "load_consumed": [
+  {
+   "file": "a.jsonl",
+   "notes": [
+    "consumed log line 4: unreadable"
+   ],
+   "seen": [
+    [
+     "k1",
+     "i1"
+    ],
+    [
+     "k2",
+     "i2"
+    ]
+   ]
+  },
+  {
+   "file": "missing.jsonl",
+   "notes": [],
+   "seen": []
+  }
+ ],
+ "picked_item_names": [
+  {
+   "lines": [
+    "## \u2705 Picked (2)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|",
+    "| 1 | \ud83c\udfaf Alpha | because |",
+    "| 2 | Beta | x |"
+   ],
+   "out": [
+    "Alpha",
+    "Beta"
+   ]
+  },
+  {
+   "lines": [
+    "no table here"
+   ],
+   "out": []
+  },
+  {
+   "lines": [
+    "## \u2705 Picked (0)",
+    "",
+    "| # | Item | Why |",
+    "|---|---|---|"
+   ],
+   "out": []
+  }
+ ],
+ "unquote_payload": [
+  {
+   "in": "A Worker's Gate",
+   "out": "A Worker's Gate"
+  },
+  {
+   "in": "'quoted whole payload'",
+   "out": "quoted whole payload"
+  },
+  {
+   "in": "A Worker'\"'\"'s Gate",
+   "out": "A Worker's Gate"
+  },
+  {
+   "in": "",
+   "out": ""
+  },
+  {
+   "in": null,
+   "out": ""
+  },
+  {
+   "in": "two words",
+   "out": "two words"
+  },
+  {
+   "in": "\"double quoted\"",
+   "out": "double quoted"
+  }
+ ]
+}
