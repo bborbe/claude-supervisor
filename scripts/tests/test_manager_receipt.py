@@ -31,7 +31,10 @@ from contextlib import redirect_stderr, redirect_stdout
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(_HERE)
-BOX_TABLE = os.path.join(SCRIPTS, "box-table.py")
+# The FROZEN reference copy, not the PATH binary: this module renders at import
+# time, and CI has no released claude-wrapper on PATH.
+BOX_TABLE = [sys.executable, os.path.join(
+    os.path.dirname(SCRIPTS), "testdata", "sweepgate", "reference", "box-table.py")]
 PREDISPATCH = os.path.join(SCRIPTS, "manager-predispatch.py")
 NEEDS_YOU_OK = "Needs you (0)\n\nNothing needs you.\n"
 
@@ -74,7 +77,7 @@ def load_module(name, path):
 def render_table(header, rows):
     """A frame rendered by the real producer, `box-table.py`, over its own stdin contract."""
     return subprocess.run(
-        [sys.executable, BOX_TABLE],
+        BOX_TABLE,
         input=json.dumps({"header": header, "rows": rows}),
         capture_output=True, text=True, check=True,
         env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
