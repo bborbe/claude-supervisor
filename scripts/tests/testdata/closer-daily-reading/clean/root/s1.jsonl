@@ -1,0 +1,3 @@
+{"ts": "2026-11-24T12:00:00+00:00", "session_id": "s1", "decision": "block", "reason": "session-bound-ends", "closer": "👤 You: nothing — I continue when the tag lands.", "ends": "⏰ Ends: tag on `bborbe/github-update-go-agent` containing `d0849b7a`, observed by Monitor `bkrc2l2og`.", "class": "monitor", "phrase": null}
+{"ts": "2026-11-24T12:05:00+00:00", "session_id": "s1", "decision": "allow", "reason": "allow-listed", "closer": "👤 You: approve: reply `watch`", "ends": null, "class": null, "phrase": null}
+{"ts": "2026-11-24T12:10:00+00:00", "session_id": "s2", "decision": "allow", "reason": "no-closer", "closer": null, "ends": null, "class": null, "phrase": null}

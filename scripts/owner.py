@@ -75,9 +75,10 @@ read, which is `loop-unread`: `cannot-tell`, never `not-owner`.
 
 ## Cost
 
-One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `manager-liveness.py
---state` (files only) per resolution. That is why `gate-owner-filter.py` asks once per arm about
-its own `--self` and never per poll — a caller on a hot path must cache, not re-resolve.
+One `liveness-oracle.py --check` (an HTTP probe, 30 s timeout) and one `claude-wrapper
+manager-liveness --state` (files only) per resolution. That is why `gate-owner-filter.py` asks once
+per arm about its own `--self` and never per poll — a caller on a hot path must cache, not
+re-resolve.
 
 ## Usage
 

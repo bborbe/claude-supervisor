@@ -53,12 +53,12 @@ nothing new, while opening one decides who supervises. Four rules follow:
 1. **A crashed or lapsed manager or worker is restarted automatically** — it already owns its
    subject, so the restart decides nothing new. ⚠️ **The fleet tier is the one exception: its
    lapse is REPORTED, never restarted** (operator decision 2026-11-01). `claude-wrapper fleet-keepalive`
-   detects a lapsed fleet round, and `scripts/fleet-keeper.py` posts one attention card once it
+   detects a lapsed fleet round, and `claude-wrapper fleet-keeper` posts one attention card once it
    has read `stale` continuously for 40 minutes. The keeper holds no kill path and starts nothing
    on its own judgement. **The one exception is answer-gated** (operator decision 2026-11-06): the
    card for a *dead* fleet manager offers `resume it`, and only that answer — after the death is
    corroborated — runs `restart-worker.py --absent` once; a lapsed (live) manager is never offered
-   it. See `scripts/fleet-keeper.py`'s docstring. **Why the exception:** a restart-on-stale keeper killed a healthy Fleet Manager,
+   it. See `pkg/fleetkeeper`'s own docstring. **Why the exception:** a restart-on-stale keeper killed a healthy Fleet Manager,
    because the trigger cannot tell a dead loop from a slow round. Measured healthy arm→digest
    ran median 18 min, p90 38 min and max 51 min, against an 18-minute `stale` threshold, so about
    half of healthy rounds cross it. No settle window fixes that: one under ~40 min kills healthy
@@ -172,7 +172,7 @@ not next renders `WAITING` naming the holder. The lock is `scripts/resource-lock
 lets each goal manager stay within its own authority and still not collide on one GPU.
 
 **A crashed manager is restarted; a deliberately closed one is not.** A loop reading `STOPPED`
-(`manager-liveness.py --stop` wrote `<slug>.stopped`) is a decision: the tier above takes over
+(`claude-wrapper manager-liveness --stop` wrote `<slug>.stopped`) is a decision: the tier above takes over
 its open workers and never resumes it. An `ABSENT` session is restarted, as it always was.
 
 ⚠️ **The operator is above the fleet manager.** The chain does not stop at the fleet: the
@@ -221,8 +221,8 @@ subject — two sessions on one subject are a double writer.
 
 | Level | Opened by | Kept alive by | Mechanism | Guard |
 |---|---|---|---|---|
-| **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `scripts/fleet-keeper.py` posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
-| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes stay Python: `scripts/owner.py`'s ownership verdict and `scripts/manager-liveness.py`'s loop state; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
+| **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `claude-wrapper fleet-keeper` (`pkg/fleetkeeper`) posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
+| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes are `scripts/owner.py`'s ownership verdict (still Python) and the loop state, read through `claude-wrapper manager-liveness --state` — the Go subcommand, so no Python sits on that half; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
 | **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
 | **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is the native worker decider (`pkg/worker_keepalive_decider.go`, the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; the worker decider returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `pkg/worker_keepalive_decider.go` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
@@ -252,7 +252,7 @@ A loop reading `STOPPED` is **not** an owner: the session may still run, but the
 A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe that cannot answer, is **cannot-tell** — never `not-owner`: the session may still run, and handing the subject on during a deliberately-idle or unreadable read is how a second writer lands on a live one.
 `EXITED` carries no verdict of its own: an `ABSENT` session is already `not-owner` before the loop is consulted, and a `LIVE` session beside it falls through to `cannot-tell`.
 The session is read with `scripts/session-liveness.py --check`, the loop with
-`scripts/manager-liveness.py --state`.
+`claude-wrapper manager-liveness --state`.
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
 resolves ownership through it.** The worker keep-alive, `topic-keepalive.py`,
@@ -294,7 +294,7 @@ it is closed; it never stays live and unkept. A worker whose task is terminal or
 reaped by its goal round or by `scripts/close-worker.py`; a manager whose subject is terminal,
 or that was stood down while its session lives, is closed so its workers fall to the fleet.
 
-**The stood-down half is implemented, in the fleet keep-alive leg.** `manager-liveness.py
+**The stood-down half is implemented, in the fleet keep-alive leg.** `claude-wrapper manager-liveness
 --stood-down-past <MINUTES>` selects a manager whose loop has read `STOPPED` past the bound
 (60 min — a fixed bound, no longer "4× the round's cadence": the goal tier arms no cadence now), and the wrapper's keep-alive tick joins each row to
 session liveness, hands the page over, proves the handover through `close-worker.py`'s own

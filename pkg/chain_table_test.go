@@ -42,12 +42,12 @@ const (
 
 var (
 	chainColumns     = []string{"Level", "Opened by", "Kept alive by", "Mechanism", "Guard"}
-	// `pkg/` is included because the keepers are moving from scripts into the Go
-	// daemon: the worker leg is `pkg/worker_keepalive_decider.go` since the
-	// worker-keepalive port, and a row naming it is naming a real artifact. The
-	// existence check still proves the path resolves, so the prefix list stays a
-	// pre-filter rather than the verdict.
-	artifactPrefixes = []string{"scripts/", "commands/", "agents/", "pkg/"}
+	// `pkg/` and `main_subcmd_` are here because the keepers are Go subcommands now:
+	// `scripts/fleet-keeper.py` was deleted and `claude-wrapper fleet-keeper` is the live
+	// keeper, whose implementation is `pkg/fleetkeeper/` behind
+	// `main_subcmd_fleet_keeper.go`. The existence check below still applies to every
+	// prefix, so a row naming a file that does not exist fails exactly as before.
+	artifactPrefixes = []string{"scripts/", "commands/", "agents/", "pkg/", "main_subcmd_"}
 	emptyCells       = map[string]bool{"": true, "—": true, "–": true, "-": true}
 	backtickToken    = regexp.MustCompile("`([^`]+)`")
 	separatorRow     = regexp.MustCompile(`^\|[\s:|-]+\|$`)
