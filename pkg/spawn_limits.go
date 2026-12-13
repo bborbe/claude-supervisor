@@ -161,8 +161,8 @@ type spawnCaps struct {
 	// so two concurrent admissions cannot both observe a count below the cap.
 	admissionMu sync.Mutex
 	// reservations holds spawns that have been admitted but are not yet live.
-	// The census folds them into its live set, which is what makes an in-flight
-	// spawn countable before the lock is released.
+	// `countWorkersByMode` charges them through `addReservations`, which is what
+	// makes an in-flight spawn countable before the lock is released.
 	reservations *admissionReservations
 }
 
