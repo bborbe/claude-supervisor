@@ -991,9 +991,22 @@ def _fallback_box(subject: str, tier: str, names: list[str]) -> str:
         header, widths = GOAL_FRAME_HEADER, GOAL_FRAME_WIDTHS
         rows = [[subject, "—", "—", "—", "—"]]
         rows += [["   " + n, "—", "—", "—", "—"] for n in names]
-    return box_table().render(
-        {"header": list(header), "rows": rows, "widths": list(widths)}, link=False
+    # The renderer is the Go subcommand now. `link=False` means no PaneFor/JumpURL is
+    # needed, so the call is a plain pipe: JSON in, box out.
+    payload = json.dumps(
+        {"header": list(header), "rows": rows, "widths": list(widths)}
     )
+    proc = subprocess.run(
+        ["claude-wrapper", "box-table"],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, BOX_TABLE_NO_LINKS="1"),
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"box-table failed ({proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout.rstrip("\n")
 
 
 def _payload_body(lines: list[str]) -> list[str]:
