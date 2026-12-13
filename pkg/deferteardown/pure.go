@@ -177,3 +177,86 @@ func FindPage(root, kind, name string, isFile func(string) bool) string {
 	}
 	return ""
 }
+
+// Terminal are the statuses that end a row's life; a terminal page is never in the tree.
+var Terminal = map[string]bool{"completed": true, "aborted": true}
+
+// TreeNode is one non-terminal page that carries a session.
+type TreeNode struct {
+	Tier      string
+	Page      string
+	SessionID string
+	// ParentGoals is a SET: a task listed under two goals has BOTH as parents, so a worker that
+	// stays up blocks every goal manager above it, not only the first the walk reached.
+	ParentGoals map[string]bool
+}
+
+// BuildTree is the subject's tree: every non-terminal page carrying a `claude_session_id`,
+// deduped by session. Liveness is not read here.
+func BuildTree(
+	vaultRoot, branch, name string,
+	find func(kind, name string) string,
+	readPage func(path string) (map[string]string, string),
+) []TreeNode {
+	type raw struct {
+		tier, page, sid, parent string
+	}
+	var rows []raw
+
+	var add func(kind, page, tier, parent string) string
+	add = func(kind, page, tier, parent string) string {
+		path := find(kind, page)
+		if path == "" {
+			return ""
+		}
+		fm, body := readPage(path)
+		sid := fm["claude_session_id"]
+		if sid != "" && !Terminal[fm["status"]] {
+			rows = append(rows, raw{tier: tier, page: page, sid: sid, parent: parent})
+		}
+		return body
+	}
+	goalTasks := func(goal, body string) {
+		for _, task := range SectionLinks(body, "# Tasks") {
+			add("task", task, "worker", goal)
+		}
+	}
+
+	switch branch {
+	case "task":
+		add("task", name, "worker", "")
+	case "goal":
+		goalTasks(name, add("goal", name, "goal-manager", ""))
+	case "topic":
+		body := add("topic", name, "topic-manager", "")
+		for _, link := range SectionLinks(body, "## Goals") {
+			if find("goal", link) != "" {
+				goalTasks(link, add("goal", link, "goal-manager", ""))
+			} else if find("task", link) != "" {
+				add("task", link, "worker", "")
+			}
+		}
+	}
+
+	order := make([]string, 0, len(rows))
+	first := map[string]raw{}
+	parents := map[string]map[string]bool{}
+	for _, row := range rows {
+		if _, seen := first[row.sid]; !seen {
+			first[row.sid] = row
+			order = append(order, row.sid)
+			parents[row.sid] = map[string]bool{}
+		}
+		if row.parent != "" {
+			parents[row.sid][row.parent] = true
+		}
+	}
+	out := make([]TreeNode, 0, len(order))
+	for _, sid := range order {
+		row := first[sid]
+		out = append(out, TreeNode{
+			Tier: row.tier, Page: row.page, SessionID: sid, ParentGoals: parents[sid],
+		})
+	}
+	return out
+}

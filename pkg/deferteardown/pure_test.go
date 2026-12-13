@@ -152,3 +152,51 @@ var _ = ginkgo.Describe("the close plan", func() {
 type rebaseRow = deferteardown.Row
 
 func toRows(rows []rebaseRow) []deferteardown.Row { return rows }
+
+var _ = ginkgo.Describe("the subject tree", func() {
+	// A topic with two goals; one task belongs to BOTH, so it has two parents.
+	pages := map[string]string{
+		"topic:T":     "---\nstatus: in_progress\nclaude_session_id: t1\n---\n## Goals\n- [[G1]]\n- [[G2]]\n",
+		"goal:G1":     "---\nstatus: in_progress\nclaude_session_id: g1\n---\n# Tasks\n- [[Shared]]\n- [[Only1]]\n",
+		"goal:G2":     "---\nstatus: in_progress\nclaude_session_id: g2\n---\n# Tasks\n- [[Shared]]\n",
+		"task:Shared": "---\nstatus: in_progress\nclaude_session_id: s1\n---\nbody\n",
+		"task:Only1":  "---\nstatus: completed\nclaude_session_id: s2\n---\nbody\n",
+	}
+	find := func(kind, name string) string {
+		if _, ok := pages[kind+":"+name]; ok {
+			return kind + ":" + name
+		}
+		return ""
+	}
+	readPage := func(path string) (map[string]string, string) {
+		return deferteardown.Frontmatter(pages[path])
+	}
+
+	ginkgo.It("walks the topic tree and dedupes by session", func() {
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage)
+		// t1, g1, g2, s1 — Only1 is completed and s2 never enters.
+		gomega.Expect(got).To(gomega.HaveLen(4))
+		seen := map[string]string{}
+		for _, node := range got {
+			seen[node.SessionID] = node.Tier
+		}
+		gomega.Expect(seen["t1"]).To(gomega.Equal("topic-manager"))
+		gomega.Expect(seen["g1"]).To(gomega.Equal("goal-manager"))
+		gomega.Expect(seen["s1"]).To(gomega.Equal("worker"))
+		gomega.Expect(seen).NotTo(gomega.HaveKey("s2"), "a completed page is not in the tree")
+	})
+
+	ginkgo.It("gives a shared task BOTH parents", func() {
+		got := deferteardown.BuildTree("/v", "topic", "T", find, readPage)
+		for _, node := range got {
+			if node.SessionID != "s1" {
+				continue
+			}
+			gomega.Expect(node.ParentGoals).To(gomega.HaveKey("G1"))
+			gomega.Expect(node.ParentGoals).To(gomega.HaveKey("G2"),
+				"a worker under two goals blocks every manager above it, not just the first")
+			return
+		}
+		ginkgo.Fail("the shared task is missing from the tree")
+	})
+})
