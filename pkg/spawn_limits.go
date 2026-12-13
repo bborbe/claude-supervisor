@@ -170,7 +170,14 @@ type spawnCaps struct {
 // in-flight. Long enough to cover a spawn that registers normally, short enough
 // that a spawn which neither registers nor errors cannot hold a cap slot for
 // long — the bound SC3 requires.
-const admissionReservationWindow = 60 * time.Second
+//
+// ⚠️ It MUST exceed MaxStartDelay. The reservation is taken before the
+// start-rate pacer runs, and the pacer may sleep for up to MaxStartDelay — so a
+// window shorter than that expires while the spawn is still waiting in the
+// pacer, the count drops back, and the next check admits over the cap. That is
+// the exact race this reservation exists to close, reopened by the window being
+// too short. The extra minute covers the spawn itself, after the wait.
+const admissionReservationWindow = MaxStartDelay + 60*time.Second
 
 // admissionReservations holds the spawns that are admitted but not yet live.
 //

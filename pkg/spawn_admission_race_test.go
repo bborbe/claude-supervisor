@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -236,6 +237,44 @@ var _ = ginkgo.Describe("spawn admission under concurrency", func() {
 		gomega.Expect(count).To(gomega.Equal(1),
 			"a live spawn is counted once, by its row — not twice by row and reservation")
 	})
+	// The window must outlast the pacer, or the reservation expires while the
+	// spawn is still waiting and the race reopens. MaxStartDelay is 5 min and the
+	// reservation is taken BEFORE ReserveStart runs, so a 60 s window was too short
+	// — a paced burst outlived it. This advances the clock past the old 60 s bound
+	// and asserts the reservation still counts.
+	ginkgo.It("outlives the start-rate pacer's own wait", func() {
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Unix(0, 0)))
+
+		ledger := &raceLedger{}
+		caps := testCaps(
+			ledger,
+			notYetLiveHeartbeats{},
+			writeSpawnConfig(raceConfig(2, 3)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.now = clock
+
+		reservation, err := enforceSpawnCaps(ctx, caps, SpawnModeHeadless, nil, false)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reservation).NotTo(gomega.BeEmpty())
+
+		// Still inside the pacer's maximum wait: the spawn has not happened yet, so
+		// the reservation must still be counting it.
+		clock.SetNow(libtime.DateTime(time.Unix(0, 0).Add(MaxStartDelay)))
+		count, err := caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(1),
+			"the reservation must outlast MaxStartDelay, or a paced spawn stops being counted mid-wait")
+
+		// Past the bound: the stale sweep reclaims it, so a spawn that never arrives
+		// cannot hold a slot forever.
+		clock.SetNow(libtime.DateTime(time.Unix(0, 0).Add(admissionReservationWindow + time.Second)))
+		count, err = caps.countWorkers(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(count).To(gomega.Equal(0), "the stale sweep still bounds it")
+	})
+
 	// The failure half of SC3's release clause. A spawn that never produced a
 	// session would otherwise hold its slot for the whole window — the leak a
 	// refused manager spawn had, where the worker reservation was taken before the
