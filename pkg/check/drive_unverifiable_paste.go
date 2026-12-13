@@ -20,8 +20,14 @@ const (
 	// driveUnverifiableRound is the round's print step.
 	driveUnverifiableRound = "commands/steps/drive.md"
 
-	// driveUnverifiableScript is the block's producer, still Python and out of scope here.
-	driveUnverifiableScript = "scripts/drive-unverifiable.py"
+	// driveUnverifiableScript is the block's producer — the Go package that replaced the
+	// script. It is checked for the producer line and the digest mirror rather than for
+	// existence alone: the port moved the source of truth, and a check that still looked for
+	// the `.py` would fail the moment it was deleted.
+	driveUnverifiableScript = "pkg/driveunverifiable/render.go"
+
+	// driveUnverifiableDigestSource is where the digest mirror lives after the port.
+	driveUnverifiableDigestSource = "pkg/driveunverifiable/digest.go"
 
 	// driveUnverifiableBlockHeading is the heading the payload template must carry.
 	driveUnverifiableBlockHeading = "UNVERIFIABLE —"
@@ -37,7 +43,7 @@ const (
 
 	// driveUnverifiableProducerCall is the step-6b invocation, anchored on `--entries`, which
 	// only that invocation carries.
-	driveUnverifiableProducerCall = "drive-unverifiable.py handle --entries"
+	driveUnverifiableProducerCall = "claude-wrapper drive-unverifiable handle --entries"
 
 	// driveUnverifiableProducerLine is the producer line `render()` builds the escalation
 	// half around.
@@ -152,6 +158,11 @@ func driveUnverifiableStaticFailures(root string) []string {
 	if err != nil {
 		return []string{fmt.Sprintf("%s does not exist -- the block's producer is missing", driveUnverifiableScript)}
 	}
+	digestPath := filepath.Join(root, driveUnverifiableDigestSource)
+	digestData, err := os.ReadFile(digestPath)
+	if err != nil {
+		return []string{fmt.Sprintf("%s does not exist -- the digest mirror is missing", driveUnverifiableDigestSource)}
+	}
 
 	agent := string(agentData)
 	roundStep := string(roundData)
@@ -195,7 +206,7 @@ func driveUnverifiableStaticFailures(root string) []string {
 		}
 		if !complete {
 			failures = append(failures, fmt.Sprintf(
-				"%s step 6b no longer passes %s to drive-unverifiable.py -- the round's "+
+				"%s step 6b no longer passes %s to the producer -- the round's "+
 					"digest stops carrying the block, and only the .drive does",
 				driveUnverifiableLabel(root, agentPath),
 				strings.Join(driveUnverifiableProducerFlags, " and ")))
@@ -220,10 +231,10 @@ func driveUnverifiableStaticFailures(root string) []string {
 			"%s no longer emits `%s` -- the block the paste sites carry has no producer",
 			driveUnverifiableLabel(root, scriptPath), driveUnverifiableProducerLine))
 	}
-	// The flag alone is not the wiring: the declaration could survive while the call that
-	// writes the mirror is deleted, leaving the static half green and the mirror never
-	// written. Require the declaration AND the call that consumes it.
-	if !strings.Contains(script, `"--digest"`) || !strings.Contains(script, "write_digest(args.digest") {
+	// The flag alone is not the wiring: the round could keep passing --digest while the code
+	// that writes the mirror is deleted, leaving the static half green and the mirror never
+	// written. Require the flag in the round AND the writer in the Go package.
+	if !strings.Contains(roundStep, "--digest") || !strings.Contains(string(digestData), "func WriteDigest(") {
 		failures = append(failures, fmt.Sprintf(
 			"%s no longer declares `--digest` AND wires it (`write_digest(args.digest, ...)`) "+
 				"-- the mirror cannot be written", driveUnverifiableLabel(root, scriptPath)))
