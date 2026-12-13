@@ -683,3 +683,96 @@ var _ = ginkgo.Describe("the row post", func() {
 		gomega.Expect(warned[0]).To(gomega.HavePrefix("board: "))
 	})
 })
+
+var _ = ginkgo.Describe("the per-PR verdict", func() {
+	cfg := rebaseagent.Repo{Repo: "bborbe/cs", Path: "/repo", MaxAdditions: 2000, MaxChangedFiles: 40}
+	pr := rebaseagent.PR{Number: 7, HeadRef: "feat/x", Title: "a change", HeadRepo: "bborbe/cs"}
+
+	// base returns deps where every operation succeeds, with a counter for the rebase so the
+	// ordering assertion can prove it was never reached.
+	base := func(rebaseCalled *bool) rebaseagent.ProcessDeps {
+		okEnv := func(k string) string {
+			switch k {
+			case rebaseagent.BundleDirEnv:
+				return "/b"
+			case rebaseagent.KubectlEnv:
+				return "kubectlprod"
+			case rebaseagent.ReaderPodEnv:
+				return "pod-1"
+			case rebaseagent.OperatorWorkspacesEnv:
+				return "/op"
+			}
+			return ""
+		}
+		return rebaseagent.ProcessDeps{
+			Env: okEnv, Now: time.Now(),
+			DirExists:    func(string) bool { return true },
+			ChangedPaths: func(int) []string { return []string{"main.go"} },
+			FetchHead:    func(int) (string, error) { return "head1", nil },
+			Behind:       func(string) (int, error) { return 3, nil },
+			Mkdtemp:      func() (string, error) { return "/scratch", nil },
+			WorktreeAdd:  func(string, string) error { return nil },
+			WorktreeDrop: func(string) {},
+			Rebase: func(string, string) (string, error) {
+				*rebaseCalled = true
+				return "base1", nil
+			},
+			Delta:             func(string, string) ([]string, error) { return []string{"- b"}, nil },
+			GateLinear:        func() string { return "" },
+			GateHeadingGuard:  func() string { return "" },
+			GateDroppedBullet: func() string { return "" },
+			GatePlacement:     func([]string) string { return "" },
+			GateSingleUnrel:   func() string { return "" },
+			GateNoop:          func() string { return "" },
+			NewSHA:            func(string) (string, error) { return "new1", nil },
+			UpdateRef:         func(int, string) error { return nil },
+			PublishBundle:     func(string, int) (string, error) { return "/b/x.bundle", nil },
+			PushLine:          func(string, string, string, int, string) string { return "git push" },
+		}
+	}
+
+	ginkgo.It("reaches PUSH when every gate passes", func() {
+		called := false
+		row := rebaseagent.ProcessPR(base(&called), cfg, pr, false)
+		gomega.Expect(row.Verdict).To(gomega.Equal(rebaseagent.VerdictPush))
+		gomega.Expect(row.PushLine).To(gomega.Equal("git push"))
+		gomega.Expect(row.Behind).To(gomega.Equal(3))
+		gomega.Expect(called).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses a fork PR and an unconfigured transfer BEFORE the rebase", func() {
+		called := false
+		fork := pr
+		fork.HeadRepo = "someone/else"
+		row := rebaseagent.ProcessPR(base(&called), cfg, fork, false)
+		gomega.Expect(row.Verdict).To(gomega.Equal(rebaseagent.VerdictRefused))
+		gomega.Expect(row.Reason).To(gomega.ContainSubstring("wrong remote"))
+
+		called = false
+		deps := base(&called)
+		deps.Env = func(string) string { return "" } // no transfer configured
+		row = rebaseagent.ProcessPR(deps, cfg, pr, false)
+		gomega.Expect(row.Verdict).To(gomega.Equal(rebaseagent.VerdictRefused))
+		gomega.Expect(row.Reason).To(gomega.ContainSubstring("not configured"))
+		gomega.Expect(called).To(gomega.BeFalse(),
+			"an unconfigured transfer must be found before a worktree and rebase are spent")
+	})
+
+	ginkgo.It("keeps ERROR and REFUSED apart", func() {
+		called := false
+		noRepo := base(&called)
+		noRepo.DirExists = func(string) bool { return false }
+		gomega.Expect(rebaseagent.ProcessPR(noRepo, cfg, pr, false).Verdict).To(
+			gomega.Equal(rebaseagent.VerdictError))
+
+		unreadable := base(&called)
+		unreadable.ChangedPaths = func(int) []string { return nil }
+		gomega.Expect(rebaseagent.ProcessPR(unreadable, cfg, pr, false).Verdict).To(
+			gomega.Equal(rebaseagent.VerdictError))
+
+		pinned := base(&called)
+		pinned.ChangedPaths = func(int) []string { return []string{"values-prod.yaml"} }
+		gomega.Expect(rebaseagent.ProcessPR(pinned, cfg, pr, false).Verdict).To(
+			gomega.Equal(rebaseagent.VerdictRefused))
+	})
+})
