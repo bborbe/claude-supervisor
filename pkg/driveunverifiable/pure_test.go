@@ -125,3 +125,83 @@ var _ = ginkgo.Describe("the decision", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the plan", func() {
+	ginkgo.It("advances and caps the way the Python did", func() {
+		data, err := os.ReadFile(filepath.Join("testdata", "pure.json"))
+		gomega.Expect(err).To(gomega.BeNil())
+		var fixture struct {
+			Plan []struct {
+				Name       string             `json:"name"`
+				Entries    []map[string]any   `json:"entries"`
+				Ledger     map[string]any     `json:"ledger"`
+				RoundTag   string             `json:"round_tag"`
+				Panes      map[string]string  `json:"panes"`
+				Texts      map[string]*string `json:"texts"`
+				MaxActions int                `json:"max_actions"`
+				Acted      []any              `json:"acted"`
+				Held       []any              `json:"held"`
+			} `json:"plan"`
+		}
+		gomega.Expect(json.Unmarshal(data, &fixture)).To(gomega.BeNil())
+		gomega.Expect(fixture.Plan).To(gomega.HaveLen(4))
+
+		for _, c := range fixture.Plan {
+			entries := make([]map[string]any, len(c.Entries))
+			for i, e := range c.Entries {
+				copied := map[string]any{}
+				for k, v := range e {
+					copied[k] = v
+				}
+				entries[i] = copied
+			}
+			acted, held, deduped := driveunverifiable.Plan(
+				entries, c.Ledger, c.RoundTag,
+				func(sid string) string { return c.Panes[sid] },
+				func(pane string) *string { return c.Texts[pane] },
+				func(pane string) string { return "L:" + pane },
+				c.MaxActions,
+			)
+			gomega.Expect(acted).To(gomega.HaveLen(len(c.Acted)), "%s: acted count", c.Name)
+			gomega.Expect(held).To(gomega.HaveLen(len(c.Held)), "%s: held count", c.Name)
+			gomega.Expect(deduped).To(gomega.HaveLen(len(c.Entries)), "%s: dedupe", c.Name)
+
+			// Every entry the round touched must carry a streak; a held-back row that skipped
+			// it would reset and could never reach the threshold again.
+			for _, e := range deduped {
+				_, ok := e["unverifiable_streak"]
+				gomega.Expect(ok).To(gomega.BeTrue(), "%s: entry %v has no streak", c.Name, e["session_id"])
+			}
+		}
+	})
+
+	ginkgo.It("never spends a cap slot on a row with no pane", func() {
+		entries := []map[string]any{
+			{"session_id": "s1", "verdict": "unverifiable"},
+			{"session_id": "s2", "verdict": "unverifiable"},
+			{"session_id": "s3", "verdict": "unverifiable"},
+		}
+		ledger := map[string]any{"round": "r1", "entries": []any{
+			map[string]any{"session_id": "s1", "unverifiable_round": "r1", "unverifiable_streak": 1},
+			map[string]any{"session_id": "s2", "unverifiable_round": "r1", "unverifiable_streak": 1},
+			map[string]any{"session_id": "s3", "unverifiable_round": "r1", "unverifiable_streak": 1},
+		}}
+		text := "👤 You: nothing"
+		acted, held, _ := driveunverifiable.Plan(
+			entries, ledger, "r2",
+			func(sid string) string {
+				if sid == "s2" {
+					return ""
+				}
+				return "p-" + sid
+			},
+			func(string) *string { return &text },
+			func(p string) string { return p },
+			1,
+		)
+		// One observation (s2, paneless) plus one capped action — never two actions.
+		gomega.Expect(acted).To(gomega.HaveLen(2))
+		gomega.Expect(held).To(gomega.HaveLen(1))
+		gomega.Expect(string(acted[0].Decision.Action)).To(gomega.Equal("observation"))
+	})
+})
