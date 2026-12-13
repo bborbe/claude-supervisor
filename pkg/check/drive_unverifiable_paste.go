@@ -206,7 +206,7 @@ func driveUnverifiableStaticFailures(root string) []string {
 		}
 		if !complete {
 			failures = append(failures, fmt.Sprintf(
-				"%s step 6b no longer passes %s to drive-unverifiable.py -- the round's "+
+				"%s step 6b no longer passes %s to the producer -- the round's "+
 					"digest stops carrying the block, and only the .drive does",
 				driveUnverifiableLabel(root, agentPath),
 				strings.Join(driveUnverifiableProducerFlags, " and ")))

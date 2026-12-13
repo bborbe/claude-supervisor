@@ -2,7 +2,7 @@
 
 There are two of them, and they answer one question from two channels:
 
-* `drive-unverifiable.py` reads a **pane** and returns the closer *line*. Its empty string
+* `pkg/driveunverifiable` reads a **pane** and returns the closer *line*. Its empty string
   is what prints `pane <N> renders no closer line` and posts an escalation card.
 * `who-needs-me.py` reads a **transcript** and returns a *class*. Its `none` is what the
   digest renders as `CLOSERS class=none`.

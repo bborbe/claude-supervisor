@@ -434,7 +434,7 @@ var _ = ginkgo.Describe("the round command", func() {
 var _ = ginkgo.Describe("the closer-dialect pin", func() {
 	// ⚠️ These three samples are the SAME constants `scripts/tests/test_closer_dialects.py`
 	// asserts against the transcript reader. The pin used to live wholly in Python, driving
-	// `drive-unverifiable.py`; the pane half moved here with the port, and the shared samples
+	// `pkg/driveunverifiable`; the pane half moved here with the port, and the shared samples
 	// are what keep a dialect added to one reader and not the other from passing.
 	condensed := "🎯 Goal: X — 8/8 SC · 4/4 DoD\n" +
 		"📌 No task anchor — goal manager · 🟡 WAITING on 3 workers · ⏰ Ends: either PR's reviewDecision turning APPROVED\n" +
