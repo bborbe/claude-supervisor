@@ -49,6 +49,20 @@ var _ = ginkgo.Describe("under-target-state argument handling", func() {
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("unrecognized arguments: --stat-dir"))
 	})
 
+	ginkgo.It("refuses a path-shaped topic on read and clear", func() {
+		// The deleted Python test pinned this; the fixture cannot, because every captured
+		// case uses a slug. A topic becomes a filename, so `../../etc/passwd` must never
+		// reach `statePath`.
+		dir := ginkgo.GinkgoT().TempDir()
+		for _, verb := range []string{"read", "clear"} {
+			var stdout, stderr bytes.Buffer
+			exit := undertargetstate.Run(
+				[]string{verb, "--topic", "../../etc/passwd"}, &stdout, &stderr, dir)
+			gomega.Expect(exit).To(gomega.Equal(undertargetstate.Refused), verb)
+			gomega.Expect(stderr.String()).To(gomega.ContainSubstring("is not a slug"), verb)
+		}
+	})
+
 	ginkgo.It("refuses a non-integer --live", func() {
 		var stdout, stderr bytes.Buffer
 		exit := undertargetstate.Run(
@@ -58,5 +72,9 @@ var _ = ginkgo.Describe("under-target-state argument handling", func() {
 		)
 		gomega.Expect(exit).To(gomega.Equal(undertargetstate.Refused))
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("invalid int value"))
+		// ⚠️ The stdout assertion is the point: the Python refuses in argparse, before the
+		// verb runs, so a refused suppression must emit NOTHING on stdout. A first cut
+		// printed the suppression line before validating and this test passed anyway.
+		gomega.Expect(stdout.String()).To(gomega.BeEmpty(), "a refusal emits no suppression line")
 	})
 })

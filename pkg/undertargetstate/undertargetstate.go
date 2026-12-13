@@ -646,14 +646,18 @@ func cmdSuppress(parsed *args, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "under-target-state suppress: error: the following arguments are required: --live, --target")
 		return Refused
 	}
-	fmt.Fprintf(out, "under-target: suppressed — declined ask %s withheld, row set %s\n",
-		parsed.single["item-id"], strings.Join(rows, " | "))
+	// ⚠️ Validate BEFORE printing: the Python refuses a non-integer in argparse, before the
+	// verb runs, so a refused invocation must emit NO stdout. Printing the first line first
+	// produced a suppression line Python never produced — on the path a caller reads as
+	// "the ask was withheld", which is the one line this verb exists to make trustworthy.
 	live, liveOK := integer(liveText)
 	target, targetOK := integer(targetText)
 	if !liveOK || !targetOK {
 		fmt.Fprintf(errOut, "usage: under-target-state suppress: error: argument --live/--target: invalid int value\n")
 		return Refused
 	}
+	fmt.Fprintf(out, "under-target: suppressed — declined ask %s withheld, row set %s\n",
+		parsed.single["item-id"], strings.Join(rows, " | "))
 	fmt.Fprintf(out, "workers: %d/%d\n", live, target)
 	fmt.Fprintf(out, "ranked: %s\n", strings.Join(rows, " | "))
 	return 0
