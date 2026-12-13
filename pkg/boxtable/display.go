@@ -337,7 +337,10 @@ func isDigits(s string) bool {
 }
 
 // Main renders the box read from `stdin`.
-func Main(stdin io.Reader, stdout io.Writer, env func(string) string) int {
+//
+// `deps` carries the two hops a cell link needs. A nil `PaneFor` renders the table with no
+// hyperlinks at all, which is the honest degradation rather than a link that goes nowhere.
+func Main(stdin io.Reader, stdout io.Writer, env func(string) string, deps JumpDeps) int {
 	raw, err := io.ReadAll(io.LimitReader(stdin, 16<<20))
 	if err != nil {
 		return 1
@@ -346,6 +349,13 @@ func Main(stdin io.Reader, stdout io.Writer, env func(string) string) int {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return 1
 	}
-	_, _ = io.WriteString(stdout, Render(doc, LinksEnabled(env), nil, nil)+"\n")
+	link := LinksEnabled(env) && deps.PaneFor != nil
+	var cellURL func(string) string
+	var jump func(string) string
+	if link {
+		jump = func(sid8 string) string { return JumpURL(sid8, deps) }
+		cellURL = func(value string) string { return CellURL(value, true, jump) }
+	}
+	_, _ = io.WriteString(stdout, Render(doc, link, jump, cellURL)+"\n")
 	return 0
 }
