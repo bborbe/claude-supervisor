@@ -14,8 +14,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/parknudge"
 )
 
-func intPtr(v int) *int          { return &v }
-func strPtr(v string) *string    { return &v }
+func intPtr(v int) *int       { return &v }
+func strPtr(v string) *string { return &v }
 
 // row builds a candidate row with an open episode.
 func row(sid, bucket string, minutes int) parknudge.Row {

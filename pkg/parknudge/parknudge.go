@@ -76,16 +76,16 @@ type Nudge struct {
 // the tier test is the fix, and an unobservable fix cannot be told from a reading
 // that had nothing to draft.
 type ManagerRow struct {
-	SID  string
-	Name string
-	Why  string
+	SID  string `json:"sid"`
+	Name string `json:"name"`
+	Why  string `json:"why"`
 }
 
 // ParkEventRow records a row excluded by a registered future park event.
 type ParkEventRow struct {
-	SID     string
-	Name    string
-	Recheck string
+	SID     string `json:"sid"`
+	Name    string `json:"name"`
+	Recheck string `json:"recheck"`
 }
 
 // Stats is the per-reading tally the summary line renders.
