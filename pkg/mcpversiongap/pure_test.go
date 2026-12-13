@@ -149,3 +149,24 @@ var _ = ginkgo.Describe("the output parsers", func() {
 			"a working-tree build keeps its own version, which can never equal a tag")
 	})
 })
+
+var _ = ginkgo.Describe("the resolvers", func() {
+	ginkgo.It("treats an empty answer as an error on both paths", func() {
+		_, err := mcpversiongap.ResolvePID(9000, "", nil)
+		gomega.Expect(err).To(gomega.ContainSubstring("nothing listens on port 9000"))
+
+		_, err = mcpversiongap.ResolvePID(9000, "", os.ErrNotExist)
+		gomega.Expect(err).To(gomega.ContainSubstring("could not resolve the listener"),
+			"a missing lsof and an empty answer send the operator to different places")
+	})
+
+	ginkgo.It("refuses a truncated command name rather than reading another binary", func() {
+		_, err := mcpversiongap.ResolveBinary(42, "claude-wr\n", nil)
+		gomega.Expect(err).To(gomega.ContainSubstring("truncated command name"))
+		gomega.Expect(err).To(gomega.ContainSubstring("--binary <path>"), "the error names the fix")
+
+		path, err := mcpversiongap.ResolveBinary(42, "/usr/local/bin/claude-wrapper\n", nil)
+		gomega.Expect(err).To(gomega.BeEmpty())
+		gomega.Expect(path).To(gomega.Equal("/usr/local/bin/claude-wrapper"))
+	})
+})

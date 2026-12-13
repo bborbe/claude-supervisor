@@ -91,3 +91,42 @@ func ParseBuildInfo(text string) BuildInfo {
 	}
 	return info
 }
+
+// ResolvePID is the pids listening on `port`, resolved from the port itself.
+//
+// ⚠️ **The empty answer is an error on BOTH paths.** An injected read that parsed to no pid is
+// the same fact as a live `lsof` that answered with nothing: nothing is listening. Only the live
+// path can also fail to *run*, and that failure is named separately — "nothing listens" and
+// "lsof is missing" send the operator to different places.
+func ResolvePID(port int, lsofOutput string, lsofErr error) ([]int, string) {
+	if lsofErr != nil {
+		return nil, "could not resolve the listener on port " + strconv.Itoa(port) +
+			": " + lsofErr.Error()
+	}
+	pids := ParseLsofListeners(lsofOutput)
+	if len(pids) == 0 {
+		return nil, "nothing listens on port " + strconv.Itoa(port)
+	}
+	return pids, ""
+}
+
+// ResolveBinary is the executable `pid` is running.
+//
+// ⚠️ **A relative or truncated `comm` is an error, never a path.** `ps -o comm=` prints the
+// command name alone when the full path does not fit its column width (the `claude-wr` shape
+// `lsof` shows), and `go version -m claude-wr` would then read a DIFFERENT binary off `$PATH` —
+// a reading about some other program, reported as this one. The error names the fix.
+func ResolveBinary(pid int, comm string, psErr error) (string, string) {
+	if psErr != nil {
+		return "", "could not resolve the binary for pid " + strconv.Itoa(pid) + ": " + psErr.Error()
+	}
+	path := strings.TrimSpace(comm)
+	if path == "" {
+		return "", "pid " + strconv.Itoa(pid) + " resolved to no command"
+	}
+	if !strings.HasPrefix(path, "/") {
+		return "", "pid " + strconv.Itoa(pid) + " resolved to a truncated command name (" +
+			path + "), not a path — re-run with --binary <path>"
+	}
+	return path, ""
+}
