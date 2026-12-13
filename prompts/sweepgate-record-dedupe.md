@@ -42,13 +42,13 @@ Measured on the running daemon (2026-12-13, `inuse_space` heap profile on `v0.47
 
 3. `rebuild` assembles the new slice from two sources: a file with `fresh` set contributes those records; a file without contributes the records its `indices` name in the **current** `merged`. Sort the assembled slice by `ItemID`, then publish.
 
-4. After publishing, recompute every file's `indices` against the new slice and clear `fresh`. Do the recomputation by building one `ItemID`-to-position map from the new slice and mapping each file's entries through it — not by scanning the slice per file.
+4. Recompute every file's `indices` against the new slice and clear `fresh`. **This recomputation happens on the local, not-yet-published slice** — nothing is assigned to the cache until requirement 5's single commit, so "after publishing" means "after the new slice is fully built", not "after it is visible". Do the recomputation by building one `ItemID`-to-position map from the new slice and mapping each file's entries through it — not by scanning the slice per file.
 
 5. **Cancellation must be atomic.** Build the new slice, the new per-file `indices` and the map entirely in locals, and assign `c.merged`, every `eventLogFile.indices` and `dirty = false` only once the whole result is complete. A read cancelled at any point before that must leave the previously published `merged`, every file's previous `indices` and `dirty` exactly as they were, so the next call rebuilds from a consistent state. Writing offsets before the publish is the specific bug to avoid: `snapshot` would then hand out the old slice while the files point into an abandoned one.
 
 6. `items`, `snapshot` and the returned slice's "a caller must not write to it" contract are unchanged. The answer must be identical — same records, same order, same `State`, same `Detail` compaction — for the same feed directory contents.
 
-7. `refresh` must still re-fold a changed file from byte zero and still drop a file's entry when it disappears, with its entries gone from the next rebuild.
+7. `refresh` must still re-fold a changed file from byte zero and still drop a file's entry when it disappears, with its entries gone from the next rebuild. **An unreadable file** — one `foldEventLog` returns nil for — is treated exactly as a disappeared file: its entry is dropped, `folded` is left false, and its records are gone from the next rebuild. Do not treat an unreadable file as one that folded to zero records; the two must not share a code path, because a transient read error would then silently publish an empty file.
 
 8. Do not change `FeedRecord`, `compactRecord`, `foldLines`, or any consumer. This is a storage-layout change, not a schema change.
 </requirements>
