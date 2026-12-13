@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -160,6 +161,37 @@ var _ = ginkgo.Describe("the liveness oracle's gathering sources", func() {
 			gomega.Expect(source.Snapshot(ctx).Idle("*")).To(gomega.BeNil())
 			gomega.Expect(source.Snapshot(ctx).Idle("..")).To(gomega.BeNil())
 			gomega.Expect(source.Snapshot(ctx).Idle("")).To(gomega.BeNil())
+		})
+
+		ginkgo.It("reuses a resolved idle inside the cache window", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			writeTranscript(dir, "p1", "aaaa1111-2222.jsonl", time.Minute)
+			clock := libtime.NewCurrentDateTime()
+			clock.SetNow(libtime.DateTime(time.Now()))
+			source := NewTranscriptSource(dir, clock)
+			first := source.Snapshot(ctx).Idle("aaaa1111")
+			gomega.Expect(first).ToNot(gomega.BeNil())
+
+			// Removing the transcript would make an uncached read answer nil;
+			// a cached one still answers the resolved duration.
+			gomega.Expect(os.RemoveAll(filepath.Join(dir, "p1"))).To(gomega.Succeed())
+			second := source.Snapshot(ctx).Idle("aaaa1111")
+			gomega.Expect(second).ToNot(gomega.BeNil())
+			gomega.Expect(*second).To(gomega.Equal(*first))
+		})
+
+		ginkgo.It("re-stats once the cache window has passed", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			writeTranscript(dir, "p1", "aaaa1111-2222.jsonl", time.Minute)
+			base := time.Now()
+			clock := libtime.NewCurrentDateTime()
+			clock.SetNow(libtime.DateTime(base))
+			source := NewTranscriptSource(dir, clock)
+			gomega.Expect(source.Snapshot(ctx).Idle("aaaa1111")).ToNot(gomega.BeNil())
+
+			gomega.Expect(os.RemoveAll(filepath.Join(dir, "p1"))).To(gomega.Succeed())
+			clock.SetNow(libtime.DateTime(base.Add(transcriptIdleCacheTTL + time.Second)))
+			gomega.Expect(source.Snapshot(ctx).Idle("aaaa1111")).To(gomega.BeNil())
 		})
 	})
 })
