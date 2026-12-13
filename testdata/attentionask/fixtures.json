@@ -1,0 +1,155 @@
+[
+  {
+    "argv": [
+      "poll",
+      "0123456789abcdef0123456789abcdef"
+    ],
+    "exit": 0,
+    "items": {
+      "0123456789abcdef0123456789abcdef": {
+        "item_id": "0123456789abcdef0123456789abcdef",
+        "payload": "Which option?",
+        "producer_id": "worker-1",
+        "state": "open"
+      }
+    },
+    "name": "open-item",
+    "stderr": "",
+    "stdout": "OPEN\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "0123456789abcdef0123456789abcdef"
+    ],
+    "exit": 0,
+    "items": {
+      "0123456789abcdef0123456789abcdef": {
+        "answer": {
+          "kind": "option",
+          "value": "1"
+        },
+        "answered_at": "2026-12-12T10:00:00Z",
+        "answered_by": "operator",
+        "item_id": "0123456789abcdef0123456789abcdef",
+        "payload": "Which option?",
+        "state": "answered"
+      }
+    },
+    "name": "answered-unattributed",
+    "stderr": "",
+    "stdout": "NOT_OPERATOR_ANSWERED: option: 1 -- the record carries no answered_client, so the answering client is unknown (answers recorded before attention-controller v0.12.0 carry none)\nANSWERED_BY: operator\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "0123456789abcdef0123456789abcdef"
+    ],
+    "exit": 0,
+    "items": {
+      "0123456789abcdef0123456789abcdef": {
+        "answer": {
+          "kind": "option",
+          "value": "1"
+        },
+        "answered_at": "2026-12-12T10:00:00Z",
+        "answered_by": "operator",
+        "answered_client": {
+          "user_agent": "Mozilla/5.0"
+        },
+        "item_id": "0123456789abcdef0123456789abcdef",
+        "payload": "Which option?",
+        "state": "answered"
+      }
+    },
+    "name": "answered-operator",
+    "stderr": "",
+    "stdout": "ANSWERED: option: 1\nANSWERED_BY: operator\nANSWERED_CLIENT: Mozilla/5.0\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "0123456789abcdef0123456789abcdef"
+    ],
+    "exit": 0,
+    "items": {
+      "0123456789abcdef0123456789abcdef": {
+        "answer": {
+          "kind": "option",
+          "value": "1"
+        },
+        "answered_at": "2026-12-12T10:00:00Z",
+        "answered_by": "operator",
+        "answered_client": {
+          "automation": true
+        },
+        "item_id": "0123456789abcdef0123456789abcdef",
+        "payload": "Which option?",
+        "state": "answered"
+      }
+    },
+    "name": "answered-automated",
+    "stderr": "",
+    "stdout": "NOT_OPERATOR_ANSWERED: option: 1 -- the answering client reported automation: true, so a scripted browser drove this\nANSWERED_BY: operator\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "0123456789abcdef0123456789abcdef",
+      "--answered-at"
+    ],
+    "exit": 0,
+    "items": {
+      "0123456789abcdef0123456789abcdef": {
+        "answer": {
+          "kind": "option",
+          "value": "1"
+        },
+        "answered_at": "2026-12-12T10:00:00Z",
+        "answered_by": "operator",
+        "answered_client": {
+          "user_agent": "Mozilla/5.0"
+        },
+        "item_id": "0123456789abcdef0123456789abcdef",
+        "payload": "Which option?",
+        "state": "answered"
+      }
+    },
+    "name": "answered-at-flag",
+    "stderr": "",
+    "stdout": "ANSWERED: option: 1\nANSWERED_BY: operator\nANSWERED_CLIENT: Mozilla/5.0\nANSWERED_AT: 2026-12-12T10:00:00Z\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "fedcba9876543210fedcba9876543210"
+    ],
+    "exit": 1,
+    "items": {},
+    "name": "not-found",
+    "stderr": "",
+    "stdout": "FAILED: no such item fedcba9876543210fedcba9876543210\n"
+  },
+  {
+    "argv": [
+      "poll",
+      "abc123"
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "refused-short-id",
+    "stderr": "",
+    "stdout": "REFUSED: 'abc123' is not a store item id \u2014 one is 32 hex characters, and this is 6. A store id truncated by hand and the open-items ledger's own display id both land here. Neither is pollable and NEITHER MEANS THE ITEM IS GONE: poll the id from the post's `ITEM_ID:` line.\n"
+  },
+  {
+    "argv": [
+      "poll",
+      ""
+    ],
+    "exit": 2,
+    "items": {},
+    "name": "refused-empty-id",
+    "stderr": "",
+    "stdout": "REFUSED: '' is not a store item id \u2014 one is 32 hex characters, and this is 0. A store id truncated by hand and the open-items ledger's own display id both land here. Neither is pollable and NEITHER MEANS THE ITEM IS GONE: poll the id from the post's `ITEM_ID:` line.\n"
+  }
+]
