@@ -61,10 +61,14 @@ func runUnclaimableTasksMode(ctx context.Context) int {
 		fmt.Fprintf(os.Stderr, "unknown -unclaimable-tasks-mode %q (want text or json)\n", mode)
 		return pkg.UnclaimableExitUsage
 	}
+	client := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	vaultLister := pkg.NewCachingVaultLister(pkg.NewVaultAPILister(client), pkg.VaultListCacheTTL)
 	return pkg.RunUnclaimableTasks(ctx, pkg.UnclaimableConfig{
-		Since: *unclaimableTasksSince,
-		Limit: *unclaimableTasksLimit,
-		Roots: unclaimableTasksRoots,
-		JSON:  mode == "json",
+		Since:       *unclaimableTasksSince,
+		Limit:       *unclaimableTasksLimit,
+		Roots:       unclaimableTasksRoots,
+		Lister:      client,
+		VaultLister: vaultLister,
+		JSON:        mode == "json",
 	}, os.Stdout, os.Stderr)
 }
