@@ -1,0 +1,104 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package openitems
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Root is where session ledgers live.
+var Root = filepath.Join(homeDir(), ".claude", "state", "open-items")
+
+// PathFor is the ledger file for a session.
+func PathFor(sid string) string {
+	return filepath.Join(Root, sid+".json")
+}
+
+// Save writes a ledger atomically.
+//
+// ⚠️ **Write to a temp file then rename**, never in place: a crash mid-write would otherwise
+// leave a truncated JSON that every reader fails to parse, and a ledger that cannot be read
+// is indistinguishable from one that was never written.
+//
+// ⚠️ **`origin_session_id` is set on first save and never overwritten** — it records which
+// session created the ledger, which is what `ForkedFrom` needs to detect a `/branch` copy.
+func Save(data map[string]any, now func() string) error {
+	data["updated_at"] = now()
+	if _, ok := data["origin_session_id"]; !ok {
+		data["origin_session_id"] = data["session_id"]
+	}
+	sid, _ := data["session_id"].(string)
+	path := PathFor(sid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	encoded, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Load reads a session's ledger, healing legacy entries.
+//
+// ⚠️ **The FILENAME is the authority for whose ledger this is, never the stored field.** A
+// copied or hand-edited file carrying a foreign `session_id` would otherwise make every write
+// land in that other session's ledger.
+//
+// ⚠️ **A heal is PERSISTED, not re-derived on every read** — anything reading the JSON
+// directly rather than through this path would otherwise still see the broken shape, and a
+// heal that only ever reaches the render is not a heal of the store.
+func Load(sid string, now func() string) (map[string]any, error) {
+	path := PathFor(sid)
+	empty := func() map[string]any {
+		return map[string]any{"session_id": sid, "updated_at": nil, "items": []any{}}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return empty(), nil
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	data["session_id"] = sid
+	if _, ok := data["items"]; !ok {
+		data["items"] = []any{}
+	}
+	items, _ := data["items"].([]any)
+	healed := false
+	for _, raw := range items {
+		if item, ok := raw.(map[string]any); ok && Migrate(item) {
+			healed = true
+		}
+	}
+	if healed {
+		if err := Save(data, now); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// NowStamp is the ledger's timestamp form.
+func NowStamp() string {
+	return time.Now().Format(time.RFC3339)
+}
+
+// homeDir is the operator's home, or "" when unavailable.
+func homeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return home
+}
