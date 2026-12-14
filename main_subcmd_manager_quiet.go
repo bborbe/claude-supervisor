@@ -49,7 +49,11 @@ var liveWorkerListerFor = pkg.NewEnvLiveWorkerLister
 // check and the sweep cannot disagree about which rows a subject tracks. The
 // parity test swaps in the disk sources, because a fixture vault has no index.
 var sourcesFor = func() (sweepgate.SubjectSource, sweepgate.TaskSource) {
-	vaultAPI := pkg.VaultAPIClientFromEnv("")
+	// ⚠️ An EMPTY base URL fails every read (vaultapi_client.go:298). The daemon
+	// passes its `--vault-api-url` flag; a standalone subcommand has no flag, so
+	// it uses the exported default — the same value the flag defaults to, so the
+	// two cannot drift.
+	vaultAPI := pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
 	return pkg.NewVaultAPISubjectSource(vaultAPI), pkg.NewVaultAPITaskSource(vaultAPI)
 }
 

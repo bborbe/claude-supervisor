@@ -450,6 +450,12 @@ func ResolveExemption(
 	reasons := make([]string, 0)
 	pages := make([]string, 0)
 	for _, name := range names {
+		// ⚠️ `name` comes from a vault-authored `goals:` entry and is joined into a
+		// page path. A member carrying `..` or a separator would address a page
+		// outside the vault — the same refusal `ResolveSubject` makes.
+		if err := sweepgate.RefuseUnsafeSubject(ctx, name); err != nil {
+			continue
+		}
 		reason := exemptionReason(ctx, subjects, vault, name)
 		if reason != "" {
 			reasons = append(reasons, reason)

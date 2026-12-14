@@ -299,6 +299,38 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 			"a second read of the SAME tick must not advance the counter")
 	})
 
+	ginkgo.It("turns sleep-until into armed when the subject page is exempt", func() {
+		// The fixture goal page carries no `quiet_check_exempt`, so the marker path
+		// had no spec at all. With the marker set, a date-gated subject must stay
+		// `armed` rather than `sleep-until`, and the reason is echoed verbatim.
+		root := ginkgo.GinkgoT().TempDir()
+		vault := buildFixtureVault(root, []string{"Fixture Deferred"})
+		state := filepath.Join(root, "state")
+		gomega.Expect(os.MkdirAll(state, 0o750)).To(gomega.Succeed())
+		exemptGoal := strings.Replace(fixtureGoalPage,
+			"status: in_progress",
+			"status: in_progress\nquiet_check_exempt: \"wake-counted\"", 1)
+		gomega.Expect(os.WriteFile(
+			filepath.Join(vault, "24 Goals", fixtureGoal+".md"),
+			[]byte(exemptGoal), 0o600,
+		)).To(gomega.Succeed())
+
+		base := []string{
+			"--subject", fixtureGoal, "--vault", vault,
+			"--state-dir", state, "--today", fixtureToday,
+		}
+		for range 2 {
+			var sinkOut, sinkErr bytes.Buffer
+			gomega.Expect(runManagerQuiet(base, &sinkOut, &sinkErr)).To(gomega.Equal(0))
+		}
+		var out, errOut bytes.Buffer
+		gomega.Expect(runManagerQuiet(base, &out, &errOut)).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.HavePrefix("armed\t"),
+			"an exempt subject must not sleep")
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"Exempt: quiet_check_exempt — wake-counted"))
+	})
+
 	ginkgo.It("writes no state on a --read-only tick", func() {
 		// SC1's contract: `pane-wake.py` reads with `--read-only`, and a read that
 		// advanced the stand-down counter would stand a live manager down two wake
