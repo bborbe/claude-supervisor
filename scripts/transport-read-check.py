@@ -159,13 +159,16 @@ SITE_LIST = {
     # exactly the state the defect misreads as delivery. Enumerated so the mechanism and
     # this list agree.
     ("send-delivery-drill.py", "wezterm"),
-    # added 2026-10-22 — `drive-unverifiable.py`'s pane viewport read: the
+    # added 2026-10-22 — the pane viewport read: the
     # `wezterm cli get-text` behind the 2-consecutive-unverifiable rule. It returns `None`
     # for a failed read, never `''` -- an unreadable pane and a pane rendering no closer
     # are different states, and folding them together would let a broken read render as a
     # session with nothing to say, which is the exact silence the rule exists to end.
     # Enumerated so the mechanism and this list agree.
-    ("drive-unverifiable.py", "pane_text"),
+    # ⚠️ RETIRED — the pane read moved to Go (`pkg/driveunverifiable.PaneText`) and the script
+    # is deleted, so there is no Python symbol left to enumerate. The three-state rule it
+    # documented (nil for a failed read, never "") is pinned by the Go package's own specs.
+
     # removed 2026-12-10 — `spawn-goal.py` was deleted as dead code: no live caller, and
     # its only reader was this list, which enumerated it as a script rather than calling it.
     # A script nothing invokes has no observable behaviour to enumerate, so the entries are

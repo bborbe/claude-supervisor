@@ -283,7 +283,15 @@ precommit: check-versions check-changelog check-changelog-size check-spawn-mode 
 # folded into `precommit` so a Go toolchain problem cannot block the plugin checks.
 
 SERVICE = bborbe/claude-supervisor
-INSTALL_BIN ?= $(HOME)/.local/bin/claude-wrapper
+# ⚠️ NOT on PATH, deliberately. `~/.local/bin` sits ahead of /opt/homebrew/bin in
+# several environments, so a hand-built copy there silently shadows the Homebrew
+# cask — and on 2026-12-13 one did: a stale `~/.local/bin/claude-wrapper` exec'd
+# scripts/answer-reach.py after commit 491d0b2ce had deleted it, failed silently,
+# and every headless spawn was refused with `reason: answer-path` until the binary
+# was removed. `claude-wrapper` is a command the plugin's Stop hooks call BY NAME,
+# so the cask must be the one that answers; this target is for a deliberate local
+# build, never a shadow.
+INSTALL_BIN ?= $(HOME)/.local/libexec/claude-wrapper
 CODESIGN_IDENTITY ?= bborbe local codesign
 
 GOIMPORTS_REVISER_VERSION ?= v3.12.6
@@ -333,6 +341,10 @@ install:
 # scripts/close-worker.py — into ~/.local/bin/close-worker, signed like the daemon.
 # The plugin ships scripts, not binaries, so a plugin update never installs this;
 # `/supervisor:close` calls the binary and would run the OLD one until this ran.
+# ⚠️ KEEP ON PATH. `close-worker` is invoked by bare name, and no cask provides it,
+# so moving it off PATH would break `/supervisor:close`. Unlike `claude-wrapper`
+# above it shadows nothing — there is no cask to shadow — which is why only
+# INSTALL_BIN moved.
 CLOSE_WORKER_BIN ?= $(HOME)/.local/bin/close-worker
 
 .PHONY: install-close-worker
@@ -366,6 +378,9 @@ install-fleet-board:
 # The plugin's command files (`commands/defer.md`, `commands/worker-drive.md`) call
 # this binary, and a plugin update ships scripts, not binaries — so without this
 # they keep calling the Python until it runs.
+# ⚠️ KEEP ON PATH. Both of those command files invoke `park-event` BY BARE NAME,
+# and no cask provides it, so moving it off PATH breaks `/vault-cli:defer` and
+# `/supervisor:worker-drive`. It shadows nothing — there is no cask to shadow.
 PARK_EVENT_BIN ?= $(HOME)/.local/bin/park-event
 
 .PHONY: install-park-event
