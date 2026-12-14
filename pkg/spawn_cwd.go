@@ -438,11 +438,17 @@ func ResolveLauncherPath(launcher string) string {
 // --permission-mode override (bborbe/scripts v0.23.0 and later).
 const launcherPermissionModeCarrier = "CC_PERMISSION_MODE"
 
+// launcherPermissionModeReference matches a shell expansion of the carrier
+// (`$CC_PERMISSION_MODE` or `${CC_PERMISSION_MODE…}`), so the bare name in prose
+// does not count as reading it.
+var launcherPermissionModeReference = regexp.MustCompile(`\$\{?` + launcherPermissionModeCarrier + `\b`)
+
 // ExecLauncherPath returns the launcher a headless child may be exec'd through,
 // or "" when the child must keep the bare-`claude` path.
 //
-// On top of ResolveLauncherPath, the script text must mention
-// CC_PERMISSION_MODE. A launcher that ignores it starts its worker in its own
+// On top of ResolveLauncherPath, the script must expand CC_PERMISSION_MODE
+// outside a comment line — the same comment strip ParseLauncherModel applies,
+// so `# CC_PERMISSION_MODE not supported yet` does not pass. A launcher that ignores it starts its worker in its own
 // default (`auto`) while the wrapper reports the mode it resolved — the
 // accepted-and-quietly-ignored class this repo refuses — so such a launcher is
 // not exec'd. Each fallback is logged as a warning: it is a degraded worker the
@@ -461,7 +467,8 @@ func ExecLauncherPath(launcher string) string {
 		glog.Warningf("launcher %q cannot be read (%v); headless child falls back to bare claude", resolved, err)
 		return ""
 	}
-	if !strings.Contains(string(raw), launcherPermissionModeCarrier) {
+	code := launcherCommentLine.ReplaceAllString(string(raw), "")
+	if !launcherPermissionModeReference.MatchString(code) {
 		glog.Warningf(
 			"launcher %q does not read %s, so it would ignore the wrapper's permission mode; headless child falls back to bare claude",
 			resolved, launcherPermissionModeCarrier,

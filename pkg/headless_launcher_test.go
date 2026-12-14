@@ -292,6 +292,19 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 			gomega.Expect(ExecLauncherPath(with)).To(gomega.Equal(with))
 		})
 
+		ginkgo.It("ExecLauncherPath refuses a launcher that names CC_PERMISSION_MODE only in a comment or prose", func() {
+			for name, body := range map[string]string{
+				// A real expansion, but on a comment line: only the comment strip rejects it.
+				"cc-comment": "#!/bin/sh\n# todo: --permission-mode \"${CC_PERMISSION_MODE}\"\nexec claude \"$@\"\n",
+				// The bare name with no expansion: the reference match rejects it.
+				"cc-prose": "#!/bin/sh\necho CC_PERMISSION_MODE\nexec claude \"$@\"\n",
+			} {
+				path := filepath.Join(dir, name)
+				gomega.Expect(os.WriteFile(path, []byte(body), 0o700)).To(gomega.Succeed())
+				gomega.Expect(ExecLauncherPath(path)).To(gomega.BeEmpty(), name)
+			}
+		})
+
 		ginkgo.It("falls back to the parsed model and mcp configs when the launcher cannot be exec'd", func() {
 			gomega.Expect(os.WriteFile(filepath.Join(dir, "mcp.json"), []byte("{}"), 0o600)).To(gomega.Succeed())
 			server = serverWith(writeLauncher("cc-test", 0o600))
