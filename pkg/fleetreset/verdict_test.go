@@ -127,3 +127,40 @@ var _ = Describe("fleet-reset identity registry", func() {
 			"no entry is no running pid")
 	})
 })
+
+var _ = Describe("fleet-reset session ids and the snapshot", func() {
+	It("collects the frontmatter id AND every indented metrics_sessions id", func() {
+		// ⚠️ The metrics match is UNANCHORED on purpose: 64 of 124 tasks carrying a
+		// metrics_sessions block carry no claude_session_id at all.
+		fm := "\nclaude_session_id: primary-1\nmetrics_sessions:\n    - session_id: 'm1'\n    - session_id: m2\n    - session_id: m1\n"
+		Expect(fleetreset.SessionIDsOf(fm)).To(Equal([]string{"primary-1", "m1", "m2"}),
+			"deduped, primary first")
+	})
+
+	It("collects metrics ids when there is no primary id", func() {
+		fm := "\nmetrics_sessions:\n    - session_id: m1\n"
+		Expect(fleetreset.SessionIDsOf(fm)).To(Equal([]string{"m1"}))
+	})
+
+	It("evaluates the snapshot eagerly and fails closed for an unknown id", func() {
+		calls := 0
+		state := &fleetreset.LinkState{
+			Verdict: func(sid string) string { calls++; return "ABSENT" },
+			Alive:   func(sid string) bool { return false },
+		}
+		state.Snapshot([]string{"dead-1", "dead-2"})
+		Expect(calls).To(Equal(2), "evaluated NOW, not lazily")
+		Expect(state.Dead("dead-1")).To(BeTrue())
+		Expect(state.Dead("never-seen")).To(BeFalse(), "fail closed")
+	})
+
+	It("does not call an id dead when the identity registry says it is alive", func() {
+		// The 2026-11-10 case: ABSENT alone is not evidence of death.
+		state := &fleetreset.LinkState{
+			Verdict: func(string) string { return "ABSENT" },
+			Alive:   func(string) bool { return true },
+		}
+		state.Snapshot([]string{"s1"})
+		Expect(state.Dead("s1")).To(BeFalse())
+	})
+})

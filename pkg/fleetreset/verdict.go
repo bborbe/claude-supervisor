@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -167,4 +168,74 @@ func truthyValue(value any) bool {
 		return typed != ""
 	}
 	return true
+}
+
+// SessionIDsOf returns every session id the row carries: `claude_session_id` plus each
+// `metrics_sessions` entry's id.
+//
+// ⚠️ **The `metrics_sessions` match is UNANCHORED on purpose** — its entries are indented
+// (`    - session_id: …`), so a `^session_id:` match collects only the frontmatter id and
+// reproduces the very bug this exists to fix. Measured 2026-10-01: **64 of 124 tasks**
+// carrying a `metrics_sessions` block carry no `claude_session_id` at all.
+func SessionIDsOf(frontmatter string) []string {
+	ids := make([]string, 0, 2)
+	if primary := SessionIDOf(frontmatter); primary != "" {
+		ids = append(ids, primary)
+	}
+	for _, match := range metricsSessionPattern.FindAllStringSubmatch(frontmatter, -1) {
+		sid := trimSpace(strings.Trim(match[1], `'"`))
+		if sid == "" || containsStr(ids, sid) {
+			continue
+		}
+		ids = append(ids, sid)
+	}
+	return ids
+}
+
+// metricsSessionPattern matches a `metrics_sessions` entry's id at any indentation.
+var metricsSessionPattern = regexp.MustCompile(`(?m)^\s*-\s*session_id:\s*(\S+)`)
+
+// containsStr reports whether values holds target.
+func containsStr(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+// LinkState is liveness as measured at ONE instant.
+//
+// ⚠️ **The strip runs AFTER `stop_sessions` has killed the fleet, and `--dry-run` stops
+// nothing** — so probing inside `StripTaskLinks` would have the two measure different
+// states (a pruned registry, and a heartbeat that still reads live for up to its TTL). The
+// prediction would stop being the count the real run strips. **One snapshot, taken before
+// any destructive step, is what makes them agree.**
+type LinkState struct {
+	Verdict func(sid string) string
+	Alive   func(sid string) bool
+	dead    map[string]bool
+}
+
+// Snapshot evaluates every id NOW. Call this BEFORE anything destructive.
+//
+// ⚠️ **Storing the probes and calling them lazily is not a snapshot** — the first call
+// would land inside the strip, after the kill, and the real run would measure a post-kill
+// fleet while a dry run measured a live one.
+func (l *LinkState) Snapshot(ids []string) {
+	if l.dead == nil {
+		l.dead = map[string]bool{}
+	}
+	for _, sid := range ids {
+		if _, ok := l.dead[sid]; ok {
+			continue
+		}
+		l.dead[sid] = l.Verdict(sid) == VerdictAbsent && !l.Alive(sid)
+	}
+}
+
+// Dead is the snapshotted verdict. An id never snapshotted is NOT dead — fail closed.
+func (l *LinkState) Dead(sid string) bool {
+	return l.dead[sid]
 }
