@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -102,6 +103,32 @@ var _ = Describe("fleet colours", func() {
 		_, ok := fleetcolours.LastColour(path)
 		Expect(ok).To(BeFalse(), "no record is not the same as default")
 	})
+
+	It("finds a record that STRADDLES the 64 KB chunk boundary", func() {
+		// ⚠️ The regression this pins: an earlier version carried only the fragment the
+		// backwards scan asked for, and a record whose marker falls in the EARLIER chunk
+		// carries no marker in the later one — so nothing asked for the carry, the record
+		// was dropped, and the colour silently read `default`. The carry is now
+		// unconditional.
+		const chunk = 64 * 1024
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "t.jsonl")
+		record := `{"type":"agent-color","agentColor":"blue","pad":"` +
+			strings.Repeat("x", 200) + `"}` + "\n"
+		// The file is sized so the first window starts 100 bytes before the record's end —
+		// INSIDE the JSON, not on its newline. The marker and most of the line are in the
+		// earlier chunk, so that copy is truncated mid-object and does not parse; only a
+		// carried tail completes it. A boundary that lands on the newline would pass even
+		// with the bug, because  already tolerates a missing newline.
+		prefix := strings.Repeat("a", 999) + "\n"
+		suffix := strings.Repeat("b", chunk-100) + "\n"
+		body := prefix + record + suffix
+		Expect(len(prefix)+len(record)+len(suffix)).To(BeNumerically(">", chunk), "the file must span at least two chunks")
+		Expect(os.WriteFile(path, []byte(body), 0o644)).To(BeNil())
+		colour, ok := fleetcolours.LastColour(path)
+		Expect(ok).To(BeTrue(), "a straddling record must still be found")
+		Expect(colour).To(Equal("blue"))
+	})
 })
 
 var _ = Describe("Render", func() {
@@ -169,6 +196,15 @@ var _ = Describe("Main", func() {
 		Expect(out.String()).To(ContainSubstring(`"paned": null`),
 			"a failed read cannot count panes, and 0 reads as a measured fact")
 		Expect(out.String()).To(ContainSubstring(`"panes_read": false`))
+	})
+
+	It("emits sessions as an empty LIST, never null, when the census is empty", func() {
+		// fleet-board.py iterates doc["sessions"] with no None guard, and a TypeError is
+		// not in its except tuple — null there crashes every board render.
+		var out bytes.Buffer
+		Expect(fleetcolours.Main([]string{"--json"}, deps(&out, true, nil))).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring(`"sessions": []`))
+		Expect(out.String()).NotTo(ContainSubstring(`"sessions": null`))
 	})
 
 	It("returns 1 when a session filter matches nothing", func() {

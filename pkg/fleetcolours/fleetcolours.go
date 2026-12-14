@@ -167,7 +167,7 @@ func Read(ctx context.Context, cfg Config, sessionPrefix string) Census {
 			SessionID:  rec.SessionID,
 			Colour:     colour,
 			Name:       rec.Name,
-			Project:    projectLabel(rec.CWD),
+			Project:    ProjectLabel(rec.CWD),
 			Transcript: transcript,
 		}
 		// pid → tty → pane. The registry carries the pid; wezterm exposes the tty.
@@ -289,24 +289,24 @@ func LastColour(path string) (string, bool) {
 		}
 		window := chunk
 		if len(carry) > 0 {
-			// The carried head of a line that started in this chunk and ended in the
-			// one after it.
+			// The carried TAIL of a line whose head is in this chunk and whose rest
+			// continues into the one after it.
 			window = append(append(make([]byte, 0, len(chunk)+len(carry)), chunk...), carry...)
 		}
-		colour, found, needMore := scanBackwards(window, start > 0)
-		if found {
+		if colour, found, _ := scanBackwards(window, start > 0); found {
 			return colour, true
 		}
-		if needMore {
-			// The window's first line began before `start`: carry its head so the next
-			// (earlier) chunk completes it.
-			if at := indexByte(window, '\n'); at >= 0 {
-				carry = append(carry[:0], window[:at]...)
+		// ⚠️ Carry the chunk's LEADING partial line unconditionally, never only when the
+		// scan asked for it. A record straddling the boundary whose marker falls in the
+		// EARLIER chunk carries no marker in this one, so `scanBackwards` cannot report it
+		// as incomplete — and a `needMore`-gated carry silently drops that record, which is
+		// a stale colour or `default`, never an error.
+		if start > 0 {
+			if at := indexByte(chunk, '\n'); at >= 0 {
+				carry = append(carry[:0], chunk[:at]...)
 			} else {
-				carry = append(carry[:0], window...)
+				carry = append(carry[:0], chunk...)
 			}
-		} else {
-			carry = carry[:0]
 		}
 		end = start
 	}
@@ -361,14 +361,22 @@ func probePIDTTYs(ctx context.Context, cfg Config) (map[int]string, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parsePSTtys(out), true
+}
+
+// parsePSTtys reduces `ps -eo pid=,tty=,comm=` output to pid → tty.
+//
+// ⚠️ **A `??` tty is DROPPED, not carried as a path** — `??` is ps's "no controlling
+// terminal", and a `/dev/??` entry would make a headless process look attached to a
+// pane that does not exist. **`comm` is matched on the REMAINDER of the line**, because
+// a path with spaces would otherwise shift the columns.
+func parsePSTtys(out []byte) map[int]string {
 	ttys := map[int]string{}
 	for _, line := range strings.Split(string(out), "\n") {
 		parts := strings.Fields(line)
 		if len(parts) < 3 {
 			continue
 		}
-		// comm is the third field and may itself contain spaces, so it is matched on
-		// the remainder rather than on parts[2].
 		if strings.TrimSpace(strings.Join(parts[2:], " ")) != "claude" {
 			continue
 		}
@@ -385,7 +393,7 @@ func probePIDTTYs(ctx context.Context, cfg Config) (map[int]string, bool) {
 		}
 		ttys[pid] = tty
 	}
-	return ttys, true
+	return ttys
 }
 
 // probePaneTitles returns tty_name → pane id for every pane wezterm reports, and
@@ -426,7 +434,7 @@ func probePaneTitles(ctx context.Context, cfg Config) (map[string]string, bool) 
 }
 
 // projectLabel is the last two path segments of cwd, or "—" when there is none.
-func projectLabel(cwd string) string {
+func ProjectLabel(cwd string) string {
 	if cwd == "" {
 		return "—"
 	}

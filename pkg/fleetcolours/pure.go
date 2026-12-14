@@ -13,31 +13,6 @@ import (
 	"strings"
 )
 
-// ProjectLabel is the short project label for a cwd.
-//
-// ⚠️ `/` and `Users` are dropped from the path before the last two segments are joined, so
-// `/Users/bborbe/Documents/workspaces/x` reads `workspaces/x` rather than `workspaces/x`
-// prefixed by the home dir — and `/Users/bborbe` alone collapses to `bborbe`.
-func ProjectLabel(cwd string) string {
-	if cwd == "" {
-		return "—"
-	}
-	var parts []string
-	for _, part := range strings.Split(cwd, "/") {
-		if part == "" || part == "Users" {
-			continue
-		}
-		parts = append(parts, part)
-	}
-	if len(parts) >= 2 {
-		return parts[len(parts)-2] + "/" + parts[len(parts)-1]
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	return "—"
-}
-
 // Render is the colour table and its counts.
 //
 // ⚠️ **When the pane query failed, the pane half is WITHHELD rather than caveated.** The
@@ -193,14 +168,22 @@ func Main(argv []string, deps MainDeps) int {
 		return 1
 	}
 	if asJSON {
-		doc := map[string]any{"sessions": census.Rows, "panes_read": census.PanesRead}
+		// ⚠️ `sessions` is a LIST even when empty, never null. The Python emitted `[]`;
+		// a nil slice marshals to `null`, and `scripts/fleet-board.py` iterates the
+		// value without a None guard, so an empty census would raise a TypeError the
+		// board's except tuple does not catch — every render would crash.
+		rows := census.Rows
+		if rows == nil {
+			rows = []Row{}
+		}
+		doc := map[string]any{"sessions": rows, "panes_read": census.PanesRead}
 		if session == "" {
 			counts := Counts(census.Rows)
 			doc["counts"] = counts
-			doc["backlog"] = backlogTotal(counts)
+			doc["backlog"] = BacklogCount(counts)
 			// ⚠️ nil, never 0: a failed read cannot count panes.
 			if census.PanesRead {
-				doc["paned"] = panedTotal(census.Rows)
+				doc["paned"] = PanedCount(census.Rows)
 			} else {
 				doc["paned"] = nil
 			}
@@ -228,24 +211,4 @@ type MainDeps struct {
 	Read          func(prefix string) Census
 	// TTys is pid → tty, and false when the query failed.
 	TTys func() (map[int]string, bool)
-}
-
-// backlogTotal sums the backlog colours.
-func backlogTotal(counts map[string]int) int {
-	total := 0
-	for _, colour := range Backlog {
-		total += counts[colour]
-	}
-	return total
-}
-
-// panedTotal counts rows with a known pane.
-func panedTotal(rows []Row) int {
-	total := 0
-	for _, row := range rows {
-		if row.Pane != nil {
-			total++
-		}
-	}
-	return total
 }

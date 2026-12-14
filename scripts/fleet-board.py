@@ -1106,7 +1106,9 @@ def colour_census():
         if proc.returncode != 0:
             return {}
         doc = json.loads(proc.stdout)
-        return {r["session_id"]: (r.get("colour") or "") for r in doc.get("sessions", [])}
+        # `or []` is load-bearing: a producer that emits `"sessions": null` would
+        # otherwise raise a TypeError this except tuple does not catch, crashing the board.
+        return {r["session_id"]: (r.get("colour") or "") for r in (doc.get("sessions") or [])}
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
 
