@@ -331,6 +331,29 @@ var _ = ginkgo.Describe("manager-quiet subcommand", func() {
 			"Exempt: quiet_check_exempt — wake-counted"))
 	})
 
+	ginkgo.It("refuses a trailing positional instead of silently dropping later flags", func() {
+		// `flag.Parse` stops at the first non-flag argument, so `… stray
+		// --read-only` would drop `--read-only` and take a RECORDING tick —
+		// writing the counter the caller meant only to read. argparse refuses the
+		// same invocation with exit 2.
+		root := ginkgo.GinkgoT().TempDir()
+		vault := buildFixtureVault(root, []string{"Fixture Runnable"})
+		state := filepath.Join(root, "state")
+		gomega.Expect(os.MkdirAll(state, 0o750)).To(gomega.Succeed())
+
+		var out, errOut bytes.Buffer
+		code := runManagerQuiet([]string{
+			"--subject", fixtureGoal, "--vault", vault, "--state-dir", state,
+			"stray", "--read-only",
+		}, &out, &errOut)
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("unrecognized arguments"))
+		after, ok := snapshotDir(state)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(after).To(gomega.BeEmpty(),
+			"a refused invocation must not write the counter")
+	})
+
 	ginkgo.It("writes no state on a --read-only tick", func() {
 		// SC1's contract: `pane-wake.py` reads with `--read-only`, and a read that
 		// advanced the stand-down counter would stand a live manager down two wake

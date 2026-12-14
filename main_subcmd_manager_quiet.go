@@ -95,6 +95,16 @@ func runManagerQuiet(argv []string, out, errOut io.Writer) int {
 		}
 		return managerquiet.ExitUnreadable
 	}
+	// ⚠️ Go's `flag.Parse` STOPS at the first non-flag argument and silently
+	// ignores everything after it — so `manager-quiet --subject X --vault Y stray
+	// --read-only` would drop `--read-only` and take a RECORDING tick, writing the
+	// counter the caller meant to only read. argparse refuses the same invocation
+	// with exit 2. Refuse anything left over.
+	if flags.NArg() > 0 {
+		fmt.Fprintf(errOut, "manager-quiet: unrecognized arguments: %s\n",
+			strings.Join(flags.Args(), " "))
+		return managerquiet.ExitUnreadable
+	}
 	if *subject == "" || *vault == "" {
 		fmt.Fprintln(errOut, "manager-quiet: --subject and --vault are required")
 		return managerquiet.ExitUnreadable
