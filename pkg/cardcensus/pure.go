@@ -11,6 +11,7 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -446,4 +447,70 @@ func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
 		})
 	}
 	return rows
+}
+
+// Meta is the census's window header.
+type Meta struct {
+	Since string
+	Until string
+	Total int
+	Pages int
+}
+
+// RenderMarkdown is the census report.
+//
+// ⚠️ **A nil wait renders as `-`, never `0s`.** An unanswered card has no wait, and `0s`
+// would read as "answered instantly" — the same collapse of "no data" into a measurement
+// the rest of this package avoids.
+func RenderMarkdown(rows []ClassRow, meta Meta) string {
+	lines := []string{
+		"# Attention card census — " + meta.Since + " → " + meta.Until,
+		"",
+		"Total: " + itoa(meta.Total) + " cards · pages read: " + itoa(meta.Pages) +
+			" · window: " + meta.Since + " → " + meta.Until,
+		"",
+		"| class | count | % | answered | median wait | p90 wait | answerers | tiers |",
+		"|---|---|---|---|---|---|---|---|",
+	}
+	for _, row := range rows {
+		median := "-"
+		if row.MedianWait != nil {
+			median = itoa(int(math.Round(*row.MedianWait))) + "s"
+		}
+		p90 := "-"
+		if row.P90Wait != nil {
+			p90 = itoa(int(math.Round(*row.P90Wait))) + "s"
+		}
+		lines = append(lines, "| "+row.Class+" | "+itoa(row.Count)+" | "+
+			formatPercent(row.Percent)+"% | "+itoa(row.Answered)+" | "+median+" | "+p90+
+			" | "+sortedPairs(row.Answerers)+" | "+sortedPairs(row.Tiers)+" |")
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// formatPercent renders a percentage the way Python's f-string does for a float.
+func formatPercent(value float64) string {
+	if value == math.Trunc(value) {
+		return itoa(int(value)) + ".0"
+	}
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+// sortedPairs renders `k=v` pairs in sorted key order.
+func sortedPairs(counts map[string]int) string {
+	keys := make([]string, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, key+"="+itoa(counts[key]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// itoa is strconv.Itoa without the import churn.
+func itoa(value int) string {
+	return strconv.Itoa(value)
 }
