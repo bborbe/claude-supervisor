@@ -14,7 +14,7 @@ which would make the comparison self-referential.
 | Source repo | `bborbe/claude-supervisor` |
 | Source revision | `origin/master` at each batch's branch cut |
 | Captured | 2026-12-08 (batches 1–2), 2026-12-09 (batches 3–6), 2026-12-10 (batches 7–8) |
-| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory |
+| Generator | `capture.py`, `capture_batch2.py`, `capture_batch3.py`, `capture_batch4.py`, `capture_batch5.py`, `capture_batch6.py`, `capture_batch7.py`, `capture_batch8.py` in this directory. `capture_fleet_sessions.py` in this directory regenerates `fleet_sessions.json` alone: `python3 -I testdata/cmdhelpers/capture_fleet_sessions.py <checkout>/scripts testdata/cmdhelpers`, against `scripts/fleet-sessions.py` at `SOURCE_REVISION 9f5e8ca74`. |
 
 ## Regenerating
 
@@ -103,6 +103,18 @@ deliberately — never to make a failing Go test pass.
   an inline comment), an operator-flagged `todo`/`planning` page running the gate, an
   agent-flagged and an unflagged page refusing, an absent `phase:`, a terminal phase, no
   frontmatter at all, the topic gate, and an unreadable page.
+
+- `fleet_sessions.json` (`capture_fleet_sessions.py`) — the `fleet-sessions.py` parity
+  fixture. One capture pins all five ambient inputs the helper reads: the transcript
+  root and the vault root point at a tempdir, the spawn ledger is served from a local
+  HTTP server, and `ps -axww -o args=` / `vault-cli config list` are shell shims on a
+  prepended PATH. Three recorded runs: `bare` (the argv `agents/fleet-sweep-reader.md`
+  uses — no arguments), `retired_flags` (`--all --minutes 5 --vault X`, which must be
+  byte-identical to the legacy output), and `no_projects` (the `no ~/.claude/projects`
+  early return). `time.time()` is frozen at 2026-12-11T13:00:00Z so every `LAST-ACTIVE`
+  age is stable, the ledger's ephemeral port is normalised to `<STORE>` and the tempdir
+  to `<DIR>`, and the payload carries the normalised tree snapshot alongside the runs.
+  `SOURCE_REVISION` records the `scripts/fleet-sessions.py` the capture ran against.
 
 ## Known, intentional deviations
 
